@@ -251,11 +251,13 @@ impl YuyueCore {
         check_id(&id)?;
         let mut store = lock(&self.store);
         let was_ready = store.mark_index_is_ready()?;
-        store.set(&format!("mark/{book}/{id}"), "style", json!(style.name()))?;
-        if was_ready {
-            crate::mark_index::update_mark_style_ready(&mut store, &book, &id, style)?;
-        }
-        Ok(())
+        let ent = format!("mark/{book}/{id}");
+        store.set_many_then(&[(ent.as_str(), "style", json!(style.name()))], |tx| {
+            if was_ready {
+                crate::mark_index::update_mark_style_in_tx(tx, &book, &id, style)?;
+            }
+            Ok(())
+        })
     }
 
     /// 想法: the thought on a highlight; empty takes it off and leaves the highlight.
@@ -265,11 +267,14 @@ impl YuyueCore {
         let note = clean_note(note);
         let mut store = lock(&self.store);
         let was_ready = store.mark_index_is_ready()?;
-        store.set(&format!("mark/{book}/{id}"), "note", note.as_ref().map_or(Value::Null, |n| json!(n)))?;
-        if was_ready {
-            crate::mark_index::update_mark_note_ready(&mut store, &book, &id, note.as_deref())?;
-        }
-        Ok(())
+        let ent = format!("mark/{book}/{id}");
+        let val = note.as_ref().map_or(Value::Null, |n| json!(n));
+        store.set_many_then(&[(ent.as_str(), "note", val)], |tx| {
+            if was_ready {
+                crate::mark_index::update_mark_note_in_tx(tx, &book, &id, note.as_deref())?;
+            }
+            Ok(())
+        })
     }
 
     /// Moves a highlight's ends and updates its quoted words, keeping style and thought intact.
@@ -286,26 +291,25 @@ impl YuyueCore {
         let chapter_title = section.and_then(|sec| self.resolve_mark_chapter_title(&book, sec, start.sentence));
         let mut store = lock(&self.store);
         let was_ready = store.mark_index_is_ready()?;
-        store.set_fields(
-            &entity,
-            &[
-                ("start", json!({ "s": start.sentence, "o": start.offset })),
-                ("end", json!({ "s": end.sentence, "o": end.offset })),
-                ("text", json!(clean)),
-            ],
-        )?;
-        if was_ready {
-            crate::mark_index::update_mark_range_ready(
-                &mut store,
-                &book,
-                &id,
-                start,
-                end,
-                clean,
-                chapter_title.as_deref(),
-            )?;
-        }
-        Ok(())
+        let writes = [
+            (entity.as_str(), "start", json!({ "s": start.sentence, "o": start.offset })),
+            (entity.as_str(), "end", json!({ "s": end.sentence, "o": end.offset })),
+            (entity.as_str(), "text", json!(clean)),
+        ];
+        store.set_many_then(&writes, |tx| {
+            if was_ready {
+                crate::mark_index::update_mark_range_in_tx(
+                    tx,
+                    &book,
+                    &id,
+                    start,
+                    end,
+                    clean,
+                    chapter_title.as_deref(),
+                )?;
+            }
+            Ok(())
+        })
     }
 
     pub fn delete_mark(&self, book: String, id: String) -> Result<()> {
@@ -313,11 +317,13 @@ impl YuyueCore {
         check_id(&id)?;
         let mut store = lock(&self.store);
         let was_ready = store.mark_index_is_ready()?;
-        store.set(&format!("mark/{book}/{id}"), "deleted", json!(true))?;
-        if was_ready {
-            crate::mark_index::delete_mark_row_ready(&mut store, &book, &id)?;
-        }
-        Ok(())
+        let ent = format!("mark/{book}/{id}");
+        store.set_many_then(&[(ent.as_str(), "deleted", json!(true))], |tx| {
+            if was_ready {
+                crate::mark_index::delete_mark_row_in_tx(tx, &book, &id)?;
+            }
+            Ok(())
+        })
     }
 
     pub fn restore_mark(&self, book: String, id: String) -> Result<()> {
@@ -335,10 +341,12 @@ impl YuyueCore {
         let writes: Vec<(&str, &str, Value)> = entities.iter().map(|e| (e.as_str(), "deleted", json!(true))).collect();
         let mut store = lock(&self.store);
         let was_ready = store.mark_index_is_ready()?;
-        store.set_many(&writes)?;
-        if was_ready {
-            crate::mark_index::delete_mark_rows_ready(&mut store, &unique)?;
-        }
+        store.set_many_then(&writes, |tx| {
+            if was_ready {
+                crate::mark_index::delete_mark_rows_in_tx(tx, &unique)?;
+            }
+            Ok(())
+        })?;
         Ok(unique.len().min(u32::MAX as usize) as u32)
     }
 
@@ -365,10 +373,12 @@ impl YuyueCore {
         let writes: Vec<(&str, &str, Value)> = entities.iter().map(|e| (e.as_str(), "style", json!(style_name))).collect();
         let mut store = lock(&self.store);
         let was_ready = store.mark_index_is_ready()?;
-        store.set_many(&writes)?;
-        if was_ready {
-            crate::mark_index::update_marks_style_ready(&mut store, &unique, style)?;
-        }
+        store.set_many_then(&writes, |tx| {
+            if was_ready {
+                crate::mark_index::update_marks_style_in_tx(tx, &unique, style)?;
+            }
+            Ok(())
+        })?;
         Ok(unique.len().min(u32::MAX as usize) as u32)
     }
 
@@ -551,13 +561,15 @@ impl YuyueCore {
             let get = |k: &str| old.as_ref().and_then(|v| v.get(k)).and_then(Value::as_u64).unwrap_or(0);
             Ok(json!({ "read": get("read") + read_seconds as u64, "listen": get("listen") + listen_seconds as u64 }))
         };
-        let entity = format!("time/{book}/{device}");
-        let field = format!("s{section}");
-        let value = add(&store, &entity, &field)?;
-        store.set(&entity, &field, value)?;
-        let entity = format!("days/{day}/{device}");
-        let value = add(&store, &entity, &book)?;
-        store.set(&entity, &book, value)
+        let time_entity = format!("time/{book}/{device}");
+        let time_field = format!("s{section}");
+        let time_value = add(&store, &time_entity, &time_field)?;
+        let day_entity = format!("days/{day}/{device}");
+        let day_value = add(&store, &day_entity, &book)?;
+        store.set_many(&[
+            (time_entity.as_str(), time_field.as_str(), time_value),
+            (day_entity.as_str(), book.as_str(), day_value),
+        ])
     }
 
     /// Time spent on each book on each day from `from` to `to` ("2026-10-01", both included),
@@ -643,21 +655,22 @@ impl YuyueCore {
             fields.push(("heard", json!(true)));
         }
         let manifest = self.manifest(&book).ok();
-        let rules = self.rules_for(&book, false).ok();
+        let script = self.effective_script(&book).ok().flatten();
         let mark = Mark { id: id.clone(), section, start, end, text, style, note, at, heard };
         let mut store = lock(&self.store);
         let was_ready = store.mark_index_is_ready()?;
-        store.set_fields(&format!("mark/{book}/{id}"), &fields)?;
-        if was_ready {
-            let book_fields = store.fields(&format!("book/{book}"))?;
-            if !book_fields.is_empty() && live(&book_fields) {
+        let book_fields = if was_ready { store.fields(&format!("book/{book}"))? } else { BTreeMap::new() };
+        let ent = format!("mark/{book}/{id}");
+        let writes: Vec<(&str, &str, Value)> = fields.into_iter().map(|(f, v)| (ent.as_str(), f, v)).collect();
+        store.set_many_then(&writes, |tx| {
+            if was_ready && !book_fields.is_empty() && live(&book_fields) {
                 let record = crate::tracking::is_record(&book_fields);
                 let eff_manifest = if record { None } else { manifest.as_deref() };
                 let (book_title, book_authors) = crate::mark_index::resolve_book_meta(&book_fields, eff_manifest);
                 let chapter_title = eff_manifest
-                    .and_then(|m| crate::mark_index::chapter_title_for(m, section, start.sentence, rules.as_ref()));
-                crate::mark_index::upsert_mark_row_ready(
-                    &mut store,
+                    .and_then(|m| crate::mark_index::chapter_title_for(m, section, start.sentence, script));
+                crate::mark_index::upsert_mark_row_in_tx(
+                    tx,
                     &book,
                     &book_title,
                     &book_authors,
@@ -665,7 +678,8 @@ impl YuyueCore {
                     &mark,
                 )?;
             }
-        }
+            Ok(())
+        })?;
         Ok(mark)
     }
 

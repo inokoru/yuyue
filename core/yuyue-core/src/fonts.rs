@@ -107,6 +107,25 @@ fn quote_family(s: &str) -> String {
     format!("\"{}\"", s.replace(['"', '\\', '<', '>', ';', '{', '}'], ""))
 }
 
+/// Static catalog file descriptors used by `css_family` and `faces_css` without calling `i18n::tr`.
+const CATALOG_SPECS: &[(&str, &[(&str, &str)])] = &[
+    ("wenkai", &[
+        ("LXGWWenKaiLite-Regular.ttf", "100 450"),
+        ("LXGWWenKaiLite-Medium.ttf", "451 550"),
+    ]),
+    ("notoserif", &[
+        ("NotoSerifSC-Regular.otf", "100 550"),
+        ("NotoSerifSC-Bold.otf", "551 900"),
+    ]),
+    ("notosans", &[
+        ("NotoSansSC-Regular.otf", "100 550"),
+        ("NotoSansSC-Bold.otf", "551 900"),
+    ]),
+    ("hanrounded", &[
+        ("ResourceHanRoundedCN-Medium.ttf", "100 550"),
+    ]),
+];
+
 /// The CSS family a `fontFace` id is drawn with: its own name in `@font-face`, so it never
 /// collides with a face of the same name installed on the device.
 pub fn css_family(face: &str) -> Option<String> {
@@ -116,7 +135,7 @@ pub fn css_family(face: &str) -> Option<String> {
     if let Some(name) = face.strip_prefix("file:") {
         return safe_file(name).then(|| quote_family(&format!("yy-{face}")));
     }
-    font_catalog().iter().any(|f| f.id == face && f.id != "wenkai").then(|| quote_family(&format!("yy-{face}")))
+    CATALOG_SPECS.iter().any(|(id, _)| *id == face && *id != "wenkai").then(|| quote_family(&format!("yy-{face}")))
 }
 
 /// A bare file name in the fonts folder, a font by its extension.
@@ -132,35 +151,53 @@ pub fn is_font_file(name: &str) -> bool {
     lower.ends_with(".ttf") || lower.ends_with(".otf") || lower.ends_with(".ttc")
 }
 
+/// Lists sorted font filenames present in `dir` in a single directory read.
+pub(crate) fn list_font_files(dir: &Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut names: Vec<String> = entries
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter(|n| safe_file(n))
+        .collect();
+    names.sort();
+    names
+}
+
 /// `@font-face` for every face in the fonts folder: the catalog's under their ids (霞鹜文楷 as
 /// "LXGW WenKai", as before), each added file under `file:<name>`.
 pub fn faces_css(dir: &Path) -> String {
+    let files = list_font_files(dir);
+    faces_css_for_files(dir, &files)
+}
+
+pub(crate) fn faces_css_for_files(dir: &Path, files: &[String]) -> String {
+    if files.is_empty() {
+        return String::new();
+    }
     let mut css = String::new();
-    let mut known = Vec::new();
-    for info in font_catalog() {
-        for f in &info.files {
-            known.push(f.file.clone());
-            if !dir.join(&f.file).is_file() {
+    let mut known: Vec<&str> = Vec::with_capacity(8);
+    for (id, spec_files) in CATALOG_SPECS {
+        for (file, weight) in *spec_files {
+            known.push(*file);
+            if files.binary_search_by(|n| n.as_str().cmp(*file)).is_err() {
                 continue;
             }
-            let family = if info.id == "wenkai" { "\"LXGW WenKai\"".to_string() } else { format!("\"yy-{}\"", info.id) };
-            css.push_str(&format!("@font-face{{font-family:{family};src:url(\"/fonts/{}\");font-weight:{};font-display:swap}}", crate::epub::encode_path(&f.file), f.weight));
-        }
-    }
-    if let Ok(entries) = std::fs::read_dir(dir) {
-        let mut added: Vec<String> = entries
-            .filter_map(|e| e.ok()?.file_name().into_string().ok())
-            .filter(|n| safe_file(n) && !known.contains(n))
-            .collect();
-        added.sort();
-        for name in added {
-            let family = quote_family(&format!("yy-file:{name}"));
-            let weight = if is_variable_font(&dir.join(&name)) { "font-weight:100 900;" } else { "" };
+            let family = if *id == "wenkai" { "\"LXGW WenKai\"".to_string() } else { format!("\"yy-{id}\"") };
             css.push_str(&format!(
-                "@font-face{{font-family:{family};src:url(\"/fonts/{}\");{weight}font-display:swap}}",
-                crate::epub::encode_path(&name)
+                "@font-face{{font-family:{family};src:url(\"/fonts/{}\");font-weight:{weight};font-display:swap}}",
+                crate::epub::encode_path(file)
             ));
         }
+    }
+    for name in files {
+        if known.contains(&name.as_str()) {
+            continue;
+        }
+        let family = quote_family(&format!("yy-file:{name}"));
+        let weight = if is_variable_font(&dir.join(name)) { "font-weight:100 900;" } else { "" };
+        css.push_str(&format!(
+            "@font-face{{font-family:{family};src:url(\"/fonts/{}\");{weight}font-display:swap}}",
+            crate::epub::encode_path(name)
+        ));
     }
     css
 }

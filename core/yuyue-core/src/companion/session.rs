@@ -8,10 +8,10 @@ use serde_json::{Value, json};
 
 use crate::api::{Position, YuyueCore, lock};
 use crate::companion::coverage::{
-    BookTextSnapshot, ReadCoverageSummary, TextRevision, build_coverage_summary,
+    BookTextSnapshot, CachedBookRevision, ReadCoverageSummary, TextRevision, build_coverage_summary,
     calibrate_coverage_internal, confirm_read_up_to_internal, format_scope_label,
-    is_book_deleted, load_book_text, load_effective_coverage, merge_coverage_branches_internal,
-    safe_section_label, set_whole_book_pref, whole_book_pref,
+    is_book_deleted, load_book_revision, load_book_text, load_effective_coverage,
+    merge_coverage_branches_internal, safe_section_label, set_whole_book_pref, whole_book_pref,
 };
 use crate::companion::index::{TermIndex, load_or_build_term_index};
 use crate::companion::prompt::{
@@ -28,7 +28,7 @@ use crate::companion::span::{
     union_spans,
 };
 use crate::companion::structure::{
-    SectionStructure, build_book_outline_block, build_section_skeleton, format_span_markdown,
+    build_book_outline_block, build_section_skeleton, format_span_markdown,
 };
 use crate::companion::summary::load_authorized_chapter_summaries;
 use crate::epub::Kind;
@@ -376,6 +376,7 @@ struct FrozenTurnScope {
 #[derive(Default)]
 pub(crate) struct CompanionState {
     pub(crate) text_cache: Mutex<HashMap<String, Arc<BookTextSnapshot>>>,
+    pub(crate) rev_cache: Mutex<HashMap<String, CachedBookRevision>>,
     pub(crate) turns: Mutex<HashMap<String, ActiveTurn>>,
     turn_scope_history: Mutex<HashMap<String, FrozenTurnScope>>,
     pub(crate) search_cache: Mutex<HashMap<String, ScopedSearchSummary>>,
@@ -386,12 +387,14 @@ pub(crate) struct CompanionState {
 impl CompanionState {
     pub(crate) fn clear_caches(&self) {
         lock(&self.text_cache).clear();
+        lock(&self.rev_cache).clear();
         lock(&self.search_cache).clear();
         lock(&self.term_index_cache).clear();
     }
 
     pub(crate) fn clear_book_caches(&self, book_id: &str) {
         lock(&self.text_cache).remove(book_id);
+        lock(&self.rev_cache).remove(book_id);
         let prefix = format!("{book_id}|");
         lock(&self.search_cache).retain(|k, _| !k.starts_with(&prefix));
         let idx_prefix = format!("term_index/{book_id}/");
@@ -776,7 +779,7 @@ fn clamp_anchor_point(_text: &BookTextSnapshot, authorized: &BTreeMap<u32, Vec<T
 impl YuyueCore {
     /// Returns the book's current stable `TextRevision` (computes & caches lazily).
     pub fn book_text_revision(&self, book_id: String) -> Result<TextRevision> {
-        Ok(load_book_text(self, &book_id)?.revision.clone())
+        Ok(load_book_revision(self, &book_id)?.0)
     }
 
     /// Records visually confirmed read spans for this device in the active coverage generation.
@@ -1071,14 +1074,10 @@ impl YuyueCore {
         }
 
         // 1. Register explicit selection evidence (+ small authorized context around it if covered).
-        let empty_structure = SectionStructure::default();
         if let Some(sel_span) = clamped_selection {
             if let Some(sents) = text.sentences.get(sel_span.section as usize) {
-                let structure = text
-                    .section_structures
-                    .get(sel_span.section as usize)
-                    .unwrap_or(&empty_structure);
-                let sel_text = format_span_markdown(sents, structure, &sel_span);
+                let structure = text.section_structure(sel_span.section as usize);
+                let sel_text = format_span_markdown(sents, &structure, &sel_span);
                 if !sel_text.is_empty() {
                     let spans_for_sec = turn.authorized.get(&sel_span.section).map(Vec::as_slice).unwrap_or(&[]);
                     let label = safe_section_label(&text, sel_span.section, spans_for_sec, is_whole, &request.ui_lang);
@@ -1116,11 +1115,8 @@ impl YuyueCore {
             for sp in reusable {
                 if turn.span_is_authorized(&sp) {
                     if let Some(sents) = text.sentences.get(sp.section as usize) {
-                        let structure = text
-                            .section_structures
-                            .get(sp.section as usize)
-                            .unwrap_or(&empty_structure);
-                        let txt = format_span_markdown(sents, structure, &sp);
+                        let structure = text.section_structure(sp.section as usize);
+                        let txt = format_span_markdown(sents, &structure, &sp);
                         let raw_chars = slice_span(sents, &sp).chars().count() as u32;
                         if !txt.is_empty() && turn.chars_read + raw_chars <= turn.max_chars {
                             let spans_for_sec = turn.authorized.get(&sp.section).map(Vec::as_slice).unwrap_or(&[]);
@@ -1191,8 +1187,8 @@ impl YuyueCore {
         let display_selection = clamped_selection
             .and_then(|sp| {
                 let sents = text.sentences.get(sp.section as usize)?;
-                let structure = text.section_structures.get(sp.section as usize).unwrap_or(&empty_structure);
-                Some(format_span_markdown(sents, structure, &sp))
+                let structure = text.section_structure(sp.section as usize);
+                Some(format_span_markdown(sents, &structure, &sp))
             })
             .or_else(|| request.selection_text.clone());
 

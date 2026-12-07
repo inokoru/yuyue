@@ -164,14 +164,25 @@ impl YuyueCore {
     /// Every recording laid against an e-book, as (recording, e-book), without the sentences:
     /// for finding the ones another device made.
     pub fn listening_pairs(&self) -> Result<Vec<ListenPair>> {
-        let all = lock(&self.store).entities("listen/")?;
-        Ok(all
-            .iter()
-            .filter_map(|(e, f)| {
-                let recording = e.strip_prefix("listen/")?.to_string();
-                let book = f.get("book")?.as_str()?.to_string();
-                Some(ListenPair { recording, book, made: f.get("made").is_some_and(|m| !m.is_null()) })
-            })
+        let mut by_rec: std::collections::BTreeMap<String, (Option<String>, bool)> = std::collections::BTreeMap::new();
+        lock(&self.store).visit_prefix_two_fields("listen/", "book", "made", |entity, field, value| {
+            let Some(recording) = entity.strip_prefix("listen/") else { return };
+            let entry = by_rec.entry(recording.to_string()).or_insert((None, false));
+            match field {
+                "book" => {
+                    if let Some(b) = value.as_str() {
+                        entry.0 = Some(b.to_string());
+                    }
+                }
+                "made" => {
+                    entry.1 = !value.is_null();
+                }
+                _ => {}
+            }
+        })?;
+        Ok(by_rec
+            .into_iter()
+            .filter_map(|(recording, (book, made))| Some(ListenPair { recording, book: book?, made }))
             .collect())
     }
 }

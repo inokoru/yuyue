@@ -409,9 +409,42 @@ pub fn slice_span(sentences: &[String], span: &TextSpan) -> String {
     slice_span_with_points(sentences, span).0
 }
 
-/// Counts Unicode scalar values covered by `span`.
+/// Counts Unicode scalar values covered by `span` without allocating intermediate strings or maps.
 pub fn span_char_count(sentences: &[String], span: &TextSpan) -> u32 {
-    slice_span(sentences, span).chars().count() as u32
+    let Some(clamped) = clamp_span(span.section, *span, sentences) else {
+        return 0;
+    };
+    let mut count: u32 = 0;
+    let mut prev_last: Option<char> = None;
+    for s_idx in clamped.start.sentence..=clamped.end.sentence {
+        let Some(sent) = sentences.get(s_idx as usize) else { break };
+        let len_u16 = utf16_len(sent);
+        if len_u16 == 0 {
+            continue;
+        }
+        let lo = if s_idx == clamped.start.sentence { clamped.start.offset } else { 0 };
+        let hi = if s_idx == clamped.end.sentence { clamped.end.offset } else { len_u16 };
+        let Some((b_start, b_end)) = utf16_to_byte_range(sent, lo, hi) else {
+            continue;
+        };
+        let slice = &sent[b_start..b_end];
+        let mut chars = slice.chars();
+        let Some(first_ch) = chars.next() else { continue };
+        if let Some(last_ch) = prev_last {
+            if !last_ch.is_whitespace() && !first_ch.is_whitespace() && last_ch.is_ascii() && first_ch.is_ascii() {
+                count = count.saturating_add(1);
+            }
+        }
+        let mut last_ch = first_ch;
+        let mut slice_count: u32 = 1;
+        for ch in chars {
+            last_ch = ch;
+            slice_count = slice_count.saturating_add(1);
+        }
+        count = count.saturating_add(slice_count);
+        prev_last = Some(last_ch);
+    }
+    count
 }
 
 /// Serializes spans compactly as `[[start_s, start_o, end_s, end_o], ...]`.

@@ -11,7 +11,9 @@
 //! Offsets are UTF-16 code units inside each `<span class="s" data-s="K">`, matching `marks.ts`.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
+use aho_corasick::{AhoCorasick, AhoCorasickBuilder, MatchKind};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -304,9 +306,18 @@ pub(crate) fn normalize_color_spec(spec: &str) -> Option<String> {
 
 // ---------- Rule compilation & matching ----------
 
-enum CompiledRule {
+pub(crate) enum CompiledRule {
     Pair { open: String, close: String, include_delimiters: bool },
+    Keyword { ac: AhoCorasick },
     Regex { re: Regex, capture_inner: bool },
+}
+
+pub(crate) struct PreparedColorRule {
+    pub(crate) rule_id: String,
+    pub(crate) style: ColorRuleStyle,
+    pub(crate) pair: ColorPair,
+    pub(crate) priority: i32,
+    pub(crate) compiled: CompiledRule,
 }
 
 /// Splits a `Keyword` rule's `pattern` into unique non-empty trimmed terms (one per line),
@@ -341,12 +352,11 @@ fn compile_rule(rule: &ColorRule) -> std::result::Result<CompiledRule, String> {
             }
             // Match longer terms first so overlapping names (e.g. full name + short name) color completely.
             terms.sort_by(|a, b| b.len().cmp(&a.len()));
-            let expr = terms.iter().map(|t| regex::escape(t)).collect::<Vec<_>>().join("|");
-            let re = Regex::new(&expr).map_err(|e| match e {
-                regex::Error::CompiledTooBig(_) => crate::i18n::tr("词条太多了，请拆成多条规则", "Too many terms — split into multiple rules"),
-                _ => crate::i18n::tr("规则无效", "This rule can't be used"),
-            })?;
-            Ok(CompiledRule::Regex { re, capture_inner: false })
+            let ac = AhoCorasickBuilder::new()
+                .match_kind(MatchKind::LeftmostFirst)
+                .build(&terms)
+                .map_err(|_| crate::i18n::tr("词条太多了，请拆成多条规则", "Too many terms — split into multiple rules"))?;
+            Ok(CompiledRule::Keyword { ac })
         }
         ColorRuleKind::Regex => {
             if rule.pattern.is_empty() {
@@ -373,6 +383,13 @@ fn is_multiparagraph_quote_opener(open: &str) -> bool {
 fn find_matches(compiled: &CompiledRule, text: &str) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
     match compiled {
+        CompiledRule::Keyword { ac } => {
+            for m in ac.find_iter(text) {
+                if m.start() < m.end() {
+                    out.push((m.start(), m.end()));
+                }
+            }
+        }
         CompiledRule::Regex { re, capture_inner } => {
             if *capture_inner {
                 for caps in re.captures_iter(text) {
@@ -483,10 +500,8 @@ impl Paragraph {
     fn span_for_bytes(&self, b_start: usize, b_end: usize) -> Option<ColorSpan> {
         let mut first: Option<(u32, u32)> = None;
         let mut last: Option<(u32, u32)> = None;
-        for loc in &self.locs {
-            if loc.byte_end <= b_start {
-                continue;
-            }
+        let idx = self.locs.partition_point(|loc| loc.byte_end <= b_start);
+        for loc in &self.locs[idx..] {
             if loc.byte_start >= b_end {
                 break;
             }
@@ -933,23 +948,21 @@ impl YuyueCore {
 
     /// Computes all active coloring layers for one section of a book, ready for `window.yy.setColorLayers`.
     pub fn section_color_layers(&self, book_id: String, section: u32) -> Result<Vec<SectionColorLayer>> {
-        let dir = self.book_dir(&book_id)?;
-        let active = self.active_color_rules_for(&book_id)?;
-        if active.is_empty() {
+        self.book_dir(&book_id)?;
+        let prepared = self.prepared_color_rules_for(&book_id)?;
+        if prepared.is_empty() {
             return Ok(Vec::new());
         }
-        let raw_html = crate::book::section_html(&dir, section)?;
-        let html = self.rules_for(&book_id, false)?.apply_html(&raw_html);
+        let html = self.transformed_section_html(&book_id, section)?;
         let paragraphs = extract_paragraphs_clean(&html);
         if paragraphs.is_empty() {
             return Ok(Vec::new());
         }
         let mut layers = Vec::new();
-        for (idx, rule) in active.iter().enumerate() {
-            let Ok(compiled) = compile_rule(rule) else { continue };
+        for rule in prepared.iter() {
             let mut spans = Vec::new();
             for para in &paragraphs {
-                for (b_start, b_end) in find_matches(&compiled, &para.text) {
+                for (b_start, b_end) in find_matches(&rule.compiled, &para.text) {
                     if let Some(span) = para.span_for_bytes(b_start, b_end) {
                         spans.push(span);
                     }
@@ -958,17 +971,14 @@ impl YuyueCore {
             if spans.is_empty() {
                 continue;
             }
-            let pair = resolve_pair_ref(&rule.color, rule.dark_color.as_deref());
-            // Top rules get higher priority (up to 40, safely below read-aloud 50 / word 60 / search 80).
-            let priority = (40_i32 - idx as i32).max(1);
             layers.push(SectionColorLayer {
-                rule_id: rule.id.clone(),
-                light_color: pair.light,
-                dark_color: pair.dark,
-                light_bg: pair.bg_light,
-                dark_bg: pair.bg_dark,
+                rule_id: rule.rule_id.clone(),
+                light_color: rule.pair.light.clone(),
+                dark_color: rule.pair.dark.clone(),
+                light_bg: rule.pair.bg_light.clone(),
+                dark_bg: rule.pair.bg_dark.clone(),
                 style: rule.style,
-                priority,
+                priority: rule.priority,
                 spans,
             });
         }
@@ -999,6 +1009,38 @@ impl YuyueCore {
             .chain(all.iter().filter(|r| r.enabled && r.book.is_none()))
             .cloned()
             .collect())
+    }
+
+    /// Cached compiled coloring rules for `book`, invalidated whenever `color_rules_gen` changes.
+    fn prepared_color_rules_for(&self, book: &str) -> Result<Arc<Vec<PreparedColorRule>>> {
+        let rev = lock(&self.store).color_rules_gen();
+        if let Some((cached_rev, cached)) = lock(&self.color_rules_cache).get(book) {
+            if *cached_rev == rev {
+                return Ok(cached.clone());
+            }
+        }
+        let active = self.active_color_rules_for(book)?;
+        let mut prepared = Vec::with_capacity(active.len());
+        for (idx, rule) in active.iter().enumerate() {
+            let Ok(compiled) = compile_rule(rule) else { continue };
+            let pair = resolve_pair_ref(&rule.color, rule.dark_color.as_deref());
+            // Top rules get higher priority (up to 40, safely below read-aloud 50 / word 60 / search 80).
+            let priority = (40_i32 - idx as i32).max(1);
+            prepared.push(PreparedColorRule {
+                rule_id: rule.id.clone(),
+                style: rule.style,
+                pair,
+                priority,
+                compiled,
+            });
+        }
+        let prepared = Arc::new(prepared);
+        let mut cache = lock(&self.color_rules_cache);
+        if cache.len() >= 16 && !cache.contains_key(book) {
+            cache.clear();
+        }
+        cache.insert(book.to_string(), (rev, prepared.clone()));
+        Ok(prepared)
     }
 }
 

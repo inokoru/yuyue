@@ -12,7 +12,8 @@
 //!   - `companion_scope/<book>` = `bool` ("本书总是查全书" per-device, per-book)
 
 use std::collections::{BTreeMap, HashSet};
-use std::sync::Arc;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -81,6 +82,15 @@ pub struct ReadCoverageSummary {
     pub conflict_branches: Vec<CoverageBranchSummary>,
 }
 
+/// Cached lightweight revision metadata persisted in `local_kv` so `book_text_revision`,
+/// `record_spans_internal`, and `delete_book` never have to re-read every section on disk.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct CachedBookRevision {
+    pub cache_key: String,
+    pub revision: TextRevision,
+    pub has_readable_text: bool,
+}
+
 /// Cached normalized sentences & text revision for a book under its current visual rules/script.
 #[derive(Clone)]
 pub(crate) struct BookTextSnapshot {
@@ -88,10 +98,48 @@ pub(crate) struct BookTextSnapshot {
     pub manifest: Arc<Manifest>,
     pub has_readable_text: bool,
     pub sentences: Vec<Vec<String>>,
-    /// Per-section block metadata, table coordinates, code fence langs, and sparse inline emphasis runs.
-    pub section_structures: Vec<SectionStructure>,
+    /// Book directory for lazy per-section HTML structure extraction.
+    book_dir: Option<PathBuf>,
+    /// Lazy per-section block metadata, table coordinates, code fence langs, and sparse inline emphasis runs.
+    section_structures: Arc<Mutex<Vec<Option<Arc<SectionStructure>>>>>,
     /// Cache invalidation fingerprint of manifest + store stamps that alter visual text.
     pub cache_key: String,
+}
+
+impl BookTextSnapshot {
+    /// Lazily loads and caches `SectionStructure` for a single section only when Book Companion
+    /// actually needs block/heading/table formatting for that section.
+    pub(crate) fn section_structure(&self, section: usize) -> Arc<SectionStructure> {
+        static EMPTY: std::sync::LazyLock<Arc<SectionStructure>> =
+            std::sync::LazyLock::new(|| Arc::new(SectionStructure::default()));
+        let Some(sents) = self.sentences.get(section) else {
+            return EMPTY.clone();
+        };
+        if sents.is_empty() {
+            return EMPTY.clone();
+        }
+        {
+            let guard = lock(&self.section_structures);
+            if let Some(Some(existing)) = guard.get(section) {
+                return existing.clone();
+            }
+        }
+        let parsed = Arc::new(
+            self.book_dir
+                .as_ref()
+                .and_then(|dir| book::section_html(dir, section as u32).ok())
+                .map(|html| extract_section_structure(&html, sents))
+                .unwrap_or_default(),
+        );
+        let mut guard = lock(&self.section_structures);
+        if let Some(slot) = guard.get_mut(section) {
+            if let Some(existing) = slot {
+                return existing.clone();
+            }
+            *slot = Some(parsed.clone());
+        }
+        parsed
+    }
 }
 
 /// Resolved per-branch coverage for an active DAG head.
@@ -166,6 +214,10 @@ fn scope_local_key(book_id: &str) -> String {
     format!("companion_scope/{book_id}")
 }
 
+pub(crate) fn rev_local_key(book_id: &str) -> String {
+    format!("companion_rev/{book_id}")
+}
+
 fn new_generation_id(device: &str, existing: &[String]) -> String {
     let mut ms = now_ms().max(0) as u64;
     let rand = getrandom::u32().unwrap_or(0);
@@ -188,18 +240,29 @@ pub(crate) fn is_book_deleted(core: &YuyueCore, book_id: &str) -> bool {
         == Some(json!(true))
 }
 
-/// Builds a lightweight cache key capturing everything that can change visible book text
-/// (manifest format/version/sections, book script, global script, replace rules).
+/// Builds a lightweight cache key capturing ONLY what can change visible book text
+/// (manifest format/version/sections, book script, TXT layout choice, global script, replace rules).
+/// Deliberately excludes reading progress / `openedAt` / `startedAt` / status fields so
+/// `save_progress()` never invalidates the cache on page turns or TTS sentences.
 fn text_cache_key(core: &YuyueCore, book_id: &str, manifest: &Manifest) -> Result<String> {
     let store = lock(&core.store);
-    let book_stamp = store.last_stamp(&format!("book/{book_id}"))?.unwrap_or_default();
-    let script_stamp = store.last_stamp("settings/script")?.unwrap_or_default();
+    let book_entity = format!("book/{book_id}");
+    let book_script_stamp = store.stamp_of(&book_entity, "script")?.unwrap_or_default();
+    let txt_enc_stamp = store.stamp_of(&book_entity, "txtEncoding")?.unwrap_or_default();
+    let txt_rule_stamp = store.stamp_of(&book_entity, "txtRule")?.unwrap_or_default();
+    let script_stamp = store.stamp_of("settings/script", "default")?.unwrap_or_default();
     let mut hasher = blake3::Hasher::new();
     hasher.update(book_id.as_bytes());
+    hasher.update(&COMPANION_NORM_VERSION.to_le_bytes());
     hasher.update(&manifest.version.to_le_bytes());
+    hasher.update(&[manifest.format as u8]);
     hasher.update(&(manifest.sections.len() as u32).to_le_bytes());
     hasher.update(&(manifest.units).to_le_bytes());
-    hasher.update(book_stamp.as_bytes());
+    hasher.update(book_script_stamp.as_bytes());
+    hasher.update(b"|");
+    hasher.update(txt_enc_stamp.as_bytes());
+    hasher.update(b"|");
+    hasher.update(txt_rule_stamp.as_bytes());
     hasher.update(b"|");
     hasher.update(script_stamp.as_bytes());
     hasher.update(b"|");
@@ -215,7 +278,133 @@ fn text_cache_key(core: &YuyueCore, book_id: &str, manifest: &Manifest) -> Resul
     Ok(hasher.finalize().to_hex()[..16].to_string())
 }
 
+fn load_section_sentences_fast(
+    book_dir: Option<&PathBuf>,
+    manifest: &Manifest,
+    rules: &crate::rules::Rules,
+    idx: usize,
+) -> Result<Vec<String>> {
+    let Some(sec) = manifest.sections.get(idx) else {
+        return Ok(Vec::new());
+    };
+    if matches!(manifest.format, Format::Audio | Format::Podcast | Format::Pdf) || sec.sentences == 0 {
+        return Ok(Vec::new());
+    }
+    let Some(dir) = book_dir else {
+        return Ok(Vec::new());
+    };
+    let out = book::sentences(dir, idx as u32)?;
+    if rules.is_empty() {
+        return Ok(out);
+    }
+    Ok(out
+        .into_iter()
+        .enumerate()
+        .map(|(i, s)| {
+            if sec.is_speech_skipped(i as u32) {
+                s
+            } else {
+                rules.apply(&s)
+            }
+        })
+        .collect())
+}
+
+fn hash_section_sentences(hasher: &mut blake3::Hasher, idx: usize, sents: &[String]) {
+    hasher.update(&(idx as u32).to_le_bytes());
+    hasher.update(&(sents.len() as u32).to_le_bytes());
+    for s in sents {
+        hasher.update(&(s.len() as u32).to_le_bytes());
+        hasher.update(s.as_bytes());
+    }
+}
+
+fn finish_revision_digest(book_id: &str, hasher: blake3::Hasher, has_readable_text: bool) -> TextRevision {
+    let digest = if has_readable_text {
+        hasher.finalize().to_hex()[..16].to_string()
+    } else {
+        format!("notext-{}", &hasher.finalize().to_hex()[..12])
+    };
+    TextRevision {
+        book_id: book_id.to_string(),
+        norm_version: COMPANION_NORM_VERSION,
+        digest,
+    }
+}
+
+fn store_cached_revision(core: &YuyueCore, book_id: &str, entry: &CachedBookRevision) {
+    {
+        let mut cache = lock(&core.companion.rev_cache);
+        if cache.len() >= 64 && !cache.contains_key(book_id) {
+            cache.clear();
+        }
+        cache.insert(book_id.to_string(), entry.clone());
+    }
+    if let Ok(val) = serde_json::to_value(entry) {
+        let _ = lock(&core.store).local_set(&rev_local_key(book_id), &val);
+    }
+}
+
+/// Fast path returning `(TextRevision, has_readable_text, manifest, cache_key)` without loading
+/// every section into RAM or parsing any HTML. Persists across launches in `local_kv`.
+pub(crate) fn load_book_revision(core: &YuyueCore, book_id: &str) -> Result<(TextRevision, bool, Arc<Manifest>, String)> {
+    let manifest = core.manifest(book_id)?;
+    let cache_key = text_cache_key(core, book_id, &manifest)?;
+    {
+        let cache = lock(&core.companion.text_cache);
+        if let Some(hit) = cache.get(book_id) {
+            if hit.cache_key == cache_key {
+                return Ok((hit.revision.clone(), hit.has_readable_text, hit.manifest.clone(), cache_key));
+            }
+        }
+    }
+    {
+        let cache = lock(&core.companion.rev_cache);
+        if let Some(hit) = cache.get(book_id) {
+            if hit.cache_key == cache_key && hit.revision.norm_version == COMPANION_NORM_VERSION {
+                return Ok((hit.revision.clone(), hit.has_readable_text, manifest, cache_key));
+            }
+        }
+    }
+    if let Ok(Some(val)) = lock(&core.store).local_get(&rev_local_key(book_id)) {
+        if let Ok(hit) = serde_json::from_value::<CachedBookRevision>(val) {
+            if hit.cache_key == cache_key
+                && hit.revision.book_id == book_id
+                && hit.revision.norm_version == COMPANION_NORM_VERSION
+            {
+                let mut cache = lock(&core.companion.rev_cache);
+                cache.insert(book_id.to_string(), hit.clone());
+                return Ok((hit.revision, hit.has_readable_text, manifest, cache_key));
+            }
+        }
+    }
+
+    let rules = core.rules_for(book_id, false)?;
+    let book_dir = core.book_dir(book_id).ok();
+    let mut has_readable_text = false;
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(book_id.as_bytes());
+    hasher.update(&COMPANION_NORM_VERSION.to_le_bytes());
+    hasher.update(&[manifest.format as u8]);
+    for idx in 0..manifest.sections.len() {
+        let sents = load_section_sentences_fast(book_dir.as_ref(), &manifest, &rules, idx)?;
+        if !has_readable_text && sents.iter().any(|s| !s.trim().is_empty()) {
+            has_readable_text = true;
+        }
+        hash_section_sentences(&mut hasher, idx, &sents);
+    }
+    let revision = finish_revision_digest(book_id, hasher, has_readable_text);
+    let entry = CachedBookRevision {
+        cache_key: cache_key.clone(),
+        revision: revision.clone(),
+        has_readable_text,
+    };
+    store_cached_revision(core, book_id, &entry);
+    Ok((revision, has_readable_text, manifest, cache_key))
+}
+
 /// Loads (or returns cached) normalized sentences and `TextRevision` for `book_id`.
+/// Section HTML structures are parsed lazily on demand via `BookTextSnapshot::section_structure`.
 pub(crate) fn load_book_text(core: &YuyueCore, book_id: &str) -> Result<Arc<BookTextSnapshot>> {
     let manifest = core.manifest(book_id)?;
     let cache_key = text_cache_key(core, book_id, &manifest)?;
@@ -228,8 +417,8 @@ pub(crate) fn load_book_text(core: &YuyueCore, book_id: &str) -> Result<Arc<Book
         }
     }
 
+    let rules = core.rules_for(book_id, false)?;
     let mut sentences = Vec::with_capacity(manifest.sections.len());
-    let mut section_structures = Vec::with_capacity(manifest.sections.len());
     let mut has_readable_text = false;
     let mut hasher = blake3::Hasher::new();
     hasher.update(book_id.as_bytes());
@@ -237,52 +426,31 @@ pub(crate) fn load_book_text(core: &YuyueCore, book_id: &str) -> Result<Arc<Book
     hasher.update(&[manifest.format as u8]);
 
     let book_dir = core.book_dir(book_id).ok();
-    let has_text_sections = !matches!(manifest.format, Format::Audio | Format::Podcast | Format::Pdf);
-    for (idx, sec) in manifest.sections.iter().enumerate() {
-        let sents = if has_text_sections && sec.sentences > 0 {
-            core.sentences(book_id.to_string(), idx as u32)?
-        } else {
-            Vec::new()
-        };
-        let structure = if !sents.is_empty() {
-            book_dir
-                .as_ref()
-                .and_then(|dir| book::section_html(dir, idx as u32).ok())
-                .map(|html| extract_section_structure(&html, &sents))
-                .unwrap_or_default()
-        } else {
-            SectionStructure::default()
-        };
-        if sents.iter().any(|s| !s.trim().is_empty()) {
+    for idx in 0..manifest.sections.len() {
+        let sents = load_section_sentences_fast(book_dir.as_ref(), &manifest, &rules, idx)?;
+        if !has_readable_text && sents.iter().any(|s| !s.trim().is_empty()) {
             has_readable_text = true;
         }
-        hasher.update(&(idx as u32).to_le_bytes());
-        hasher.update(&(sents.len() as u32).to_le_bytes());
-        for s in &sents {
-            hasher.update(&(s.len() as u32).to_le_bytes());
-            hasher.update(s.as_bytes());
-        }
+        hash_section_sentences(&mut hasher, idx, &sents);
         sentences.push(sents);
-        section_structures.push(structure);
     }
 
-    let digest = if has_readable_text {
-        hasher.finalize().to_hex()[..16].to_string()
-    } else {
-        format!("notext-{}", &hasher.finalize().to_hex()[..12])
+    let revision = finish_revision_digest(book_id, hasher, has_readable_text);
+    let rev_entry = CachedBookRevision {
+        cache_key: cache_key.clone(),
+        revision: revision.clone(),
+        has_readable_text,
     };
-    let revision = TextRevision {
-        book_id: book_id.to_string(),
-        norm_version: COMPANION_NORM_VERSION,
-        digest,
-    };
+    store_cached_revision(core, book_id, &rev_entry);
 
+    let lazy_structures = Arc::new(Mutex::new(vec![None; manifest.sections.len()]));
     let snap = Arc::new(BookTextSnapshot {
         revision,
         manifest,
         has_readable_text,
         sentences,
-        section_structures,
+        book_dir,
+        section_structures: lazy_structures,
         cache_key,
     });
     const MAX_CACHED_BOOKS: usize = 8;
@@ -510,25 +678,43 @@ pub(crate) fn record_spans_internal(
     if spans.is_empty() || is_book_deleted(core, book_id) {
         return Ok(false);
     }
-    let text = load_book_text(core, book_id)?;
-    if !text.has_readable_text || text.revision.digest != revision_digest {
+    let (revision, has_readable_text, manifest, cache_key) = load_book_revision(core, book_id)?;
+    if !has_readable_text || revision.digest != revision_digest {
         return Ok(false);
     }
 
-    let mut incoming: BTreeMap<u32, Vec<TextSpan>> = BTreeMap::new();
+    // Group incoming spans by section first so we only ever inspect the 1–2 sections touched.
+    let mut grouped: BTreeMap<u32, Vec<TextSpan>> = BTreeMap::new();
     for sp in spans {
-        if let Some(sents) = text.sentences.get(sp.section as usize) {
-            if !sents.is_empty() {
-                incoming.entry(sp.section).or_default().push(sp);
+        if let Some(sec_info) = manifest.sections.get(sp.section as usize) {
+            if sec_info.sentences > 0 {
+                grouped.entry(sp.section).or_default().push(sp);
             }
         }
     }
-    if incoming.is_empty() {
+    if grouped.is_empty() {
         return Ok(false);
     }
 
+    // Reuse cached in-memory snapshot sentences if warm; otherwise load ONLY the touched section(s).
+    let cached_snap = {
+        let cache = lock(&core.companion.text_cache);
+        cache.get(book_id).filter(|s| s.cache_key == cache_key).cloned()
+    };
+    let mut section_sents: BTreeMap<u32, Vec<String>> = BTreeMap::new();
+    if cached_snap.is_none() {
+        let rules = core.rules_for(book_id, false)?;
+        let book_dir = core.book_dir(book_id).ok();
+        for &sec in grouped.keys() {
+            let sents = load_section_sentences_fast(book_dir.as_ref(), &manifest, &rules, sec as usize)?;
+            if !sents.is_empty() {
+                section_sents.insert(sec, sents);
+            }
+        }
+    }
+
     let mut store = lock(&core.store);
-    let heads = read_active_head_nodes(&store, book_id, &text.revision.digest)?;
+    let heads = read_active_head_nodes(&store, book_id, &revision.digest)?;
     let device = store.device().to_string();
     let target_gen = if let Some(expected) = expected_generation {
         if heads.iter().any(|h| h.generation == expected) {
@@ -541,15 +727,25 @@ pub(crate) fn record_spans_internal(
     };
 
     let mut writes: Vec<(String, &'static str, Value)> = Vec::new();
-    for (sec, new_spans) in incoming {
-        let Some(sents) = text.sentences.get(sec as usize) else { continue };
-        let ent = coverage_entity(book_id, &text.revision.digest, &target_gen, &device, sec);
+    for (sec, new_spans) in grouped {
+        let sents_slice: &[String] = if let Some(snap) = &cached_snap {
+            match snap.sentences.get(sec as usize) {
+                Some(v) if !v.is_empty() => v.as_slice(),
+                _ => continue,
+            }
+        } else {
+            match section_sents.get(&sec) {
+                Some(v) if !v.is_empty() => v.as_slice(),
+                _ => continue,
+            }
+        };
+        let ent = coverage_entity(book_id, &revision.digest, &target_gen, &device, sec);
         let existing = store
             .get(&ent, "spans")?
             .map(|v| decode_spans_json(sec, &v))
             .unwrap_or_default();
-        let existing_norm = normalize_spans(sec, existing, sents);
-        let merged = union_spans(sec, &existing_norm, &new_spans, sents);
+        let existing_norm = normalize_spans(sec, existing, sents_slice);
+        let merged = union_spans(sec, &existing_norm, &new_spans, sents_slice);
         if merged != existing_norm && !merged.is_empty() {
             writes.push((ent, "spans", encode_spans_json(&merged)));
         }
@@ -774,9 +970,9 @@ pub(crate) fn invalidate_book_on_delete_internal(core: &YuyueCore, book_id: &str
 
     // Attempt to write an empty-baseline calibration node superseding all active heads so synced
     // devices and future re-imports of the same file hash start cleanly with zero old coverage.
-    if let Ok(text) = load_book_text(core, book_id) {
+    if let Ok((revision, _, _, _)) = load_book_revision(core, book_id) {
         let mut store = lock(&core.store);
-        if let Ok(heads) = read_active_head_nodes(&store, book_id, &text.revision.digest) {
+        if let Ok(heads) = read_active_head_nodes(&store, book_id, &revision.digest) {
             let parents: Vec<String> = heads.into_iter().map(|h| h.generation).collect();
             let device = store.device().to_string();
             let next_gen = new_generation_id(&device, &parents);
@@ -788,16 +984,17 @@ pub(crate) fn invalidate_book_on_delete_internal(core: &YuyueCore, book_id: &str
                 baseline: Vec::new(),
             };
             if let Ok(val) = serde_json::to_value(node) {
-                let _ = store.set(&node_entity(book_id, &text.revision.digest, &next_gen), "node", val);
+                let _ = store.set(&node_entity(book_id, &revision.digest, &next_gen), "node", val);
             }
         }
     }
 
-    // Clear device-local companion scope for this book. Multi-book research notes are kept with
-    // dead citations marked as "来源已移除" when rendered.
+    // Clear device-local companion scope & cached revision for this book. Multi-book research notes
+    // are kept with dead citations marked as "来源已移除" when rendered.
     {
         let mut store = lock(&core.store);
         let _ = store.local_delete(&scope_local_key(book_id));
+        let _ = store.local_delete(&rev_local_key(book_id));
     }
     core.companion.clear_book_caches(book_id);
 }
@@ -806,6 +1003,7 @@ pub(crate) fn invalidate_book_on_delete_internal(core: &YuyueCore, book_id: &str
 pub(crate) fn reset_local_scope_on_reimport(core: &YuyueCore, book_id: &str) {
     let mut store = lock(&core.store);
     let _ = store.local_delete(&scope_local_key(book_id));
+    let _ = store.local_delete(&rev_local_key(book_id));
     drop(store);
     core.companion.clear_book_caches(book_id);
 }

@@ -52,6 +52,10 @@ pub struct Store {
     /// The last stamp issued or seen: (milliseconds, counter).
     last: (u64, u32),
     now: Box<dyn Fn() -> u64 + Send>,
+    rules_gen: u64,
+    color_rules_gen: u64,
+    script_gen: u64,
+    mark_index_epoch: u64,
 }
 
 pub(crate) const MARK_INDEX_READY_STATE: &str = "ready:v1";
@@ -63,6 +67,7 @@ CREATE TABLE IF NOT EXISTS ops (
     entity TEXT NOT NULL, field TEXT NOT NULL, value TEXT NOT NULL,
     PRIMARY KEY (device, seq));
 CREATE INDEX IF NOT EXISTS ops_register ON ops (entity, field);
+CREATE INDEX IF NOT EXISTS ops_hlc ON ops (hlc);
 CREATE TABLE IF NOT EXISTS registers (
     entity TEXT NOT NULL, field TEXT NOT NULL, value TEXT NOT NULL, hlc TEXT NOT NULL,
     PRIMARY KEY (entity, field));
@@ -159,7 +164,17 @@ impl Store {
             }
         };
         let last = meta("hlc")?.as_deref().and_then(parse_hlc).unwrap_or((0, 0));
-        Ok(Store { conn, device, last, now })
+        let mark_index_epoch = meta("mark_index_epoch")?.and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+        Ok(Store {
+            conn,
+            device,
+            last,
+            now,
+            rules_gen: 1,
+            color_rules_gen: 1,
+            script_gen: 1,
+            mark_index_epoch,
+        })
     }
 
     pub fn device(&self) -> &str {
@@ -175,11 +190,28 @@ impl Store {
     }
 
     pub(crate) fn meta_get(&self, key: &str) -> Result<Option<String>> {
-        Ok(self.conn.query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0)).optional()?)
+        let mut stmt = self.conn.prepare_cached("SELECT value FROM meta WHERE key = ?1")?;
+        Ok(stmt.query_row([key], |r| r.get(0)).optional()?)
     }
 
     pub(crate) fn mark_index_is_ready(&self) -> Result<bool> {
         Ok(self.meta_get("mark_index_state")?.as_deref() == Some(MARK_INDEX_READY_STATE))
+    }
+
+    pub(crate) fn mark_index_epoch(&self) -> u64 {
+        self.mark_index_epoch
+    }
+
+    pub(crate) fn rules_gen(&self) -> u64 {
+        self.rules_gen
+    }
+
+    pub(crate) fn color_rules_gen(&self) -> u64 {
+        self.color_rules_gen
+    }
+
+    pub(crate) fn script_gen(&self) -> u64 {
+        self.script_gen
     }
 
     /// Sets one field.
@@ -195,12 +227,22 @@ impl Store {
 
     /// Sets fields of any entities, all in one transaction: (entity, field, value).
     pub fn set_many(&mut self, writes: &[(&str, &str, Value)]) -> Result<()> {
+        self.set_many_then(writes, |_| Ok(()))
+    }
+
+    /// Sets fields of any entities and runs `after` in the same SQLite transaction before committing.
+    pub(crate) fn set_many_then<F>(&mut self, writes: &[(&str, &str, Value)], after: F) -> Result<()>
+    where
+        F: FnOnce(&rusqlite::Transaction<'_>) -> Result<()>,
+    {
         let tx = self.conn.transaction()?;
         let mut seq: u64 = tx
-            .query_row("SELECT seq FROM clock WHERE device = ?1", [&self.device], |r| r.get::<_, i64>(0))
+            .prepare_cached("SELECT seq FROM clock WHERE device = ?1")?
+            .query_row([&self.device], |r| r.get::<_, i64>(0))
             .optional()?
             .unwrap_or(0) as u64;
         let mut last = self.last;
+        let mut gens = GenDelta::default();
         for (entity, field, value) in writes {
             seq += 1;
             last = tick(last, (self.now)());
@@ -212,40 +254,55 @@ impl Store {
                 field: field.to_string(),
                 value: value.clone(),
             };
-            apply(&tx, &op)?;
+            if apply(&tx, &op)? {
+                gens.record(&op.entity, &op.field);
+            }
             // Writing it here, after seeing both, settles it.
-            tx.execute("DELETE FROM conflicts WHERE entity = ?1 AND field = ?2", params![op.entity, op.field])?;
+            tx.prepare_cached("DELETE FROM conflicts WHERE entity = ?1 AND field = ?2")?
+                .execute(params![op.entity, op.field])?;
         }
-        tx.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('hlc', ?1)", [stamp(last, &self.device)])?;
+        tx.prepare_cached("INSERT OR REPLACE INTO meta (key, value) VALUES ('hlc', ?1)")?
+            .execute([stamp(last, &self.device)])?;
+        let next_mark_epoch = if gens.mark_index { self.mark_index_epoch.wrapping_add(1) } else { self.mark_index_epoch };
+        if gens.mark_index {
+            tx.prepare_cached("INSERT OR REPLACE INTO meta (key, value) VALUES ('mark_index_epoch', ?1)")?
+                .execute([next_mark_epoch.to_string()])?;
+        }
+        after(&tx)?;
         tx.commit()?;
         self.last = last;
+        if gens.rules {
+            self.rules_gen = self.rules_gen.wrapping_add(1);
+        }
+        if gens.color_rules {
+            self.color_rules_gen = self.color_rules_gen.wrapping_add(1);
+        }
+        if gens.script {
+            self.script_gen = self.script_gen.wrapping_add(1);
+        }
+        self.mark_index_epoch = next_mark_epoch;
         Ok(())
     }
 
     pub fn get(&self, entity: &str, field: &str) -> Result<Option<Value>> {
-        let text: Option<String> = self
-            .conn
-            .query_row("SELECT value FROM registers WHERE entity = ?1 AND field = ?2", [entity, field], |r| r.get(0))
-            .optional()?;
+        let mut stmt = self.conn.prepare_cached("SELECT value FROM registers WHERE entity = ?1 AND field = ?2")?;
+        let text: Option<String> = stmt.query_row([entity, field], |r| r.get(0)).optional()?;
         Ok(text.map(|t| serde_json::from_str(&t)).transpose()?)
     }
 
     /// Reads a strictly device-local JSON value (never participates in CRDT sync).
     pub fn local_get(&self, key: &str) -> Result<Option<Value>> {
-        let text: Option<String> = self
-            .conn
-            .query_row("SELECT value FROM local_kv WHERE key = ?1", [key], |r| r.get(0))
-            .optional()?;
+        let mut stmt = self.conn.prepare_cached("SELECT value FROM local_kv WHERE key = ?1")?;
+        let text: Option<String> = stmt.query_row([key], |r| r.get(0)).optional()?;
         Ok(text.map(|t| serde_json::from_str(&t)).transpose()?)
     }
 
     /// Writes a strictly device-local JSON value (never participates in CRDT sync).
     pub fn local_set(&mut self, key: &str, value: &Value) -> Result<()> {
         let json_str = serde_json::to_string(value)?;
-        self.conn.execute(
-            "INSERT OR REPLACE INTO local_kv (key, value) VALUES (?1, ?2)",
-            params![key, json_str],
-        )?;
+        self.conn
+            .prepare_cached("INSERT OR REPLACE INTO local_kv (key, value) VALUES (?1, ?2)")?
+            .execute(params![key, json_str])?;
         Ok(())
     }
 
@@ -281,16 +338,59 @@ impl Store {
 
     /// The stamp of a register's current value.
     pub fn stamp_of(&self, entity: &str, field: &str) -> Result<Option<String>> {
-        Ok(self
-            .conn
-            .query_row("SELECT hlc FROM registers WHERE entity = ?1 AND field = ?2", [entity, field], |r| r.get(0))
-            .optional()?)
+        let mut stmt = self.conn.prepare_cached("SELECT hlc FROM registers WHERE entity = ?1 AND field = ?2")?;
+        Ok(stmt.query_row([entity, field], |r| r.get(0)).optional()?)
     }
 
     /// The newest stamp among an entity's registers: changes whenever any of them does, here or
     /// by sync.
     pub fn last_stamp(&self, entity: &str) -> Result<Option<String>> {
-        Ok(self.conn.query_row("SELECT max(hlc) FROM registers WHERE entity = ?1", [entity], |r| r.get(0))?)
+        let mut stmt = self.conn.prepare_cached("SELECT max(hlc) FROM registers WHERE entity = ?1")?;
+        Ok(stmt.query_row([entity], |r| r.get(0))?)
+    }
+
+    /// Scans registers under `prefix`, yielding `(entity, field, parsed_value, hlc)` in entity order
+    /// without extra `stamp_of` queries.
+    pub(crate) fn visit_prefix_rows(
+        &self,
+        prefix: &str,
+        mut visit: impl FnMut(&str, &str, Value, &str),
+    ) -> Result<()> {
+        let upper = format!("{prefix}\u{FFFF}");
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT entity, field, value, hlc FROM registers WHERE entity >= ?1 AND entity < ?2 ORDER BY entity",
+        )?;
+        let mut rows = stmt.query([prefix, upper.as_str()])?;
+        while let Some(row) = rows.next()? {
+            let entity = row.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?;
+            let field = row.get_ref(1)?.as_str().map_err(rusqlite::Error::from)?;
+            let value_raw = row.get_ref(2)?.as_str().map_err(rusqlite::Error::from)?;
+            let hlc = row.get_ref(3)?.as_str().map_err(rusqlite::Error::from)?;
+            visit(entity, field, serde_json::from_str(value_raw)?, hlc);
+        }
+        Ok(())
+    }
+
+    /// Scans only two named fields under `prefix`, avoiding reading large unrelated fields.
+    pub(crate) fn visit_prefix_two_fields(
+        &self,
+        prefix: &str,
+        field_a: &str,
+        field_b: &str,
+        mut visit: impl FnMut(&str, &str, Value),
+    ) -> Result<()> {
+        let upper = format!("{prefix}\u{FFFF}");
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT entity, field, value FROM registers WHERE entity >= ?1 AND entity < ?2 AND (field = ?3 OR field = ?4) ORDER BY entity",
+        )?;
+        let mut rows = stmt.query(params![prefix, upper, field_a, field_b])?;
+        while let Some(row) = rows.next()? {
+            let entity = row.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?;
+            let field = row.get_ref(1)?.as_str().map_err(rusqlite::Error::from)?;
+            let value_raw = row.get_ref(2)?.as_str().map_err(rusqlite::Error::from)?;
+            visit(entity, field, serde_json::from_str(value_raw)?);
+        }
+        Ok(())
     }
 
     pub fn fields(&self, entity: &str) -> Result<BTreeMap<String, Value>> {
@@ -412,6 +512,7 @@ impl Store {
         let tx = self.conn.transaction()?;
         let mut applied = 0;
         let mut last = self.last;
+        let mut gens = GenDelta::default();
         let now = (self.now)();
         for op in &batch.ops {
             let Some(remote) = parse_hlc(&op.hlc) else {
@@ -426,6 +527,7 @@ impl Store {
             }
             if apply(&tx, op)? {
                 applied += 1;
+                gens.record(&op.entity, &op.field);
             }
         }
         // The batch held every operation the sender had beyond `since`, except ones that lost
@@ -437,9 +539,25 @@ impl Store {
                 bump_clock(&tx, device, *seq)?;
             }
         }
-        tx.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('hlc', ?1)", [stamp(last, &self.device)])?;
+        tx.prepare_cached("INSERT OR REPLACE INTO meta (key, value) VALUES ('hlc', ?1)")?
+            .execute([stamp(last, &self.device)])?;
+        let next_mark_epoch = if gens.mark_index { self.mark_index_epoch.wrapping_add(1) } else { self.mark_index_epoch };
+        if gens.mark_index {
+            tx.prepare_cached("INSERT OR REPLACE INTO meta (key, value) VALUES ('mark_index_epoch', ?1)")?
+                .execute([next_mark_epoch.to_string()])?;
+        }
         tx.commit()?;
         self.last = last;
+        if gens.rules {
+            self.rules_gen = self.rules_gen.wrapping_add(1);
+        }
+        if gens.color_rules {
+            self.color_rules_gen = self.color_rules_gen.wrapping_add(1);
+        }
+        if gens.script {
+            self.script_gen = self.script_gen.wrapping_add(1);
+        }
+        self.mark_index_epoch = next_mark_epoch;
         Ok(applied)
     }
 }
@@ -486,11 +604,36 @@ fn version_of(conn: &Connection) -> Result<Version> {
 }
 
 fn bump_clock(conn: &Connection, device: &str, seq: u64) -> Result<()> {
-    conn.execute(
+    conn.prepare_cached(
         "INSERT INTO clock (device, seq) VALUES (?1, ?2) ON CONFLICT (device) DO UPDATE SET seq = max(seq, excluded.seq)",
-        params![device, seq as i64],
-    )?;
+    )?
+    .execute(params![device, seq as i64])?;
     Ok(())
+}
+
+#[derive(Default)]
+struct GenDelta {
+    rules: bool,
+    color_rules: bool,
+    script: bool,
+    mark_index: bool,
+}
+
+impl GenDelta {
+    fn record(&mut self, entity: &str, field: &str) {
+        if entity.starts_with("rule/") {
+            self.rules = true;
+        }
+        if entity.starts_with("color_rule/") {
+            self.color_rules = true;
+        }
+        if (entity == "settings/script" && field == "default") || (entity.starts_with("book/") && field == "script") {
+            self.script = true;
+        }
+        if affects_mark_index(entity, field) {
+            self.mark_index = true;
+        }
+    }
 }
 
 /// Whether a winning register write can change any row in the local derived `mark_index`.
@@ -515,23 +658,24 @@ fn affects_mark_index(entity: &str, field: &str) -> bool {
 fn apply(conn: &Connection, op: &Op) -> Result<bool> {
     bump_clock(conn, &op.device, op.seq)?;
     let value = serde_json::to_string(&op.value)?;
-    let won = conn.execute(
-        "INSERT INTO registers (entity, field, value, hlc) VALUES (?1, ?2, ?3, ?4)
-         ON CONFLICT (entity, field) DO UPDATE SET value = excluded.value, hlc = excluded.hlc
-         WHERE excluded.hlc > registers.hlc",
-        params![op.entity, op.field, value, op.hlc],
-    )? > 0;
+    let won = conn
+        .prepare_cached(
+            "INSERT INTO registers (entity, field, value, hlc) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (entity, field) DO UPDATE SET value = excluded.value, hlc = excluded.hlc
+             WHERE excluded.hlc > registers.hlc",
+        )?
+        .execute(params![op.entity, op.field, value, op.hlc])?
+        > 0;
     if won {
-        conn.execute("DELETE FROM ops WHERE entity = ?1 AND field = ?2", params![op.entity, op.field])?;
-        conn.execute(
+        conn.prepare_cached("DELETE FROM ops WHERE entity = ?1 AND field = ?2")?
+            .execute(params![op.entity, op.field])?;
+        conn.prepare_cached(
             "INSERT OR REPLACE INTO ops (device, seq, hlc, entity, field, value) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![op.device, op.seq as i64, op.hlc, op.entity, op.field, value],
-        )?;
+        )?
+        .execute(params![op.device, op.seq as i64, op.hlc, op.entity, op.field, value])?;
         if affects_mark_index(&op.entity, &op.field) {
-            conn.execute(
-                "INSERT OR REPLACE INTO meta (key, value) VALUES ('mark_index_state', 'dirty')",
-                [],
-            )?;
+            conn.prepare_cached("INSERT OR REPLACE INTO meta (key, value) VALUES ('mark_index_state', 'dirty')")?
+                .execute([])?;
         }
     }
     Ok(won)

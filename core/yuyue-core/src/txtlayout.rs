@@ -176,6 +176,9 @@ impl YuyueCore {
         let after = Flat::read(&dir, &new)?;
         self.carry_over(book_id, &old, &new, &before, &after, move_notes)?;
         lock(&self.manifests).insert(book_id.to_string(), std::sync::Arc::new(new.clone()));
+        let _ = lock(&self.store).local_delete(&crate::companion::coverage::rev_local_key(book_id));
+        self.companion.clear_book_caches(book_id);
+        self.invalidate_section_html_cache(book_id);
         Ok(new)
     }
 

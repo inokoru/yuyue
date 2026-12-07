@@ -407,12 +407,20 @@ struct CachedEpub {
     mtime: std::time::SystemTime,
     archive: Archive,
     encrypted: HashSet<String>,
+    /// Bounded LRU of decompressed embedded fonts & stylesheets so repeated chapter loads
+    /// never re-decompress multi-MB publisher fonts from `original.epub`.
+    cached_assets: Vec<(String, Vec<u8>)>,
+    cached_asset_bytes: usize,
 }
 
+const MAX_CACHED_ASSET_BYTES: usize = 32 * 1024 * 1024;
+
 /// Small LRU cache of open EPUB ZIP indices so on-demand `/book/<id>/r/<path>` serving reads
-/// images directly from `original.epub` without reparsing the central directory per page.
-fn epub_cache() -> &'static std::sync::Mutex<Vec<CachedEpub>> {
-    static CACHE: LazyLock<std::sync::Mutex<Vec<CachedEpub>>> = LazyLock::new(|| std::sync::Mutex::new(Vec::new()));
+/// images/fonts directly from `original.epub` without reparsing the central directory per page.
+/// Each entry holds its own `Mutex` so concurrent decompression doesn't block cache lookup.
+fn epub_cache() -> &'static std::sync::Mutex<Vec<std::sync::Arc<std::sync::Mutex<CachedEpub>>>> {
+    static CACHE: LazyLock<std::sync::Mutex<Vec<std::sync::Arc<std::sync::Mutex<CachedEpub>>>>> =
+        LazyLock::new(|| std::sync::Mutex::new(Vec::new()));
     &CACHE
 }
 
@@ -420,25 +428,64 @@ fn with_cached_epub<T>(epub_path: &Path, f: impl FnOnce(&mut CachedEpub) -> T) -
     let meta = std::fs::metadata(epub_path).ok()?;
     let len = meta.len();
     let mtime = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
-    let mut cache = epub_cache().lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(pos) = cache.iter().position(|c| c.path == epub_path && c.len == len && c.mtime == mtime) {
-        let mut entry = cache.remove(pos);
-        let out = f(&mut entry);
-        cache.push(entry);
-        return Some(out);
+    let entry_arc = {
+        let mut cache = epub_cache().lock().unwrap_or_else(|e| e.into_inner());
+        let found = cache.iter().position(|c| {
+            let g = c.lock().unwrap_or_else(|e| e.into_inner());
+            g.path == epub_path && g.len == len && g.mtime == mtime
+        });
+        if let Some(pos) = found {
+            let entry = cache.remove(pos);
+            cache.push(entry.clone());
+            Some(entry)
+        } else {
+            cache.retain(|c| c.lock().unwrap_or_else(|e| e.into_inner()).path != epub_path);
+            None
+        }
+    };
+    if let Some(arc) = entry_arc {
+        let mut guard = arc.lock().unwrap_or_else(|e| e.into_inner());
+        return Some(f(&mut guard));
     }
-    cache.retain(|c| c.path != epub_path);
     let mut archive = Archive::open(epub_path).ok()?;
     let encrypted = read_encryption(&mut archive)
         .map(|e| e.entries.into_keys().map(|k| normalize_archive_key(&k)).collect())
         .unwrap_or_default();
-    let mut entry = CachedEpub { path: epub_path.to_path_buf(), len, mtime, archive, encrypted };
-    let out = f(&mut entry);
+    let entry_arc = std::sync::Arc::new(std::sync::Mutex::new(CachedEpub {
+        path: epub_path.to_path_buf(),
+        len,
+        mtime,
+        archive,
+        encrypted,
+        cached_assets: Vec::new(),
+        cached_asset_bytes: 0,
+    }));
+    let out = {
+        let mut guard = entry_arc.lock().unwrap_or_else(|e| e.into_inner());
+        f(&mut guard)
+    };
+    let mut cache = epub_cache().lock().unwrap_or_else(|e| e.into_inner());
+    cache.retain(|c| c.lock().unwrap_or_else(|e| e.into_inner()).path != epub_path);
     if cache.len() >= 4 {
         cache.remove(0);
     }
-    cache.push(entry);
+    cache.push(entry_arc);
     Some(out)
+}
+
+fn is_cacheable_asset_path(key: &str) -> bool {
+    key.ends_with(".woff2")
+        || key.ends_with(".woff")
+        || key.ends_with(".ttf")
+        || key.ends_with(".otf")
+        || key.ends_with(".ttc")
+        || key.ends_with(".css")
+}
+
+/// Evicts any cached open ZIP handle under `dir` so Windows can delete or replace book files.
+pub(crate) fn evict_cached_under(dir: &Path) {
+    let mut cache = epub_cache().lock().unwrap_or_else(|e| e.into_inner());
+    cache.retain(|c| !c.lock().unwrap_or_else(|e| e.into_inner()).path.starts_with(dir));
 }
 
 /// Reads a resource entry directly from `original.epub` on demand. Entries listed in
@@ -448,9 +495,23 @@ pub(crate) fn read_cached_resource(epub_path: &Path, resource: &str) -> Option<V
     safe_relative(resource)?;
     let key = normalize_archive_key(resource);
     with_cached_epub(epub_path, |entry| {
+        if let Some(pos) = entry.cached_assets.iter().position(|(k, _)| k == &key) {
+            let item = entry.cached_assets.remove(pos);
+            let bytes = item.1.clone();
+            entry.cached_assets.push(item);
+            return Some(bytes);
+        }
         let bytes = entry.archive.read_direct(resource).ok()?;
         if entry.encrypted.contains(&key) && !is_known_asset_header(&bytes) {
             return None;
+        }
+        if is_cacheable_asset_path(&key) && bytes.len() <= MAX_CACHED_ASSET_BYTES {
+            while entry.cached_asset_bytes + bytes.len() > MAX_CACHED_ASSET_BYTES && !entry.cached_assets.is_empty() {
+                let evicted = entry.cached_assets.remove(0);
+                entry.cached_asset_bytes = entry.cached_asset_bytes.saturating_sub(evicted.1.len());
+            }
+            entry.cached_asset_bytes += bytes.len();
+            entry.cached_assets.push((key, bytes.clone()));
         }
         Some(bytes)
     })?
@@ -682,13 +743,14 @@ fn sha1(data: &[u8]) -> [u8; 20] {
     out
 }
 
-/// True when a markup entry is unreadable binary ciphertext rather than HTML, XML or plain text.
-/// Decrypted ("脱壳") EPUBs often leave `META-INF/encryption.xml` behind while the spine files are
-/// already plain UTF-8 markup; checking the bytes lets those open while catching real DRM.
-fn is_encrypted_markup(bytes: &[u8], flagged: bool) -> bool {
+/// Checks whether a markup entry is unreadable binary ciphertext, while reusing the parsed
+/// XHTML DOM (when valid) so `read_document` never decodes and parses the same chapter twice.
+/// Returns `None` if encrypted, `Some(Some(root))` if valid XHTML was parsed, or `Some(None)` if
+/// plaintext HTML needing HTML5 parsing.
+fn check_markup_or_parse(bytes: &[u8], flagged: bool) -> Option<Option<Element>> {
     let trimmed = bytes.trim_ascii();
     if trimmed.is_empty() {
-        return false;
+        return Some(None);
     }
     let utf16_no_bom = bytes.starts_with(b"<\0") || bytes.starts_with(b"\0<");
     let has_bom = encoding_rs::Encoding::for_bom(bytes).is_some();
@@ -699,8 +761,8 @@ fn is_encrypted_markup(bytes: &[u8], flagged: bool) -> bool {
     } else {
         decode_markup(bytes)
     };
-    if dom::parse_xhtml(&text).is_ok() {
-        return false;
+    if let Ok(root) = dom::parse_xhtml(&text) {
+        return Some(Some(root));
     }
     let lower = text.to_ascii_lowercase();
     let has_tag = [
@@ -719,13 +781,18 @@ fn is_encrypted_markup(bytes: &[u8], flagged: bool) -> bool {
         sample.iter().filter(|&&b| matches!(b, 0x00..=0x08 | 0x0b | 0x0c | 0x0e..=0x1f)).count()
     };
     let total = sample.len().max(1);
-    if has_tag {
-        return binary_controls * 20 > total;
-    }
-    if binary_controls * 50 > total {
-        return true;
-    }
-    flagged && std::str::from_utf8(bytes).is_err()
+    let encrypted = if has_tag {
+        binary_controls * 20 > total
+    } else if binary_controls * 50 > total {
+        true
+    } else {
+        flagged && std::str::from_utf8(bytes).is_err()
+    };
+    if encrypted { None } else { Some(None) }
+}
+
+fn is_encrypted_markup(bytes: &[u8], flagged: bool) -> bool {
+    check_markup_or_parse(bytes, flagged).is_none()
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -895,9 +962,17 @@ fn find_package(archive: &mut Archive) -> Result<String> {
 /// 简介: the book's own description (`dc:description`), its markup taken out. Read from the
 /// kept original when asked for, so books imported before it was wanted have one too.
 pub fn description(path: &Path) -> Result<Option<String>> {
-    let mut archive = Archive::open(path)?;
-    let opf = find_package(&mut archive)?;
-    let root = dom::parse_xml(&decode_markup(&archive.read(&opf)?)).map_err(CoreError::bad_book)?;
+    let opf_bytes = if let Some(res) = with_cached_epub(path, |entry| -> Result<Vec<u8>> {
+        let opf = find_package(&mut entry.archive)?;
+        entry.archive.read(&opf)
+    }) {
+        res?
+    } else {
+        let mut archive = Archive::open(path)?;
+        let opf = find_package(&mut archive)?;
+        archive.read(&opf)?
+    };
+    let root = dom::parse_xml(&decode_markup(&opf_bytes)).map_err(CoreError::bad_book)?;
     let Some(metadata) = root.child_elements().find(|e| e.name == "metadata") else { return Ok(None) };
     let Some(el) = metadata.find(&|e| e.name == "description") else { return Ok(None) };
     let raw = el.text_content();
@@ -1363,11 +1438,11 @@ fn read_docs(
                 Err(e) => return Err(e),
             };
             let flagged = encryption.drm_marked || matches!(encryption.entries.get(&item.path), Some(None));
-            if is_encrypted_markup(&bytes, flagged) {
+            let Some(parsed_root) = check_markup_or_parse(&bytes, flagged) else {
                 encrypted_docs += 1;
                 continue;
-            }
-            read_document(&bytes, &item.path, package_dir, archive, *linear, docs.len(), &mut inline)
+            };
+            read_document(&bytes, parsed_root, &item.path, package_dir, archive, *linear, docs.len(), &mut inline)
         } else {
             continue;
         };
@@ -1387,6 +1462,7 @@ fn read_docs(
 
 fn read_document(
     bytes: &[u8],
+    parsed_root: Option<Element>,
     path: &str,
     package_dir: &str,
     archive: &Archive,
@@ -1394,7 +1470,7 @@ fn read_document(
     index: usize,
     inline: &mut Vec<(String, String)>,
 ) -> Doc {
-    let root = dom::parse_markup(&decode_markup(bytes));
+    let root = parsed_root.unwrap_or_else(|| dom::parse_markup(&decode_markup(bytes)));
     let mut styles = Vec::new();
     if let Some(head) = root.first_child("head") {
         for e in head.child_elements() {

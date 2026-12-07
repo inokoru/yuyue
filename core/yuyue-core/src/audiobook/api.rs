@@ -125,13 +125,91 @@ pub struct BookSentence {
     pub sentence: u32,
 }
 
+/// Pre-indexed wrapper around `SyncMap` so 6.7–10Hz playback ticks (`audiobook_moment`,
+/// `audiobook_pause_savings`, `audiobook_sentence_bounds`) run in O(log N) without allocating or
+/// sorting all sentences on every tick.
+pub struct IndexedSyncMap {
+    pub map: std::sync::Arc<SyncMap>,
+    /// Row indices sorted by `t0_ms` for `Auto | Spread | User`.
+    timed: Vec<usize>,
+    /// Pre-sorted long pauses `(start_s, end_s)` matching `fromlisten::long_pauses(map, 0.0)`.
+    long_pauses: Vec<(f64, f64)>,
+    /// Suffix sums of `(b - a - PAUSE_KEPT)` for `long_pauses[i..]`.
+    pause_suffix_savings: Vec<f64>,
+}
+
+impl IndexedSyncMap {
+    fn new(map: SyncMap) -> Self {
+        let mut timed: Vec<usize> = (0..map.rows.len())
+            .filter(|&i| matches!(map.rows[i].by, SyncBy::Auto | SyncBy::Spread | SyncBy::User))
+            .collect();
+        timed.sort_by_key(|&i| map.rows[i].t0_ms);
+        let long_pauses = super::fromlisten::long_pauses(&map, 0.0);
+        let mut pause_suffix_savings = vec![0.0; long_pauses.len() + 1];
+        for i in (0..long_pauses.len()).rev() {
+            let (a, b) = long_pauses[i];
+            pause_suffix_savings[i] = pause_suffix_savings[i + 1] + (b - a - super::fromlisten::PAUSE_KEPT);
+        }
+        Self {
+            map: std::sync::Arc::new(map),
+            timed,
+            long_pauses,
+            pause_suffix_savings,
+        }
+    }
+
+    fn time_to_loc(&self, t: f64) -> SyncHit {
+        let ms = (t * 1000.0).max(0.0) as u32;
+        if let Some(i) = self.map.extras.iter().position(|e| t >= e.t0 && t < e.t1) {
+            return SyncHit::Extra { index: i as u32 };
+        }
+        let k = self.timed.partition_point(|&i| self.map.rows[i].t0_ms <= ms);
+        if k == 0 {
+            return SyncHit::Nothing;
+        }
+        let r = &self.map.rows[self.timed[k - 1]];
+        if ms < r.t1_ms {
+            let through = (ms - r.t0_ms) as f32 / (r.t1_ms - r.t0_ms).max(1) as f32;
+            SyncHit::Sentence { section: r.section, sentence: r.sentence, through }
+        } else {
+            SyncHit::Gap { section: r.section, sentence: r.sentence }
+        }
+    }
+
+    fn pause_skip_at(&self, seconds: f64) -> Option<f64> {
+        let half = super::fromlisten::PAUSE_KEPT / 2.0;
+        let from = (seconds - 10.0).max(0.0);
+        let start = self.long_pauses.partition_point(|&(_, b)| b < from);
+        for &(a, b) in &self.long_pauses[start..] {
+            if a + half > seconds {
+                break;
+            }
+            if seconds >= a + half && seconds < b {
+                let to = b - half;
+                if to > seconds + 0.05 {
+                    return Some(to);
+                }
+            }
+        }
+        None
+    }
+
+    fn pause_savings_from(&self, seconds: f64) -> f64 {
+        let from_ms = (seconds.max(0.0) * 1000.0) as u32;
+        let idx = self.long_pauses.partition_point(|&(_, b)| ((b * 1000.0).round() as u32) < from_ms);
+        self.pause_suffix_savings[idx]
+    }
+}
+
 #[derive(Default)]
 pub struct AudiobookRuntime {
     pub caps: AudiobookCaps,
     pub inflight: HashSet<String>,
     pub failures: HashMap<String, u32>,
-    /// Maps from today's lay-outs, by recording, with the stamp they were made at.
-    pub derived: HashMap<String, (String, std::sync::Arc<SyncMap>)>,
+    /// Pre-indexed maps by recording, with the stamp they were made at.
+    pub derived: HashMap<String, (String, std::sync::Arc<IndexedSyncMap>)>,
+    /// Cached skip settings by recording, keyed by `audiobook/<id>.skip` HLC stamp.
+    pub skip_cache: HashMap<String, (String, SkipSettings)>,
 }
 
 pub type AudiobookState = Mutex<AudiobookRuntime>;
@@ -416,10 +494,16 @@ impl YuyueCore {
 
     /// The map the player and the page go by: the new pipeline's, else today's lay-out graded.
     /// Kept between calls (the player asks several times a second) until either changes.
-    fn map_of(&self, id: &str) -> Result<Option<std::sync::Arc<SyncMap>>> {
+    fn indexed_map_of(&self, id: &str) -> Result<Option<std::sync::Arc<IndexedSyncMap>>> {
         let stamp = {
             let store = lock(&self.store);
-            format!("{}|{}", store.last_stamp(&entity(id))?.unwrap_or_default(), store.last_stamp(&format!("listen/{id}"))?.unwrap_or_default())
+            let ent = entity(id);
+            format!(
+                "{}|{}|{}",
+                store.stamp_of(&ent, "map")?.unwrap_or_default(),
+                store.stamp_of(&ent, "book")?.unwrap_or_default(),
+                store.last_stamp(&format!("listen/{id}"))?.unwrap_or_default(),
+            )
         };
         if let Some((s, m)) = lock(&self.audiobook).derived.get(id)
             && *s == stamp {
@@ -442,9 +526,13 @@ impl YuyueCore {
             }),
         };
         let Some(map) = map else { return Ok(None) };
-        let m = std::sync::Arc::new(map);
-        lock(&self.audiobook).derived.insert(id.to_string(), (stamp, m.clone()));
-        Ok(Some(m))
+        let indexed = std::sync::Arc::new(IndexedSyncMap::new(map));
+        lock(&self.audiobook).derived.insert(id.to_string(), (stamp, indexed.clone()));
+        Ok(Some(indexed))
+    }
+
+    fn map_of(&self, id: &str) -> Result<Option<std::sync::Arc<SyncMap>>> {
+        Ok(self.indexed_map_of(id)?.map(|im| im.map.clone()))
     }
 
     /// Windows the fine pass has still to do: the model is here, and they're neither done nor
@@ -762,29 +850,25 @@ impl YuyueCore {
     /// Everything the player asks each tick: where `seconds` is, and where to go instead under
     /// this recording's settings.
     pub fn audiobook_moment(&self, book_id: String, seconds: f64) -> Result<AudiobookMoment> {
-        let Some(m) = self.map_of(&book_id)? else { return Ok(AudiobookMoment { hit: SyncHit::Nothing, skip_to: None, extra: None }) };
+        let Some(indexed) = self.indexed_map_of(&book_id)? else {
+            return Ok(AudiobookMoment { hit: SyncHit::Nothing, skip_to: None, extra: None });
+        };
         let s = self.audiobook_skip_settings(book_id)?;
-        let hit = m.time_to_loc(seconds);
+        let hit = indexed.time_to_loc(seconds);
         let extra = match &hit {
-            SyncHit::Extra { index } => m.extras.get(*index as usize).cloned(),
+            SyncHit::Extra { index } => indexed.map.extras.get(*index as usize).cloned(),
             _ => None,
         };
         let mut skip_to = extra.as_ref().and_then(|e| skip_past(e, seconds, &s));
         if skip_to.is_none() && s.shorten_pauses {
-            // Into a long pause by half of what's kept: on to half before its end.
-            let half = super::fromlisten::PAUSE_KEPT / 2.0;
-            skip_to = super::fromlisten::long_pauses(&m, seconds - 10.0)
-                .into_iter()
-                .find(|(a, b)| seconds >= a + half && seconds < *b)
-                .map(|(_, b)| b - half)
-                .filter(|to| *to > seconds + 0.05);
+            skip_to = indexed.pause_skip_at(seconds);
         }
         Ok(AudiobookMoment { hit, skip_to, extra })
     }
 
     /// Seconds 缩短停顿 would save from `seconds` to the end.
     pub fn audiobook_pause_savings(&self, book_id: String, seconds: f64) -> Result<f64> {
-        Ok(self.map_of(&book_id)?.map(|m| super::fromlisten::long_pauses(&m, seconds).iter().map(|(a, b)| b - a - super::fromlisten::PAUSE_KEPT).sum()).unwrap_or(0.0))
+        Ok(self.indexed_map_of(&book_id)?.map(|im| im.pause_savings_from(seconds)).unwrap_or(0.0))
     }
 
     /// 这本已经省了…: seconds 缩短停顿 has saved on this recording so far.
@@ -858,11 +942,24 @@ impl YuyueCore {
     }
 
     pub fn audiobook_skip_settings(&self, book_id: String) -> Result<SkipSettings> {
-        Ok(lock(&self.store).get(&entity(&book_id), "skip")?.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default())
+        let stamp = lock(&self.store).stamp_of(&entity(&book_id), "skip")?.unwrap_or_default();
+        if let Some((cached_stamp, cached)) = lock(&self.audiobook).skip_cache.get(&book_id)
+            && *cached_stamp == stamp
+        {
+            return Ok(cached.clone());
+        }
+        let val: SkipSettings = lock(&self.store)
+            .get(&entity(&book_id), "skip")?
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or_default();
+        lock(&self.audiobook).skip_cache.insert(book_id, (stamp, val.clone()));
+        Ok(val)
     }
 
     pub fn audiobook_set_skip_settings(&self, book_id: String, s: SkipSettings) -> Result<()> {
-        lock(&self.store).set(&entity(&book_id), "skip", serde_json::to_value(s).unwrap_or(Value::Null))
+        lock(&self.store).set(&entity(&book_id), "skip", serde_json::to_value(&s).unwrap_or(Value::Null))?;
+        lock(&self.audiobook).skip_cache.remove(&book_id);
+        Ok(())
     }
 
     /// 人声检测 on the app's measure of loudness: `levels` in dB, `frame_seconds` apart, from
@@ -1053,7 +1150,9 @@ impl YuyueCore {
             written?;
             std::fs::write(dir.join("s").join(format!("{section}.html")), html)?;
             crate::companion::coverage::cancel_book_turns(self, &book, false);
+            let _ = lock(&self.store).local_delete(&crate::companion::coverage::rev_local_key(&book));
             self.companion.clear_book_caches(&book);
+            self.invalidate_section_html_cache(&book);
         }
         Ok(made)
     }

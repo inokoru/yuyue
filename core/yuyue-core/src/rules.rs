@@ -9,6 +9,7 @@
 //! after the ones for every book, each list from the top down.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use regex::{NoExpand, Regex};
 use serde::{Deserialize, Serialize};
@@ -81,6 +82,12 @@ impl Rules {
     }
 
     pub(crate) fn apply(&self, text: &str) -> String {
+        if self.0.is_empty() {
+            return match self.1 {
+                Some(script) => script.convert(text),
+                None => text.to_string(),
+            };
+        }
         let mut out = text.to_string();
         for (re, with, regex) in &self.0 {
             out = if *regex { re.replace_all(&out, with.as_str()) } else { re.replace_all(&out, NoExpand(with)) }.into_owned();
@@ -98,6 +105,14 @@ impl Rules {
     pub(crate) fn apply_html(&self, html: &str) -> String {
         if self.is_empty() {
             return html.to_string();
+        }
+        // Fast path when only 简繁 conversion is active (no regex/replace rules):
+        // script conversion is character/phrase-level and does not need BTreeMap/redistribute
+        // when text nodes are converted directly outside <code>/<pre>.
+        if self.0.is_empty() {
+            if let Some(script) = self.1 {
+                return apply_script_only_html(html, script);
+            }
         }
         let tokens = tokenize(html);
         // Each sentence run's text pieces: ((sentence, segment_run), vec of (token, plain text)).
@@ -172,6 +187,43 @@ impl Rules {
             None => text.to_string(),
         }
     }
+}
+
+/// Fast path for 简繁 conversion without replace rules: converts text tokens directly in a single
+/// pass while skipping `<code>`/`<pre>` subtrees and pure-ASCII/whitespace tokens.
+fn apply_script_only_html(html: &str, script: Script) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut code_depth: usize = 0;
+    let mut pre_depth: usize = 0;
+    let mut rest = html;
+    while !rest.is_empty() {
+        if rest.starts_with('<') {
+            let end = rest.find('>').map_or(rest.len(), |e| e + 1);
+            let raw = &rest[..end];
+            if is_open_tag(raw, "code") {
+                code_depth += 1;
+            } else if is_close_tag(raw, "code") {
+                code_depth = code_depth.saturating_sub(1);
+            } else if is_open_tag(raw, "pre") {
+                pre_depth += 1;
+            } else if is_close_tag(raw, "pre") {
+                pre_depth = pre_depth.saturating_sub(1);
+            }
+            out.push_str(raw);
+            rest = &rest[end..];
+        } else {
+            let end = rest.find('<').unwrap_or(rest.len());
+            let raw = &rest[..end];
+            if code_depth > 0 || pre_depth > 0 || raw.is_ascii() {
+                out.push_str(raw);
+            } else {
+                let converted = script.convert(&unescape(raw));
+                crate::dom::escape_text(&converted, &mut out);
+            }
+            rest = &rest[end..];
+        }
+    }
+    out
 }
 
 /// Spreads a sentence's new text over its old pieces: the common start and end stay in the
@@ -543,17 +595,34 @@ impl YuyueCore {
     }
 
     /// What runs on a book: the rules for every book, then its own; the 只改朗读 ones only for
-    /// the voice. A rule that no longer compiles is skipped.
-    pub(crate) fn rules_for(&self, book: &str, speech: bool) -> Result<Rules> {
+    /// the voice. A rule that no longer compiles is skipped. Cached per `(book, speech)` against
+    /// `(rules_gen, script_gen)`.
+    pub(crate) fn rules_for(&self, book: &str, speech: bool) -> Result<Arc<Rules>> {
+        let rev = {
+            let s = lock(&self.store);
+            (s.rules_gen(), s.script_gen())
+        };
+        let key = (book.to_string(), speech);
+        if let Some((cached_rev, cached)) = lock(&self.rules_cache).get(&key) {
+            if *cached_rev == rev {
+                return Ok(cached.clone());
+            }
+        }
         let all = self.all_rules()?;
         let ordered = all.iter().filter(|r| r.book.is_none()).chain(all.iter().filter(|r| r.book.as_deref() == Some(book)));
-        Ok(Rules(
+        let built = Arc::new(Rules(
             ordered
                 .filter(|r| r.enabled && (speech || !r.speech_only))
                 .filter_map(|r| Some((compile(r).ok()?, r.replace.clone(), r.regex)))
                 .collect(),
             self.effective_script(book)?,
-        ))
+        ));
+        let mut cache = lock(&self.rules_cache);
+        if cache.len() >= 32 && !cache.contains_key(&key) {
+            cache.clear();
+        }
+        cache.insert(key, (rev, built.clone()));
+        Ok(built)
     }
 
     /// A book's own 简繁 choice, when it has one. `None` means it follows `default_script`.
@@ -570,7 +639,7 @@ impl YuyueCore {
     /// The library-wide default only applies to Chinese books (`zh*`), so non-Chinese
     /// books (e.g. Japanese Kanji or English books with quotes) stay untouched unless
     /// explicitly overridden per book.
-    fn effective_script(&self, book: &str) -> Result<Option<Script>> {
+    pub(crate) fn effective_script(&self, book: &str) -> Result<Option<Script>> {
         match self.script_override(book)? {
             Some(explicit) => Ok(explicit),
             None => {
@@ -596,7 +665,10 @@ pub enum Script {
 }
 
 impl Script {
-    fn convert(self, text: &str) -> String {
+    pub(crate) fn convert(self, text: &str) -> String {
+        if text.is_ascii() {
+            return text.to_string();
+        }
         let to = match self {
             Script::Simplified => zhconv::Variant::ZhHans,
             Script::Traditional => zhconv::Variant::ZhHant,

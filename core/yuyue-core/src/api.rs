@@ -287,6 +287,14 @@ pub struct YuyueCore {
     pub(crate) word_index: Mutex<Option<crate::words::BookWordIndex>>,
     /// Each book's 剧本 cast, read once from the whole book.
     pub(crate) casts: Mutex<HashMap<String, Arc<crate::script::Cast>>>,
+    /// Cached compiled replace+script rules per `(book_id, speech)`, keyed by `(rules_gen, script_gen)`.
+    pub(crate) rules_cache: Mutex<HashMap<(String, bool), ((u64, u64), Arc<crate::rules::Rules>)>>,
+    /// Cached compiled color rules per `book_id`, keyed by `color_rules_gen`.
+    pub(crate) color_rules_cache: Mutex<HashMap<String, (u64, Arc<Vec<crate::color_rules::PreparedColorRule>>)>>,
+    /// Small LRU cache of transformed section HTML shared between `section_document` and `section_color_layers`.
+    pub(crate) section_html_cache: Mutex<Vec<((String, u32, u64, u64), Arc<String>)>>,
+    /// Cached `@font-face` CSS keyed by sorted font filenames in `fonts/`.
+    pub(crate) font_faces_cache: Mutex<Option<(Vec<String>, Arc<String>)>>,
     /// 声剧: each book's rules work, this device's abilities, the tasks out.
     pub(crate) drama: crate::drama::api::DramaState,
     /// 有声书: tasks out.
@@ -329,7 +337,9 @@ impl YuyueCore {
         }
         Ok(Arc::new(YuyueCore {
             books_dir, store: Mutex::new(store), manifests: Default::default(), word_index: Default::default(),
-            casts: Default::default(), drama: Default::default(), audiobook: Default::default(),
+            casts: Default::default(), rules_cache: Default::default(), color_rules_cache: Default::default(),
+            section_html_cache: Default::default(), font_faces_cache: Default::default(),
+            drama: Default::default(), audiobook: Default::default(),
             companion: Default::default(), import_notices: Default::default(),
         }))
     }
@@ -431,16 +441,88 @@ impl YuyueCore {
     }
 
     /// The library, most recently opened first.
+    /// Batch-loads `book/`, `shelf`, `progress/`, `device/`, and `tag/` in one lock acquisition
+    /// and reads `book.json` without triggering synchronous library-wide `book::reimport()`.
     pub fn books(&self) -> Result<Vec<BookSummary>> {
-        let (fields, mut memberships) = {
+        let (fields, mut memberships, mut latest_progress, mut tags_by_book) = {
             let store = lock(&self.store);
-            (store.entities("book/")?, crate::shelf::collections_by_book(&store, None)?)
+            let book_fields = store.entities("book/")?;
+            let memberships = crate::shelf::collections_by_book(&store, None)?;
+            let me = store.device().to_string();
+
+            let mut device_names: HashMap<String, String> = HashMap::new();
+            store.visit_prefix_rows("device/", |entity, field, value, _| {
+                if field == "name" {
+                    if let (Some(id), Some(name)) = (entity.strip_prefix("device/"), value.as_str()) {
+                        device_names.insert(id.to_string(), name.to_string());
+                    }
+                }
+            })?;
+
+            // Latest progress per book ordered by HLC stamp (exact match to `all_progress().next()`).
+            let mut latest_progress: HashMap<String, (String, Progress)> = HashMap::new();
+            store.visit_prefix_rows("progress/", |entity, field, p, hlc| {
+                if field != "position" {
+                    return;
+                }
+                let Some((book_id, device)) = entity.strip_prefix("progress/").and_then(|r| r.split_once('/')) else {
+                    return;
+                };
+                let replace = latest_progress.get(book_id).is_none_or(|(best_hlc, _)| hlc > best_hlc.as_str());
+                if replace {
+                    let prog = Progress {
+                        position: Position {
+                            section: p["section"].as_u64().unwrap_or(0) as u32,
+                            sentence: p["sentence"].as_u64().unwrap_or(0) as u32,
+                        },
+                        fraction: p["fraction"].as_f64().unwrap_or(0.0),
+                        device: device.to_string(),
+                        device_name: device_names.get(device).cloned(),
+                        this_device: device == me,
+                        at: p["at"].as_i64().unwrap_or(0),
+                    };
+                    latest_progress.insert(book_id.to_string(), (hlc.to_string(), prog));
+                }
+            })?;
+
+            // Active tags per book sorted by `(since_hlc, tag)` (exact match to `tracking::tags_of`).
+            let mut raw_tags: HashMap<(String, String), (bool, String)> = HashMap::new();
+            store.visit_prefix_rows("tag/", |entity, field, value, hlc| {
+                let Some((book_id, tag)) = entity.strip_prefix("tag/").and_then(|r| r.split_once('/')) else {
+                    return;
+                };
+                let entry = raw_tags.entry((book_id.to_string(), tag.to_string())).or_insert((false, String::new()));
+                match field {
+                    "on" => entry.0 = value == json!(true),
+                    "since" => entry.1 = hlc.to_string(),
+                    _ => {}
+                }
+            })?;
+            let mut grouped_tags: HashMap<String, Vec<(String, String)>> = HashMap::new();
+            for ((book_id, tag), (on, since)) in raw_tags {
+                if on {
+                    grouped_tags.entry(book_id).or_default().push((since, tag));
+                }
+            }
+            let mut tags_by_book: HashMap<String, Vec<String>> = HashMap::with_capacity(grouped_tags.len());
+            for (book_id, mut list) in grouped_tags {
+                list.sort();
+                tags_by_book.insert(book_id, list.into_iter().map(|(_, t)| t).collect());
+            }
+
+            (book_fields, memberships, latest_progress, tags_by_book)
         };
-        let mut books = Vec::new();
+
+        let mut books = Vec::with_capacity(fields.len());
         for (entity, fields) in fields {
             if fields.get("deleted") == Some(&json!(true)) { continue; }
             let Some(id) = entity.strip_prefix("book/") else { continue };
-            books.push(self.summary_from_fields(id, fields, memberships.remove(id).unwrap_or_default())?);
+            let record = crate::tracking::is_record(&fields);
+            let manifest = if record { None } else { self.manifest_for_shelf(id).ok() };
+            let latest = latest_progress.remove(id).map(|(_, p)| p);
+            let tags = tags_by_book.remove(id).unwrap_or_default();
+            let collections = memberships.remove(id).unwrap_or_default();
+            books.push(self.build_summary(id, fields, collections, manifest, latest, tags));
         }
         books.sort_by_key(|b| std::cmp::Reverse(b.opened_at.unwrap_or(0).max(b.added_at)));
         Ok(books)
@@ -449,7 +531,11 @@ impl YuyueCore {
     pub fn book(&self, id: String) -> Result<BookDetail> {
         let m = self.manifest(&id)?;
         // Chapter titles in the book's chosen script (简繁转换), as its pages are.
-        let rules = self.rules_for(&id, false)?;
+        let script = self.effective_script(&id)?;
+        let conv = |t: &str| match script {
+            Some(sc) => sc.convert(t),
+            None => t.to_string(),
+        };
         Ok(BookDetail {
             summary: self.summary(&id)?,
             start: m.start,
@@ -458,7 +544,7 @@ impl YuyueCore {
                 .iter()
                 .enumerate()
                 .map(|(i, s)| SectionSummary {
-                    title: s.title.as_deref().map(|t| rules.convert(t)),
+                    title: s.title.as_deref().map(&conv),
                     kind: section_kind(s.kind),
                     linear: s.linear,
                     continued: s.continued,
@@ -474,7 +560,7 @@ impl YuyueCore {
                 .toc
                 .iter()
                 .map(|e| TocItem {
-                    title: rules.convert(&e.title),
+                    title: conv(&e.title),
                     depth: e.depth,
                     section: e.section,
                     anchor: e.anchor.clone(),
@@ -545,6 +631,7 @@ impl YuyueCore {
         for id in deleted {
             lock(&self.manifests).remove(&id);
             let dir = self.book_dir(&id)?;
+            crate::epub::evict_cached_under(&dir);
             if dir.exists() {
                 std::fs::remove_dir_all(dir)?;
                 n += 1;
@@ -566,7 +653,7 @@ impl YuyueCore {
         if section as usize >= m.sections.len() {
             return Err(CoreError::not_found("section"));
         }
-        let content = self.rules_for(&book_id, false)?.apply_html(&book::section_html(&self.book_dir(&book_id)?, section)?);
+        let content = self.transformed_section_html(&book_id, section)?;
         let html = document::section_document(&m, section, &content, &self.page_settings(&book_id, &geometry)?);
         let faces = self.font_faces();
         Ok(if faces.is_empty() { html } else { html.replacen("</head>", &format!("<style>{faces}</style>\n</head>"), 1) })
@@ -618,14 +705,16 @@ impl YuyueCore {
         let now = now_ms();
         let mut store = lock(&self.store);
         let entity = format!("progress/{book_id}/{}", store.device());
-        let value = json!({ "section": position.section, "sentence": position.sentence, "fraction": fraction, "at": now });
-        store.set(&entity, "position", value)?;
         let book = format!("book/{book_id}");
-        store.set(&book, "openedAt", json!(now))?;
-        // The day it was begun, the first time it's read anywhere.
-        if store.get(&book, "startedAt")?.is_none_or(|v| v.is_null()) {
-            store.set(&book, "startedAt", json!(now))?;
+        let value = json!({ "section": position.section, "sentence": position.sentence, "fraction": fraction, "at": now });
+        let needs_started = store.get(&book, "startedAt")?.is_none_or(|v| v.is_null());
+        let mut writes: Vec<(&str, &str, Value)> = Vec::with_capacity(3);
+        writes.push((entity.as_str(), "position", value));
+        writes.push((book.as_str(), "openedAt", json!(now)));
+        if needs_started {
+            writes.push((book.as_str(), "startedAt", json!(now)));
         }
+        store.set_many(&writes)?;
         Ok(())
     }
 
@@ -837,6 +926,8 @@ impl YuyueCore {
             // A TXT may be read another way now; its manifest is checked again when next needed.
             lock(&self.manifests).clear();
             lock(&self.casts).clear();
+            lock(&self.section_html_cache).clear();
+            lock(&self.audiobook).skip_cache.clear();
             self.forget_all_drama();
             self.companion.clear_caches();
             // Spec §6: Immediately invalidate active companion turns narrowed or deleted remotely.
@@ -914,6 +1005,53 @@ impl YuyueCore {
         Ok(m)
     }
 
+    /// Lightweight manifest load for shelf listing: never triggers synchronous `book::reimport()`
+    /// or TXT rebuilds during cold startup. Full migration runs lazily when `manifest()` is called
+    /// upon opening the book.
+    fn manifest_for_shelf(&self, id: &str) -> Result<Arc<Manifest>> {
+        if let Some(m) = lock(&self.manifests).get(id) {
+            return Ok(m.clone());
+        }
+        let dir = self.book_dir(id)?;
+        let m = Arc::new(book::load(&dir)?);
+        let up_to_date = m.version == book::FORMAT_VERSION || matches!(m.format, Format::Audio | Format::Podcast);
+        if up_to_date && m.format != Format::Txt {
+            lock(&self.manifests).insert(id.to_string(), m.clone());
+        }
+        Ok(m)
+    }
+
+    pub(crate) fn transformed_section_html(&self, book_id: &str, section: u32) -> Result<Arc<String>> {
+        let (rules_gen, script_gen) = {
+            let s = lock(&self.store);
+            (s.rules_gen(), s.script_gen())
+        };
+        let key = (book_id.to_string(), section, rules_gen, script_gen);
+        {
+            let mut cache = lock(&self.section_html_cache);
+            if let Some(pos) = cache.iter().position(|(k, _)| *k == key) {
+                let item = cache.remove(pos);
+                let out = item.1.clone();
+                cache.push(item);
+                return Ok(out);
+            }
+        }
+        let raw = book::section_html(&self.book_dir(book_id)?, section)?;
+        let rules = self.rules_for(book_id, false)?;
+        let transformed = Arc::new(if rules.is_empty() { raw } else { rules.apply_html(&raw) });
+        let mut cache = lock(&self.section_html_cache);
+        cache.retain(|(k, _)| !(k.0 == book_id && k.1 == section));
+        if cache.len() >= 8 {
+            cache.remove(0);
+        }
+        cache.push((key, transformed.clone()));
+        Ok(transformed)
+    }
+
+    pub(crate) fn invalidate_section_html_cache(&self, book_id: &str) {
+        lock(&self.section_html_cache).retain(|(k, _)| k.0 != book_id);
+    }
+
     pub(crate) fn summary(&self, id: &str) -> Result<BookSummary> {
         let store = lock(&self.store);
         let fields = store.fields(&format!("book/{id}"))?;
@@ -926,9 +1064,23 @@ impl YuyueCore {
         let record = crate::tracking::is_record(&fields);
         // A book kept as a record reads as one even where its files are still waiting to go.
         let manifest = if record { None } else { self.manifest(id).ok() };
+        let latest = self.all_progress(id)?.into_iter().next();
+        let tags = crate::tracking::tags_of(&lock(&self.store), id)?;
+        Ok(self.build_summary(id, fields, collections, manifest, latest, tags))
+    }
+
+    fn build_summary(
+        &self,
+        id: &str,
+        fields: BTreeMap<String, Value>,
+        collections: Vec<String>,
+        manifest: Option<Arc<Manifest>>,
+        latest: Option<Progress>,
+        tags: Vec<String>,
+    ) -> BookSummary {
+        let record = crate::tracking::is_record(&fields);
         let text = |k: &str| fields.get(k).and_then(Value::as_str).map(str::to_string);
         let manual = crate::tracking::manual_of(&fields);
-        let latest = self.all_progress(id)?.into_iter().next();
         let progress = match (&manual, &latest) {
             (Some(m), _) if record || latest.is_none() => m.fraction(),
             (_, Some(p)) => p.fraction,
@@ -949,8 +1101,7 @@ impl YuyueCore {
             (None, Some("podcast")) => BookFormat::Podcast,
             (None, _) => BookFormat::Epub,
         };
-        let tags = crate::tracking::tags_of(&lock(&self.store), id)?;
-        Ok(BookSummary {
+        BookSummary {
             id: id.to_string(),
             // What the user typed in 编辑信息 wins over what the file says.
             title: text("titleEdit")
@@ -985,7 +1136,7 @@ impl YuyueCore {
             tags,
             started_at: fields.get("startedAt").and_then(Value::as_i64),
             manual,
-        })
+        }
     }
 
     /// Every device's position in a book, most recent first.
@@ -1059,9 +1210,21 @@ impl YuyueCore {
         self.books_dir.parent().map(|p| p.join("fonts")).unwrap_or_else(|| self.books_dir.join("../fonts"))
     }
 
-    /// `@font-face` for each font in the fonts folder (`fonts::faces_css`).
-    fn font_faces(&self) -> String {
-        crate::fonts::faces_css(&self.fonts_path())
+    /// `@font-face` for each font in the fonts folder (`fonts::faces_css`), cached by directory listing.
+    fn font_faces(&self) -> Arc<String> {
+        let dir = self.fonts_path();
+        let files = crate::fonts::list_font_files(&dir);
+        {
+            let guard = lock(&self.font_faces_cache);
+            if let Some((cached_files, css)) = guard.as_ref() {
+                if *cached_files == files {
+                    return css.clone();
+                }
+            }
+        }
+        let css = Arc::new(crate::fonts::faces_css_for_files(&dir, &files));
+        *lock(&self.font_faces_cache) = Some((files, css.clone()));
+        css
     }
 
     fn try_serve(&self, path: &str, geometry: &PageGeometry) -> Result<Served> {
@@ -1564,6 +1727,72 @@ mod tests {
         assert!(!html.contains("--yy-font:"), "{html}");
         assert!(html.contains(r#"style="font-family: 'BookKai'""#), "{html}");
         let _ = std::fs::remove_file(&epub);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_progress_does_not_invalidate_companion_text_cache() {
+        let dir = temp("perf-cov-cache");
+        let core = YuyueCore::open(dir.clone(), "Test".into(), "windows".into()).unwrap();
+        let book = core.import_book(fixture("beiying.txt")).unwrap();
+        let snap1 = crate::companion::coverage::load_book_text(&core, &book.id).unwrap();
+        let ptr1 = Arc::as_ptr(&snap1);
+
+        // Repeated page turns / progress writes must NOT invalidate the companion text cache.
+        for s in 0..5 {
+            core.save_progress(book.id.clone(), Position { section: 0, sentence: s }).unwrap();
+        }
+        let snap2 = crate::companion::coverage::load_book_text(&core, &book.id).unwrap();
+        assert_eq!(ptr1, Arc::as_ptr(&snap2), "save_progress must not bust companion text_cache");
+
+        // Revision lookup and span recording should stay consistent and fast.
+        let rev = core.book_text_revision(book.id.clone()).unwrap();
+        assert_eq!(rev, snap1.revision);
+        let changed = core
+            .record_read_spans(
+                book.id.clone(),
+                rev.digest.clone(),
+                vec![crate::companion::span::TextSpan {
+                    section: 0,
+                    start: crate::notes::TextPoint { sentence: 0, offset: 0 },
+                    end: crate::notes::TextPoint { sentence: 0, offset: 5 },
+                }],
+            )
+            .unwrap();
+        assert!(changed);
+        drop(core);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn books_shelf_does_not_reimport_older_format_version() {
+        let dir = temp("perf-shelf-lazy-reimport");
+        let core = YuyueCore::open(dir.clone(), "Test".into(), "windows".into()).unwrap();
+        let book = core.import_book(fixture("beiying.txt")).unwrap();
+        let book_json = Path::new(&dir).join("books").join(&book.id).join("book.json");
+        drop(core);
+
+        // Simulate an older FORMAT_VERSION manifest on disk.
+        let mut raw: Value = serde_json::from_str(&std::fs::read_to_string(&book_json).unwrap()).unwrap();
+        raw["version"] = json!(book::FORMAT_VERSION.saturating_sub(1));
+        std::fs::write(&book_json, serde_json::to_string_pretty(&raw).unwrap()).unwrap();
+
+        let core = YuyueCore::open(dir.clone(), "Test".into(), "windows".into()).unwrap();
+        let listed = core.books().unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, book.id);
+        let after_books: Value = serde_json::from_str(&std::fs::read_to_string(&book_json).unwrap()).unwrap();
+        assert_eq!(
+            after_books["version"].as_u64(),
+            Some(book::FORMAT_VERSION.saturating_sub(1) as u64),
+            "books() must not trigger synchronous reimport on shelf load"
+        );
+
+        // Opening the book still lazily migrates to the current FORMAT_VERSION.
+        let _ = core.book(book.id.clone()).unwrap();
+        let after_open: Value = serde_json::from_str(&std::fs::read_to_string(&book_json).unwrap()).unwrap();
+        assert_eq!(after_open["version"].as_u64(), Some(book::FORMAT_VERSION as u64));
+        drop(core);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

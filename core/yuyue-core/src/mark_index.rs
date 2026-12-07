@@ -16,8 +16,7 @@ use crate::api::{YuyueCore, lock};
 use crate::book::Manifest;
 use crate::error::Result;
 use crate::notes::{Mark, MarkRef, MarkStyle, TextPoint, live, mark_from};
-use crate::rules::Rules;
-use crate::store::{MARK_INDEX_READY_STATE, Store};
+use crate::store::MARK_INDEX_READY_STATE;
 
 /// Ordering for `query_mark_index`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -174,7 +173,7 @@ pub(crate) fn chapter_title_for(
     manifest: &Manifest,
     section: u32,
     start_sentence: u32,
-    rules: Option<&Rules>,
+    script: Option<crate::rules::Script>,
 ) -> Option<String> {
     let same_section: Vec<_> = manifest
         .toc
@@ -204,8 +203,8 @@ pub(crate) fn chapter_title_for(
         .map(str::trim)
         .filter(|s| !s.is_empty())?;
 
-    let converted = match rules {
-        Some(r) => r.convert(raw),
+    let converted = match script {
+        Some(sc) => sc.convert(raw),
         None => raw.to_string(),
     };
     let trimmed = converted.trim();
@@ -307,15 +306,13 @@ fn build_where_clause(
 }
 
 fn set_ready(conn: &rusqlite::Connection) -> Result<()> {
-    conn.execute(
-        "INSERT OR REPLACE INTO meta (key, value) VALUES ('mark_index_state', ?1)",
-        [MARK_INDEX_READY_STATE],
-    )?;
+    conn.prepare_cached("INSERT OR REPLACE INTO meta (key, value) VALUES ('mark_index_state', ?1)")?
+        .execute([MARK_INDEX_READY_STATE])?;
     Ok(())
 }
 
-pub(crate) fn upsert_mark_row_ready(
-    store: &mut Store,
+pub(crate) fn upsert_mark_row_in_tx(
+    tx: &rusqlite::Transaction<'_>,
     book_id: &str,
     book_title: &str,
     book_authors: &[String],
@@ -323,77 +320,68 @@ pub(crate) fn upsert_mark_row_ready(
     mark: &Mark,
 ) -> Result<()> {
     let row = MarkIndexRow::new(book_id, book_title, book_authors, chapter_title, mark);
-    let tx = store.conn_mut().transaction()?;
-    tx.execute(
+    tx.prepare_cached(
         "INSERT OR REPLACE INTO mark_index (
             book_id, mark_id, book_title, book_authors_json, section, chapter_title,
             start_sentence, start_offset, end_sentence, end_offset,
             text, note, style, at, heard, search_text
         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
-        params![
-            row.book_id,
-            row.mark_id,
-            row.book_title,
-            row.book_authors_json,
-            row.section as i64,
-            row.chapter_title,
-            row.start_sentence as i64,
-            row.start_offset as i64,
-            row.end_sentence as i64,
-            row.end_offset as i64,
-            row.text,
-            row.note,
-            row.style,
-            row.at,
-            if row.heard { 1i64 } else { 0i64 },
-            row.search_text,
-        ],
-    )?;
-    set_ready(&tx)?;
-    tx.commit()?;
-    Ok(())
+    )?
+    .execute(params![
+        row.book_id,
+        row.mark_id,
+        row.book_title,
+        row.book_authors_json,
+        row.section as i64,
+        row.chapter_title,
+        row.start_sentence as i64,
+        row.start_offset as i64,
+        row.end_sentence as i64,
+        row.end_offset as i64,
+        row.text,
+        row.note,
+        row.style,
+        row.at,
+        if row.heard { 1i64 } else { 0i64 },
+        row.search_text,
+    ])?;
+    set_ready(tx)
 }
 
-pub(crate) fn update_mark_style_ready(store: &mut Store, book_id: &str, mark_id: &str, style: MarkStyle) -> Result<()> {
-    let tx = store.conn_mut().transaction()?;
-    tx.execute(
-        "UPDATE mark_index SET style = ?1 WHERE book_id = ?2 AND mark_id = ?3",
-        params![style.name(), book_id, mark_id],
-    )?;
-    set_ready(&tx)?;
-    tx.commit()?;
-    Ok(())
+pub(crate) fn update_mark_style_in_tx(
+    tx: &rusqlite::Transaction<'_>,
+    book_id: &str,
+    mark_id: &str,
+    style: MarkStyle,
+) -> Result<()> {
+    tx.prepare_cached("UPDATE mark_index SET style = ?1 WHERE book_id = ?2 AND mark_id = ?3")?
+        .execute(params![style.name(), book_id, mark_id])?;
+    set_ready(tx)
 }
 
-pub(crate) fn update_mark_note_ready(
-    store: &mut Store,
+pub(crate) fn update_mark_note_in_tx(
+    tx: &rusqlite::Transaction<'_>,
     book_id: &str,
     mark_id: &str,
     note: Option<&str>,
 ) -> Result<()> {
-    let tx = store.conn_mut().transaction()?;
     let existing: Option<(String, String, String, String)> = tx
-        .query_row(
+        .prepare_cached(
             "SELECT book_title, book_authors_json, chapter_title, text FROM mark_index WHERE book_id = ?1 AND mark_id = ?2",
-            params![book_id, mark_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-        )
+        )?
+        .query_row(params![book_id, mark_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
         .optional()?;
     if let Some((book_title, authors_json, chapter_title, text)) = existing {
         let authors: Vec<String> = serde_json::from_str(&authors_json).unwrap_or_default();
         let search_text = build_search_text(&book_title, &authors, &chapter_title, &text, note);
-        tx.execute(
-            "UPDATE mark_index SET note = ?1, search_text = ?2 WHERE book_id = ?3 AND mark_id = ?4",
-            params![note, search_text, book_id, mark_id],
-        )?;
+        tx.prepare_cached("UPDATE mark_index SET note = ?1, search_text = ?2 WHERE book_id = ?3 AND mark_id = ?4")?
+            .execute(params![note, search_text, book_id, mark_id])?;
     }
-    set_ready(&tx)?;
-    tx.commit()?;
-    Ok(())
+    set_ready(tx)
 }
 
-pub(crate) fn update_mark_range_ready(
-    store: &mut Store,
+pub(crate) fn update_mark_range_in_tx(
+    tx: &rusqlite::Transaction<'_>,
     book_id: &str,
     mark_id: &str,
     start: TextPoint,
@@ -401,67 +389,58 @@ pub(crate) fn update_mark_range_ready(
     text: &str,
     chapter_title: Option<&str>,
 ) -> Result<()> {
-    let tx = store.conn_mut().transaction()?;
     let existing: Option<(String, String, String, Option<String>)> = tx
-        .query_row(
+        .prepare_cached(
             "SELECT book_title, book_authors_json, chapter_title, note FROM mark_index WHERE book_id = ?1 AND mark_id = ?2",
-            params![book_id, mark_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-        )
+        )?
+        .query_row(params![book_id, mark_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
         .optional()?;
     if let Some((book_title, authors_json, old_chapter, note)) = existing {
         let authors: Vec<String> = serde_json::from_str(&authors_json).unwrap_or_default();
         let chapter = chapter_title.map(|c| c.trim().to_string()).unwrap_or(old_chapter);
         let search_text = build_search_text(&book_title, &authors, &chapter, text, note.as_deref());
-        tx.execute(
+        tx.prepare_cached(
             "UPDATE mark_index
              SET chapter_title = ?1, start_sentence = ?2, start_offset = ?3,
                  end_sentence = ?4, end_offset = ?5, text = ?6, search_text = ?7
              WHERE book_id = ?8 AND mark_id = ?9",
-            params![
-                chapter,
-                start.sentence as i64,
-                start.offset as i64,
-                end.sentence as i64,
-                end.offset as i64,
-                text,
-                search_text,
-                book_id,
-                mark_id,
-            ],
-        )?;
+        )?
+        .execute(params![
+            chapter,
+            start.sentence as i64,
+            start.offset as i64,
+            end.sentence as i64,
+            end.offset as i64,
+            text,
+            search_text,
+            book_id,
+            mark_id,
+        ])?;
     }
-    set_ready(&tx)?;
-    tx.commit()?;
-    Ok(())
+    set_ready(tx)
 }
 
-pub(crate) fn delete_mark_row_ready(store: &mut Store, book_id: &str, mark_id: &str) -> Result<()> {
-    let tx = store.conn_mut().transaction()?;
-    tx.execute(
-        "DELETE FROM mark_index WHERE book_id = ?1 AND mark_id = ?2",
-        params![book_id, mark_id],
-    )?;
-    set_ready(&tx)?;
-    tx.commit()?;
-    Ok(())
+pub(crate) fn delete_mark_row_in_tx(tx: &rusqlite::Transaction<'_>, book_id: &str, mark_id: &str) -> Result<()> {
+    tx.prepare_cached("DELETE FROM mark_index WHERE book_id = ?1 AND mark_id = ?2")?
+        .execute(params![book_id, mark_id])?;
+    set_ready(tx)
 }
 
-pub(crate) fn delete_mark_rows_ready(store: &mut Store, refs: &[MarkRef]) -> Result<()> {
-    let tx = store.conn_mut().transaction()?;
+pub(crate) fn delete_mark_rows_in_tx(tx: &rusqlite::Transaction<'_>, refs: &[MarkRef]) -> Result<()> {
     {
         let mut stmt = tx.prepare_cached("DELETE FROM mark_index WHERE book_id = ?1 AND mark_id = ?2")?;
         for r in refs {
             stmt.execute(params![r.book, r.id])?;
         }
     }
-    set_ready(&tx)?;
-    tx.commit()?;
-    Ok(())
+    set_ready(tx)
 }
 
-pub(crate) fn update_marks_style_ready(store: &mut Store, refs: &[MarkRef], style: MarkStyle) -> Result<()> {
-    let tx = store.conn_mut().transaction()?;
+pub(crate) fn update_marks_style_in_tx(
+    tx: &rusqlite::Transaction<'_>,
+    refs: &[MarkRef],
+    style: MarkStyle,
+) -> Result<()> {
     let style_name = style.name();
     {
         let mut stmt = tx.prepare_cached("UPDATE mark_index SET style = ?1 WHERE book_id = ?2 AND mark_id = ?3")?;
@@ -469,9 +448,7 @@ pub(crate) fn update_marks_style_ready(store: &mut Store, refs: &[MarkRef], styl
             stmt.execute(params![style_name, r.book, r.id])?;
         }
     }
-    set_ready(&tx)?;
-    tx.commit()?;
-    Ok(())
+    set_ready(tx)
 }
 
 impl YuyueCore {
@@ -484,8 +461,8 @@ impl YuyueCore {
             return None;
         }
         let manifest = self.manifest(book_id).ok()?;
-        let rules = self.rules_for(book_id, false).ok();
-        chapter_title_for(&manifest, section, start_sentence, rules.as_ref())
+        let script = self.effective_script(book_id).ok().flatten();
+        chapter_title_for(&manifest, section, start_sentence, script)
     }
 
     /// Ensures the local derived `mark_index` table matches the live CRDT registers.
@@ -504,9 +481,9 @@ impl YuyueCore {
     /// Returns the total number of indexed highlights.
     pub fn rebuild_mark_index(&self) -> Result<u32> {
         for attempt in 0..2 {
-            let (before_hlc, book_entities, mark_entities) = {
+            let (before_epoch, book_entities, mark_entities) = {
                 let store = lock(&self.store);
-                (store.meta_get("hlc")?, store.entities("book/")?, store.entities("mark/")?)
+                (store.mark_index_epoch(), store.entities("book/")?, store.entities("mark/")?)
             };
 
             let mut live_books: HashMap<String, BTreeMap<String, Value>> = HashMap::new();
@@ -540,19 +517,19 @@ impl YuyueCore {
                 let Some(book_fields) = live_books.get(&book_id) else { continue };
                 let record = crate::tracking::is_record(book_fields);
                 let manifest: Option<Arc<Manifest>> = if record { None } else { self.manifest(&book_id).ok() };
-                let rules: Option<Rules> = if manifest.is_some() { self.rules_for(&book_id, false).ok() } else { None };
+                let script = if manifest.is_some() { self.effective_script(&book_id).ok().flatten() } else { None };
                 let (book_title, book_authors) = resolve_book_meta(book_fields, manifest.as_deref());
                 for mark in marks {
                     let chapter = manifest
                         .as_deref()
-                        .and_then(|m| chapter_title_for(m, mark.section, mark.start.sentence, rules.as_ref()));
+                        .and_then(|m| chapter_title_for(m, mark.section, mark.start.sentence, script));
                     rows.push(MarkIndexRow::new(&book_id, &book_title, &book_authors, chapter.as_deref(), &mark));
                 }
             }
 
             let count = rows.len().min(u32::MAX as usize) as u32;
             let mut store = lock(&self.store);
-            let after_hlc = store.meta_get("hlc")?;
+            let after_epoch = store.mark_index_epoch();
             let tx = store.conn_mut().transaction()?;
             tx.execute("DELETE FROM mark_index", [])?;
             {
@@ -584,7 +561,7 @@ impl YuyueCore {
                     ])?;
                 }
             }
-            if before_hlc == after_hlc {
+            if before_epoch == after_epoch {
                 set_ready(&tx)?;
                 tx.commit()?;
                 return Ok(count);

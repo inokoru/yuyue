@@ -1017,7 +1017,8 @@ pub(crate) fn authorized_subheading_for(
     target_sentence: u32,
 ) -> Option<String> {
     let sents = text.sentences.get(section as usize)?;
-    let blocks = &text.section_structures.get(section as usize)?.blocks;
+    let structure = text.section_structure(section as usize);
+    let blocks = &structure.blocks;
     if blocks.len() != sents.len() {
         return None;
     }
@@ -1053,7 +1054,7 @@ pub(crate) fn extract_authorized_subheadings(
     max_items: usize,
 ) -> Vec<String> {
     let Some(sents) = text.sentences.get(section as usize) else { return Vec::new() };
-    let Some(structure) = text.section_structures.get(section as usize) else { return Vec::new() };
+    let structure = text.section_structure(section as usize);
     let blocks = &structure.blocks;
     if blocks.len() != sents.len() || authorized_spans.is_empty() {
         return Vec::new();

@@ -11,7 +11,7 @@ use crate::api::Position;
 use crate::companion::coverage::{BookTextSnapshot, safe_section_label};
 use crate::companion::index::{TermIndex, candidate_sections_in_authorized};
 use crate::companion::span::{TextSpan, slice_span_with_points, span_contains_point};
-use crate::companion::structure::{SectionStructure, authorized_subheading_for, format_span_markdown};
+use crate::companion::structure::{authorized_subheading_for, format_span_markdown};
 use crate::notes::TextPoint;
 
 /// Maximum hits returned by `search_book`.
@@ -565,9 +565,8 @@ pub(crate) fn read_authorized_passage(
         start: points[lo],
         end: points[hi],
     };
-    let empty_structure = SectionStructure::default();
-    let structure = text.section_structures.get(section as usize).unwrap_or(&empty_structure);
-    let formatted = format_span_markdown(sents, structure, &slice_span);
+    let structure = text.section_structure(section as usize);
+    let formatted = format_span_markdown(sents, &structure, &slice_span);
     let slice_text: String = if formatted.is_empty() {
         chars[lo..hi].iter().collect()
     } else {
