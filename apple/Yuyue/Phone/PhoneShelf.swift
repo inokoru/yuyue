@@ -45,7 +45,13 @@ struct PhoneShelf: View {
     @State private var showing: String?
     @State private var addingBook = false
     @State private var deletingRecord: BookSummary?
+    private struct BatchCollectionPick: Identifiable {
+        let id = UUID()
+        let bookIDs: [String]
+    }
+
     @State private var picking: BookSummary?
+    @State private var batchPicking: BatchCollectionPick?
     @State private var selecting = false
     @State private var selected: Set<String> = []
     @AppStorage("shelf.showProgress") private var showProgress = true
@@ -285,6 +291,17 @@ struct PhoneShelf: View {
         }
         .sheet(item: $picking) { book in
             CollectionPicker(library: library, bookID: book.id) { picking = nil }
+                .frame(maxWidth: .infinity)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+                .presentationBackground(YYColor.bg)
+        }
+        .sheet(item: $batchPicking, onDismiss: {
+            let visibleIDs = Set(shown.map(\.id))
+            selected.formIntersection(visibleIDs)
+            if shown.isEmpty { stopSelecting() }
+        }) { pick in
+            CollectionPicker(library: library, bookIDs: pick.bookIDs) { batchPicking = nil }
                 .frame(maxWidth: .infinity)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
@@ -1201,8 +1218,13 @@ struct PhoneShelf: View {
     // MARK: 多选
 
     private var selectionBar: some View {
-        let books = library.books.filter { selected.contains($0.id) }
+        let books = shown.filter { selected.contains($0.id) }
         return HStack(spacing: 0) {
+            barButton(String(localized: "加入合集"), "rectangle.stack") {
+                let ids = books.map(\.id)
+                guard !ids.isEmpty else { return }
+                batchPicking = BatchCollectionPick(bookIDs: ids)
+            }
             barButton(String(localized: "标为读完"), "checkmark") {
                 for book in books { library.setFinished(book, true) }
                 stopSelecting()
@@ -1224,7 +1246,8 @@ struct PhoneShelf: View {
         .disabled(books.isEmpty)
         .padding(.horizontal, 8)
         .modifier(CapsuleGlass())
-        .padding(.horizontal, 60)
+        .frame(maxWidth: 420)
+        .padding(.horizontal, 24)
         .padding(.bottom, 8)
         .transition(YYMotion.reduce ? .opacity : .move(edge: .bottom).combined(with: .opacity))
     }
@@ -1233,9 +1256,13 @@ struct PhoneShelf: View {
         Button(action: action) {
             VStack(spacing: 3) {
                 Image(systemName: symbol).font(.yy(size: 17))
-                Text(title).font(.caption2)
+                Text(title)
+                    .font(.caption2)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
             }
             .foregroundStyle(danger ? YYColor.danger : YYColor.t1)
+            .padding(.horizontal, 4)
             .frame(maxWidth: .infinity)
             .frame(height: 54)
             .contentShape(.rect)

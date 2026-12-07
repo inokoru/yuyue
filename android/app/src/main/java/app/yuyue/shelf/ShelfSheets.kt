@@ -99,18 +99,38 @@ internal fun IconPicker(c: uniffi.yuyue_core.BookCollection, dismiss: () -> Unit
     )
 }
 
+private enum class PickState { None, Partial, All }
+
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun ChoiceRow(name: String, icon: androidx.compose.ui.graphics.vector.ImageVector, count: Int, on: Boolean, onLong: (() -> Unit)? = null, onClick: () -> Unit) {
+private fun ChoiceRow(
+    name: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    count: Int,
+    state: PickState,
+    onLong: (() -> Unit)? = null,
+    onClick: () -> Unit,
+) {
     Row(
         Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLong).padding(vertical = YY.s(10)),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(YY.s(10)),
     ) {
         Icon(icon, null, tint = YY.c.t2, modifier = Modifier.size(YY.s(16)))
-        Text(name, style = YY.font(11.5f, if (on) FontWeight.SemiBold else FontWeight.Normal), color = YY.c.t1, maxLines = 1, modifier = Modifier.weight(1f))
+        Text(
+            name,
+            style = YY.font(11.5f, if (state != PickState.None) FontWeight.SemiBold else FontWeight.Normal),
+            color = YY.c.t1,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
         Text("$count", style = YY.font(10.5f, tnum = true), color = YY.c.t3)
-        if (on) Icon(Icons.check, null, tint = YY.tint.accent, modifier = Modifier.size(YY.s(13)))
+        when (state) {
+            PickState.All -> Icon(Icons.check, null, tint = YY.tint.accent, modifier = Modifier.size(YY.s(13)))
+            PickState.Partial -> Icon(Icons.minus, null, tint = YY.tint.accent, modifier = Modifier.size(YY.s(13)))
+            PickState.None -> {}
+        }
     }
 }
 
@@ -223,36 +243,75 @@ fun Field(value: String, placeholder: String, onChange: (String) -> Unit) {
 }
 
 /** 加入合集: the book's 合集 ticked; a tap puts it in or takes it out; a name makes a new one. */
+@Composable
+fun CollectionPickerSheet(library: Library, bookID: String, dismiss: () -> Unit) =
+    CollectionPickerSheet(library, listOf(bookID), dismiss)
+
+/** 加入合集: supports single or multiple books; partial membership shows a dash, tapping puts all in or takes all out. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun CollectionPickerSheet(library: Library, bookID: String, dismiss: () -> Unit) {
+fun CollectionPickerSheet(library: Library, bookIDs: List<String>, dismiss: () -> Unit) {
+    val ids = remember(bookIDs) { bookIDs.distinct() }
+    val idSet = remember(ids) { ids.toSet() }
+    val isBatch = ids.size > 1
     var query by remember { mutableStateOf("") }
-    val book = library.books.firstOrNull { it.id == bookID }
-    val mine = book?.collections?.toSet() ?: emptySet()
+    val books = library.books.filter { it.id in idSet }
+    val subtitle = if (isBatch) t("已选 %lld 本", ids.size) else books.firstOrNull()?.title
     ModalBottomSheet(dismiss, sheetState = rememberModalBottomSheetState(), containerColor = YY.c.bg, dragHandle = { YYSheetDragHandle() }) {
-        Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 28.dp)) {
-            Text(t("加入合集"), style = YY.font(14f, FontWeight.Bold), color = YY.c.t1, modifier = Modifier.padding(start = 4.dp, bottom = 10.dp))
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 28.dp)) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(t("加入合集"), style = YY.font(14f, FontWeight.Bold), color = YY.c.t1)
+                    if (!subtitle.isNullOrBlank()) {
+                        Text(subtitle, style = YY.font(11f, tnum = isBatch), color = YY.c.t3, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                if (isBatch) {
+                    YYButton(t("完成"), ButtonKind.Main, ButtonSize.Small, onClick = dismiss)
+                }
+            }
             YYGroup {
                 row { YYField(t("找合集"), 44f) { Field(query, t("搜索或新建合集")) { query = it } } }
             }
             Spacer(Modifier.size(12.dp))
-            val shown = library.collections.filter { query.isBlank() || it.name.contains(query.trim(), ignoreCase = true) }
+            val trimmed = query.trim()
+            val shown = library.collections.filter { trimmed.isEmpty() || it.name.contains(trimmed, ignoreCase = true) }
             YYGroup {
                 for (c in shown) {
                     row {
-                        val inside = c.id in mine
-                        ChoiceRow(c.name, app.yuyue.library.CollectionIcon.of(c), c.count.toInt(), inside) { library.setBook(bookID, c.id, !inside) }
-                    }
-                }
-                if (query.isNotBlank() && library.collections.none { it.name == query.trim() }) {
-                    row {
-                        Row(Modifier.fillMaxWidth().clickable { library.createCollection(query.trim(), bookID); query = "" }.padding(vertical = YY.s(10)), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(YY.s(10))) {
-                            Icon(Icons.add, null, tint = YY.tint.accent, modifier = Modifier.size(YY.s(16)))
-                            Text(t("新建合集“%@”", query.trim()), style = YY.font(11.5f, FontWeight.SemiBold), color = YY.tint.accent)
+                        val memberCount = books.count { c.id in it.collections }
+                        val state = when {
+                            books.isNotEmpty() && memberCount == books.size -> PickState.All
+                            memberCount > 0 -> PickState.Partial
+                            else -> PickState.None
+                        }
+                        ChoiceRow(c.name, app.yuyue.library.CollectionIcon.of(c), c.count.toInt(), state) {
+                            if (ids.isNotEmpty()) library.setBooks(ids, c.id, state != PickState.All)
                         }
                     }
                 }
-                if (shown.isEmpty() && query.isBlank()) row { YYRow(t("输入名称即可新建合集")) }
+                if (trimmed.isNotEmpty() && library.collections.none { it.name.equals(trimmed, ignoreCase = true) }) {
+                    row {
+                        Row(
+                            Modifier.fillMaxWidth().clickable {
+                                if (ids.isNotEmpty()) {
+                                    library.createCollection(trimmed, ids)
+                                    query = ""
+                                }
+                            }.padding(vertical = YY.s(10)),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(YY.s(10)),
+                        ) {
+                            Icon(Icons.add, null, tint = YY.tint.accent, modifier = Modifier.size(YY.s(16)))
+                            Text(t("新建合集“%@”", trimmed), style = YY.font(11.5f, FontWeight.SemiBold), color = YY.tint.accent)
+                        }
+                    }
+                }
+                if (shown.isEmpty() && trimmed.isEmpty()) row { YYRow(t("输入名称即可新建合集")) }
             }
         }
     }

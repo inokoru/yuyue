@@ -154,6 +154,7 @@ fun ShelfScreen(
     var selected by remember { mutableStateOf(setOf<String>()) }
     var editing by remember { mutableStateOf<BookSummary?>(null) }
     var picking by remember { mutableStateOf<BookSummary?>(null) }
+    var batchPicking by remember { mutableStateOf<List<String>?>(null) }
     var addingBook by remember { mutableStateOf(false) }
     var progressStatus by rememberSaveable { mutableStateOf(ReadingStatus.READING) }
     val sort = ShelfSort.of(sortKey)
@@ -516,12 +517,17 @@ fun ShelfScreen(
             AnimatedVisibility(selecting, enter = YYMotion.barIn(false, YYMotion.isReduceMotion()), exit = YYMotion.barOut(false, YYMotion.isReduceMotion())) {
                 SelectionBar(
                     enabled = selected.isNotEmpty(),
+                    collect = {
+                        val ids = shown.map { it.id }.filter { it in selected }
+                        if (ids.isNotEmpty()) batchPicking = ids
+                    },
                     finish = {
-                        library.books.filter { it.id in selected }.forEach { library.setFinished(it, true) }
+                        shown.filter { it.id in selected }.forEach { library.setFinished(it, true) }
                         selecting = false; selected = emptySet()
                     },
                     delete = {
-                        val picked = library.books.filter { it.id in selected }
+                        val picked = shown.filter { it.id in selected }
+                        if (picked.isEmpty()) return@SelectionBar
                         val title = if (picked.size == 1) t("删除《%@》？", picked[0].title) else t("删除这 %lld 本书？", picked.size)
                         asking = app.yuyue.me.Confirm(title, t("书会移到已删除，30 天内可以在存储里撤销。"), t("删除")) {
                             library.deleteAll(picked)
@@ -570,6 +576,14 @@ fun ShelfScreen(
     iconFor?.let { c -> IconPicker(c, { iconFor = null }) { symbol -> iconFor = null; library.setCollectionIcon(c.id, symbol) } }
     editing?.let { BookInfoSheet(library, it) { editing = null } }
     picking?.let { CollectionPickerSheet(library, it.id) { picking = null } }
+    batchPicking?.let { ids ->
+        CollectionPickerSheet(library, ids) {
+            batchPicking = null
+            val visibleIds = shown.mapTo(HashSet(shown.size)) { it.id }
+            selected = selected.filterTo(HashSet()) { it in visibleIds }
+            if (shown.isEmpty()) selecting = false
+        }
+    }
     if (addingBook) AddBookSheet(library, progressStatus) { addingBook = false }
 }
 
@@ -917,11 +931,12 @@ fun BookPreview(book: BookSummary) {
 }
 
 @Composable
-private fun SelectionBar(enabled: Boolean, finish: () -> Unit, delete: () -> Unit) {
+private fun SelectionBar(enabled: Boolean, collect: () -> Unit, finish: () -> Unit, delete: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 44.dp).padding(bottom = 8.dp)
+        Modifier.widthIn(max = 420.dp).fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp)
             .clip(CircleShape).background(YY.c.card).border(0.5.dp, YY.c.line, CircleShape).padding(horizontal = 8.dp),
     ) {
+        BarButton(t("加入合集"), Icons.collection, enabled, Modifier.weight(1f), onClick = collect)
         BarButton(t("标为读完"), Icons.check, enabled, Modifier.weight(1f), onClick = finish)
         BarButton(t("删除"), Icons.delete, enabled, Modifier.weight(1f), danger = true, onClick = delete)
     }
@@ -930,9 +945,13 @@ private fun SelectionBar(enabled: Boolean, finish: () -> Unit, delete: () -> Uni
 @Composable
 private fun BarButton(title: String, icon: ImageVector, enabled: Boolean, modifier: Modifier, danger: Boolean = false, onClick: () -> Unit) {
     val color = (if (danger) YY.c.danger else YY.c.t1).copy(alpha = if (enabled) 1f else 0.4f)
-    Column(modifier.height(54.dp).clickable(enabled = enabled, onClick = onClick), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+    Column(
+        modifier.height(54.dp).clickable(enabled = enabled, onClick = onClick).padding(horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
         Icon(icon, null, tint = color, modifier = Modifier.size(20.dp))
-        Text(title, fontSize = 11.sp, color = color)
+        Text(title, fontSize = 11.sp, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

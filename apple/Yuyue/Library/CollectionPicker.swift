@@ -323,17 +323,12 @@ struct CollectionPicker: View {
         let allIn = !books.isEmpty && books.allSatisfy { $0.collections.contains(c.id) }
         let targetInside = !allIn
         withAnimation(YYMotion.layout) {
-            for id in bookIDs {
-                library.setBook(id, in: c.id, targetInside)
-            }
+            library.setBooks(bookIDs, in: c.id, targetInside)
         }
     }
 
     private func create() {
-        guard canCreate, let first = bookIDs.first, let id = library.createCollection(name, with: first) else { return }
-        for extra in bookIDs.dropFirst() {
-            library.setBook(extra, in: id, true)
-        }
+        guard canCreate, !bookIDs.isEmpty, let id = library.createCollection(name, with: bookIDs) else { return }
         inside.append(id)
         query = ""
         searching = false

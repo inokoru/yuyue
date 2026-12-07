@@ -492,11 +492,38 @@ final class Library {
         run { try core.setInCollection(collection: collection, book: book, inside: inside) }
     }
 
+    func setBooks(_ books: [String], in collection: String, _ inside: Bool) {
+        var seen: Set<String> = []
+        let ids = books.filter { seen.insert($0).inserted }
+        guard !ids.isEmpty else { return }
+        run {
+            for book in ids {
+                try core.setInCollection(collection: collection, book: book, inside: inside)
+            }
+        }
+    }
+
     /// Makes a collection, with the book in it when given. Returns its id.
     @discardableResult
     func createCollection(_ name: String, with book: String? = nil) -> String? {
         var id: String?
         run { id = try core.createCollection(name: name, icon: nil, book: book).id }
+        return id
+    }
+
+    /// Makes a collection and puts every given book into it in a single reload. Returns its id.
+    @discardableResult
+    func createCollection(_ name: String, with books: [String]) -> String? {
+        var seen: Set<String> = []
+        let ids = books.filter { seen.insert($0).inserted }
+        var id: String?
+        run {
+            let created = try core.createCollection(name: name, icon: nil, book: ids.first).id
+            for book in ids.dropFirst() {
+                try core.setInCollection(collection: created, book: book, inside: true)
+            }
+            id = created
+        }
         return id
     }
 

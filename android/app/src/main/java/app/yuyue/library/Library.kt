@@ -264,9 +264,26 @@ class Library(private val context: Context) {
 
     fun setBook(book: String, collection: String, inside: Boolean) = run { core.setInCollection(collection, book, inside) }
 
+    fun setBooks(books: Collection<String>, collection: String, inside: Boolean) {
+        val ids = books.distinct()
+        if (ids.isEmpty()) return
+        run { for (book in ids) core.setInCollection(collection, book, inside) }
+    }
+
     fun createCollection(name: String, book: String? = null): String? {
         var id: String? = null
         run { id = core.createCollection(name, null, book).id }
+        return id
+    }
+
+    fun createCollection(name: String, books: Collection<String>): String? {
+        val ids = books.distinct()
+        var id: String? = null
+        run {
+            val created = core.createCollection(name, null, ids.firstOrNull()).id
+            for (book in ids.drop(1)) core.setInCollection(created, book, true)
+            id = created
+        }
         return id
     }
 
