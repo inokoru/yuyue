@@ -4,7 +4,7 @@
 // Words are runs of Latin, Greek or Cyrillic letters; an apostrophe or hyphen between letters
 // stays inside. CJK text never makes a word, so a click on Chinese stays a plain tap.
 
-import { fragmentsOf, sentenceOf, state } from './layout';
+import { caretAt, fragmentsOf, sentenceOf, state } from './layout';
 import { Highlight, Point, pointOf, rangeOf, registry, textNodes } from './marks';
 
 const LETTER = 'A-Za-z\\u00C0-\\u024F\\u1E00-\\u1EFF\\u0370-\\u03FF\\u0400-\\u04FF';
@@ -40,24 +40,6 @@ document.addEventListener(
   },
   true,
 );
-
-interface CaretDoc {
-  caretRangeFromPoint?(x: number, y: number): Range | null;
-  caretPositionFromPoint?(x: number, y: number): { offsetNode: Node; offset: number } | null;
-}
-
-function caretAt(x: number, y: number): { node: Node; offset: number } | null {
-  const d = document as unknown as CaretDoc;
-  if (d.caretRangeFromPoint) {
-    const r = d.caretRangeFromPoint(x, y);
-    return r ? { node: r.startContainer, offset: r.startOffset } : null;
-  }
-  if (d.caretPositionFromPoint) {
-    const p = d.caretPositionFromPoint(x, y);
-    return p ? { node: p.offsetNode, offset: p.offset } : null;
-  }
-  return null;
-}
 
 /** The word under a click in a book being read in another language, or null. */
 export function wordAt(x: number, y: number): WordHit | null {
@@ -241,12 +223,16 @@ export function drawGlosses(): void {
 // ---------- 译 ----------
 
 /** The block a sentence's first fragment sits in: a paragraph, a heading, a list item. */
-export function blockOf(s: number): Element | null {
+export function blockOf(s: number, displayCache?: Map<Element, string>): Element | null {
   const f = fragmentsOf(s)[0];
   if (!f) return null;
   let el: Element | null = f.parentElement;
   while (el && el !== document.body) {
-    const d = getComputedStyle(el).display;
+    let d = displayCache?.get(el);
+    if (d === undefined) {
+      d = getComputedStyle(el).display;
+      displayCache?.set(el, d);
+    }
     if (d === 'block' || d === 'list-item' || d === 'table-cell') return el;
     el = el.parentElement;
   }
@@ -263,9 +249,10 @@ export interface Paragraph {
 /** The section's paragraphs that have words, for translating (foreign books or classical Chinese). */
 export function paragraphs(): Paragraph[] {
   const out: Paragraph[] = [];
+  const displayCache = new Map<Element, string>();
   let block: Element | null = null;
   for (let s = 0; s < state.sentenceCount; s++) {
-    const b = blockOf(s);
+    const b = blockOf(s, displayCache);
     const text = textNodes(s)
       .map((n) => n.data)
       .join('');
@@ -283,6 +270,8 @@ export function paragraphs(): Paragraph[] {
     .filter((p) => HAS_WORD.test(p.text));
 }
 
+let trBlocks: { el: HTMLElement; first: number; last: number }[] = [];
+
 /** Puts each translation under its paragraph (keyed by the paragraph's last sentence); null
  *  takes them all away. When `only` is true, source paragraphs with a translation are hidden
  *  and `<yy-tr>` renders in full body typography. The caller relays out afterwards. */
@@ -291,6 +280,7 @@ export function setTranslations(list: { last: number; text: string; lang?: strin
   for (let i = 0; i < old.length; i++) old[i].parentNode && old[i].parentNode!.removeChild(old[i]);
   const prevSrc = document.querySelectorAll('.yy-tr-src');
   for (let i = 0; i < prevSrc.length; i++) prevSrc[i].classList.remove('yy-tr-src');
+  trBlocks = [];
   if (!list || !list.length) {
     delete document.documentElement.dataset.yyTrMode;
     return;
@@ -298,9 +288,10 @@ export function setTranslations(list: { last: number; text: string; lang?: strin
   document.documentElement.dataset.yyTrMode = only ? 'only' : 'bilingual';
   // Resolve all paragraph blocks first so `getComputedStyle` inside `blockOf` never interleaves
   // with DOM class writes and `<yy-tr>` insertions.
+  const displayCache = new Map<Element, string>();
   const resolved: { block: Element; item: { last: number; text: string; lang?: string }; first: number; last: number }[] = [];
   for (const item of list) {
-    const b = blockOf(item.last);
+    const b = blockOf(item.last, displayCache);
     if (!b || !b.parentNode) continue;
     const spans = b.querySelectorAll('.s[data-s]');
     let first = item.last;
@@ -322,12 +313,27 @@ export function setTranslations(list: { last: number; text: string; lang?: strin
     el.setAttribute('data-yy-last', String(last));
     el.textContent = item.text;
     b.parentNode!.insertBefore(el, b.nextSibling);
+    trBlocks.push({ el, first, last });
   }
+  trBlocks.sort((a, b) => a.first - b.first || a.last - b.last);
 }
 
 /** In translation-only mode (`data-yy-tr-mode="only"`), finds the visible `<yy-tr>` block covering sentence `s`. */
 export function translationBlockOf(s: number): { el: HTMLElement; first: number; last: number } | null {
   if (document.documentElement.dataset.yyTrMode !== 'only') return null;
+  if (trBlocks.length && trBlocks[0].el.isConnected) {
+    let lo = 0;
+    let hi = trBlocks.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (trBlocks[mid].last < s) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo < trBlocks.length && s >= trBlocks[lo].first && s <= trBlocks[lo].last) {
+      return trBlocks[lo];
+    }
+    return null;
+  }
   const trs = document.querySelectorAll('yy-tr');
   for (let i = 0; i < trs.length; i++) {
     const el = trs[i] as HTMLElement;

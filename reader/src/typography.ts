@@ -357,13 +357,20 @@ export function classify(content: HTMLElement): void {
 
   // Unboxed full-section wrappers (e.g. `<div class="intro">`, `<section>`, full-page `<blockquote>`)
   // that add outer horizontal margin/padding would stack on top of Yuyue's own `--yy-margin`.
-  for (const w of wrappers) {
-    let wrappedLen = 0;
+  if (wrappers.length && allLen > 0) {
+    const wrapLen = new Map<Element, number>();
+    for (const w of wrappers) wrapLen.set(w, 0);
     for (const b of blocks) {
-      if (w.contains(b.el)) wrappedLen += b.len;
+      for (let anc: Element | null = b.el; anc && anc !== content; anc = anc.parentElement) {
+        const cur = wrapLen.get(anc);
+        if (cur !== undefined) wrapLen.set(anc, cur + b.len);
+      }
     }
-    if (allLen > 0 && wrappedLen >= allLen * 0.8) {
-      w.classList.add('yy-wrap');
+    const threshold = allLen * 0.8;
+    for (const w of wrappers) {
+      if ((wrapLen.get(w) ?? 0) >= threshold) {
+        w.classList.add('yy-wrap');
+      }
     }
   }
 

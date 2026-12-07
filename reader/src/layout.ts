@@ -598,7 +598,7 @@ export function scrollToAnchor(id: string, animated: boolean, align: Align = 'th
   return scrollToRect(r, el, animated, align);
 }
 
-export function findAnchorElement(id: string): Element | null {
+function findAnchorElement(id: string): Element | null {
   if (!id) return null;
   let el = document.getElementById(id) || document.getElementsByName(id)[0] || null;
   if (!el && id.includes('%')) {
@@ -633,19 +633,60 @@ export interface Anchor {
   dy?: number; // scrolled: top of the anchor's box minus the top of the band, when captured
 }
 
+interface CaretDoc {
+  caretRangeFromPoint?(x: number, y: number): Range | null;
+  caretPositionFromPoint?(x: number, y: number): { offsetNode: Node; offset: number } | null;
+}
+
+/** Resolves the caret node and UTF-16 offset at viewport coordinates `(x, y)` across WebKit, Chromium, and Firefox. */
+export function caretAt(x: number, y: number): { node: Node; offset: number } | null {
+  const d = document as unknown as CaretDoc;
+  if (d.caretRangeFromPoint) {
+    const r = d.caretRangeFromPoint(x, y);
+    return r ? { node: r.startContainer, offset: r.startOffset } : null;
+  }
+  if (d.caretPositionFromPoint) {
+    const p = d.caretPositionFromPoint(x, y);
+    return p ? { node: p.offsetNode, offset: p.offset } : null;
+  }
+  return null;
+}
+
+/** Resolves a collapsed DOM `Range` at viewport coordinates `(x, y)`. */
+export function caretRangeAt(x: number, y: number): Range | null {
+  const d = document as unknown as CaretDoc;
+  if (d.caretRangeFromPoint) return d.caretRangeFromPoint(x, y);
+  const pos = caretAt(x, y);
+  if (!pos) return null;
+  const r = document.createRange();
+  try {
+    r.setStart(pos.node, pos.offset);
+    r.collapse(true);
+    return r;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether `el` is a non-prose subtree excluded from reading text, highlights, anchors, and coverage. */
+export function isSkippedTextElement(el: Element): boolean {
+  const tag = el.nodeName;
+  if (tag === 'RT' || tag === 'RP' || tag === 'SVG' || tag === 'svg' || tag === 'MATH' || tag === 'math') {
+    return true;
+  }
+  const cl = el.classList;
+  return !!(
+    cl
+    && (cl.contains('yy-noteref')
+      || cl.contains('yy-md-task')
+      || cl.contains('yy-md-img-fallback')
+      || cl.contains('yy-md-net-img'))
+  );
+}
+
 const skipText = (t: Node): boolean => {
   for (let p = t.parentNode as Element | null; p && p !== content; p = p.parentNode as Element | null) {
-    const tag = p.nodeName;
-    if (tag === 'RT' || tag === 'RP') return true;
-    if (
-      p.classList
-      && (p.classList.contains('yy-noteref')
-        || p.classList.contains('yy-md-task')
-        || p.classList.contains('yy-md-img-fallback')
-        || p.classList.contains('yy-md-net-img'))
-    ) {
-      return true;
-    }
+    if (isSkippedTextElement(p)) return true;
   }
   return false;
 };

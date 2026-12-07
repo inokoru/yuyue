@@ -337,24 +337,12 @@ let wordTimer = 0;
 // DOM ranges address UTF-16 units. Only text containing supplementary characters
 // needs a table to translate the recording's code-point offsets.
 function timedWords(frags: HTMLElement[], list: number[]): typeof words {
-  const runs: { node: Text; start: number; end: number; units: number[] | null }[] = [];
-  let length = 0;
+  const nodes: Text[] = [];
   for (const frag of frags) {
     const walker = document.createTreeWalker(frag, NodeFilter.SHOW_TEXT);
-    for (let t = walker.nextNode(); t; t = walker.nextNode()) {
-      const node = t as Text;
-      const text = node.data;
-      if (!text) continue;
-      let units: number[] | null = null;
-      if (/[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(text)) {
-        units = [0];
-        for (const ch of text) units.push(units[units.length - 1] + ch.length);
-      }
-      const start = length;
-      length += units ? units.length - 1 : text.length;
-      runs.push({ node, start, end: length, units });
-    }
+    for (let t = walker.nextNode(); t; t = walker.nextNode()) nodes.push(t as Text);
   }
+  const { runs, length } = buildTextRuns(nodes);
 
   // Pick the node containing the character. At a fragment boundary a word ends
   // in the preceding node and the next word starts in the following one.

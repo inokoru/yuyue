@@ -88,7 +88,7 @@ interface BridgeWindow {
 }
 
 export function post(msg: Message): void {
-  if (previewDocument) return;
+  if (isPreview) return;
   const w = window as unknown as BridgeWindow;
   try {
     const apple = w.webkit && w.webkit.messageHandlers && w.webkit.messageHandlers.yy;
@@ -118,7 +118,7 @@ export function post(msg: Message): void {
   }
 }
 
-const previewDocument = window.parent !== window && new URLSearchParams(location.search).has('yy-preview');
+export const isPreview = window.parent !== window && new URLSearchParams(location.search).has('yy-preview');
 
 export function log(level: 'debug' | 'info' | 'warn' | 'error', message: string): void {
   post({ type: 'log', level, message });

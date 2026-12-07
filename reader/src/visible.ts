@@ -38,18 +38,13 @@ function isHiddenElement(el: Element | null, content: HTMLElement, cache: Map<El
     }
     chain.push(cur);
     if (
-      cur.nodeName === 'RT' ||
-      cur.nodeName === 'RP' ||
+      L.isSkippedTextElement(cur) ||
       cur.nodeName === 'YY-TR' ||
       (cur.classList &&
-        (cur.classList.contains('yy-noteref') ||
-          cur.classList.contains('yy-tr') ||
+        (cur.classList.contains('yy-tr') ||
           cur.classList.contains('yy-meta') ||
           cur.classList.contains('yy-ch-summary') ||
           cur.classList.contains('yy-footnote') ||
-          cur.classList.contains('yy-md-task') ||
-          cur.classList.contains('yy-md-img-fallback') ||
-          cur.classList.contains('yy-md-net-img') ||
           cur.classList.contains('yy-continuous-preview')))
     ) {
       hidden = true;
@@ -142,30 +137,27 @@ function visibleRunsInTextNode(t: Text, vp: ViewportBox, occluded: DOMRect[], pr
   const bbox = probe.getBoundingClientRect();
   if (!rectIntersects(bbox, vp)) return [];
 
-  // Fast path: if every line box of the text node is conservatively inside the viewport,
-  // accept the whole text node in O(1).
+  // Fast path: accept the whole text node in O(1) ONLY when every non-empty line box lies
+  // strictly inside the viewport and does not intersect any occluded overlay (otherwise fall
+  // through to character-level calibration so partially off-screen / occluded text is never marked read).
   const rects = probe.getClientRects();
   if (rects.length > 0) {
-    let allIn = true;
-    let anyIn = false;
+    let allStrictlyIn = true;
+    let anyHit = false;
     for (let k = 0; k < rects.length; k++) {
       const r = rects[k];
       if (r.width <= 0.25 || r.height <= 0.25) continue;
-      if (rectConservativelyInside(r, vp, occluded)) anyIn = true;
-      else allIn = false;
+      if (rectIntersects(r, vp)) anyHit = true;
+      const strictlyInside =
+        r.left >= vp.left &&
+        r.right <= vp.right &&
+        r.top >= vp.top &&
+        r.bottom <= vp.bottom &&
+        (occluded.length === 0 || !occluded.some((o) => rectIntersects(r, o)));
+      if (!strictlyInside) allStrictlyIn = false;
     }
-    if (anyIn && allIn) return [[0, len]];
-    if (!anyIn) {
-      // Double check if any single box even intersects before doing character probing.
-      let anyHit = false;
-      for (let k = 0; k < rects.length; k++) {
-        if (rectIntersects(rects[k], vp)) {
-          anyHit = true;
-          break;
-        }
-      }
-      if (!anyHit) return [];
-    }
+    if (anyHit && allStrictlyIn) return [[0, len]];
+    if (!anyHit) return [];
   }
 
   // Character-level calibration for partially visible text nodes (cross-page long sentences,

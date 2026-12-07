@@ -476,7 +476,13 @@ const api = {
     document.querySelectorAll('.yy-flag').forEach((el) => el.classList.remove('yy-flag'));
     if (first == null || !(first >= 0)) return;
     const end = last != null && last >= first ? last : first;
-    for (let s = first; s <= end; s++) foreign.blockOf(s)?.classList.add('yy-flag');
+    const displayCache = new Map<Element, string>();
+    const targets = new Set<Element>();
+    for (let s = first; s <= end; s++) {
+      const b = foreign.blockOf(s, displayCache);
+      if (b) targets.add(b);
+    }
+    for (const b of targets) b.classList.add('yy-flag');
   },
   /** 有声书: the sentences the recording doesn't read, a shade lighter, `tag` after the last of
    *  each run of them; null (or an empty list) puts them back. The label is drawn by CSS, so no

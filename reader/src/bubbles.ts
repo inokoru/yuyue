@@ -9,7 +9,7 @@
 // as text. setBubbles(null) puts the section back as it came.
 
 import { reindex } from './layout';
-import { sentenceText, textNodes } from './marks';
+import { domPointInNodes, sentenceText, textNodes } from './marks';
 
 export interface BubbleLine {
   first: number;
@@ -47,14 +47,7 @@ function utf16(text: string, chars: number): number {
 
 /** The DOM place `o` UTF-16 units into sentence `s`. */
 function place(s: number, o: number): { node: Text; offset: number } | null {
-  const nodes = textNodes(s);
-  let left = o;
-  for (const t of nodes) {
-    if (left <= t.data.length) return { node: t, offset: left };
-    left -= t.data.length;
-  }
-  const last = nodes[nodes.length - 1];
-  return last ? { node: last, offset: last.data.length } : null;
+  return domPointInNodes(textNodes(s), o);
 }
 
 function blockOf(n: Node): HTMLElement | null {

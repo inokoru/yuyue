@@ -2,7 +2,8 @@
 // adjacent chapter text/images on either side of the seam while native swaps the active chapter.
 // When an adjacent section is shorter than the viewport, additional neighbor previews chain
 // lazily inside the same 100vh strip so there is never an empty gap across short divider chapters.
-import { post } from './bridge';
+import { isPreview, post } from './bridge';
+export { isPreview };
 import type { Settings } from './settings';
 
 export type NeighborSpec = string | string[] | null | undefined;
@@ -49,8 +50,6 @@ function ensureBounds(): void {
   cachedEnd = chapter ? cachedStart + chapter.offsetHeight : cachedScrollH;
   boundsDirty = false;
 }
-
-export const isPreview = window.parent !== window && new URLSearchParams(location.search).has('yy-preview');
 
 if (!isPreview) {
   window.addEventListener(

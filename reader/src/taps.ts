@@ -6,7 +6,7 @@
 import { bubbleHit } from './bubbles';
 import { summaryHit } from './summary';
 import { post, Link } from './bridge';
-import { sentenceOf } from './layout';
+import { caretAt, sentenceOf } from './layout';
 import { markAt, pointOf, isHandleEvent, hasTouchSelection } from './marks';
 import { translatesOnDoubleTap, wordAt } from './foreign';
 
@@ -140,22 +140,8 @@ function wordsBefore(a: Element): string {
   return words.length > 16 ? '…' + words.slice(-16) : words;
 }
 
-interface CaretDoc {
-  caretPositionFromPoint?(x: number, y: number): { offsetNode: Node } | null;
-  caretRangeFromPoint?(x: number, y: number): Range | null;
-}
-
 function caretNode(x: number, y: number): Node | null {
-  const d = document as unknown as CaretDoc;
-  if (d.caretRangeFromPoint) {
-    const r = d.caretRangeFromPoint(x, y);
-    return r ? r.startContainer : null;
-  }
-  if (d.caretPositionFromPoint) {
-    const p = d.caretPositionFromPoint(x, y);
-    return p ? p.offsetNode : null;
-  }
-  return null;
+  return caretAt(x, y)?.node ?? null;
 }
 
 /** Sentence under the point. Taps between the lines or on the indent of a paragraph resolve to
@@ -318,9 +304,8 @@ function stopLink(e: Event): void {
 
 /** Where a right-click landed: the sentence and the character in it. */
 function onContext(e: MouseEvent): void {
-  const doc = document as Document & { caretRangeFromPoint?(x: number, y: number): Range | null };
-  const r = doc.caretRangeFromPoint ? doc.caretRangeFromPoint(e.clientX, e.clientY) : null;
-  const p = r ? pointOf(r.startContainer, r.startOffset, true) : null;
+  const c = caretAt(e.clientX, e.clientY);
+  const p = c ? pointOf(c.node, c.offset, true) : null;
   const t = e.target as Element | null;
   post({ type: 'context', sentence: p ? p.s : sentenceOf(t), offset: p ? p.o : null, x: e.clientX, y: e.clientY });
 }
