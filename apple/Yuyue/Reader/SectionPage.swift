@@ -435,10 +435,21 @@ final class SchemeHandler: NSObject, WKURLSchemeHandler {
     private static var appAssetCache: [String: Data] = [:]
     private var activeTasks: [ObjectIdentifier: Task<Void, Never>] = [:]
 
+    private nonisolated static let errorDomain = "app.yuyue.reader"
+
     private nonisolated enum FetchedResource: Sendable {
         case html(String, ReaderSettings?)
         case data(Data, String, Bool)
+        case sectionFailure(any Error)
         case notFound
+    }
+
+    private nonisolated static func parseSectionIndex(path: String, bookID: String) -> UInt32? {
+        let prefix = "/book/\(bookID)/s/"
+        guard path.hasPrefix(prefix), path.hasSuffix(".html") else { return nil }
+        let body = path.dropFirst(prefix.count).dropLast(".html".count)
+        guard !body.isEmpty, !body.contains("/") else { return nil }
+        return UInt32(body)
     }
 
     @concurrent nonisolated private static func fetchBookResource(
@@ -448,10 +459,33 @@ final class SchemeHandler: NSObject, WKURLSchemeHandler {
         geometry: PageGeometry,
         fetchSettings: Bool
     ) async -> FetchedResource {
+        if let section = parseSectionIndex(path: path, bookID: bookID) {
+            func loadSettings() -> ReaderSettings? {
+                guard fetchSettings else { return nil }
+                let own = (try? core.bookReaderSettings(bookId: bookID)) ?? nil
+                return own ?? (try? core.readerSettings())
+            }
+            do {
+                let body = try core.sectionDocument(bookId: bookID, section: section, geometry: geometry)
+                return .html(body, loadSettings())
+            } catch {
+                #if os(macOS)
+                LinkedSourceAccess.ensureActive(forBookID: bookID)
+                do {
+                    let body = try core.sectionDocument(bookId: bookID, section: section, geometry: geometry)
+                    return .html(body, loadSettings())
+                } catch {
+                    return .sectionFailure(error)
+                }
+                #else
+                return .sectionFailure(error)
+                #endif
+            }
+        }
         var served = core.serve(path: path, geometry: geometry)
         #if os(macOS)
         if case .notFound = served,
-           path.hasPrefix("/book/\(bookID)/r/") || path.hasPrefix("/book/\(bookID)/s/") {
+           path.hasPrefix("/book/\(bookID)/r/") {
             LinkedSourceAccess.ensureActive(forBookID: bookID)
             served = core.serve(path: path, geometry: geometry)
         }
@@ -523,6 +557,22 @@ final class SchemeHandler: NSObject, WKURLSchemeHandler {
                 self.respond(task, url, data: Data(html.utf8), mime: "text/html; charset=utf-8")
             case .data(let data, let mime, let cacheable):
                 self.respond(task, url, data: data, mime: mime, cacheable: cacheable)
+            case .sectionFailure(let error):
+                let isPreview = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                    .queryItems?.contains(where: { $0.name == "yy-preview" && $0.value == "1" }) == true
+                if isPreview {
+                    self.respond(task, url, status: 404)
+                } else {
+                    // WKWebView strips HTTPURLResponse status codes on custom URL schemes (`yuyue://`),
+                    // turning a 404 into an empty page that never fires `ready`. Fail the task directly
+                    // so `didFailProvisionalNavigation` surfaces the error and clears BookOpeningIndicator.
+                    let message = Library.message(for: error)
+                    task.didFailWithError(NSError(
+                        domain: Self.errorDomain,
+                        code: 404,
+                        userInfo: [NSLocalizedDescriptionKey: message]
+                    ))
+                }
             case .notFound:
                 self.respond(task, url, status: 404)
             }

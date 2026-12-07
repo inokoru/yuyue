@@ -14,6 +14,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use percent_encoding::percent_decode_str;
@@ -348,6 +349,7 @@ pub struct YuyueCore {
     pub(crate) books_dir: PathBuf,
     pub(crate) store: Mutex<Store>,
     pub(crate) manifests: Mutex<HashMap<String, Arc<Manifest>>>,
+    pub(crate) manifest_epoch: AtomicU64,
     pub(crate) word_index: Mutex<Option<crate::words::BookWordIndex>>,
     /// Each book's 剧本 cast, read once from the whole book.
     pub(crate) casts: Mutex<HashMap<String, Arc<crate::script::Cast>>>,
@@ -414,7 +416,8 @@ impl YuyueCore {
             store.set_fields(&entity, &changed)?;
         }
         Ok(Arc::new(YuyueCore {
-            books_dir, store: Mutex::new(store), manifests: Default::default(), word_index: Default::default(),
+            books_dir, store: Mutex::new(store), manifests: Default::default(),
+            manifest_epoch: AtomicU64::new(book::manifest_epoch()), word_index: Default::default(),
             casts: Default::default(), rules_cache: Default::default(), color_rules_cache: Default::default(),
             section_html_cache: Default::default(), touched_section_caches: Default::default(), font_faces_cache: Default::default(),
             drama: Default::default(), audiobook: Default::default(),
@@ -930,11 +933,18 @@ impl YuyueCore {
 
     /// The section document, for callers that don't go through a URL.
     pub fn section_document(&self, book_id: String, section: u32, geometry: PageGeometry) -> Result<String> {
-        let m = self.manifest(&book_id)?;
+        let mut m = self.manifest(&book_id)?;
         if section as usize >= m.sections.len() {
             return Err(CoreError::not_found("section"));
         }
+        let epoch_before = book::manifest_epoch();
         let content = self.transformed_section_html(&book_id, section)?;
+        if book::manifest_epoch() != epoch_before {
+            m = self.manifest(&book_id)?;
+            if section as usize >= m.sections.len() {
+                return Err(CoreError::not_found("section"));
+            }
+        }
         let html = document::section_document(&m, section, &content, &self.page_settings(&book_id, &geometry)?);
         let faces = self.font_faces();
         Ok(if faces.is_empty() { html } else { html.replacen("</head>", &format!("<style>{faces}</style>\n</head>"), 1) })
@@ -948,10 +958,15 @@ impl YuyueCore {
     /// The text of each sentence in a section, indexed like `data-s`, as the page shows it:
     /// after the replace rules, not the 只改朗读 ones. Code block lines (`speech_skip`) stay verbatim.
     pub fn sentences(&self, book_id: String, section: u32) -> Result<Vec<String>> {
-        let manifest = self.manifest(&book_id)?;
+        let mut manifest = self.manifest(&book_id)?;
         let rules = self.rules_for(&book_id, false)?;
         let dir = self.book_dir(&book_id)?;
+        let epoch_before = book::manifest_epoch();
         let out = book::sentences(&dir, section)?;
+        if book::manifest_epoch() != epoch_before {
+            self.invalidate_section_html_cache(&book_id);
+            manifest = self.manifest(&book_id)?;
+        }
         self.touch_section_cache_once(&book_id, &dir);
         if rules.is_empty() {
             return Ok(out);
@@ -1271,10 +1286,24 @@ impl YuyueCore {
         Ok(self.books_dir.join(id))
     }
 
+    fn sync_manifest_cache(&self) {
+        let current = book::manifest_epoch();
+        if self.manifest_epoch.load(Ordering::Acquire) != current {
+            let mut map = lock(&self.manifests);
+            let latest = book::manifest_epoch();
+            if self.manifest_epoch.load(Ordering::Relaxed) != latest {
+                map.clear();
+                self.manifest_epoch.store(latest, Ordering::Release);
+            }
+        }
+    }
+
     pub(crate) fn manifest(&self, id: &str) -> Result<Arc<Manifest>> {
+        self.sync_manifest_cache();
         if let Some(m) = lock(&self.manifests).get(id) {
             return Ok(m.clone());
         }
+        let epoch_before = book::manifest_epoch();
         let dir = self.book_dir(id)?;
         let mut m = book::load(&dir)?;
         // A recording has nothing the importer made, so nothing to make again.
@@ -1292,7 +1321,9 @@ impl YuyueCore {
             self.invalidate_section_html_cache(id);
         }
         let m = Arc::new(m);
-        lock(&self.manifests).insert(id.to_string(), m.clone());
+        if rebuilt_on_disk || book::manifest_epoch() == epoch_before {
+            lock(&self.manifests).insert(id.to_string(), m.clone());
+        }
         Ok(m)
     }
 
@@ -1300,13 +1331,15 @@ impl YuyueCore {
     /// or TXT rebuilds during cold startup. Full migration runs lazily when `manifest()` is called
     /// upon opening the book.
     pub(crate) fn manifest_for_shelf(&self, id: &str) -> Result<Arc<Manifest>> {
+        self.sync_manifest_cache();
         if let Some(m) = lock(&self.manifests).get(id) {
             return Ok(m.clone());
         }
+        let epoch_before = book::manifest_epoch();
         let dir = self.book_dir(id)?;
         let m = Arc::new(book::load(&dir)?);
         let up_to_date = m.version == book::FORMAT_VERSION || matches!(m.format, Format::Audio | Format::Podcast);
-        if up_to_date && m.format != Format::Txt {
+        if up_to_date && m.format != Format::Txt && book::manifest_epoch() == epoch_before {
             lock(&self.manifests).insert(id.to_string(), m.clone());
         }
         Ok(m)
@@ -1328,7 +1361,11 @@ impl YuyueCore {
             }
         }
         let dir = self.book_dir(book_id)?;
+        let epoch_before = book::manifest_epoch();
         let raw = book::section_html(&dir, section)?;
+        if book::manifest_epoch() != epoch_before {
+            self.invalidate_section_html_cache(book_id);
+        }
         self.touch_section_cache_once(book_id, &dir);
         let rules = self.rules_for(book_id, false)?;
         let transformed = Arc::new(if rules.is_empty() { raw } else { rules.apply_html(&raw) });

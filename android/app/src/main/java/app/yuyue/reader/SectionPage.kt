@@ -9,6 +9,8 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import app.yuyue.library.Library
+import app.yuyue.t
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONArray
 import org.json.JSONObject
@@ -144,7 +146,9 @@ class SectionPage(context: Context, private val core: YuyueCore, private val boo
     /** Called when a newly loaded section has been laid out and positioned. */
     var onReady: ((SectionPage) -> Unit)? = null
     /** Called when a main-frame load fails (e.g. missing section or WebView error). */
-    var onLoadFailed: ((SectionPage) -> Unit)? = null
+    var onLoadFailed: ((SectionPage, String?) -> Unit)? = null
+    @Volatile
+    private var lastLoadError: String? = null
     /** Called when Android kills or crashes this WebView's renderer process. */
     var onRendererGone: ((SectionPage) -> Unit)? = null
 
@@ -191,6 +195,7 @@ class SectionPage(context: Context, private val core: YuyueCore, private val boo
         page = 0
         scrolledTo = null
         settled = false
+        lastLoadError = null
         // Keep WebViews at alpha=1 at all times: Android's ViewGroup draw pass skips alpha=0
         // children and can stall Chromium's initial paint / `ready` callback. Visual masking while
         // a jump settles is handled by ReaderPager's overlay curtain instead.
@@ -208,6 +213,7 @@ class SectionPage(context: Context, private val core: YuyueCore, private val boo
         target = null
         scrolledTo = null
         settled = false
+        lastLoadError = null
         webView.stopLoading()
         webView.loadUrl("about:blank")
     }
@@ -301,38 +307,35 @@ class SectionPage(context: Context, private val core: YuyueCore, private val boo
                     WebResourceResponse(if (name.endsWith(".css")) "text/css" else "text/javascript", "utf-8", ByteArrayInputStream(bytes)).cacheable()
                 }.getOrElse { notFound() }
             }
+            val sectionNum = parseSectionIndex(path, bookID)
+            if (sectionNum != null) {
+                val first = runCatching { core.sectionDocument(bookID, sectionNum, geometry()) }
+                val docResult = if (first.isFailure && app.yuyue.library.ExternalSourceCache.ensureMaterialized(view.context.applicationContext, core, bookID) != null) {
+                    runCatching { core.sectionDocument(bookID, sectionNum, geometry()) }
+                } else {
+                    first
+                }
+                return docResult.fold(
+                    onSuccess = { body ->
+                        if (url.getQueryParameter("yy-preview") != "1") lastLoadError = null
+                        buildHtmlResponse(body)
+                    },
+                    onFailure = { err ->
+                        if (url.getQueryParameter("yy-preview") != "1") {
+                            lastLoadError = Library.message(err)
+                        }
+                        notFound()
+                    },
+                )
+            }
             var served = runCatching { core.serve(path, geometry()) }.getOrElse { Served.NotFound }
-            if (served == Served.NotFound && (path.startsWith("/book/$bookID/r/") || path.startsWith("/book/$bookID/s/"))) {
+            if (served == Served.NotFound && path.startsWith("/book/$bookID/r/")) {
                 if (app.yuyue.library.ExternalSourceCache.ensureMaterialized(view.context.applicationContext, core, bookID) != null) {
                     served = runCatching { core.serve(path, geometry()) }.getOrElse { Served.NotFound }
                 }
             }
             return when (served) {
-                // Android WebView's wide-viewport quirk expands window.innerWidth to horizontal multi-column
-                // overflow unless useWideViewPort is paired with a non-scalable scale=1 viewport meta.
-                is Served.Html -> {
-                    var html = served.body.replace(
-                        "content=\"width=device-width, initial-scale=1, viewport-fit=cover\"",
-                        "content=\"width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover\"",
-                    )
-                    val own = runCatching { core.bookReaderSettings(bookID) }.getOrNull()
-                    val rs = own ?: runCatching { core.readerSettings() }.getOrNull()
-                    if (rs != null) {
-                        val resolved = PaperAppearance.resolveForThread(rs)
-                        if (resolved != PaperAppearance.raw(rs)) {
-                            html = PaperAppearance.applyToHTML(html, resolved)
-                        }
-                    }
-                    val htmlAttrs = buildString {
-                        append("data-yy-android=\"1\" ")
-                        if (EInk.on) {
-                            append("data-yy-eink=\"1\" ")
-                            if (EInk.grayscale) append("data-yy-eink-gray=\"1\" ")
-                        }
-                    }
-                    html = html.replaceFirst("<html ", "<html $htmlAttrs")
-                    WebResourceResponse("text/html", "utf-8", ByteArrayInputStream(html.toByteArray())).noStore()
-                }
+                is Served.Html -> buildHtmlResponse(served.body)
                 is Served.File -> {
                     val f = File(served.path)
                     if (f.isFile) WebResourceResponse(served.mime.substringBefore(';'), null, FileInputStream(f)).cacheable() else notFound()
@@ -342,19 +345,45 @@ class SectionPage(context: Context, private val core: YuyueCore, private val boo
             }
         }
 
+        private fun buildHtmlResponse(rawBody: String): WebResourceResponse {
+            // Android WebView's wide-viewport quirk expands window.innerWidth to horizontal multi-column
+            // overflow unless useWideViewPort is paired with a non-scalable scale=1 viewport meta.
+            var html = rawBody.replace(
+                "content=\"width=device-width, initial-scale=1, viewport-fit=cover\"",
+                "content=\"width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover\"",
+            )
+            val own = runCatching { core.bookReaderSettings(bookID) }.getOrNull()
+            val rs = own ?: runCatching { core.readerSettings() }.getOrNull()
+            if (rs != null) {
+                val resolved = PaperAppearance.resolveForThread(rs)
+                if (resolved != PaperAppearance.raw(rs)) {
+                    html = PaperAppearance.applyToHTML(html, resolved)
+                }
+            }
+            val htmlAttrs = buildString {
+                append("data-yy-android=\"1\" ")
+                if (EInk.on) {
+                    append("data-yy-eink=\"1\" ")
+                    if (EInk.grayscale) append("data-yy-eink-gray=\"1\" ")
+                }
+            }
+            html = html.replaceFirst("<html ", "<html $htmlAttrs")
+            return WebResourceResponse("text/html", "utf-8", ByteArrayInputStream(html.toByteArray())).noStore()
+        }
+
         /** Links never navigate the main frame: the reader posts them as taps. */
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
             if (request.isForMainFrame) true else request.url.host != HOST
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
             if (request.isForMainFrame && generationOfUrl(request.url?.toString()) == generation) {
-                onLoadFailed?.invoke(this@SectionPage)
+                onLoadFailed?.invoke(this@SectionPage, lastLoadError ?: t("无法读取此书，文件可能已损坏"))
             }
         }
 
         override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
             if (request.isForMainFrame && errorResponse.statusCode >= 400 && generationOfUrl(request.url?.toString()) == generation) {
-                onLoadFailed?.invoke(this@SectionPage)
+                onLoadFailed?.invoke(this@SectionPage, lastLoadError ?: t("无法读取此书，文件可能已损坏"))
             }
         }
 
@@ -368,6 +397,15 @@ class SectionPage(context: Context, private val core: YuyueCore, private val boo
         const val HOST = "appassets.androidplatform.net"
         const val ORIGIN = "https://$HOST"
         private val appAssetCache = ConcurrentHashMap<String, ByteArray>()
+
+        /** Parses `/book/<bookID>/s/<n>.html` into section index `n`. */
+        internal fun parseSectionIndex(path: String, bookID: String): UInt? {
+            val prefix = "/book/$bookID/s/"
+            if (!path.startsWith(prefix) || !path.endsWith(".html")) return null
+            val body = path.substring(prefix.length, path.length - ".html".length)
+            if (body.isEmpty() || '/' in body) return null
+            return body.toUIntOrNull()
+        }
 
         /** Extracts the `?g=<n>` document generation from a loaded section URL, or null for `about:blank`/other URLs. */
         internal fun generationOfUrl(url: String?): Int? {

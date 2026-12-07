@@ -981,6 +981,7 @@ public sealed class LibraryService : IDisposable
     public uint? NextSection(string bookId, uint section, bool speech = false) => Core.NextSection(bookId, section, speech);
     public uint? PreviousSection(string bookId, uint section, bool speech = false) => Core.PreviousSection(bookId, section, speech);
     public Served Serve(string path, PageGeometry geometry) => Core.Serve(path, geometry);
+    public string SectionDocument(string bookId, uint section, PageGeometry geometry) => Core.SectionDocument(bookId, section, geometry);
     public string FontsDir => Core.FontsDir();
 
     // Devices & Snapshots

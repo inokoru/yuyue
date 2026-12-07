@@ -595,12 +595,14 @@ public sealed class ReaderWebViewHost : IDisposable
     }
 
     public int LayoutGeneration { get; private set; }
+    public string? LastSectionLoadError { get; private set; }
 
     public void LoadSection(string bookId, uint section)
     {
         if (!_initialized || _webView.CoreWebView2 is null) return;
         _generation++;
         LayoutGeneration = 0;
+        LastSectionLoadError = null;
         CompleteAllPaintWaiters();
         ResetNavTrace();
         TraceNav($"navigate book/{bookId}/s/{section}");
@@ -1129,14 +1131,26 @@ public sealed class ReaderWebViewHost : IDisposable
         if (path.StartsWith("/book/", StringComparison.Ordinal))
         {
             var deferral = args.GetDeferral();
+            bool isPreview = uri.Query.Contains("yy-preview=1", StringComparison.Ordinal);
             try
             {
                 var geometry = _geometryProvider();
                 var htmlSw = System.Diagnostics.Stopwatch.StartNew();
+                if (TryParseSectionRequest(path, out string reqBookId, out uint reqSection))
+                {
+                    string rawHtml = await Task.Run(() => _library.SectionDocument(reqBookId, reqSection, geometry));
+                    if (!isPreview) LastSectionLoadError = null;
+                    string body = BuildSectionHtml(path, rawHtml);
+                    args.Response = await FromBytesAsync(env, Encoding.UTF8.GetBytes(body), "text/html; charset=utf-8");
+                    LastSectionHtmlMs = htmlSw.ElapsedMilliseconds;
+                    TraceNav($"html {path} serve={LastSectionHtmlMs}ms total={reqSw.ElapsedMilliseconds}ms");
+                    return;
+                }
                 var served = await Task.Run(() => _library.Serve(path, geometry));
                 switch (served)
                 {
                     case Served.Html html:
+                        if (!isPreview) LastSectionLoadError = null;
                         string body = BuildSectionHtml(path, html.Body);
                         args.Response = await FromBytesAsync(env, Encoding.UTF8.GetBytes(body), "text/html; charset=utf-8");
                         LastSectionHtmlMs = htmlSw.ElapsedMilliseconds;
@@ -1156,6 +1170,8 @@ public sealed class ReaderWebViewHost : IDisposable
             catch (Exception ex)
             {
                 System.Diagnostics.Debug.WriteLine($"[Reader WebView] {path}: {ex.Message}");
+                if (!isPreview && TryParseSectionRequest(path, out _, out _))
+                    LastSectionLoadError = FormatSectionLoadError(ex);
                 args.Response = NotFound(env);
             }
             finally { deferral.Complete(); }
@@ -1164,6 +1180,42 @@ public sealed class ReaderWebViewHost : IDisposable
 
         args.Response = NotFound(env);
     }
+
+    private static bool TryParseSectionRequest(string path, out string bookId, out uint section)
+    {
+        bookId = "";
+        section = 0;
+        const string prefix = "/book/";
+        const string marker = "/s/";
+        const string suffix = ".html";
+        if (!path.StartsWith(prefix, StringComparison.Ordinal) || !path.EndsWith(suffix, StringComparison.Ordinal))
+            return false;
+        int sep = path.IndexOf(marker, prefix.Length, StringComparison.Ordinal);
+        if (sep <= prefix.Length) return false;
+        string id = path[prefix.Length..sep];
+        if (id.Contains('/')) return false;
+        int numStart = sep + marker.Length;
+        int numLen = path.Length - suffix.Length - numStart;
+        if (numLen <= 0) return false;
+        string numStr = path.Substring(numStart, numLen);
+        if (numStr.Contains('/') || !uint.TryParse(numStr, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out uint parsed))
+            return false;
+        bookId = id;
+        section = parsed;
+        return true;
+    }
+
+    private static string FormatSectionLoadError(Exception ex) => ex switch
+    {
+        CoreException.Protected => L10n.T("此书受 DRM 版权保护，暂无法打开"),
+        CoreException.Unsupported => L10n.T("不支持这种文件，目前能打开 EPUB、PDF、MOBI、AZW3、TXT、MD"),
+        CoreException.BadBook => L10n.T("无法读取此书，文件可能已损坏或格式不匹配"),
+        CoreException.NotFound => L10n.T("找不到此书文件，可能已被移动或删除"),
+        CoreException.Io io => string.IsNullOrWhiteSpace(io.detail) ? L10n.T("无法读取文件") : L10n.T($"出错了（{io.detail}）"),
+        CoreException.Invalid inv => string.IsNullOrWhiteSpace(inv.detail) ? L10n.T("文件参数无效") : inv.detail,
+        CoreException.Db db => string.IsNullOrWhiteSpace(db.detail) ? L10n.T("出错了") : L10n.T($"出错了（{db.detail}）"),
+        _ => L10n.T("无法读取此书，文件可能已损坏"),
+    };
 
     private string BuildSectionHtml(string path, string body)
     {

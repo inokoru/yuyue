@@ -1,6 +1,7 @@
 #if os(macOS)
 import Foundation
 import Testing
+import WebKit
 import YuyueCore
 @testable import Yuyue
 
@@ -102,6 +103,50 @@ struct MacLinkedSourceTests {
         access.ensureAccess(forBookID: "abc123")
         access.forget(bookID: "abc123")
         access.stopAll()
+    }
+
+    @Test func `missing section fails WKWebView navigation and surfaces error instead of hanging`() async throws {
+        let root = try tempDir("section-fail")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let dataDir = root.appending(path: "library", directoryHint: .isDirectory)
+        let src = root.appending(path: "gone.txt")
+        try "第一章 测试\n\n正文第一句。\n".write(to: src, atomically: true, encoding: .utf8)
+
+        let core = try YuyueCore.open(dataDir: dataDir.path(percentEncoded: false), deviceName: "Mac", platform: "macos")
+        let book = try core.linkBook(path: src.path(percentEncoded: false))
+        // Evict section cache and remove linked source so sectionDocument genuinely fails with NotFound.
+        let pack = dataDir.appending(path: "books/\(book.id)/sections.pak")
+        try FileManager.default.removeItem(at: pack)
+        try FileManager.default.removeItem(at: src)
+
+        let schemeHandler = SchemeHandler()
+        let messages = MessageProxy()
+        let config = WKWebViewConfiguration.reader(schemeHandler: schemeHandler, messages: messages)
+        schemeHandler.bind(core: core, bookID: book.id) {
+            PageGeometry(paging: .snap, margin: 24, top: 56, bottom: 88, columns: 1, reducedMotion: false)
+        }
+        let page = SectionPage(configuration: config, background: .white)
+
+        let receivedMessage: String? = await withCheckedContinuation { cont in
+            var resumed = false
+            page.onLoadFailure = { _, message in
+                guard !resumed else { return }
+                resumed = true
+                cont.resume(returning: message)
+            }
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(5))
+                guard !resumed else { return }
+                resumed = true
+                cont.resume(returning: nil)
+            }
+            page.load(bookID: book.id, section: 0, target: .start)
+        }
+
+        let message = try #require(receivedMessage, "WKWebView section load failure must invoke onLoadFailure instead of stalling")
+        #expect(!message.isEmpty)
+        #expect(!message.contains("NSURLErrorDomain"))
     }
 }
 #endif

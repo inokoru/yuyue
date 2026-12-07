@@ -16,8 +16,9 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::io::{Read, Seek};
+use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use serde::{Deserialize, Serialize};
@@ -39,6 +40,13 @@ pub const MARKDOWN_ID_PREFIX: &[u8] = b"yuyue:markdown:v1\0";
 static SWAP_LOCK: Mutex<()> = Mutex::new(());
 static MATERIALIZE_PRUNE_LOCK: Mutex<()> = Mutex::new(());
 static MATERIALIZE_LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
+/// Bumped whenever any book's on-disk `book.json` is replaced (reimport or in-place heal)
+/// so `YuyueCore`'s in-memory manifest cache never serves stale section metadata.
+static MANIFEST_EPOCH: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn manifest_epoch() -> u64 {
+    MANIFEST_EPOCH.load(Ordering::Acquire)
+}
 
 fn materialize_lock(key: &Path) -> Arc<Mutex<()>> {
     let table = MATERIALIZE_LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
@@ -1336,40 +1344,114 @@ fn rebuild_section_cache_in_place(books_dir: &Path, dir: &Path, manifest: &Manif
     fs::create_dir_all(&tmp)?;
 
     let title = manifest.title.clone();
-    let rebuilt = match manifest.format {
+    let (rebuilt, epub_source, mobi_bytes) = match manifest.format {
         Format::Epub => {
             let source = original_path(dir, Format::Epub)?;
-            build_format(&tmp, id, Format::Epub, BuildInput::Path(&source), &title, &options, None, None, Some(dir), true)?
+            if !verify_disk_source_intact(Format::Epub, &source, id, true) {
+                return Err(not_found_source_error());
+            }
+            let built = build_format(&tmp, id, Format::Epub, BuildInput::Path(&source), &title, &options, None, None, Some(dir), true)?;
+            (built, Some(source), None)
         }
         Format::Mobi | Format::Txt | Format::Markdown => {
             let bytes = read_original_bytes(dir, manifest.format)?;
+            if book_id_for(manifest.format, &bytes) != *id {
+                return Err(not_found_source_error());
+            }
             let md_path = (manifest.format == Format::Markdown).then(|| source_path(dir, Format::Markdown).ok()).flatten();
-            build_format(&tmp, id, manifest.format, BuildInput::Bytes(&bytes), &title, &options, md_path.as_deref(), None, Some(dir), true)?
+            let built = build_format(&tmp, id, manifest.format, BuildInput::Bytes(&bytes), &title, &options, md_path.as_deref(), None, Some(dir), true)?;
+            let keep_mobi = (manifest.format == Format::Mobi).then_some(bytes);
+            (built, None, keep_mobi)
         }
         Format::Pdf | Format::Audio | Format::Podcast => return Err(CoreError::not_found("section")),
     };
-
-    // Guard against TOCTOU external file edits after eviction: never install a `sections.pak`
-    // whose chapter/sentence coordinates diverge from `book.json`.
-    let coords_match = rebuilt.sections.len() == manifest.sections.len()
-        && rebuilt
-            .sections
-            .iter()
-            .zip(&manifest.sections)
-            .all(|(a, b)| a.sentences == b.sentences);
-    if !coords_match {
-        return Err(not_found_source_error());
-    }
 
     let built_pack = tmp.join(crate::sections::PACK_FILE);
     if !built_pack.is_file() {
         return Err(CoreError::not_found("section"));
     }
-    let _swap = SWAP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    if !dir.is_dir() {
-        return Err(CoreError::not_found("book"));
+
+    let coords_match = rebuilt.sections.len() == manifest.sections.len()
+        && rebuilt
+            .sections
+            .iter()
+            .zip(&manifest.sections)
+            .all(|(a, b)| a.sentences == b.sentences && a.speech_skip == b.speech_skip && a.styles == b.styles);
+
+    if coords_match {
+        let _swap = SWAP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        if !dir.is_dir() {
+            return Err(CoreError::not_found("book"));
+        }
+        fs::rename(&built_pack, dir.join(crate::sections::PACK_FILE))?;
+        return Ok(());
     }
-    fs::rename(&built_pack, dir.join(crate::sections::PACK_FILE))?;
+
+    // Source bytes matched `manifest.id` (not an external TOCTOU edit), so any section/sentence
+    // divergence comes from normalizer or parser improvements since `book.json` was written.
+    // Re-verify EPUB on disk to close any parse-time TOCTOU window, extract any updated override
+    // resources into `tmp/r`, and update `sections.pak` + `book.json` together while preserving
+    // `original.*`, `.local-source`, `cover.*`, `drama/`, and `layout.json`.
+    if let Some(source) = epub_source {
+        if !verify_disk_source_intact(Format::Epub, &source, id, true) {
+            return Err(not_found_source_error());
+        }
+        epub::read(&source)?.extract_override_resources(&tmp.join("r"))?;
+    } else if let Some(bytes) = mobi_bytes {
+        let converted = tmp.join("converted-resources.epub");
+        fs::write(&converted, crate::mobi::to_epub(&bytes)?)?;
+        let res = epub::read(&converted).and_then(|mut b| b.extract_mobi_resources(&tmp.join("r")));
+        let _ = fs::remove_file(&converted);
+        res?;
+    }
+
+    let mut updated_manifest = rebuilt;
+    if manifest.cover.is_some() {
+        updated_manifest.cover = manifest.cover.clone();
+    }
+    let manifest_bytes = serde_json::to_vec_pretty(&updated_manifest)?;
+    let tmp_manifest = dir.join(format!(".book.json-{:016x}", crate::sections::unique_nonce()));
+    {
+        let mut f = fs::File::create(&tmp_manifest)?;
+        f.write_all(&manifest_bytes)?;
+        f.sync_all()?;
+    }
+
+    let swap_res: Result<()> = (|| {
+        let _swap = SWAP_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        if !dir.is_dir() {
+            return Err(CoreError::not_found("book"));
+        }
+        let tmp_r = tmp.join("r");
+        if tmp_r.is_dir() {
+            merge_dir_files(&tmp_r, &dir.join("r"))?;
+        }
+        fs::rename(&built_pack, dir.join(crate::sections::PACK_FILE))?;
+        fs::rename(&tmp_manifest, dir.join("book.json"))?;
+        MANIFEST_EPOCH.fetch_add(1, Ordering::Release);
+        Ok(())
+    })();
+    if swap_res.is_err() {
+        let _ = fs::remove_file(&tmp_manifest);
+    }
+    swap_res
+}
+
+fn merge_dir_files(src: &Path, dst: &Path) -> Result<()> {
+    fs::create_dir_all(dst)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let from = entry.path();
+        let to = dst.join(entry.file_name());
+        let ty = entry.file_type()?;
+        if ty.is_dir() {
+            merge_dir_files(&from, &to)?;
+        } else if ty.is_file() {
+            if fs::rename(&from, &to).is_err() {
+                fs::copy(&from, &to)?;
+            }
+        }
+    }
     Ok(())
 }
 
@@ -1495,6 +1577,15 @@ pub(crate) fn cleanup_and_prune_library(books_dir: &Path) {
             let _ = fs::remove_dir_all(&path);
         } else if path.is_dir() {
             crate::sections::sweep_temp_files(&path);
+            if let Ok(sub) = fs::read_dir(&path) {
+                for item in sub.flatten() {
+                    if let Some(n) = item.file_name().to_str()
+                        && n.starts_with(".book.json-")
+                    {
+                        let _ = fs::remove_file(item.path());
+                    }
+                }
+            }
         }
     }
 }
@@ -1615,6 +1706,7 @@ pub(crate) fn build_into(books_dir: &Path, id: &str, build: impl FnOnce(&Path) -
             let _ = fs::remove_dir_all(&tmp);
             return Err(e.into());
         }
+        MANIFEST_EPOCH.fetch_add(1, Ordering::Release);
         existed
     };
     if had_old {

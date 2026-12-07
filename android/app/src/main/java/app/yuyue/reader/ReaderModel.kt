@@ -1956,6 +1956,10 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         }
     }
 
+    override fun loadFailed(message: String) {
+        failure = message
+    }
+
     override fun moved(pager: ReaderPager) {
         val cur = pager.current ?: return
         val layout = cur.layout ?: return

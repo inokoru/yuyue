@@ -94,7 +94,7 @@ public sealed class ReaderPagerHost : IDisposable
     public Func<ReaderWebViewHost, uint, Task>? DecorateSectionBeforeReadyAsync { get; set; }
 
     public event Action<ReaderMessage>? MessageReceived;
-    public event Action? CurrentNavigationFailed;
+    public event Action<string?>? CurrentNavigationFailed;
 
     public ReaderPagerHost(
         Grid container,
@@ -140,7 +140,7 @@ public sealed class ReaderPagerHost : IDisposable
         {
             if (!_disposed && ReferenceEquals(slot, _current) && !args.IsSuccess &&
                 args.WebErrorStatus != Microsoft.Web.WebView2.Core.CoreWebView2WebErrorStatus.OperationCanceled)
-                CurrentNavigationFailed?.Invoke();
+                CurrentNavigationFailed?.Invoke(slot.Host.LastSectionLoadError);
         };
         try
         {

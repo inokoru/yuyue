@@ -74,6 +74,8 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         fun markRange(m: ReaderMessage) {}
         /** Conservative visible text ranges reported by the active reading viewport after settling. */
         fun visibleSpans(spans: List<uniffi.yuyue_core.TextSpan>, section: Int) {}
+        /** Called when loading the active section fails. */
+        fun loadFailed(message: String) {}
     }
 
     var listener: Listener? = null
@@ -552,7 +554,12 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
     private fun makePage(): SectionPage {
         val p = spare.removeLastOrNull() ?: SectionPage(context, core, bookID, ::geometry, ::received).also {
             it.setBackground(background)
-            it.onLoadFailed = { failed -> if (failed === current) hideLoadingCurtain() }
+            it.onLoadFailed = { failed, message ->
+                if (failed === current) {
+                    hideLoadingCurtain()
+                    if (!message.isNullOrBlank()) listener?.loadFailed(message)
+                }
+            }
             it.onRendererGone = ::handleRendererGone
             addView(it.webView, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             bringChildToFront(loadingCurtain)

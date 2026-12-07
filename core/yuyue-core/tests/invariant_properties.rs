@@ -923,10 +923,15 @@ fn counterexample_toctou_bom_uppercase_and_managed_no_downgrade() {
     assert!(core.is_linked_book(linked.id.clone()));
     assert!(core.source_file(linked.id.clone()).is_ok());
 
-    // 3. TOCTOU external file edit after eviction: coordinate drift must refuse rebuild instead of corrupting offsets.
+    // 3. TOCTOU external file edit after eviction: both coordinate-drifting and same-sentence-count
+    // edits must be refused by BLAKE3 verification instead of installing mismatched content.
     std::fs::remove_file(linked_dir.join("sections.pak")).unwrap();
     std::fs::write(&src, "第一章 改写\n\n完全不同的第一句。第二句。第三句。第四句。第五句。\n\n第二章 新增\n\n更多内容。\n").unwrap();
     assert!(core.sentences(linked.id.clone(), 0).is_err(), "diverged chapter/sentence coords must be refused");
+    assert!(!linked_dir.join("sections.pak").exists());
+
+    std::fs::write(&src, "第一章 改写\n\n相同句数但内容已被篡改。第二句也被改写。\n").unwrap();
+    assert!(core.sentences(linked.id.clone(), 0).is_err(), "same-sentence-count tampered source must also be refused");
     assert!(!linked_dir.join("sections.pak").exists());
 
     // 4. Managed book at older FORMAT_VERSION must NEVER downgrade to linked when `link_book` is called.
@@ -978,4 +983,82 @@ proptest! {
 
         let _ = std::fs::remove_dir_all(&dir);
     }
+}
+
+#[test]
+fn counterexample_intact_source_self_heals_manifest_and_sections_when_normalizer_counts_drift() {
+    let dir = temp_dir("ce-intact-manifest-heal");
+    let core = YuyueCore::open(dir.to_string_lossy().into(), "T".into(), "macos".into()).unwrap();
+
+    // 1. Managed book with stale sentence counts in `book.json` (simulating a normalizer/splitter
+    // change without bumping FORMAT_VERSION) + corrupt/incompatible `sections.pak` + sidecars.
+    let managed_src = dir.join("tech.txt");
+    std::fs::write(&managed_src, "第一章 入门\n\n第一句正文。第二句正文。第三句正文。\n").unwrap();
+    let managed = core.import_book(managed_src.to_string_lossy().into()).unwrap();
+    let expected_sents = core.sentences(managed.id.clone(), 0).unwrap();
+    assert!(expected_sents.len() >= 3);
+
+    let managed_dir = dir.join("books").join(&managed.id);
+    let drama_marker = managed_dir.join("drama").join("cards").join("keep.txt");
+    std::fs::create_dir_all(drama_marker.parent().unwrap()).unwrap();
+    std::fs::write(&drama_marker, "preserve-me").unwrap();
+    let custom_cover = "cover-own-deadbeef.png";
+    std::fs::write(managed_dir.join(custom_cover), b"\x89PNG\r\n\x1a\n").unwrap();
+
+    let mj_path = managed_dir.join("book.json");
+    let mut mj: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&mj_path).unwrap()).unwrap();
+    mj["cover"] = serde_json::json!(custom_cover);
+    mj["sections"][0]["sentences"] = serde_json::json!(1); // stale count from earlier normalizer
+    std::fs::write(&mj_path, serde_json::to_string_pretty(&mj).unwrap()).unwrap();
+
+    // Write an incompatible pre-CRC (16-byte index entry) `sections.pak` payload.
+    let mut legacy_pak = Vec::new();
+    legacy_pak.extend_from_slice(b"YYSP");
+    legacy_pak.extend_from_slice(&1u16.to_le_bytes());
+    legacy_pak.extend_from_slice(&0u16.to_le_bytes());
+    legacy_pak.extend_from_slice(&1u32.to_le_bytes());
+    legacy_pak.extend_from_slice(&28u64.to_le_bytes()); // 12 + 16*1 (old 16-byte entry)
+    legacy_pak.extend_from_slice(&4u32.to_le_bytes());
+    legacy_pak.extend_from_slice(&8u32.to_le_bytes());
+    legacy_pak.extend_from_slice(&[0u8; 4]);
+    std::fs::write(managed_dir.join("sections.pak"), &legacy_pak).unwrap();
+    drop(core);
+
+    // Reopen core, populate manifest cache via `book()` first (just like ReaderModel.init),
+    // then request section_document (just like SchemeHandler / WebView).
+    let core2 = YuyueCore::open(dir.to_string_lossy().into(), "T".into(), "macos".into()).unwrap();
+    let stale_detail = core2.book(managed.id.clone()).unwrap();
+    assert_eq!(stale_detail.sections[0].sentences, 1);
+
+    let html = core2.section_document(managed.id.clone(), 0, geom()).unwrap();
+    assert!(html.contains("第一句正文"));
+    assert_eq!(core2.sentences(managed.id.clone(), 0).unwrap(), expected_sents);
+
+    // Manifest cache AND on-disk book.json must both reflect healed counts while preserving sidecars.
+    let healed_detail = core2.book(managed.id.clone()).unwrap();
+    assert_eq!(healed_detail.sections[0].sentences, expected_sents.len() as u32);
+    assert_eq!(healed_detail.summary.cover_path.as_deref(), Some(managed_dir.join(custom_cover).to_string_lossy().as_ref()));
+    assert!(drama_marker.is_file(), "in-place heal must preserve drama/ sidecar directory");
+    assert!(managed_dir.join("original.txt").is_file(), "in-place heal must preserve original file");
+
+    // 2. Intact linked book with stale `book.json` + evicted `sections.pak` also self-heals.
+    let linked_src = dir.join("linked_heal.txt");
+    std::fs::write(&linked_src, "第一章 外链\n\n外链第一句。外链第二句。\n").unwrap();
+    let linked = core2.link_book(linked_src.to_string_lossy().into()).unwrap();
+    let linked_sents = core2.sentences(linked.id.clone(), 0).unwrap();
+    let linked_dir = dir.join("books").join(&linked.id);
+    std::fs::remove_file(linked_dir.join("sections.pak")).unwrap();
+    let lj_path = linked_dir.join("book.json");
+    let mut lj: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&lj_path).unwrap()).unwrap();
+    lj["sections"][0]["sentences"] = serde_json::json!(999);
+    std::fs::write(&lj_path, serde_json::to_string_pretty(&lj).unwrap()).unwrap();
+    drop(core2);
+
+    let core3 = YuyueCore::open(dir.to_string_lossy().into(), "T".into(), "macos".into()).unwrap();
+    let _ = core3.book(linked.id.clone()).unwrap();
+    assert_eq!(core3.sentences(linked.id.clone(), 0).unwrap(), linked_sents);
+    assert_eq!(core3.book(linked.id.clone()).unwrap().sections[0].sentences, linked_sents.len() as u32);
+    assert!(linked_dir.join("sections.pak").is_file());
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

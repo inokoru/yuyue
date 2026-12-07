@@ -396,7 +396,11 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
             BuildGeometry,
             isHostWindowForeground: () => _ownerWindow?.IsForegroundWindow() ?? true);
         _pager.MessageReceived += OnReaderMessage;
-        _pager.CurrentNavigationFailed += _bookOpening.Stop;
+        _pager.CurrentNavigationFailed += msg =>
+        {
+            _bookOpening.Stop();
+            ShowReaderAlert(msg ?? "无法读取此书，文件可能已损坏", seconds: 6);
+        };
         _pager.DecorateSectionBeforeReadyAsync = DecorateSectionHostAsync;
         int webSlotIndex = BookStage.Children.IndexOf(WebViewSlotHost);
         BookStage.Children.Insert(webSlotIndex >= 0 ? webSlotIndex + 1 : 1, _pageTurnOverlay);

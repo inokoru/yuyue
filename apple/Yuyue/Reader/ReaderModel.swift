@@ -1498,7 +1498,6 @@ extension ReaderModel: ReaderPagerDelegate {
     }
 
     func pager(_ pager: ReaderPager, failedOpening message: String) {
-        guard isOpening else { return }
         isOpening = false
         failure = message
     }
