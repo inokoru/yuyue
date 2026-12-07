@@ -776,7 +776,8 @@ public sealed class PodcastService
 
         try
         {
-            if (!SenseVoiceListener.IsInstalled(_library.DataDir) && !await WindowsTranscriber.HasWhisperEndpointAsync(_library, ct))
+            string? senseVoiceError = null;
+            if (!SenseVoiceListener.IsInstalled(_library.DataDir))
             {
                 try
                 {
@@ -787,26 +788,40 @@ public sealed class PodcastService
                         ct);
                 }
                 catch (OperationCanceledException) { throw; }
-                catch
+                catch (Exception ex)
                 {
-                    // Offline or disk full: fall through to built-in Windows SAPI
+                    senseVoiceError = ex.Message;
+                    // Offline or disk full: fall through to Whisper endpoint or built-in Windows SAPI
                 }
             }
 
             onStatus?.Invoke("正在本机识别语音并生成时间轴文稿…");
-            var words = await WindowsTranscriber.TranscribeFileAsync(
-                _library,
-                localPath,
-                scratchDir,
-                fileIndex: 0,
-                globalOffsetSec: 0,
-                durationSec: Math.Max(1.0, issue.DurationSec),
-                lang: lang,
-                onLocalSecondsDone: sec => onStatus?.Invoke($"已转写 {System.TimeSpan.FromSeconds(sec):mm\\:ss}…"),
-                ct: ct);
+            HeardWord[] words;
+            try
+            {
+                words = await WindowsTranscriber.TranscribeFileAsync(
+                    _library,
+                    localPath,
+                    scratchDir,
+                    fileIndex: 0,
+                    globalOffsetSec: 0,
+                    durationSec: Math.Max(1.0, issue.DurationSec),
+                    lang: lang,
+                    onLocalSecondsDone: sec => onStatus?.Invoke($"已转写 {System.TimeSpan.FromSeconds(sec):mm\\:ss}…"),
+                    ct: ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException && !string.IsNullOrWhiteSpace(senseVoiceError))
+            {
+                throw new InvalidOperationException($"SenseVoice 模型准备失败（{senseVoiceError}），且备选转写失败：{ex.Message}", ex);
+            }
 
             if (words.Length == 0)
-                throw new InvalidOperationException("转写未识别出有效文字，请确认 SenseVoice 离线模型、本机 Whisper 服务或系统语音识别语言包可用。");
+            {
+                string detail = !string.IsNullOrWhiteSpace(senseVoiceError)
+                    ? $"（SenseVoice 模型未就绪：{senseVoiceError}）"
+                    : "";
+                throw new InvalidOperationException($"转写未识别出有效文字{detail}，请确认 SenseVoice 离线模型、本机 Whisper 服务或系统语音识别语言包可用。");
+            }
 
             var sentences = GroupWordsIntoMagazineSentences(words, issue.ShowTitle, lang);
             await Task.Run(() => _library.Core.PodcastSetTranscript(issueId, sentences, PodcastFidelity.L2Magazine), ct);

@@ -21,6 +21,7 @@ using Yuyue.Design;
 using Yuyue.Reader;
 using Yuyue.Shelf;
 using Yuyue.Speech;
+using Yuyue.UI.Controls;
 using TimeSpan = System.TimeSpan;
 using XamlLine = Microsoft.UI.Xaml.Shapes.Line;
 
@@ -141,7 +142,16 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
     private bool _stepMode;
     private SentencePlayState _sentencePlayState = SentencePlayState.Stopped;
     private bool _stepGuideOpen;
+    private bool _listenCardOpen;
+    private Flyout? _activeListenFlyout;
     private string? _followSentenceId;
+    private string? _loadedMediaSrc;
+    private bool _mediaOpened;
+    private bool _seekPending;
+    private double? _pendingInitialSeekSec;
+    private double _lastPausedMediaSec;
+    private double? _seekGuardTargetSec;
+    private DateTime _seekGuardUntilUtc = DateTime.MinValue;
     private DateTime _lastSavedPosUtc = DateTime.MinValue;
     private DateTime _lastInlineLinkClickUtc = DateTime.MinValue;
     private DateTime _ttsTurnStartUtc;
@@ -168,6 +178,7 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
     private StackPanel? _slimClipBtnContent;
     private StackPanel? _topClipBtnContent;
     private Button? _slimInterruptBtn;
+    private Button? _slimVolumeBtn;
     private bool _clipFlashActive;
 
     // Live in-place references for Station Desk Tabletop Player
@@ -179,6 +190,8 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
     private TextBlock? _deskClockPosTb;
     private TextBlock? _deskClockDurTb;
     private Action<double>? _redrawDeskScrubber;
+    private Button? _deskVolumeBtn;
+    private readonly Dictionary<string, float> _lastNonZeroVolumes = new(StringComparer.Ordinal);
 
     // Non-modal floating bottom 插话 (Cut-In Q&A) state
     private bool _interruptOpen;
@@ -212,6 +225,38 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
         smtc.IsNextEnabled = true;
         smtc.IsPreviousEnabled = true;
         smtc.ButtonPressed += OnSmtcButtonPressed;
+
+        _mediaPlayer.MediaOpened += (_, _) => _shelf.DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_disposed) return;
+            _mediaOpened = true;
+            if (_pendingInitialSeekSec is double targetSec)
+            {
+                _pendingInitialSeekSec = null;
+                try { _mediaPlayer.PlaybackSession.PlaybackRate = _rate; } catch { }
+                SeekExternalMedia(targetSec);
+                if (_playing && _usingExternalMedia)
+                {
+                    try { _mediaPlayer.Play(); } catch { }
+                }
+            }
+        });
+
+        _mediaPlayer.PlaybackSession.SeekCompleted += (_, _) => _shelf.DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_disposed) return;
+            _seekPending = false;
+        });
+
+        _mediaPlayer.MediaFailed += (_, _) => _shelf.DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_disposed) return;
+            _loadedMediaSrc = null;
+            _mediaOpened = false;
+            _pendingInitialSeekSec = null;
+            _seekPending = false;
+            _seekGuardTargetSec = null;
+        });
 
         _mediaPlayer.MediaEnded += (_, _) => _shelf.DispatcherQueue.TryEnqueue(() =>
         {
@@ -301,7 +346,7 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
                     _playingTurnIdx = _readerTurnIdx;
                     if (_usingExternalMedia)
                     {
-                        try { _mediaPlayer.PlaybackSession.Position = TimeSpan.FromSeconds(sec); } catch { }
+                        SeekExternalMedia(sec);
                     }
                 }
                 try { _library.Core.PodcastSavePlayback(issueId, sec, null); } catch { }
@@ -925,6 +970,7 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
         }
 
         if (_interruptOpen) CloseInterrupt(resumeAudio: false);
+        _shelf.SetBottomDock(null);
         var deskBody = BuildStationWorkspace(dark);
         var wrappedDesk = WrapWithOptionalDrawer(deskBody, dark);
         BindViewportHeight(wrappedDesk, host);
@@ -971,8 +1017,11 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
         _redrawSlimScrubber = null;
         _slimClipBtnContent = null;
         _slimInterruptBtn = null;
+        _slimVolumeBtn = null;
         _interruptCardHost = null;
         _interruptInputBox = null;
+        _activeListenFlyout = null;
+        _listenCardOpen = false;
     }
 
     private void ClearLiveDeskRefs()
@@ -985,6 +1034,7 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
         _deskClockPosTb = null;
         _deskClockDurTb = null;
         _redrawDeskScrubber = null;
+        _deskVolumeBtn = null;
         _stationCmdBox = null;
         _commandDropdownHost = null;
         _commandDropdownStack = null;
@@ -2546,6 +2596,7 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
         {
             int count = await _library.Podcasts.TranscribeIssueOnDeviceAsync(issueId, msg =>
             {
+                if (string.Equals(_transcribeStatus, msg, StringComparison.Ordinal)) return;
                 _transcribeStatus = msg;
                 _shelf.DispatcherQueue.TryEnqueue(() =>
                 {
@@ -3502,6 +3553,36 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
             _shelf.ShowToast($"{L10n.T("倍速")} {FormatRateLabel(_rate)}", canUndo: false);
         };
         controls.Children.Add(miniRateBtn);
+        Button? deskVolumeBtn = null;
+        if (active is not null)
+        {
+            string activeIdCap = active.Id;
+            deskVolumeBtn = new Button
+            {
+                Height = 26,
+                MinHeight = 26,
+                MinWidth = 28,
+                Padding = new Thickness(6, 0, 6, 0),
+                CornerRadius = new CornerRadius(6),
+                Background = new SolidColorBrush(Colors.Transparent),
+                BorderThickness = new Thickness(0),
+                UseSystemFocusVisuals = false,
+                Flyout = BookVolumeControlBuilder.CreateFlyout(
+                    getTheme: () => (ThemeHelper.IsDark((_shelf.Content as FrameworkElement)?.ActualTheme ?? ElementTheme.Light), _library.Prefs.Tint),
+                    getState: () => GetIssueVolumeState(activeIdCap),
+                    setFollowSystem: follow => SetIssueFollowSystemVolume(activeIdCap, follow),
+                    setVolume: vol => SetIssueVolume(activeIdCap, vol),
+                    toggleMute: () => ToggleIssueMute(activeIdCap)),
+            };
+            ToolTipService.SetToolTip(deskVolumeBtn, L10n.T("单集独立音量 (0%–150%)"));
+            BookVolumeControlBuilder.UpdateToolbarButton(
+                deskVolumeBtn,
+                GetIssueVolumeState(active.Id),
+                dark,
+                _library.Prefs.Tint,
+                ThemeHelper.Brush(p.T2));
+            controls.Children.Add(deskVolumeBtn);
+        }
         footGrid.Children.Add(controls);
 
         var midSlot = new Border { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) };
@@ -3563,6 +3644,7 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
             _deskClockPosTb = posClockTb;
             _deskClockDurTb = durClockTb;
             _redrawDeskScrubber = DrawDeskScrub;
+            _deskVolumeBtn = deskVolumeBtn;
         }
 
         return new Border
@@ -3998,6 +4080,7 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
                     PlayIssueAtTurn(issue, sentences, idx, exactSeekSec: s.T0);
                     UpdateActiveTurnVisualsInPlace(prevIdx, idx, bringIntoView: false);
                     UpdateActiveWordHighlightInPlace(idx, s.T0);
+                    UpdateLiveProgressInPlace(s.T0);
                     RefreshPlayButtonsInPlace();
                     RebuildFollowStripInPlace();
                 };
@@ -4052,6 +4135,13 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
             if (!_interruptOpen && !_drawerOpen)
             {
                 try { sheet.Focus(FocusState.Programmatic); } catch { }
+                _shelf.DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (!_disposed && !_interruptOpen && !_drawerOpen && !_listenCardOpen && OpenIssueId == issue.Id)
+                    {
+                        try { sheet.Focus(FocusState.Programmatic); } catch { }
+                    }
+                });
             }
         };
 
@@ -4065,24 +4155,23 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
         // Floating follow-along status strip right above the 44px slim player bar
         var followStripHost = new Border
         {
-            MaxWidth = 620,
+            MaxWidth = 700,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Bottom,
-            Margin = new Thickness(16, 0, 44, 6),
+            Margin = new Thickness(16, 0, 16, 8),
             Visibility = Visibility.Collapsed,
         };
         ThemeHelper.ApplyElevation(followStripHost, readerViewport, 12f);
         _followStripHost = followStripHost;
         readerViewport.Children.Add(followStripHost);
-        RebuildFollowStripInPlace();
 
         // Non-modal floating bottom 插话 card anchored right above the 44px slim player bar!
         var interruptHost = new Border
         {
-            MaxWidth = 620,
+            MaxWidth = 676,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Bottom,
-            Margin = new Thickness(16, 0, 44, 0),
+            Margin = new Thickness(16, 0, 16, 0),
             Visibility = _interruptOpen ? Visibility.Visible : Visibility.Collapsed,
         };
         ThemeHelper.ApplyElevation(interruptHost, readerViewport, 18f);
@@ -4096,6 +4185,7 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
         // Single-row 44px bottom slim player bar mounted in ShelfWindow's BottomDock
         var slimDock = BuildSlimPlayerBar(issue, sentences, dark, p, tint);
         _shelf.SetBottomDock(slimDock);
+        RebuildFollowStripInPlace();
 
         return readerViewport;
     }
@@ -4662,12 +4752,22 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
         });
         triggerSp.Children.Add(YYIcons.Make("chevron-up", 8.5, ThemeHelper.Brush(p.T3)));
 
-        // Custom Popover Card (1:1 with Book Reader `ListenCard` & `ReaderPaneView.FloatingBar`)
-        var listenFlyout = new Flyout { Placement = FlyoutPlacementMode.Top };
+        // Custom Popover Card (1:1 with macOS `PodcastListenCard` & Book Reader `ListenCard`)
+        var listenPresenterStyle = new Style(typeof(FlyoutPresenter))
+        {
+            BasedOn = Application.Current.Resources["YYFloatFlyoutPresenterStyle"] as Style,
+        };
+        listenPresenterStyle.Setters.Add(new Setter(FrameworkElement.MaxWidthProperty, 520.0));
+        var listenFlyout = new Flyout
+        {
+            Placement = FlyoutPlacementMode.Top,
+            ShouldConstrainToRootBounds = true,
+            FlyoutPresenterStyle = listenPresenterStyle,
+        };
         var cardContentHost = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch };
         var cardWrapper = new Border
         {
-            Width = 384,
+            Width = 460,
             Padding = new Thickness(16, 14, 16, 14),
             Background = ThemeHelper.Brush(p.Card),
             RequestedTheme = dark ? ElementTheme.Dark : ElementTheme.Light,
@@ -4680,7 +4780,7 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
         {
             var mainStack = new StackPanel { Spacing = 12 };
 
-            // Header row: `播客` + key hints
+            // Header row: `播客` + complete key hints matching macOS PodcastReaderView.swift:3439-3467
             var head = new Grid();
             head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -4699,13 +4799,20 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
                 hintSp.Children.Add(YYChrome.MakeKeycap("↑", dark));
                 hintSp.Children.Add(YYChrome.MakeKeycap("↓", dark));
                 hintSp.Children.Add(new TextBlock { Text = L10n.T("上下句"), FontSize = 10.5, Foreground = ThemeHelper.Brush(p.T3), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 3, 0) });
+                hintSp.Children.Add(YYChrome.MakeKeycap("←", dark));
+                hintSp.Children.Add(new TextBlock { Text = L10n.T("重播"), FontSize = 10.5, Foreground = ThemeHelper.Brush(p.T3), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 3, 0) });
+                hintSp.Children.Add(YYChrome.MakeKeycap("→", dark));
+                hintSp.Children.Add(new TextBlock { Text = L10n.T("句末停"), FontSize = 10.5, Foreground = ThemeHelper.Brush(p.T3), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 3, 0) });
                 hintSp.Children.Add(YYChrome.MakeKeycap("H", dark));
                 hintSp.Children.Add(new TextBlock { Text = L10n.T("原声划线"), FontSize = 10.5, Foreground = ThemeHelper.Brush(p.T3), VerticalAlignment = VerticalAlignment.Center });
             }
             else
             {
                 hintSp.Children.Add(YYChrome.MakeKeycap(L10n.T("空格"), dark));
-                hintSp.Children.Add(new TextBlock { Text = L10n.T("播停"), FontSize = 10.5, Foreground = ThemeHelper.Brush(p.T3), VerticalAlignment = VerticalAlignment.Center });
+                hintSp.Children.Add(new TextBlock { Text = L10n.T("播停"), FontSize = 10.5, Foreground = ThemeHelper.Brush(p.T3), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) });
+                hintSp.Children.Add(YYChrome.MakeKeycap("[", dark));
+                hintSp.Children.Add(YYChrome.MakeKeycap("]", dark));
+                hintSp.Children.Add(new TextBlock { Text = L10n.T("上一句 / 下一句"), FontSize = 10.5, Foreground = ThemeHelper.Brush(p.T3), VerticalAlignment = VerticalAlignment.Center });
             }
             Grid.SetColumn(hintSp, 2);
             head.Children.Add(hintSp);
@@ -4812,6 +4919,18 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
             speedWrap.Children.Add(marksGrid);
             mainStack.Children.Add(speedWrap);
 
+            // Embedded 16-segment 0–150% independent volume control (parity with Book Reader / PDF / Audiobook)
+            mainStack.Children.Add(new Border { Height = 0.5, Background = ThemeHelper.Brush(p.Line) });
+            string volIssueId = issue.Id;
+            mainStack.Children.Add(BookVolumeControlBuilder.BuildPanel(
+                dark: dark,
+                tintId: _library.Prefs.Tint,
+                getState: () => GetIssueVolumeState(volIssueId),
+                setFollowSystem: follow => SetIssueFollowSystemVolume(volIssueId, follow),
+                setVolume: vol => SetIssueVolume(volIssueId, vol),
+                toggleMute: () => ToggleIssueMute(volIssueId)));
+            mainStack.Children.Add(new Border { Height = 0.5, Background = ThemeHelper.Brush(p.Line) });
+
             // `朗读高亮` row -> slides in-card to Book Reader's `ColorRulesDialog.BuildReadHighlightSettingsPanel`
             if (sentences.Length > 0)
             {
@@ -4886,41 +5005,34 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
                 return tb;
             }
 
-            if (sentences.Length > 0)
-            {
-                tilesGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                tilesGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            tilesGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            tilesGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-                var stepTile = MakeModeTile("arrow-down-circle", L10n.T("逐句模式"), _stepMode ? L10n.T("每句停下") : L10n.T("关"), _stepMode, () =>
-                {
-                    listenFlyout.Hide();
-                    SetStepMode(!_stepMode);
-                });
-                Grid.SetColumn(stepTile, 0);
-                tilesGrid.Children.Add(stepTile);
-
-                var blindTile = MakeModeTile("eye-slash", L10n.T("盲听"), _blindListen ? L10n.T("已隐藏正文") : L10n.T("隐藏正文"), _blindListen, () =>
-                {
-                    listenFlyout.Hide();
-                    _blindListen = !_blindListen;
-                    _peekedTurnIndices.Clear();
-                    _shelf.RefreshCurrentSubPage();
-                });
-                Grid.SetColumn(blindTile, 1);
-                tilesGrid.Children.Add(blindTile);
-            }
-            else
+            string stepDetail = sentences.Length > 0
+                ? (_stepMode ? L10n.T("每句停下") : L10n.T("关"))
+                : (_stepMode ? L10n.T("待字幕就绪") : L10n.T("需先有字幕"));
+            var stepTile = MakeModeTile("arrow-down-circle", L10n.T("逐句模式"), stepDetail, _stepMode, () =>
             {
-                tilesGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                var blindTile = MakeModeTile("eye-slash", L10n.T("盲听"), _blindListen ? L10n.T("已隐藏正文") : L10n.T("隐藏正文"), _blindListen, () =>
-                {
-                    listenFlyout.Hide();
-                    _blindListen = !_blindListen;
-                    _peekedTurnIndices.Clear();
-                    _shelf.RefreshCurrentSubPage();
-                });
-                tilesGrid.Children.Add(blindTile);
-            }
+                _activeListenFlyout = null;
+                _listenCardOpen = false;
+                listenFlyout.Hide();
+                ToggleStepModeFromUi(sentences.Length > 0);
+            });
+            ToolTipService.SetToolTip(stepTile, L10n.T("逐句模式：每句播完自动停下，按 ↑/↓ 切换上下句，按 H 记原声划线"));
+            Grid.SetColumn(stepTile, 0);
+            tilesGrid.Children.Add(stepTile);
+
+            var blindTile = MakeModeTile("eye-slash", L10n.T("盲听"), _blindListen ? L10n.T("已隐藏正文") : L10n.T("隐藏正文"), _blindListen, () =>
+            {
+                _activeListenFlyout = null;
+                _listenCardOpen = false;
+                listenFlyout.Hide();
+                _blindListen = !_blindListen;
+                _peekedTurnIndices.Clear();
+                _shelf.RefreshCurrentSubPage();
+            });
+            Grid.SetColumn(blindTile, 1);
+            tilesGrid.Children.Add(blindTile);
 
             mainStack.Children.Add(tilesGrid);
             cardContentHost.Content = mainStack;
@@ -4968,7 +5080,49 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
             cardContentHost.Content = subStack;
         }
 
-        listenFlyout.Opening += (_, _) => RenderListenCardMain();
+        listenFlyout.Opening += (_, _) =>
+        {
+            _activeListenFlyout = listenFlyout;
+            _listenCardOpen = true;
+            RenderListenCardMain();
+            RebuildFollowStripInPlace();
+        };
+        listenFlyout.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_activeListenFlyout, listenFlyout))
+            {
+                _activeListenFlyout = null;
+                _listenCardOpen = false;
+                RebuildFollowStripInPlace();
+            }
+        };
+
+        string slimVolIssueId = issue.Id;
+        var slimVolumeBtn = new Button
+        {
+            Height = 28,
+            MinHeight = 28,
+            MinWidth = 28,
+            Padding = new Thickness(7, 0, 7, 0),
+            CornerRadius = new CornerRadius(9),
+            Background = new SolidColorBrush(Colors.Transparent),
+            BorderThickness = new Thickness(0),
+            UseSystemFocusVisuals = false,
+            Flyout = BookVolumeControlBuilder.CreateFlyout(
+                getTheme: () => (_readerDarkTheme, _library.Prefs.Tint),
+                getState: () => GetIssueVolumeState(slimVolIssueId),
+                setFollowSystem: follow => SetIssueFollowSystemVolume(slimVolIssueId, follow),
+                setVolume: vol => SetIssueVolume(slimVolIssueId, vol),
+                toggleMute: () => ToggleIssueMute(slimVolIssueId)),
+        };
+        ToolTipService.SetToolTip(slimVolumeBtn, L10n.T("单集独立音量 (0%–150%)"));
+        BookVolumeControlBuilder.UpdateToolbarButton(
+            slimVolumeBtn,
+            GetIssueVolumeState(issue.Id),
+            dark,
+            _library.Prefs.Tint,
+            ThemeHelper.Brush(p.T2));
+        rightTools.Children.Add(slimVolumeBtn);
 
         var listenCardBtn = new Button
         {
@@ -4983,7 +5137,7 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
             Content = triggerSp,
             Flyout = listenFlyout,
         };
-        ToolTipService.SetToolTip(listenCardBtn, L10n.T("播客：速度、朗读高亮、逐句模式、盲听"));
+        ToolTipService.SetToolTip(listenCardBtn, L10n.T("播客：速度、音量、朗读高亮、逐句模式、盲听"));
         rightTools.Children.Add(listenCardBtn);
 
         var interBtn = new Button
@@ -5007,7 +5161,7 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
         row.Children.Add(rightTools);
 
         // Detached floating `?` step-guide orb placed 10px outside the player bar to the right (1:1 Book Reader)
-        bool guideActive = _stepMode && sentences.Length > 0 && (!_library.Prefs.StepGuideSeen || _stepGuideOpen);
+        bool guideActive = _stepMode && sentences.Length > 0 && !_listenCardOpen && (!_library.Prefs.PodcastStepGuideSeen || _stepGuideOpen);
         var stepGuideBtn = new Button
         {
             Content = "?",
@@ -5029,18 +5183,23 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
         ToolTipService.SetToolTip(stepGuideBtn, L10n.T("逐句朗读"));
         stepGuideBtn.Click += (_, _) =>
         {
-            bool currentlyShown = _stepMode && (!_library.Prefs.StepGuideSeen || _stepGuideOpen);
+            bool currentlyShown = _stepMode && !_listenCardOpen && (!_library.Prefs.PodcastStepGuideSeen || _stepGuideOpen);
             if (currentlyShown)
             {
                 _stepGuideOpen = false;
-                if (!_library.Prefs.StepGuideSeen)
+                if (!_library.Prefs.PodcastStepGuideSeen)
                 {
-                    _library.Prefs.StepGuideSeen = true;
+                    _library.Prefs.PodcastStepGuideSeen = true;
                     _library.SavePrefs();
                 }
             }
             else
             {
+                if (!_library.Prefs.PodcastStepGuideSeen)
+                {
+                    _library.Prefs.PodcastStepGuideSeen = true;
+                    _library.SavePrefs();
+                }
                 _stepGuideOpen = true;
             }
             RebuildFollowStripInPlace();
@@ -5054,11 +5213,12 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
         _redrawSlimScrubber = RenderSegmentedScrubber;
         _slimClipBtnContent = null;
         _slimInterruptBtn = interBtn;
+        _slimVolumeBtn = slimVolumeBtn;
 
         var playerCard = new Border
         {
-            Width = 620,
-            MaxWidth = 640,
+            Width = 676,
+            MaxWidth = 710,
             Height = 44,
             CornerRadius = new CornerRadius(12),
             Background = ThemeHelper.Brush(p.Card),
@@ -5817,9 +5977,11 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
     private void RebuildFollowStripInPlace()
     {
         bool showStepGuide = !_interruptOpen
+            && !_listenCardOpen
             && _renderedReaderIssue is not null
+            && _readerSentences.Length > 0
             && _stepMode
-            && (!_library.Prefs.StepGuideSeen || _stepGuideOpen);
+            && (!_library.Prefs.PodcastStepGuideSeen || _stepGuideOpen);
 
         if (_slimStepGuideBtn is not null)
         {
@@ -5903,9 +6065,9 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
             closeBtn.Click += (_, _) =>
             {
                 _stepGuideOpen = false;
-                if (!_library.Prefs.StepGuideSeen)
+                if (!_library.Prefs.PodcastStepGuideSeen)
                 {
-                    _library.Prefs.StepGuideSeen = true;
+                    _library.Prefs.PodcastStepGuideSeen = true;
                     _library.SavePrefs();
                 }
                 RebuildFollowStripInPlace();
@@ -6003,6 +6165,88 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
         }
     }
 
+    private void ToggleStepModeFromUi(bool hasTranscript)
+    {
+        bool next = !_stepMode;
+        SetStepMode(next);
+        if (next && !hasTranscript)
+        {
+            _shelf.ShowToast(L10n.T("已开启逐句模式 · 请先在「字幕」中导入或本机生成字幕，字幕就绪后自动生效"), canUndo: false);
+        }
+    }
+
+    private BookVolumeState GetIssueVolumeState(string? issueId) =>
+        BookVolumeStore.Load(_library.Prefs, issueId);
+
+    private void ApplyCurrentPodcastVolume()
+    {
+        string? issueId = _playingIssueId ?? OpenIssueId ?? _renderedDeskIssueId;
+        var state = GetIssueVolumeState(issueId);
+        double baseVol = _interruptOpen ? 0.063 : 1.0;
+        try { _mediaPlayer.Volume = BookVolumeStore.EffectivePlaybackVolume(baseVol, state); }
+        catch { }
+        if (_playingIssueId is not null && !_usingExternalMedia)
+        {
+            if (state.FollowSystem) _ttsPlayer.SetFollowSystemVolume(true);
+            else _ttsPlayer.SetBookVolume(state.ClampedVolume);
+        }
+        RefreshVolumeButtonsInPlace();
+    }
+
+    private void SetIssueFollowSystemVolume(string issueId, bool follow)
+    {
+        var cur = GetIssueVolumeState(issueId);
+        if (cur.FollowSystem == follow) return;
+        BookVolumeStore.Save(_library.Prefs, issueId, new BookVolumeState(follow, cur.ClampedVolume));
+        _library.SavePrefs();
+        ApplyCurrentPodcastVolume();
+    }
+
+    private void SetIssueVolume(string issueId, float volume)
+    {
+        float clamped = BookVolumeStore.Clamp(volume);
+        if (clamped >= BookVolumeStore.MinRestoreVolume) _lastNonZeroVolumes[issueId] = clamped;
+        BookVolumeStore.Save(_library.Prefs, issueId, new BookVolumeState(FollowSystem: false, Volume: clamped));
+        _library.SavePrefs();
+        ApplyCurrentPodcastVolume();
+    }
+
+    private void ToggleIssueMute(string issueId)
+    {
+        var cur = GetIssueVolumeState(issueId);
+        float last = _lastNonZeroVolumes.TryGetValue(issueId, out float saved) ? saved : BookVolumeStore.DefaultRestoreVolume;
+        var (next, remembered) = BookVolumeStore.ToggleMute(cur, last);
+        _lastNonZeroVolumes[issueId] = remembered;
+        BookVolumeStore.Save(_library.Prefs, issueId, next);
+        _library.SavePrefs();
+        ApplyCurrentPodcastVolume();
+    }
+
+    private void RefreshVolumeButtonsInPlace()
+    {
+        if (_slimVolumeBtn is not null && _renderedReaderIssue is not null)
+        {
+            var p = ThemeHelper.Palette(_readerDarkTheme);
+            BookVolumeControlBuilder.UpdateToolbarButton(
+                _slimVolumeBtn,
+                GetIssueVolumeState(_renderedReaderIssue.Id),
+                _readerDarkTheme,
+                _library.Prefs.Tint,
+                ThemeHelper.Brush(p.T2));
+        }
+        if (_deskVolumeBtn is not null && _renderedDeskIssueId is not null)
+        {
+            bool deskDark = ThemeHelper.IsDark((_shelf.Content as FrameworkElement)?.ActualTheme ?? ElementTheme.Light);
+            var dp = ThemeHelper.Palette(deskDark);
+            BookVolumeControlBuilder.UpdateToolbarButton(
+                _deskVolumeBtn,
+                GetIssueVolumeState(_renderedDeskIssueId),
+                deskDark,
+                _library.Prefs.Tint,
+                ThemeHelper.Brush(dp.T2));
+        }
+    }
+
     private void SetStepMode(bool on)
     {
         _stepMode = on;
@@ -6010,9 +6254,19 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
         _library.SavePrefs();
         if (on)
         {
-            _followSentenceId = (_readerTurnIdx >= 0 && _readerTurnIdx < _readerSentences.Length)
-                ? _readerSentences[_readerTurnIdx].Id
-                : null;
+            int curIdx = _playingIssueId == OpenIssueId && _playingSentences.Length > 0
+                ? Math.Clamp(_playingTurnIdx, 0, _playingSentences.Length - 1)
+                : Math.Clamp(_readerTurnIdx, 0, Math.Max(0, _readerSentences.Length - 1));
+            if (curIdx >= 0 && curIdx < _readerSentences.Length)
+            {
+                _readerTurnIdx = curIdx;
+                if (_playingIssueId == OpenIssueId) _playingTurnIdx = curIdx;
+                _followSentenceId = _readerSentences[curIdx].Id;
+            }
+            else
+            {
+                _followSentenceId = null;
+            }
         }
         else
         {
@@ -6029,16 +6283,16 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
     private void HandleStepControl(PodcastIssue issue, MagazineSentence[] sentences, StepControlInput input)
     {
         var curState = _playingIssueId == issue.Id ? _sentencePlayState : SentencePlayState.Stopped;
-        if (curState == SentencePlayState.Stopped && _stepMode)
+        if (curState == SentencePlayState.Stopped)
         {
             if (input == StepControlInput.Next)
             {
-                StepSentenceFollow(issue, sentences, +1, play: true);
+                StepSentenceFollow(issue, sentences, +1, play: _stepMode);
                 return;
             }
             if (input is StepControlInput.Previous or StepControlInput.MediaPrevious)
             {
-                StepSentenceFollow(issue, sentences, -1, play: true);
+                StepSentenceFollow(issue, sentences, -1, play: _stepMode);
                 return;
             }
         }
@@ -6056,8 +6310,8 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
                 if (_playingIssueId == issue.Id && sentences.Length > 0)
                 {
                     int idx = Math.Clamp(_playingTurnIdx, 0, sentences.Length - 1);
-                    double resumeSec = _usingExternalMedia
-                        ? _mediaPlayer.PlaybackSession.Position.TotalSeconds
+                    double resumeSec = _lastPausedMediaSec > 0
+                        ? Math.Clamp(_lastPausedMediaSec, sentences[idx].T0, Math.Max(sentences[idx].T0, sentences[idx].T1 - 0.1))
                         : sentences[idx].T0;
                     PlayIssueAtTurn(issue, sentences, idx, exactSeekSec: resumeSec);
                 }
@@ -6106,11 +6360,12 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
         _playingTurnIdx = idx;
         _readerTurnIdx = idx;
         _followSentenceId = _stepMode ? sent.Id : null;
-        if (_usingExternalMedia)
+        StopPlayback(asEndOfSentence: true);
+        if (_loadedMediaSrc is not null && _mediaOpened)
         {
             try { _mediaPlayer.PlaybackSession.Position = TimeSpan.FromSeconds(sent.T1); } catch { }
         }
-        StopPlayback(asEndOfSentence: true);
+        try { _library.Core.PodcastSavePlayback(issue.Id, sent.T1, null); } catch { }
         if (OpenIssueId == issue.Id)
         {
             UpdateActiveWordHighlightInPlace(idx, sent.T1);
@@ -6167,8 +6422,9 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
             _playingIssueId = issue.Id;
             _playingTurnIdx = next;
             _sentencePlayState = SentencePlayState.PausedMid;
+            _lastPausedMediaSec = sentences[next].T0;
             try { _library.Core.PodcastSavePlayback(issue.Id, sentences[next].T0, null); } catch { }
-            if (_usingExternalMedia)
+            if (_loadedMediaSrc is not null && _mediaOpened)
             {
                 try { _mediaPlayer.PlaybackSession.Position = TimeSpan.FromSeconds(sentences[next].T0); } catch { }
             }
@@ -6194,7 +6450,7 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
         {
             _playingTurnIdx = idx;
             _sentencePlayState = SentencePlayState.Playing;
-            try { _mediaPlayer.PlaybackSession.Position = TimeSpan.FromSeconds(exactSec); } catch { }
+            SeekExternalMedia(exactSec);
         }
         else
         {
@@ -6350,11 +6606,19 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
 
         if (_usingExternalMedia && _playing && _playingIssueId == issue.Id)
         {
-            try { _mediaPlayer.PlaybackSession.Position = TimeSpan.FromSeconds(clamped); } catch { }
+            SeekExternalMedia(clamped);
         }
         else if (_playing && _playingIssueId == issue.Id && sentences.Length > 0)
         {
             PlayIssueAtTurn(issue, sentences, newIdx, exactSeekSec: clamped);
+        }
+        else if (_playingIssueId == issue.Id)
+        {
+            _lastPausedMediaSec = clamped;
+            if (_loadedMediaSrc is not null && _mediaOpened)
+            {
+                try { _mediaPlayer.PlaybackSession.Position = TimeSpan.FromSeconds(clamped); } catch { }
+            }
         }
 
         if (sentences.Length > 0 && _stepMode)
@@ -6583,17 +6847,39 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
                 string src = !string.IsNullOrEmpty(issue.LocalAudioPath) && File.Exists(issue.LocalAudioPath)
                     ? issue.LocalAudioPath
                     : issue.AudioUrl!;
-                _mediaPlayer.Source = MediaSource.CreateFromUri(new Uri(src));
-                _mediaPlayer.Volume = _interruptOpen ? 0.063 : 1.0;
-                _mediaPlayer.PlaybackSession.PlaybackRate = _rate;
                 double seekSec = exactSeekSec is double es && es >= 0
                     ? es
                     : (_playingTurnIdx < sentences.Length ? Math.Max(0, sentences[_playingTurnIdx].T0) : Math.Max(0, issue.PositionSec));
-                _mediaPlayer.PlaybackSession.Position = TimeSpan.FromSeconds(seekSec);
+                bool sameSource = string.Equals(_loadedMediaSrc, src, StringComparison.Ordinal) && _mediaPlayer.Source is not null;
+                if (!sameSource)
+                {
+                    _loadedMediaSrc = src;
+                    _mediaOpened = false;
+                    _pendingInitialSeekSec = seekSec > 0.01 ? seekSec : null;
+                    _seekPending = seekSec > 0.01;
+                    _seekGuardTargetSec = seekSec;
+                    _seekGuardUntilUtc = DateTime.UtcNow.AddMilliseconds(2500);
+                    _mediaPlayer.Source = MediaSource.CreateFromUri(new Uri(src));
+                }
+                else if (_mediaOpened)
+                {
+                    _pendingInitialSeekSec = null;
+                    SeekExternalMedia(seekSec);
+                }
+                else
+                {
+                    _pendingInitialSeekSec = seekSec > 0.01 ? seekSec : null;
+                    _seekPending = seekSec > 0.01;
+                    _seekGuardTargetSec = seekSec;
+                    _seekGuardUntilUtc = DateTime.UtcNow.AddMilliseconds(2500);
+                }
+                _mediaPlayer.Volume = BookVolumeStore.EffectivePlaybackVolume(_interruptOpen ? 0.063 : 1.0, GetIssueVolumeState(issue.Id));
+                _mediaPlayer.PlaybackSession.PlaybackRate = _rate;
                 _mediaPlayer.Play();
                 _usingExternalMedia = true;
                 _ttsWordTimer.Stop();
                 _mediaPosTimer.Start();
+                UpdateLiveProgressInPlace(seekSec);
                 if (OpenIssueId == issue.Id)
                     UpdateActiveWordHighlightInPlace(_readerTurnIdx, seekSec);
                 return;
@@ -6701,11 +6987,43 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
     /// Updates active turn highlight, word-by-word follow highlight, scroll-into-view, and scrubber clock IN-PLACE on external media ticks —
     /// NEVER calls <c>_shelf.RefreshCurrentSubPage()</c>!
     /// </summary>
+    internal static bool ShouldHoldExternalSeekGuard(
+        bool mediaOpened,
+        bool seekPending,
+        double? guardTargetSec,
+        double currentPosSec,
+        DateTime nowUtc,
+        DateTime guardUntilUtc)
+    {
+        if (!mediaOpened) return true;
+        if (guardTargetSec is not double guardSec) return false;
+        if (nowUtc >= guardUntilUtc) return false;
+        return seekPending || Math.Abs(currentPosSec - guardSec) > 1.2;
+    }
+
+    private void SeekExternalMedia(double targetSec)
+    {
+        double clamped = Math.Max(0, targetSec);
+        _seekPending = true;
+        _seekGuardTargetSec = clamped;
+        _seekGuardUntilUtc = DateTime.UtcNow.AddMilliseconds(2500);
+        try { _mediaPlayer.PlaybackSession.Position = TimeSpan.FromSeconds(clamped); }
+        catch { _seekPending = false; }
+    }
+
     private void OnMediaPosTick(object? sender, object e)
     {
         if (_disposed || !_playing || !_usingExternalMedia || _playingIssueId is null) return;
-        double pos = _mediaPlayer.PlaybackSession.Position.TotalSeconds;
+        double pos = _mediaOpened ? _mediaPlayer.PlaybackSession.Position.TotalSeconds : 0;
         var nowUtc = DateTime.UtcNow;
+        if (ShouldHoldExternalSeekGuard(_mediaOpened, _seekPending, _seekGuardTargetSec, pos, nowUtc, _seekGuardUntilUtc))
+        {
+            // Async MediaPlayer open/seek is still settling; do not misfire end-of-sentence stop or snap back.
+            return;
+        }
+        _seekPending = false;
+        _seekGuardTargetSec = null;
+
         if ((nowUtc - _lastSavedPosUtc).TotalSeconds >= 3.0)
         {
             _lastSavedPosUtc = nowUtc;
@@ -6718,10 +7036,13 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
         {
             if (_stepMode)
             {
-                MagazineSentence? target = _followSentenceId is not null
-                    ? _playingSentences.FirstOrDefault(s => s.Id == _followSentenceId)
-                    : null;
-                target ??= _playingSentences[Math.Clamp(_playingTurnIdx, 0, _playingSentences.Length - 1)];
+                int targetIdx = _followSentenceId is not null
+                    ? Array.FindIndex(_playingSentences, s => s.Id == _followSentenceId)
+                    : -1;
+                if (targetIdx < 0) targetIdx = Math.Clamp(_playingTurnIdx, 0, _playingSentences.Length - 1);
+                _playingTurnIdx = targetIdx;
+                if (OpenIssueId == _playingIssueId) _readerTurnIdx = targetIdx;
+                var target = _playingSentences[targetIdx];
                 double endBoundary = Math.Max(target.T0 + 0.25, target.T1 - 0.04);
                 if (pos >= endBoundary)
                 {
@@ -6731,13 +7052,20 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
                         StopPlayback(asEndOfSentence: true);
                         if (OpenIssueId == _playingIssueId)
                         {
-                            UpdateActiveWordHighlightInPlace(_readerTurnIdx, target.T1);
+                            UpdateActiveWordHighlightInPlace(targetIdx, target.T1);
+                            UpdateLiveProgressInPlace(target.T1);
                             RefreshPlayButtonsInPlace();
                             RebuildFollowStripInPlace();
                         }
                         return;
                     }
                 }
+                // In step mode, stay locked onto `target` even if MP3/AAC keyframe seeking lands slightly before `target.T0`.
+                if (OpenIssueId == _playingIssueId)
+                {
+                    UpdateActiveWordHighlightInPlace(targetIdx, Math.Clamp(pos, target.T0, target.T1));
+                }
+                return;
             }
 
             int idx = Array.FindLastIndex(_playingSentences, s => pos >= s.T0);
@@ -6745,7 +7073,7 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
             {
                 int prevIdx = _playingTurnIdx;
                 _playingTurnIdx = idx;
-                _followSentenceId = _stepMode ? _playingSentences[idx].Id : null;
+                _followSentenceId = null;
                 if (OpenIssueId == _playingIssueId)
                 {
                     _readerTurnIdx = idx;
@@ -6765,12 +7093,21 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
         {
             try
             {
-                double pos = _mediaPlayer.PlaybackSession.Position.TotalSeconds;
+                double pos = _mediaOpened
+                    ? _mediaPlayer.PlaybackSession.Position.TotalSeconds
+                    : (_pendingInitialSeekSec ?? _lastPausedMediaSec);
+                _lastPausedMediaSec = asEndOfSentence ? 0 : pos;
                 _lastSavedPosUtc = DateTime.UtcNow;
                 _library.Core.PodcastSavePlayback(pid, pos, null);
             }
             catch { }
         }
+        else if (asEndOfSentence)
+        {
+            _lastPausedMediaSec = 0;
+        }
+        _seekPending = false;
+        _seekGuardTargetSec = null;
         _playing = false;
         _sentencePlayState = asEndOfSentence ? SentencePlayState.PausedAtEnd : SentencePlayState.PausedMid;
         _usingExternalMedia = false;
@@ -6884,7 +7221,7 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
         _interruptWasPlayingTts = _playing && !_usingExternalMedia && _playingIssueId == issue.Id;
         if (_interruptWasPlayingExternal)
         {
-            try { _mediaPlayer.Volume = 0.063; } catch { }
+            ApplyCurrentPodcastVolume();
         }
         else if (_interruptWasPlayingTts)
         {
@@ -6935,7 +7272,7 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
                     double cur = _mediaPlayer.PlaybackSession.Position.TotalSeconds;
                     double rewound = Math.Max(0, cur - 3.0);
                     _mediaPlayer.PlaybackSession.Position = TimeSpan.FromSeconds(rewound);
-                    _mediaPlayer.Volume = 1.0;
+                    ApplyCurrentPodcastVolume();
                     if (_playingIssueId is not null)
                     {
                         try { _library.Core.PodcastSavePlayback(_playingIssueId, rewound, null); } catch { }
@@ -6972,7 +7309,7 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
         {
             if (_interruptWasPlayingExternal)
             {
-                try { _mediaPlayer.Volume = 1.0; } catch { }
+                ApplyCurrentPodcastVolume();
             }
             else if (_interruptWasPlayingTts)
             {

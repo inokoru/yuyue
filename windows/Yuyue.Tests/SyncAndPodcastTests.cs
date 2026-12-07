@@ -6,6 +6,7 @@ using Xunit;
 using Yuyue.Audiobook;
 using Yuyue.Core;
 using Yuyue.Podcast;
+using Yuyue.Speech;
 
 namespace Yuyue.Tests;
 
@@ -195,5 +196,58 @@ public sealed class SyncAndPodcastTests
         Assert.Equal(0u, sents[0].Words[0].StartU16);
         Assert.Equal(5u, sents[0].Words[0].EndU16);
         Assert.Equal(0.4, sents[0].Words[1].T0);
+    }
+
+    [Fact]
+    public void WindowsTranscriber_RejectsHtmlProbeAndHtmlApiResponseCleanly()
+    {
+        Assert.False(WindowsTranscriber.IsOpenAiModelsJson("<!DOCTYPE html><html><body>Index</body></html>"));
+        Assert.False(WindowsTranscriber.IsOpenAiModelsJson(""));
+        Assert.False(WindowsTranscriber.IsOpenAiModelsJson("{\"status\":\"ok\"}"));
+        Assert.True(WindowsTranscriber.IsOpenAiModelsJson("{\"object\":\"list\",\"data\":[{\"id\":\"whisper-1\"}]}"));
+
+        var ex = Assert.Throws<InvalidOperationException>(() =>
+            WindowsTranscriber.ParseWhisperJsonResponse("<!DOCTYPE html><html></html>", 0.0, "127.0.0.1:8080", 200, "text/html"));
+        Assert.Contains("127.0.0.1:8080", ex.Message);
+        Assert.Contains("200", ex.Message);
+        Assert.Contains("text/html", ex.Message);
+
+        var parsed = WindowsTranscriber.ParseWhisperJsonResponse(
+            "{\"words\":[{\"word\":\"你好\",\"start\":0.2,\"end\":0.7}]}",
+            10.0,
+            "127.0.0.1:8000",
+            200,
+            "application/json");
+        Assert.Single(parsed);
+        Assert.Equal("你好", parsed[0].Text);
+        Assert.Equal(10.2, parsed[0].T0, 4);
+    }
+
+    [Fact]
+    public void PodcastStepMode_GuidePrefIsIndependentAndSeekGuardProtectsSwitch()
+    {
+        var prefs = new DevicePrefs { StepGuideSeen = true };
+        Assert.False(prefs.PodcastStepGuideSeen);
+
+        var t0 = new DateTime(2026, 12, 7, 10, 0, 0, DateTimeKind.Utc);
+        var until = t0.AddMilliseconds(2500);
+
+        // Unopened stream always holds so initial 00:00 never resets UI or trips boundaries.
+        Assert.True(PodcastWorkspaceBuilder.ShouldHoldExternalSeekGuard(
+            mediaOpened: false, seekPending: false, guardTargetSec: 16.0, currentPosSec: 0.0, nowUtc: t0, guardUntilUtc: until));
+
+        // Backward switch (e.g. 34s -> 16s): holds while SeekCompleted hasn't fired or position is still stale.
+        Assert.True(PodcastWorkspaceBuilder.ShouldHoldExternalSeekGuard(
+            mediaOpened: true, seekPending: true, guardTargetSec: 16.0, currentPosSec: 16.0, nowUtc: t0, guardUntilUtc: until));
+        Assert.True(PodcastWorkspaceBuilder.ShouldHoldExternalSeekGuard(
+            mediaOpened: true, seekPending: false, guardTargetSec: 16.0, currentPosSec: 34.0, nowUtc: t0.AddMilliseconds(600), guardUntilUtc: until));
+
+        // Releases immediately once opened, SeekCompleted fired, and keyframe position landed near target.
+        Assert.False(PodcastWorkspaceBuilder.ShouldHoldExternalSeekGuard(
+            mediaOpened: true, seekPending: false, guardTargetSec: 16.0, currentPosSec: 15.8, nowUtc: t0.AddMilliseconds(150), guardUntilUtc: until));
+
+        // Releases once deadline expires even if keyframe drifted farther than tolerance.
+        Assert.False(PodcastWorkspaceBuilder.ShouldHoldExternalSeekGuard(
+            mediaOpened: true, seekPending: true, guardTargetSec: 16.0, currentPosSec: 14.0, nowUtc: until.AddMilliseconds(1), guardUntilUtc: until));
     }
 }

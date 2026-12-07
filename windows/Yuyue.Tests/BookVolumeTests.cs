@@ -91,4 +91,16 @@ public sealed class BookVolumeTests
         var (restored, _) = BookVolumeStore.ToggleMute(muted, rem1);
         Assert.Equal(1.35f, restored.ClampedVolume, 4);
     }
+
+    [Fact]
+    public void PodcastInterruptDuckingScalesBoostedEpisodeVolumeSafely()
+    {
+        var prefs = new DevicePrefs();
+        BookVolumeStore.Save(prefs, "iss_ep1", new BookVolumeState(FollowSystem: false, Volume: 1.5f));
+        var loaded = BookVolumeStore.Load(prefs, "iss_ep1");
+
+        double ducked = BookVolumeStore.EffectivePlaybackVolume(0.063, loaded);
+        Assert.InRange(ducked, 0.090, 0.100);
+        Assert.Equal(1.0, BookVolumeStore.EffectivePlaybackVolume(1.0, loaded), 4);
+    }
 }

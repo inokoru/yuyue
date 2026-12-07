@@ -173,7 +173,16 @@ public static class WindowsTranscriber
                 HeardWord[] chunkWords;
                 if (endpoint is { } ep)
                 {
-                    chunkWords = await TranscribeViaWhisperApiAsync(ep, slicePath, globalOffsetSec + from, lang, ct);
+                    try
+                    {
+                        chunkWords = await TranscribeViaWhisperApiAsync(ep, slicePath, globalOffsetSec + from, lang, ct);
+                    }
+                    catch (InvalidOperationException) when (from == 0 && ep.ApiKey is null)
+                    {
+                        // Auto-probed local server does not actually implement Whisper transcription; fall back to offline SAPI.
+                        endpoint = null;
+                        chunkWords = await TranscribeViaSapiOfflineAsync(slicePath, globalOffsetSec + from, to - from, lang, ct);
+                    }
                 }
                 else
                 {
@@ -214,7 +223,7 @@ public static class WindowsTranscriber
 
         try
         {
-            if (!SenseVoiceListener.IsInstalled(library.DataDir) && await ResolveWhisperEndpointAsync(library, ct) is null)
+            if (!SenseVoiceListener.IsInstalled(library.DataDir))
             {
                 try
                 {
@@ -227,7 +236,7 @@ public static class WindowsTranscriber
                 catch (OperationCanceledException) { throw; }
                 catch
                 {
-                    // Offline or disk full: gracefully fall through to Windows built-in offline SAPI
+                    // Offline or disk full: gracefully fall through to Whisper endpoint or built-in offline SAPI
                 }
             }
 
@@ -278,9 +287,25 @@ public static class WindowsTranscriber
     internal static async Task<bool> HasWhisperEndpointAsync(LibraryService library, CancellationToken ct) =>
         await ResolveWhisperEndpointAsync(library, ct) is not null;
 
+    internal static bool IsOpenAiModelsJson(string? body)
+    {
+        if (string.IsNullOrWhiteSpace(body)) return false;
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            return doc.RootElement.ValueKind == JsonValueKind.Object
+                && doc.RootElement.TryGetProperty("data", out var data)
+                && data.ValueKind == JsonValueKind.Array;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
     private static async Task<WhisperEndpoint?> ResolveWhisperEndpointAsync(LibraryService library, CancellationToken ct)
     {
-        // 1. Check local OpenAI-compatible Whisper servers first (free, fast, offline)
+        // 1. Check local OpenAI-compatible Whisper servers first (must return valid JSON `/v1/models`, never HTML)
         foreach (var (url, model) in new[]
         {
             ("http://127.0.0.1:8000/v1/audio/transcriptions", "Systran/faster-whisper-small"),
@@ -294,7 +319,11 @@ public static class WindowsTranscriber
                 using var req = new HttpRequestMessage(HttpMethod.Get, $"{uri.Scheme}://{uri.Authority}/v1/models");
                 using var resp = await ProbeHttp.SendAsync(req, ct);
                 if (resp.IsSuccessStatusCode)
-                    return new WhisperEndpoint(url, null, model);
+                {
+                    string probeBody = await resp.Content.ReadAsStringAsync(ct);
+                    if (IsOpenAiModelsJson(probeBody))
+                        return new WhisperEndpoint(url, null, model);
+                }
             }
             catch { }
         }
@@ -345,40 +374,67 @@ public static class WindowsTranscriber
         if (!resp.IsSuccessStatusCode)
             throw new InvalidOperationException($"语音转写接口返回 {(int)resp.StatusCode}：{body[..Math.Min(body.Length, 160)]}");
 
-        using var doc = JsonDocument.Parse(body);
-        var root = doc.RootElement;
-        var list = new List<HeardWord>();
+        string host = Uri.TryCreate(ep.Url, UriKind.Absolute, out var epUri) ? epUri.Authority : ep.Url;
+        string mediaType = resp.Content.Headers.ContentType?.MediaType ?? "unknown";
+        return ParseWhisperJsonResponse(body, chunkOffsetSec, host, (int)resp.StatusCode, mediaType);
+    }
 
-        if (root.TryGetProperty("words", out var wordsEl) && wordsEl.ValueKind == JsonValueKind.Array && wordsEl.GetArrayLength() > 0)
+    internal static HeardWord[] ParseWhisperJsonResponse(
+        string body,
+        double chunkOffsetSec,
+        string endpointHost,
+        int statusCode,
+        string mediaType)
+    {
+        JsonDocument doc;
+        try
         {
-            foreach (var w in wordsEl.EnumerateArray())
+            doc = JsonDocument.Parse(body);
+        }
+        catch (JsonException)
+        {
+            throw new InvalidOperationException($"语音转写接口（{endpointHost}）返回非 JSON 响应（HTTP {statusCode}，{mediaType}），请检查本机 SenseVoice 模型或接口配置。");
+        }
+
+        using (doc)
+        {
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                throw new InvalidOperationException($"语音转写接口（{endpointHost}）返回格式异常（HTTP {statusCode}）。");
+
+            var root = doc.RootElement;
+            var list = new List<HeardWord>();
+
+            if (root.TryGetProperty("words", out var wordsEl) && wordsEl.ValueKind == JsonValueKind.Array && wordsEl.GetArrayLength() > 0)
             {
-                string txt = w.TryGetProperty("word", out var wt) ? (wt.GetString() ?? "").Trim() : "";
-                if (string.IsNullOrEmpty(txt)) continue;
-                double s = w.TryGetProperty("start", out var st) ? st.GetDouble() : 0;
-                double e = w.TryGetProperty("end", out var et) ? et.GetDouble() : s + 0.15;
-                list.Add(new HeardWord(txt, chunkOffsetSec + s, chunkOffsetSec + Math.Max(s + 0.02, e)));
+                foreach (var w in wordsEl.EnumerateArray())
+                {
+                    string txt = w.TryGetProperty("word", out var wt) ? (wt.GetString() ?? "").Trim() : "";
+                    if (string.IsNullOrEmpty(txt)) continue;
+                    double s = w.TryGetProperty("start", out var st) ? st.GetDouble() : 0;
+                    double e = w.TryGetProperty("end", out var et) ? et.GetDouble() : s + 0.15;
+                    list.Add(new HeardWord(txt, chunkOffsetSec + s, chunkOffsetSec + Math.Max(s + 0.02, e)));
+                }
+                return list.ToArray();
+            }
+
+            if (root.TryGetProperty("segments", out var segsEl) && segsEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var seg in segsEl.EnumerateArray())
+                {
+                    string txt = seg.TryGetProperty("text", out var tt) ? (tt.GetString() ?? "").Trim() : "";
+                    double s = seg.TryGetProperty("start", out var st) ? st.GetDouble() : 0;
+                    double e = seg.TryGetProperty("end", out var et) ? et.GetDouble() : s + 1.0;
+                    DistributeTextIntoHeardWords(txt, chunkOffsetSec + s, chunkOffsetSec + Math.Max(s + 0.1, e), list);
+                }
+                return list.ToArray();
+            }
+
+            if (root.TryGetProperty("text", out var fullTxt) && !string.IsNullOrWhiteSpace(fullTxt.GetString()))
+            {
+                DistributeTextIntoHeardWords(fullTxt.GetString()!, chunkOffsetSec, chunkOffsetSec + 60.0, list);
             }
             return list.ToArray();
         }
-
-        if (root.TryGetProperty("segments", out var segsEl) && segsEl.ValueKind == JsonValueKind.Array)
-        {
-            foreach (var seg in segsEl.EnumerateArray())
-            {
-                string txt = seg.TryGetProperty("text", out var tt) ? (tt.GetString() ?? "").Trim() : "";
-                double s = seg.TryGetProperty("start", out var st) ? st.GetDouble() : 0;
-                double e = seg.TryGetProperty("end", out var et) ? et.GetDouble() : s + 1.0;
-                DistributeTextIntoHeardWords(txt, chunkOffsetSec + s, chunkOffsetSec + Math.Max(s + 0.1, e), list);
-            }
-            return list.ToArray();
-        }
-
-        if (root.TryGetProperty("text", out var fullTxt) && !string.IsNullOrWhiteSpace(fullTxt.GetString()))
-        {
-            DistributeTextIntoHeardWords(fullTxt.GetString()!, chunkOffsetSec, chunkOffsetSec + 60.0, list);
-        }
-        return list.ToArray();
     }
 
     [StructLayout(LayoutKind.Sequential)]
