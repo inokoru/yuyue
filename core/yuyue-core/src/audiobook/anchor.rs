@@ -283,78 +283,98 @@ pub fn anchors(heard: &[Tok], ha: usize, hb: usize, book: &[Tok], ba: usize, bb:
 
 /// Global alignment with affine gaps of `a` (heard) and `b` (book), in a band. For each sound of
 /// `b`, the sound of `a` it matched.
+///
+/// Uses true banded storage `(n + 1) × (2 * band + 1)` rather than dense `(n + 1) × (m + 1)`
+/// matrices, yielding bit-for-bit identical scores with O(n * band) time and memory.
 pub fn align(a: &[Tok], b: &[Tok]) -> Vec<Option<u32>> {
     let (n, m) = (a.len(), b.len());
     if n == 0 || m == 0 {
         return vec![None; m];
     }
     let band = (n.abs_diff(m) + 20).max(50);
+    let bw = 2 * band + 1;
     let neg = f32::NEG_INFINITY;
-    let w = m + 1;
-    // M: match/mismatch at (i, j); X: gap in b (a's sound left out); Y: gap in a (b's left out).
-    let mut mm = vec![neg; (n + 1) * w];
-    let mut xx = vec![neg; (n + 1) * w];
-    let mut yy = vec![neg; (n + 1) * w];
-    mm[0] = 0.0;
-    let half = |t: &Tok, v: f32| if t.light { v * 0.5 } else { v };
-    let inside = |i: usize, j: usize| -> bool {
-        let jd = (i as f64 * m as f64 / n as f64) as isize;
-        (j as isize - jd).unsigned_abs() <= band
+    let band_i = band as isize;
+    let bw_i = bw as isize;
+    let jd_of = |i: usize| -> isize { (i as f64 * m as f64 / n as f64) as isize };
+    let idx_of = |i: usize, j: usize| -> Option<usize> {
+        let col = j as isize - jd_of(i) + band_i;
+        if col >= 0 && col < bw_i { Some(i * bw + col as usize) } else { None }
     };
+    let get = |arr: &[f32], i: usize, j: usize| -> f32 {
+        idx_of(i, j).map_or(neg, |k| arr[k])
+    };
+    // M: match/mismatch at (i, j); X: gap in b (a's sound left out); Y: gap in a (b's left out).
+    let mut mm = vec![neg; (n + 1) * bw];
+    let mut xx = vec![neg; (n + 1) * bw];
+    let mut yy = vec![neg; (n + 1) * bw];
+    if let Some(k0) = idx_of(0, 0) {
+        mm[k0] = 0.0;
+    }
+    let half = |t: &Tok, v: f32| if t.light { v * 0.5 } else { v };
     for i in 0..=n {
-        for j in 0..=m {
-            if (i, j) == (0, 0) || !inside(i, j) {
+        let jd = jd_of(i);
+        let j_lo = (jd - band_i).max(0) as usize;
+        let j_hi = (jd + band_i).min(m as isize) as usize;
+        let row_base = i * bw;
+        let col_offset = jd - band_i;
+        for j in j_lo..=j_hi {
+            if i == 0 && j == 0 {
                 continue;
             }
-            let k = i * w + j;
+            let k = row_base + (j as isize - col_offset) as usize;
             if i > 0 && j > 0 {
                 let s = if same(&a[i - 1], &b[j - 1]) { score::SAME } else { half(&b[j - 1], score::DIFF) };
-                let p = (i - 1) * w + j - 1;
-                mm[k] = mm[p].max(xx[p]).max(yy[p]) + s;
+                if let Some(p) = idx_of(i - 1, j - 1) {
+                    mm[k] = mm[p].max(xx[p]).max(yy[p]) + s;
+                }
             }
             if i > 0 {
-                let p = (i - 1) * w + j;
-                let o = half(&a[i - 1], score::GAP_OPEN);
-                let e = half(&a[i - 1], score::GAP_EXTEND);
-                xx[k] = (mm[p] + o).max(yy[p] + o).max(xx[p] + e);
+                if let Some(p) = idx_of(i - 1, j) {
+                    let o = half(&a[i - 1], score::GAP_OPEN);
+                    let e = half(&a[i - 1], score::GAP_EXTEND);
+                    xx[k] = (mm[p] + o).max(yy[p] + o).max(xx[p] + e);
+                }
             }
             if j > 0 {
-                let p = i * w + j - 1;
-                let o = half(&b[j - 1], score::GAP_OPEN);
-                let e = half(&b[j - 1], score::GAP_EXTEND);
-                yy[k] = (mm[p] + o).max(xx[p] + o).max(yy[p] + e);
+                if let Some(p) = idx_of(i, j - 1) {
+                    let o = half(&b[j - 1], score::GAP_OPEN);
+                    let e = half(&b[j - 1], score::GAP_EXTEND);
+                    yy[k] = (mm[p] + o).max(xx[p] + o).max(yy[p] + e);
+                }
             }
         }
     }
     // Trace back.
     let mut out = vec![None; m];
     let (mut i, mut j) = (n, m);
-    let k = n * w + m;
-    let mut state = if mm[k] >= xx[k] && mm[k] >= yy[k] { 0 } else if xx[k] >= yy[k] { 1 } else { 2 };
+    let (mk, xk, yk) = (get(&mm, n, m), get(&xx, n, m), get(&yy, n, m));
+    let mut state = if mk >= xk && mk >= yk { 0 } else if xk >= yk { 1 } else { 2 };
     while i > 0 || j > 0 {
-        let k = i * w + j;
         match state {
             0 if i > 0 && j > 0 => {
                 if same(&a[i - 1], &b[j - 1]) {
                     out[j - 1] = Some((i - 1) as u32);
                 }
-                let p = (i - 1) * w + j - 1;
-                state = if mm[p] >= xx[p] && mm[p] >= yy[p] { 0 } else if xx[p] >= yy[p] { 1 } else { 2 };
+                let (mp, xp, yp) = (get(&mm, i - 1, j - 1), get(&xx, i - 1, j - 1), get(&yy, i - 1, j - 1));
+                state = if mp >= xp && mp >= yp { 0 } else if xp >= yp { 1 } else { 2 };
                 i -= 1;
                 j -= 1;
             }
             1 if i > 0 => {
-                let p = (i - 1) * w + j;
+                let x_cur = get(&xx, i, j);
+                let (mp, xp) = (get(&mm, i - 1, j), get(&xx, i - 1, j));
                 let o = half(&a[i - 1], score::GAP_OPEN);
                 let e = half(&a[i - 1], score::GAP_EXTEND);
-                state = if (xx[k] - (xx[p] + e)).abs() < 1e-4 { 1 } else if (xx[k] - (mm[p] + o)).abs() < 1e-4 { 0 } else { 2 };
+                state = if (x_cur - (xp + e)).abs() < 1e-4 { 1 } else if (x_cur - (mp + o)).abs() < 1e-4 { 0 } else { 2 };
                 i -= 1;
             }
             2 if j > 0 => {
-                let p = i * w + j - 1;
+                let y_cur = get(&yy, i, j);
+                let (mp, yp) = (get(&mm, i, j - 1), get(&yy, i, j - 1));
                 let o = half(&b[j - 1], score::GAP_OPEN);
                 let e = half(&b[j - 1], score::GAP_EXTEND);
-                state = if (yy[k] - (yy[p] + e)).abs() < 1e-4 { 2 } else if (yy[k] - (mm[p] + o)).abs() < 1e-4 { 0 } else { 1 };
+                state = if (y_cur - (yp + e)).abs() < 1e-4 { 2 } else if (y_cur - (mp + o)).abs() < 1e-4 { 0 } else { 1 };
                 j -= 1;
             }
             _ => {

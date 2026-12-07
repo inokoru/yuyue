@@ -231,7 +231,12 @@ impl YuyueCore {
             let (to, start) = map(section, s0);
             let (end_section, end) = map(section, s1);
             // A highlight lives in one section; one cut in two by a new heading keeps its start.
-            let (end, o1) = if end_section == to && end >= start { (end, o1) } else { (start, o0 + 1) };
+            // Also guard against same-sentence collapse inverting offsets (`o0 >= o1`).
+            let (end, o1) = if end_section == to && (end > start || (end == start && o1 > o0)) {
+                (end, o1)
+            } else {
+                (start, o0 + 1)
+            };
             store.set_fields(
                 &entity,
                 &[("section", json!(to)), ("start", json!({ "s": start, "o": o0 })), ("end", json!({ "s": end, "o": o1 }))],

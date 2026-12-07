@@ -448,6 +448,61 @@ pub fn escape(s: &str) -> String {
     out
 }
 
+/// Decodes common XML/HTML entities (`&amp;`, `&lt;`, `&gt;`, `&quot;`, `&apos;`, `&nbsp;`, and
+/// decimal / hex numeric character references) in an HTML text fragment.
+pub(crate) fn unescape_html(raw: &str) -> String {
+    if !raw.contains('&') {
+        return raw.to_string();
+    }
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(i) = rest.find('&') {
+        out.push_str(&rest[..i]);
+        rest = &rest[i..];
+        let Some(end) = rest.find(';').filter(|&e| e <= 10) else {
+            out.push('&');
+            rest = &rest[1..];
+            continue;
+        };
+        let name = &rest[1..end];
+        let c = match name {
+            "amp" => Some('&'),
+            "lt" => Some('<'),
+            "gt" => Some('>'),
+            "quot" => Some('"'),
+            "apos" => Some('\''),
+            "nbsp" => Some('\u{a0}'),
+            _ => name
+                .strip_prefix("#x")
+                .or_else(|| name.strip_prefix("#X"))
+                .and_then(|h| u32::from_str_radix(h, 16).ok())
+                .or_else(|| name.strip_prefix('#').and_then(|d| d.parse().ok()))
+                .and_then(char::from_u32),
+        };
+        match c {
+            Some(c) => {
+                out.push(c);
+                rest = &rest[end + 1..];
+            }
+            None => {
+                out.push('&');
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Extracts the sentence index `K` from a normalized `<span class="s" data-s="K">` opening tag.
+pub(crate) fn sentence_of_tag(tag: &str) -> Option<u32> {
+    if !tag.contains(r#"class="s""#) {
+        return None;
+    }
+    let at = tag.find(r#"data-s=""#)? + 8;
+    tag[at..].split('"').next()?.parse().ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

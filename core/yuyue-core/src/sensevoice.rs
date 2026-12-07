@@ -44,9 +44,7 @@ fn is_punct(s: &str) -> bool {
     !s.is_empty() && s.chars().all(|c| !c.is_alphanumeric())
 }
 
-fn is_cjk(c: char) -> bool {
-    matches!(c, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}' | '\u{f900}'..='\u{faff}')
-}
+use crate::text::is_cjk;
 
 /// Upper bounds protecting `SenseVoice::new` against corrupt model metadata or vocab files.
 const MAX_LFR: usize = 64;

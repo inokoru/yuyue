@@ -67,7 +67,19 @@ pub fn windows(coarse: &[SentCoarse], pauses: &[SpeechPause]) -> Vec<AlignWindow
                 if b - start < WINDOW_MIN {
                     continue;
                 }
-                let gap = pauses.iter().filter(|p| p.t1 >= a - 0.2 && p.t0 <= b + 0.2).map(|p| p.t1 - p.t0).fold(b - a, f64::max);
+                let lo = a - 0.2;
+                let hi = b + 0.2;
+                let idx = pauses.partition_point(|p| p.t1 < lo);
+                let mut gap = b - a;
+                for p in &pauses[idx..] {
+                    if p.t0 > hi {
+                        break;
+                    }
+                    let d = p.t1 - p.t0;
+                    if d > gap {
+                        gap = d;
+                    }
+                }
                 if gap > best_gap {
                     best_gap = gap;
                     best = k + 1;
@@ -126,7 +138,19 @@ pub fn align_window(sentences: &[String], chinese: bool, em: &[f32], frames: usi
 pub fn snap(prev_end: f64, start: f64, pauses: &[SpeechPause]) -> (f64, f64, bool) {
     let lo = prev_end.min(start) - SNAP;
     let hi = prev_end.max(start) + SNAP;
-    let best = pauses.iter().filter(|p| p.t1 >= lo && p.t0 <= hi).max_by(|a, b| (a.t1 - a.t0).partial_cmp(&(b.t1 - b.t0)).unwrap_or(std::cmp::Ordering::Equal));
+    let idx = pauses.partition_point(|p| p.t1 < lo);
+    let mut best: Option<&SpeechPause> = None;
+    let mut best_len = f64::NEG_INFINITY;
+    for p in &pauses[idx..] {
+        if p.t0 > hi {
+            break;
+        }
+        let d = p.t1 - p.t0;
+        if d >= best_len {
+            best_len = d;
+            best = Some(p);
+        }
+    }
     match best {
         Some(p) => {
             let s = (p.t1 - LEAD).max(p.t0);

@@ -106,10 +106,24 @@ pub fn page_sentences(text: String) -> Vec<PageSentence> {
         }
     }
     let flat = String::from_utf8(flat).unwrap_or_default();
-    let units = |b: usize| text[..b].encode_utf16().count() as u32;
+    let mut last_byte = 0usize;
+    let mut last_u16 = 0u32;
+    let mut units = |b: usize| -> u32 {
+        if b >= last_byte {
+            last_u16 += text[last_byte..b].encode_utf16().count() as u32;
+            last_byte = b;
+            last_u16
+        } else {
+            text[..b].encode_utf16().count() as u32
+        }
+    };
     sentences(&flat)
         .into_iter()
-        .map(|(s, e)| PageSentence { start: units(s), end: units(e), text: spoken(&text[s..e]) })
+        .map(|(s, e)| {
+            let start = units(s);
+            let end = units(e);
+            PageSentence { start, end, text: spoken(&text[s..e]) }
+        })
         .collect()
 }
 
@@ -175,7 +189,9 @@ fn split_long(text: &str, (s, e): (usize, usize), out: &mut Vec<(usize, usize)>)
     let classes: [&[char]; 3] = [&['；', ';'], &['：', ':'], &['，', ',']];
     for class in classes {
         let mut best: Option<(usize, usize)> = None; // (distance from middle, split offset)
+        let mut chars_so_far = 0usize;
         for (i, c) in piece.char_indices() {
+            chars_so_far += 1;
             if !class.contains(&c) {
                 continue;
             }
@@ -184,11 +200,17 @@ fn split_long(text: &str, (s, e): (usize, usize), out: &mut Vec<(usize, usize)>)
             if c.is_ascii() && !piece[j..].starts_with(char::is_whitespace) {
                 continue;
             }
+            let mut closer_chars = 0usize;
             while let Some(n) = piece[j..].chars().next().filter(|n| CLOSERS.contains(n)) {
                 j += n.len_utf8();
+                closer_chars += 1;
             }
-            let left = length(&piece[..j], cjk);
+            let left = if cjk { chars_so_far + closer_chars } else { j };
             if left < min || total - left < min {
+                continue;
+            }
+            // Preserve postcondition: both halves must contain at least one speakable character.
+            if !piece[..j].chars().any(is_speakable) || !piece[j..].chars().any(is_speakable) {
                 continue;
             }
             let distance = left.abs_diff(total / 2);

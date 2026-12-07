@@ -18,7 +18,8 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::api::{YuyueCore, lock, now_ms};
+use crate::api::{YuyueCore, check_hex_id, lock, new_hex_id};
+use crate::dom::{sentence_of_tag, unescape_html as unescape};
 use crate::error::{CoreError, Result};
 
 /// A curated literary reading swatch with paired day/night ink and translucent backdrop colors.
@@ -536,19 +537,11 @@ fn tag_name(raw: &str) -> (&str, bool) {
     (name, closing)
 }
 
-fn is_block_boundary(name: &str) -> bool {
+fn is_block_boundary_lower(lower: &str) -> bool {
     matches!(
-        name.to_ascii_lowercase().as_str(),
+        lower,
         "p" | "div" | "li" | "blockquote" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "dd" | "dt" | "td" | "th" | "figcaption" | "section" | "article" | "aside" | "pre" | "br" | "hr"
     )
-}
-
-fn sentence_of_tag(tag: &str) -> Option<u32> {
-    if !tag.contains(r#"class="s""#) {
-        return None;
-    }
-    let at = tag.find(r#"data-s=""#)? + 8;
-    tag[at..].split('"').next()?.parse().ok()
 }
 
 fn is_noteref_tag(tag: &str) -> bool {
@@ -559,50 +552,6 @@ fn is_skipped_block_tag(tag: &str) -> bool {
     tag.contains("yy-meta") || tag.contains("yy-footnote")
 }
 
-fn unescape(raw: &str) -> String {
-    if !raw.contains('&') {
-        return raw.to_string();
-    }
-    let mut out = String::with_capacity(raw.len());
-    let mut rest = raw;
-    while let Some(i) = rest.find('&') {
-        out.push_str(&rest[..i]);
-        rest = &rest[i..];
-        let Some(end) = rest.find(';').filter(|&e| e <= 10) else {
-            out.push('&');
-            rest = &rest[1..];
-            continue;
-        };
-        let name = &rest[1..end];
-        let c = match name {
-            "amp" => Some('&'),
-            "lt" => Some('<'),
-            "gt" => Some('>'),
-            "quot" => Some('"'),
-            "apos" => Some('\''),
-            "nbsp" => Some('\u{a0}'),
-            _ => name
-                .strip_prefix("#x")
-                .or_else(|| name.strip_prefix("#X"))
-                .and_then(|h| u32::from_str_radix(h, 16).ok())
-                .or_else(|| name.strip_prefix('#').and_then(|d| d.parse().ok()))
-                .and_then(char::from_u32),
-        };
-        match c {
-            Some(c) => {
-                out.push(c);
-                rest = &rest[end + 1..];
-            }
-            None => {
-                out.push('&');
-                rest = &rest[1..];
-            }
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
 /// Extracts paragraphs with exact per-sentence UTF-16 offset maps from normalized section HTML
 /// (handles nested `<a>`/`<div>` without mismatching skip depth).
 fn extract_paragraphs_clean(html: &str) -> Vec<Paragraph> {
@@ -611,9 +560,9 @@ fn extract_paragraphs_clean(html: &str) -> Vec<Paragraph> {
     let mut cur_locs: Vec<CharLoc> = Vec::new();
     let mut sentence_utf16: BTreeMap<u32, u32> = BTreeMap::new();
     let mut span_stack: Vec<Option<u32>> = Vec::new();
-    // Each pushed entry is the lowercased tag name of a skipped subtree (`rt`, `rp`, `a.yy-noteref`, `.yy-meta`, `.yy-footnote`).
-    let mut skip_stack: Vec<String> = Vec::new();
-    // Parallel stack of tag names for open elements that might match skip_stack.
+    // Depth of active skipped subtrees (`rt`, `rp`, `svg`, `math`, `a.yy-noteref`, `.yy-meta`, `.yy-footnote`, `.yy-md-*`).
+    let mut skip_depth: usize = 0;
+    // Stack of open elements `(lowercased_tag, was_skip)` so stray closing tags never unwind skip_depth.
     let mut tag_stack: Vec<(String, bool)> = Vec::new();
 
     let flush = |text: &mut String, locs: &mut Vec<CharLoc>, out: &mut Vec<Paragraph>| {
@@ -642,7 +591,7 @@ fn extract_paragraphs_clean(html: &str) -> Vec<Paragraph> {
             let lower = name.to_ascii_lowercase();
             let is_void = self_closing || matches!(lower.as_str(), "br" | "hr" | "img" | "meta" | "link" | "input" | "source" | "wbr");
 
-            if is_block_boundary(&lower) {
+            if is_block_boundary_lower(&lower) {
                 flush(&mut cur_text, &mut cur_locs, &mut paragraphs);
             }
 
@@ -656,21 +605,25 @@ fn extract_paragraphs_clean(html: &str) -> Vec<Paragraph> {
 
             if !is_void {
                 if closing {
-                    while let Some((open_tag, was_skip)) = tag_stack.pop() {
-                        if was_skip {
-                            skip_stack.pop();
-                        }
-                        if open_tag == lower {
-                            break;
+                    if tag_stack.iter().any(|(open_tag, _)| open_tag == &lower) {
+                        while let Some((open_tag, was_skip)) = tag_stack.pop() {
+                            if was_skip {
+                                skip_depth = skip_depth.saturating_sub(1);
+                            }
+                            if open_tag == lower {
+                                break;
+                            }
                         }
                     }
                 } else {
-                    let skips = lower == "rt"
-                        || lower == "rp"
-                        || (lower == "a" && is_noteref_tag(raw))
-                        || is_skipped_block_tag(raw);
+                    let skips = matches!(lower.as_str(), "rt" | "rp" | "svg" | "math")
+                        || is_noteref_tag(raw)
+                        || is_skipped_block_tag(raw)
+                        || raw.contains("yy-md-task")
+                        || raw.contains("yy-md-img-fallback")
+                        || raw.contains("yy-md-net-img");
                     if skips {
-                        skip_stack.push(lower.clone());
+                        skip_depth += 1;
                     }
                     tag_stack.push((lower, skips));
                 }
@@ -679,21 +632,26 @@ fn extract_paragraphs_clean(html: &str) -> Vec<Paragraph> {
             let end = rest.find('<').unwrap_or(rest.len());
             let raw = &rest[..end];
             rest = &rest[end..];
-            if !skip_stack.is_empty() || raw.is_empty() {
+            if skip_depth > 0 || raw.is_empty() {
                 continue;
             }
-            let decoded = unescape(raw);
+            let decoded: std::borrow::Cow<'_, str> = if raw.contains('&') {
+                std::borrow::Cow::Owned(unescape(raw))
+            } else {
+                std::borrow::Cow::Borrowed(raw)
+            };
             let active_sentence = span_stack.iter().rev().find_map(|s| *s);
+            let mut u16_entry = active_sentence.map(|s| (s, sentence_utf16.entry(s).or_insert(0)));
+            cur_text.reserve(decoded.len());
             for ch in decoded.chars() {
                 let byte_start = cur_text.len();
                 cur_text.push(ch);
                 let byte_end = cur_text.len();
                 let u_len = ch.len_utf16() as u32;
-                let sentence = active_sentence.map(|s| {
-                    let entry = sentence_utf16.entry(s).or_insert(0);
-                    let u0 = *entry;
-                    *entry += u_len;
-                    (s, u0, *entry)
+                let sentence = u16_entry.as_mut().map(|(s, entry)| {
+                    let u0 = **entry;
+                    **entry += u_len;
+                    (*s, u0, **entry)
                 });
                 cur_locs.push(CharLoc { byte_start, byte_end, sentence });
             }
@@ -731,13 +689,8 @@ fn rule_from(id: &str, f: &BTreeMap<String, Value>) -> Option<ColorRule> {
     })
 }
 
-fn new_id() -> String {
-    format!("{:016x}", getrandom::u64().unwrap_or_else(|_| now_ms() as u64 ^ (std::process::id() as u64) << 40))
-}
-
-fn check_id(id: &str) -> Result<()> {
-    if id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit()) { Ok(()) } else { Err(CoreError::not_found("color_rule")) }
-}
+fn new_id() -> String { new_hex_id() }
+fn check_id(id: &str) -> Result<()> { check_hex_id(id, "color_rule") }
 
 fn pair_template(name: &str, open: &str, close: &str, color: &str, style: ColorRuleStyle) -> ColorRule {
     ColorRule {

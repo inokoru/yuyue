@@ -67,19 +67,53 @@ pub fn parse_changelog(text: String) -> Vec<Release> {
     out
 }
 
-/// Versions compared part by part as numbers (`0.10.0` after `0.9.2`); a missing part is 0, a
-/// part with letters (`1.0.0-beta`) counts by its leading number. −1, 0 or 1.
+/// Versions compared part by part as arbitrary-precision non-negative integers (`0.10.0` after
+/// `0.9.2`); a missing part is 0, and a pre-release (`1.0.0-beta`) sorts before its final release
+/// (`1.0.0`). Returns −1, 0 or 1.
 #[uniffi::export]
 pub fn compare_versions(a: String, b: String) -> i32 {
-    let parts = |v: &str| -> Vec<u64> { v.trim().trim_start_matches('v').split('.').map(|p| p.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse().unwrap_or(0)).collect() };
-    let (x, y) = (parts(&a), parts(&b));
-    for i in 0..x.len().max(y.len()) {
-        let (p, q) = (x.get(i).copied().unwrap_or(0), y.get(i).copied().unwrap_or(0));
-        if p != q {
-            return if p < q { -1 } else { 1 };
+    fn split_pre(v: &str) -> (&str, Option<&str>) {
+        let trimmed = v.trim().trim_start_matches('v');
+        let trimmed = trimmed.split('+').next().unwrap_or(trimmed);
+        match trimmed.split_once('-') {
+            Some((core, pre)) => (core, Some(pre)),
+            None => (trimmed, None),
         }
     }
-    0
+    fn cmp_num(a: &str, b: &str) -> std::cmp::Ordering {
+        let da = a.trim_start_matches('0');
+        let db = b.trim_start_matches('0');
+        da.len().cmp(&db.len()).then_with(|| da.cmp(db))
+    }
+    fn num_parts(core: &str) -> Vec<&str> {
+        core.split('.')
+            .map(|p| {
+                let end = p.bytes().take_while(|b| b.is_ascii_digit()).count();
+                &p[..end]
+            })
+            .collect()
+    }
+    let (ca, pa) = split_pre(&a);
+    let (cb, pb) = split_pre(&b);
+    let (x, y) = (num_parts(ca), num_parts(cb));
+    for i in 0..x.len().max(y.len()) {
+        let (p, q) = (x.get(i).copied().unwrap_or("0"), y.get(i).copied().unwrap_or("0"));
+        match cmp_num(p, q) {
+            std::cmp::Ordering::Less => return -1,
+            std::cmp::Ordering::Greater => return 1,
+            std::cmp::Ordering::Equal => {}
+        }
+    }
+    match (pa, pb) {
+        (None, None) => 0,
+        (Some(_), None) => -1,
+        (None, Some(_)) => 1,
+        (Some(xa), Some(xb)) => match xa.cmp(xb) {
+            std::cmp::Ordering::Less => -1,
+            std::cmp::Ordering::Greater => 1,
+            std::cmp::Ordering::Equal => 0,
+        },
+    }
 }
 
 /// The versions in `text` newer than `current`, newest first: what an update brings, every
@@ -146,13 +180,9 @@ pub fn update_release(u: UpdateInfo) -> Release {
     Release { version: u.version, date: u.date, notes_zh: u.notes.zh, notes_en: u.notes.en }
 }
 
-fn escape(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
-}
-
 /// A version's notes as a list in HTML, for the Mac's update window (the appcast).
 pub fn release_html(r: &Release, chinese: bool) -> String {
-    let items: String = r.notes(chinese).iter().map(|n| format!("<li>{}</li>", escape(n))).collect();
+    let items: String = r.notes(chinese).iter().map(|n| format!("<li>{}</li>", crate::dom::escape(n))).collect();
     format!("<ul>{items}</ul>")
 }
 

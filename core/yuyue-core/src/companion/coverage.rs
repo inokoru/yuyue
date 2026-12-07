@@ -23,9 +23,9 @@ use crate::book::{self, Format, Manifest};
 use crate::companion::index::invalidate_book_term_index;
 use crate::companion::span::{
     TextSpan, decode_spans_json, encode_spans_json, full_section_span, intersect_section_maps,
-    normalize_spans, scope_fingerprint, slice_span, span_char_count, union_spans, utf16_len,
+    normalize_spans, slice_span, span_char_count, union_spans, utf16_len,
 };
-use crate::companion::structure::{SectionStructure, extract_section_structure};
+use crate::companion::structure::{SectionStructure, compact_norm, extract_section_structure};
 use crate::epub::Kind;
 use crate::error::Result;
 use crate::notes::TextPoint;
@@ -156,9 +156,6 @@ pub(crate) struct EffectiveCoverage {
     pub active_heads: Vec<String>,
     /// Effective authorized coverage: single branch or exact intersection of all concurrent branches.
     pub by_section: BTreeMap<u32, Vec<TextSpan>>,
-    /// Deterministic fingerprint of `by_section`.
-    #[allow(dead_code)]
-    pub fingerprint: String,
     pub needs_legacy_confirm: bool,
     pub legacy_breakpoint: Option<Position>,
     pub legacy_fraction: Option<f64>,
@@ -530,19 +527,24 @@ fn read_active_head_nodes(
         }
     }
 
+    let fallback = nodes
+        .iter()
+        .max_by(|a, b| a.created_at.cmp(&b.created_at).then_with(|| a.generation.cmp(&b.generation)))
+        .cloned();
     let mut heads: Vec<GenerationNode> = nodes
         .into_iter()
         .filter(|n| !referenced.contains(&n.generation))
         .collect();
     heads.sort_by(|a, b| a.created_at.cmp(&b.created_at).then_with(|| a.generation.cmp(&b.generation)));
     if heads.is_empty() {
-        heads.push(GenerationNode {
+        // Never resurrect INITIAL_GEN ("0") if malformed synced nodes form a cycle; pin to the newest node.
+        heads.push(fallback.unwrap_or(GenerationNode {
             generation: INITIAL_GEN.to_string(),
             parents: Vec::new(),
             device: String::new(),
             created_at: 0,
             baseline: Vec::new(),
-        });
+        }));
     }
     Ok(heads)
 }
@@ -629,8 +631,6 @@ pub(crate) fn load_effective_coverage(core: &YuyueCore, text: &BookTextSnapshot)
         inter
     };
 
-    let fingerprint = scope_fingerprint(false, &by_section);
-
     let is_initial_only = !has_conflict && active_heads.len() == 1 && active_heads[0] == INITIAL_GEN;
     let (needs_legacy_confirm, legacy_breakpoint, legacy_fraction) = if is_initial_only
         && text.has_readable_text
@@ -656,7 +656,6 @@ pub(crate) fn load_effective_coverage(core: &YuyueCore, text: &BookTextSnapshot)
         generation: write_generation,
         active_heads,
         by_section,
-        fingerprint,
         needs_legacy_confirm,
         legacy_breakpoint,
         legacy_fraction,
@@ -968,23 +967,41 @@ pub(crate) fn invalidate_book_on_delete_internal(core: &YuyueCore, book_id: &str
     cancel_book_turns(core, book_id, false);
     invalidate_book_term_index(core, book_id);
 
-    // Attempt to write an empty-baseline calibration node superseding all active heads so synced
-    // devices and future re-imports of the same file hash start cleanly with zero old coverage.
+    // Write an empty-baseline calibration node superseding all active heads for every revision
+    // digest known locally OR synced in CRDT registers, so deleting even a non-local book revokes
+    // prior coverage and re-importing the same file hash can never resurrect old authorization.
+    let mut digests: HashSet<String> = HashSet::new();
     if let Ok((revision, _, _, _)) = load_book_revision(core, book_id) {
+        digests.insert(revision.digest);
+    }
+    {
         let mut store = lock(&core.store);
-        if let Ok(heads) = read_active_head_nodes(&store, book_id, &revision.digest) {
-            let parents: Vec<String> = heads.into_iter().map(|h| h.generation).collect();
-            let device = store.device().to_string();
-            let next_gen = new_generation_id(&device, &parents);
-            let node = GenerationNode {
-                generation: next_gen.clone(),
-                parents,
-                device,
-                created_at: now_ms(),
-                baseline: Vec::new(),
-            };
-            if let Ok(val) = serde_json::to_value(node) {
-                let _ = store.set(&node_entity(book_id, &revision.digest, &next_gen), "node", val);
+        for prefix in [format!("coverage/{book_id}/"), format!("coverage_node/{book_id}/")] {
+            if let Ok(ents) = store.entities(&prefix) {
+                for entity in ents.keys() {
+                    if let Some(digest) = entity.strip_prefix(&prefix).and_then(|r| r.split('/').next())
+                        && !digest.is_empty()
+                    {
+                        digests.insert(digest.to_string());
+                    }
+                }
+            }
+        }
+        let device = store.device().to_string();
+        for digest in digests {
+            if let Ok(heads) = read_active_head_nodes(&store, book_id, &digest) {
+                let parents: Vec<String> = heads.into_iter().map(|h| h.generation).collect();
+                let next_gen = new_generation_id(&device, &parents);
+                let node = GenerationNode {
+                    generation: next_gen.clone(),
+                    parents,
+                    device: device.clone(),
+                    created_at: now_ms(),
+                    baseline: Vec::new(),
+                };
+                if let Ok(val) = serde_json::to_value(node) {
+                    let _ = store.set(&node_entity(book_id, &digest, &next_gen), "node", val);
+                }
             }
         }
     }
@@ -1128,15 +1145,10 @@ fn section_display_ordinal(manifest: &Manifest, section: u32) -> u32 {
             n += 1;
         }
         if idx as u32 == section {
-            return n.max(section + 1);
+            return n.max(1);
         }
     }
     section + 1
-}
-
-/// Normalizes a string for title containment checks (whitespace-stripped, lowercased).
-fn compact_norm(s: &str) -> String {
-    s.chars().filter(|c| !c.is_whitespace()).flat_map(char::to_lowercase).collect()
 }
 
 /// Returns a spoiler-safe display label for `section`.

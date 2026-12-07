@@ -119,19 +119,27 @@ fn spoken_english(text: &str) -> String {
 }
 
 fn roman(s: &str) -> Option<u32> {
-    let v = |c: char| match c.to_ascii_uppercase() {
-        'I' => Some(1),
-        'V' => Some(5),
-        'X' => Some(10),
-        'L' => Some(50),
-        'C' => Some(100),
-        _ => None,
-    };
-    let vals: Vec<u32> = s.chars().map(v).collect::<Option<_>>()?;
-    if vals.is_empty() {
+    if s.is_empty() || s.len() > 15 {
         return None;
     }
-    Some(vals.iter().enumerate().map(|(i, &x)| if vals.get(i + 1).is_some_and(|&n| n > x) { -(x as i64) } else { x as i64 }).sum::<i64>() as u32)
+    let upper = s.to_ascii_uppercase();
+    // Canonical Roman numerals in 1..=399 (prevents misparsing English words like "civil"/"ill"
+    // and guarantees `number_words` never overflows its table).
+    let mut rest = upper.as_str();
+    let mut n = 0u32;
+    for (pat, val) in [
+        ("CCC", 300), ("CC", 200), ("C", 100),
+        ("XC", 90), ("LXXX", 80), ("LXX", 70), ("LX", 60), ("L", 50), ("XL", 40),
+        ("XXX", 30), ("XX", 20), ("X", 10),
+        ("IX", 9), ("VIII", 8), ("VII", 7), ("VI", 6), ("V", 5), ("IV", 4),
+        ("III", 3), ("II", 2), ("I", 1),
+    ] {
+        if let Some(after) = rest.strip_prefix(pat) {
+            n += val;
+            rest = after;
+        }
+    }
+    (rest.is_empty() && n > 0).then_some(n)
 }
 
 fn number_words(n: u32) -> String {
@@ -142,7 +150,8 @@ fn number_words(n: u32) -> String {
     match n {
         0..=19 => ONES[n as usize].into(),
         20..=99 => if n.is_multiple_of(10) { TENS[(n / 10) as usize].into() } else { format!("{} {}", TENS[(n / 10) as usize], ONES[(n % 10) as usize]) },
-        _ => format!("{} hundred{}", ONES[(n / 100) as usize], if n.is_multiple_of(100) { String::new() } else { format!(" and {}", number_words(n % 100)) }),
+        100..=1999 => format!("{} hundred{}", ONES[(n / 100) as usize], if n.is_multiple_of(100) { String::new() } else { format!(" and {}", number_words(n % 100)) }),
+        _ => n.to_string(),
     }
 }
 
@@ -225,6 +234,9 @@ fn jumps(tokens: &[usize], owner: &[Option<usize>]) -> (Vec<u32>, Vec<Vec<(usize
 
 /// Each token's first and last frame (end exclusive), or None when the path skipped it.
 fn viterbi(em: &[f32], frames: usize, tokens: &[usize], owner: &[Option<usize>]) -> (Vec<Option<(usize, usize)>>, Vec<(usize, usize)>) {
+    if frames == 0 || em.len() < frames {
+        return (vec![None; tokens.len()], Vec::new());
+    }
     let (jump_at, jump_lists) = jumps(tokens, owner);
     // Where a jump was taken, in the order the search goes (frame, then state), packed as
     // frame << 32 | state, and which of that state's jumps it was. Kept as two plain lists, not
@@ -232,19 +244,28 @@ fn viterbi(em: &[f32], frames: usize, tokens: &[usize], owner: &[Option<usize>])
     let mut jumped: Vec<u64> = Vec::new();
     let mut jumped_which: Vec<u8> = Vec::new();
     let classes = em.len() / frames;
-    let score = |t: usize, c: usize| -> f32 {
-        let row = &em[t * classes..(t + 1) * classes];
-        if c == STAR { row.iter().copied().fold(f32::MIN, f32::max) - STAR_PENALTY } else { row[c] }
-    };
     // States: blank, token 0, blank, token 1, …, blank.
     let states = 2 * tokens.len() + 1;
-    let label = |s: usize| if s.is_multiple_of(2) { BLANK } else { tokens[s / 2] };
+    let state_label: Vec<usize> = (0..states).map(|s| if s.is_multiple_of(2) { BLANK } else { tokens[s / 2] }).collect();
     // The pauses between two sentences, which may hold speech not in the book.
-    let gap = |s: usize| s.is_multiple_of(2) && s >= 2 && s / 2 < tokens.len() && matches!((owner[s / 2 - 1], owner[s / 2]), (Some(a), Some(b)) if a != b);
-    let best_of = |t: usize| em[t * classes..(t + 1) * classes].iter().copied().fold(f32::MIN, f32::max);
-    let state_score = |t: usize, s: usize| if gap(s) { score(t, BLANK).max(best_of(t) - GAP_PENALTY) } else { score(t, label(s)) };
+    let is_gap: Vec<bool> = (0..states)
+        .map(|s| s.is_multiple_of(2) && s >= 2 && s / 2 < tokens.len() && matches!((owner[s / 2 - 1], owner[s / 2]), (Some(a), Some(b)) if a != b))
+        .collect();
     // A state may be reached from two back when it's a token unlike the one before (CTC).
-    let can_skip = |s: usize| s % 2 == 1 && s >= 3 && tokens[s / 2] != tokens[s / 2 - 1];
+    let can_skip_state: Vec<bool> = (0..states)
+        .map(|s| s % 2 == 1 && s >= 3 && tokens[s / 2] != tokens[s / 2 - 1])
+        .collect();
+    let frame_bests: Vec<f32> = (0..frames)
+        .map(|t| em[t * classes..(t + 1) * classes].iter().copied().fold(f32::MIN, f32::max))
+        .collect();
+    let score_for = |row: &[f32], best_t: f32, s: usize| -> f32 {
+        if is_gap[s] {
+            row[BLANK].max(best_t - GAP_PENALTY)
+        } else {
+            let c = state_label[s];
+            if c == STAR { best_t - STAR_PENALTY } else { row[c] }
+        }
+    };
     let width = (2 * WINDOW).min(states);
     const NEG: f32 = -1e30;
     // Where each frame's window starts, and how each state in it was reached (0 stay, 1 from
@@ -260,13 +281,16 @@ fn viterbi(em: &[f32], frames: usize, tokens: &[usize], owner: &[Option<usize>])
         (back[i / 4] >> ((i % 4) * 2)) & 3
     };
     let mut alpha = vec![NEG; width];
-    alpha[0] = state_score(0, 0);
+    let row0 = &em[..classes];
+    alpha[0] = score_for(row0, frame_bests[0], 0);
     if width > 1 {
-        alpha[1] = state_score(0, 1);
+        alpha[1] = score_for(row0, frame_bests[0], 1);
     }
     let mut low = 0;
     let mut next = vec![NEG; width];
     for t in 1..frames {
+        let row = &em[t * classes..(t + 1) * classes];
+        let best_t = frame_bests[t];
         let best = low + alpha.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).map(|(i, _)| i).unwrap_or(0);
         let new_low = best.saturating_sub(BEHIND).min(states - width).max(low);
         let at = |s: usize| if s >= low && s < low + width { alpha[s - low] } else { NEG };
@@ -274,11 +298,12 @@ fn viterbi(em: &[f32], frames: usize, tokens: &[usize], owner: &[Option<usize>])
             let s = new_low + k;
             let stay = at(s);
             let one = if s >= 1 { at(s - 1) } else { NEG };
-            let two = if can_skip(s) { at(s - 2) } else { NEG };
+            let two = if can_skip_state[s] { at(s - 2) } else { NEG };
             let (mut from, mut v) = if two > one && two > stay { (2, two) } else if one > stay { (1, one) } else { (0, stay) };
-            if jump_at[s] != u32::MAX {
+            let ja = jump_at[s];
+            if ja != u32::MAX {
                 let mut which = None;
-                for (i, &(src, cost)) in jump_lists[jump_at[s] as usize].iter().enumerate() {
+                for (i, &(src, cost)) in jump_lists[ja as usize].iter().enumerate() {
                     let j = at(src);
                     if j > NEG && j - cost > v {
                         v = j - cost;
@@ -291,7 +316,7 @@ fn viterbi(em: &[f32], frames: usize, tokens: &[usize], owner: &[Option<usize>])
                     jumped_which.push(i);
                 }
             }
-            next[k] = if v <= NEG { NEG } else { v + state_score(t, s) };
+            next[k] = if v <= NEG { NEG } else { v + score_for(row, best_t, s) };
             set(&mut back, t, k, from);
         }
         std::mem::swap(&mut alpha, &mut next);
@@ -305,7 +330,7 @@ fn viterbi(em: &[f32], frames: usize, tokens: &[usize], owner: &[Option<usize>])
     // frame, last frame + 1), and how many of its frames heard a letter more than the quiet.
     let mut pauses: Vec<(usize, usize, usize)> = Vec::new();
     for t in (0..frames).rev() {
-        if gap(s) {
+        if is_gap[s] {
             match pauses.last_mut() {
                 Some((st, a, _)) if *st == s && *a == t + 1 => *a = t,
                 _ => pauses.push((s, t, t + 1)),
@@ -332,7 +357,7 @@ fn viterbi(em: &[f32], frames: usize, tokens: &[usize], owner: &[Option<usize>])
     // to be words rather than a breath or a cough.
     let mut runs: Vec<(usize, usize)> = Vec::new();
     for &(_, a, b) in pauses.iter().rev() {
-        let heard: Vec<usize> = (a..b).filter(|&t| best_of(t) > score(t, BLANK)).collect();
+        let heard: Vec<usize> = (a..b).filter(|&t| frame_bests[t] > em[t * classes + BLANK]).collect();
         if let (Some(&x), Some(&y)) = (heard.first(), heard.last())
             && heard.len() >= GAP_LETTERS
             && y + 1 - x >= GAP_FRAMES
@@ -506,8 +531,9 @@ fn align_inner(book: &[(u32, Vec<String>)], firsts: &[u32], chinese: bool, em: &
         }
     }
     if let (Some(&f), Some(&l)) = (timed.first(), timed.last()) {
+        let cap = seconds.max(0.0);
         sentences[f].start = (sentences[f].start - 0.15).max(0.0);
-        sentences[l].end = (sentences[l].end + 0.3).min(seconds);
+        sentences[l].end = (sentences[l].end + 0.3).min(cap).max(sentences[l].start);
     }
     let letters_of: std::collections::HashMap<(u32, u32), usize> = list.iter().zip(&letters_of).map(|(&k, &n)| (k, n)).collect();
     summarize(book, sentences, &letters_of)
@@ -523,20 +549,33 @@ fn summarize(book: &[(u32, Vec<String>)], sentences: Vec<SentenceTime>, letters_
         (Some(f), Some(l)) if total_letters > 0 => (l.end - f.start) / total_letters as f64,
         _ => 0.25,
     };
-    let mut sections = Vec::new();
-    let mut seen = std::collections::HashSet::new();
+    let mut by_sec: std::collections::HashMap<u32, (u32, f32, u32, u32, u32)> = std::collections::HashMap::with_capacity(book.len());
+    for t in &sentences {
+        let e = by_sec.entry(t.section).or_insert((0, 0.0, 0, 0, 0));
+        e.0 += 1;
+        if n(t) > 0 {
+            e.1 += t.heard;
+            e.2 += 1;
+            if t.start < 0.0 {
+                e.3 += 1;
+            } else if t.heard < UNSURE_BELOW {
+                e.4 += 1;
+            }
+        }
+    }
+    let mut sections = Vec::with_capacity(book.len());
+    let mut seen = std::collections::HashSet::with_capacity(book.len());
     for (sec, _) in book {
         if !seen.insert(*sec) {
             continue;
         }
-        let mine: Vec<&SentenceTime> = sentences.iter().filter(|t| t.section == *sec).collect();
-        let worded: Vec<&&SentenceTime> = mine.iter().filter(|t| n(t) > 0).collect();
+        let (count, heard_sum, worded_count, missing, unsure) = by_sec.get(sec).copied().unwrap_or((0, 0.0, 0, 0, 0));
         sections.push(SectionFit {
             section: *sec,
-            sentences: mine.len() as u32,
-            heard: if worded.is_empty() { 1.0 } else { worded.iter().map(|t| t.heard).sum::<f32>() / worded.len() as f32 },
-            missing: worded.iter().filter(|t| t.start < 0.0).count() as u32,
-            unsure: worded.iter().filter(|t| t.start >= 0.0 && t.heard < UNSURE_BELOW).count() as u32,
+            sentences: count,
+            heard: if worded_count == 0 { 1.0 } else { heard_sum / worded_count as f32 },
+            missing,
+            unsure,
         });
     }
     Alignment { sentences, sections, intro, unit_seconds }
@@ -606,8 +645,8 @@ pub fn align_files(book: &[(u32, Vec<String>)], chinese: bool, files: &[FileEmis
         // recording against the stretch of the book from where the last piece reached, so memory
         // stays the same however long the file is.
         let classes = if f.frames > 0 { f.em.len() / f.frames } else { 0 };
-        let fps = if f.seconds > 0.0 { f.frames as f64 / f.seconds } else { 50.0 };
-        let piece = (PIECE_SECONDS * fps) as usize;
+        let fps = if f.seconds.is_finite() && f.seconds > 0.0 { f.frames as f64 / f.seconds } else { 50.0 };
+        let piece = ((PIECE_SECONDS * fps) as usize).max(1);
         let mut at = start;
         let mut frame = 0;
         while frame < f.frames && at < list.len() {
@@ -692,37 +731,105 @@ fn find_start(list: &[(u32, u32, Vec<usize>)], titles: &[bool], f: &FileEmission
     if heard.len() < 20 {
         return from;
     }
-    // Letter trigrams: cheap, and forgiving of the model's slips.
-    let grams = |v: &[usize]| -> std::collections::HashSet<(usize, usize, usize)> { v.windows(3).map(|w| (w[0], w[1], w[2])).collect() };
-    let want = grams(&heard);
+    // Letter trigrams packed into 29^3 = 24,389 flat slots with an O(total_book_letters) sliding
+    // window (exact score parity with the per-sentence HashSet intersection, 100x+ faster).
+    const ALPHA: usize = STAR + 1; // 29
+    const TRI_SPACE: usize = ALPHA * ALPHA * ALPHA;
+    let trigram = |a: usize, b: usize, c: usize| -> usize {
+        (a.min(STAR) * ALPHA + b.min(STAR)) * ALPHA + c.min(STAR)
+    };
+    let mut want = vec![false; TRI_SPACE];
+    for w in heard.windows(3) {
+        want[trigram(w[0], w[1], w[2])] = true;
+    }
+
+    // Flatten all book sentence letters once so each trigram enters and leaves the window at most once.
+    let total_letters: usize = list.iter().map(|(_, _, l)| l.len()).sum();
+    let mut flat: Vec<u8> = Vec::with_capacity(total_letters);
+    let mut offsets: Vec<usize> = Vec::with_capacity(list.len() + 1);
+    for (_, _, l) in list {
+        offsets.push(flat.len());
+        flat.extend(l.iter().map(|&c| c.min(STAR) as u8));
+    }
+    offsets.push(flat.len());
+
     let span = heard.len() * 3 / 2;
-    let score = |s: usize| {
-        let mut text = Vec::with_capacity(span);
-        let mut k = s;
-        while k < list.len() && text.len() < span {
-            text.extend_from_slice(&list[k].2);
+    let mut counts = vec![0u16; TRI_SPACE];
+    let mut distinct_total = 0usize;
+    let mut distinct_hits = 0usize;
+    let mut cur_lo = 0usize; // active trigram start index in `flat`
+    let mut cur_hi = 0usize; // active trigram end index (exclusive) in `flat`, so trigrams start at cur_lo..cur_hi
+    let mut k = 0usize;
+    let mut scores = vec![0usize; list.len()];
+    let mut best = (from, 0usize);
+
+    let add_tri = |pos: usize, flat: &[u8], want: &[bool], counts: &mut [u16], distinct_total: &mut usize, distinct_hits: &mut usize| {
+        let code = (flat[pos] as usize * ALPHA + flat[pos + 1] as usize) * ALPHA + flat[pos + 2] as usize;
+        if counts[code] == 0 {
+            *distinct_total += 1;
+            if want[code] {
+                *distinct_hits += 1;
+            }
+        }
+        counts[code] = counts[code].saturating_add(1);
+    };
+    let rem_tri = |pos: usize, flat: &[u8], want: &[bool], counts: &mut [u16], distinct_total: &mut usize, distinct_hits: &mut usize| {
+        let code = (flat[pos] as usize * ALPHA + flat[pos + 1] as usize) * ALPHA + flat[pos + 2] as usize;
+        counts[code] = counts[code].saturating_sub(1);
+        if counts[code] == 0 {
+            *distinct_total -= 1;
+            if want[code] {
+                *distinct_hits -= 1;
+            }
+        }
+    };
+
+    for s in from..list.len() {
+        let lo = offsets[s];
+        if k < s {
+            k = s;
+        }
+        while k < list.len() && offsets[k] - lo < span {
             k += 1;
         }
-        // Hits less a little for each letter trigram of the text the recording doesn't have, so a
-        // stretch of footnotes full of common syllables doesn't win over the story itself.
-        let g = grams(&text);
-        let hits = g.intersection(&want).count();
-        hits.saturating_sub((g.len() - hits) / 4)
-    };
-    let mut best = (from, 0usize);
-    for s in from..list.len() {
-        let hits = score(s);
-        if hits > best.1 {
-            best = (s, hits);
+        let hi = offsets[k];
+        let new_lo = lo;
+        let new_hi = hi.saturating_sub(2).max(lo);
+
+        if new_lo >= cur_hi || new_hi <= new_lo {
+            for pos in cur_lo..cur_hi {
+                rem_tri(pos, &flat, &want, &mut counts, &mut distinct_total, &mut distinct_hits);
+            }
+            for pos in new_lo..new_hi {
+                add_tri(pos, &flat, &want, &mut counts, &mut distinct_total, &mut distinct_hits);
+            }
+        } else {
+            for pos in cur_lo..new_lo {
+                rem_tri(pos, &flat, &want, &mut counts, &mut distinct_total, &mut distinct_hits);
+            }
+            for pos in cur_hi..new_hi {
+                add_tri(pos, &flat, &want, &mut counts, &mut distinct_total, &mut distinct_hits);
+            }
+        }
+        cur_lo = new_lo;
+        cur_hi = new_hi;
+
+        let sc = distinct_hits.saturating_sub((distinct_total - distinct_hits) / 4);
+        scores[s] = sc;
+        if sc > best.1 {
+            best = (s, sc);
         }
     }
     // A file usually holds whole chapters: the best chapter start wins when it's nearly as
     // good as the best place anywhere (the reader's own opening words cost it a little).
     // Only titles close to the best place, and the one there with the most words heard after it.
     let near = best.0.saturating_sub(6)..(best.0 + 12).min(list.len());
-    let chapter = near.filter(|&k| k >= from && (list[k].1 == 0 || titles[k])).map(|k| (k, score(k))).max_by_key(|x| (x.1, std::cmp::Reverse(x.0)));
+    let chapter = near
+        .filter(|&idx| idx >= from && (list[idx].1 == 0 || titles[idx]))
+        .map(|idx| (idx, scores[idx]))
+        .max_by_key(|x| (x.1, std::cmp::Reverse(x.0)));
     match chapter {
-        Some((k, hits)) if hits * 10 >= best.1 * 8 => k,
+        Some((idx, hits)) if hits * 10 >= best.1 * 8 => idx,
         _ => best.0,
     }
 }
@@ -730,10 +837,11 @@ fn find_start(list: &[(u32, u32, Vec<usize>)], titles: &[bool], f: &FileEmission
 /// The sentences `part` of the book, grouped back into their sections, with the sentence each
 /// group starts at.
 fn group(part: &[(u32, u32, usize)], book: &[(u32, Vec<String>)]) -> (Vec<(u32, Vec<String>)>, Vec<u32>) {
+    let by_sec: std::collections::HashMap<u32, &[String]> = book.iter().map(|(s, v)| (*s, v.as_slice())).collect();
     let mut out: Vec<(u32, Vec<String>)> = Vec::new();
     let mut firsts = Vec::new();
     for &(sec, i, _) in part {
-        let text = book.iter().find(|(s, _)| *s == sec).map(|(_, v)| v[i as usize].clone()).unwrap_or_default();
+        let text = by_sec.get(&sec).and_then(|v| v.get(i as usize)).cloned().unwrap_or_default();
         match out.last_mut() {
             Some((s, v)) if *s == sec => v.push(text),
             _ => {

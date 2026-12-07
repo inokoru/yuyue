@@ -21,6 +21,24 @@ use crate::podcast_hub::parse::{
 use crate::podcast_hub::studio::{ParsedStudioDraft, StudioKind};
 
 /// Three-state desk placement: never piles up unread counts.
+macro_rules! string_key_enum {
+    ($ty:ident, default = $def:ident, $($variant:ident => $key:literal),+ $(,)?) => {
+        impl $ty {
+            fn key(self) -> &'static str {
+                match self {
+                    $($ty::$variant => $key,)+
+                }
+            }
+            fn from_key(s: &str) -> $ty {
+                match s {
+                    $($key => $ty::$variant,)+
+                    _ => $ty::$def,
+                }
+            }
+        }
+    };
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, uniffi::Enum)]
 pub enum PodcastPlacement {
     /// 书桌待听 / 正在听
@@ -31,22 +49,11 @@ pub enum PodcastPlacement {
     Archive,
 }
 
-impl PodcastPlacement {
-    fn key(self) -> &'static str {
-        match self {
-            PodcastPlacement::Desk => "desk",
-            PodcastPlacement::Newsstand => "newsstand",
-            PodcastPlacement::Archive => "archive",
-        }
-    }
-    fn from_key(s: &str) -> PodcastPlacement {
-        match s {
-            "desk" => PodcastPlacement::Desk,
-            "archive" => PodcastPlacement::Archive,
-            _ => PodcastPlacement::Newsstand,
-        }
-    }
-}
+string_key_enum!(PodcastPlacement, default = Newsstand,
+    Desk => "desk",
+    Newsstand => "newsstand",
+    Archive => "archive",
+);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, uniffi::Enum)]
 pub enum PodcastSourceKind {
@@ -56,24 +63,12 @@ pub enum PodcastSourceKind {
     Studio,
 }
 
-impl PodcastSourceKind {
-    fn key(self) -> &'static str {
-        match self {
-            PodcastSourceKind::Rss => "rss",
-            PodcastSourceKind::SingleImport => "single",
-            PodcastSourceKind::LocalAudio => "local",
-            PodcastSourceKind::Studio => "studio",
-        }
-    }
-    fn from_key(s: &str) -> PodcastSourceKind {
-        match s {
-            "single" => PodcastSourceKind::SingleImport,
-            "local" => PodcastSourceKind::LocalAudio,
-            "studio" => PodcastSourceKind::Studio,
-            _ => PodcastSourceKind::Rss,
-        }
-    }
-}
+string_key_enum!(PodcastSourceKind, default = Rss,
+    Rss => "rss",
+    SingleImport => "single",
+    LocalAudio => "local",
+    Studio => "studio",
+);
 
 /// Progressive fidelity levels (L0 audio-only -> L1 live transcript -> L2 structured magazine -> L3 cross-lingual).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, uniffi::Enum)]
@@ -84,24 +79,12 @@ pub enum PodcastFidelity {
     L3CrossLingual,
 }
 
-impl PodcastFidelity {
-    fn key(self) -> &'static str {
-        match self {
-            PodcastFidelity::L0AudioOnly => "L0",
-            PodcastFidelity::L1LiveTranscript => "L1",
-            PodcastFidelity::L2Magazine => "L2",
-            PodcastFidelity::L3CrossLingual => "L3",
-        }
-    }
-    fn from_key(s: &str) -> PodcastFidelity {
-        match s {
-            "L1" => PodcastFidelity::L1LiveTranscript,
-            "L2" => PodcastFidelity::L2Magazine,
-            "L3" => PodcastFidelity::L3CrossLingual,
-            _ => PodcastFidelity::L0AudioOnly,
-        }
-    }
-}
+string_key_enum!(PodcastFidelity, default = L0AudioOnly,
+    L0AudioOnly => "L0",
+    L1LiveTranscript => "L1",
+    L2Magazine => "L2",
+    L3CrossLingual => "L3",
+);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, uniffi::Enum)]
 pub enum PodcastEdition {
@@ -109,20 +92,10 @@ pub enum PodcastEdition {
     Highlights,
 }
 
-impl PodcastEdition {
-    fn key(self) -> &'static str {
-        match self {
-            PodcastEdition::Full => "full",
-            PodcastEdition::Highlights => "highlights",
-        }
-    }
-    fn from_key(s: &str) -> PodcastEdition {
-        match s {
-            "highlights" => PodcastEdition::Highlights,
-            _ => PodcastEdition::Full,
-        }
-    }
-}
+string_key_enum!(PodcastEdition, default = Full,
+    Full => "full",
+    Highlights => "highlights",
+);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, uniffi::Enum)]
 pub enum PodcastTrack {
@@ -131,22 +104,11 @@ pub enum PodcastTrack {
     Coach,
 }
 
-impl PodcastTrack {
-    fn key(self) -> &'static str {
-        match self {
-            PodcastTrack::Original => "orig",
-            PodcastTrack::Dub => "dub",
-            PodcastTrack::Coach => "coach",
-        }
-    }
-    fn from_key(s: &str) -> PodcastTrack {
-        match s {
-            "dub" => PodcastTrack::Dub,
-            "coach" => PodcastTrack::Coach,
-            _ => PodcastTrack::Original,
-        }
-    }
-}
+string_key_enum!(PodcastTrack, default = Original,
+    Original => "orig",
+    Dub => "dub",
+    Coach => "coach",
+);
 
 /// A subscribed external podcast channel (RSS feed).
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -697,20 +659,18 @@ impl YuyueCore {
         let effective_fidelity = if has_trans { PodcastFidelity::L3CrossLingual } else { fidelity };
         let anchor_count = sentences.iter().filter(|s| s.book_id.is_some()).count() as u32;
 
-        // Default highlight edition picks the most substantial non-skipped sentences (~30%).
-        let highlight_ids: Vec<String> = sentences
+        // Default highlight edition picks the most substantial non-skipped sentences (~30%) in a single pass.
+        let mut highlight_ids: Vec<String> = Vec::new();
+        let mut highlight_sec_sum = 0.0f64;
+        for s in sentences
             .iter()
             .filter(|s| s.skip_reason.is_none() && s.text_orig.chars().count() >= 28)
             .step_by(3)
-            .map(|s| s.id.clone())
-            .collect();
-
-        let highlight_sec: u32 = sentences
-            .iter()
-            .filter(|s| highlight_ids.contains(&s.id))
-            .map(|s| (s.t1 - s.t0).max(0.0))
-            .sum::<f64>()
-            .round() as u32;
+        {
+            highlight_ids.push(s.id.clone());
+            highlight_sec_sum += (s.t1 - s.t0).max(0.0);
+        }
+        let highlight_sec: u32 = highlight_sec_sum.round() as u32;
 
         self.save_transcript_file(&issue_id, &IssueTranscriptFile { sentences, highlight_ids })?;
         lock(&self.store).set_fields(

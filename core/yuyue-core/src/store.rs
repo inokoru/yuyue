@@ -130,11 +130,58 @@ fn new_device_id() -> String {
     format!("{n:016x}")
 }
 
+const MAX_HLC_MS: u64 = (1u64 << 52) - 1;
+
 fn parse_hlc(hlc: &str) -> Option<(u64, u32)> {
     let mut parts = hlc.split('.');
     let ms = u64::from_str_radix(parts.next()?, 16).ok()?;
     let counter = u32::from_str_radix(parts.next()?, 16).ok()?;
     Some((ms, counter))
+}
+
+/// Validates a canonical HLC stamp `{ms:013x}.{counter:04x}.{device}` (strict fixed-width
+/// lowercase hex so UTF-8 string comparison is order-isomorphic to `(ms, counter, device)`).
+pub(crate) fn is_canonical_hlc(hlc: &str, expected_device: &str) -> bool {
+    parse_canonical_hlc(hlc, expected_device).is_some()
+}
+
+fn parse_canonical_hlc(hlc: &str, expected_device: &str) -> Option<(u64, u32)> {
+    if expected_device.is_empty() {
+        return None;
+    }
+    let (ms_s, rest) = hlc.split_once('.')?;
+    let (cnt_s, dev_s) = rest.split_once('.')?;
+    if ms_s.len() != 13
+        || cnt_s.len() != 4
+        || dev_s != expected_device
+        || !ms_s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        || !cnt_s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    {
+        return None;
+    }
+    let ms = u64::from_str_radix(ms_s, 16).ok()?;
+    let counter = u32::from_str_radix(cnt_s, 16).ok()?;
+    Some((ms, counter))
+}
+
+/// Exact UTF-8 exclusive upper bound for prefix range queries (`key >= prefix AND key < upper`).
+///
+/// Theorem: For any valid UTF-8 string `s`, `s.starts_with(prefix)` holds iff
+/// `prefix <= s` and (when `Some(upper)` is returned) `s < upper` in UTF-8 byte order
+/// (SQLite `BINARY` collation), covering the entire Unicode range `U+0000..=U+10FFFF`
+/// including supplementary emoji and CJK Extension B–G characters.
+pub(crate) fn prefix_upper(prefix: &str) -> Option<String> {
+    let trimmed = prefix.trim_end_matches('\u{10FFFF}');
+    let last = trimmed.chars().next_back()?;
+    let next_u32 = match last as u32 + 1 {
+        0xD800 => 0xE000,
+        v => v,
+    };
+    let next = char::from_u32(next_u32)?;
+    let mut out = String::with_capacity(trimmed.len() + 4);
+    out.push_str(&trimmed[..trimmed.len() - last.len_utf8()]);
+    out.push(next);
+    Some(out)
 }
 
 impl Store {
@@ -254,7 +301,7 @@ impl Store {
                 field: field.to_string(),
                 value: value.clone(),
             };
-            if apply(&tx, &op)? {
+            if apply(&tx, &op, true)? {
                 gens.record(&op.entity, &op.field);
             }
             // Writing it here, after seeing both, settles it.
@@ -314,24 +361,38 @@ impl Store {
 
     /// Deletes all strictly device-local keys starting with `prefix`.
     pub fn local_delete_prefix(&mut self, prefix: &str) -> Result<()> {
-        let upper = format!("{prefix}\u{FFFF}");
-        self.conn.execute("DELETE FROM local_kv WHERE key >= ?1 AND key < ?2", params![prefix, upper])?;
+        if let Some(upper) = prefix_upper(prefix) {
+            self.conn.execute("DELETE FROM local_kv WHERE key >= ?1 AND key < ?2", params![prefix, upper])?;
+        } else {
+            self.conn.execute("DELETE FROM local_kv WHERE key >= ?1", params![prefix])?;
+        }
         Ok(())
     }
 
     /// Reads all strictly device-local key/value entries starting with `prefix`.
     pub fn local_prefix(&self, prefix: &str) -> Result<BTreeMap<String, Value>> {
-        let upper = format!("{prefix}\u{FFFF}");
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT key, value FROM local_kv WHERE key >= ?1 AND key < ?2 ORDER BY key",
-        )?;
-        let rows = stmt.query_map(params![prefix, upper], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
         let mut out = BTreeMap::new();
-        for row in rows {
-            let (k, v) = row?;
-            if let Ok(parsed) = serde_json::from_str(&v) {
-                out.insert(k, parsed);
+        let mut collect = |rows: rusqlite::Rows<'_>| -> Result<()> {
+            let mut rows = rows;
+            while let Some(row) = rows.next()? {
+                let k: String = row.get(0)?;
+                let v: String = row.get(1)?;
+                if let Ok(parsed) = serde_json::from_str(&v) {
+                    out.insert(k, parsed);
+                }
             }
+            Ok(())
+        };
+        if let Some(upper) = prefix_upper(prefix) {
+            let mut stmt = self.conn.prepare_cached(
+                "SELECT key, value FROM local_kv WHERE key >= ?1 AND key < ?2 ORDER BY key",
+            )?;
+            collect(stmt.query(params![prefix, upper])?)?;
+        } else {
+            let mut stmt = self.conn.prepare_cached(
+                "SELECT key, value FROM local_kv WHERE key >= ?1 ORDER BY key",
+            )?;
+            collect(stmt.query(params![prefix])?)?;
         }
         Ok(out)
     }
@@ -356,19 +417,27 @@ impl Store {
         prefix: &str,
         mut visit: impl FnMut(&str, &str, Value, &str),
     ) -> Result<()> {
-        let upper = format!("{prefix}\u{FFFF}");
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT entity, field, value, hlc FROM registers WHERE entity >= ?1 AND entity < ?2 ORDER BY entity",
-        )?;
-        let mut rows = stmt.query([prefix, upper.as_str()])?;
-        while let Some(row) = rows.next()? {
-            let entity = row.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?;
-            let field = row.get_ref(1)?.as_str().map_err(rusqlite::Error::from)?;
-            let value_raw = row.get_ref(2)?.as_str().map_err(rusqlite::Error::from)?;
-            let hlc = row.get_ref(3)?.as_str().map_err(rusqlite::Error::from)?;
-            visit(entity, field, serde_json::from_str(value_raw)?, hlc);
+        let mut drain = |mut rows: rusqlite::Rows<'_>| -> Result<()> {
+            while let Some(row) = rows.next()? {
+                let entity = row.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?;
+                let field = row.get_ref(1)?.as_str().map_err(rusqlite::Error::from)?;
+                let value_raw = row.get_ref(2)?.as_str().map_err(rusqlite::Error::from)?;
+                let hlc = row.get_ref(3)?.as_str().map_err(rusqlite::Error::from)?;
+                visit(entity, field, serde_json::from_str(value_raw)?, hlc);
+            }
+            Ok(())
+        };
+        if let Some(upper) = prefix_upper(prefix) {
+            let mut stmt = self.conn.prepare_cached(
+                "SELECT entity, field, value, hlc FROM registers WHERE entity >= ?1 AND entity < ?2 ORDER BY entity",
+            )?;
+            drain(stmt.query([prefix, upper.as_str()])?)
+        } else {
+            let mut stmt = self.conn.prepare_cached(
+                "SELECT entity, field, value, hlc FROM registers WHERE entity >= ?1 ORDER BY entity",
+            )?;
+            drain(stmt.query([prefix])?)
         }
-        Ok(())
     }
 
     /// Scans only two named fields under `prefix`, avoiding reading large unrelated fields.
@@ -379,18 +448,26 @@ impl Store {
         field_b: &str,
         mut visit: impl FnMut(&str, &str, Value),
     ) -> Result<()> {
-        let upper = format!("{prefix}\u{FFFF}");
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT entity, field, value FROM registers WHERE entity >= ?1 AND entity < ?2 AND (field = ?3 OR field = ?4) ORDER BY entity",
-        )?;
-        let mut rows = stmt.query(params![prefix, upper, field_a, field_b])?;
-        while let Some(row) = rows.next()? {
-            let entity = row.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?;
-            let field = row.get_ref(1)?.as_str().map_err(rusqlite::Error::from)?;
-            let value_raw = row.get_ref(2)?.as_str().map_err(rusqlite::Error::from)?;
-            visit(entity, field, serde_json::from_str(value_raw)?);
+        let mut drain = |mut rows: rusqlite::Rows<'_>| -> Result<()> {
+            while let Some(row) = rows.next()? {
+                let entity = row.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?;
+                let field = row.get_ref(1)?.as_str().map_err(rusqlite::Error::from)?;
+                let value_raw = row.get_ref(2)?.as_str().map_err(rusqlite::Error::from)?;
+                visit(entity, field, serde_json::from_str(value_raw)?);
+            }
+            Ok(())
+        };
+        if let Some(upper) = prefix_upper(prefix) {
+            let mut stmt = self.conn.prepare_cached(
+                "SELECT entity, field, value FROM registers WHERE entity >= ?1 AND entity < ?2 AND (field = ?3 OR field = ?4) ORDER BY entity",
+            )?;
+            drain(stmt.query(params![prefix, upper, field_a, field_b])?)
+        } else {
+            let mut stmt = self.conn.prepare_cached(
+                "SELECT entity, field, value FROM registers WHERE entity >= ?1 AND (field = ?2 OR field = ?3) ORDER BY entity",
+            )?;
+            drain(stmt.query(params![prefix, field_a, field_b])?)
         }
-        Ok(())
     }
 
     pub fn fields(&self, entity: &str) -> Result<BTreeMap<String, Value>> {
@@ -407,32 +484,70 @@ impl Store {
     /// The names of the entities under `prefix` that aren't deleted and have every field of
     /// `required` with a value passing its SQL test (on `value`), without reading them out.
     pub fn live_entities(&self, prefix: &str, required: &[(&str, &str)]) -> Result<Vec<String>> {
-        let upper = format!("{prefix}\u{FFFF}");
-        let tests = required
-            .iter()
-            .enumerate()
-            .map(|(i, (_, test))| format!("(field = ?{} AND {test})", i + 3))
-            .collect::<Vec<_>>()
-            .join(" OR ");
+        let upper = prefix_upper(prefix);
+        let base_idx = if upper.is_some() { 3 } else { 2 };
+        let where_clause = if upper.is_some() {
+            "entity >= ?1 AND entity < ?2"
+        } else {
+            "entity >= ?1"
+        };
+        let having_clause = if required.is_empty() {
+            "SUM(field = 'deleted' AND value = 'true') = 0".to_string()
+        } else {
+            let tests = required
+                .iter()
+                .enumerate()
+                .map(|(i, (_, test))| format!("(field = ?{} AND {test})", i + base_idx))
+                .collect::<Vec<_>>()
+                .join(" OR ");
+            format!("SUM({tests}) = {} AND SUM(field = 'deleted' AND value = 'true') = 0", required.len())
+        };
         let mut stmt = self.conn.prepare_cached(&format!(
-            "SELECT entity FROM registers WHERE entity >= ?1 AND entity < ?2 GROUP BY entity \
-             HAVING SUM({tests}) = {} AND SUM(field = 'deleted' AND value = 'true') = 0",
-            required.len()
+            "SELECT entity FROM registers WHERE {where_clause} GROUP BY entity HAVING {having_clause}"
         ))?;
-        let params: Vec<&str> = [prefix, upper.as_str()].into_iter().chain(required.iter().map(|(f, _)| *f)).collect();
+        let mut params: Vec<&str> = Vec::with_capacity(required.len() + 2);
+        params.push(prefix);
+        if let Some(ref u) = upper {
+            params.push(u.as_str());
+        }
+        params.extend(required.iter().map(|(f, _)| *f));
         let rows = stmt.query_map(rusqlite::params_from_iter(params), |r| r.get::<_, String>(0))?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
     /// All entities whose name starts with `prefix` ("book/"), with their fields.
     pub fn entities(&self, prefix: &str) -> Result<BTreeMap<String, BTreeMap<String, Value>>> {
-        // Names are ASCII paths; everything starting with the prefix sorts below prefix + U+FFFF.
-        let upper = format!("{prefix}\u{FFFF}");
         let mut out = BTreeMap::new();
-        self.visit_entities(prefix, &upper, |entity, fields| {
-            out.insert(entity, fields);
-        })?;
+        if let Some(upper) = prefix_upper(prefix) {
+            self.visit_entities(prefix, &upper, |entity, fields| {
+                out.insert(entity, fields);
+            })?;
+        } else {
+            self.visit_entities_from(prefix, |entity, fields| {
+                out.insert(entity, fields);
+            })?;
+        }
         Ok(out)
+    }
+
+    /// Reads one entity at a time from the primary key index, in `[lower, ∞)` order.
+    fn visit_entities_from(&self, lower: &str, mut visit: impl FnMut(String, BTreeMap<String, Value>)) -> Result<()> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT entity, field, value FROM registers WHERE entity >= ?1 ORDER BY entity",
+        )?;
+        let mut rows = stmt.query([lower])?;
+        let mut entity: Option<String> = None;
+        let mut fields = BTreeMap::new();
+        while let Some(row) = rows.next()? {
+            let name = row.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?;
+            if entity.as_deref() != Some(name) && let Some(previous) = entity.replace(name.to_string()) {
+                visit(previous, std::mem::take(&mut fields));
+            }
+            let value = row.get_ref(2)?.as_str().map_err(rusqlite::Error::from)?;
+            fields.insert(row.get(1)?, serde_json::from_str(value)?);
+        }
+        if let Some(last) = entity { visit(last, fields); }
+        Ok(())
     }
 
     /// Reads one entity at a time from the primary key index, in [lower, upper) order.
@@ -510,31 +625,31 @@ impl Store {
     /// Applies another device's batch. Returns how many operations changed a value.
     pub fn import(&mut self, batch: &Batch) -> Result<usize> {
         let tx = self.conn.transaction()?;
+        // Check causal precondition BEFORE applying ops so an out-of-order delta batch whose
+        // `since` hasn't been seen yet never advances our vector clock past missing earlier ops.
+        let pre_mine = version_of(&tx)?;
+        let causal_ok = batch.since.iter().all(|(d, s)| pre_mine.get(d).copied().unwrap_or(0) >= *s);
         let mut applied = 0;
         let mut last = self.last;
         let mut gens = GenDelta::default();
         let now = (self.now)();
         for op in &batch.ops {
-            let Some(remote) = parse_hlc(&op.hlc) else {
-                return Err(CoreError::Invalid { detail: format!("bad clock stamp {}", op.hlc) });
+            let Some(remote) = parse_canonical_hlc(&op.hlc, &op.device) else {
+                return Err(CoreError::Invalid { detail: format!("bad clock stamp {} for {}", op.hlc, op.device) });
             };
-            if !op.hlc.ends_with(&op.device) {
-                return Err(CoreError::Invalid { detail: format!("stamp {} is not from {}", op.hlc, op.device) });
-            }
             last = receive(last, remote, now);
             if watched(&op.entity, &op.field) {
                 note_conflict(&tx, op, &batch.version)?;
             }
-            if apply(&tx, op)? {
+            if apply(&tx, op, causal_ok)? {
                 applied += 1;
                 gens.record(&op.entity, &op.field);
             }
         }
         // The batch held every operation the sender had beyond `since`, except ones that lost
-        // to a newer value; if this store had seen at least `since`, it has now seen all the
-        // sender has.
-        let mine = version_of(&tx)?;
-        if batch.since.iter().all(|(d, s)| mine.get(d).copied().unwrap_or(0) >= *s) {
+        // to a newer value; if this store had ALREADY seen at least `since` before this import,
+        // it has now seen all the sender has.
+        if causal_ok {
             for (device, seq) in &batch.version {
                 bump_clock(&tx, device, *seq)?;
             }
@@ -586,13 +701,25 @@ fn note_conflict(conn: &Connection, op: &Op, sender: &Version) -> Result<()> {
         return Ok(());
     }
     let theirs = serde_json::to_string(&op.value)?;
-    let blank = |v: &str| v == "null" || v == "\"\"";
+    let blank = |v: &str| {
+        v == "null"
+            || serde_json::from_str::<Value>(v)
+                .ok()
+                .and_then(|val| val.as_str().map(|s| s.trim().is_empty()))
+                .unwrap_or(false)
+    };
     if value == theirs || (blank(&value) && blank(&theirs)) {
         return Ok(());
     }
+    // Always store (older, newer) sorted by HLC so `ORDER BY b_hlc` is consistent.
+    let (a_val, a_hlc, b_val, b_hlc) = if hlc < op.hlc {
+        (value, hlc, theirs, op.hlc.clone())
+    } else {
+        (theirs, op.hlc.clone(), value, hlc)
+    };
     conn.execute(
         "INSERT OR REPLACE INTO conflicts (entity, field, a_value, a_hlc, b_value, b_hlc) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        params![op.entity, op.field, value, hlc, theirs, op.hlc],
+        params![op.entity, op.field, a_val, a_hlc, b_val, b_hlc],
     )?;
     Ok(())
 }
@@ -655,8 +782,10 @@ fn affects_mark_index(entity: &str, field: &str) -> bool {
 
 /// Records an operation and makes it the register's value if its stamp is the highest.
 /// Returns whether it won. Operations that lose, or were already seen, are only counted.
-fn apply(conn: &Connection, op: &Op) -> Result<bool> {
-    bump_clock(conn, &op.device, op.seq)?;
+fn apply(conn: &Connection, op: &Op, advance_clock: bool) -> Result<bool> {
+    if advance_clock {
+        bump_clock(conn, &op.device, op.seq)?;
+    }
     let value = serde_json::to_string(&op.value)?;
     let won = conn
         .prepare_cached(
@@ -682,23 +811,28 @@ fn apply(conn: &Connection, op: &Op) -> Result<bool> {
 }
 
 fn stamp((ms, counter): (u64, u32), device: &str) -> String {
-    format!("{ms:013x}.{counter:04x}.{device}")
+    format!("{:013x}.{:04x}.{device}", ms.min(MAX_HLC_MS), counter.min(0xffff))
 }
 
 /// The next stamp for a local change.
 fn tick(last: (u64, u32), now: u64) -> (u64, u32) {
+    let now = now.min(MAX_HLC_MS);
     if now > last.0 {
         (now, 0)
     } else if last.1 < 0xffff {
         (last.0, last.1 + 1)
-    } else {
+    } else if last.0 < MAX_HLC_MS {
         (last.0 + 1, 0)
+    } else {
+        (MAX_HLC_MS, 0xffff)
     }
 }
 
 /// The clock after seeing a remote stamp: never behind anything seen, so a later local change
 /// beats every change it could have known about, even when this device's clock is slow.
 fn receive(last: (u64, u32), remote: (u64, u32), now: u64) -> (u64, u32) {
+    let now = now.min(MAX_HLC_MS);
+    let remote = (remote.0.min(MAX_HLC_MS), remote.1.min(0xffff));
     let ms = last.0.max(remote.0).max(now);
     let counter = if ms == last.0 && ms == remote.0 {
         last.1.max(remote.1)

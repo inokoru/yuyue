@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 use std::f32::consts::PI;
 use std::path::Path;
+use std::sync::LazyLock;
 
 use serde::{Deserialize, Serialize};
 
@@ -93,37 +94,78 @@ fn filters() -> Vec<(usize, Vec<f32>)> {
         .collect()
 }
 
-/// In-place radix-2 FFT of `re`/`im` (length a power of two).
-pub(super) fn fft(re: &mut [f32], im: &mut [f32]) {
-    let n = re.len();
-    let mut j = 0;
-    for i in 1..n {
-        let mut bit = n >> 1;
-        while j & bit != 0 {
-            j ^= bit;
-            bit >>= 1;
+struct FftPlan {
+    bitrev: Vec<usize>,
+    /// Precomputed `(cos, sin)` twiddle factors laid out stage-by-stage (`len = 2, 4, ..., n`).
+    twiddles: Vec<(f32, f32)>,
+}
+
+impl FftPlan {
+    fn new(n: usize) -> Self {
+        let mut bitrev = vec![0usize; n];
+        let mut j = 0usize;
+        for i in 1..n {
+            let mut bit = n >> 1;
+            while j & bit != 0 {
+                j ^= bit;
+                bit >>= 1;
+            }
+            j |= bit;
+            bitrev[i] = j;
         }
-        j |= bit;
-        if i < j {
-            re.swap(i, j);
-            im.swap(i, j);
-        }
-    }
-    let mut len = 2;
-    while len <= n {
-        let ang = -2.0 * PI / len as f32;
-        for start in (0..n).step_by(len) {
+        let mut twiddles = Vec::with_capacity(n);
+        let mut len = 2;
+        while len <= n {
+            let ang = -2.0 * PI / len as f32;
             for k in 0..len / 2 {
                 let (s, c) = (ang * k as f32).sin_cos();
-                let (a, b) = (start + k, start + k + len / 2);
-                let (xr, xi) = (re[b] * c - im[b] * s, re[b] * s + im[b] * c);
-                re[b] = re[a] - xr;
-                im[b] = im[a] - xi;
-                re[a] += xr;
-                im[a] += xi;
+                twiddles.push((c, s));
+            }
+            len <<= 1;
+        }
+        Self { bitrev, twiddles }
+    }
+
+    fn execute(&self, re: &mut [f32], im: &mut [f32]) {
+        let n = re.len();
+        for i in 1..n {
+            let j = self.bitrev[i];
+            if i < j {
+                re.swap(i, j);
+                im.swap(i, j);
             }
         }
-        len <<= 1;
+        let mut tw_off = 0usize;
+        let mut len = 2;
+        while len <= n {
+            let half = len >> 1;
+            let tw = &self.twiddles[tw_off..tw_off + half];
+            tw_off += half;
+            for start in (0..n).step_by(len) {
+                for k in 0..half {
+                    let (c, s) = tw[k];
+                    let (a, b) = (start + k, start + k + half);
+                    let (xr, xi) = (re[b] * c - im[b] * s, re[b] * s + im[b] * c);
+                    re[b] = re[a] - xr;
+                    im[b] = im[a] - xi;
+                    re[a] += xr;
+                    im[a] += xi;
+                }
+            }
+            len <<= 1;
+        }
+    }
+}
+
+/// In-place radix-2 FFT of `re`/`im` (length a power of two), using cached twiddle & bit-reversal
+/// tables for the hot DSP sizes (512 for fbank/SenseVoice/CAM++, 1024 for ZipVoice Vocos ISTFT).
+pub(super) fn fft(re: &mut [f32], im: &mut [f32]) {
+    static PLAN_512: LazyLock<FftPlan> = LazyLock::new(|| FftPlan::new(512));
+    static PLAN_1024: LazyLock<FftPlan> = LazyLock::new(|| FftPlan::new(1024));
+    match re.len() {
+        512 => PLAN_512.execute(re, im),
+        1024 => PLAN_1024.execute(re, im),
+        n => FftPlan::new(n).execute(re, im),
     }
 }
 
@@ -148,25 +190,42 @@ pub fn features(samples: &[f32], rate: u32) -> SpeakerFeatures {
 /// pre-emphasis 0.97, DC taken off each frame): the Povey window, or Hamming (FunASR's).
 /// How many frames, and the frames one after another.
 pub fn fbank(x: &[f32], hamming: bool) -> (usize, Vec<f32>) {
+    static MEL_FILTERS: LazyLock<Vec<(usize, Vec<f32>)>> = LazyLock::new(filters);
+    static HAMMING_WIN: LazyLock<[f32; FRAME]> = LazyLock::new(|| {
+        std::array::from_fn(|i| {
+            let c = (2.0 * PI * i as f32 / (FRAME - 1) as f32).cos();
+            0.54 - 0.46 * c
+        })
+    });
+    static POVEY_WIN: LazyLock<[f32; FRAME]> = LazyLock::new(|| {
+        std::array::from_fn(|i| {
+            let c = (2.0 * PI * i as f32 / (FRAME - 1) as f32).cos();
+            (0.5 - 0.5 * c).powf(0.85)
+        })
+    });
+
     if x.len() < FRAME {
         return (0, Vec::new());
     }
-    let fb = filters();
-    let window: Vec<f32> = (0..FRAME)
-        .map(|i| {
-            let c = (2.0 * PI * i as f32 / (FRAME - 1) as f32).cos();
-            if hamming { 0.54 - 0.46 * c } else { (0.5 - 0.5 * c).powf(0.85) }
-        })
-        .collect();
+    let fb = &*MEL_FILTERS;
+    let window: &[f32; FRAME] = if hamming { &*HAMMING_WIN } else { &*POVEY_WIN };
     let frames = 1 + (x.len() - FRAME) / SHIFT;
     let mut data = Vec::with_capacity(frames * BANDS);
-    let (mut re, mut im) = (vec![0f32; FFT], vec![0f32; FFT]);
+    let mut frame = [0.0f32; FRAME];
+    let mut re = [0.0f32; FFT];
+    let mut im = [0.0f32; FFT];
+    let mut power = [0.0f32; FFT / 2];
     for f in 0..frames {
-        // Kaldi scales to 16-bit range before the log.
-        let frame: Vec<f32> = x[f * SHIFT..f * SHIFT + FRAME].iter().map(|v| v * 32768.0).collect();
-        let mean = frame.iter().sum::<f32>() / FRAME as f32;
-        re.iter_mut().for_each(|v| *v = 0.0);
-        im.iter_mut().for_each(|v| *v = 0.0);
+        let src = &x[f * SHIFT..f * SHIFT + FRAME];
+        let mut sum = 0.0f32;
+        for i in 0..FRAME {
+            let v = src[i] * 32768.0;
+            frame[i] = v;
+            sum += v;
+        }
+        let mean = sum / FRAME as f32;
+        re[FRAME..].fill(0.0);
+        im.fill(0.0);
         let mut prev = frame[0] - mean;
         for i in 0..FRAME {
             let v = frame[i] - mean;
@@ -175,9 +234,15 @@ pub fn fbank(x: &[f32], hamming: bool) -> (usize, Vec<f32>) {
             prev = v;
         }
         fft(&mut re, &mut im);
-        let power: Vec<f32> = (0..FFT / 2).map(|k| re[k] * re[k] + im[k] * im[k]).collect();
-        for (first, w) in &fb {
-            let e: f32 = w.iter().enumerate().map(|(i, v)| v * power.get(first + i).copied().unwrap_or(0.0)).sum();
+        for k in 0..FFT / 2 {
+            power[k] = re[k] * re[k] + im[k] * im[k];
+        }
+        for (first, w) in fb {
+            let mut e = 0.0f32;
+            let slice = &power[*first..(*first + w.len()).min(FFT / 2)];
+            for (&wi, &pi) in w.iter().zip(slice) {
+                e += wi * pi;
+            }
             data.push(e.max(f32::EPSILON).ln());
         }
     }

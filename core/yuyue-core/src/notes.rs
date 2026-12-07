@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use serde_json::{Value, json};
 
-use crate::api::{YuyueCore, lock, now_ms};
+use crate::api::{YuyueCore, check_hex_id, lock, new_hex_id, now_ms};
 use crate::error::{CoreError, Result};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -139,13 +139,8 @@ pub struct SectionTime {
     pub listen_seconds: u32,
 }
 
-fn new_id() -> String {
-    format!("{:016x}", getrandom::u64().unwrap_or_else(|_| now_ms() as u64 ^ (std::process::id() as u64) << 40))
-}
-
-fn check_id(id: &str) -> Result<()> {
-    if id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit()) { Ok(()) } else { Err(CoreError::not_found("note")) }
-}
+fn new_id() -> String { new_hex_id() }
+fn check_id(id: &str) -> Result<()> { check_hex_id(id, "note") }
 
 fn point(v: Option<&Value>) -> Option<TextPoint> {
     let v = v?;
@@ -401,7 +396,7 @@ impl YuyueCore {
         let mut done_today = 0u32;
         let mut due = BTreeMap::new();
         let limit = count as usize;
-        let upper = format!("{prefix}\u{FFFF}");
+        let upper = crate::store::prefix_upper(&prefix).unwrap();
         store.visit_entities(&prefix, &upper, |entity, f| {
             if !live(&f) { return; }
             let Some((b, id)) = entity.strip_prefix("mark/").and_then(|r| r.split_once('/')) else { return };
@@ -577,7 +572,8 @@ impl YuyueCore {
     pub fn day_times(&self, from: String, to: String) -> Result<Vec<DayTime>> {
         let mut sums: BTreeMap<(String, String), (u64, u64)> = BTreeMap::new();
         let lower = format!("days/{from}");
-        let upper = format!("days/{to}\u{FFFF}");
+        let upper = crate::store::prefix_upper(&format!("days/{to}/"))
+            .unwrap_or_else(|| format!("days/{to}\u{10FFFF}"));
         lock(&self.store).visit_entities(&lower, &upper, |entity, fields| {
             let Some(day) = entity.strip_prefix("days/").and_then(|r| r.split('/').next()) else { return };
             if day < from.as_str() || day > to.as_str() {

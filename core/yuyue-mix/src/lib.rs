@@ -112,7 +112,15 @@ struct Biquad {
 }
 
 impl Biquad {
+    fn bypass() -> Biquad {
+        Biquad { b0: 1.0, b1: 0.0, b2: 0.0, a1: 0.0, a2: 0.0, z1: 0.0, z2: 0.0 }
+    }
+
     fn new(kind: &str, f: f32, q: f32) -> Biquad {
+        let max_f = RATE as f32 * 0.49;
+        if !f.is_finite() || !q.is_finite() || f <= 1.0 || f >= max_f || q <= 0.0 {
+            return Biquad::bypass();
+        }
         let w = 2.0 * std::f32::consts::PI * f / RATE as f32;
         let (s, c) = w.sin_cos();
         let alpha = s / (2.0 * q);
@@ -122,14 +130,23 @@ impl Biquad {
             _ => (alpha, 0.0, -alpha),
         };
         let a0 = 1.0 + alpha;
+        if !a0.is_finite() || a0 <= 1e-6 {
+            return Biquad::bypass();
+        }
         Biquad { b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: -2.0 * c / a0, a2: (1.0 - alpha) / a0, z1: 0.0, z2: 0.0 }
     }
 
+    fn reset(&mut self) {
+        self.z1 = 0.0;
+        self.z2 = 0.0;
+    }
+
     fn run(&mut self, x: f32) -> f32 {
+        let x = if x.is_finite() { x } else { 0.0 };
         let y = self.b0 * x + self.z1;
         self.z1 = self.b1 * x - self.a1 * y + self.z2;
         self.z2 = self.b2 * x - self.a2 * y;
-        y
+        if y.is_finite() { y } else { self.reset(); 0.0 }
     }
 }
 
@@ -170,7 +187,24 @@ impl Reverb {
         Reverb { combs: [cl, cr], passes: [pl, pr], room }
     }
 
+    fn reset(&mut self) {
+        for side in &mut self.combs {
+            for c in side {
+                c.buf.fill(0.0);
+                c.i = 0;
+                c.store = 0.0;
+            }
+        }
+        for side in &mut self.passes {
+            for p in side {
+                p.buf.fill(0.0);
+                p.i = 0;
+            }
+        }
+    }
+
     fn run(&mut self, x: f32) -> (f32, f32) {
+        let x = if x.is_finite() { x.clamp(-1e4, 1e4) } else { 0.0 };
         let feedback = 0.7 + 0.28 * self.room.size;
         let damp = self.room.damp * 0.4;
         let mut out = [0.0f32; 2];
@@ -198,15 +232,23 @@ impl Reverb {
 struct Voice {
     item: Item,
     start: usize,
+    end: usize,
     frames: usize,
+    fade_in: usize,
+    fade_out: usize,
     filters: Vec<Biquad>,
     l: f32,
     r: f32,
+    orig_idx: usize,
 }
 
 /// The mixer for one timeline.
 pub struct Mixer {
     voices: Vec<Voice>,
+    /// Running maximum `end` over `voices[0..=i]` for O(log V) active-voice windowing.
+    max_end_prefix: Vec<usize>,
+    /// Pre-allocated scratch list of active voice indices for the current render block (zero alloc in `render`).
+    active: Vec<usize>,
     reverb: Reverb,
     pub controls: Arc<Controls>,
     pos: usize,
@@ -248,9 +290,10 @@ fn fade_frames(secs: f32) -> usize {
 
 impl Mixer {
     pub fn new(items: Vec<Item>, preset: &str, controls: Arc<Controls>) -> Mixer {
-        let voices = items
+        let mut voices: Vec<Voice> = items
             .into_iter()
-            .map(|mut item| {
+            .enumerate()
+            .map(|(orig_idx, mut item)| {
                 let ch = if item.stereo { 2 } else { 1 };
                 let src = item.samples.len() / ch;
                 let frames = item.len.map(|l| secs_to_frames(l, MAX_TIMELINE_FRAMES)).unwrap_or(src);
@@ -262,21 +305,44 @@ impl Mixer {
                 };
                 let pan = if item.pan.is_finite() { item.pan.clamp(-1.0, 1.0) } else { 0.0 };
                 let p = (pan + 1.0) * std::f32::consts::FRAC_PI_4;
-                let gain_db = if item.gain_db.is_finite() { item.gain_db } else { 0.0 };
+                // Clamp gain_db so db(gain_db) is always strictly finite (never +Inf -> 0*Inf = NaN).
+                let gain_db = if item.gain_db.is_finite() { item.gain_db.clamp(-120.0, 60.0) } else { 0.0 };
                 let g = db(gain_db);
                 if !item.reverb_send.is_finite() {
                     item.reverb_send = 0.0;
+                } else {
+                    item.reverb_send = item.reverb_send.clamp(0.0, 4.0);
                 }
                 let start = secs_to_frames(item.at, MAX_TIMELINE_FRAMES);
-                Voice { start, frames, filters, l: p.cos() * g, r: p.sin() * g, item }
+                let end = start.saturating_add(frames);
+                let fade_in = fade_frames(item.fade_in);
+                let fade_out = fade_frames(item.fade_out);
+                Voice { start, end, frames, fade_in, fade_out, filters, l: p.cos() * g, r: p.sin() * g, item, orig_idx }
             })
             .collect();
-        Mixer { voices, reverb: Reverb::new(room(preset)), controls, pos: 0, env: 0.0, limiter_gain: 1.0, duck_db: -3.0, ceiling: db(-1.0) }
+        voices.sort_by_key(|v| (v.start, v.orig_idx));
+        let mut max_end_prefix = Vec::with_capacity(voices.len());
+        let mut running_end = 0usize;
+        for v in &voices {
+            if v.end > running_end {
+                running_end = v.end;
+            }
+            max_end_prefix.push(running_end);
+        }
+        let active = Vec::with_capacity(voices.len().min(64));
+        Mixer { voices, max_end_prefix, active, reverb: Reverb::new(room(preset)), controls, pos: 0, env: 0.0, limiter_gain: 1.0, duck_db: -3.0, ceiling: db(-1.0) }
     }
 
     pub fn seek(&mut self, seconds: f64) {
         self.pos = secs_to_frames(seconds, MAX_TIMELINE_FRAMES);
         self.env = 0.0;
+        self.limiter_gain = 1.0;
+        self.reverb.reset();
+        for v in &mut self.voices {
+            for fl in &mut v.filters {
+                fl.reset();
+            }
+        }
     }
 
     pub fn position(&self) -> f64 {
@@ -295,32 +361,55 @@ impl Mixer {
             return (0.0, 0.0);
         }
         let i = if v.item.looped { f % n } else if f < n { f } else { return (0.0, 0.0) };
-        if v.item.stereo { (s[2 * i], s[2 * i + 1]) } else { (s[i], s[i]) }
+        let (a, b) = if v.item.stereo { (s[2 * i], s[2 * i + 1]) } else { (s[i], s[i]) };
+        (if a.is_finite() { a } else { 0.0 }, if b.is_finite() { b } else { 0.0 })
     }
 
     /// Fills `out` (stereo interleaved) and moves on.
     pub fn render(&mut self, out: &mut [f32]) {
         let frames = out.len() / 2;
-        let gains: [f32; 4] = [self.controls.bus[0].get(), self.controls.bus[1].get(), self.controls.bus[2].get(), self.controls.bus[3].get()];
-        let master = self.controls.master.get();
+        let sanitize_gain = |g: f32| if g.is_finite() { g.clamp(0.0, 16.0) } else { 0.0 };
+        let gains: [f32; 4] = [
+            sanitize_gain(self.controls.bus[0].get()),
+            sanitize_gain(self.controls.bus[1].get()),
+            sanitize_gain(self.controls.bus[2].get()),
+            sanitize_gain(self.controls.bus[3].get()),
+        ];
+        let master = sanitize_gain(self.controls.master.get());
+        let ceiling = if self.ceiling.is_finite() && self.ceiling > 0.0 { self.ceiling } else { db(-1.0) };
         let duck = db(self.duck_db);
         let attack = (-1.0 / (0.01 * RATE as f32)).exp();
         let release = (-1.0 / (0.3 * RATE as f32)).exp();
         let lim_release = (-1.0 / (0.08 * RATE as f32)).exp();
+        let block_start = self.pos;
+        let block_end = self.pos.saturating_add(frames);
+        // Select only voices overlapping [block_start, block_end) once per block (O(log V + active)).
+        self.active.clear();
+        let upper = self.voices.partition_point(|v| v.start < block_end);
+        let lower = self.max_end_prefix[..upper].partition_point(|&me| me <= block_start);
+        for vi in lower..upper {
+            if self.voices[vi].end > block_start {
+                self.active.push(vi);
+            }
+        }
+        // Preserve original input order for bit-for-bit identical summation.
+        if self.active.len() > 1 {
+            self.active.sort_unstable_by_key(|&vi| self.voices[vi].orig_idx);
+        }
         for k in 0..frames {
             let t = self.pos.saturating_add(k);
             let mut bus = [[0.0f32; 2]; 4];
             let mut send = 0.0f32;
-            for v in &mut self.voices {
-                let end = v.start.saturating_add(v.frames);
-                if t < v.start || t >= end {
+            for &vi in &self.active {
+                let v = &mut self.voices[vi];
+                if t < v.start || t >= v.end {
                     continue;
                 }
                 let f = t - v.start;
                 let (mut a, mut b) = Self::sample(v, f);
                 // Fades.
-                let fi = fade_frames(v.item.fade_in);
-                let fo = fade_frames(v.item.fade_out);
+                let fi = v.fade_in;
+                let fo = v.fade_out;
                 let mut g = 1.0;
                 if fi > 0 && f < fi {
                     g *= f as f32 / fi as f32;
@@ -354,13 +443,15 @@ impl Mixer {
             l *= master;
             r *= master;
             // Peak limiter.
+            let l = if l.is_finite() { l } else { 0.0 };
+            let r = if r.is_finite() { r } else { 0.0 };
             let peak = l.abs().max(r.abs());
-            let want = if peak * self.limiter_gain > self.ceiling { self.ceiling / peak } else { 1.0 };
+            let want = if peak * self.limiter_gain > ceiling { ceiling / peak } else { 1.0 };
             self.limiter_gain = if want < self.limiter_gain { want } else { want + lim_release * (self.limiter_gain - want) };
-            l *= self.limiter_gain;
-            r *= self.limiter_gain;
-            out[2 * k] = l.clamp(-self.ceiling, self.ceiling);
-            out[2 * k + 1] = r.clamp(-self.ceiling, self.ceiling);
+            let l = (l * self.limiter_gain).clamp(-ceiling, ceiling);
+            let r = (r * self.limiter_gain).clamp(-ceiling, ceiling);
+            out[2 * k] = if l.is_finite() { l } else { 0.0 };
+            out[2 * k + 1] = if r.is_finite() { r } else { 0.0 };
         }
         self.pos = self.pos.saturating_add(frames);
     }
@@ -380,10 +471,19 @@ impl Mixer {
 
 /// 16-bit PCM WAV of stereo interleaved samples.
 pub fn wav(samples: &[f32]) -> Vec<u8> {
-    let data: Vec<u8> = samples.iter().flat_map(|s| ((s.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes()).collect();
+    let max_samples = ((u32::MAX - 36) / 2) as usize;
+    let clamped = &samples[..samples.len().min(max_samples)];
+    let data: Vec<u8> = clamped
+        .iter()
+        .flat_map(|s| {
+            let v = if s.is_finite() { s.clamp(-1.0, 1.0) } else { 0.0 };
+            ((v * 32767.0) as i16).to_le_bytes()
+        })
+        .collect();
+    let data_len = data.len() as u32;
     let mut w = Vec::with_capacity(44 + data.len());
     w.extend(b"RIFF");
-    w.extend((36 + data.len() as u32).to_le_bytes());
+    w.extend(36u32.saturating_add(data_len).to_le_bytes());
     w.extend(b"WAVEfmt ");
     w.extend(16u32.to_le_bytes());
     w.extend(1u16.to_le_bytes());

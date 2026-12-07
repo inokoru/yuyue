@@ -1812,13 +1812,28 @@ fn cut_document(d: usize, doc: &Doc, toc: &[RawToc]) -> Vec<Piece> {
 
     let mut points: Vec<(Vec<usize>, Option<usize>)> = Vec::new();
     if doc.linear && doc.chars >= SPLIT_FILE_CHARS {
+        // Single-pass `id -> DOM path` index replaces O(T × N) `body.find_path` traversals.
+        let mut id_paths: HashMap<&str, Vec<usize>> = HashMap::new();
+        fn index_ids<'a>(el: &'a Element, prefix: &mut Vec<usize>, out: &mut HashMap<&'a str, Vec<usize>>) {
+            if let Some(id) = el.attr("id") {
+                out.entry(id).or_insert_with(|| prefix.clone());
+            }
+            for (i, child) in el.children.iter().enumerate() {
+                if let Node::Element(c) = child {
+                    prefix.push(i);
+                    index_ids(c, prefix, out);
+                    prefix.pop();
+                }
+            }
+        }
+        index_ids(body, &mut Vec::new(), &mut id_paths);
         let at_depth = |depth: u16| -> Vec<(Vec<usize>, Option<usize>)> {
             entries
                 .iter()
                 .filter(|(_, e)| e.depth == depth)
                 .filter_map(|(i, e)| {
                     let id = e.fragment.as_deref()?;
-                    let path = body.find_path(&|x| x.attr("id") == Some(id))?;
+                    let path = id_paths.get(id)?.clone();
                     (!inside_boilerplate(body, &path)).then(|| (hoist(body, path), Some(*i)))
                 })
                 .collect()
@@ -1882,6 +1897,29 @@ fn hoist(body: &Element, mut path: Vec<usize>) -> Vec<usize> {
     path
 }
 
+fn count_chars_capped(nodes: &[Node], limit: usize) -> usize {
+    let mut n = 0;
+    for node in nodes {
+        if n >= limit {
+            return n;
+        }
+        match node {
+            Node::Text(t) => {
+                for c in t.chars() {
+                    if !c.is_whitespace() {
+                        n += 1;
+                        if n >= limit {
+                            return n;
+                        }
+                    }
+                }
+            }
+            Node::Element(e) => n += count_chars_capped(&e.children, limit - n),
+        }
+    }
+    n
+}
+
 /// Blocks that read like chapter headings, for long files without a usable table of contents.
 fn heading_points(body: &Element) -> Vec<(Vec<usize>, Option<usize>)> {
     fn walk(el: &Element, prefix: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
@@ -1891,7 +1929,7 @@ fn heading_points(body: &Element) -> Vec<(Vec<usize>, Option<usize>)> {
                 continue;
             }
             prefix.push(i);
-            if is_heading_element(e) || matches!(e.name.as_str(), "p" | "div") && count_chars(&e.children) <= 60 {
+            if is_heading_element(e) || matches!(e.name.as_str(), "p" | "div") && count_chars_capped(&e.children, 61) <= 60 {
                 let t = plain_text(e);
                 if !t.is_empty() && txt::is_heading(&t) {
                     out.push(prefix.clone());

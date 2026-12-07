@@ -3,6 +3,9 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use pinyin::ToPinyin;
 
 #[derive(Clone, Copy)]
 struct LexEntry {
@@ -158,8 +161,182 @@ impl FlatLexicon {
     }
 }
 
-pub fn is_cjk(c: char) -> bool {
-    ('\u{4e00}'..='\u{9fff}').contains(&c) || ('\u{3400}'..='\u{4dbf}').contains(&c)
+pub use crate::text::is_han as is_cjk;
+
+impl FlatLexicon {
+    /// Loads a model directory into a cached `Mutex<FlatLexicon>` if not already loaded.
+    pub fn load_into(
+        state: &Mutex<FlatLexicon>,
+        dir: &Path,
+        zh_files: &[&str],
+        en_files: &[&str],
+        split_space: bool,
+    ) -> usize {
+        if let Ok(st) = state.lock()
+            && st.dir == dir
+            && !st.tokens.is_empty()
+        {
+            return st.len();
+        }
+        let Some(loaded) = FlatLexicon::load(dir, zh_files, en_files, split_space) else {
+            return 0;
+        };
+        let count = loaded.len();
+        if let Ok(mut st) = state.lock() {
+            *st = loaded;
+        }
+        count
+    }
+}
+
+/// Frontend-specific parameters for the shared G2P tokenization pipeline (`kokoro` and `zipvoice`).
+pub struct LexiconTokenizerConfig {
+    pub dropped_chars: &'static [char],
+    pub space_around_cjk_latin: bool,
+    pub map_punct: fn(char) -> Option<&'static str>,
+    pub append_pinyin: fn(&str, &HashMap<String, u16>, &mut Vec<i64>),
+    /// Fallback token IDs for `. , ! ? ; :` when missing from `tokens.txt`.
+    pub default_punct_ids: [u16; 6],
+    pub max_tokens: Option<usize>,
+}
+
+/// Shared G2P tokenizer for `kokoro` and `zipvoice`: handles `{词|读音}` overrides,
+/// Traditional-to-Simplified conversion, number expansion, punctuation mapping, greedy CJK
+/// lexicon matching with pinyin fallback, and English word fallback.
+pub fn tokenize_with_lexicon(
+    state: &Mutex<FlatLexicon>,
+    text: &str,
+    lang: &str,
+    cfg: &LexiconTokenizerConfig,
+) -> Vec<i64> {
+    let Ok(st) = state.lock() else { return Vec::new() };
+    if st.tokens.is_empty() {
+        return Vec::new();
+    }
+    let chinese_ctx = !lang.to_ascii_lowercase().starts_with("en") || text.chars().any(is_cjk);
+    let mut out: Vec<i64> = Vec::new();
+
+    for (seg, reading) in split_spoken_parts(text) {
+        if let Some(py_str) = reading {
+            for syl in py_str.split_whitespace() {
+                (cfg.append_pinyin)(syl, &st.tokens, &mut out);
+            }
+        } else {
+            tokenize_plain_with_lexicon(&seg, chinese_ctx, &st, cfg, &mut out);
+        }
+    }
+    const PUNCT_KEYS: [&str; 6] = [".", ",", "!", "?", ";", ":"];
+    let punct_ids: [i64; 6] = std::array::from_fn(|k| {
+        st.tokens.get(PUNCT_KEYS[k]).copied().unwrap_or(cfg.default_punct_ids[k]) as i64
+    });
+    if let Some(&last) = out.last()
+        && !punct_ids.contains(&last)
+    {
+        out.push(punct_ids[0]);
+    }
+    if let Some(cap) = cfg.max_tokens
+        && out.len() > cap
+    {
+        out.truncate(cap);
+    }
+    out
+}
+
+fn tokenize_plain_with_lexicon(
+    raw: &str,
+    chinese_ctx: bool,
+    st: &FlatLexicon,
+    cfg: &LexiconTokenizerConfig,
+    out: &mut Vec<i64>,
+) {
+    let simp = if raw.chars().any(is_cjk) {
+        zhconv::zhconv(raw, zhconv::Variant::ZhHans)
+    } else {
+        raw.to_string()
+    };
+    let expanded = expand_numbers(&simp, chinese_ctx);
+    let chars: Vec<char> = expanded.chars().collect();
+    let n = chars.len();
+    let mut i = 0usize;
+
+    while i < n {
+        let c = chars[i];
+        if cfg.dropped_chars.contains(&c) {
+            i += 1;
+            continue;
+        }
+        if let Some(p) = (cfg.map_punct)(c) {
+            if let Some(&id) = st.tokens.get(p)
+                && out.last().copied() != Some(id as i64)
+            {
+                out.push(id as i64);
+            }
+            i += 1;
+            continue;
+        }
+        if c.is_whitespace() {
+            let prev_latin = i > 0 && chars[i - 1].is_ascii_alphabetic();
+            let next_latin = chars.get(i + 1).is_some_and(|x| x.is_ascii_alphabetic());
+            if prev_latin
+                && next_latin
+                && let Some(&sp) = st.tokens.get(" ")
+            {
+                out.push(sp as i64);
+            }
+            i += 1;
+            continue;
+        }
+        if is_cjk(c) {
+            let max_len = st.max_cjk_phrase.min(n - i);
+            let mut matched = false;
+            for len in (1..=max_len).rev() {
+                if !chars[i..i + len].iter().all(|&x| is_cjk(x)) {
+                    continue;
+                }
+                let phrase: String = chars[i..i + len].iter().collect();
+                if let Some(ids) = st.lookup(&phrase) {
+                    out.extend(ids.iter().map(|&x| x as i64));
+                    i += len;
+                    matched = true;
+                    break;
+                }
+            }
+            if !matched {
+                if let Some(py) = c.to_pinyin() {
+                    (cfg.append_pinyin)(py.with_tone_num_end(), &st.tokens, out);
+                }
+                i += 1;
+            }
+            continue;
+        }
+        if c.is_ascii_alphabetic() || c == '\'' {
+            let start = i;
+            while i < n && (chars[i].is_ascii_alphabetic() || chars[i] == '\'' || chars[i] == '-') {
+                i += 1;
+            }
+            let word = chars[start..i].iter().collect::<String>().trim_matches('\'').to_ascii_lowercase();
+            if word.is_empty() {
+                continue;
+            }
+            if cfg.space_around_cjk_latin
+                && start > 0
+                && is_cjk(chars[start - 1])
+                && let Some(&sp) = st.tokens.get(" ")
+            {
+                out.push(sp as i64);
+            }
+            append_english_word(&word, st, out);
+            if cfg.space_around_cjk_latin
+                && i < n
+                && is_cjk(chars[i])
+                && let Some(&sp) = st.tokens.get(" ")
+            {
+                out.push(sp as i64);
+            }
+            continue;
+        }
+        i += 1;
+    }
 }
 
 pub fn count_units(s: &str, chinese: bool) -> usize {

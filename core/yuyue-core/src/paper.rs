@@ -17,7 +17,7 @@ use std::fmt::Write as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::api::{YuyueCore, lock, now_ms};
+use crate::api::{YuyueCore, check_hex_id, lock, new_hex_id, now_ms};
 use crate::document::Paper;
 use crate::error::{CoreError, Result};
 use crate::store::Store;
@@ -344,13 +344,8 @@ fn suggested_name(bg: Rgb) -> String {
         .map_or_else(|| crate::i18n::tr("我的纸", "My paper"), |(_, zh, en)| crate::i18n::tr(zh, en))
 }
 
-fn check_id(id: &str) -> Result<()> {
-    if id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit()) { Ok(()) } else { Err(CoreError::not_found("paper")) }
-}
-
-fn new_id() -> String {
-    format!("{:016x}", getrandom::u64().unwrap_or_else(|_| now_ms() as u64 ^ (std::process::id() as u64) << 40))
-}
+fn check_id(id: &str) -> Result<()> { check_hex_id(id, "paper") }
+fn new_id() -> String { new_hex_id() }
 
 fn colour(s: &str) -> Result<String> {
     Rgb::parse(s).map(Rgb::hex).ok_or_else(|| CoreError::Invalid { detail: format!("not a colour: {s}") })

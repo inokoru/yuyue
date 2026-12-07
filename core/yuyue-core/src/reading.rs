@@ -41,9 +41,7 @@ fn phrases() -> &'static (HashMap<String, Vec<String>>, usize) {
     })
 }
 
-fn is_han(c: char) -> bool {
-    ('\u{4e00}'..='\u{9fff}').contains(&c) || ('\u{3400}'..='\u{4dbf}').contains(&c)
-}
+use crate::text::is_han;
 
 /// The syllables of `text`, in order. Characters that aren't read are left out; a number is
 /// read as its words, all its syllables at the number's first digit.

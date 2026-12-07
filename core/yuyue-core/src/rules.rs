@@ -15,7 +15,8 @@ use regex::{NoExpand, Regex};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::api::{YuyueCore, lock, now_ms};
+use crate::api::{YuyueCore, check_hex_id, lock, new_hex_id};
+use crate::dom::{sentence_of_tag as sentence_of, unescape_html as unescape};
 use crate::error::{CoreError, Result};
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -106,15 +107,8 @@ impl Rules {
         if self.is_empty() {
             return html.to_string();
         }
-        // Fast path when only 简繁 conversion is active (no regex/replace rules):
-        // script conversion is character/phrase-level and does not need BTreeMap/redistribute
-        // when text nodes are converted directly outside <code>/<pre>.
-        if self.0.is_empty() {
-            if let Some(script) = self.1 {
-                return apply_script_only_html(html, script);
-            }
-        }
         let tokens = tokenize(html);
+        let script_only = self.0.is_empty();
         // Each sentence run's text pieces: ((sentence, segment_run), vec of (token, plain text)).
         // Separating runs around `<code>` prevents a rule from matching across a skipped code span.
         let mut by_run: BTreeMap<(u32, u32), Vec<(usize, String)>> = BTreeMap::new();
@@ -155,24 +149,42 @@ impl Rules {
                 }
             }
         }
-        let mut replaced: BTreeMap<usize, String> = BTreeMap::new();
+        let mut replaced: Vec<Option<String>> = vec![None; tokens.len()];
         for pieces in by_run.values() {
+            if pieces.len() == 1 {
+                let (tok_idx, plain) = &pieces[0];
+                if script_only && plain.is_ascii() {
+                    continue;
+                }
+                let after = self.apply(plain);
+                if after != *plain {
+                    replaced[*tok_idx] = Some(after);
+                }
+                continue;
+            }
             let plain: String = pieces.iter().map(|(_, t)| t.as_str()).collect();
+            if script_only && plain.is_ascii() {
+                continue;
+            }
             let after = self.apply(&plain);
             if after == plain {
                 continue;
             }
             for (i, text) in redistribute(pieces, &plain, &after) {
-                replaced.insert(i, text);
+                replaced[i] = Some(text);
             }
         }
         let mut out = String::with_capacity(html.len());
         for (i, t) in tokens.iter().enumerate() {
-            match (t, replaced.get(&i)) {
+            match (t, replaced[i].as_deref()) {
                 (_, Some(text)) => crate::dom::escape_text(text, &mut out),
                 // Outside sentences (headings, captions): only 简繁 conversion, never inside code/pre.
                 (Token::Text(raw), None) if self.1.is_some() && !protected_tokens[i] => {
-                    crate::dom::escape_text(&self.convert(&unescape(raw)), &mut out)
+                    if raw.is_ascii() && !raw.contains('&') {
+                        out.push_str(raw);
+                    } else {
+                        crate::dom::escape_text(&self.convert(&unescape(raw)), &mut out);
+                    }
                 }
                 (Token::Tag(raw) | Token::Text(raw), None) => out.push_str(raw),
             }
@@ -187,43 +199,6 @@ impl Rules {
             None => text.to_string(),
         }
     }
-}
-
-/// Fast path for 简繁 conversion without replace rules: converts text tokens directly in a single
-/// pass while skipping `<code>`/`<pre>` subtrees and pure-ASCII/whitespace tokens.
-fn apply_script_only_html(html: &str, script: Script) -> String {
-    let mut out = String::with_capacity(html.len());
-    let mut code_depth: usize = 0;
-    let mut pre_depth: usize = 0;
-    let mut rest = html;
-    while !rest.is_empty() {
-        if rest.starts_with('<') {
-            let end = rest.find('>').map_or(rest.len(), |e| e + 1);
-            let raw = &rest[..end];
-            if is_open_tag(raw, "code") {
-                code_depth += 1;
-            } else if is_close_tag(raw, "code") {
-                code_depth = code_depth.saturating_sub(1);
-            } else if is_open_tag(raw, "pre") {
-                pre_depth += 1;
-            } else if is_close_tag(raw, "pre") {
-                pre_depth = pre_depth.saturating_sub(1);
-            }
-            out.push_str(raw);
-            rest = &rest[end..];
-        } else {
-            let end = rest.find('<').unwrap_or(rest.len());
-            let raw = &rest[..end];
-            if code_depth > 0 || pre_depth > 0 || raw.is_ascii() {
-                out.push_str(raw);
-            } else {
-                let converted = script.convert(&unescape(raw));
-                crate::dom::escape_text(&converted, &mut out);
-            }
-            rest = &rest[end..];
-        }
-    }
-    out
 }
 
 /// Spreads a sentence's new text over its old pieces: the common start and end stay in the
@@ -276,12 +251,34 @@ enum Token<'a> {
     Text(&'a str),
 }
 
+/// Finds the byte offset immediately after the closing `>` of an HTML tag starting at byte 0,
+/// respecting single- and double-quoted attribute values so `title="a > b"` never splits a tag.
+fn find_tag_end(rest: &str) -> usize {
+    let bytes = rest.as_bytes();
+    let mut quote: u8 = 0;
+    let mut i = 1;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if quote != 0 {
+            if b == quote {
+                quote = 0;
+            }
+        } else if b == b'"' || b == b'\'' {
+            quote = b;
+        } else if b == b'>' {
+            return i + 1;
+        }
+        i += 1;
+    }
+    rest.len()
+}
+
 fn tokenize(html: &str) -> Vec<Token<'_>> {
     let mut out = Vec::new();
     let mut rest = html;
     while !rest.is_empty() {
         if rest.starts_with('<') {
-            let end = rest.find('>').map_or(rest.len(), |e| e + 1);
+            let end = find_tag_end(rest);
             out.push(Token::Tag(&rest[..end]));
             rest = &rest[end..];
         } else {
@@ -291,15 +288,6 @@ fn tokenize(html: &str) -> Vec<Token<'_>> {
         }
     }
     out
-}
-
-/// The sentence a `<span class="s" data-s="N">` opens.
-fn sentence_of(tag: &str) -> Option<u32> {
-    if !tag.contains(r#"class="s""#) {
-        return None;
-    }
-    let at = tag.find(r#"data-s=""#)? + 8;
-    tag[at..].split('"').next()?.parse().ok()
 }
 
 fn is_open_tag(raw: &str, name: &str) -> bool {
@@ -319,50 +307,6 @@ fn is_close_tag(raw: &str, name: &str) -> bool {
         return false;
     };
     after.trim_start().starts_with('>')
-}
-
-fn unescape(raw: &str) -> String {
-    if !raw.contains('&') {
-        return raw.to_string();
-    }
-    let mut out = String::with_capacity(raw.len());
-    let mut rest = raw;
-    while let Some(i) = rest.find('&') {
-        out.push_str(&rest[..i]);
-        rest = &rest[i..];
-        let Some(end) = rest.find(';').filter(|&e| e <= 10) else {
-            out.push('&');
-            rest = &rest[1..];
-            continue;
-        };
-        let name = &rest[1..end];
-        let c = match name {
-            "amp" => Some('&'),
-            "lt" => Some('<'),
-            "gt" => Some('>'),
-            "quot" => Some('"'),
-            "apos" => Some('\''),
-            "nbsp" => Some('\u{a0}'),
-            _ => name
-                .strip_prefix("#x")
-                .or_else(|| name.strip_prefix("#X"))
-                .and_then(|h| u32::from_str_radix(h, 16).ok())
-                .or_else(|| name.strip_prefix('#').and_then(|d| d.parse().ok()))
-                .and_then(char::from_u32),
-        };
-        match c {
-            Some(c) => {
-                out.push(c);
-                rest = &rest[end + 1..];
-            }
-            None => {
-                out.push('&');
-                rest = &rest[1..];
-            }
-        }
-    }
-    out.push_str(rest);
-    out
 }
 
 fn compile(rule: &ReplaceRule) -> std::result::Result<Regex, String> {
@@ -388,13 +332,8 @@ fn rule_from(id: &str, f: &BTreeMap<String, Value>) -> Option<ReplaceRule> {
     })
 }
 
-fn new_id() -> String {
-    format!("{:016x}", getrandom::u64().unwrap_or_else(|_| now_ms() as u64 ^ (std::process::id() as u64) << 40))
-}
-
-fn check_id(id: &str) -> Result<()> {
-    if id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit()) { Ok(()) } else { Err(CoreError::not_found("rule")) }
-}
+fn new_id() -> String { new_hex_id() }
+fn check_id(id: &str) -> Result<()> { check_hex_id(id, "rule") }
 
 fn template(find: &str, replace: &str, regex: bool) -> ReplaceRule {
     ReplaceRule {

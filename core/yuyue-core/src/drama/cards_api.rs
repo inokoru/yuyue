@@ -206,6 +206,7 @@ impl YuyueCore {
                 adopted += 1;
             }
         }
+        self.forget_drama_clips(&book_id);
         Ok(adopted)
     }
 
@@ -247,6 +248,7 @@ impl YuyueCore {
                 if let Some(packed) = super::card::PackedCard::pack(&validated, &dst) {
                     lock(&self.store).set(&format!("drama/{b}/cards"), &validated.id, serde_json::to_value(packed).unwrap_or(Value::Null))?;
                 }
+                self.forget_drama_clips(b);
             }
             None => {
                 let val = if validated.sync {
@@ -255,6 +257,7 @@ impl YuyueCore {
                     Value::Null
                 };
                 lock(&self.store).set("clones", &validated.id, val)?;
+                self.forget_all_drama_clips();
             }
         }
         Ok(validated)
@@ -269,10 +272,12 @@ impl YuyueCore {
             Some(b) => {
                 let _ = std::fs::remove_dir_all(self.book_cards_dir(&b)?.join(&card_id));
                 lock(&self.store).set(&format!("drama/{b}/cards"), &card_id, Value::Null)?;
+                self.forget_drama_clips(&b);
             }
             None => {
                 let _ = std::fs::remove_dir_all(self.clones_dir().join(&card_id));
                 lock(&self.store).set("clones", &card_id, Value::Null)?;
+                self.forget_all_drama_clips();
             }
         }
         Ok(())

@@ -293,8 +293,8 @@ pub struct YuyueCore {
     pub(crate) color_rules_cache: Mutex<HashMap<String, (u64, Arc<Vec<crate::color_rules::PreparedColorRule>>)>>,
     /// Small LRU cache of transformed section HTML shared between `section_document` and `section_color_layers`.
     pub(crate) section_html_cache: Mutex<Vec<((String, u32, u64, u64), Arc<String>)>>,
-    /// Cached `@font-face` CSS keyed by sorted font filenames in `fonts/`.
-    pub(crate) font_faces_cache: Mutex<Option<(Vec<String>, Arc<String>)>>,
+    /// Cached `@font-face` CSS keyed by sorted `(filename, len, mtime_nanos)` entries in `fonts/`.
+    pub(crate) font_faces_cache: Mutex<Option<(Vec<(String, u64, u128)>, Arc<String>)>>,
     /// 声剧: each book's rules work, this device's abilities, the tasks out.
     pub(crate) drama: crate::drama::api::DramaState,
     /// 有声书: tasks out.
@@ -307,6 +307,18 @@ pub struct YuyueCore {
 
 pub(crate) fn now_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
+pub(crate) fn new_hex_id() -> String {
+    format!("{:016x}", getrandom::u64().unwrap_or_else(|_| now_ms() as u64 ^ (std::process::id() as u64) << 40))
+}
+
+pub(crate) fn check_hex_id(id: &str, what: &'static str) -> Result<()> {
+    if id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Ok(())
+    } else {
+        Err(CoreError::not_found(what))
+    }
 }
 
 pub(crate) fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -577,6 +589,7 @@ impl YuyueCore {
     pub fn delete_book(&self, id: String) -> Result<()> {
         self.book_dir(&id)?;
         crate::companion::coverage::invalidate_book_on_delete_internal(self, &id);
+        self.invalidate_section_html_cache(&id);
         lock(&self.store).set_fields(&format!("book/{id}"), &[("deleted", json!(true)), ("deletedAt", json!(now_ms()))])?;
         Ok(())
     }
@@ -630,6 +643,7 @@ impl YuyueCore {
         let mut n = 0;
         for id in deleted {
             lock(&self.manifests).remove(&id);
+            self.invalidate_section_html_cache(&id);
             let dir = self.book_dir(&id)?;
             crate::epub::evict_cached_under(&dir);
             if dir.exists() {
@@ -796,6 +810,7 @@ impl YuyueCore {
             );
         }
         lock(&self.manifests).insert(id.clone(), Arc::new(manifest));
+        self.invalidate_section_html_cache(&id);
         // A book with its own reading brings the recording in with it, laid out already.
         if epub && self.audio_recording(id.clone()).is_err() {
             let _ = self.audiobook_import_overlays(id.clone());
@@ -993,12 +1008,18 @@ impl YuyueCore {
         let dir = self.book_dir(id)?;
         let mut m = book::load(&dir)?;
         // A recording has nothing the importer made, so nothing to make again.
+        let mut rebuilt_on_disk = false;
         if m.version != book::FORMAT_VERSION && !matches!(m.format, Format::Audio | Format::Podcast) {
             m = book::reimport(&self.books_dir, id, None)?;
+            rebuilt_on_disk = true;
         }
         // Another device chose another encoding or chapter rule; a bad choice leaves the book as it is.
         if let Ok(Some(rebuilt)) = self.follow_txt_choice(id, &m) {
             m = rebuilt;
+            rebuilt_on_disk = true;
+        }
+        if rebuilt_on_disk {
+            self.invalidate_section_html_cache(id);
         }
         let m = Arc::new(m);
         lock(&self.manifests).insert(id.to_string(), m.clone());
@@ -1050,6 +1071,7 @@ impl YuyueCore {
 
     pub(crate) fn invalidate_section_html_cache(&self, book_id: &str) {
         lock(&self.section_html_cache).retain(|(k, _)| k.0 != book_id);
+        self.forget_drama(book_id);
     }
 
     pub(crate) fn summary(&self, id: &str) -> Result<BookSummary> {
@@ -1210,20 +1232,32 @@ impl YuyueCore {
         self.books_dir.parent().map(|p| p.join("fonts")).unwrap_or_else(|| self.books_dir.join("../fonts"))
     }
 
-    /// `@font-face` for each font in the fonts folder (`fonts::faces_css`), cached by directory listing.
+    /// `@font-face` for each font in the fonts folder (`fonts::faces_css`), cached by directory listing and file metadata.
     fn font_faces(&self) -> Arc<String> {
         let dir = self.fonts_path();
         let files = crate::fonts::list_font_files(&dir);
+        let stamp: Vec<(String, u64, u128)> = files
+            .iter()
+            .map(|name| {
+                let meta = std::fs::metadata(dir.join(name)).ok();
+                let len = meta.as_ref().map_or(0, std::fs::Metadata::len);
+                let mtime = meta
+                    .and_then(|m| m.modified().ok())
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map_or(0, |d| d.as_nanos());
+                (name.clone(), len, mtime)
+            })
+            .collect();
         {
             let guard = lock(&self.font_faces_cache);
-            if let Some((cached_files, css)) = guard.as_ref() {
-                if *cached_files == files {
+            if let Some((cached_stamp, css)) = guard.as_ref() {
+                if *cached_stamp == stamp {
                     return css.clone();
                 }
             }
         }
         let css = Arc::new(crate::fonts::faces_css_for_files(&dir, &files));
-        *lock(&self.font_faces_cache) = Some((files, css.clone()));
+        *lock(&self.font_faces_cache) = Some((stamp, css.clone()));
         css
     }
 

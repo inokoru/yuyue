@@ -231,6 +231,7 @@ pub struct BookDrama {
     pub sentences: Vec<Vec<String>>,
     pub segs: Vec<Vec<RawSeg>>,
     pub rules: Vec<Vec<RuleAnswer>>,
+    pub unquoted: Vec<bool>,
     pub readings: Vec<ModelReading>,
     pub cast_from_model: bool,
     /// Rows the model thought one person without proof: asked, never merged by itself.
@@ -248,6 +249,14 @@ pub struct DramaRuntime {
     pub counts: HashMap<(String, u32), (u32, u32, bool)>,
     /// Per book and section: lines per character, for the cast page.
     pub who: HashMap<(String, u32), HashMap<u32, u32>>,
+    /// Cached built sections, invalidated whenever section/book drama data or `caps.combo` changes.
+    pub sections: HashMap<(String, u32), Arc<DramaSection>>,
+    /// Cached section clip asks `(book, section, engine_override_key) -> (pack_gen, asks)`.
+    pub section_clips: HashMap<(String, u32, String), (u64, Arc<Vec<ClipAsk>>)>,
+    /// Cached paragraph start sentence indices per `(book, section)`.
+    pub paragraph_starts: HashMap<(String, u32), Arc<Vec<u32>>>,
+    /// Cached per-book `clips.json`, updated on `save_clip_store`.
+    pub(super) clip_stores: HashMap<String, Arc<ClipStore>>,
 }
 
 /// How many lines before and after go into `scene_before`.
@@ -274,17 +283,38 @@ fn user_key(section: u32, sentence: u32, head: &str) -> String {
     format!("{section}:{sentence}:{head}")
 }
 
-/// Finds a line by its kept key: the same sentence first, then up to 20 sentences around by its
-/// first words. None when the book changed too much.
-fn find_line(sentences: &[String], segs: &[RawSeg], sentence: u32, head: &str) -> Option<u32> {
-    let firsts: Vec<&RawSeg> = {
+/// Index of first utterance segments by their 12-char head so vote & user-choice lookups are O(1)
+/// instead of rescanning every segment for each vote.
+struct LineIndex {
+    by_head: HashMap<String, Vec<(u32, u32)>>,
+}
+
+impl LineIndex {
+    fn build(sentences: &[String], segs: &[RawSeg]) -> Self {
         let mut seen = HashSet::new();
-        segs.iter().filter(|s| s.utterance.is_some_and(|u| seen.insert(u))).collect()
-    };
-    if let Some(s) = firsts.iter().find(|s| s.sentence == sentence && head_of(sentences, s) == head) {
-        return s.utterance;
+        let mut by_head: HashMap<String, Vec<(u32, u32)>> = HashMap::new();
+        for s in segs {
+            if let Some(u) = s.utterance
+                && seen.insert(u)
+            {
+                by_head.entry(head_of(sentences, s)).or_default().push((s.sentence, u));
+            }
+        }
+        LineIndex { by_head }
     }
-    firsts.iter().filter(|s| (s.sentence as i64 - sentence as i64).abs() <= 20 && head_of(sentences, s) == head).min_by_key(|s| (s.sentence as i64 - sentence as i64).abs()).and_then(|s| s.utterance)
+
+    /// Finds a line by its kept key: the same sentence first, then up to 20 sentences around by its
+    /// first words. None when the book changed too much.
+    fn find(&self, sentence: u32, head: &str) -> Option<u32> {
+        let list = self.by_head.get(head)?;
+        if let Some(&(_, u)) = list.iter().find(|&&(s, _)| s == sentence) {
+            return Some(u);
+        }
+        list.iter()
+            .filter(|&&(s, _)| (s as i64 - sentence as i64).abs() <= 20)
+            .min_by_key(|&&(s, _)| (s as i64 - sentence as i64).abs())
+            .map(|&(_, u)| u)
+    }
 }
 
 fn vote_label(v: &Vote, cast: &CastTable) -> String {
@@ -330,9 +360,15 @@ fn basis_of(s: &str) -> LineBasis {
 }
 
 fn store_votes(c: &[Checked], sentences: &[String], segs: &[RawSeg], cast: &CastTable) -> Vec<StoredVote> {
+    let mut first_by_u: HashMap<u32, &RawSeg> = HashMap::new();
+    for s in segs {
+        if let Some(u) = s.utterance {
+            first_by_u.entry(u).or_insert(s);
+        }
+    }
     c.iter()
         .filter_map(|v| {
-            let seg = segs.iter().find(|s| s.utterance == Some(v.utterance))?;
+            let seg = *first_by_u.get(&v.utterance)?;
             let name = |id: u32| cast.get(id).map(|c| c.key().to_string());
             Some(StoredVote {
                 sentence: seg.sentence,
@@ -347,10 +383,10 @@ fn store_votes(c: &[Checked], sentences: &[String], segs: &[RawSeg], cast: &Cast
         .collect()
 }
 
-fn load_votes(v: &[StoredVote], sentences: &[String], segs: &[RawSeg], cast: &CastTable) -> HashMap<u32, Checked> {
+fn load_votes(v: &[StoredVote], lines: &LineIndex, cast: &CastTable) -> HashMap<u32, Checked> {
     v.iter()
         .filter_map(|s| {
-            let u = find_line(sentences, segs, s.sentence, &s.head)?;
+            let u = lines.find(s.sentence, &s.head)?;
             Some((
                 u,
                 Checked {
@@ -466,14 +502,26 @@ impl YuyueCore {
         Ok(d)
     }
 
-    pub(super) fn clip_store(&self, book: &str) -> Result<ClipStore> {
+    pub(super) fn clip_store_arc(&self, book: &str) -> Result<Arc<ClipStore>> {
+        if let Some(s) = lock(&self.drama).clip_stores.get(book) {
+            return Ok(s.clone());
+        }
         let p = self.drama_dir(book)?.join("clips.json");
-        Ok(std::fs::read(&p).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default())
+        let loaded = Arc::new(std::fs::read(&p).ok().and_then(|b| serde_json::from_slice::<ClipStore>(&b).ok()).unwrap_or_default());
+        lock(&self.drama).clip_stores.insert(book.to_string(), loaded.clone());
+        Ok(loaded)
+    }
+
+    pub(super) fn clip_store(&self, book: &str) -> Result<ClipStore> {
+        Ok((*self.clip_store_arc(book)?).clone())
     }
 
     pub(super) fn save_clip_store(&self, book: &str, s: &ClipStore) -> Result<()> {
         let p = self.drama_dir(book)?.join("clips.json");
         std::fs::write(p, serde_json::to_vec(s).map_err(|e| CoreError::Invalid { detail: e.to_string() })?)?;
+        let mut rt = lock(&self.drama);
+        rt.clip_stores.insert(book.to_string(), Arc::new(s.clone()));
+        rt.section_clips.retain(|k, _| k.0 != book);
         Ok(())
     }
 
@@ -494,11 +542,15 @@ impl YuyueCore {
         lock(&self.store).get(&entity(book), "edits").ok().flatten().and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
     }
 
-    fn forget_drama(&self, book: &str) {
+    pub(crate) fn forget_drama(&self, book: &str) {
         let mut rt = lock(&self.drama);
         rt.books.remove(book);
         rt.counts.retain(|k, _| k.0 != book);
         rt.who.retain(|k, _| k.0 != book);
+        rt.sections.retain(|k, _| k.0 != book);
+        rt.section_clips.retain(|k, _| k.0 != book);
+        rt.paragraph_starts.retain(|k, _| k.0 != book);
+        rt.clip_stores.remove(book);
     }
 
     /// Everything worked out, for every book: the store changed under it (a sync came in).
@@ -507,12 +559,26 @@ impl YuyueCore {
         rt.books.clear();
         rt.counts.clear();
         rt.who.clear();
+        rt.sections.clear();
+        rt.section_clips.clear();
+        rt.paragraph_starts.clear();
+        rt.clip_stores.clear();
+    }
+
+    pub(crate) fn forget_drama_clips(&self, book: &str) {
+        lock(&self.drama).section_clips.retain(|k, _| k.0 != book);
+    }
+
+    pub(super) fn forget_all_drama_clips(&self) {
+        lock(&self.drama).section_clips.clear();
     }
 
     fn forget_counts(&self, book: &str, section: u32) {
         let mut rt = lock(&self.drama);
         rt.counts.remove(&(book.to_string(), section));
         rt.who.remove(&(book.to_string(), section));
+        rt.sections.remove(&(book.to_string(), section));
+        rt.section_clips.retain(|k, _| !(k.0 == book && k.1 == section));
     }
 
     /// The rules work for a book, done once.
@@ -599,7 +665,8 @@ impl YuyueCore {
                 !not_same.iter().any(|(x, y)| (na.contains(x) && nb.contains(y)) || (na.contains(y) && nb.contains(x)))
             })
             .collect();
-        let b = Arc::new(BookDrama { cast, sentences, segs, rules, readings, cast_from_model: from_m, maybe_same });
+        let unquoted_flags: Vec<bool> = sentences.iter().map(|s| unquoted(s)).collect();
+        let b = Arc::new(BookDrama { cast, sentences, segs, rules, unquoted: unquoted_flags, readings, cast_from_model: from_m, maybe_same });
         lock(&self.drama).books.insert(book.to_string(), b.clone());
         Ok(b)
     }
@@ -615,17 +682,28 @@ impl YuyueCore {
             let last = sentences.len().saturating_sub(1) as u32;
             checked_scenes(section, 0, last, &st.scenes, &rules_scenes, &b.cast).unwrap_or(rules_scenes)
         };
-        let first = load_votes(&st.first, sentences, segs, &b.cast);
-        let verify = load_votes(&st.verify, sentences, segs, &b.cast);
+        let user_raw = self.user_choices(book);
+        let need_index = !st.first.is_empty() || !st.verify.is_empty() || !user_raw.is_empty();
+        let line_idx = need_index.then(|| LineIndex::build(sentences, segs));
+        let first = match &line_idx {
+            Some(idx) if !st.first.is_empty() => load_votes(&st.first, idx, &b.cast),
+            _ => HashMap::new(),
+        };
+        let verify = match &line_idx {
+            Some(idx) if !st.verify.is_empty() => load_votes(&st.verify, idx, &b.cast),
+            _ => HashMap::new(),
+        };
         let mut user = HashMap::new();
-        for (k, c) in self.user_choices(book) {
-            let mut it = k.splitn(3, ':');
-            let (Some(sec), Some(sen), Some(head)) = (it.next(), it.next(), it.next()) else { continue };
-            if sec.parse::<u32>().ok() != Some(section) {
-                continue;
-            }
-            if let Some(u) = sen.parse().ok().and_then(|sen| find_line(sentences, segs, sen, head)) {
-                user.insert(u, c);
+        if let Some(idx) = &line_idx {
+            for (k, c) in user_raw {
+                let mut it = k.splitn(3, ':');
+                let (Some(sec), Some(sen), Some(head)) = (it.next(), it.next(), it.next()) else { continue };
+                if sec.parse::<u32>().ok() != Some(section) {
+                    continue;
+                }
+                if let Some(u) = sen.parse().ok().and_then(|sen| idx.find(sen, head)) {
+                    user.insert(u, c);
+                }
             }
         }
         (scenes, first, verify, user, st)
@@ -889,26 +967,27 @@ fn cast_schema() -> String {
     .to_string()
 }
 
-#[uniffi::export]
 impl YuyueCore {
-    /// What this device can do; tasks follow from it.
-    pub fn drama_set_caps(&self, caps: DramaCaps) {
-        lock(&self.drama).caps = caps;
-    }
-
-    /// A section as a play: every stretch with its speaker, acting and how sure.
-    pub fn drama_section(&self, book_id: String, section: u32) -> Result<DramaSection> {
-        let b = self.book_drama(&book_id)?;
+    /// Cached `Arc<DramaSection>` for internal callers (live playback, clips, timelines).
+    pub(super) fn drama_section_arc(&self, book_id: &str, section: u32) -> Result<Arc<DramaSection>> {
+        if let Some(ds) = lock(&self.drama).sections.get(&(book_id.to_string(), section)) {
+            return Ok(ds.clone());
+        }
+        let b = self.book_drama(book_id)?;
         if section as usize >= b.sentences.len() {
             return Err(CoreError::Invalid { detail: format!("no section {section}") });
         }
         let sentences = &b.sentences[section as usize];
         let segs = &b.segs[section as usize];
-        let (decided, scenes, st) = self.decided(&book_id, &b, section);
+        let (decided, scenes, st) = self.decided(book_id, &b, section);
         let by_u: HashMap<u32, &Decided> = decided.iter().map(|d| (d.utterance, d)).collect();
         let rules: HashMap<u32, &RuleAnswer> = b.rules[section as usize].iter().map(|r| (r.utterance, r)).collect();
-        let tags: Vec<(u32, u32, u32)> = b.rules[section as usize].iter().filter_map(|r| r.tag).collect();
-        let mut out = Vec::new();
+        let tags: HashSet<(u32, u32, u32)> = b.rules[section as usize].iter().filter_map(|r| r.tag).collect();
+        let mut acts_map: HashMap<(u32, u32), &DramaAct> = HashMap::with_capacity(st.acts.len());
+        for (sen, st0, act) in &st.acts {
+            acts_map.entry((*sen, *st0)).or_insert(act);
+        }
+        let mut out = Vec::with_capacity(segs.len());
         for s in segs {
             let text = super::spans::seg_text(sentences, s);
             let mut kind = s.kind;
@@ -925,13 +1004,41 @@ impl YuyueCore {
                 None => (DramaSpeaker::Narrator, LineBasis::Explicit, DecidedBy::Rule, 1.0, None),
             };
             // Acting: the model's (softened) when there is one, else the tag's.
-            let tag_text: String = s.utterance.and_then(|u| rules.get(&u)).and_then(|r| r.tag).map(|(sen, a, z)| b.sentences[section as usize][sen as usize].chars().skip(a as usize).take((z - a) as usize).collect()).unwrap_or_default();
-            let written = if kind == SegKind::Narration { DramaAct::flat() } else { from_tag(&tag_text) };
-            let act = st.acts.iter().find(|(sen, st0, _)| *sen == s.sentence && *st0 == s.start).map(|a| if written.from_text { written.clone() } else { a.2.clone() }).unwrap_or(written);
-            let tag_only = kind == SegKind::Narration && tags.iter().any(|(sen, a, z)| *sen == s.sentence && *a == s.start && *z == s.end) && !text.chars().any(|c| "一面着著".contains(c));
+            let written = if kind == SegKind::Narration {
+                DramaAct::flat()
+            } else {
+                let tag_text: String = s.utterance.and_then(|u| rules.get(&u)).and_then(|r| r.tag).map(|(sen, a, z)| b.sentences[section as usize][sen as usize].chars().skip(a as usize).take((z - a) as usize).collect()).unwrap_or_default();
+                from_tag(&tag_text)
+            };
+            let act = acts_map.get(&(s.sentence, s.start)).map(|a| if written.from_text { written.clone() } else { (*a).clone() }).unwrap_or(written);
+            let tag_only = kind == SegKind::Narration && tags.contains(&(s.sentence, s.start, s.end)) && !text.chars().any(|c| "一面着著".contains(c));
             out.push(DramaSegment { sentence: s.sentence, start: s.start, end: s.end, kind, utterance: s.utterance, speaker, addressee: to, basis, decided_by: by, p_correct: p, act, tag_only, text });
         }
-        Ok(DramaSection { section, segments: out, scenes, events: st.events.clone(), unquoted: unquoted(sentences) })
+        let ds = Arc::new(DramaSection { section, segments: out, scenes, events: st.events, unquoted: b.unquoted[section as usize] });
+        lock(&self.drama).sections.insert((book_id.to_string(), section), ds.clone());
+        Ok(ds)
+    }
+}
+
+#[uniffi::export]
+impl YuyueCore {
+    /// What this device can do; tasks follow from it.
+    pub fn drama_set_caps(&self, caps: DramaCaps) {
+        let mut rt = lock(&self.drama);
+        if rt.caps.combo != caps.combo {
+            rt.counts.clear();
+            rt.who.clear();
+            rt.sections.clear();
+            rt.section_clips.clear();
+        } else if rt.caps.engine != caps.engine {
+            rt.section_clips.clear();
+        }
+        rt.caps = caps;
+    }
+
+    /// A section as a play: every stretch with its speaker, acting and how sure.
+    pub fn drama_section(&self, book_id: String, section: u32) -> Result<DramaSection> {
+        Ok((*self.drama_section_arc(&book_id, section)?).clone())
     }
 
     /// The cast met by `upto_section` (no spoilers), most lines first.
@@ -1369,6 +1476,7 @@ impl YuyueCore {
                             lock(&self.store).set(&plan_entity, "acting", json!(acting))?;
                         }
                     }
+                    self.forget_drama_clips(&book_id);
                 }
             }
             _ => {}
@@ -1429,7 +1537,7 @@ impl YuyueCore {
     /// them is asked of what they are.
     fn unquoted_task(&self, book: &str, b: &BookDrama, section: u32, claim: &dyn Fn(String, DramaTask) -> Option<DramaTask>) -> Option<DramaTask> {
         let sentences = b.sentences.get(section as usize)?;
-        if !unquoted(sentences) || self.unquoted_lines_of(book, section).is_some() {
+        if !b.unquoted.get(section as usize).copied().unwrap_or(false) || self.unquoted_lines_of(book, section).is_some() {
             return None;
         }
         let user: String = sentences.iter().enumerate().map(|(i, s)| format!("[{i}] {s}\n")).collect();
@@ -1440,8 +1548,8 @@ impl YuyueCore {
     /// Its lines still being asked for (无引号体): who said them waits, or the answers would be
     /// for the sure lines only. Given up on after three failures.
     fn waiting_for_lines(&self, book: &str, b: &BookDrama, section: u32) -> bool {
-        let Some(sentences) = b.sentences.get(section as usize) else { return false };
-        unquoted(sentences) && self.unquoted_lines_of(book, section).is_none() && lock(&self.drama).failures.get(&format!("unquoted:{book}:{section}")).copied().unwrap_or(0) < 3
+        let Some(&is_unquoted) = b.unquoted.get(section as usize) else { return false };
+        is_unquoted && self.unquoted_lines_of(book, section).is_none() && lock(&self.drama).failures.get(&format!("unquoted:{book}:{section}")).copied().unwrap_or(0) < 3
     }
 
     fn attr_task(&self, book: &str, b: &BookDrama, section: u32, claim: &dyn Fn(String, DramaTask) -> Option<DramaTask>) -> Result<Option<DramaTask>> {

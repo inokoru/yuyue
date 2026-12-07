@@ -127,6 +127,9 @@ impl YuyueCore {
     }
 
     pub fn remove_dictionary(&self, id: String) -> Result<()> {
+        if id.is_empty() || id.contains(['/', '\\', '\0']) || id == "." || id == ".." || id.contains("..") {
+            return Err(CoreError::Invalid { detail: "dictionary id".into() });
+        }
         let mut list = self.dictionaries()?;
         list.retain(|d| d.id != id);
         self.save_dictionaries(&list)?;
@@ -307,25 +310,22 @@ fn summarize(html: &str, headword: &str) -> String {
     line
 }
 
+/// Strips all `<open>...<close>` blocks in O(N) using a single ASCII-lowercased copy
+/// (exact UTF-8 byte-offset preserving because `to_ascii_lowercase` only transforms ASCII bytes).
 fn strip_between(s: &str, open: &str, close: &str) -> String {
+    let lower = s.to_ascii_lowercase();
     let mut out = String::with_capacity(s.len());
-    let mut rest = s;
-    loop {
-        let lower = rest.to_ascii_lowercase();
-        match lower.find(open) {
-            Some(i) => {
-                out.push_str(&rest[..i]);
-                match lower[i..].find(close) {
-                    Some(j) => rest = &rest[i + j + close.len()..],
-                    None => return out,
-                }
-            }
-            None => {
-                out.push_str(rest);
-                return out;
-            }
+    let mut pos = 0usize;
+    while let Some(rel) = lower[pos..].find(open) {
+        let i = pos + rel;
+        out.push_str(&s[pos..i]);
+        match lower[i..].find(close) {
+            Some(j) => pos = i + j + close.len(),
+            None => return out,
         }
     }
+    out.push_str(&s[pos..]);
+    out
 }
 
 // MARK: Reading a .mdx
@@ -487,22 +487,31 @@ pub(crate) fn read_mdx(path: &Path, mut each: impl FnMut(&str, &str) -> Result<(
             if end > stream_start {
                 break;
             }
-            if let (Ok(s), Ok(e)) = (
-                usize::try_from(offset.saturating_sub(buf_start)),
-                usize::try_from(end.saturating_sub(buf_start)),
-            ) && let Some(bytes) = buf.get(s..e.max(s)) {
-                let body = decode(bytes, encoding);
-                each(word, body.trim_end_matches('\0').trim_end())?;
+            if offset >= buf_start && end >= offset {
+                if let (Ok(s), Ok(e)) = (
+                    usize::try_from(offset - buf_start),
+                    usize::try_from(end - buf_start),
+                ) && let Some(bytes) = buf.get(s..e) {
+                    let body = decode(bytes, encoding);
+                    each(word, body.trim_end_matches('\0').trim_end())?;
+                }
             }
             key_i += 1;
         }
-        // What the next entry has begun in this block goes on into the next.
+        // What the next entry has begun in this block goes on into the next (bounded to MAX_BLOCK_UNPACKED).
         if let Some(&(offset, _)) = keys.get(key_i) {
-            carry = usize::try_from(offset.saturating_sub(buf_start))
-                .ok()
-                .and_then(|from| buf.get(from..))
-                .map(|b| b.to_vec())
-                .unwrap_or_default();
+            if offset >= buf_start {
+                let slice = usize::try_from(offset - buf_start)
+                    .ok()
+                    .and_then(|from| buf.get(from..))
+                    .unwrap_or_default();
+                if slice.len() > MAX_BLOCK_UNPACKED {
+                    return Err(bad("dictionary entry exceeds maximum size"));
+                }
+                carry = slice.to_vec();
+            } else {
+                carry.clear();
+            }
         }
     }
     Ok(Header { title: attr("Title") })

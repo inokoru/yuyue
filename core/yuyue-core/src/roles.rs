@@ -112,6 +112,7 @@ impl YuyueCore {
             json!({ "voice": voice.voice, "rate": voice.rate, "pitch": voice.pitch, "right": voice.right })
         };
         lock(&self.store).set(&format!("roles/book/{book_id}"), &name, value)?;
+        self.forget_drama_clips(&book_id);
         Ok(())
     }
 

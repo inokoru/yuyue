@@ -11,14 +11,10 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
-use pinyin::ToPinyin;
 use serde::{Deserialize, Serialize};
 
 use super::CharacterGender;
-use super::phoneme::{
-    self, FlatLexicon, append_english_word, expand_numbers, is_cjk, normalize_pinyin_tone,
-    split_spoken_parts,
-};
+use super::phoneme::{self, FlatLexicon, LexiconTokenizerConfig, normalize_pinyin_tone};
 
 pub const KOKORO_MAX_BUCKET: usize = 510;
 
@@ -113,25 +109,13 @@ pub fn builtin_speakers() -> Vec<KokoroSpeaker> {
 /// Loads `tokens.txt`, `lexicon-zh.txt`, and `lexicon-us-en.txt` / `lexicon-gb-en.txt` from `dir`
 /// into a compact sorted arena. Idempotent if `dir` is already loaded.
 pub fn set_model_dir(dir: &Path) -> usize {
-    if let Ok(st) = kokoro_state().lock()
-        && st.dir == dir
-        && !st.tokens.is_empty()
-    {
-        return st.len();
-    }
-    let Some(loaded) = FlatLexicon::load(
+    FlatLexicon::load_into(
+        kokoro_state(),
         dir,
         &["lexicon-zh.txt", "lexicon.txt"],
         &["lexicon-us-en.txt", "lexicon-en.txt", "lexicon-gb-en.txt"],
         false,
-    ) else {
-        return 0;
-    };
-    let count = loaded.len();
-    if let Ok(mut st) = kokoro_state().lock() {
-        *st = loaded;
-    }
-    count
+    )
 }
 
 /// Splits long sentences into natural breath clauses (`≤ 68` Chinese chars or `≤ 52` English words)
@@ -141,133 +125,19 @@ pub fn split_clauses(text: &str, lang: &str) -> Vec<String> {
     phoneme::split_clauses(text, lang, 68, 52, 0)
 }
 
+const KOKORO_TOKENIZER: LexiconTokenizerConfig = LexiconTokenizerConfig {
+    dropped_chars: &['「', '」', '『', '』', '《', '》', '（', '）', '[', ']', '‘', '’'],
+    space_around_cjk_latin: true,
+    map_punct,
+    append_pinyin: append_pinyin_kokoro,
+    default_punct_ids: [4, 3, 5, 6, 1, 2],
+    max_tokens: Some(KOKORO_MAX_BUCKET - 1),
+};
+
 /// Tokenizes `text` into Kokoro inner phoneme token IDs (caller wraps with BOS/EOS `0` and selects
 /// style bucket `min(tokens.len(), 509)`). Caps output at `509` tokens so ONNX never exceeds `512`.
 pub fn tokenize(text: &str, lang: &str) -> Vec<i64> {
-    let Ok(st) = kokoro_state().lock() else { return Vec::new() };
-    if st.tokens.is_empty() {
-        return Vec::new();
-    }
-    let chinese_ctx = !lang.to_ascii_lowercase().starts_with("en") || text.chars().any(is_cjk);
-    let mut out: Vec<i64> = Vec::new();
-
-    for (seg, reading) in split_spoken_parts(text) {
-        if let Some(py_str) = reading {
-            for syl in py_str.split_whitespace() {
-                append_pinyin_kokoro(syl, &st.tokens, &mut out);
-            }
-        } else {
-            tokenize_plain(&seg, chinese_ctx, &st, &mut out);
-        }
-    }
-
-    // Ensure clean terminal punctuation so Kokoro's duration predictor resolves the final cadence.
-    let punct_ids: [i64; 6] = [
-        st.tokens.get(".").copied().unwrap_or(4) as i64,
-        st.tokens.get(",").copied().unwrap_or(3) as i64,
-        st.tokens.get("!").copied().unwrap_or(5) as i64,
-        st.tokens.get("?").copied().unwrap_or(6) as i64,
-        st.tokens.get(";").copied().unwrap_or(1) as i64,
-        st.tokens.get(":").copied().unwrap_or(2) as i64,
-    ];
-    if let Some(&last) = out.last()
-        && !punct_ids.contains(&last)
-    {
-        out.push(punct_ids[0]);
-    }
-    if out.len() >= KOKORO_MAX_BUCKET {
-        out.truncate(KOKORO_MAX_BUCKET - 1);
-    }
-    out
-}
-
-fn tokenize_plain(raw: &str, chinese_ctx: bool, st: &FlatLexicon, out: &mut Vec<i64>) {
-    let simp = if raw.chars().any(is_cjk) {
-        zhconv::zhconv(raw, zhconv::Variant::ZhHans)
-    } else {
-        raw.to_string()
-    };
-    let expanded = expand_numbers(&simp, chinese_ctx);
-    let chars: Vec<char> = expanded.chars().collect();
-    let n = chars.len();
-    let mut i = 0usize;
-
-    while i < n {
-        let c = chars[i];
-        if matches!(c, '「' | '」' | '『' | '』' | '《' | '》' | '（' | '）' | '[' | ']' | '‘' | '’') {
-            i += 1;
-            continue;
-        }
-        if let Some(p) = map_punct(c) {
-            if let Some(&id) = st.tokens.get(p) {
-                if out.last().copied() != Some(id as i64) {
-                    out.push(id as i64);
-                }
-            }
-            i += 1;
-            continue;
-        }
-        if c.is_whitespace() {
-            let prev_latin = i > 0 && chars[i - 1].is_ascii_alphabetic();
-            let next_latin = chars.get(i + 1).is_some_and(|x| x.is_ascii_alphabetic());
-            if prev_latin && next_latin
-                && let Some(&sp) = st.tokens.get(" ")
-            {
-                out.push(sp as i64);
-            }
-            i += 1;
-            continue;
-        }
-        if is_cjk(c) {
-            let max_len = st.max_cjk_phrase.min(n - i);
-            let mut matched = false;
-            for len in (1..=max_len).rev() {
-                if !chars[i..i + len].iter().all(|&x| is_cjk(x)) {
-                    continue;
-                }
-                let phrase: String = chars[i..i + len].iter().collect();
-                if let Some(ids) = st.lookup(&phrase) {
-                    out.extend(ids.iter().map(|&x| x as i64));
-                    i += len;
-                    matched = true;
-                    break;
-                }
-            }
-            if !matched {
-                if let Some(py) = c.to_pinyin() {
-                    append_pinyin_kokoro(py.with_tone_num_end(), &st.tokens, out);
-                }
-                i += 1;
-            }
-            continue;
-        }
-        if c.is_ascii_alphabetic() || c == '\'' {
-            let start = i;
-            while i < n && (chars[i].is_ascii_alphabetic() || chars[i] == '\'' || chars[i] == '-') {
-                i += 1;
-            }
-            let word = chars[start..i].iter().collect::<String>().trim_matches('\'').to_ascii_lowercase();
-            if word.is_empty() {
-                continue;
-            }
-            // Add space when transitioning from CJK directly to an English word without whitespace.
-            if start > 0
-                && is_cjk(chars[start - 1])
-                && let Some(&sp) = st.tokens.get(" ")
-            {
-                out.push(sp as i64);
-            }
-            append_english_word(&word, st, out);
-            if i < n
-                && is_cjk(chars[i])
-                && let Some(&sp) = st.tokens.get(" ")
-            {
-                out.push(sp as i64);
-            }
-            continue;
-        }
-        i += 1;
-    }
+    phoneme::tokenize_with_lexicon(kokoro_state(), text, lang, &KOKORO_TOKENIZER)
 }
 
 fn map_punct(c: char) -> Option<&'static str> {
@@ -605,6 +475,7 @@ pub fn postprocess_pcm(samples: &[f32], rate: u32) -> Vec<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::drama::phoneme::expand_numbers;
 
     #[test]
     fn curated_speakers_cover_zh_and_en_with_valid_sids() {

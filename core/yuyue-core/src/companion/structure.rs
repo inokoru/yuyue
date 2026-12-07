@@ -1000,7 +1000,7 @@ fn span_covered_by_list(authorized: &[TextSpan], candidate: &TextSpan) -> bool {
     authorized.iter().any(|outer| span_contains_span(outer, candidate))
 }
 
-fn compact_norm(s: &str) -> String {
+pub(crate) fn compact_norm(s: &str) -> String {
     s.chars()
         .filter(|c| !c.is_whitespace())
         .flat_map(char::to_lowercase)
@@ -1099,12 +1099,7 @@ fn truncate_chars(s: &str, max_chars: usize) -> String {
     }
 }
 
-fn is_cjk(ch: char) -> bool {
-    matches!(
-        ch as u32,
-        0x4E00..=0x9FFF | 0x3400..=0x4DBF | 0x3040..=0x30FF | 0xAC00..=0xD7AF
-    )
-}
+use crate::text::is_cjk;
 
 fn is_cjk_stop_char(ch: char) -> bool {
     matches!(

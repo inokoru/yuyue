@@ -1,5 +1,10 @@
 //! Character classes and small text utilities shared by the importers and the normalizer.
 
+/// Han ideographs (BMP CJK Unified Ideographs + Extension A).
+pub fn is_han(c: char) -> bool {
+    ('\u{4e00}'..='\u{9fff}').contains(&c) || ('\u{3400}'..='\u{4dbf}').contains(&c)
+}
+
 /// Han, kana, hangul, bopomofo: characters that are read one by one and set without spaces.
 pub fn is_cjk(c: char) -> bool {
     matches!(c as u32,

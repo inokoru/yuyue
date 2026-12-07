@@ -11,12 +11,7 @@ use std::f32::consts::PI;
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
-use pinyin::ToPinyin;
-
-use super::phoneme::{
-    self, FlatLexicon, append_english_word, count_units, expand_numbers, is_cjk,
-    normalize_pinyin_tone, split_spoken_parts,
-};
+use super::phoneme::{self, FlatLexicon, LexiconTokenizerConfig, count_units, is_cjk, normalize_pinyin_tone};
 
 pub const LIVE_RATE: u32 = 24_000;
 pub const N_FFT: usize = 1024;
@@ -43,25 +38,13 @@ fn lex_state() -> &'static Mutex<FlatLexicon> {
 /// Loads `tokens.txt`, `lexicon-zh.txt` (or `lexicon.txt`), and `lexicon-en.txt` (or
 /// `lexicon-en-us.txt`) from `dir` into a single flat sorted arena. Returns loaded entry count.
 pub fn set_model_dir(dir: &Path) -> usize {
-    if let Ok(st) = lex_state().lock()
-        && st.dir == dir
-        && !st.tokens.is_empty()
-    {
-        return st.len();
-    }
-    let Some(loaded) = FlatLexicon::load(
+    FlatLexicon::load_into(
+        lex_state(),
         dir,
         &["lexicon-zh.txt", "lexicon.txt"],
         &["lexicon-en.txt", "lexicon-en-us.txt"],
         true,
-    ) else {
-        return 0;
-    };
-    let count = loaded.len();
-    if let Ok(mut st) = lex_state().lock() {
-        *st = loaded;
-    }
-    count
+    )
 }
 
 /// Splits a sentence into clauses short enough to keep ZipVoice's total attention window ≤ 9 s
@@ -70,118 +53,19 @@ pub fn split_clauses(text: &str, lang: &str) -> Vec<String> {
     phoneme::split_clauses(text, lang, 32, 22, 3)
 }
 
+const ZIPVOICE_TOKENIZER: LexiconTokenizerConfig = LexiconTokenizerConfig {
+    dropped_chars: &['“', '”', '‘', '’', '"', '「', '」', '『', '』', '《', '》', '（', '）', '(', ')', '[', ']'],
+    space_around_cjk_latin: false,
+    map_punct,
+    append_pinyin: append_pinyin_syllable,
+    default_punct_ids: [10, 8, 4, 13, 12, 11],
+    max_tokens: None,
+};
+
 /// Converts `text` (supporting `{词|jiǎ zhēn}` reading annotations, Traditional Chinese, numbers,
 /// and mixed Chinese/English) into ZipVoice token IDs.
 pub fn tokenize(text: &str, lang: &str) -> Vec<i64> {
-    let Ok(st) = lex_state().lock() else { return Vec::new() };
-    if st.tokens.is_empty() {
-        return Vec::new();
-    }
-    let chinese_ctx = !lang.to_ascii_lowercase().starts_with("en") || text.chars().any(is_cjk);
-    let mut out: Vec<i64> = Vec::new();
-
-    for part in split_spoken_parts(text) {
-        if let Some(reading) = part.1 {
-            for syl in reading.split_whitespace() {
-                append_pinyin_syllable(&syl, &st.tokens, &mut out);
-            }
-        } else {
-            tokenize_plain(&part.0, chinese_ctx, &st, &mut out);
-        }
-    }
-    // Ensure a trailing punctuation token so flow-matching knows the utterance ends cleanly.
-    let punct_ids: [i64; 6] = [
-        st.tokens.get(".").copied().unwrap_or(10) as i64,
-        st.tokens.get(",").copied().unwrap_or(8) as i64,
-        st.tokens.get("!").copied().unwrap_or(4) as i64,
-        st.tokens.get("?").copied().unwrap_or(13) as i64,
-        st.tokens.get(";").copied().unwrap_or(12) as i64,
-        st.tokens.get(":").copied().unwrap_or(11) as i64,
-    ];
-    if let Some(&last) = out.last()
-        && !punct_ids.contains(&last)
-    {
-        out.push(punct_ids[0]);
-    }
-    out
-}
-
-fn tokenize_plain(raw: &str, chinese_ctx: bool, st: &FlatLexicon, out: &mut Vec<i64>) {
-    let simp = if raw.chars().any(is_cjk) {
-        zhconv::zhconv(raw, zhconv::Variant::ZhHans)
-    } else {
-        raw.to_string()
-    };
-    let expanded = expand_numbers(&simp, chinese_ctx);
-    let chars: Vec<char> = expanded.chars().collect();
-    let n = chars.len();
-    let mut i = 0usize;
-
-    while i < n {
-        let c = chars[i];
-        // Curly quotes / brackets: drop silently or turn internal dash into comma pause.
-        if matches!(c, '“' | '”' | '‘' | '’' | '"' | '「' | '」' | '『' | '』' | '《' | '》' | '（' | '）' | '(' | ')' | '[' | ']') {
-            i += 1;
-            continue;
-        }
-        if let Some(p) = map_punct(c) {
-            if let Some(&id) = st.tokens.get(p) {
-                if out.last().copied() != Some(id as i64) {
-                    out.push(id as i64);
-                }
-            }
-            i += 1;
-            continue;
-        }
-        if c.is_whitespace() {
-            // Keep inter-word space before Latin words; omit spaces adjacent to CJK.
-            let prev_latin = i > 0 && chars[i - 1].is_ascii_alphabetic();
-            let next_latin = chars.get(i + 1).is_some_and(|x| x.is_ascii_alphabetic());
-            if prev_latin && next_latin
-                && let Some(&sp) = st.tokens.get(" ")
-            {
-                out.push(sp as i64);
-            }
-            i += 1;
-            continue;
-        }
-        if is_cjk(c) {
-            let max_len = st.max_cjk_phrase.min(n - i);
-            let mut matched = false;
-            for len in (1..=max_len).rev() {
-                if !chars[i..i + len].iter().all(|&x| is_cjk(x)) {
-                    continue;
-                }
-                let phrase: String = chars[i..i + len].iter().collect();
-                if let Some(ids) = st.lookup(&phrase) {
-                    out.extend(ids.iter().map(|&x| x as i64));
-                    i += len;
-                    matched = true;
-                    break;
-                }
-            }
-            if !matched {
-                if let Some(py) = c.to_pinyin() {
-                    append_pinyin_syllable(py.with_tone_num_end(), &st.tokens, out);
-                }
-                i += 1;
-            }
-            continue;
-        }
-        if c.is_ascii_alphabetic() || c == '\'' {
-            let start = i;
-            while i < n && (chars[i].is_ascii_alphabetic() || chars[i] == '\'' || chars[i] == '-') {
-                i += 1;
-            }
-            let word: String = chars[start..i].iter().collect::<String>().trim_matches('\'').to_ascii_lowercase();
-            if word.is_empty() {
-                continue;
-            }
-            append_english_word(&word, st, out);
-            continue;
-        }
-        i += 1;
-    }
+    phoneme::tokenize_with_lexicon(lex_state(), text, lang, &ZIPVOICE_TOKENIZER)
 }
 
 fn map_punct(c: char) -> Option<&'static str> {

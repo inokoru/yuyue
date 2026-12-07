@@ -6,9 +6,10 @@
 //! the sentence is the first one that starts at or after the element. A `<par>` that covers more
 //! than one sentence shares its time out among them by length (spread, not exact).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 use regex::Regex;
 
@@ -51,29 +52,37 @@ fn read_entry(z: &mut zip::ZipArchive<std::fs::File>, name: &str) -> Option<Vec<
 
 /// The package's overlays, or None when it has none.
 pub fn read(epub: &Path) -> Option<Overlays> {
+    static RE_FULL_PATH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"full-path="([^"]+)""#).unwrap());
+    static RE_ITEM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"<item\b[^>]*>"#).unwrap());
+    static RE_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\bid="([^"]*)""#).unwrap());
+    static RE_HREF: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\bhref="([^"]*)""#).unwrap());
+    static RE_MO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\bmedia-overlay="([^"]*)""#).unwrap());
+
     let mut z = zip::ZipArchive::new(std::fs::File::open(epub).ok()?).ok()?;
     let container = String::from_utf8(read_entry(&mut z, "META-INF/container.xml")?).ok()?;
-    let opf_path = Regex::new(r#"full-path="([^"]+)""#).ok()?.captures(&container)?.get(1)?.as_str().to_string();
+    let opf_path = RE_FULL_PATH.captures(&container)?.get(1)?.as_str().to_string();
     let opf = String::from_utf8(read_entry(&mut z, &opf_path)?).ok()?;
     let opf_dir = dir_of(&opf_path).to_string();
-    let item = Regex::new(r#"<item\b[^>]*>"#).ok()?;
-    let attr = |tag: &str, name: &str| Regex::new(&format!(r#"\b{name}="([^"]*)""#)).ok().and_then(|r| r.captures(tag)).and_then(|c| c.get(1)).map(|m| m.as_str().to_string());
+    let cap = |re: &Regex, tag: &str| re.captures(tag).and_then(|c| c.get(1)).map(|m| m.as_str().to_string());
     let mut by_id: HashMap<String, String> = HashMap::new();
     let mut smil_ids: Vec<String> = Vec::new();
-    for m in item.find_iter(&opf) {
+    let mut smil_seen: HashSet<String> = HashSet::new();
+    for m in RE_ITEM.find_iter(&opf) {
         let tag = m.as_str();
-        let (Some(id), Some(href)) = (attr(tag, "id"), attr(tag, "href")) else { continue };
-        by_id.insert(id.clone(), resolve(&opf_dir, &href));
-        if let Some(mo) = attr(tag, "media-overlay")
-            && !smil_ids.contains(&mo) {
-                smil_ids.push(mo);
-            }
+        let (Some(id), Some(href)) = (cap(&RE_ID, tag), cap(&RE_HREF, tag)) else { continue };
+        by_id.insert(id, resolve(&opf_dir, &href));
+        if let Some(mo) = cap(&RE_MO, tag)
+            && smil_seen.insert(mo.clone())
+        {
+            smil_ids.push(mo);
+        }
     }
     if smil_ids.is_empty() {
         return None;
     }
     let mut pars = Vec::new();
     let mut audio: Vec<String> = Vec::new();
+    let mut audio_seen: HashSet<String> = HashSet::new();
     for sid in smil_ids {
         let Some(path) = by_id.get(&sid) else { continue };
         let Some(text) = read_entry(&mut z, path).and_then(|b| String::from_utf8(b).ok()) else { continue };
@@ -81,7 +90,7 @@ pub fn read(epub: &Path) -> Option<Overlays> {
         for Par { text_src, audio_src, begin, end } in read_smil(&text) {
             let (doc, frag) = text_src.split_once('#').unwrap_or((text_src.as_str(), ""));
             let a = resolve(&base, &audio_src);
-            if !audio.contains(&a) {
+            if audio_seen.insert(a.clone()) {
                 audio.push(a.clone());
             }
             pars.push((resolve(&base, doc), frag.to_string(), a, begin, end));
@@ -95,16 +104,63 @@ pub fn read(epub: &Path) -> Option<Overlays> {
 pub fn extract_audio(epub: &Path, o: &Overlays, dir: &Path) -> Option<Vec<(PathBuf, f64)>> {
     let mut z = zip::ZipArchive::new(std::fs::File::open(epub).ok()?).ok()?;
     std::fs::create_dir_all(dir).ok()?;
-    let mut out = Vec::new();
+    let mut max_end: HashMap<&str, f64> = HashMap::with_capacity(o.audio.len());
+    for (_, _, a, _, end) in &o.pars {
+        let entry = max_end.entry(a.as_str()).or_insert(0.0);
+        if *end > *entry {
+            *entry = *end;
+        }
+    }
+    let mut out = Vec::with_capacity(o.audio.len());
     for (i, a) in o.audio.iter().enumerate() {
         let bytes = read_entry(&mut z, a)?;
         let ext = Path::new(a).extension().and_then(|e| e.to_str()).unwrap_or("mp3");
         let p = dir.join(format!("{i:03}.{ext}"));
         std::fs::write(&p, bytes).ok()?;
-        let seconds = o.pars.iter().filter(|x| &x.2 == a).map(|x| x.4).fold(0.0, f64::max);
+        let seconds = max_end.get(a.as_str()).copied().unwrap_or(0.0);
         out.push((p, seconds));
     }
     Some(out)
+}
+
+/// Builds a single-pass `element id -> (section, first sentence at or after it)` index over all
+/// stored sections in O(total HTML bytes), replacing O(P × total HTML bytes) repeated `locate` scans.
+pub fn build_index(sections: &[String]) -> HashMap<String, (u32, u32)> {
+    let mut out: HashMap<String, (u32, u32)> = HashMap::new();
+    for (n, html) in sections.iter().enumerate() {
+        // Collect sorted `(tag_start, sentence_num)` for every `data-s="..."` in this section once.
+        let mut sents: Vec<(usize, u32)> = Vec::new();
+        let mut pos = 0usize;
+        while let Some(rel) = html[pos..].find("data-s=\"") {
+            let at = pos + rel;
+            let num_start = at + 8;
+            let num_end = html[num_start..].bytes().take_while(|b| b.is_ascii_digit()).count() + num_start;
+            if let Ok(k) = html[num_start..num_end].parse::<u32>() {
+                sents.push((at, k));
+            }
+            pos = num_end;
+        }
+        if sents.is_empty() {
+            continue;
+        }
+        let mut id_pos = 0usize;
+        while let Some(rel) = html[id_pos..].find(" id=\"") {
+            let at = id_pos + rel;
+            let val_start = at + 5;
+            let Some(val_rel_end) = html[val_start..].find('"') else { break };
+            let id = &html[val_start..val_start + val_rel_end];
+            id_pos = val_start + val_rel_end + 1;
+            if id.is_empty() || out.contains_key(id) {
+                continue;
+            }
+            let tag_start = html[..at].rfind('<').unwrap_or(at);
+            let idx = sents.partition_point(|&(s_pos, _)| s_pos < tag_start);
+            if let Some(&(_, k)) = sents.get(idx) {
+                out.insert(id.to_string(), (n as u32, k));
+            }
+        }
+    }
+    out
 }
 
 /// Where an element id is in the stored sections: (section, the first sentence at or after it).

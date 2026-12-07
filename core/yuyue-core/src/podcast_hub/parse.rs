@@ -486,16 +486,7 @@ pub fn decode_subtitle_bytes(bytes: &[u8]) -> String {
     cow.into_owned()
 }
 
-fn is_cjk(c: char) -> bool {
-    matches!(
-        c,
-        '\u{3040}'..='\u{30ff}'
-            | '\u{3400}'..='\u{4dbf}'
-            | '\u{4e00}'..='\u{9fff}'
-            | '\u{ac00}'..='\u{d7af}'
-            | '\u{f900}'..='\u{faff}'
-    )
-}
+use crate::text::is_cjk;
 
 fn is_opening_punct(c: char) -> bool {
     matches!(c, '“' | '‘' | '「' | '『' | '《' | '（' | '【' | '(' | '[' | '{')

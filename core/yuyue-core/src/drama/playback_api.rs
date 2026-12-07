@@ -1,6 +1,7 @@
 //! Drama voice casting, playback windows, clip manifests, M4B export, and playback helpers.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use serde_json::{Value, json};
 
@@ -102,7 +103,7 @@ pub fn window_of(tl: DramaTimeline, complete: bool, sentence: u32) -> Option<Dra
 impl YuyueCore {
     /// The latest saved casting plan for `book_id` (borrowed or local), if cast.
     pub(crate) fn drama_plan(&self, book_id: &str) -> Option<CastingPlan> {
-        if let Some(b) = self.clip_store(book_id).ok().and_then(|s| s.borrowed) {
+        if let Some(b) = self.clip_store_arc(book_id).ok().and_then(|s| s.borrowed.clone()) {
             return Some(b.plan);
         }
         lock(&self.store).get(&format!("drama/{book_id}/plan"), "plan").ok().flatten().and_then(|v| serde_json::from_value(v).ok())
@@ -112,9 +113,9 @@ impl YuyueCore {
     /// are made. The library is the app's (downloaded) sounds and the built-in ones, as the
     /// book's 环境音 / 音效 allow.
     pub(super) fn scene_layouts(&self, book_id: &str, section: u32, library: Vec<SoundAsset>) -> Result<Vec<(DramaTimeline, bool)>> {
-        let ds = self.drama_section(book_id.to_string(), section)?;
-        let asks = self.section_clips(book_id, &ds)?;
-        let store = self.clip_store(book_id)?;
+        let ds = self.drama_section_arc(book_id, section)?;
+        let asks = self.section_clips_arc(book_id, &ds, None)?;
+        let store = self.clip_store_arc(book_id)?;
         let made = |k: &str| store.made.get(k).cloned();
         let sound = self.drama_sound(book_id.to_string())?;
         let made_sounds = self.register_sounds(book_id, &store);
@@ -156,31 +157,44 @@ impl YuyueCore {
 
     /// The sentences that begin a paragraph (a longer pause before them), from the section's
     /// page: the first sentence after each block's start.
-    pub(super) fn paragraph_starts(&self, book: &str, section: u32) -> Vec<u32> {
-        let Ok(html) = self.book_dir(book).and_then(|d| crate::book::section_html(&d, section)) else { return Vec::new() };
-        paragraph_starts_in(&html)
+    pub(super) fn paragraph_starts(&self, book: &str, section: u32) -> Arc<Vec<u32>> {
+        if let Some(p) = lock(&self.drama).paragraph_starts.get(&(book.to_string(), section)) {
+            return p.clone();
+        }
+        let Ok(html) = self.book_dir(book).and_then(|d| crate::book::section_html(&d, section)) else { return Arc::new(Vec::new()) };
+        let parsed = Arc::new(paragraph_starts_in(&html));
+        lock(&self.drama).paragraph_starts.insert((book.to_string(), section), parsed.clone());
+        parsed
     }
 
     /// The voices cast in this book that act.
     pub(super) fn acting_voices(&self, book: &str) -> HashSet<String> {
-        if let Some(b) = self.clip_store(book).ok().and_then(|s| s.borrowed) {
+        if let Some(b) = self.clip_store_arc(book).ok().and_then(|s| s.borrowed.clone()) {
             return b.acting.into_iter().collect();
         }
         lock(&self.store).get(&format!("drama/{book}/plan"), "acting").ok().flatten().and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
     }
 
     pub(super) fn section_clips(&self, book: &str, ds: &DramaSection) -> Result<Vec<ClipAsk>> {
-        self.section_clips_with_engine(book, ds, None)
+        Ok((*self.section_clips_arc(book, ds, None)?).clone())
     }
 
-    pub(super) fn section_clips_with_engine(&self, book: &str, ds: &DramaSection, engine_override: Option<&str>) -> Result<Vec<ClipAsk>> {
+    pub(super) fn section_clips_arc(&self, book: &str, ds: &DramaSection, engine_override: Option<&str>) -> Result<Arc<Vec<ClipAsk>>> {
+        let pack_gen = super::card::pack_generation();
+        let cache_key = (book.to_string(), ds.section, engine_override.unwrap_or("").to_string());
+        if let Some((cached_gen, cached)) = lock(&self.drama).section_clips.get(&cache_key)
+            && *cached_gen == pack_gen
+        {
+            return Ok(cached.clone());
+        }
         let b = self.book_drama(book)?;
-        let borrowed = self.clip_store(book)?.borrowed;
-        let plan: Option<CastingPlan> = match &borrowed {
+        let store = self.clip_store_arc(book)?;
+        let borrowed = store.borrowed.as_ref();
+        let plan: Option<CastingPlan> = match borrowed {
             Some(x) => Some(x.plan.clone()),
             None => lock(&self.store).get(&format!("drama/{book}/plan"), "plan").ok().flatten().and_then(|v| serde_json::from_value(v).ok()),
         };
-        let Some(plan) = plan else { return Ok(vec![]) };
+        let Some(plan) = plan else { return Ok(Arc::new(vec![])) };
         let user_voices: HashMap<String, String> = self
             .book_roles(book.to_string())
             .unwrap_or_default()
@@ -195,21 +209,21 @@ impl YuyueCore {
             .collect();
         let narrator = user_voices.get("_narrator").cloned().unwrap_or(plan.narrator.clone());
         let dialogue = user_voices.get("_dialogue").cloned().unwrap_or(plan.dialogue.clone());
+        let plan_voices: HashMap<u32, &str> = plan.voices.iter().map(|v| (v.character, v.voice.as_str())).collect();
         let of = |id: u32| -> Option<String> {
             let c = b.cast.get(id)?;
             c.names
                 .iter()
                 .find_map(|n| user_voices.get(n).cloned())
                 .or_else(|| c.names.iter().find_map(|n| designed_voices.get(n).cloned()))
-                .or_else(|| plan.voices.iter().find(|v| v.character == id).map(|v| v.voice.clone()))
+                .or_else(|| plan_voices.get(&id).map(|v| (*v).to_string()))
         };
         let v = Voices { narrator: &narrator, dialogue: &dialogue, of: &of };
         let mode = lock(&self.store).get(&entity(book), "drama_mode").ok().flatten().and_then(|v| v.as_bool()).unwrap_or(false);
         let engine = match engine_override {
             Some(e) => e.to_string(),
-            None => borrowed.as_ref().map(|x| x.engine.clone()).unwrap_or_else(|| lock(&self.drama).caps.engine.clone()),
+            None => borrowed.map(|x| x.engine.clone()).unwrap_or_else(|| lock(&self.drama).caps.engine.clone()),
         };
-        let store = self.clip_store(book)?;
         let cards = self.all_known_cards(Some(book));
         let key_of = |voice: &str, text: &str, act: &DramaAct| -> String {
             match cards.get(voice) {
@@ -217,10 +231,10 @@ impl YuyueCore {
                 None => super::queue::clip_key(voice, text, act, &engine),
             }
         };
-        let readings = b.readings.clone();
+        let readings = &b.readings;
         let reading = |t: &str| {
             let mut s = t.to_string();
-            for r in &readings {
+            for r in readings {
                 if s.contains(&r.word) && !s.contains(&format!("{{{}|", r.word)) {
                     s = s.replace(&r.word, &format!("{{{}|{}}}", r.word, r.reading));
                 }
@@ -258,7 +272,9 @@ impl YuyueCore {
             }
             c.attempt = store.attempts.get(&c.key).copied().unwrap_or(0);
         }
-        Ok(out)
+        let arc = Arc::new(out);
+        lock(&self.drama).section_clips.insert(cache_key, (pack_gen, arc.clone()));
+        Ok(arc)
     }
 }
 
@@ -354,6 +370,7 @@ impl YuyueCore {
         ];
         let refs: Vec<(&str, &str, Value)> = list.iter().map(|(a, b, c)| (a.as_str(), b.as_str(), c.clone())).collect();
         lock(&self.store).set_many(&refs)?;
+        self.forget_drama_clips(&book_id);
         Ok(plan)
     }
 
@@ -373,7 +390,9 @@ impl YuyueCore {
 
     /// 剧化: speech tags that only say who speaks are left out.
     pub fn drama_set_mode(&self, book_id: String, drama_mode: bool) -> Result<()> {
-        lock(&self.store).set(&entity(&book_id), "drama_mode", json!(drama_mode))
+        lock(&self.store).set(&entity(&book_id), "drama_mode", json!(drama_mode))?;
+        self.forget_drama_clips(&book_id);
+        Ok(())
     }
 
     /// The scenes of a section laid out with the clips made so far.
@@ -387,7 +406,9 @@ impl YuyueCore {
     }
 
     pub fn drama_set_sound(&self, book_id: String, sound: DramaSound) -> Result<()> {
-        lock(&self.store).set(&entity(&book_id), "sound", serde_json::to_value(sound).unwrap_or(Value::Null))
+        lock(&self.store).set(&entity(&book_id), "sound", serde_json::to_value(sound).unwrap_or(Value::Null))?;
+        self.forget_drama_clips(&book_id);
+        Ok(())
     }
 
     /// Whether any voice cast in this book can act (带语气 has something to switch).
@@ -430,14 +451,22 @@ impl YuyueCore {
     /// Live-layer sentence clips: the clips needed to render `sentence` right now (respecting
     /// `drama_mode`, `drama_sound.acting`, book readings, user voice overrides and casting plan).
     pub fn drama_live_sentence_asks(&self, book_id: String, section: u32, sentence: u32) -> Result<Vec<ClipAsk>> {
-        let ds = self.drama_section(book_id.clone(), section)?;
-        let asks = self.section_clips(&book_id, &ds)?;
-        Ok(asks.into_iter().filter(|c| c.sentence == sentence).collect())
+        let ds = self.drama_section_arc(&book_id, section)?;
+        let asks = self.section_clips_arc(&book_id, &ds, None)?;
+        let start = asks.partition_point(|c| c.sentence < sentence);
+        let mut out = Vec::new();
+        for c in &asks[start..] {
+            if c.sentence != sentence {
+                break;
+            }
+            out.push(c.clone());
+        }
+        Ok(out)
     }
 
     /// Look up the character's role voice settings (rate/pitch) for a clip ask, if any.
     pub fn drama_clip_tuning(&self, book_id: String, section: u32, sentence: u32, start: u32) -> Option<crate::roles::RoleVoice> {
-        let ds = self.drama_section(book_id.clone(), section).ok()?;
+        let ds = self.drama_section_arc(&book_id, section).ok()?;
         let b = self.book_drama(&book_id).ok()?;
         let seg = ds.segments.iter().find(|s| s.sentence == sentence && s.start == start)?;
         if seg.kind == SegKind::Narration {
@@ -456,12 +485,12 @@ impl YuyueCore {
         if clips.is_empty() {
             return Ok(None);
         }
-        let ds = self.drama_section(book_id.clone(), section)?;
-        let asks = self.section_clips(&book_id, &ds)?;
+        let ds = self.drama_section_arc(&book_id, section)?;
+        let asks = self.section_clips_arc(&book_id, &ds, None)?;
         let Some((scene_idx, sc)) = ds.scenes.iter().enumerate().find(|(_, s)| s.first <= sentence && sentence <= s.last) else {
             return Ok(None);
         };
-        let mine_asks: Vec<ClipAsk> = asks.into_iter().filter(|c| c.sentence == sentence).collect();
+        let mine_asks: Vec<ClipAsk> = asks.iter().filter(|c| c.sentence == sentence).cloned().collect();
         if mine_asks.is_empty() {
             return Ok(None);
         }
@@ -469,7 +498,7 @@ impl YuyueCore {
         if mine_asks.iter().any(|a| !by_key.contains_key(&a.key)) {
             return Ok(None);
         }
-        let store = self.clip_store(&book_id)?;
+        let store = self.clip_store_arc(&book_id)?;
         let sound = self.drama_sound(book_id.clone())?;
         let made_sounds = self.register_sounds(&book_id, &store);
         let library: Vec<SoundAsset> = super::library::assets()
@@ -526,7 +555,7 @@ impl YuyueCore {
     /// pace or pitch to individual roles): splits a sentence cleanly so narration tags keep the
     /// narrator's voice and multiple speakers in one sentence never overwrite each other.
     pub fn role_sentence_segments(&self, book_id: String, section: u32, sentence: u32) -> Result<Vec<RoleSegment>> {
-        let ds = self.drama_section(book_id.clone(), section)?;
+        let ds = self.drama_section_arc(&book_id, section)?;
         let b = self.book_drama(&book_id)?;
         let mut out: Vec<RoleSegment> = Vec::new();
         for s in ds.segments.iter().filter(|s| s.sentence == sentence) {
@@ -608,12 +637,12 @@ impl YuyueCore {
         if studio_engine.is_empty() {
             return Ok(super::card::DramaLayer::Live);
         }
-        let ds = self.drama_section(book_id.clone(), section)?;
-        let asks = self.section_clips_with_engine(&book_id, &ds, Some(&studio_engine))?;
+        let ds = self.drama_section_arc(&book_id, section)?;
+        let asks = self.section_clips_arc(&book_id, &ds, Some(&studio_engine))?;
         if asks.is_empty() {
             return Ok(super::card::DramaLayer::Live);
         }
-        let store = self.clip_store(&book_id)?;
+        let store = self.clip_store_arc(&book_id)?;
         let all_made = asks.iter().all(|c| store.made.contains_key(&c.key));
         Ok(if all_made { super::card::DramaLayer::Studio } else { super::card::DramaLayer::Live })
     }
@@ -670,12 +699,12 @@ impl YuyueCore {
     /// 整本提前做好: how many sections have all their clips made, of how many.
     pub fn drama_made(&self, book_id: String) -> Result<DramaMade> {
         let b = self.book_drama(&book_id)?;
-        let store = self.clip_store(&book_id)?;
+        let store = self.clip_store_arc(&book_id)?;
         let sections = b.sentences.len() as u32;
         let mut made_sections = Vec::new();
         for s in 0..sections {
-            let ds = self.drama_section(book_id.clone(), s)?;
-            let asks = self.section_clips(&book_id, &ds)?;
+            let ds = self.drama_section_arc(&book_id, s)?;
+            let asks = self.section_clips_arc(&book_id, &ds, None)?;
             if !asks.is_empty() && asks.iter().all(|c| store.made.contains_key(&c.key)) {
                 made_sections.push(s);
             }

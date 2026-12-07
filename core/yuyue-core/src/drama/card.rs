@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use base64::Engine;
@@ -677,6 +678,12 @@ fn pack() -> &'static Mutex<BuiltinPack> {
     P.get_or_init(|| Mutex::new(BuiltinPack::default()))
 }
 
+static PACK_GEN: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn pack_generation() -> u64 {
+    PACK_GEN.load(Ordering::Relaxed)
+}
+
 /// Registers the built-in voice pack folder (`voices.json` + Ogg clips) and returns how many valid
 /// cards it holds. Passing a folder without `voices.json` clears the pack.
 pub fn set_pack(dir: &Path) -> usize {
@@ -698,6 +705,7 @@ pub fn set_pack(dir: &Path) -> usize {
     let n = valid.len();
     if let Ok(mut p) = pack().lock() {
         *p = BuiltinPack { dir: dir.to_path_buf(), cards: valid };
+        PACK_GEN.fetch_add(1, Ordering::Relaxed);
     }
     n
 }

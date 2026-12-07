@@ -209,20 +209,34 @@ fn plan(local: &[Op], snap: &[Op], parts: &SnapshotParts, replace: bool) -> Vec<
         if prefix == "device/" || !included(part, parts) {
             continue;
         }
+        let valid_hlc = crate::store::is_canonical_hlc(&op.hlc, &op.device);
         let take = match here.get(&(op.entity.as_str(), op.field.as_str())) {
             None => true,
             Some((value, _)) if **value == op.value => false,
-            Some((_, hlc)) => (replace && part != Part::Always) || op.hlc.as_str() > *hlc,
+            Some((_, hlc)) => (replace && part != Part::Always) || (valid_hlc && op.hlc.as_str() > *hlc),
         };
         if take {
             writes.push((op.entity.clone(), op.field.clone(), op.value.clone()));
         }
     }
     if replace {
-        let theirs: BTreeSet<&str> = snap.iter().map(|op| op.entity.as_str()).collect();
+        let mut their_fields: HashMap<&str, BTreeSet<&str>> = HashMap::new();
+        for op in snap {
+            their_fields.entry(op.entity.as_str()).or_default().insert(op.field.as_str());
+        }
         for (entity, fields) in state_of(local) {
             let Some((prefix, part)) = kind_of(&entity) else { continue };
-            if !included(part, parts) || !REMOVABLE.contains(&prefix) || theirs.contains(entity.as_str()) {
+            if !included(part, parts) || !REMOVABLE.contains(&prefix) {
+                continue;
+            }
+            if let Some(snap_fields) = their_fields.get(entity.as_str()) {
+                // Reset optional fields added locally after the snapshot (e.g. a thought added on a mark).
+                if prefix == "mark/"
+                    && !snap_fields.contains("note")
+                    && fields.get("note").is_some_and(|v| !v.is_null())
+                {
+                    writes.push((entity, "note".into(), Value::Null));
+                }
                 continue;
             }
             if prefix == "member/" {
@@ -575,6 +589,8 @@ impl YuyueCore {
             lock(&self.store).set_many(&borrowed)?;
         }
         lock(&self.manifests).clear();
+        lock(&self.section_html_cache).clear();
+        self.forget_all_drama();
         self.companion.clear_caches();
         self.companion.revalidate_active_turns_after_sync(self);
         Ok(writes.len() as u32)

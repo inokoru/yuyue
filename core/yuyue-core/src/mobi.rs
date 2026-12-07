@@ -191,13 +191,21 @@ fn fill_header_meta(r0: &[u8], pdb_name: &[u8], h: &mut Header, enc: &'static en
         .to_string();
     let mut exth = Exth::default();
     if u32_at(r0, 128) & 0x40 != 0 {
-        let e = 16 + length;
-        if r0.get(e..e + 4) == Some(b"EXTH") {
+        if let Some(e) = 16usize.checked_add(length)
+            && e.checked_add(12).is_some_and(|end| end <= r0.len())
+            && r0.get(e..e + 4) == Some(b"EXTH")
+        {
             let count = u32_at(r0, e + 8) as usize;
             let mut at = e + 12;
             for _ in 0..count.min(4096) {
+                let Some(next_hdr) = at.checked_add(8) else { break };
+                if next_hdr > r0.len() {
+                    break;
+                }
                 let (kind, len) = (u32_at(r0, at), u32_at(r0, at + 4) as usize);
-                let Some(data) = r0.get(at + 8..at + len.max(8)) else { break };
+                let step = len.max(8);
+                let Some(end) = at.checked_add(step) else { break };
+                let Some(data) = r0.get(next_hdr..end) else { break };
                 let text = || Some(decode(data).trim().to_string()).filter(|s| !s.is_empty());
                 match kind {
                     100 => exth.authors.extend(text()),
@@ -212,7 +220,7 @@ fn fill_header_meta(r0: &[u8], pdb_name: &[u8], h: &mut Header, enc: &'static en
                     524 => exth.language = text(),
                     _ => {}
                 }
-                at += len.max(8);
+                at = end;
             }
         }
     }
@@ -353,13 +361,17 @@ impl Huff {
         let mut dictionary = Vec::new();
         for i in 1..count {
             let r = pdb.record(first + i).filter(|r| r.starts_with(b"CDIC")).ok_or_else(|| bad("CDIC"))?;
-            let (len, entries, bits) = (u32_at(r, 4) as usize, u32_at(r, 8) as usize, u32_at(r, 12).min(31));
-            let n = (1usize << bits).min(entries.saturating_sub(dictionary.len()));
+            let (len, entries, bits) = (u32_at(r, 4) as usize, u32_at(r, 8) as usize, u32_at(r, 12).min(24));
             let buf = r.get(len..).unwrap_or_default();
+            // Each CDIC entry requires at least a 2-byte offset in `buf`; cap `n` to prevent OOM.
+            let n = (1usize << bits)
+                .min(entries.saturating_sub(dictionary.len()))
+                .min(buf.len() / 2);
             for k in 0..n {
                 let o = u16_at(buf, k * 2) as usize;
                 let x = u16_at(buf, o);
-                let value = buf.get(o + 2..o + 2 + (x & 0x7fff) as usize).unwrap_or_default().to_vec();
+                let val_end = o.saturating_add(2).saturating_add((x & 0x7fff) as usize);
+                let value = buf.get(o.saturating_add(2)..val_end).unwrap_or_default().to_vec();
                 dictionary.push((value, x & 0x8000 != 0));
             }
         }
@@ -473,13 +485,17 @@ fn index(
 
     let mut cncx = HashMap::new();
     for i in 0..cncx_count.min(64) {
-        let Some(c) = pdb.record(at + records + 1 + i) else { break };
+        let Some(rec_idx) = at.checked_add(records).and_then(|v| v.checked_add(1)).and_then(|v| v.checked_add(i)) else { break };
+        let Some(c) = pdb.record(rec_idx) else { break };
         let mut pos = 0;
-        while pos < c.len() {
+        while pos < c.len() && pos < 65_536 {
             let here = pos;
             let (size, n) = varlen(c, pos);
-            pos += n;
-            let end = (pos + size as usize).min(c.len());
+            if n == 0 {
+                break;
+            }
+            pos = pos.saturating_add(n);
+            let end = pos.saturating_add(size as usize).min(c.len());
             cncx.insert((i as u32) << 16 | here as u32, decode(&c[pos..end]));
             pos = end;
         }
@@ -487,14 +503,16 @@ fn index(
 
     let mut entries = Vec::new();
     for i in 0..records.min(4096) {
-        let Some(rec) = pdb.record(at + 1 + i).filter(|r| r.starts_with(b"INDX")) else { break };
+        let Some(rec_idx) = at.checked_add(1).and_then(|v| v.checked_add(i)) else { break };
+        let Some(rec) = pdb.record(rec_idx).filter(|r| r.starts_with(b"INDX")) else { break };
         let (idxt, count) = (u32_at(rec, 20) as usize, u32_at(rec, 24) as usize);
         for j in 0..count.min(65536) {
-            let offset = u16_at(rec, idxt + 4 + 2 * j) as usize;
+            let Some(off_pos) = idxt.checked_add(4).and_then(|v| v.checked_add(j.saturating_mul(2))) else { break };
+            let offset = u16_at(rec, off_pos) as usize;
             let Some(&name_len) = rec.get(offset) else { continue };
-            let name = rec.get(offset + 1..offset + 1 + name_len as usize).map(String::from_utf8_lossy).unwrap_or_default().into_owned();
-            let begin = offset + 1 + name_len as usize;
-            let mut pos = begin + control_bytes;
+            let Some(begin) = offset.checked_add(1).and_then(|v| v.checked_add(name_len as usize)) else { continue };
+            let name = rec.get(offset + 1..begin).map(String::from_utf8_lossy).unwrap_or_default().into_owned();
+            let Some(mut pos) = begin.checked_add(control_bytes) else { continue };
             let mut control = 0;
             let mut found: Vec<(u8, Option<u32>, Option<u32>, u8)> = Vec::new();
             for &[tag, values, mask, end] in &table {
@@ -1028,22 +1046,31 @@ fn kf8_book(
     let mut parts: Vec<Vec<u8>> = Vec::new();
     let mut frag_at: Vec<(usize, usize)> = vec![(0, 0); frags.len()];
     let mut next_frag = 0usize;
+    let mut total_part_bytes = 0usize;
     for (i, s) in skels.iter().enumerate() {
         let count = s.tags.get(&1).and_then(|v| v.first()).copied().unwrap_or(0) as usize;
         let (offset, length) = s.tags.get(&6).map(|v| (v.first().copied().unwrap_or(0) as usize, v.get(1).copied().unwrap_or(0) as usize)).unwrap_or((0, 0));
-        let end = (offset + length).min(text.len());
+        let end = offset.saturating_add(length).min(text.len());
         let mut part = text.get(offset..end).unwrap_or_default().to_vec();
         let mut from = end;
-        for f in next_frag..(next_frag + count).min(frags.len()) {
+        let frag_end = next_frag.saturating_add(count).min(frags.len());
+        for f in next_frag..frag_end {
             let frag = &frags[f];
             let insert = frag.insert.saturating_sub(offset).min(part.len());
-            let to = (from + frag.length).min(text.len());
-            let piece = text.get(from..to).unwrap_or_default().to_vec();
+            let to = from.saturating_add(frag.length).min(text.len());
+            let piece = text.get(from..to).unwrap_or_default();
+            if total_part_bytes.saturating_add(part.len()).saturating_add(piece.len()) > MAX_TEXT {
+                return Err(bad("book is too large"));
+            }
             frag_at[f] = (i, insert);
-            part.splice(insert..insert, piece);
+            part.splice(insert..insert, piece.iter().copied());
             from = to;
         }
-        next_frag += count;
+        total_part_bytes = total_part_bytes.saturating_add(part.len());
+        if total_part_bytes > MAX_TEXT {
+            return Err(bad("book is too large"));
+        }
+        next_frag = next_frag.saturating_add(count);
         parts.push(part);
     }
     if parts.is_empty() {
@@ -1130,7 +1157,7 @@ fn flow_name(n: u32, mime: &[u8]) -> String {
 // MARK: The EPUB
 
 fn escape(s: &str) -> String {
-    clean_xml(s).replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+    crate::dom::escape(&clean_xml(s))
 }
 
 fn write_epub(pdb: &Pdb, resource_start: usize, book: &Book) -> Result<Vec<u8>> {

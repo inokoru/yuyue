@@ -616,14 +616,15 @@ impl YuyueCore {
             starts.insert(a.clone(), at);
             at += s;
         }
-        // Each par on its sentence.
+        // Each par on its sentence via a single-pass fragment index (O(HTML + P)).
         let dir = self.book_dir(&book_id)?;
         let sections: Vec<String> = (0..m.sections.len()).map(|i| std::fs::read_to_string(dir.join("s").join(format!("{i}.html"))).unwrap_or_default()).collect();
+        let frag_index = super::overlay::build_index(&sections);
         let mut placed: Vec<(u32, u32, f64, f64)> = o
             .pars
             .iter()
             .filter_map(|(_, frag, a, b, e)| {
-                let (sec, sen) = super::overlay::locate(&sections, frag)?;
+                let &(sec, sen) = frag_index.get(frag.as_str())?;
                 let off = starts.get(a).copied().unwrap_or(0.0);
                 Some((sec, sen, off + b, off + e))
             })
@@ -631,9 +632,15 @@ impl YuyueCore {
         placed.sort_by(|x, y| (x.0, x.1).cmp(&(y.0, y.1)).then(x.2.total_cmp(&y.2)));
         placed.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1);
         // A par running over several sentences: its time shared out by length among them.
+        // Cache `sentences` per section (`placed` is already sorted by `sec`).
         let mut graded = Vec::new();
+        let mut cached_sec: Option<u32> = None;
+        let mut texts: Vec<String> = Vec::new();
         for (i, &(sec, sen, t0, t1)) in placed.iter().enumerate() {
-            let texts = self.sentences(book_id.clone(), sec).unwrap_or_default();
+            if cached_sec != Some(sec) {
+                texts = self.sentences(book_id.clone(), sec).unwrap_or_default();
+                cached_sec = Some(sec);
+            }
             let upto = placed.get(i + 1).filter(|n| n.0 == sec).map(|n| n.1).unwrap_or(sen + 1).max(sen + 1).min(texts.len() as u32);
             let lens: Vec<f64> = (sen..upto).map(|k| texts.get(k as usize).map(|t| t.chars().count().max(1)).unwrap_or(1) as f64).collect();
             let total: f64 = lens.iter().sum();

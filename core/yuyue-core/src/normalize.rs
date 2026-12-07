@@ -259,7 +259,7 @@ fn sanitize(el: &mut Element, ctx: &Context, opts: &Options) {
                 if is_html && DROP.contains(&e.name.as_str()) {
                     continue;
                 }
-                if e.ns == crate::dom::Ns::Svg && matches!(e.name.as_str(), "script" | "foreignObject") {
+                if e.ns == crate::dom::Ns::Svg && matches!(e.name.as_str(), "script" | "foreignObject" | "style" | "animate" | "set") {
                     continue;
                 }
                 sanitize(&mut e, ctx, opts);
@@ -295,7 +295,24 @@ fn sanitize(el: &mut Element, ctx: &Context, opts: &Options) {
 
 fn clean_attrs(e: &mut Element, ctx: &Context, opts: &Options) {
     let attrs = std::mem::take(&mut e.attrs);
-    let has_explicit_lang = attrs.iter().any(|(k, v)| k.eq_ignore_ascii_case("lang") && keep_lang(v, e));
+    let mut cjk_text_cache: Option<bool> = None;
+    let is_a = e.is("a");
+    let mut new_attrs: Vec<(String, String)> = Vec::with_capacity(attrs.len());
+    let mut keep_lang_cached = |declared: &str| -> bool {
+        let d = declared.trim();
+        if d.is_empty() || d.eq_ignore_ascii_case("und") {
+            return false;
+        }
+        let primary = d.split(['-', '_']).next().unwrap_or(d).to_ascii_lowercase();
+        if !matches!(primary.as_str(), "zh" | "ja" | "ko") {
+            let is_cjk = *cjk_text_cache.get_or_insert_with(|| text::looks_cjk(&e.text_content()));
+            if is_cjk {
+                return false;
+            }
+        }
+        true
+    };
+    let has_explicit_lang = attrs.iter().any(|(k, v)| k.eq_ignore_ascii_case("lang") && keep_lang_cached(v));
     for (k, v) in attrs {
         let lower = k.to_ascii_lowercase();
         if lower.starts_with("on") || lower.starts_with("xmlns") || lower == "srcset" || lower == "contenteditable" {
@@ -303,28 +320,30 @@ fn clean_attrs(e: &mut Element, ctx: &Context, opts: &Options) {
         }
         match lower.as_str() {
             "lang" => {
-                if keep_lang(&v, e) {
-                    e.attrs.push(("lang".into(), v));
+                if keep_lang_cached(&v) {
+                    new_attrs.push(("lang".into(), v));
                 }
             }
             "xml:lang" => {
-                if !has_explicit_lang && e.attr("lang").is_none() && keep_lang(&v, e) {
-                    e.attrs.push(("lang".into(), v));
+                if !has_explicit_lang && !new_attrs.iter().any(|(ak, _)| ak == "lang") && keep_lang_cached(&v) {
+                    new_attrs.push(("lang".into(), v));
                 }
             }
             "style" => {
                 if let Some(style) = filter_style(&v) {
-                    e.attrs.push(("style".into(), style));
+                    new_attrs.push(("style".into(), style));
                 }
             }
-            "name" if e.is("a") => {
-                if e.attr("id").is_none() {
-                    e.attrs.push(("id".into(), v));
+            "name" if is_a => {
+                if !new_attrs.iter().any(|(ak, _)| ak == "id") {
+                    new_attrs.push(("id".into(), v));
                 }
             }
-            _ => e.attrs.push((k, v)),
+            _ => new_attrs.push((k, v)),
         }
     }
+    drop(keep_lang_cached);
+    e.attrs = new_attrs;
 
     // Resources.
     let is_img = e.is("img") || e.is("source");
@@ -335,26 +354,12 @@ fn clean_attrs(e: &mut Element, ctx: &Context, opts: &Options) {
         rewrite_resource(e, "xlink:href", ctx);
         rewrite_resource(e, "href", ctx);
     }
-    if e.is("a") {
+    if e.is("a") || (e.ns == crate::dom::Ns::Svg && e.name == "a") {
         rewrite_link(e, ctx, opts.detect_noterefs);
     }
     if e.is("aside") && (e.has_epub_type("footnote") || e.has_epub_type("endnote") || e.has_epub_type("rearnote")) {
         e.add_class("yy-footnote");
     }
-}
-
-/// Drops empty, `und`, or boilerplate non-CJK `lang` attributes (e.g. Word/Calibre `lang="EN-US"`)
-/// on elements whose own text is plainly CJK, so `:lang(en)` typography never hijacks Chinese text.
-fn keep_lang(declared: &str, e: &Element) -> bool {
-    let d = declared.trim();
-    if d.is_empty() || d.eq_ignore_ascii_case("und") {
-        return false;
-    }
-    let primary = d.split(['-', '_']).next().unwrap_or(d).to_ascii_lowercase();
-    if !matches!(primary.as_str(), "zh" | "ja" | "ko") && text::looks_cjk(&e.text_content()) {
-        return false;
-    }
-    true
 }
 
 fn sanitize_font_family(raw: &str) -> Option<String> {
@@ -410,7 +415,8 @@ fn rewrite_resource(e: &mut Element, attr: &str, ctx: &Context) {
 }
 
 fn rewrite_link(e: &mut Element, ctx: &Context, detect_noterefs: bool) {
-    let Some(href) = e.remove_attr("href") else { return };
+    let Some(href) = e.remove_attr("href").or_else(|| e.remove_attr("xlink:href")) else { return };
+    e.remove_attr("xlink:href");
     let noteref = detect_noterefs
         && (e.has_epub_type("noteref")
             || e.has_class("fnanchor")
@@ -689,8 +695,13 @@ fn render_text(t: &str, start: usize, plan: &Plan, out: &mut Vec<Node>) {
     }
     let end = start + t.len();
     let mut pos = start;
-    for &(s, e, k) in &plan.sentences {
-        if e <= pos || s >= end {
+    // `plan.sentences` is sorted and disjoint; binary-search the first sentence ending after `start`.
+    let first = plan.sentences.partition_point(|&(_, e, _)| e <= start);
+    for &(s, e, k) in &plan.sentences[first..] {
+        if s >= end {
+            break;
+        }
+        if e <= pos {
             continue;
         }
         let (a, b) = (s.max(pos), e.min(end));
@@ -711,9 +722,11 @@ fn render_text(t: &str, start: usize, plan: &Plan, out: &mut Vec<Node>) {
 fn render_marks(t: &str, start: usize, plan: &Plan, out: &mut Vec<Node>) {
     let end = start + t.len();
     let mut pos = start;
-    for &(i, class) in &plan.marks {
-        if i < start || i >= end {
-            continue;
+    // `plan.marks` is strictly sorted by byte offset; binary-search the first mark at or after `start`.
+    let first = plan.marks.partition_point(|&(i, _)| i < start);
+    for &(i, class) in &plan.marks[first..] {
+        if i >= end {
+            break;
         }
         let c = t[i - start..].chars().next().unwrap();
         if i > pos {

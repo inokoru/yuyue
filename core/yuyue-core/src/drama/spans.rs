@@ -78,19 +78,17 @@ fn latin_since(chars: &[At], from: usize, to: usize) -> bool {
 /// The quotes of a section, outermost only.
 fn pairs(chars: &[At]) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
-    let mut skip = std::collections::HashSet::new();
     let mut i = 0;
     'scan: while i < chars.len() {
         let c = chars[i].c;
         let prev = i.checked_sub(1).map(|p| chars[p].c);
-        let next = chars.get(i + 1).map(|a| a.c);
         let opens = match c {
             '“' | '「' | '『' | '«' | '"' => true,
             // ‘ opens a quote unless it's in a word (rare: ‘tis).
             '‘' => !is_word(prev),
             _ => false,
         };
-        if !opens || skip.contains(&i) {
+        if !opens {
             i += 1;
             continue;
         }
@@ -133,9 +131,7 @@ fn pairs(chars: &[At]) -> Vec<(usize, usize)> {
             out.push((i, chars.len() - 1));
             break;
         }
-        skip.insert(i);
         i += 1;
-        let _ = next;
     }
     out
 }
@@ -143,7 +139,12 @@ fn pairs(chars: &[At]) -> Vec<(usize, usize)> {
 const ENDS: &[char] = &['。', '！', '？', '…', '，', '!', '?', '.', ',', '；', ';', '—', '～', '~'];
 
 fn text(chars: &[At], from: usize, to: usize) -> String {
-    chars[from.min(chars.len())..to.min(chars.len())].iter().map(|a| a.c).collect()
+    let lo = from.min(chars.len());
+    let hi = to.min(chars.len());
+    if lo >= hi {
+        return String::new();
+    }
+    chars[lo..hi].iter().map(|a| a.c).collect()
 }
 
 /// What a quote is, purely from punctuation and length (no hand-written verb/citation word lists).
@@ -300,7 +301,7 @@ pub fn split_unquoted(sentences: &[String], model: Option<&[(u32, u32, u32)]>) -
             utterance += 1;
             at = b;
         }
-        if at < len {
+        if at < len || len == 0 {
             out.push(RawSeg { sentence: i as u32, start: at, end: len, kind: SegKind::Narration, utterance: None });
         }
     }

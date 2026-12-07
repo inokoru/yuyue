@@ -287,8 +287,15 @@ pub fn scope_fingerprint(
     is_whole: bool,
     map: &std::collections::BTreeMap<u32, Vec<TextSpan>>,
 ) -> String {
+    scope_fingerprint_with_tag(u8::from(is_whole), map)
+}
+
+pub(crate) fn scope_fingerprint_with_tag(
+    tag: u8,
+    map: &std::collections::BTreeMap<u32, Vec<TextSpan>>,
+) -> String {
     let mut hasher = blake3::Hasher::new();
-    hasher.update(&[u8::from(is_whole)]);
+    hasher.update(&[tag]);
     for (&sec, spans) in map {
         hasher.update(&sec.to_le_bytes());
         hasher.update(&(spans.len() as u32).to_le_bytes());
@@ -468,8 +475,14 @@ pub fn decode_spans_json(section: u32, val: &Value) -> Vec<TextSpan> {
             }
             Some(TextSpan {
                 section,
-                start: TextPoint { sentence: a[0].as_u64()? as u32, offset: a[1].as_u64()? as u32 },
-                end: TextPoint { sentence: a[2].as_u64()? as u32, offset: a[3].as_u64()? as u32 },
+                start: TextPoint {
+                    sentence: u32::try_from(a[0].as_u64()?).ok()?,
+                    offset: u32::try_from(a[1].as_u64()?).ok()?,
+                },
+                end: TextPoint {
+                    sentence: u32::try_from(a[2].as_u64()?).ok()?,
+                    offset: u32::try_from(a[3].as_u64()?).ok()?,
+                },
             })
         })
         .collect()

@@ -133,10 +133,13 @@ impl YuyueCore {
         if words.is_empty() {
             return Ok(Vec::new());
         }
-        let mut form_of: HashMap<String, usize> = HashMap::new();
+        let mut form_of: HashMap<String, Vec<usize>> = HashMap::new();
         for (i, w) in words.iter().enumerate() {
             for f in forms(&w.to_lowercase()) {
-                form_of.entry(f).or_insert(i);
+                let targets = form_of.entry(f).or_default();
+                if !targets.contains(&i) {
+                    targets.push(i);
+                }
             }
         }
         let mut counts = vec![(0u32, 0u32); words.len()];
@@ -148,8 +151,10 @@ impl YuyueCore {
             let manifest = self.manifest(&book.id)?;
             let mut here = vec![0u32; words.len()];
             visit_words(&dir, &manifest, |word| {
-                if let Some(&i) = form_of.get(&word) {
-                    here[i] += 1;
+                if let Some(indices) = form_of.get(&word) {
+                    for &i in indices {
+                        here[i] += 1;
+                    }
                 }
             });
             for (i, n) in here.into_iter().enumerate() {
@@ -256,9 +261,7 @@ pub(crate) fn latin_words(text: &str) -> Vec<String> {
     out
 }
 
-fn is_cjk(c: char) -> bool {
-    matches!(c as u32, 0x3040..=0x30FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0xAC00..=0xD7AF | 0x20000..=0x2FA1F)
-}
+use crate::text::is_cjk;
 
 /// A word and its usual English inflections: fortune → fortunes, fortuned…; fix → fixes,
 /// fixed, fixing; carry → carries, carried; love → loving.

@@ -34,12 +34,7 @@ fn index_key(book_id: &str, digest: &str) -> String {
     format!("term_index/{book_id}/{digest}")
 }
 
-fn is_cjk(ch: char) -> bool {
-    matches!(
-        ch as u32,
-        0x4E00..=0x9FFF | 0x3400..=0x4DBF | 0x3040..=0x30FF | 0xAC00..=0xD7AF
-    )
-}
+use crate::text::is_cjk;
 
 /// Extracts normalized index terms from a sentence or query:
 /// - CJK bigrams (2-char overlapping windows) for fast CJK substring lookup

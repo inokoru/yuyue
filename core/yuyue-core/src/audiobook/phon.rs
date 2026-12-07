@@ -35,32 +35,33 @@ pub struct Tok {
 fn intern(s: &str) -> u32 {
     static T: OnceLock<Mutex<HashMap<String, u32>>> = OnceLock::new();
     let mut t = T.get_or_init(|| Mutex::new(HashMap::new())).lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(&id) = t.get(s) {
+        return id;
+    }
     let n = t.len() as u32;
-    *t.entry(s.to_string()).or_insert(n)
+    t.insert(s.to_string(), n);
+    n
 }
 
 /// Front/back nasals, flat/curled tongues, n/l: one sound each.
 fn fuzzy(p: &str) -> String {
-    let mut s = p.replace('ü', "v");
-    for (a, b) in [("zh", "z"), ("ch", "c"), ("sh", "s")] {
-        if s.starts_with(a) {
-            s = format!("{b}{}", &s[a.len()..]);
-        }
+    let mut s = if p.contains('ü') { p.replace('ü', "v") } else { p.to_string() };
+    if s.starts_with("zh") || s.starts_with("ch") || s.starts_with("sh") {
+        s.remove(1);
     }
     if s.starts_with('l') {
-        s = format!("n{}", &s[1..]);
+        s.replace_range(0..1, "n");
     }
-    for (a, b) in [("ing", "in"), ("eng", "en"), ("ang", "an")] {
-        if s.ends_with(a) && !s.ends_with("iang") && !s.ends_with("uang") {
-            s = format!("{}{b}", &s[..s.len() - a.len()]);
-        }
+    if (s.ends_with("ing") || s.ends_with("eng") || s.ends_with("ang"))
+        && !s.ends_with("iang")
+        && !s.ends_with("uang")
+    {
+        s.pop();
     }
     s
 }
 
-fn is_han(c: char) -> bool {
-    ('\u{4e00}'..='\u{9fff}').contains(&c) || ('\u{3400}'..='\u{4dbf}').contains(&c)
-}
+use crate::text::is_han;
 
 const LIGHT: &str = "啊呀呢吧嘛哦哇啦呐儿";
 const ZH_DIGITS: &str = "零〇一二两三四五六七八九";
@@ -116,44 +117,45 @@ pub fn zh_number(run: &str) -> String {
     (total + section + num).to_string()
 }
 
+fn small_en_num(w: &str) -> Option<u64> {
+    Some(match w {
+        "zero" | "oh" => 0,
+        "one" => 1,
+        "two" => 2,
+        "three" => 3,
+        "four" => 4,
+        "five" => 5,
+        "six" => 6,
+        "seven" => 7,
+        "eight" => 8,
+        "nine" => 9,
+        "ten" => 10,
+        "eleven" => 11,
+        "twelve" => 12,
+        "thirteen" => 13,
+        "fourteen" => 14,
+        "fifteen" => 15,
+        "sixteen" => 16,
+        "seventeen" => 17,
+        "eighteen" => 18,
+        "nineteen" => 19,
+        "twenty" => 20,
+        "thirty" => 30,
+        "forty" => 40,
+        "fifty" => 50,
+        "sixty" => 60,
+        "seventy" => 70,
+        "eighty" => 80,
+        "ninety" => 90,
+        _ => return None,
+    })
+}
+
 /// English number words as digits: twenty-one → 21, nineteen seventy-eight → 1978 (as pairs).
 fn en_number(words: &[&str]) -> Option<(String, usize)> {
-    let small = |w: &str| -> Option<u64> {
-        Some(match w {
-            "zero" | "oh" => 0,
-            "one" => 1,
-            "two" => 2,
-            "three" => 3,
-            "four" => 4,
-            "five" => 5,
-            "six" => 6,
-            "seven" => 7,
-            "eight" => 8,
-            "nine" => 9,
-            "ten" => 10,
-            "eleven" => 11,
-            "twelve" => 12,
-            "thirteen" => 13,
-            "fourteen" => 14,
-            "fifteen" => 15,
-            "sixteen" => 16,
-            "seventeen" => 17,
-            "eighteen" => 18,
-            "nineteen" => 19,
-            "twenty" => 20,
-            "thirty" => 30,
-            "forty" => 40,
-            "fifty" => 50,
-            "sixty" => 60,
-            "seventy" => 70,
-            "eighty" => 80,
-            "ninety" => 90,
-            _ => return None,
-        })
-    };
     // A year read in pairs: nineteen seventy-eight → 1978, twenty twenty → 2020.
     let pair = |w: &str| -> Option<u64> {
-        let v: Option<u64> = w.split('-').map(small).sum();
+        let v: Option<u64> = w.split('-').map(small_en_num).sum();
         v.filter(|x| (10..100).contains(x))
     };
     if words.len() >= 2
@@ -162,7 +164,7 @@ fn en_number(words: &[&str]) -> Option<(String, usize)> {
                 // "nineteen seventy" + "eight" as the next word.
                 let mut b = b;
                 let mut n = 2;
-                if b % 10 == 0 && b > 0 && let Some(c) = words.get(2).and_then(|w| small(w)).filter(|c| *c < 10 && *c > 0) {
+                if b % 10 == 0 && b > 0 && let Some(c) = words.get(2).and_then(|w| small_en_num(w)).filter(|c| *c < 10 && *c > 0) {
                     b += c;
                     n = 3;
                 }
@@ -176,7 +178,7 @@ fn en_number(words: &[&str]) -> Option<(String, usize)> {
         let mut v = 0u64;
         let mut ok = true;
         for p in &parts {
-            match small(p) {
+            match small_en_num(p) {
                 Some(x) => v += x,
                 None => ok = false,
             }
@@ -227,10 +229,23 @@ fn push_digits(out: &mut Vec<Tok>, digits: &str, src: u32) {
 
 /// The sounds of `text`.
 pub fn phon(text: &str, chinese: bool) -> Vec<Tok> {
-    let simple: Vec<char> = zhconv::zhconv(text, zhconv::Variant::ZhHans).chars().collect();
-    let original: Vec<char> = text.chars().collect();
-    let chars = if simple.len() == original.len() { simple } else { original };
-    let mut out = Vec::new();
+    let chars: Vec<char> = if text.is_ascii() {
+        text.chars().collect()
+    } else {
+        let simple: Vec<char> = zhconv::zhconv(text, zhconv::Variant::ZhHans).chars().collect();
+        let original: Vec<char> = text.chars().collect();
+        if simple.len() == original.len() { simple } else { original }
+    };
+    let mut out = Vec::with_capacity(chars.len() / 4);
+    let mut local_intern: HashMap<String, u32> = HashMap::new();
+    let mut intern_fast = |s: &str| -> u32 {
+        if let Some(&id) = local_intern.get(s) {
+            return id;
+        }
+        let id = intern(s);
+        local_intern.insert(s.to_string(), id);
+        id
+    };
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
@@ -263,14 +278,15 @@ pub fn phon(text: &str, chinese: bool) -> Vec<Tok> {
             let mut keys: Vec<u32> = Vec::new();
             if let Some(m) = c.to_pinyin_multi() {
                 for p in m {
-                    let k = intern(&fuzzy(p.plain()));
+                    let k = intern_fast(&fuzzy(p.plain()));
                     if !keys.contains(&k) {
                         keys.push(k);
                     }
                 }
             }
             if keys.is_empty() {
-                let k = intern(&c.to_string());
+                let mut buf = [0u8; 4];
+                let k = intern_fast(c.encode_utf8(&mut buf));
                 keys.push(k);
             }
             out.push(Tok { key: keys[0], keys, src: i as u32, light: LIGHT.contains(c), word: None });
@@ -282,46 +298,67 @@ pub fn phon(text: &str, chinese: bool) -> Vec<Tok> {
             while i < chars.len() && (chars[i].is_alphabetic() || chars[i] == '\'' || chars[i] == '’' || (chars[i] == '-' && i + 1 < chars.len() && chars[i + 1].is_alphabetic())) {
                 i += 1;
             }
-            let w: String = chars[start..i].iter().collect::<String>().to_lowercase().replace('’', "'");
-            // Number words: take the whole run.
-            let mut ahead: Vec<String> = vec![w.clone()];
-            let mut j = i;
-            loop {
-                let mut k = j;
-                while k < chars.len() && chars[k] == ' ' {
-                    k += 1;
+            let mut w = String::with_capacity(i - start);
+            for &ch in &chars[start..i] {
+                if ch == '’' {
+                    w.push('\'');
+                } else if ch.is_ascii() {
+                    w.push(ch.to_ascii_lowercase());
+                } else {
+                    w.extend(ch.to_lowercase());
                 }
-                let s0 = k;
-                while k < chars.len() && (chars[k].is_alphabetic() || chars[k] == '-') {
-                    k += 1;
-                }
-                if s0 == k || ahead.len() > 8 {
-                    break;
-                }
-                ahead.push(chars[s0..k].iter().collect::<String>().to_lowercase());
-                j = k;
             }
-            let refs: Vec<&str> = ahead.iter().map(String::as_str).collect();
-            if let Some((digits, n)) = en_number(&refs) {
-                // Advance past the n words used.
-                let mut k = start;
-                let mut seen = 0;
-                while k < chars.len() && seen < n {
-                    while k < chars.len() && !chars[k].is_alphabetic() {
+            // Fast guard: only build the 9-word lookahead when `w` can start an English number phrase.
+            let could_be_num = w.split('-').all(|p| small_en_num(p).is_some());
+            if could_be_num {
+                let mut ahead: Vec<String> = vec![w.clone()];
+                let mut j = i;
+                loop {
+                    let mut k = j;
+                    while k < chars.len() && chars[k] == ' ' {
                         k += 1;
                     }
+                    let s0 = k;
                     while k < chars.len() && (chars[k].is_alphabetic() || chars[k] == '-') {
                         k += 1;
                     }
-                    seen += 1;
+                    if s0 == k || ahead.len() > 8 {
+                        break;
+                    }
+                    let mut nw = String::with_capacity(k - s0);
+                    for &ch in &chars[s0..k] {
+                        if ch.is_ascii() {
+                            nw.push(ch.to_ascii_lowercase());
+                        } else {
+                            nw.extend(ch.to_lowercase());
+                        }
+                    }
+                    ahead.push(nw);
+                    j = k;
                 }
-                push_digits(&mut out, &digits, start as u32);
-                i = k;
-                continue;
+                let refs: Vec<&str> = ahead.iter().map(String::as_str).collect();
+                if let Some((digits, n)) = en_number(&refs) {
+                    // Advance past the n words used.
+                    let mut k = start;
+                    let mut seen = 0;
+                    while k < chars.len() && seen < n {
+                        while k < chars.len() && !chars[k].is_alphabetic() {
+                            k += 1;
+                        }
+                        while k < chars.len() && (chars[k].is_alphabetic() || chars[k] == '-') {
+                            k += 1;
+                        }
+                        seen += 1;
+                    }
+                    push_digits(&mut out, &digits, start as u32);
+                    i = k;
+                    continue;
+                }
             }
             let w = ABBR.iter().find(|(a, _)| *a == w && chars.get(i) == Some(&'.')).map(|(_, b)| b.to_string()).unwrap_or(w);
-            let k = intern(&w);
-            out.push(Tok { keys: vec![k], key: k, src: start as u32, light: ["a", "the", "uh", "um"].contains(&w.as_str()), word: Some(w) });
+            let k = intern_fast(&w);
+            let light = matches!(w.as_str(), "a" | "the" | "uh" | "um");
+            out.push(Tok { keys: vec![k], key: k, src: start as u32, light, word: Some(w) });
             continue;
         }
         i += 1;
@@ -340,20 +377,33 @@ pub fn same(a: &Tok, b: &Tok) -> bool {
     }
 }
 
+/// Zero-allocation O(min(|a|, |b|)) check for Levenshtein edit distance <= 1.
 fn near(a: &str, b: &str) -> bool {
-    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
-    if a.len().abs_diff(b.len()) > 1 {
-        return false;
-    }
-    let mut prev: Vec<usize> = (0..=b.len()).collect();
-    for i in 1..=a.len() {
-        let mut cur = vec![i; b.len() + 1];
-        for j in 1..=b.len() {
-            cur[j] = (prev[j] + 1).min(cur[j - 1] + 1).min(prev[j - 1] + (a[i - 1] != b[j - 1]) as usize);
+    let mut ai = a.chars();
+    let mut bi = b.chars();
+    loop {
+        match (ai.next(), bi.next()) {
+            (Some(ca), Some(cb)) if ca == cb => continue,
+            (None, None) => return true,
+            (Some(_), None) => return ai.next().is_none(),
+            (None, Some(_)) => return bi.next().is_none(),
+            (Some(ca), Some(cb)) => {
+                // Substitution, deletion from a, or insertion into a: remaining tails must match.
+                let tail_a = ai.as_str();
+                let tail_b = bi.as_str();
+                if tail_a == tail_b {
+                    return true;
+                }
+                let mut ca_tail = tail_a.chars();
+                let mut cb_tail = tail_b.chars();
+                // Deletion from `a`: `cb` + `tail_b` == `tail_a`
+                let del_a = ca_tail.next() == Some(cb) && ca_tail.as_str() == tail_b;
+                // Deletion from `b`: `ca` + `tail_a` == `tail_b`
+                let del_b = cb_tail.next() == Some(ca) && cb_tail.as_str() == tail_a;
+                return del_a || del_b;
+            }
         }
-        prev = cur;
     }
-    prev[b.len()] <= 1
 }
 
 #[cfg(test)]

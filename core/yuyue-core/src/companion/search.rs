@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use crate::api::Position;
 use crate::companion::coverage::{BookTextSnapshot, safe_section_label};
 use crate::companion::index::{TermIndex, candidate_sections_in_authorized};
-use crate::companion::span::{TextSpan, slice_span_with_points, span_contains_point};
+use crate::companion::span::{TextSpan, clamp_span, slice_span_with_points, span_contains_point};
 use crate::companion::structure::{authorized_subheading_for, format_span_markdown};
 use crate::notes::TextPoint;
 
@@ -141,12 +141,7 @@ pub(crate) fn query_tokens(query: &str) -> Vec<String> {
     tokens
 }
 
-fn is_cjk(ch: char) -> bool {
-    matches!(
-        ch as u32,
-        0x4E00..=0x9FFF | 0x3400..=0x4DBF | 0x3040..=0x30FF | 0xAC00..=0xD7AF
-    )
-}
+use crate::text::is_cjk;
 
 fn proximity_bonus(section: u32, sentence: u32, anchor: Option<Position>) -> i32 {
     let Some(a) = anchor else { return 0 };
@@ -283,10 +278,17 @@ pub(crate) fn search_authorized_detailed(
                     let b1 = b0 + q_norm.len();
                     let c0 = byte_to_char[b0];
                     let c1 = byte_to_char[b1.min(byte_to_char.len() - 1)].max(c0 + 1).min(orig_chars.len());
-                    let hit_span = TextSpan {
+                    let raw_span = TextSpan {
                         section: sec,
                         start: points[c0],
                         end: points[c1],
+                    };
+                    let Some(hit_span) = clamp_span(sec, raw_span, sents) else {
+                        search_from = b1.max(search_from + 1);
+                        if search_from >= norm.len() {
+                            break;
+                        }
+                        continue;
                     };
                     let preview = build_preview(&orig_chars, c0, c1);
                     let score = base_score + proximity_bonus(sec, hit_span.start.sentence, anchor);
@@ -340,10 +342,14 @@ pub(crate) fn search_authorized_detailed(
                         j += 1;
                     }
                     let matched = distinct.len() as i32;
-                    let hit_span = TextSpan {
+                    let raw_span = TextSpan {
                         section: sec,
                         start: points[start_c],
                         end: points[end_c.min(orig_chars.len())],
+                    };
+                    let Some(hit_span) = clamp_span(sec, raw_span, sents) else {
+                        i = j;
+                        continue;
                     };
                     let score = matched * 200 + proximity_bonus(sec, hit_span.start.sentence, anchor);
                     let preview = build_preview(&orig_chars, start_c, end_c);
@@ -369,16 +375,26 @@ pub(crate) fn search_authorized_detailed(
             .then_with(|| a.span.start.cmp(&b.span.start))
     });
 
-    // Deduplicate all authorized hits first so per-section counts reflect true authorized occurrences.
-    let mut all_deduped: Vec<ScopedSearchHit> = Vec::new();
+    // Deduplicate all authorized hits in O(H) via (section, sentence) buckets so per-section
+    // counts reflect exact authorized occurrences without O(H^2) scanning.
+    let mut all_deduped: Vec<ScopedSearchHit> = Vec::with_capacity(candidates.len());
+    let mut buckets: std::collections::HashMap<(u32, u32), Vec<usize>> = std::collections::HashMap::new();
     for hit in candidates {
-        let too_close = all_deduped.iter().any(|kept| {
-            kept.section == hit.section
-                && kept.span.start.sentence.abs_diff(hit.span.start.sentence) <= 1
-                && kept.preview == hit.preview
-        });
+        let sec = hit.section;
+        let sent = hit.span.start.sentence;
+        let mut too_close = false;
+        for near_sent in sent.saturating_sub(1)..=sent.saturating_add(1) {
+            if let Some(idxs) = buckets.get(&(sec, near_sent)) {
+                if idxs.iter().any(|&idx| all_deduped[idx].preview == hit.preview) {
+                    too_close = true;
+                    break;
+                }
+            }
+        }
         if !too_close {
+            let idx = all_deduped.len();
             all_deduped.push(hit);
+            buckets.entry((sec, sent)).or_default().push(idx);
         }
     }
 
@@ -425,16 +441,21 @@ pub(crate) fn search_authorized_detailed(
 /// hit score, then re-sorts by `(score desc, section asc, start asc)` so `hits[0]` is always the
 /// overall highest-scoring match.
 fn select_diverse_top_hits(all_deduped: Vec<ScopedSearchHit>, limit: usize) -> Vec<ScopedSearchHit> {
-    use std::collections::VecDeque;
+    use std::collections::{HashMap, VecDeque};
 
     let mut groups: Vec<(u32, VecDeque<ScopedSearchHit>)> = Vec::new();
+    let mut sec_to_group: HashMap<u32, usize> = HashMap::new();
     for hit in all_deduped {
-        if let Some((_, q)) = groups.iter_mut().find(|(sec, _)| *sec == hit.section) {
-            q.push_back(hit);
+        if let Some(&gi) = sec_to_group.get(&hit.section) {
+            let q = &mut groups[gi].1;
+            if q.len() < limit {
+                q.push_back(hit);
+            }
         } else {
-            let mut q = VecDeque::new();
             let sec = hit.section;
+            let mut q = VecDeque::with_capacity(limit);
             q.push_back(hit);
+            sec_to_group.insert(sec, groups.len());
             groups.push((sec, q));
         }
     }
@@ -521,12 +542,28 @@ pub(crate) fn read_authorized_passage(
 
     let (lo, hi) = match direction {
         ReadDirection::Forward => {
-            let start = focus_ci.min(total_chars);
+            let mut start = focus_ci.min(total_chars);
+            // Skip a synthetic inter-sentence ASCII space sitting right at `focus_ci` so a small
+            // `max_chars` (e.g. 1) never slices an empty gap between two sentences.
+            if start < total_chars
+                && chars[start] == ' '
+                && points[start].sentence < points[start + 1].sentence
+                && points[start + 1].offset == 0
+            {
+                start += 1;
+            }
             let end = (start + max_chars).min(total_chars);
             (start, end)
         }
         ReadDirection::Backward => {
-            let end = focus_ci.min(total_chars);
+            let mut end = focus_ci.min(total_chars);
+            if end > 0
+                && chars[end - 1] == ' '
+                && points[end - 1].sentence < points[end].sentence
+                && points[end].offset == 0
+            {
+                end -= 1;
+            }
             let start = end.saturating_sub(max_chars);
             (start, end)
         }
@@ -540,11 +577,22 @@ pub(crate) fn read_authorized_passage(
                 if end - start < max_chars {
                     start = end.saturating_sub(max_chars);
                 }
-                // Snap inward slightly to sentence boundaries if available without losing focus.
-                while start > 0 && start < focus_ci && points[start].sentence == points[start - 1].sentence && points[start].offset != 0 {
+                // Snap inward slightly to sentence boundaries (both ASCII spaced & CJK direct joins)
+                // without losing focus.
+                while start > 0
+                    && start < focus_ci
+                    && points[start].sentence == points[start - 1].sentence
+                    && points[start].offset != 0
+                    && (start + 1 >= points.len() || points[start + 1].sentence == points[start].sentence)
+                {
                     start += 1;
                 }
-                while end < total_chars && end > focus_ci + 1 && points[end].sentence == points[end - 1].sentence && points[end - 1].offset != 0 {
+                while end < total_chars
+                    && end > focus_ci + 1
+                    && points[end].sentence == points[end - 1].sentence
+                    && points[end - 1].offset != 0
+                    && (end + 1 >= points.len() || points[end + 1].sentence == points[end].sentence)
+                {
                     // Keep at least a reasonable window.
                     if end - start <= max_chars / 2 {
                         break;
@@ -560,11 +608,12 @@ pub(crate) fn read_authorized_passage(
         return None;
     }
 
-    let slice_span = TextSpan {
+    let raw_slice_span = TextSpan {
         section,
         start: points[lo],
         end: points[hi],
     };
+    let slice_span = clamp_span(section, raw_slice_span, sents)?;
     let structure = text.section_structure(section as usize);
     let formatted = format_span_markdown(sents, &structure, &slice_span);
     let slice_text: String = if formatted.is_empty() {

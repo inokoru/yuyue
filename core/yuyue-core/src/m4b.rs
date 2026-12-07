@@ -320,14 +320,21 @@ fn with_chapter_track(moov: &[u8], marks: &[AudioMark], use_co64: bool) -> (Vec<
     let (scale, duration) = if v1 { (be32(mvhd, 20).unwrap_or(1000), be64(mvhd, 24).unwrap_or(0)) } else { (be32(mvhd, 12).unwrap_or(1000), be32(mvhd, 16).unwrap_or(0) as u64) };
     let next_at = if v1 { 108 } else { 96 };
     let id = be32(mvhd, next_at).unwrap_or(2).max(2);
-    let total_ms = duration * 1000 / scale.max(1) as u64;
+    let total_ms = ((duration as u128 * 1000) / scale.max(1) as u128).min(u64::MAX as u128) as u64;
     // The samples: a length, the title, and encd saying it's UTF-8.
     let mut texts = Vec::new();
     let mut sizes = Vec::new();
     let mut deltas = Vec::new();
     for (i, mk) in marks.iter().enumerate() {
         let t = mk.title.clone().unwrap_or_default();
-        let b = t.as_bytes();
+        let mut b = t.as_bytes();
+        if b.len() > u16::MAX as usize {
+            let mut end = u16::MAX as usize;
+            while end > 0 && !t.is_char_boundary(end) {
+                end -= 1;
+            }
+            b = &b[..end];
+        }
         let mut sample = (b.len() as u16).to_be_bytes().to_vec();
         sample.extend_from_slice(b);
         sample.extend_from_slice(&[0, 0, 0, 12, b'e', b'n', b'c', b'd', 0, 0, 1, 0]);
@@ -454,36 +461,56 @@ fn quicktime(f: &mut File, moov: &[u8]) -> Result<Vec<AudioMark>> {
         return Ok(Vec::new());
     }
     // Each sample's start, from the run lengths of durations.
+    const MAX_CHAPTER_SAMPLES: usize = 100_000;
     let mut starts = Vec::new();
     if let Some(stts) = child(stbl, b"stts") {
         let mut t = 0u64;
-        for i in 0..be32(stts, 4).unwrap_or(0) as usize {
+        let max_entries = stts.len().saturating_sub(8) / 8;
+        let count = (be32(stts, 4).unwrap_or(0) as usize).min(max_entries);
+        for i in 0..count {
             let (Some(n), Some(d)) = (be32(stts, 8 + i * 8), be32(stts, 12 + i * 8)) else { break };
             for _ in 0..n.min(10_000) {
+                if starts.len() >= MAX_CHAPTER_SAMPLES {
+                    break;
+                }
                 starts.push(t);
-                t += d as u64;
+                t = t.saturating_add(d as u64);
+            }
+            if starts.len() >= MAX_CHAPTER_SAMPLES {
+                break;
             }
         }
     }
     // Each sample's place in the file: chunks from stco/co64, samples per chunk from stsc,
-    // sizes from stsz.
+    // sizes from stsz. Cap counts by actual box payload length to prevent OOM / DoS on corrupt boxes.
     let chunks: Vec<u64> = if let Some(c) = child(stbl, b"stco") {
-        (0..be32(c, 4).unwrap_or(0) as usize).filter_map(|i| be32(c, 8 + i * 4).map(u64::from)).collect()
+        let count = (be32(c, 4).unwrap_or(0) as usize).min(c.len().saturating_sub(8) / 4).min(MAX_CHAPTER_SAMPLES);
+        (0..count).filter_map(|i| be32(c, 8 + i * 4).map(u64::from)).collect()
     } else if let Some(c) = child(stbl, b"co64") {
-        (0..be32(c, 4).unwrap_or(0) as usize).filter_map(|i| be64(c, 8 + i * 8)).collect()
+        let count = (be32(c, 4).unwrap_or(0) as usize).min(c.len().saturating_sub(8) / 8).min(MAX_CHAPTER_SAMPLES);
+        (0..count).filter_map(|i| be64(c, 8 + i * 8)).collect()
     } else {
         Vec::new()
     };
     let sizes: Vec<u32> = match child(stbl, b"stsz") {
         Some(s) => {
             let fixed = be32(s, 4).unwrap_or(0);
-            let n = be32(s, 8).unwrap_or(0) as usize;
-            if fixed > 0 { vec![fixed; n] } else { (0..n).filter_map(|i| be32(s, 12 + i * 4)).collect() }
+            let raw_n = be32(s, 8).unwrap_or(0) as usize;
+            if fixed > 0 {
+                let n = raw_n.min(starts.len().max(chunks.len())).min(MAX_CHAPTER_SAMPLES);
+                vec![fixed; n]
+            } else {
+                let n = raw_n.min(s.len().saturating_sub(12) / 4).min(MAX_CHAPTER_SAMPLES);
+                (0..n).filter_map(|i| be32(s, 12 + i * 4)).collect()
+            }
         }
         None => Vec::new(),
     };
     let runs: Vec<(u32, u32)> = child(stbl, b"stsc")
-        .map(|s| (0..be32(s, 4).unwrap_or(0) as usize).filter_map(|i| Some((be32(s, 8 + i * 12)?, be32(s, 12 + i * 12)?))).collect())
+        .map(|s| {
+            let count = (be32(s, 4).unwrap_or(0) as usize).min(s.len().saturating_sub(8) / 12).min(MAX_CHAPTER_SAMPLES);
+            (0..count).filter_map(|i| Some((be32(s, 8 + i * 12)?, be32(s, 12 + i * 12)?))).collect()
+        })
         .unwrap_or_default();
     let mut offsets = Vec::new();
     for (ci, &chunk) in chunks.iter().enumerate() {
@@ -492,7 +519,8 @@ fn quicktime(f: &mut File, moov: &[u8]) -> Result<Vec<AudioMark>> {
         for _ in 0..per {
             let Some(&size) = sizes.get(offsets.len()) else { break };
             offsets.push((at, size));
-            at += size as u64;
+            let Some(next) = at.checked_add(size as u64) else { break };
+            at = next;
         }
     }
     let mut out = Vec::new();

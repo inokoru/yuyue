@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 
-use crate::api::{BookSummary, YuyueCore, lock, now_ms};
+use crate::api::{BookSummary, YuyueCore, check_hex_id, lock, new_hex_id, now_ms};
 use crate::error::{CoreError, Result};
 use crate::store::Store;
 
@@ -78,7 +78,8 @@ pub(crate) fn collections_by_book(store: &Store, only: Option<&str>) -> Result<B
     if live.is_empty() {
         return Ok(out);
     }
-    store.visit_entities("member/", "member/\u{FFFF}", |entity, f| {
+    let upper = crate::store::prefix_upper("member/").unwrap();
+    store.visit_entities("member/", &upper, |entity, f| {
         let Some((c, b)) = entity.strip_prefix("member/").and_then(|r| r.split_once('/')) else { return };
         if only.is_none_or(|book| book == b) && f.get("in") == Some(&json!(true)) && live.contains_key(c) {
             out.entry(b.to_string()).or_default().push(c.to_string());
@@ -104,17 +105,8 @@ fn live_collections(store: &Store) -> Result<BTreeMap<String, (i64, String)>> {
         .collect())
 }
 
-fn new_id() -> String {
-    format!("{:016x}", getrandom::u64().unwrap_or_else(|_| now_ms() as u64 ^ (std::process::id() as u64) << 40))
-}
-
-fn check_id(id: &str) -> Result<()> {
-    if id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit()) {
-        Ok(())
-    } else {
-        Err(CoreError::not_found("collection"))
-    }
-}
+fn new_id() -> String { new_hex_id() }
+fn check_id(id: &str) -> Result<()> { check_hex_id(id, "collection") }
 
 fn clean_name(name: &str) -> Result<String> {
     let name = name.split_whitespace().collect::<Vec<_>>().join(" ");

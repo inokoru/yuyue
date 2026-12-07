@@ -24,14 +24,13 @@ use crate::companion::search::{
 };
 use crate::companion::span::{
     TextSpan, clamp_span, full_section_span, intersect_section_maps, normalize_spans,
-    sentence_span, slice_span, span_char_count, span_contains_span, span_covered_by_map,
-    union_spans,
+    scope_fingerprint_with_tag, slice_span, span_char_count, span_contains_span,
+    span_covered_by_map, union_spans,
 };
 use crate::companion::structure::{
     build_book_outline_block, build_section_skeleton, format_span_markdown,
 };
 use crate::companion::summary::load_authorized_chapter_summaries;
-use crate::epub::Kind;
 use crate::error::{CoreError, Result};
 use crate::notes::{Mark, TextPoint};
 
@@ -674,18 +673,7 @@ fn new_turn_id() -> String {
 }
 
 fn compute_scope_fingerprint(scope: CompanionScope, authorized: &BTreeMap<u32, Vec<TextSpan>>) -> String {
-    let mut hasher = blake3::Hasher::new();
-    hasher.update(&[scope as u8]);
-    for (sec, spans) in authorized {
-        hasher.update(&sec.to_le_bytes());
-        for sp in spans {
-            hasher.update(&sp.start.sentence.to_le_bytes());
-            hasher.update(&sp.start.offset.to_le_bytes());
-            hasher.update(&sp.end.sentence.to_le_bytes());
-            hasher.update(&sp.end.offset.to_le_bytes());
-        }
-    }
-    hasher.finalize().to_hex()[..16].to_string()
+    scope_fingerprint_with_tag(scope as u8, authorized)
 }
 
 fn full_book_authorized(text: &BookTextSnapshot) -> BTreeMap<u32, Vec<TextSpan>> {
@@ -890,14 +878,18 @@ impl YuyueCore {
             authorized.retain(|section, spans| {
                 let Some(anchor) = request.anchor else { return false };
                 if *section == anchor.section {
-                    let length = text.sentences.get(*section as usize)
-                        .and_then(|sentences| sentences.get(anchor.sentence as usize))
-                        .map_or(0, |sentence| super::span::utf16_len(sentence));
+                    let sents = text.sentences.get(*section as usize).map(Vec::as_slice).unwrap_or(&[]);
+                    let length = sents.get(anchor.sentence as usize).map_or(0, |sentence| super::span::utf16_len(sentence));
                     let end = TextPoint { sentence: anchor.sentence, offset: length };
-                    for span in spans.iter_mut() {
-                        span.end = span.end.min(end);
-                    }
-                    spans.retain(|span| !span.is_empty());
+                    let clipped: Vec<TextSpan> = spans
+                        .iter()
+                        .filter_map(|span| {
+                            let mut sp = *span;
+                            sp.end = sp.end.min(end);
+                            clamp_span(*section, sp, sents)
+                        })
+                        .collect();
+                    *spans = clipped;
                 }
                 *section <= anchor.section && !spans.is_empty()
             });
@@ -1730,17 +1722,20 @@ impl YuyueCore {
             }
         }
 
-        let section_limit = args.get("section").and_then(Value::as_u64).map(|v| v as u32);
-        let alias_key = combined_aliases.join(",");
-        let cache_key = format!(
-            "{}|{}|{}|{}|{}|{}",
-            turn.book_id,
-            turn.text.revision.digest,
-            turn.scope_fingerprint,
-            section_limit.map(|s| s.to_string()).unwrap_or_default(),
+        let section_limit = args.get("section").and_then(Value::as_u64).and_then(|v| u32::try_from(v).ok());
+        let anchor_key = turn.anchor.map(|a| (a.section, a.sentence));
+        let lower_aliases: Vec<String> = combined_aliases.iter().map(|a| a.to_lowercase()).collect();
+        let cache_key = serde_json::to_string(&(
+            &turn.book_id,
+            &turn.text.revision.digest,
+            &turn.scope_fingerprint,
+            section_limit,
+            anchor_key,
+            &turn.ui_lang,
             primary_query.to_lowercase(),
-            alias_key.to_lowercase()
-        );
+            &lower_aliases,
+        ))
+        .unwrap_or_default();
 
         let summary = {
             let cached = lock(&self.companion.search_cache).get(&cache_key).cloned();
@@ -1996,7 +1991,7 @@ impl YuyueCore {
                     .map(|(sec, pt)| (sec, pt, requested_dir)),
                 _ => None,
             }
-        } else if let Some(sec) = args.get("section").and_then(Value::as_u64).map(|v| v as u32) {
+        } else if let Some(sec) = args.get("section").and_then(Value::as_u64).and_then(|v| u32::try_from(v).ok()) {
             turn.authorized
                 .get(&sec)
                 .and_then(|spans| spans.first())
@@ -2293,17 +2288,4 @@ fn gather_plain_text_evidence(turn: &mut ActiveTurn, priors: &[&CompanionPriorTu
             }
         }
     }
-}
-
-/// Helper to build a single-sentence span (useful for TTS/audiobook completion).
-pub fn sentence_span_for_book(core: &YuyueCore, book_id: &str, section: u32, sentence: u32) -> Result<Option<TextSpan>> {
-    let text = load_book_text(core, book_id)?;
-    let Some(sents) = text.sentences.get(section as usize) else { return Ok(None) };
-    Ok(sentence_span(section, sentence, sents))
-}
-
-/// Returns true if a section in `manifest` is a linear text section.
-#[allow(dead_code)]
-pub(crate) fn is_linear_text(kind: Kind, linear: bool) -> bool {
-    linear && kind == Kind::Text
 }

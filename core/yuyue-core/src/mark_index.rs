@@ -263,9 +263,11 @@ fn escape_like(token: &str) -> String {
 
 fn tokenize_query(query: Option<&str>) -> Vec<String> {
     let Some(raw) = query else { return Vec::new() };
+    let mut seen = std::collections::HashSet::new();
     normalize_for_search(raw)
         .split_whitespace()
-        .filter(|t| !t.is_empty())
+        .filter(|t| !t.is_empty() && seen.insert((*t).to_string()))
+        .take(64)
         .map(escape_like)
         .collect()
 }
