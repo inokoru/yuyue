@@ -486,7 +486,7 @@ struct MacShelfView: View {
             if !closedGroups.contains("notes") {
                 // The phone's 笔记 tab icon.
                 sidebarRow(.notes, String(localized: "笔记"), "square.and.pencil", noteCount)
-                sidebarRow(.words, String(localized: "生词本"), "translate", wordCount)
+                sidebarRow(.words, String(localized: "生词本"), "asset.vocab", wordCount)
             }
             sidebarGroup(String(localized: "合集"), key: "collections")
             if !closedGroups.contains("collections") {

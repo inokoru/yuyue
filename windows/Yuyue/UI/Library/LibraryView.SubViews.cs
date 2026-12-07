@@ -2130,7 +2130,7 @@ public sealed partial class LibraryView
         if (filtered.Count == 0)
         {
             resultsHost.Children.Add(_words.Count == 0
-                ? BuildSubPageEmptyCard("还没有生词", "读外文书时点一个词，在释义卡片里点「加入生词本」，就记在这里，带着原句", dark)
+                ? BuildSubPageEmptyCard("还没有生词", "读外文书时点一个词，在释义卡片里点「加入生词本」，就记在这里，带着原句", dark, icon: "vocab")
                 : _wordsFilter == "known"
                     ? BuildSubPageEmptyCard("暂无已掌握的词", "将在学的词标为「已掌握」后移至此处", dark)
                     : BuildSubPageEmptyCard("已全部掌握", "新查的词加入生词本后会显示在这里", dark));
@@ -3192,9 +3192,22 @@ public sealed partial class LibraryView
         await dlgRef.ShowSafeAsync(_library.Prefs.Tint);
     }
 
-    private Border BuildSubPageEmptyCard(string title, string desc, bool dark)
+    private Border BuildSubPageEmptyCard(string title, string desc, bool dark, string? icon = null)
     {
         var p = ThemeHelper.Palette(dark);
+        var stack = new StackPanel
+        {
+            Spacing = 8,
+            HorizontalAlignment = HorizontalAlignment.Center,
+        };
+        if (!string.IsNullOrEmpty(icon))
+        {
+            var glyph = YYIcons.Make(icon, 28, ThemeHelper.Brush(p.T3));
+            glyph.Margin = new Thickness(0, 0, 0, 2);
+            stack.Children.Add(glyph);
+        }
+        stack.Children.Add(new TextBlock { Text = L10n.T(title), FontSize = 15.5, FontWeight = FontWeights.SemiBold, Foreground = ThemeHelper.Brush(p.T1), HorizontalAlignment = HorizontalAlignment.Center });
+        stack.Children.Add(new TextBlock { Text = L10n.T(desc), FontSize = 12.5, Foreground = ThemeHelper.Brush(p.T2), TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, MaxWidth = 420 });
         return new Border
         {
             CornerRadius = new CornerRadius(10),
@@ -3202,16 +3215,7 @@ public sealed partial class LibraryView
             BorderBrush = ThemeHelper.Brush(p.Line),
             BorderThickness = new Thickness(1),
             Padding = new Thickness(32, 48, 32, 48),
-            Child = new StackPanel
-            {
-                Spacing = 8,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Children =
-                {
-                    new TextBlock { Text = L10n.T(title), FontSize = 15.5, FontWeight = FontWeights.SemiBold, Foreground = ThemeHelper.Brush(p.T1), HorizontalAlignment = HorizontalAlignment.Center },
-                    new TextBlock { Text = L10n.T(desc), FontSize = 12.5, Foreground = ThemeHelper.Brush(p.T2), TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, MaxWidth = 420 },
-                },
-            },
+            Child = stack,
         };
     }
 }

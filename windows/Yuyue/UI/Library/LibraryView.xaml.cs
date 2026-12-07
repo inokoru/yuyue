@@ -491,7 +491,7 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
         AddNavItem(NavLibraryStack, "audio", "headphones", "有声", audioCount);
 
         AddNavItem(NavNotesStack, "notes", "square.and.pencil", "笔记", notesCount);
-        AddNavItem(NavNotesStack, "words", "a-wen", "生词本", _words.Count);
+        AddNavItem(NavNotesStack, "words", "vocab", "生词本", _words.Count);
 
         AddNavItem(NavCollectionsStack, "collections", "stack", "合集", _collections.Count);
         var orderedCols = GetOrderedCollections();

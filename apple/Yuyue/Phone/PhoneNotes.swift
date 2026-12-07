@@ -1715,7 +1715,15 @@ struct PhoneWords: View {
         Group {
             if words.isEmpty {
                 ContentUnavailableView {
-                    Label("还没有生词", systemImage: "character.book.closed")
+                    Label {
+                        Text("还没有生词")
+                    } icon: {
+                        Image("vocab")
+                            .resizable()
+                            .renderingMode(.template)
+                            .scaledToFit()
+                            .frame(width: 40, height: 40)
+                    }
                 } description: {
                     Text("读外文书时点一个词，在释义卡片里点“加入生词本”，就记在这里，带着原句")
                 }
