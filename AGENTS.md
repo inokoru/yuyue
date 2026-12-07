@@ -17,7 +17,13 @@
    - 若因外部协议缺失确实必须对英文标签做有限匹配，必须使用词边界（如 `\b` 或 `(?:^|[^a-z])...(?:[^a-z]|$)`），禁止裸 `contains("ad" / "man" / "b")` 这类会误伤正常单词的子串匹配。
 
 5. **稳定标识与映射禁止使用进程内随机哈希**
-   - 禁止用 Swift `hashValue` 或 .NET `string.GetHashCode()` 做稳定 ID、角色音色分配或确定性种子；改用稳定业务键、顺序索引或确定性哈希（FNV-1a / SHA-256）。
+   - 见 Enforcement 表。
 
 6. **修启发式误判先做减法，禁止拿更长词表“打地鼠”**
    - 当某条关键词猜测出现误判时，优先选择**删除猜测、改用结构化字段/状态码，或交给模型/用户处理**，而不是继续往硬编码词表里追加更多同义词或例外列表。
+
+## Enforcement
+
+| Mistake | What stops it |
+|---|---|
+| 用 Swift `hashValue` 或 .NET `GetHashCode()` 做稳定 ID、角色音色或确定性种子 | `node scripts/check-stable-ids.mjs`。改用业务键、顺序索引或 FNV-1a / SHA-256。相等性实现里的 `StringComparer.GetHashCode` 除外 |

@@ -108,6 +108,10 @@ jobs:
         run: |
           out=$(python3 scripts/l10n-android-missing.py)
           [ "$out" = "{}" ] || { echo "Android 缺英文（填进 extra-en.json）："; echo "$out"; exit 1; }
+      - name: 稳定 ID 不用进程内哈希
+        run: |
+          node scripts/check-stable-ids.mjs
+          node scripts/check-stable-ids.mjs --expect-hits scripts/fixtures/stable-id-regressions
 
   android:
     name: Android 编译
