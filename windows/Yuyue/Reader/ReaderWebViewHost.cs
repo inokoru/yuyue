@@ -44,6 +44,30 @@ public sealed class ReaderWebViewHost : IDisposable
 
     private static readonly object EnvLock = new();
     private static Task<CoreWebView2Environment>? _sharedEnvTask;
+    private static readonly Dictionary<string, string> s_userDataDirOverrides = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Registers an explicit WebView2 <c>UserDataFolder</c> for a given library <paramref name="dataDir"/>
+    /// (used in portable mode so browser runtime cache lives in <c>%TEMP%</c> instead of the portable folder).
+    /// </summary>
+    public static void RegisterUserDataDir(string dataDir, string userDataDir)
+    {
+        if (string.IsNullOrWhiteSpace(dataDir) || string.IsNullOrWhiteSpace(userDataDir)) return;
+        lock (EnvLock)
+        {
+            s_userDataDirOverrides[dataDir] = userDataDir;
+        }
+    }
+
+    internal static string ResolvePrimaryUserDataDir(string dataDir)
+    {
+        lock (EnvLock)
+        {
+            if (s_userDataDirOverrides.TryGetValue(dataDir, out var custom) && !string.IsNullOrWhiteSpace(custom))
+                return custom;
+        }
+        return Path.Combine(dataDir, "webview2");
+    }
     private static string? _sharedEnvBaseDataDir;
     private static string? _sharedEnvUserDataDir;
 
@@ -98,7 +122,7 @@ public sealed class ReaderWebViewHost : IDisposable
             if (IsReusableEnvTask(_sharedEnvTask, _sharedEnvBaseDataDir, dataDir))
                 return _sharedEnvTask!;
 
-            string userDataDir = Path.Combine(dataDir, "webview2");
+            string userDataDir = ResolvePrimaryUserDataDir(dataDir);
             var task = CreateEnvironmentCoreAsync(userDataDir);
             _sharedEnvBaseDataDir = dataDir;
             _sharedEnvUserDataDir = userDataDir;
@@ -163,7 +187,7 @@ public sealed class ReaderWebViewHost : IDisposable
         string? tempDir = null,
         int? processId = null)
     {
-        string primary = Path.Combine(dataDir, "webview2");
+        string primary = ResolvePrimaryUserDataDir(dataDir);
         var results = new List<string>(2);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { primary };
 

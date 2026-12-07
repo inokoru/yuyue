@@ -37,6 +37,7 @@ public sealed class DevicePrefs
     public bool AutoCheckUpdates { get; set; } = true;
     public string UiLanguage { get; set; } = "system"; // system | zh-Hans | zh-Hant | en
     public string WatchedFolder { get; set; } = "";
+    public bool WatchedFolderLinkSource { get; set; } = false;
     public string ObsidianFolder { get; set; } = "";
     public List<string> PinnedCollectionIds { get; set; } = [];
 
@@ -519,6 +520,7 @@ public static class CompanionPromptsHelper
 public sealed class LibraryService : IDisposable
 {
     public YuyueCore Core { get; }
+    public LibraryLocationInfo Location { get; }
     public string DataDir { get; }
     public DevicePrefs Prefs { get; }
     public SecretStore Secrets { get; }
@@ -548,8 +550,12 @@ public sealed class LibraryService : IDisposable
 
     public LibraryService(string? customDataDir = null)
     {
-        DataDir = ResolveDataDir(customDataDir);
+        Location = ResolveLocation(customDataDir);
+        DataDir = Location.DataDir;
         Directory.CreateDirectory(DataDir);
+        Yuyue.Reader.ReaderWebViewHost.RegisterUserDataDir(
+            DataDir,
+            LibraryLocation.ResolveWebView2UserDataDir(Location));
         _prefsPath = Path.Combine(DataDir, "windows-prefs.json");
         bool firstLaunch = !File.Exists(_prefsPath);
         Prefs = LoadPrefs(_prefsPath);
@@ -620,6 +626,7 @@ public sealed class LibraryService : IDisposable
             {
                 await Task.Delay(3000).ConfigureAwait(false);
                 coreRef.PurgeDeleted(30L * 24 * 3600 * 1000);
+                coreRef.PruneSectionCache(50u, 300UL * 1024UL * 1024UL);
             }
             catch { }
         });
@@ -714,19 +721,12 @@ public sealed class LibraryService : IDisposable
         catch { /* ignore */ }
     }
 
-    private static string ResolveDataDir(string? customDataDir)
+    private static LibraryLocationInfo ResolveLocation(string? customDataDir)
     {
-        if (!string.IsNullOrWhiteSpace(customDataDir)) return customDataDir;
+        if (!string.IsNullOrWhiteSpace(customDataDir))
+            return new LibraryLocationInfo(Path.GetFullPath(customDataDir), LibraryLocationKind.CustomLocation, customDataDir);
 
-        var args = Environment.GetCommandLineArgs();
-        for (int i = 1; i < args.Length - 1; i++)
-        {
-            if (args[i] == "--library") return Path.GetFullPath(args[i + 1]);
-        }
-
-        return Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Yuyue");
+        return LibraryLocation.Resolve(Environment.GetCommandLineArgs());
     }
 
     // Books & Shelf
@@ -753,30 +753,48 @@ public sealed class LibraryService : IDisposable
 
     public async Task<BookSummary> ImportBookWithExtrasAsync(string filePath, string? fallbackTitle = null, string? fallbackAuthor = null, byte[]? fallbackCover = null, bool linkSource = false, string? resourceDir = null)
     {
-        string stem = Path.GetFileNameWithoutExtension(filePath);
-        string? cleanTitle = string.IsNullOrWhiteSpace(fallbackTitle) ? null : fallbackTitle.Trim();
-        string[] cleanAuthors = string.IsNullOrWhiteSpace(fallbackAuthor)
-            ? []
-            : fallbackAuthor.Split(['、', ',', '，', ';', '；', '/'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-
         var summary = await Task.Run(() =>
         {
             if (!string.IsNullOrWhiteSpace(resourceDir))
                 return linkSource ? Core.LinkBookInDir(filePath, resourceDir) : Core.ImportBookInDir(filePath, resourceDir);
             return linkSource ? Core.LinkBook(filePath) : Core.ImportBook(filePath);
         });
+        return await ApplyImportExtrasAsync(summary, Path.GetFileNameWithoutExtension(filePath), filePath, fallbackTitle, fallbackAuthor, fallbackCover);
+    }
+
+    public async Task<BookSummary> LinkZipEntryWithExtrasAsync(string archivePath, string entryName, uint entryIndex, string? fallbackTitle = null)
+    {
+        var summary = await Task.Run(() => Core.LinkZipEntry(archivePath, entryName, entryIndex));
+        return await ApplyImportExtrasAsync(summary, Path.GetFileNameWithoutExtension(entryName), null, fallbackTitle, null, null);
+    }
+
+    private async Task<BookSummary> ApplyImportExtrasAsync(
+        BookSummary summary,
+        string stem,
+        string? fallbackFilePath,
+        string? fallbackTitle,
+        string? fallbackAuthor,
+        byte[]? fallbackCover)
+    {
+        string? cleanTitle = string.IsNullOrWhiteSpace(fallbackTitle) ? null : fallbackTitle.Trim();
+        string[] cleanAuthors = string.IsNullOrWhiteSpace(fallbackAuthor)
+            ? []
+            : fallbackAuthor.Split(['、', ',', '，', ';', '；', '/'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
         if (summary.Format == BookFormat.Pdf)
         {
             if (summary.ReadMinutes != 0) return summary;
             try
             {
-                string orig = TryOriginalFile(summary.Id) ?? filePath;
-                var info = await PdfInfoReader.ReadAsync(orig);
-                string? title = string.IsNullOrWhiteSpace(info.Title) || info.Title == stem ? (cleanTitle ?? info.Title) : info.Title;
-                string[] authors = info.Authors.Length == 0 && cleanAuthors.Length > 0 ? cleanAuthors : info.Authors;
-                byte[]? cover = info.Cover ?? fallbackCover;
-                var merged = new PdfInfo(info.Pages, title, authors, info.Characters, cover);
-                summary = await Task.Run(() => Core.SetPdfInfo(summary.Id, merged));
+                string? orig = TryOriginalFile(summary.Id) ?? fallbackFilePath;
+                if (!string.IsNullOrEmpty(orig))
+                {
+                    var info = await PdfInfoReader.ReadAsync(orig);
+                    string? title = string.IsNullOrWhiteSpace(info.Title) || info.Title == stem ? (cleanTitle ?? info.Title) : info.Title;
+                    string[] authors = info.Authors.Length == 0 && cleanAuthors.Length > 0 ? cleanAuthors : info.Authors;
+                    var merged = new PdfInfo(info.Pages, title, authors, info.Characters, info.Cover ?? fallbackCover);
+                    summary = await Task.Run(() => Core.SetPdfInfo(summary.Id, merged));
+                }
             }
             catch { }
             return summary;
@@ -796,24 +814,26 @@ public sealed class LibraryService : IDisposable
         }
         if (string.IsNullOrEmpty(summary.CoverPath) && fallbackCover is { Length: > 0 })
         {
-            try
-            {
-                summary = await Task.Run(() => Core.SetCover(summary.Id, fallbackCover));
-            }
+            try { summary = await Task.Run(() => Core.SetCover(summary.Id, fallbackCover)); }
             catch { }
         }
         return summary;
     }
+
     public BookDetail GetBookDetail(string bookId) => Core.Book(bookId);
     public BookSummary EditBookInfo(string bookId, string title, string[] authors) => Core.EditBookInfo(bookId, title, authors);
     public BookSummary SetCover(string bookId, byte[] imageBytes) => Core.SetCover(bookId, imageBytes);
     public string? TryOriginalFile(string bookId) { try { return Core.OriginalFile(bookId); } catch { return null; } }
+    public string? TrySourceFile(string bookId) { try { return Core.SourceFile(bookId); } catch { return null; } }
+    public bool IsLinkedBook(string bookId) { try { return Core.IsLinkedBook(bookId); } catch { return false; } }
     public void DeleteBook(string bookId) => Core.DeleteBook(bookId);
     public IReadOnlyList<BookSummary> GetDeletedBooks() => Core.DeletedBooks();
     public BookSummary RestoreBook(string bookId) => Core.RestoreBook(bookId);
     public BookSummary KeepRecordOnly(string bookId) => Core.KeepRecordOnly(bookId);
     public void SetFinished(string bookId, bool finished) => Core.SetFinished(bookId, finished);
     public uint PurgeDeleted(long olderThanMs) => Core.PurgeDeleted(olderThanMs);
+    public SectionCacheStats GetSectionCacheStats() => Core.SectionCacheStats();
+    public SectionCacheCleanResult PruneSectionCache(uint maxBooks, ulong maxBytes) => Core.PruneSectionCache(maxBooks, maxBytes);
     public void SetStatus(string bookId, ReadingStatus status) => Core.SetStatus(bookId, status);
     public BookCollection CreateCollection(string name, string? bookId = null) => Core.CreateCollection(name, null, bookId);
     public void DeleteCollection(string collectionId) => Core.DeleteCollection(collectionId);

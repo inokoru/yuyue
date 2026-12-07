@@ -88,6 +88,15 @@ public sealed partial class LibraryView
         public string? Detail { get; set; }
     }
 
+    private sealed record PendingBookImport(
+        string DisplayName,
+        string? FilePath,
+        string? ResourceDir,
+        bool LinkSource,
+        string? ZipArchivePath = null,
+        string? ZipEntryName = null,
+        uint ZipEntryIndex = 0);
+
     public async Task ImportPathsAsync(IReadOnlyList<string> rawPaths, bool openFirst = false, string source = "picker", string? targetCollectionId = null, bool linkSource = false)
     {
         if (rawPaths.Count == 0) return;
@@ -110,19 +119,72 @@ public sealed partial class LibraryView
             : null;
 
         var audioCandidates = new List<string>();
-        var bookFiles = new List<string>();
-        var bookResourceDirs = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
-        var seenBookFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var bookItems = new List<PendingBookImport>();
+        var seenBookKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var failures = new List<(string FileName, string Reason)>();
         string? snapshotPath = null;
 
-        void AddBookFile(string filePath, string? resourceDir = null)
+        void AddBookFile(string filePath, string? resourceDir = null, bool link = false)
         {
-            if (seenBookFiles.Add(filePath))
+            if (seenBookKeys.Add("file:" + filePath))
             {
-                bookFiles.Add(filePath);
-                if (!string.IsNullOrWhiteSpace(resourceDir))
-                    bookResourceDirs[filePath] = resourceDir;
+                bookItems.Add(new PendingBookImport(
+                    DisplayName: Path.GetFileName(filePath),
+                    FilePath: filePath,
+                    ResourceDir: string.IsNullOrWhiteSpace(resourceDir) ? null : resourceDir,
+                    LinkSource: link));
+            }
+        }
+
+        void AddZipEntryLink(string archivePath, BookArchiveEntry entry)
+        {
+            string key = $"zip:{archivePath}|{entry.Entry}";
+            if (seenBookKeys.Add(key))
+            {
+                bookItems.Add(new PendingBookImport(
+                    DisplayName: entry.Name,
+                    FilePath: null,
+                    ResourceDir: null,
+                    LinkSource: true,
+                    ZipArchivePath: archivePath,
+                    ZipEntryName: entry.Entry,
+                    ZipEntryIndex: entry.Index));
+            }
+        }
+
+        async Task HandleZipArchiveAsync(string zipPath)
+        {
+            try
+            {
+                if (linkSource)
+                {
+                    var inspected = await Task.Run(() => _library.Core.InspectBookArchive(zipPath));
+                    if (inspected.HasAudio)
+                        audioCandidates.Add(zipPath);
+                    else if (inspected.Entries.Length == 0 && inspected.Failures.Length == 0)
+                        AddBookFile(zipPath, link: true);
+                    foreach (var entry in inspected.Entries)
+                        AddZipEntryLink(zipPath, entry);
+                    foreach (var failure in inspected.Failures)
+                        failures.Add((failure.Name, failure.Reason));
+                }
+                else
+                {
+                    string into = Path.Combine(archiveScratch, Guid.NewGuid().ToString("N"));
+                    var archive = await Task.Run(() => _library.Core.UnzipBooks(zipPath, into));
+                    if (archive.HasAudio)
+                        audioCandidates.Add(zipPath);
+                    else if (archive.Files.Length == 0 && archive.Failures.Length == 0)
+                        AddBookFile(zipPath, link: false);
+                    foreach (var book in archive.Files)
+                        AddBookFile(book, link: false);
+                    foreach (var failure in archive.Failures)
+                        failures.Add((failure.Name, failure.Reason));
+                }
+            }
+            catch (Exception ex)
+            {
+                failures.Add((Path.GetFileName(zipPath), FormatImportError(ex)));
             }
         }
 
@@ -142,6 +204,9 @@ public sealed partial class LibraryView
                     var dirEbooks = dirFiles
                         .Where(f => LibraryService.SupportedExtensions.Contains(Path.GetExtension(f).ToLowerInvariant()))
                         .ToList();
+                    var dirZips = dirFiles
+                        .Where(f => string.Equals(Path.GetExtension(f), ".zip", StringComparison.OrdinalIgnoreCase))
+                        .ToList();
                     bool hasAudio = dirFiles.Any(f =>
                     {
                         string fExt = Path.GetExtension(f).ToLowerInvariant();
@@ -153,13 +218,15 @@ public sealed partial class LibraryView
                         foreach (var eb in dirEbooks)
                         {
                             if (Path.GetExtension(eb).ToLowerInvariant() is not (".txt" or ".md" or ".markdown"))
-                                AddBookFile(eb, path);
+                                AddBookFile(eb, path, link: linkSource);
                         }
                     }
-                    else if (dirEbooks.Count > 0)
+                    else
                     {
                         foreach (var eb in dirEbooks)
-                            AddBookFile(eb, path);
+                            AddBookFile(eb, path, link: linkSource);
+                        foreach (var zip in dirZips)
+                            await HandleZipArchiveAsync(zip);
                     }
                 }
                 catch (Exception ex)
@@ -173,23 +240,7 @@ public sealed partial class LibraryView
             string ext = Path.GetExtension(path).ToLowerInvariant();
             if (ext == ".zip")
             {
-                try
-                {
-                    string into = Path.Combine(archiveScratch, Guid.NewGuid().ToString("N"));
-                    var archive = await Task.Run(() => _library.Core.UnzipBooks(path, into));
-                    if (archive.HasAudio)
-                        audioCandidates.Add(path);
-                    else if (archive.Files.Length == 0 && archive.Failures.Length == 0)
-                        AddBookFile(path);
-                    foreach (var book in archive.Files)
-                        AddBookFile(book);
-                    foreach (var failure in archive.Failures)
-                        failures.Add((failure.Name, failure.Reason));
-                }
-                catch (Exception ex)
-                {
-                    failures.Add((Path.GetFileName(path), FormatImportError(ex)));
-                }
+                await HandleZipArchiveAsync(path);
                 continue;
             }
             if (AudiobookImporter.IsAudiobookOrArchivePath(path))
@@ -198,10 +249,10 @@ public sealed partial class LibraryView
                 continue;
             }
             if (LibraryService.SupportedExtensions.Contains(ext))
-                AddBookFile(path);
+                AddBookFile(path, link: linkSource);
         }
 
-        if (snapshotPath is null && audioCandidates.Count == 0 && bookFiles.Count == 0)
+        if (snapshotPath is null && audioCandidates.Count == 0 && bookItems.Count == 0)
         {
             if (failures.Count > 0)
             {
@@ -260,7 +311,7 @@ public sealed partial class LibraryView
                 catch (Exception ex)
                 {
                     string reason = FormatImportError(ex);
-                    if (bookFiles.Count > 0)
+                    if (bookItems.Count > 0)
                         failures.Add((L10n.T("有声书"), reason));
                     else
                         ShowToast(L10n.T($"有声书导入失败：{reason}"));
@@ -272,7 +323,7 @@ public sealed partial class LibraryView
             }
         }
 
-        if (bookFiles.Count == 0)
+        if (bookItems.Count == 0)
         {
             if (failures.Count > 0)
             {
@@ -283,7 +334,7 @@ public sealed partial class LibraryView
         }
 
         var existingIds = new HashSet<string>(_library.GetBooks().Select(b => b.Id), StringComparer.OrdinalIgnoreCase);
-        var rows = bookFiles.Select(f => new ImportRowState { FileName = Path.GetFileName(f), Status = "pending" }).ToList();
+        var rows = bookItems.Select(item => new ImportRowState { FileName = item.DisplayName, Status = "pending" }).ToList();
         foreach (var (fn, reason) in failures)
             rows.Add(new ImportRowState { FileName = fn, Status = "failed", Detail = reason });
 
@@ -294,16 +345,27 @@ public sealed partial class LibraryView
         int newlyImported = 0;
         int alreadyExisted = 0;
 
-        for (int i = 0; i < bookFiles.Count; i++)
+        for (int i = 0; i < bookItems.Count; i++)
         {
+            var item = bookItems[i];
             rows[i].Status = "importing";
-            RenderImportProgressCard(rows, done: i, total: bookFiles.Count, newlyImported, alreadyExisted, failures.Count, targetColName, targetCollectionId, revealBook: null, finished: false);
+            RenderImportProgressCard(rows, done: i, total: bookItems.Count, newlyImported, alreadyExisted, failures.Count, targetColName, targetCollectionId, revealBook: null, finished: false);
             try
             {
-                // Archive entries must be copied into the library before their scratch files go away.
-                bool link = linkSource && !bookFiles[i].StartsWith(archiveScratch + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
-                bookResourceDirs.TryGetValue(bookFiles[i], out string? resDir);
-                var imported = await _library.ImportBookWithExtrasAsync(bookFiles[i], linkSource: link, resourceDir: resDir);
+                BookSummary imported;
+                if (item.ZipArchivePath is not null)
+                {
+                    imported = await _library.LinkZipEntryWithExtrasAsync(
+                        item.ZipArchivePath,
+                        item.ZipEntryName!,
+                        item.ZipEntryIndex);
+                }
+                else
+                {
+                    // Extracted archive entries must be copied into the library before their scratch files go away.
+                    bool link = item.LinkSource && !item.FilePath!.StartsWith(archiveScratch + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+                    imported = await _library.ImportBookWithExtrasAsync(item.FilePath!, linkSource: link, resourceDir: item.ResourceDir);
+                }
                 if (firstImportNotice is null)
                 {
                     var notice = _library.TakeImportNotice(imported.Id);
@@ -338,7 +400,7 @@ public sealed partial class LibraryView
             catch (Exception ex)
             {
                 string reason = FormatImportError(ex);
-                failures.Add((Path.GetFileName(bookFiles[i]), reason));
+                failures.Add((item.DisplayName, reason));
                 rows[i].Status = "failed";
                 rows[i].Detail = reason;
             }
@@ -348,7 +410,7 @@ public sealed partial class LibraryView
             RefreshBooks();
 
         var revealBook = firstImported ?? firstExisted;
-        RenderImportProgressCard(rows, done: bookFiles.Count, total: bookFiles.Count, newlyImported, alreadyExisted, failures.Count, targetColName, targetCollectionId, revealBook, finished: true);
+        RenderImportProgressCard(rows, done: bookItems.Count, total: bookItems.Count, newlyImported, alreadyExisted, failures.Count, targetColName, targetCollectionId, revealBook, finished: true);
         if (!string.IsNullOrWhiteSpace(firstImportNotice))
             ShowToast(L10n.T(firstImportNotice));
 
@@ -612,7 +674,7 @@ public sealed partial class LibraryView
         try
         {
             var files = await NativePickerHelper.PickMultipleFilesAsync(_ownerWindow, linkSource
-                ? LibraryService.SupportedExtensions
+                ? [.. LibraryService.SupportedExtensions, ".zip"]
                 : [.. LibraryService.SupportedExtensions, ".mp3", ".m4b", ".m4a", ".zip"]);
             if (files.Count > 0)
                 await ImportPathsAsync(files, openFirst: false, targetCollectionId: ActiveCollectionId, linkSource: linkSource);
@@ -937,6 +999,7 @@ public sealed partial class LibraryView
                 || (_markCounts.TryGetValue(books[0].Id, out var mc) && mc > 0));
         bool isSinglePaper = books.Count == 1 && books[0].Record;
 
+        bool anyLinked = books.Any(b => _library.IsLinkedBook(b.Id));
         string title = books.Count == 1
             ? L10n.T($"删除《{books[0].Title}》")
             : L10n.T($"删除这 {books.Count} 本书？");
@@ -944,9 +1007,9 @@ public sealed partial class LibraryView
             ? L10n.T("留下记录的话，评分、短评、笔记和读到哪都还在「进度」里。")
             : isSinglePaper
                 ? L10n.T("评分、短评与阅读记录将一并删除。")
-                : books.Count == 1
-                    ? L10n.T("删除后可以立即点击撤销恢复。")
-                    : L10n.T("删除后可以立即点击撤销恢复。");
+                : L10n.T("删除后可以立即点击撤销恢复。");
+        if (anyLinked)
+            msg += "\n" + L10n.T("关联的原文件不会被删除，仅从语阅书架移除。");
 
         var dlg = new ContentDialog
         {
@@ -1001,7 +1064,7 @@ public sealed partial class LibraryView
 
     private void RevealInExplorer(BookSummary book)
     {
-        string? orig = _library.TryOriginalFile(book.Id);
+        string? orig = _library.TrySourceFile(book.Id) ?? _library.TryOriginalFile(book.Id);
         if (!string.IsNullOrEmpty(orig) && File.Exists(orig))
         {
             try { Process.Start("explorer.exe", $"/select,\"{orig}\""); } catch { }

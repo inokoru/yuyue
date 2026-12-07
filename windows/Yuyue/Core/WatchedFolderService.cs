@@ -103,7 +103,8 @@ public sealed class WatchedFolderService : IDisposable
         string ext = Path.GetExtension(fullPath).ToLowerInvariant();
         bool isBook = LibraryService.SupportedExtensions.Contains(ext);
         bool isAudio = AudiobookImporter.Extensions.Contains(ext);
-        if (!isBook && !isAudio) return;
+        bool isZip = ext == ".zip";
+        if (!isBook && !isAudio && !isZip) return;
 
         await Task.Delay(delayMs);
         if (!File.Exists(fullPath)) return;
@@ -125,10 +126,24 @@ public sealed class WatchedFolderService : IDisposable
             // Ensure file isn't still locked by browser/downloader
             await using (var probe = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read)) { }
 
-            BookSummary imported = isAudio
-                ? await AudiobookImporter.ImportFilesAsync(_library, [fullPath])
-                : await _library.ImportBookWithExtrasAsync(fullPath, resourceDir: _library.Prefs.WatchedFolder);
-            _library.Analytics.TrackBookImported(imported.Format.ToString(), "other", fullPath);
+            bool linkSource = _library.Prefs.WatchedFolderLinkSource;
+            if (isZip)
+            {
+                await ImportZipCandidateAsync(fullPath, linkSource);
+            }
+            else if (isAudio)
+            {
+                BookSummary imported = await AudiobookImporter.ImportFilesAsync(_library, [fullPath]);
+                _library.Analytics.TrackBookImported(imported.Format.ToString(), "other", fullPath);
+            }
+            else
+            {
+                BookSummary imported = await _library.ImportBookWithExtrasAsync(
+                    fullPath,
+                    linkSource: linkSource,
+                    resourceDir: _library.Prefs.WatchedFolder);
+                _library.Analytics.TrackBookImported(imported.Format.ToString(), "other", fullPath);
+            }
 
             SaveFingerprints(_seenStorePath, _seenFingerprints);
             Imported?.Invoke();
@@ -140,6 +155,51 @@ public sealed class WatchedFolderService : IDisposable
         finally
         {
             _gate.Release();
+        }
+    }
+
+    private async Task ImportZipCandidateAsync(string zipPath, bool linkSource)
+    {
+        async Task ImportAudioAsync()
+        {
+            BookSummary audio = await AudiobookImporter.ImportFilesAsync(_library, [zipPath]);
+            _library.Analytics.TrackBookImported(audio.Format.ToString(), "other", zipPath);
+        }
+
+        if (linkSource)
+        {
+            var inspected = await Task.Run(() => _library.Core.InspectBookArchive(zipPath));
+            if (inspected.HasAudio) { await ImportAudioAsync(); return; }
+            foreach (var entry in inspected.Entries)
+            {
+                try
+                {
+                    var book = await _library.LinkZipEntryWithExtrasAsync(zipPath, entry.Entry, entry.Index);
+                    _library.Analytics.TrackBookImported(book.Format.ToString(), "other", entry.Name);
+                }
+                catch { }
+            }
+            return;
+        }
+
+        string scratch = Path.Combine(_library.DataDir, "cache", $"watch-{Guid.NewGuid():N}");
+        try
+        {
+            var archive = await Task.Run(() => _library.Core.UnzipBooks(zipPath, scratch));
+            if (archive.HasAudio) { await ImportAudioAsync(); return; }
+            foreach (var file in archive.Files)
+            {
+                try
+                {
+                    var book = await _library.ImportBookWithExtrasAsync(file, linkSource: false);
+                    _library.Analytics.TrackBookImported(book.Format.ToString(), "other", file);
+                }
+                catch { }
+            }
+        }
+        finally
+        {
+            try { if (Directory.Exists(scratch)) Directory.Delete(scratch, recursive: true); } catch { }
         }
     }
 

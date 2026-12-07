@@ -230,6 +230,22 @@ public sealed partial class SettingsView
             watchActs,
             dark: dark));
 
+        if (hasWatchedFolder)
+        {
+            var watchLinkSw = new ToggleSwitch { IsOn = _library.Prefs.WatchedFolderLinkSource };
+            watchLinkSw.Toggled += (_, _) =>
+            {
+                _library.Prefs.WatchedFolderLinkSource = watchLinkSw.IsOn;
+                _library.SavePrefs();
+            };
+            PageBodyStack.Children.Add(new FluentSettingsCard(
+                "仅关联原文件（不复制）",
+                "自动导入时保留书籍在原文件夹中，支持 EPUB / PDF / TXT / MD / MOBI 与 ZIP 压缩包；移除书籍不会删除原文件",
+                "link-chain",
+                watchLinkSw,
+                dark: dark));
+        }
+
         var wifiBtn = new Button { Style = (Style)Application.Current.Resources["YYFluentButtonStyle"], Content = L10n.T("打开") };
         wifiBtn.Click += (_, _) =>
         {

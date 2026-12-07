@@ -2186,9 +2186,31 @@ public sealed partial class SettingsView
     {
         PageBodyStack.Children.Add(MakeSectionHeader("已用空间", dark, first: true));
 
+        var loc = _library.Location;
+        string modeLabel = loc.Kind switch
+        {
+            LibraryLocationKind.PortableDataDir => L10n.T("便携模式"),
+            LibraryLocationKind.PortablePathFile => L10n.T("便携模式（相对路径）"),
+            LibraryLocationKind.CustomLocation => L10n.T("自定义位置"),
+            LibraryLocationKind.CommandLine => L10n.T("命令行指定"),
+            _ => L10n.T("默认位置"),
+        };
+        string locSubtitle = $"{modeLabel} · {_library.DataDir}";
+        var locActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+        if (loc.Kind != LibraryLocationKind.CommandLine)
+        {
+            var changeDirBtn = new Button
+            {
+                Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
+                Content = L10n.T("更改位置…"),
+            };
+            changeDirBtn.Click += (_, _) => _ = ShowChangeLibraryLocationDialogAsync(dark);
+            locActions.Children.Add(changeDirBtn);
+        }
         var openDirBtn = new Button { Style = (Style)Application.Current.Resources["YYFluentButtonStyle"], Content = L10n.T("在文件资源管理器中显示") };
         openDirBtn.Click += (_, _) => { try { Process.Start("explorer.exe", _library.DataDir); } catch { } };
-        PageBodyStack.Children.Add(new FluentSettingsCard("书库位置", _library.DataDir, "drive", openDirBtn, dark: dark));
+        locActions.Children.Add(openDirBtn);
+        PageBodyStack.Children.Add(new FluentSettingsCard("书库位置", locSubtitle, "drive", locActions, dark: dark));
 
         var counts = _library.GetSnapshotCounts();
         string fileMb = $"{counts.FileBytes / (1024.0 * 1024.0):0.0} MB";
@@ -2224,6 +2246,64 @@ public sealed partial class SettingsView
             "trash",
             cleanBtn,
             dark: dark));
+
+        var cleanSectionBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
+            Content = L10n.T("清理排版缓存"),
+            IsEnabled = false,
+        };
+        var sectionCacheCard = new FluentSettingsCard(
+            "阅读排版缓存",
+            L10n.T("正在计算排版缓存大小…"),
+            "trash",
+            cleanSectionBtn,
+            dark: dark);
+        PageBodyStack.Children.Add(sectionCacheCard);
+
+        void ApplySectionCacheUi(SectionCacheStats? stats)
+        {
+            ulong clearableBytes = stats?.ClearableBytes ?? 0;
+            uint clearableBooks = stats?.ClearableBooks ?? 0;
+            cleanSectionBtn.IsEnabled = clearableBytes > 0;
+            sectionCacheCard.Description = clearableBytes > 0
+                ? L10n.Tr(
+                    $"当前可清理 {FormatStorageBytes((long)clearableBytes)}（{clearableBooks} 本书的章节排版与分句缓存，不影响原文件、进度和笔记，下次打开自动重建）",
+                    $"Clearable: {FormatStorageBytes((long)clearableBytes)} ({clearableBooks} books; layout cache only — source files, progress, and notes stay intact and rebuild automatically)")
+                : L10n.T("当前没有可清理的阅读排版缓存（超过 50 本或 300 MB 时会自动清理旧书缓存）");
+        }
+
+        _ = Task.Run(() =>
+        {
+            SectionCacheStats? stats = null;
+            try { stats = _library.GetSectionCacheStats(); } catch { }
+            if (!_disposed)
+                _uiQueue.TryEnqueue(() => { if (!_disposed) ApplySectionCacheUi(stats); });
+        });
+
+        cleanSectionBtn.Click += async (_, _) =>
+        {
+            cleanSectionBtn.IsEnabled = false;
+            try
+            {
+                var res = await Task.Run(() => _library.PruneSectionCache(0u, 0UL));
+                if (_disposed) return;
+                _ownerWindow.ShowToast(res.ClearedBooks > 0
+                    ? L10n.Tr(
+                        $"已清理 {res.ClearedBooks} 本书的排版缓存，释放 {FormatStorageBytes((long)res.FreedBytes)}",
+                        $"Cleared layout cache for {res.ClearedBooks} books ({FormatStorageBytes((long)res.FreedBytes)} freed)")
+                    : L10n.T("当前没有可清理的阅读排版缓存"));
+                RenderActivePage();
+            }
+            catch (Exception ex)
+            {
+                if (!_disposed)
+                {
+                    cleanSectionBtn.IsEnabled = true;
+                    _ownerWindow.ShowToast(L10n.Tr($"清理失败：{ex.Message}", $"Clean failed: {ex.Message}"));
+                }
+            }
+        };
 
         var deletedItems = new List<(BookSummary Book, long Bytes)>();
         long deletedBytes = 0;
@@ -2417,22 +2497,289 @@ public sealed partial class SettingsView
     };
 
     private long ComputeAudioCacheBytes() =>
-        ComputeDirectoryBytes(Path.Combine(_library.DataDir, "cloud-voices"));
+        ComputeDirectoryBytes(Path.Combine(_library.DataDir, "cloud-voices"))
+        + ComputeDirectoryBytes(Path.Combine(_library.DataDir, "cache", "materialized"));
 
     private void ClearAudioAndTempCaches()
     {
-        string dir = Path.Combine(_library.DataDir, "cloud-voices");
-        if (Directory.Exists(dir))
+        foreach (string dir in new[]
         {
-            try
+            Path.Combine(_library.DataDir, "cloud-voices"),
+            Path.Combine(_library.DataDir, "cache", "materialized"),
+        })
+        {
+            if (Directory.Exists(dir))
             {
-                foreach (var fi in new DirectoryInfo(dir).EnumerateFiles("*", SearchOption.AllDirectories))
+                try
                 {
-                    try { fi.Delete(); } catch { }
+                    foreach (var fi in new DirectoryInfo(dir).EnumerateFiles("*", SearchOption.AllDirectories))
+                    {
+                        try { fi.Delete(); } catch { }
+                    }
                 }
+                catch { }
             }
-            catch { }
         }
+    }
+
+    private async Task ShowChangeLibraryLocationDialogAsync(bool dark)
+    {
+        if (RootGrid.XamlRoot is not { } xr) return;
+        var p = ThemeHelper.Palette(dark);
+        ContentDialog? dlgRef = null;
+
+        bool appWritable = LibraryLocation.IsAppDirWritable();
+        var currentLoc = _library.Location;
+        string mode = LibraryLocation.IsPortable(currentLoc.Kind) ? "portable" : "custom";
+
+        var modeCombo = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
+        var modeItems = new List<(string Key, string Label)>
+        {
+            ("custom", L10n.T("自定义目录（例如 D 盘 / E 盘）")),
+            ("portable", L10n.T("便携模式（相对程序目录，随软件一起移动）")),
+        };
+        if (currentLoc.Kind != LibraryLocationKind.Default)
+            modeItems.Add(("default", L10n.T("恢复默认位置（%LocalAppData%\\Yuyue）")));
+        foreach (var (_, lbl) in modeItems) modeCombo.Items.Add(lbl);
+        modeCombo.SelectedIndex = Math.Max(0, modeItems.FindIndex(m => m.Key == mode));
+
+        var pathBox = new TextBox
+        {
+            Text = mode == "portable"
+                ? (currentLoc.ConfiguredRawPath ?? @".\data")
+                : (currentLoc.Kind == LibraryLocationKind.CustomLocation ? currentLoc.DataDir : ""),
+            PlaceholderText = mode == "portable"
+                ? L10n.T(@"例如 .\data 或 ..\YuyueData")
+                : L10n.T(@"选择或输入目标目录，例如 D:\YuyueLibrary"),
+        };
+
+        var browseBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
+            Content = L10n.T("选择文件夹…"),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var pathRow = new Grid { ColumnSpacing = 8 };
+        pathRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        pathRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(pathBox, 0);
+        Grid.SetColumn(browseBtn, 1);
+        pathRow.Children.Add(pathBox);
+        pathRow.Children.Add(browseBtn);
+
+        var moveCheck = new CheckBox
+        {
+            Content = L10n.T("将当前书库数据迁移到新位置"),
+            IsChecked = true,
+            FontSize = 12.5,
+        };
+
+        var resolvedTb = new TextBlock
+        {
+            FontSize = 11.5,
+            Foreground = ThemeHelper.Brush(p.T2),
+            TextWrapping = TextWrapping.Wrap,
+        };
+        var hintTb = new TextBlock
+        {
+            FontSize = 11.5,
+            TextWrapping = TextWrapping.Wrap,
+            Visibility = Visibility.Collapsed,
+        };
+
+        LibraryTargetValidation? latestValidation = null;
+        Button? confirmBtn = null;
+
+        void RefreshValidation()
+        {
+            string selectedMode = modeCombo.SelectedIndex >= 0 && modeCombo.SelectedIndex < modeItems.Count
+                ? modeItems[modeCombo.SelectedIndex].Key
+                : "custom";
+
+            bool isDefault = selectedMode == "default";
+            bool isPortable = selectedMode == "portable";
+            pathRow.Visibility = isDefault ? Visibility.Collapsed : Visibility.Visible;
+            browseBtn.Visibility = isPortable ? Visibility.Collapsed : Visibility.Visible;
+            pathBox.PlaceholderText = isPortable
+                ? L10n.T(@"例如 .\data 或 ..\YuyueData")
+                : L10n.T(@"选择或输入目标目录，例如 D:\YuyueLibrary");
+
+            string rawInput = isDefault ? LibraryLocation.DefaultDataDir() : (pathBox.Text ?? "").Trim();
+            latestValidation = LibraryLocation.ValidateTarget(rawInput, relativeToApp: isPortable, _library.DataDir);
+            bool needsAppWrite = isPortable || LibraryLocation.IsPortable(currentLoc.Kind);
+            if (latestValidation.IsValid && needsAppWrite && !appWritable)
+            {
+                latestValidation = latestValidation with
+                {
+                    IsValid = false,
+                    ErrorMessage = isPortable
+                        ? "当前程序目录没有写入权限（如安装在 Program Files），无法开启便携模式"
+                        : "当前程序目录没有写入权限（如安装在 Program Files），无法关闭便携模式",
+                };
+            }
+
+            resolvedTb.Text = string.IsNullOrEmpty(latestValidation.ResolvedPath)
+                ? ""
+                : L10n.T($"实际路径：{latestValidation.ResolvedPath}");
+
+            if (latestValidation.TargetHasExistingLibrary)
+            {
+                moveCheck.IsChecked = false;
+                moveCheck.IsEnabled = false;
+                moveCheck.Content = L10n.T("目标目录已有书库，将直接切换（不覆盖现有数据）");
+            }
+            else
+            {
+                moveCheck.IsEnabled = true;
+                moveCheck.Content = L10n.T("将当前书库数据迁移到新位置");
+            }
+
+            if (!latestValidation.IsValid)
+            {
+                hintTb.Text = L10n.T(latestValidation.ErrorMessage ?? "路径无效");
+                hintTb.Foreground = ThemeHelper.Brush(p.Danger);
+                hintTb.Visibility = Visibility.Visible;
+            }
+            else if (!string.IsNullOrEmpty(latestValidation.WarningMessage))
+            {
+                hintTb.Text = L10n.T(latestValidation.WarningMessage);
+                hintTb.Foreground = ThemeHelper.Brush(p.Danger);
+                hintTb.Visibility = Visibility.Visible;
+            }
+            else if (isPortable)
+            {
+                hintTb.Text = L10n.T("便携模式下浏览器运行缓存会自动放在系统临时目录，保持便携目录干净轻巧；换到新电脑时需重新填写同步密码或 API 密钥。");
+                hintTb.Foreground = ThemeHelper.Brush(p.T3);
+                hintTb.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                hintTb.Visibility = Visibility.Collapsed;
+            }
+
+            if (confirmBtn is not null)
+                confirmBtn.IsEnabled = latestValidation.IsValid;
+        }
+
+        modeCombo.SelectionChanged += (_, _) =>
+        {
+            string selectedMode = modeCombo.SelectedIndex >= 0 && modeCombo.SelectedIndex < modeItems.Count
+                ? modeItems[modeCombo.SelectedIndex].Key
+                : "custom";
+            if (selectedMode == "portable" && (string.IsNullOrWhiteSpace(pathBox.Text) || Path.IsPathRooted(pathBox.Text)))
+                pathBox.Text = @".\data";
+            else if (selectedMode == "custom" && !Path.IsPathRooted(pathBox.Text))
+                pathBox.Text = "";
+            RefreshValidation();
+        };
+        pathBox.TextChanged += (_, _) => RefreshValidation();
+        browseBtn.Click += async (_, _) =>
+        {
+            string? picked = await NativePickerHelper.PickSingleFolderAsync(_ownerWindow);
+            if (!string.IsNullOrEmpty(picked))
+            {
+                pathBox.Text = picked;
+                RefreshValidation();
+            }
+        };
+
+        var body = new StackPanel { Spacing = 10, Padding = new Thickness(20, 16, 20, 18) };
+        body.Children.Add(YYChrome.MakeDialogHeader(
+            "更改书库位置",
+            "将书库迁移到其他磁盘，或设置为与程序目录关联的便携路径，应用将在重启后生效",
+            () => dlgRef?.Hide(),
+            dark));
+        body.Children.Add(modeCombo);
+        body.Children.Add(pathRow);
+        body.Children.Add(resolvedTb);
+        body.Children.Add(moveCheck);
+        body.Children.Add(hintTb);
+        if (!appWritable)
+        {
+            body.Children.Add(new TextBlock
+            {
+                Text = L10n.T("提示：当前安装在只读程序目录，如需便携绿色运行，请使用便携 ZIP 版解压到 D 盘或移动硬盘。"),
+                FontSize = 11,
+                Foreground = ThemeHelper.Brush(p.T3),
+                TextWrapping = TextWrapping.Wrap,
+            });
+        }
+
+        var foot = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(0, 6, 0, 0),
+        };
+        foot.Children.Add(YYChrome.MakeDialogButton("取消", () => dlgRef?.Hide(), dark, _library.Prefs.Tint, "secondary"));
+        bool confirming = false;
+        confirmBtn = YYChrome.MakeDialogButton("应用并重启", () =>
+        {
+            if (confirming) return;
+            RefreshValidation();
+            if (latestValidation is null || !latestValidation.IsValid) return;
+
+            string selectedMode = modeCombo.SelectedIndex >= 0 && modeCombo.SelectedIndex < modeItems.Count
+                ? modeItems[modeCombo.SelectedIndex].Key
+                : "custom";
+            bool isPortable = selectedMode == "portable";
+            bool requiresAppWrite = isPortable || LibraryLocation.IsPortable(currentLoc.Kind);
+            string resolvedTarget = latestValidation.ResolvedPath;
+            string rawInput = (pathBox.Text ?? "").Trim();
+            string pendingMode = selectedMode switch
+            {
+                "default" => "default",
+                "portable" => string.Equals(rawInput, @".\data", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(rawInput, "./data", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(rawInput, "data", StringComparison.OrdinalIgnoreCase)
+                    ? "portable_dir"
+                    : "portable_path",
+                _ => "custom",
+            };
+            bool moveData = !latestValidation.TargetHasExistingLibrary && moveCheck.IsChecked == true;
+            confirming = true;
+            if (confirmBtn is not null) confirmBtn.IsEnabled = false;
+            _ = Task.Run(() => LibraryLocation.VerifyTargetWritable(resolvedTarget, requiresAppWrite))
+                .ContinueWith(t =>
+                {
+                    string? writeErr = t.IsCompletedSuccessfully ? t.Result : t.Exception?.GetBaseException().Message;
+                    _uiQueue.TryEnqueue(() =>
+                    {
+                        confirming = false;
+                        if (writeErr is not null)
+                        {
+                            hintTb.Text = L10n.T(writeErr);
+                            hintTb.Foreground = ThemeHelper.Brush(p.Danger);
+                            hintTb.Visibility = Visibility.Visible;
+                            if (confirmBtn is not null) confirmBtn.IsEnabled = true;
+                            return;
+                        }
+                        try
+                        {
+                            LibraryLocation.ScheduleChange(new PendingLibraryMigration(
+                                SourceDir: _library.DataDir,
+                                TargetDir: resolvedTarget,
+                                Mode: pendingMode,
+                                RawPath: isPortable ? rawInput : null,
+                                MoveData: moveData));
+                            dlgRef?.Hide();
+                            App.CurrentApp.RelaunchApplication();
+                        }
+                        catch (Exception ex)
+                        {
+                            if (confirmBtn is not null) confirmBtn.IsEnabled = true;
+                            _ownerWindow.ShowToast($"安排书库迁移失败：{ex.Message}");
+                        }
+                    });
+                });
+        }, dark, _library.Prefs.Tint, "primary");
+        foot.Children.Add(confirmBtn);
+        body.Children.Add(foot);
+
+        RefreshValidation();
+        dlgRef = YYChrome.CreateFluentDialog(xr, dark, 500, body, tint: _library.Prefs.Tint);
+        await dlgRef.ShowSafeAsync(_library.Prefs.Tint);
     }
 
     private void BuildDataPage(bool dark)

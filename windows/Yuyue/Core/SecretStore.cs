@@ -14,6 +14,13 @@ public sealed class SecretStore
     private readonly object _lock = new();
     private Dictionary<string, string> _cache = new();
 
+    /// <summary>
+    /// True when an existing <c>secrets.dpapi</c> could not be decrypted (for example, a portable
+    /// library opened on a different Windows machine or user account). The file is preserved on disk
+    /// until the user explicitly writes a new secret.
+    /// </summary>
+    public bool DecryptionFailedOnLoad { get; private set; }
+
     public SecretStore(string dataDir)
     {
         _path = Path.Combine(dataDir, "secrets.dpapi");
@@ -32,6 +39,7 @@ public sealed class SecretStore
         {
             if (string.IsNullOrEmpty(value)) _cache.Remove(key);
             else _cache[key] = value;
+            DecryptionFailedOnLoad = false;
             SaveLocked();
         }
     }
@@ -44,15 +52,22 @@ public sealed class SecretStore
             try
             {
                 var encrypted = File.ReadAllBytes(_path);
+                if (encrypted.Length == 0) return;
                 var plain = Unprotect(encrypted);
                 if (plain is not null)
                 {
                     _cache = JsonSerializer.Deserialize<Dictionary<string, string>>(Encoding.UTF8.GetString(plain)) ?? new();
                 }
+                else
+                {
+                    _cache = new();
+                    DecryptionFailedOnLoad = true;
+                }
             }
             catch
             {
                 _cache = new();
+                DecryptionFailedOnLoad = true;
             }
         }
     }

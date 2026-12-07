@@ -299,6 +299,22 @@ public partial class App : Application
         else
             ShowShelf();
 
+        if (!startBackground && _mainWindow is not null)
+        {
+            var migration = Program.StartupMigrationOutcome;
+            if (migration is not null)
+            {
+                string msg = migration.Succeeded
+                    ? (migration.MovedData ? $"书库已迁移至：{migration.TargetDir}" : $"已切换书库至：{migration.TargetDir}")
+                    : $"书库位置更改失败：{migration.ErrorMessage}";
+                _mainWindow.ShowToast(msg);
+            }
+            else if (Library.Secrets.DecryptionFailedOnLoad)
+            {
+                _mainWindow.ShowToast("检测到便携书库在新电脑打开，同步密码与 API 密钥需在本机重新填写");
+            }
+        }
+
         if (Library.Sync.IsEnabled) _ = Library.Sync.SyncNowAsync();
         _ = Library.Updates.CheckForUpdatesAsync(manual: false);
         _syncTimer = new DispatcherTimer { Interval = System.TimeSpan.FromMinutes(5) };
@@ -329,7 +345,7 @@ public partial class App : Application
         for (int i = 1; i < cliArgs.Length; i++)
         {
             if (cliArgs[i] == "--library") { i++; continue; }
-            if (cliArgs[i] == "--background") continue;
+            if (cliArgs[i] == "--background" || cliArgs[i] == "--relaunch") continue;
             if (cliArgs[i] == "--tab" && i + 1 < cliArgs.Length) { shelfTab = cliArgs[++i]; continue; }
             if (cliArgs[i] == "--view" && i + 1 < cliArgs.Length) { viewModeOverride = cliArgs[++i]; continue; }
 #if DEBUG
@@ -669,7 +685,11 @@ public partial class App : Application
         catch { }
     }
 
-    private void ExitApplicationCleanly()
+    public void RelaunchApplication() => ShutdownAndExit(relaunch: true);
+
+    private void ExitApplicationCleanly() => ShutdownAndExit(relaunch: false);
+
+    private void ShutdownAndExit(bool relaunch)
     {
         if (_exitingApp) return;
         _exitingApp = true;
@@ -685,6 +705,25 @@ public partial class App : Application
             try { w.ForceCloseWindow(); } catch { }
         try { _mainWindow?.ForceCloseWindow(); } catch { }
         try { Library?.Dispose(); } catch { }
+
+        if (relaunch)
+        {
+            try
+            {
+                string? exePath = Environment.ProcessPath;
+                if (!string.IsNullOrEmpty(exePath))
+                {
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                    {
+                        FileName = exePath,
+                        Arguments = "--relaunch",
+                        UseShellExecute = true,
+                    });
+                }
+            }
+            catch { }
+        }
+
         Environment.Exit(0);
     }
 
@@ -1195,7 +1234,7 @@ public partial class App : Application
         try
         {
             string logDir = string.IsNullOrWhiteSpace(dataDir)
-                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Yuyue")
+                ? LibraryLocation.DefaultDataDir()
                 : dataDir;
             Directory.CreateDirectory(logDir);
             string logPath = Path.Combine(logDir, "yuyue.log");

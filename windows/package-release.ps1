@@ -154,7 +154,16 @@ Write-Host "      All $($requiredFiles.Count) required runtime assets verified."
 Invoke-OptionalCodeSign (Join-Path $StageDir "Yuyue.exe")
 
 Write-Host "[5/6] Compressing portable archive -> $ZipPath"
+$PortableDataDir = Join-Path $StageDir "data"
+New-Item -ItemType Directory -Force -Path $PortableDataDir | Out-Null
+[System.IO.File]::WriteAllText(
+    (Join-Path $PortableDataDir "README.txt"),
+    "Yuyue Portable Data Directory`r`nKeeping this folder next to Yuyue.exe enables portable mode automatically.`r`nDelete this folder only if you want Yuyue to use %LocalAppData%\Yuyue instead.`r`n",
+    [System.Text.UTF8Encoding]::new($false)
+)
 Compress-Archive -Path $StageDir -DestinationPath $ZipPath -CompressionLevel Optimal
+# Remove portable marker before building Inno Setup installer (Program Files is read-only).
+Remove-Item -Recurse -Force $PortableDataDir -ErrorAction SilentlyContinue
 $zipSizeMb = [Math]::Round((Get-Item $ZipPath).Length / 1MB, 1)
 Write-Host "      Portable ZIP ready: $ZipName ($zipSizeMb MB)"
 

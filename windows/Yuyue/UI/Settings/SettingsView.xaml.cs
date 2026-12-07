@@ -694,6 +694,7 @@ public sealed partial class SettingsView : UserControl, ITabContent
         [nameof(DevicePrefs.KeepAwakeWhileListening)] = "朗读时防止休眠",
         [nameof(DevicePrefs.UiLanguage)] = "界面语言",
         [nameof(DevicePrefs.WatchedFolder)] = "自动导入文件夹",
+        [nameof(DevicePrefs.WatchedFolderLinkSource)] = "自动导入仅关联原文件",
         [nameof(DevicePrefs.ThemeMode)] = "外观主题",
         [nameof(DevicePrefs.UseWarmMica)] = "窗口云母质感",
         [nameof(DevicePrefs.TintId)] = "主题色",

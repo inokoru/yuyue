@@ -224,4 +224,29 @@ public sealed class UpstreamParityTests : IDisposable
         Assert.Equal(1u, _library.PurgeDeleted(0));
         Assert.Empty(_library.GetDeletedBooks());
     }
+
+    [Fact]
+    public void SectionCache_StatsPruneAndTransparentRebuildWork()
+    {
+        var book = _library.ImportBook(TestPaths.Fixture("companion", "novel-sample.txt"));
+        var beforeSentences = _library.Core.Sentences(book.Id, 0);
+        Assert.NotEmpty(beforeSentences);
+
+        var statsBefore = _library.GetSectionCacheStats();
+        Assert.True(statsBefore.CachedBooks >= 1u);
+        Assert.True(statsBefore.ClearableBooks >= 1u);
+        Assert.True(statsBefore.ClearableBytes > 0UL);
+
+        var cleaned = _library.PruneSectionCache(0u, 0UL);
+        Assert.True(cleaned.ClearedBooks >= 1u);
+        Assert.True(cleaned.FreedBytes > 0UL);
+
+        var statsAfter = _library.GetSectionCacheStats();
+        Assert.Equal(0u, statsAfter.ClearableBooks);
+        Assert.Equal(0UL, statsAfter.ClearableBytes);
+
+        // Reopening rebuilds transparently with identical sentences
+        var afterSentences = _library.Core.Sentences(book.Id, 0);
+        Assert.Equal(beforeSentences, afterSentences);
+    }
 }

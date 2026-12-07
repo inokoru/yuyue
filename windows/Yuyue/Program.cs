@@ -1,13 +1,14 @@
 using System.Runtime.InteropServices;
-using System.Security.Cryptography;
-using System.Text;
 using Microsoft.UI.Dispatching;
 using Microsoft.Windows.AppLifecycle;
+using Yuyue.Core;
 
 namespace Yuyue;
 
 public static class Program
 {
+    internal static LibraryMigrationOutcome? StartupMigrationOutcome { get; private set; }
+
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int MessageBoxW(IntPtr hWnd, string text, string caption, uint type);
 
@@ -25,6 +26,21 @@ public static class Program
         try
         {
             WinRT.ComWrappersSupport.InitializeComWrappers();
+
+            // Run pending library location change before single-instance key calculation & SQLite open,
+            // unless the user explicitly launched an isolated library via `--library <path>`.
+            if (!LibraryLocation.HasCommandLineLibraryOverride(args))
+            {
+                var migration = LibraryLocation.ExecutePendingMigrationIfAny();
+                if (migration is not null)
+                {
+                    StartupMigrationOutcome = migration;
+                    if (!migration.Succeeded)
+                    {
+                        App.AppendCrashLog(ResolveCrashLogDir(args), "MIGRATION_ERROR", migration.ErrorMessage ?? "Unknown migration error");
+                    }
+                }
+            }
 
             if (DecideRedirection(args))
                 return;
@@ -54,21 +70,17 @@ public static class Program
 
     private static string ResolveCrashLogDir(string[] args)
     {
-        for (int i = 0; i < args.Length - 1; i++)
-        {
-            if (args[i] == "--library" && !string.IsNullOrWhiteSpace(args[i + 1]))
-                return Path.GetFullPath(args[i + 1]);
-        }
-        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Yuyue");
+        try { return LibraryLocation.Resolve(args).DataDir; }
+        catch { return LibraryLocation.DefaultDataDir(); }
     }
 
     private static bool DecideRedirection(string[] args)
     {
-        // When relaunching for language switch, wait briefly for the exiting process to release its instance key.
+        // When relaunching for language switch or library move, wait briefly for the exiting process to release its instance key.
         bool isRelaunch = args.Any(a => a == "--relaunch");
         string key = BuildInstanceKey(args);
 
-        for (int attempt = 0; attempt < (isRelaunch ? 8 : 1); attempt++)
+        for (int attempt = 0; attempt < (isRelaunch ? 16 : 1); attempt++)
         {
             try
             {
@@ -76,7 +88,7 @@ public static class Program
                 if (keyInstance.IsCurrent)
                     return false;
 
-                if (isRelaunch && attempt < 7)
+                if (isRelaunch && attempt < 15)
                 {
                     Thread.Sleep(250);
                     continue;
@@ -96,19 +108,10 @@ public static class Program
 
     private static string BuildInstanceKey(string[] args)
     {
-        string? customLib = null;
-        for (int i = 0; i < args.Length - 1; i++)
-        {
-            if (args[i] == "--library")
-            {
-                customLib = Path.GetFullPath(args[i + 1]).ToLowerInvariant();
-                break;
-            }
-        }
-        if (string.IsNullOrEmpty(customLib))
+        var loc = LibraryLocation.Resolve(args);
+        if (loc.Kind == LibraryLocationKind.Default)
             return "yuyue-desktop-main";
 
-        byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(customLib));
-        return "yuyue-lib-" + Convert.ToHexString(hash)[..12].ToLowerInvariant();
+        return "yuyue-lib-" + LibraryLocation.ShortDirHash(loc.DataDir);
     }
 }
