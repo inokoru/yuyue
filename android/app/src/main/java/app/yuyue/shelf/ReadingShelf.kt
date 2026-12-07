@@ -69,7 +69,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.yuyue.design.GrayscaleColorFilter
 import app.yuyue.design.Icons
+import app.yuyue.design.LocalEInkGrayscale
+import app.yuyue.design.LocalEInkOn
 import app.yuyue.design.YY
 import app.yuyue.design.YYMotion
 import app.yuyue.design.rememberPref
@@ -232,8 +235,8 @@ internal fun CoverStrip(book: BookSummary, note: String?, width: androidx.compos
             small to lum
         }
     }
-    val eink by rememberPref("eink.on", false)
-    val einkGray by rememberPref("eink.grayscale", true)
+    val eink = LocalEInkOn.current
+    val einkGray = LocalEInkGrayscale.current
     val f = field
     val light = f != null && f.second < 0.62f
     val ink = when {
@@ -247,7 +250,7 @@ internal fun CoverStrip(book: BookSummary, note: String?, width: androidx.compos
             Image(
                 f.first.asImageBitmap(), null, contentScale = ContentScale.FillBounds, filterQuality = FilterQuality.Low,
                 modifier = Modifier.fillMaxSize(),
-                colorFilter = if (eink && einkGray) androidx.compose.ui.graphics.ColorFilter.colorMatrix(androidx.compose.ui.graphics.ColorMatrix().apply { setToSaturation(0f) }) else null,
+                colorFilter = if (eink && einkGray) GrayscaleColorFilter else null,
             )
         } else {
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(if (YY.dark) listOf(Color(0xFF3A352F), Color(0xFF282420)) else listOf(Color(0xFFEBE6DD), Color(0xFFD6CEC1)))))

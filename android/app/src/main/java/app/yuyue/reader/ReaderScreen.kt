@@ -356,17 +356,8 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
     val showsStepCapsule = model.stepMode && model.player != null && !model.chromeShown && !model.searchShown && !popupOpen && !chromeBusy
     var stepCapsuleX by rememberPref(STEP_CAPSULE_X_KEY, 1.0f)
     var stepGuideSeen by rememberPref(STEP_GUIDE_SEEN_KEY, false)
-    var lastGuidedSentence by remember { mutableStateOf<Int?>(null) }
-    LaunchedEffect(showsStepCapsule, stepGuideSeen, model.sentence) {
-        if (showsStepCapsule && !stepGuideSeen) {
-            val prev = lastGuidedSentence
-            if (prev != null && prev != model.sentence) {
-                stepGuideSeen = true
-            }
-            lastGuidedSentence = model.sentence
-        } else {
-            lastGuidedSentence = null
-        }
+    if (showsStepCapsule && !stepGuideSeen) {
+        StepGuideSentenceObserver(model = model, onGuided = { stepGuideSeen = true })
     }
     val stepSideClear = model.stepMode && model.player != null
     val stepStartPad by androidx.compose.animation.core.animateDpAsState(
@@ -2970,5 +2961,26 @@ private fun ReadyOfflineVoiceOrb(
                 Icon(Icons.close, contentDescription = null, tint = paper.ink2, modifier = Modifier.size(10.dp))
             }
         }
+    }
+}
+
+/**
+ * Isolated observer so `model.sentence` reads never trigger full `ReaderScreen` recomposition
+ * on every page turn, scroll settle, or TTS sentence advance.
+ */
+@Composable
+private fun StepGuideSentenceObserver(
+    model: ReaderModel,
+    onGuided: () -> Unit,
+) {
+    val latestOnGuided by rememberUpdatedState(onGuided)
+    var lastGuidedSentence by remember { mutableStateOf<Int?>(null) }
+    val currentSentence = model.sentence
+    LaunchedEffect(currentSentence) {
+        val prev = lastGuidedSentence
+        if (prev != null && prev != currentSentence) {
+            latestOnGuided()
+        }
+        lastGuidedSentence = currentSentence
     }
 }

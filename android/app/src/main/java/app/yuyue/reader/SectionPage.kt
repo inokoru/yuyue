@@ -291,7 +291,7 @@ class SectionPage(context: Context, private val core: YuyueCore, private val boo
                     val bytes = appAssetCache.getOrPut(name) {
                         view.context.assets.open(name).use { it.readBytes() }
                     }
-                    WebResourceResponse(if (name.endsWith(".css")) "text/css" else "text/javascript", "utf-8", ByteArrayInputStream(bytes)).noStore()
+                    WebResourceResponse(if (name.endsWith(".css")) "text/css" else "text/javascript", "utf-8", ByteArrayInputStream(bytes)).cacheable()
                 }.getOrElse { notFound() }
             }
             return when (val served = runCatching { core.serve(path, geometry()) }.getOrElse { Served.NotFound }) {

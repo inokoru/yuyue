@@ -16,19 +16,31 @@ internal class BookOpeningCurtain(context: Context) : View(context) {
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val source = Rect()
     private val destination = RectF()
-    private var sheet: Bitmap? = null
+    private var sheet: Bitmap? = cachedSheet
     private var requested = false
     private var startedAt: Long? = null
     private var reduceMotion = false
     private val start = Runnable {
-        if (sheet == null) {
-            sheet = runCatching {
-                context.assets.open("book-opening.png").use { BitmapFactory.decodeStream(it) }
-            }.getOrNull()
-        }
         reduceMotion = YYMotion.reduceMotion(context)
         startedAt = SystemClock.uptimeMillis()
         contentDescription = t("正在准备…")
+        if (sheet == null) {
+            sheet = cachedSheet
+        }
+        if (sheet == null) {
+            val appCtx = context.applicationContext
+            decodeExecutor.execute {
+                val decoded = cachedSheet ?: runCatching {
+                    appCtx.assets.open("book-opening.png").use { BitmapFactory.decodeStream(it) }
+                }.getOrNull()?.also { cachedSheet = it }
+                if (decoded != null) {
+                    post {
+                        sheet = decoded
+                        if (requested) invalidate()
+                    }
+                }
+            }
+        }
         invalidate()
     }
 
@@ -69,7 +81,6 @@ internal class BookOpeningCurtain(context: Context) : View(context) {
 
     override fun onDetachedFromWindow() {
         hideBook()
-        sheet = null
         super.onDetachedFromWindow()
     }
 
@@ -78,5 +89,8 @@ internal class BookOpeningCurtain(context: Context) : View(context) {
         const val COLUMNS = 8
         const val ROWS = 4
         const val FRAME_DURATION = 40L
+        @Volatile
+        var cachedSheet: Bitmap? = null
+        val decodeExecutor: java.util.concurrent.ExecutorService = java.util.concurrent.Executors.newSingleThreadExecutor()
     }
 }

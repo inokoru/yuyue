@@ -30,6 +30,7 @@ import uniffi.yuyue_core.SyncRow
 import uniffi.yuyue_core.SyncBy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.time.LocalDate
 import kotlin.math.roundToLong
@@ -187,9 +188,19 @@ class AudiobookPlayer(private val context: Context, private val library: Library
 
     private val core get() = library.core
     private val main = Handler(Looper.getMainLooper())
-    /** Where each file starts in the whole recording. */
-    // Worked out each time: a file that came from the share may know its length now.
-    private val starts: List<Double> get() = recording?.files?.runningFold(0.0) { at, f -> at + f.seconds }?.dropLast(1) ?: emptyList()
+    /** Where each file starts in the whole recording (cached per recording snapshot). */
+    private var cachedStartsRecording: AudioRecording? = null
+    private var cachedStarts: List<Double> = emptyList()
+    private val starts: List<Double>
+        get() {
+            val rec = recording
+            if (rec === cachedStartsRecording) return cachedStarts
+            val computed = rec?.files?.runningFold(0.0) { at, f -> at + f.seconds }?.dropLast(1) ?: emptyList()
+            cachedStartsRecording = rec
+            cachedStarts = computed
+            return computed
+        }
+    private var mapLoadGeneration = 0
     private var pausedAt = 0L
     private var listenSince = 0L
     private var savedAt = 0L
@@ -459,54 +470,72 @@ class AudiobookPlayer(private val context: Context, private val library: Library
 
     // MARK: 这本录音
 
-    /** The map, the settings and what follows from them, again. */
+    /** The map, the settings and what follows from them, again (loaded off the Main thread). */
     fun loadMap() {
-        heardCoverage = AlignedPlaybackCoverage(emptyList())
-        heardBookID = null
-        settings = runCatching { core.audiobookSkipSettings(bookID) }.getOrNull() ?: settings
-        saved = runCatching { core.audiobookSaved(bookID) }.getOrDefault(0.0)
-        effects()
-        val map = runCatching { core.audiobookMap(bookID) }.getOrNull()?.takeIf { m -> m.rows.any { it.by != SyncBy.UNREAD } }
-        if (map == null) {
-            hasMap = false
-            unreadCount = 0
-            runs = emptyList()
-            bookTitles = emptyMap()
-            return
-        }
-        hasMap = true
-        heardBookID = map.bookId
-        heardCoverage = AlignedPlaybackCoverage(map.rows)
-        unreadCount = map.rows.count { it.by == SyncBy.UNREAD }
-        runCatching { core.book(map.bookId) }.getOrNull()?.let { detail ->
-            val titles = HashMap<Int, String>()
-            var last: UInt? = null
-            map.chapters.forEachIndexed { i, c ->
-                val s = c.bookSection ?: return@forEachIndexed
-                val name = app.yuyue.reader.ReaderModel.chapterTitle(detail, s.toInt()) ?: return@forEachIndexed
-                // A chapter of the book read over two of the recording's.
-                titles[i] = if (s == last) t("%@（续）", name) else name
-                last = s
+        val gen = ++mapLoadGeneration
+        library.scope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                val s = runCatching { core.audiobookSkipSettings(bookID) }.getOrNull()
+                val sv = runCatching { core.audiobookSaved(bookID) }.getOrDefault(0.0)
+                val map = runCatching { core.audiobookMap(bookID) }.getOrNull()?.takeIf { m -> m.rows.any { it.by != SyncBy.UNREAD } }
+                if (map == null) {
+                    return@withContext LoadedMap(s, sv, false, null, AlignedPlaybackCoverage(emptyList()), 0, emptyMap(), "zh", emptyList())
+                }
+                val cov = AlignedPlaybackCoverage(map.rows)
+                val unread = map.rows.count { it.by == SyncBy.UNREAD }
+                val titles = HashMap<Int, String>()
+                var lang = "zh"
+                runCatching { core.book(map.bookId) }.getOrNull()?.let { detail ->
+                    lang = detail.summary.language
+                    var last: UInt? = null
+                    map.chapters.forEachIndexed { i, c ->
+                        val sec = c.bookSection ?: return@forEachIndexed
+                        val name = app.yuyue.reader.ReaderModel.chapterTitle(detail, sec.toInt()) ?: return@forEachIndexed
+                        titles[i] = if (sec == last) t("%@（续）", name) else name
+                        last = sec
+                    }
+                }
+                val texts = HashMap<UInt, List<String>>()
+                val out = ArrayList<UnreadRun>()
+                var lastEnd: Double? = null
+                val pending = ArrayList<String>()
+                for (r in map.rows) {
+                    if (r.by == SyncBy.UNREAD) {
+                        val tList = texts.getOrPut(r.section) { runCatching { core.sentences(map.bookId, r.section) }.getOrDefault(emptyList()) }
+                        tList.getOrNull(r.sentence.toInt())?.let { pending.add(it) }
+                        continue
+                    }
+                    if (pending.isNotEmpty() && lastEnd != null) out.add(UnreadRun(lastEnd, r.t0Ms.toDouble() / 1000, pending.toList()))
+                    pending.clear()
+                    lastEnd = r.t1Ms.toDouble() / 1000
+                }
+                LoadedMap(s, sv, true, map.bookId, cov, unread, titles, lang, out)
             }
-            bookTitles = titles
+            if (closed || gen != mapLoadGeneration) return@launch
+            loaded.settings?.let { settings = it }
+            saved = loaded.saved
+            effects()
+            hasMap = loaded.hasMap
+            heardBookID = loaded.heardBookID
+            heardCoverage = loaded.coverage
+            unreadCount = loaded.unreadCount
+            bookTitles = loaded.titles
+            language = loaded.language
+            runs = loaded.runs
         }
-        language = runCatching { core.book(map.bookId).summary.language }.getOrDefault("zh")
-        val texts = HashMap<UInt, List<String>>()
-        val out = ArrayList<UnreadRun>()
-        var lastEnd: Double? = null
-        val pending = ArrayList<String>()
-        for (r in map.rows) {
-            if (r.by == SyncBy.UNREAD) {
-                val t = texts.getOrPut(r.section) { runCatching { core.sentences(map.bookId, r.section) }.getOrDefault(emptyList()) }
-                t.getOrNull(r.sentence.toInt())?.let { pending.add(it) }
-                continue
-            }
-            if (pending.isNotEmpty() && lastEnd != null) out.add(UnreadRun(lastEnd, r.t0Ms.toDouble() / 1000, pending.toList()))
-            pending.clear()
-            lastEnd = r.t1Ms.toDouble() / 1000
-        }
-        runs = out
     }
+
+    private class LoadedMap(
+        val settings: SkipSettings?,
+        val saved: Double,
+        val hasMap: Boolean,
+        val heardBookID: String?,
+        val coverage: AlignedPlaybackCoverage,
+        val unreadCount: Int,
+        val titles: Map<Int, String>,
+        val language: String,
+        val runs: List<UnreadRun>,
+    )
 
     fun set(s: SkipSettings) {
         settings = s
@@ -1005,16 +1034,18 @@ class AudiobookPlayer(private val context: Context, private val library: Library
     }
 
     private fun recordCompletedAlignedSentence(bs: uniffi.yuyue_core.BookSentence) {
-        val rev = runCatching { core.bookTextRevision(bs.book).digest }.getOrNull() ?: return
-        val sents = runCatching { core.sentences(bs.book, bs.section) }.getOrNull() ?: return
-        val sent = sents.getOrNull(bs.sentence.toInt()) ?: return
-        if (sent.isEmpty()) return
-        val span = uniffi.yuyue_core.TextSpan(
-            section = bs.section,
-            start = uniffi.yuyue_core.TextPoint(bs.sentence, 0u),
-            end = uniffi.yuyue_core.TextPoint(bs.sentence, sent.length.toUInt()),
-        )
-        runCatching { core.recordHeardSpans(bs.book, rev, listOf(span)) }
+        library.scope.launch(Dispatchers.IO) {
+            val rev = runCatching { core.bookTextRevision(bs.book).digest }.getOrNull() ?: return@launch
+            val sents = runCatching { core.sentences(bs.book, bs.section) }.getOrNull() ?: return@launch
+            val sent = sents.getOrNull(bs.sentence.toInt()) ?: return@launch
+            if (sent.isEmpty()) return@launch
+            val span = uniffi.yuyue_core.TextSpan(
+                section = bs.section,
+                start = uniffi.yuyue_core.TextPoint(bs.sentence, 0u),
+                end = uniffi.yuyue_core.TextPoint(bs.sentence, sent.length.toUInt()),
+            )
+            runCatching { core.recordHeardSpans(bs.book, rev, listOf(span)) }
+        }
     }
 
     private fun finished() {
@@ -1036,19 +1067,30 @@ class AudiobookPlayer(private val context: Context, private val library: Library
         if (recording == null) return
         savedAt = System.currentTimeMillis()
         progressDirty = false
-        if (unsavedSaving > 0) {
-            runCatching { core.audiobookAddSaved(bookID, unsavedSaving) }
-            unsavedSaving = 0.0
+        val savedDelta = unsavedSaving
+        if (savedDelta > 0) unsavedSaving = 0.0
+        val pos = position(time)
+        library.scope.launch {
+            val err = withContext(Dispatchers.IO) {
+                if (savedDelta > 0) runCatching { core.audiobookAddSaved(bookID, savedDelta) }
+                runCatching { core.saveProgress(bookID, pos) }.exceptionOrNull()?.let { Library.message(it) }
+            }
+            if (err != null) failure = err
+            if (now) library.reload()
         }
-        runCatching { core.saveProgress(bookID, position(time)) }.onFailure { failure = Library.message(it) }
-        if (now) library.reload()
     }
 
     private fun listened() {
         val now = System.currentTimeMillis()
         if (listenSince > 0) {
             val seconds = (now - listenSince) / 1000
-            if (seconds in 1..599) runCatching { core.addTime(bookID, chapter.toUInt(), 0u, seconds.toUInt(), LocalDate.now().toString()) }
+            if (seconds in 1..599) {
+                val ch = chapter.toUInt()
+                val day = LocalDate.now().toString()
+                library.scope.launch(Dispatchers.IO) {
+                    runCatching { core.addTime(bookID, ch, 0u, seconds.toUInt(), day) }
+                }
+            }
         }
         listenSince = if (isPlaying) now else 0
     }

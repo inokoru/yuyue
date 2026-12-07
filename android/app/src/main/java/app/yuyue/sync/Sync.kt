@@ -150,11 +150,19 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
     }
 
     fun loadDevices() {
-        devices = runCatching { core.devices() }.getOrDefault(emptyList())
+        library.scope.launch {
+            devices = withContext(Dispatchers.IO) {
+                runCatching { core.devices() }.getOrDefault(emptyList())
+            }
+        }
     }
 
     fun loadConflicts() {
-        conflicts = runCatching { core.noteConflicts() }.getOrDefault(emptyList())
+        library.scope.launch {
+            conflicts = withContext(Dispatchers.IO) {
+                runCatching { core.noteConflicts() }.getOrDefault(emptyList())
+            }
+        }
     }
 
     /** Settles one conflicted thought so every device converges on the user's choice. */
@@ -413,9 +421,13 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
             if (force) pendingForce = true
             return
         }
-        val folder = folder() ?: return
-        state = State.Syncing
         running = library.scope.launch {
+            val folder = withContext(Dispatchers.IO) { folder() }
+            if (folder == null) {
+                running = null
+                return@launch
+            }
+            state = State.Syncing
             try {
                 val canSyncFiles = shouldSyncBookFiles(syncsFiles, syncsFilesOnCellular, onWifi())
                 var applied = withContext(Dispatchers.IO) {

@@ -16,6 +16,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import kotlinx.coroutines.launch
 import androidx.activity.compose.BackHandler
@@ -167,14 +168,17 @@ fun ShelfScreen(
     }
     var notesMarkCount by remember { mutableStateOf(0) }
     var notesBookCount by remember { mutableStateOf(0) }
+    var podcastDeskCount by remember { mutableStateOf(0) }
+    var podcastNewsCount by remember { mutableStateOf(0) }
     LaunchedEffect(library.books, library.notesVersion, foldedPlaces) {
         if (ShelfPlace.Notes !in foldedPlaces) return@LaunchedEffect
         val (marks, books) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val counts = runCatching { library.core.markCounts() }.getOrDefault(emptyMap())
             var m = 0
             var b = 0
             for (book in library.books) {
                 if (!book.available) continue
-                val n = runCatching { library.core.marks(book.id).size }.getOrDefault(0)
+                val n = counts[book.id]?.toInt() ?: 0
                 if (n > 0) {
                     m += n
                     b += 1
@@ -184,6 +188,16 @@ fun ShelfScreen(
         }
         notesMarkCount = marks
         notesBookCount = books
+    }
+    LaunchedEffect(library.books, library.hasPodcastHub, foldedPlaces) {
+        if (ShelfPlace.Podcasts !in foldedPlaces || library.hasPodcastHub) return@LaunchedEffect
+        val (dCount, nCount) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val desk = runCatching { library.core.podcastIssues(uniffi.yuyue_core.PodcastPlacement.DESK).size }.getOrDefault(0)
+            val news = runCatching { library.core.podcastIssues(uniffi.yuyue_core.PodcastPlacement.NEWSSTAND).size }.getOrDefault(0)
+            desk to news
+        }
+        podcastDeskCount = dCount
+        podcastNewsCount = nCount
     }
 
     val all = library.shelfBooks
@@ -195,14 +209,14 @@ fun ShelfScreen(
             PlaceInfo(p, t("进度"), PlaceIcons.progress, t("在读 %lld", reading), listOf(t("在读 %lld", reading), t("想读 %lld", kept.count { it.status == ReadingStatus.WANT })))
         }
         ShelfPlace.Podcasts -> {
-            val desk = if (library.hasPodcastHub) library.podcastHub.deskIssues else runCatching { library.core.podcastIssues(uniffi.yuyue_core.PodcastPlacement.DESK) }.getOrDefault(emptyList())
-            val news = if (library.hasPodcastHub) library.podcastHub.newsstandIssues else runCatching { library.core.podcastIssues(uniffi.yuyue_core.PodcastPlacement.NEWSSTAND) }.getOrDefault(emptyList())
-            val total = desk.size + news.size
+            val deskSize = if (library.hasPodcastHub) library.podcastHub.deskIssues.size else podcastDeskCount
+            val newsSize = if (library.hasPodcastHub) library.podcastHub.newsstandIssues.size else podcastNewsCount
+            val total = deskSize + newsSize
             PlaceInfo(
                 p, t("播客"), PlaceIcons.podcasts,
-                if (desk.isNotEmpty()) t("收听台 %lld", desk.size) else t("%lld 期", total),
-                listOf(t("收听台 %lld 期", desk.size), t("订阅 %lld", news.size)),
-                fresh = news.isNotEmpty(),
+                if (deskSize > 0) t("收听台 %lld", deskSize) else t("%lld 期", total),
+                listOf(t("收听台 %lld 期", deskSize), t("订阅 %lld", newsSize)),
+                fresh = newsSize > 0,
             )
         }
         ShelfPlace.Audio -> {
@@ -254,14 +268,25 @@ fun ShelfScreen(
     val kinds = foldedPlaces.map(::info)
     val collections = library.collections.map { info(ShelfPlace.Collection(it.id)) }
 
-    val shown = when (val p = place) {
-        ShelfPlace.Progress, ShelfPlace.Podcasts, ShelfPlace.Notes -> emptyList()
-        ShelfPlace.Audio -> sort.sorted(all.filter { it.format == BookFormat.AUDIO })
-        is ShelfPlace.Collection -> sort.sorted(all.filter { p.id in it.collections })
-        ShelfPlace.Books -> sort.sorted(all)
+    val shown = remember(all, place, sort) {
+        when (val p = place) {
+            ShelfPlace.Progress, ShelfPlace.Podcasts, ShelfPlace.Notes -> emptyList()
+            ShelfPlace.Audio -> sort.sorted(all.filter { it.format == BookFormat.AUDIO })
+            is ShelfPlace.Collection -> sort.sorted(all.filter { p.id in it.collections })
+            ShelfPlace.Books -> sort.sorted(all)
+        }
     }
-    val reading = if (!selecting && (place == ShelfPlace.Books || place == ShelfPlace.Audio))
-        shown.filter { it.status == ReadingStatus.READING }.let { r -> if (sort == ShelfSort.Recent) r else all.filter { it.status == ReadingStatus.READING && it in shown } } else emptyList()
+    val reading = remember(all, shown, selecting, place, sort) {
+        if (!selecting && (place == ShelfPlace.Books || place == ShelfPlace.Audio))
+            shown.filter { it.status == ReadingStatus.READING }.let { r ->
+                if (sort == ShelfSort.Recent) r
+                else {
+                    val shownIds = shown.mapTo(HashSet(shown.size)) { it.id }
+                    all.filter { it.status == ReadingStatus.READING && it.id in shownIds }
+                }
+            }
+        else emptyList()
+    }
 
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().background(YY.c.bg)) {
         val innerWidth = (maxWidth - 32.dp).coerceAtLeast(160.dp)
@@ -407,7 +432,7 @@ fun ShelfScreen(
         if (!selecting && place != ShelfPlace.Notes) {
             // Scrolled: the shelf fades out under the chip and the buttons.
             val fade by animateFloatAsState(if (scrolled) 1f else 0f, YYMotion.standard(), label = "fade")
-            Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars.add(WindowInsets(top = 74.dp))).alpha(fade)
+            Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars.add(WindowInsets(top = 74.dp))).graphicsLayer { alpha = fade }
                 .background(Brush.verticalGradient(listOf(YY.c.bg, YY.c.bg.copy(alpha = 0.85f), YY.c.bg.copy(alpha = 0f)))))
             Box(Modifier.align(Alignment.TopEnd).windowInsetsPadding(WindowInsets.statusBars).padding(top = 14.dp, end = 16.dp)) {
                 TopButtons {

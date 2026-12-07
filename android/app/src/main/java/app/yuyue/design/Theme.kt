@@ -26,6 +26,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -47,6 +49,11 @@ val LocalTint = staticCompositionLocalOf { YYTints.Default }
 val LocalUiFontFamily = staticCompositionLocalOf<FontFamily> { FontFamily.Default }
 /** Unscaled host density captured before applying in-app 文字大小, for book sample previews. */
 val LocalBaseDensity = staticCompositionLocalOf<Density?> { null }
+/** Hoisted 墨水屏 preferences so shelf/cover items avoid per-item SharedPreferences listeners. */
+val LocalEInkOn = compositionLocalOf { false }
+val LocalEInkGrayscale = compositionLocalOf { true }
+/** Shared immutable monochrome ColorFilter for e-ink grayscale covers. */
+val GrayscaleColorFilter: ColorFilter = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
 
 /**
  * Effective darkness behind the status bar (`true` = dark background -> light/white icons).
@@ -160,6 +167,8 @@ fun YuyueTheme(content: @Composable () -> Unit) {
     val uiFontID = rememberPref(Appearance.FONT_KEY, Appearance.DEFAULT_FONT)
     val uiTextScale = rememberPref(Appearance.TEXT_SCALE_KEY, Appearance.DEFAULT_TEXT_SCALE)
     val followSystemScale = rememberPref(Appearance.FOLLOW_SYSTEM_TEXT_SCALE_KEY, true)
+    val einkOn = rememberPref("eink.on", false)
+    val einkGrayscale = rememberPref("eink.grayscale", true)
     val dark = when (mode.value) {
         Appearance.LIGHT -> false
         Appearance.DARK -> true
@@ -219,6 +228,8 @@ fun YuyueTheme(content: @Composable () -> Unit) {
         LocalBaseDensity provides baseDensity,
         LocalDensity provides scaledDensity,
         LocalTextStyle provides themedTextStyle,
+        LocalEInkOn provides einkOn.value,
+        LocalEInkGrayscale provides einkGrayscale.value,
         content = content,
     )
 }

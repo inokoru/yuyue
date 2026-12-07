@@ -293,6 +293,18 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         private set
     private var lastSpokenSpot: app.yuyue.speech.Player.Spot? = null
 
+    internal class ProgressCache(
+        val detail: BookDetail,
+        val prefix: DoubleArray,
+        val totalUnits: Double,
+        val tocChapters: List<TocChapter>,
+        val navigableChapters: List<TocChapter>,
+        val navigableStarts: DoubleArray,
+        val progressSegments: List<ProgressSegment>,
+    )
+
+    private var cachedProgress: ProgressCache? = null
+
     init {
         PaperAppearance.syncFromContext(context)
         val own = runCatching { core.bookReaderSettings(bookID) }.getOrNull()
@@ -315,18 +327,29 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         pager.soundEnabled = PageTurnPrefs.sound
         pager.hapticEnabled = PageTurnPrefs.haptic
         pager.bubbles = bubbles
+        pager.mayHaveScrollableTables = detail?.summary?.format == BookFormat.MARKDOWN
         pager.background = paperTokens.bg.toArgb()
         pager.ink = paperTokens.ink.toArgb()
         pager.accent = paperTokens.accent.toArgb()
         pager.chapterTitle = { sec -> detail?.let { chapterTitle(it, sec) } }
-        // Whether the book has dialogue: cached in core across all chapters.
-        kotlinx.coroutines.MainScope().launch {
-            hasDialogue = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                runCatching { core.bookHasDialogue(bookID) }.getOrDefault(false)
+        // Whether the book has dialogue & initial marks/bookmarks: load off Main thread so first paint isn't blocked.
+        library.scope.launch {
+            val (hasDlg, initialMarks, initialBookmarks) = withContext(Dispatchers.IO) {
+                val dlg = runCatching { core.bookHasDialogue(bookID) }.getOrDefault(false)
+                val m = runCatching { core.marks(bookID) }.getOrDefault(emptyList())
+                val bm = runCatching { core.bookmarks(bookID) }.getOrDefault(emptyList())
+                Triple(dlg, m, bm)
+            }
+            hasDialogue = hasDlg
+            if (marks.isEmpty() && initialMarks.isNotEmpty()) {
+                marks = initialMarks
+                pager.setMarks(initialMarks)
+            }
+            if (bookmarks.isEmpty() && initialBookmarks.isNotEmpty()) {
+                bookmarks = initialBookmarks
             }
         }
         Prefs.string(STYLE_KEY).let { saved -> MarkStyle.entries.firstOrNull { it.name == saved }?.let { lastStyle = it } }
-        reloadNotes()
         companion.loadBookState()
         // 我的 › 沉浸阅读 on: every book opens with only its words.
         immersive = ImmersivePrefs.always
@@ -912,11 +935,11 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
 
     // MARK: Notes
 
-    fun reloadNotes() {
+    fun reloadNotes(notify: Boolean = true) {
         marks = runCatching { core.marks(bookID) }.getOrDefault(emptyList())
         bookmarks = runCatching { core.bookmarks(bookID) }.getOrDefault(emptyList())
         pager.setMarks(marks)
-        library.notesChanged()
+        if (notify) library.notesChanged()
     }
 
     /** Highlights the selection in `style` (the last one used when null). */
@@ -1365,20 +1388,91 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
 
     // MARK: Where the reader is
 
-    private val counted: List<Pair<Int, uniffi.yuyue_core.SectionSummary>>
-        get() = detail?.sections?.withIndex()?.filter { it.value.linear && it.value.kind == SectionKind.TEXT }?.map { it.index to it.value } ?: emptyList()
+    internal fun progressCache(): ProgressCache? {
+        val d = detail ?: return null
+        cachedProgress?.let { if (it.detail === d) return it }
+        val sections = d.sections
+        val prefix = DoubleArray(sections.size + 1)
+        var total = 0.0
+        for (i in sections.indices) {
+            prefix[i] = total
+            val s = sections[i]
+            if (s.linear && s.kind == SectionKind.TEXT) total += s.units.toDouble()
+        }
+        prefix[sections.size] = total
+
+        fun fastFraction(sec: Int, sent: Int): Double {
+            if (total <= 0.0) return 0.0
+            val idx = sec.coerceIn(0, sections.size)
+            var before = prefix[idx]
+            val cur = sections.getOrNull(sec)
+            if (cur != null && cur.linear && cur.kind == SectionKind.TEXT) {
+                before += cur.units.toDouble() * sent / maxOf(1u, cur.sentences).toDouble()
+            }
+            return (before / total).coerceIn(0.0, 1.0)
+        }
+
+        var items = d.toc
+        if (items.isEmpty()) {
+            items = sections.mapIndexedNotNull { i, s ->
+                if (!s.linear || s.kind != SectionKind.TEXT || s.continued) null
+                else TocItem(s.title ?: t("第 %lld 节", i + 1), 0u, i.toUInt(), null, null)
+            }
+        }
+        val tocList = ArrayList<TocChapter>(items.size)
+        for (i in items.indices) {
+            val item = items[i]
+            val start = item.section.toInt()
+            var end = sections.size
+            for (j in i + 1 until items.size) {
+                val nextSec = items[j].section.toInt()
+                if (nextSec > start) {
+                    end = nextSec
+                    break
+                }
+            }
+            val range = start until maxOf(start + 1, end)
+            var anySection = false
+            var allBoilerplate = true
+            for (sIdx in range) {
+                val kind = sections.getOrNull(sIdx)?.kind ?: continue
+                anySection = true
+                if (kind != SectionKind.BOILERPLATE) {
+                    allBoilerplate = false
+                    break
+                }
+            }
+            tocList.add(TocChapter(i, item.title, item.depth.toInt(), item, range, anySection && allBoilerplate))
+        }
+        val mainChapters = tocList.filterNot { it.isBoilerplate }
+        val navigable = mainChapters.ifEmpty { tocList }
+        val starts = DoubleArray(navigable.size) { idx ->
+            val c = navigable[idx]
+            fastFraction(c.item.section.toInt(), c.item.sentence?.toInt() ?: 0)
+        }
+        val spans = ArrayList<ReaderProgressNav.ChapterSpan>(navigable.size)
+        for (idx in navigable.indices) {
+            val c = navigable[idx]
+            val st = starts[idx]
+            val en = if (idx + 1 < navigable.size) maxOf(st, starts[idx + 1]) else 1.0
+            spans.add(ReaderProgressNav.ChapterSpan(c.id, c.title, st, en))
+        }
+        val segments = ReaderProgressNav.buildSegments(spans)
+        return ProgressCache(d, prefix, total, tocList, navigable, starts, segments).also { cachedProgress = it }
+    }
 
     /** 0–1 through the main text at a sentence, as the core counts it. */
     fun fraction(section: Int, sentence: Int): Double {
-        val all = counted
-        val total = all.sumOf { it.second.units.toDouble() }
-        if (total <= 0) return 0.0
-        var before = 0.0
-        for ((i, s) in all) {
-            if (i < section) before += s.units.toDouble()
-            else if (i == section) before += s.units.toDouble() * sentence / maxOf(1u, s.sentences).toDouble()
+        val cache = progressCache() ?: return 0.0
+        if (cache.totalUnits <= 0.0) return 0.0
+        val sections = cache.detail.sections
+        val idx = section.coerceIn(0, sections.size)
+        var before = cache.prefix[idx]
+        val cur = sections.getOrNull(section)
+        if (cur != null && cur.linear && cur.kind == SectionKind.TEXT) {
+            before += cur.units.toDouble() * sentence / maxOf(1u, cur.sentences).toDouble()
         }
-        return minOf(1.0, before / total)
+        return (before / cache.totalUnits).coerceIn(0.0, 1.0)
     }
 
     val bookFraction: Double get() = fraction(section, sentence)
@@ -1421,12 +1515,15 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
 
     /** The page in the whole book, guessed from how much text the current section puts on a page. */
     fun estimatedPage(section: Int, sentence: Int): Int? {
-        val s = detail?.sections?.getOrNull(this.section) ?: return null
+        val cache = progressCache() ?: return null
+        val sections = cache.detail.sections
+        val s = sections.getOrNull(this.section) ?: return null
         if (s.units == 0u) return null
         val perPage = s.units.toDouble() / maxOf(1, pageCount)
         if (perPage <= 0) return null
-        var before = counted.filter { it.first < section }.sumOf { it.second.units.toDouble() }
-        detail?.sections?.getOrNull(section)?.let { before += it.units.toDouble() * sentence / maxOf(1u, it.sentences).toDouble() }
+        val idx = section.coerceIn(0, sections.size)
+        var before = cache.prefix[idx]
+        sections.getOrNull(section)?.let { before += it.units.toDouble() * sentence / maxOf(1u, it.sentences).toDouble() }
         return (before / perPage).toInt() + 1
     }
 
@@ -1456,7 +1553,11 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         if (seconds >= 3600 || (spoken == null && now - lastTurn >= 300_000)) return
         val read = if (spoken == null) seconds.toUInt() else 0u
         val listen = if (spoken == null) 0u else seconds.toUInt()
-        runCatching { core.addTime(bookID, (spoken ?: section).toUInt(), read, listen, LocalDate.now().toString()) }
+        val sec = (spoken ?: section).toUInt()
+        val day = LocalDate.now().toString()
+        library.scope.launch(Dispatchers.IO) {
+            runCatching { core.addTime(bookID, sec, read, listen, day) }
+        }
     }
 
     // MARK: Progress
@@ -1468,7 +1569,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         saving = library.scope.launch {
             delay(300)
             saving = null
-            saved?.let(::write)
+            saved?.let(::writeAsync)
         }
     }
 
@@ -1476,19 +1577,45 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         if (saving != null) {
             saving?.cancel()
             saving = null
-            saved?.let(::write)
+            saved?.let { p ->
+                shelfNeedsRefresh = true
+                val needsReload = refreshShelf || library.presented != bookID || infoShown
+                if (needsReload) shelfNeedsRefresh = false
+                library.scope.launch {
+                    val err = withContext(Dispatchers.IO) {
+                        try {
+                            core.saveProgress(bookID, p)
+                            null
+                        } catch (e: Exception) {
+                            Library.message(e)
+                        }
+                    }
+                    if (err != null) failure = err
+                    if (needsReload) library.reload()
+                }
+                return
+            }
         }
         if (refreshShelf) refreshShelfAfterReading()
     }
 
-    private fun write(p: Position) {
-        try {
-            core.saveProgress(bookID, p)
-            shelfNeedsRefresh = true
-        } catch (e: Exception) {
-            failure = Library.message(e)
+    private fun writeAsync(p: Position) {
+        library.scope.launch {
+            val err = withContext(Dispatchers.IO) {
+                try {
+                    core.saveProgress(bookID, p)
+                    null
+                } catch (e: Exception) {
+                    Library.message(e)
+                }
+            }
+            if (err != null) {
+                failure = err
+            } else {
+                shelfNeedsRefresh = true
+            }
+            if (library.presented != bookID || infoShown) refreshShelfAfterReading()
         }
-        if (library.presented != bookID || infoShown) refreshShelfAfterReading()
     }
 
     /** The shelf stays composed under the reader. Reload it once when it becomes visible. */
@@ -1510,7 +1637,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
     /** The sentences the recording doesn't read, a shade lighter, while it reads. */
     private fun showUnread() {
         val g = player?.guide?.takeIf { player.narrator != null }
-        if ((g != null) == unreadShown && g == null) return
+        if ((g != null) == unreadShown) return
         unreadShown = g != null
         pager.setUnread(g?.sections?.associateWith { g.unread(it) }?.filterValues { it.isNotEmpty() } ?: emptyMap())
     }
@@ -1717,8 +1844,16 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         }
         val rev = textRevisionDigest
         if (rev != null) {
-            val generation = runCatching { core.readCoverageGeneration(bookID, rev) }.getOrNull() ?: return
-            enqueueReadSpans(spans, generation)
+            val expectedEpoch = textRevisionEpoch.get()
+            library.scope.launch {
+                val generation = withContext(Dispatchers.IO) {
+                    if (textRevisionEpoch.get() != expectedEpoch) null
+                    else runCatching { core.readCoverageGeneration(bookID, rev) }.getOrNull()
+                } ?: return@launch
+                if (textRevisionEpoch.get() == expectedEpoch) {
+                    enqueueReadSpans(spans, generation)
+                }
+            }
         } else {
             if (deferredReadSpans.size < 128) deferredReadSpans.addAll(spans)
             warmTextRevisionIfNeeded()

@@ -138,6 +138,9 @@ object Session {
     class SessionPlayer : SimpleBasePlayer(Looper.getMainLooper()) {
         private var artBook: String? = null
         private var art: ByteArray? = null
+        private val artCache = android.util.LruCache<String, ByteArray>(12)
+        private val artExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+        private val mainHandler = android.os.Handler(Looper.getMainLooper())
 
         fun refresh() = invalidateState()
 
@@ -157,7 +160,22 @@ object Session {
             val book = p.detail.summary
             if (artBook != book.id) {
                 artBook = book.id
-                art = book.coverPath?.let(::boundedArtwork)
+                val path = book.coverPath
+                val cached = path?.let { artCache.get(it) }
+                art = cached
+                if (cached == null && path != null) {
+                    val targetBookId = book.id
+                    artExecutor.execute {
+                        val bytes = boundedArtwork(path) ?: return@execute
+                        artCache.put(path, bytes)
+                        mainHandler.post {
+                            if (artBook == targetBookId) {
+                                art = bytes
+                                invalidateState()
+                            }
+                        }
+                    }
+                }
             }
             val chapter = p.sectionTitle
             val meta = MediaMetadata.Builder()

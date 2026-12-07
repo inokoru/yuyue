@@ -244,6 +244,7 @@ fun BookVolumeControl(
                     },
                 contentAlignment = Alignment.Center,
             ) {
+                val scratchPath = remember { Path() }
                 Canvas(modifier = Modifier.fillMaxWidth().height(13.dp)) {
                     val baseSegs = BookVolumeStore.BASE_SEGMENTS
                     val totalSegs = BookVolumeStore.TOTAL_SEGMENTS
@@ -279,18 +280,17 @@ fun BookVolumeControl(
                         val left = cursorX
                         val leftR = if (i == 0) capRadius else innerRadius
                         val rightR = if (i == totalSegs - 1) capRadius else innerRadius
-                        val bgPath = Path().apply {
-                            addRoundRect(
-                                RoundRect(
-                                    rect = Rect(Offset(left, topY), Size(segW, hPx)),
-                                    topLeft = CornerRadius(leftR, leftR),
-                                    bottomLeft = CornerRadius(leftR, leftR),
-                                    topRight = CornerRadius(rightR, rightR),
-                                    bottomRight = CornerRadius(rightR, rightR),
-                                ),
-                            )
-                        }
-                        drawPath(bgPath, color = emptyInk)
+                        scratchPath.reset()
+                        scratchPath.addRoundRect(
+                            RoundRect(
+                                rect = Rect(Offset(left, topY), Size(segW, hPx)),
+                                topLeft = CornerRadius(leftR, leftR),
+                                bottomLeft = CornerRadius(leftR, leftR),
+                                topRight = CornerRadius(rightR, rightR),
+                                bottomRight = CornerRadius(rightR, rightR),
+                            ),
+                        )
+                        drawPath(scratchPath, color = emptyInk)
 
                         val isBoostSeg = i >= baseSegs
                         val segFill = if (!isBoostSeg) {
@@ -301,18 +301,17 @@ fun BookVolumeControl(
                         if (segFill > 0.005f) {
                             val fillW = segW * segFill
                             val fillRightR = if (segFill >= 0.99f) rightR else minOf(innerRadius, fillW / 2f)
-                            val fillPath = Path().apply {
-                                addRoundRect(
-                                    RoundRect(
-                                        rect = Rect(Offset(left, topY), Size(fillW, hPx)),
-                                        topLeft = CornerRadius(leftR, leftR),
-                                        bottomLeft = CornerRadius(leftR, leftR),
-                                        topRight = CornerRadius(fillRightR, fillRightR),
-                                        bottomRight = CornerRadius(fillRightR, fillRightR),
-                                    ),
-                                )
-                            }
-                            drawPath(fillPath, color = if (isBoostSeg) boostInk else activeInk)
+                            scratchPath.reset()
+                            scratchPath.addRoundRect(
+                                RoundRect(
+                                    rect = Rect(Offset(left, topY), Size(fillW, hPx)),
+                                    topLeft = CornerRadius(leftR, leftR),
+                                    bottomLeft = CornerRadius(leftR, leftR),
+                                    topRight = CornerRadius(fillRightR, fillRightR),
+                                    bottomRight = CornerRadius(fillRightR, fillRightR),
+                                ),
+                            )
+                            drawPath(scratchPath, color = if (isBoostSeg) boostInk else activeInk)
                         }
 
                         cursorX += segW + gapPx

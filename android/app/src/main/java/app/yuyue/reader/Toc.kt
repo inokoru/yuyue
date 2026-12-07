@@ -99,24 +99,7 @@ data class TocChapter(
 
 /** The book's own table of contents; with none, the sections that have something to read. */
 val ReaderModel.tocChapters: List<TocChapter>
-    get() {
-        val d = detail ?: return emptyList()
-        var items = d.toc
-        if (items.isEmpty()) {
-            items = d.sections.mapIndexedNotNull { i, s ->
-                if (!s.linear || s.kind != SectionKind.TEXT || s.continued) null
-                else TocItem(s.title ?: t("第 %lld 节", i + 1), 0u, i.toUInt(), null, null)
-            }
-        }
-        return items.mapIndexed { i, item ->
-            val start = item.section.toInt()
-            val end = items.drop(i + 1).firstOrNull { it.section.toInt() > start }?.section?.toInt() ?: d.sections.size
-            val range = start until maxOf(start + 1, end)
-            val coveredKinds = range.mapNotNull { d.sections.getOrNull(it)?.kind }
-            val boilerplate = coveredKinds.isNotEmpty() && coveredKinds.all { it == SectionKind.BOILERPLATE }
-            TocChapter(i, item.title, item.depth.toInt(), item, range, boilerplate)
-        }
-    }
+    get() = progressCache()?.tocChapters ?: emptyList()
 
 fun ReaderModel.currentChapter(chapters: List<TocChapter>): Int? {
     pinnedTocChapterID?.let { pinned ->

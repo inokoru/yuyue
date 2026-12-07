@@ -432,15 +432,24 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
     /** Moves to a section and place, e.g. from 目录 or a link. */
     fun show(section: Int, target: Target) = open(section, target)
 
+    /** Set by ReaderModel when the book format can contain scrollable Markdown tables. */
+    var mayHaveScrollableTables = false
+    private val prevSectionCache = HashMap<Int, Int?>()
+    private val nextSectionCache = HashMap<Int, Int?>()
+
     /** The words changed underneath (替换规则): loads the sections again, at the same place. */
     fun reload() {
         invalidateCurlCache()
+        prevSectionCache.clear()
+        nextSectionCache.clear()
         val here = here() ?: return
         open(here.section.toInt(), Target.Sentence(here.sentence.toInt()), forceReload = true)
     }
 
-    private fun previous(of: Int): Int? = runCatching { core.previousSection(bookID, of.toUInt(), false) }.getOrNull()?.toInt()
-    private fun next(of: Int): Int? = runCatching { core.nextSection(bookID, of.toUInt(), false) }.getOrNull()?.toInt()
+    private fun previous(of: Int): Int? =
+        prevSectionCache.getOrPut(of) { runCatching { core.previousSection(bookID, of.toUInt(), false) }.getOrNull()?.toInt() }
+    private fun next(of: Int): Int? =
+        nextSectionCache.getOrPut(of) { runCatching { core.nextSection(bookID, of.toUInt(), false) }.getOrNull()?.toInt() }
 
     /** Keeps the sections on either side of the current one loaded, and lets the others go. */
     private fun loadNeighbours() {
@@ -454,7 +463,8 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         slots.clear()
         slots += wanted
         if (mode == LayoutMode.SCROLLED) {
-            slots.forEach(::syncContinuousNeighbors)
+            // Only mount continuous preview iframes on the active current WebView (avoids spawning 6-18 iframes on offscreen neighbors).
+            syncContinuousNeighbors(cur)
             previousSlot?.takeIf { it.isReady }?.call("yy.scrollToSectionEdge('end')")
             nextSlot?.takeIf { it.isReady }?.call("yy.scrollToSectionEdge('start')")
         }
@@ -1343,12 +1353,14 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
                 downY = e.y
                 dragging = false
                 touchOverScrollableTable = false
-                current?.webView?.let { wv ->
-                    val density = resources.displayMetrics.density.coerceAtLeast(1f)
-                    val cx = e.x / density
-                    val cy = e.y / density
-                    wv.evaluateJavascript("window.yy&&yy.canScrollTableAt($cx,$cy,0)") { res ->
-                        if (!dragging && res == "true") touchOverScrollableTable = true
+                if (mayHaveScrollableTables) {
+                    current?.webView?.let { wv ->
+                        val density = resources.displayMetrics.density.coerceAtLeast(1f)
+                        val cx = e.x / density
+                        val cy = e.y / density
+                        wv.evaluateJavascript("window.yy&&yy.canScrollTableAt($cx,$cy,0)") { res ->
+                            if (!dragging && res == "true") touchOverScrollableTable = true
+                        }
                     }
                 }
                 velocity?.recycle()
@@ -1802,7 +1814,6 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
                         if (slots.size == 1) loadNeighbours()
                         else if (mode == LayoutMode.SCROLLED) syncContinuousNeighbors(page)
                     } else if (mode == LayoutMode.SCROLLED) {
-                        syncContinuousNeighbors(page)
                         if (page === previousSlot) page.call("yy.scrollToSectionEdge('end')")
                         else if (page === nextSlot) page.call("yy.scrollToSectionEdge('start')")
                     }
@@ -1911,15 +1922,20 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
     private fun sendBubbles(page: SectionPage) {
         val section = page.section ?: return
         if (!bubbles) return page.call("yy.setBubbles(null)")
-        val list = org.json.JSONArray()
-        val got = runCatching { core.sectionBubbles(bookID, section.toUInt()) }.getOrDefault(emptyList())
-        bubbleLines[section] = got
-        for (l in got) {
-            list.put(org.json.JSONObject().put("first", l.first.toInt()).put("last", l.last.toInt()).put("start", l.start.toInt()).put("end", l.end.toInt())
-                .put("who", l.who ?: org.json.JSONObject.NULL).put("avatar", l.avatar).put("color", l.color).put("right", l.right)
-                .put("choices", org.json.JSONArray(l.choices)))
+        scope.launch {
+            val got = withContext(Dispatchers.IO) {
+                runCatching { core.sectionBubbles(bookID, section.toUInt()) }.getOrDefault(emptyList())
+            }
+            if (page.section != section || !bubbles) return@launch
+            bubbleLines[section] = got
+            val list = org.json.JSONArray()
+            for (l in got) {
+                list.put(org.json.JSONObject().put("first", l.first.toInt()).put("last", l.last.toInt()).put("start", l.start.toInt()).put("end", l.end.toInt())
+                    .put("who", l.who ?: org.json.JSONObject.NULL).put("avatar", l.avatar).put("color", l.color).put("right", l.right)
+                    .put("choices", org.json.JSONArray(l.choices)))
+            }
+            page.call("yy.setBubbles($list)")
         }
-        page.call("yy.setBubbles($list)")
     }
 
     // MARK: Drawn in the text
@@ -1961,30 +1977,35 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
 
     private fun sendColorLayers(page: SectionPage) {
         val section = page.section ?: return
-        val layers = runCatching { core.sectionColorLayers(bookID, section.toUInt()) }.getOrDefault(emptyList())
-        val list = org.json.JSONArray()
-        for (layer in layers) {
-            val spans = org.json.JSONArray()
-            for (sp in layer.spans) {
-                spans.put(
+        scope.launch {
+            val layers = withContext(Dispatchers.IO) {
+                runCatching { core.sectionColorLayers(bookID, section.toUInt()) }.getOrDefault(emptyList())
+            }
+            if (page.section != section) return@launch
+            val list = org.json.JSONArray()
+            for (layer in layers) {
+                val spans = org.json.JSONArray()
+                for (sp in layer.spans) {
+                    spans.put(
+                        org.json.JSONObject()
+                            .put("start", org.json.JSONObject().put("s", sp.startSentence.toInt()).put("o", sp.startOffset.toInt()))
+                            .put("end", org.json.JSONObject().put("s", sp.endSentence.toInt()).put("o", sp.endOffset.toInt()))
+                    )
+                }
+                list.put(
                     org.json.JSONObject()
-                        .put("start", org.json.JSONObject().put("s", sp.startSentence.toInt()).put("o", sp.startOffset.toInt()))
-                        .put("end", org.json.JSONObject().put("s", sp.endSentence.toInt()).put("o", sp.endOffset.toInt()))
+                        .put("id", layer.ruleId)
+                        .put("lightColor", layer.lightColor)
+                        .put("darkColor", layer.darkColor)
+                        .put("lightBg", layer.lightBg)
+                        .put("darkBg", layer.darkBg)
+                        .put("style", layer.style.cssName())
+                        .put("priority", layer.priority)
+                        .put("spans", spans)
                 )
             }
-            list.put(
-                org.json.JSONObject()
-                    .put("id", layer.ruleId)
-                    .put("lightColor", layer.lightColor)
-                    .put("darkColor", layer.darkColor)
-                    .put("lightBg", layer.lightBg)
-                    .put("darkBg", layer.darkBg)
-                    .put("style", layer.style.cssName())
-                    .put("priority", layer.priority)
-                    .put("spans", spans)
-            )
+            page.call("yy.setColorLayers($list)")
         }
-        page.call("yy.setColorLayers($list)")
     }
 
     /** Marks where `query` turns up; `current` in the solid colour. null clears. */

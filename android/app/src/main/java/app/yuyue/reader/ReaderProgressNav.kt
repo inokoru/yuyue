@@ -310,52 +310,37 @@ object ReaderProgressNav {
 
 val ReaderModel.totalEstimatedPages: Int
     get() {
-        val d = detail ?: return 1
-        val totalUnits = d.sections.sumOf { s ->
-            if (s.linear && s.kind == uniffi.yuyue_core.SectionKind.TEXT) s.units.toDouble() else 0.0
-        }
-        val curUnits = d.sections.getOrNull(section)?.units?.toDouble()?.takeIf { it > 0.0 }
+        val cache = progressCache() ?: return 1
+        val curUnits = cache.detail.sections.getOrNull(section)?.units?.toDouble()?.takeIf { it > 0.0 }
         val perPage = curUnits?.let { it / maxOf(1, pageCount).toDouble() }
-        return ReaderProgressNav.totalEstimatedPages(totalUnits, perPage)
+        return ReaderProgressNav.totalEstimatedPages(cache.totalUnits, perPage)
     }
 
 val ReaderModel.navigableChapters: List<TocChapter>
-    get() {
-        val all = tocChapters
-        val main = all.filterNot { it.isBoilerplate }
-        return main.ifEmpty { all }
-    }
+    get() = progressCache()?.navigableChapters ?: emptyList()
 
 val ReaderModel.progressSegments: List<ProgressSegment>
-    get() {
-        val chapters = navigableChapters
-        val spans = chapters.mapIndexed { idx, c ->
-            val start = fraction(c.item.section.toInt(), c.item.sentence?.toInt() ?: 0)
-            val end = if (idx + 1 < chapters.size) {
-                val next = chapters[idx + 1]
-                maxOf(start, fraction(next.item.section.toInt(), next.item.sentence?.toInt() ?: 0))
-            } else {
-                1.0
-            }
-            ReaderProgressNav.ChapterSpan(c.id, c.title, start, end)
-        }
-        return ReaderProgressNav.buildSegments(spans)
-    }
+    get() = progressCache()?.progressSegments ?: emptyList()
 
 fun ReaderModel.chapterAtFraction(rawFraction: Double): TocChapter? {
-    val chapters = navigableChapters
+    val cache = progressCache() ?: return null
+    val chapters = cache.navigableChapters
     if (chapters.isEmpty()) return null
-    val f = rawFraction.coerceIn(0.0, 1.0)
-    var best = chapters[0]
-    for (c in chapters) {
-        val start = fraction(c.item.section.toInt(), c.item.sentence?.toInt() ?: 0)
-        if (start <= f + 0.0005) {
-            best = c
+    val starts = cache.navigableStarts
+    val limit = rawFraction.coerceIn(0.0, 1.0) + 0.0005
+    var lo = 0
+    var hi = chapters.lastIndex
+    var bestIdx = 0
+    while (lo <= hi) {
+        val mid = (lo + hi) ushr 1
+        if (starts[mid] <= limit) {
+            bestIdx = mid
+            lo = mid + 1
         } else {
-            break
+            hi = mid - 1
         }
     }
-    return best
+    return chapters[bestIdx]
 }
 
 val ReaderModel.returnOriginFraction: Double?
