@@ -191,8 +191,13 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
         SwitchTab("progress");
     }
 
+    private long _lastRefreshTickMs;
+    private DispatcherTimer? _inlineFilterTimer;
+    private DispatcherTimer? _coverZoomTimer;
+
     public void OnTabActivated()
     {
+        if (Environment.TickCount64 - _lastRefreshTickMs < 500) return;
         RefreshBooks();
     }
 
@@ -580,6 +585,7 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
 
     public void RefreshBooks()
     {
+        _lastRefreshTickMs = Environment.TickCount64;
         try
         {
             var (shelf, kept) = _library.GetShelfAndKeptBooks();
@@ -2420,7 +2426,17 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
         string next = InlineFilterBox.Text ?? "";
         if (!ShouldApplyFilterChange(_inlineQuery, next)) return;
         _inlineQuery = next;
-        RenderCurrentSection();
+        if (_inlineFilterTimer is null)
+        {
+            _inlineFilterTimer = new DispatcherTimer { Interval = System.TimeSpan.FromMilliseconds(140) };
+            _inlineFilterTimer.Tick += (_, _) =>
+            {
+                _inlineFilterTimer.Stop();
+                RenderCurrentSection();
+            };
+        }
+        _inlineFilterTimer.Stop();
+        _inlineFilterTimer.Start();
     }
 
     private void GridViewBtn_Click(object sender, RoutedEventArgs e)
@@ -2494,9 +2510,22 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
         double nextWidth = Math.Round(e.NewValue);
         if (Math.Abs(_library.Prefs.CoverWidth - nextWidth) < 0.01) return;
         _library.Prefs.CoverWidth = nextWidth;
-        _library.SavePrefs();
+        _library.SavePrefsDebounced();
         if (IsBooksSection() && !string.Equals(_library.Prefs.ShelfViewMode, "list", StringComparison.OrdinalIgnoreCase))
-            RenderCurrentSection();
+        {
+            if (_coverZoomTimer is null)
+            {
+                _coverZoomTimer = new DispatcherTimer { Interval = System.TimeSpan.FromMilliseconds(60) };
+                _coverZoomTimer.Tick += (_, _) =>
+                {
+                    _coverZoomTimer.Stop();
+                    if (IsBooksSection() && !string.Equals(_library.Prefs.ShelfViewMode, "list", StringComparison.OrdinalIgnoreCase))
+                        RenderCurrentSection();
+                };
+            }
+            _coverZoomTimer.Stop();
+            _coverZoomTimer.Start();
+        }
     }
 
     private void MainScroller_SizeChanged(object sender, SizeChangedEventArgs e)

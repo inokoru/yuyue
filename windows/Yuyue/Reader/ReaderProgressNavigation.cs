@@ -80,8 +80,8 @@ public static partial class ReaderProgressNavigation
     private static partial Regex ChapterJumpRegex();
 
     [GeneratedRegex(
-        @"^(第[〇零一二三四五六七八九十百千两\d]+[回章节卷部篇集])[\s　:：、.]*(.*)$",
-        RegexOptions.CultureInvariant)]
+        @"^(?:(第[〇零一二三四五六七八九十百千两\d]+[回章节卷部篇集])[\s　:：、.\-]*|((?:Chapter|Ch\.?|Part|Section)\s*\d{1,5})[\s　:：、.\-]+)(.+)$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ChapterNumberPrefixRegex();
 
     /// <summary>Maps a 0–1 whole-book fraction to (section, sentence) using unit-weighted progression.</summary>
@@ -288,13 +288,96 @@ public static partial class ReaderProgressNavigation
     public static ProgressReturnDirection ReturnDirection(double originFraction, double currentFraction) =>
         originFraction <= currentFraction ? ProgressReturnDirection.Up : ProgressReturnDirection.Down;
 
-    /// <summary>Extracts a compact chapter number prefix like "第五回" when present.</summary>
+    /// <summary>Extracts a compact chapter number prefix like "第五回" or "Chapter 05" when present.</summary>
     public static string? ExtractChapterNumber(string? title)
     {
         if (string.IsNullOrWhiteSpace(title)) return null;
         var m = ChapterNumberPrefixRegex().Match(title.Trim());
-        if (m.Success && !string.IsNullOrWhiteSpace(m.Groups[2].Value))
-            return m.Groups[1].Value;
+        if (m.Success && !string.IsNullOrWhiteSpace(m.Groups[3].Value))
+            return !string.IsNullOrEmpty(m.Groups[1].Value) ? m.Groups[1].Value : m.Groups[2].Value;
         return null;
+    }
+
+    /// <summary>
+    /// Maps a 0–1 whole-book fraction to its exact X offset along a weighted segmented track
+    /// so a Fluent thumb and return-origin marker stay aligned with filled chapter segments
+    /// even when short front-matter chapters are clamped to minimum visual weight.
+    /// </summary>
+    public static double FractionToTrackPosition(
+        double rawFraction,
+        IReadOnlyList<ProgressSegment> segments,
+        double trackWidth,
+        double gap)
+    {
+        if (trackWidth <= 0) return 0.0;
+        double f = Math.Clamp(rawFraction, 0.0, 1.0);
+        if (segments.Count == 0) return f * trackWidth;
+
+        double totalWeight = 0;
+        for (int i = 0; i < segments.Count; i++) totalWeight += Math.Max(0.015, segments[i].Weight);
+        if (totalWeight <= 0) return f * trackWidth;
+
+        double effGap = segments.Count > 1 ? Math.Max(0.0, gap) : 0.0;
+        double gapTotal = effGap * Math.Max(0, segments.Count - 1);
+        double usable = Math.Max(0.0, trackWidth - gapTotal);
+        if (usable <= 0) return f * trackWidth;
+
+        double x = 0.0;
+        for (int i = 0; i < segments.Count; i++)
+        {
+            double segW = usable * (Math.Max(0.015, segments[i].Weight) / totalWeight);
+            if (i == segments.Count - 1 || f <= segments[i].EndFraction)
+            {
+                return Math.Clamp(x + segW * segments[i].FillRatio(f), 0.0, trackWidth);
+            }
+            x += segW + effGap;
+        }
+        return trackWidth;
+    }
+
+    /// <summary>
+    /// Inverse of <see cref="FractionToTrackPosition"/>: maps a local X offset along a weighted
+    /// segmented track back to the exact 0–1 whole-book fraction under the pointer.
+    /// </summary>
+    public static double TrackPositionToFraction(
+        double localX,
+        IReadOnlyList<ProgressSegment> segments,
+        double trackWidth,
+        double gap)
+    {
+        if (trackWidth <= 0) return 0.0;
+        double clampedX = Math.Clamp(localX, 0.0, trackWidth);
+        if (clampedX <= 0.0) return 0.0;
+        if (clampedX >= trackWidth) return 1.0;
+        if (segments.Count == 0) return clampedX / trackWidth;
+
+        double totalWeight = 0;
+        for (int i = 0; i < segments.Count; i++) totalWeight += Math.Max(0.015, segments[i].Weight);
+        if (totalWeight <= 0) return clampedX / trackWidth;
+
+        double effGap = segments.Count > 1 ? Math.Max(0.0, gap) : 0.0;
+        double gapTotal = effGap * Math.Max(0, segments.Count - 1);
+        double usable = Math.Max(0.0, trackWidth - gapTotal);
+        if (usable <= 0) return clampedX / trackWidth;
+
+        double x = 0.0;
+        for (int i = 0; i < segments.Count; i++)
+        {
+            double segW = usable * (Math.Max(0.015, segments[i].Weight) / totalWeight);
+            if (clampedX <= x + segW || i == segments.Count - 1)
+            {
+                double ratio = segW > 0.001 ? Math.Clamp((clampedX - x) / segW, 0.0, 1.0) : 0.0;
+                return Math.Clamp(
+                    segments[i].StartFraction + ratio * (segments[i].EndFraction - segments[i].StartFraction),
+                    0.0,
+                    1.0);
+            }
+            if (clampedX < x + segW + effGap)
+            {
+                return Math.Clamp(segments[i].EndFraction, 0.0, 1.0);
+            }
+            x += segW + effGap;
+        }
+        return 1.0;
     }
 }

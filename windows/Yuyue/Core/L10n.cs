@@ -504,11 +504,20 @@ public static partial class L10n
     /// switching Chinese ↔ English ↔ Chinese live works cleanly without restarting windows.
     /// </summary>
     private static int s_autoIdSeq;
+    private static bool s_everTranslatedTree;
 
     public static void ApplyTree(DependencyObject? root)
     {
         if (root is null) return;
-        ApplyNode(root);
+        if (IsEnglish || IsTraditional)
+        {
+            s_everTranslatedTree = true;
+            ApplyNode(root);
+        }
+        else if (s_everTranslatedTree)
+        {
+            ApplyNode(root);
+        }
         Yuyue.Design.UiTypography.ApplyTree(root);
     }
 

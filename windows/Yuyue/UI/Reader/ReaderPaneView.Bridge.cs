@@ -263,7 +263,7 @@ public sealed partial class ReaderPaneView
             else
             {
                 _library.SaveReaderSettings(_settings);
-                App.CurrentApp.BroadcastReaderSettingsChanged();
+                App.CurrentApp.BroadcastReaderSettingsChanged(this);
             }
         }
 
@@ -417,22 +417,65 @@ public sealed partial class ReaderPaneView
     {
         try
         {
-            await host.SetUiAsync(L10n.IsEnglish ? "en" : L10n.IsTraditional ? "zh-Hant" : "zh");
-            await host.SetStepModeAsync(_audio.StepBySentence && _ttsSessionActive);
+            bool bubblesOn = _bubblesOn;
+            bool isForeign = IsForeignBook();
+            bool markVocab = isForeign && _library.Prefs.ForeignMarkVocab;
+            bool glossEnabled = isForeign && _library.Prefs.ForeignGlossEnabled;
+            byte glossLevel = Math.Clamp(_library.Prefs.GlossLevel, (byte)2, (byte)6);
+            bool glossVocabOnly = _library.Prefs.GlossVocabOnly;
+            string bookId = _bookId;
 
-            if (_bubblesOn)
+            // Fetch all SQLite/Rust section decorations in one background task (zero UI-thread SQLite lock).
+            var fetched = await Task.Run(() =>
             {
-                BubbleLine[] lines;
-                try { lines = await Task.Run(() => _library.Core.SectionBubbles(_bookId, section)); }
-                catch { lines = []; }
-                if (_disposed) return;
+                BubbleLine[]? bubbles = null;
+                if (bubblesOn)
+                {
+                    try { bubbles = _library.Core.SectionBubbles(bookId, section); }
+                    catch { bubbles = []; }
+                }
+                List<Mark> marks;
+                try { marks = _library.GetMarks(bookId).Where(m => m.Section == section).ToList(); }
+                catch { marks = []; }
+
+                SectionColorLayer[] colorLayers;
+                try { colorLayers = _library.Core.SectionColorLayers(bookId, section); }
+                catch { colorLayers = []; }
+
+                string[]? vocabWords = null;
+                if (markVocab)
+                {
+                    try { vocabWords = _library.GetWords().Where(w => !w.Known).Select(w => w.Word).ToArray(); }
+                    catch { vocabWords = []; }
+                }
+
+                Gloss[]? glosses = null;
+                if (glossEnabled)
+                {
+                    try { glosses = _library.GetGlosses(bookId, section, glossLevel, glossVocabOnly).ToArray(); }
+                    catch { glosses = []; }
+                }
+
+                return (bubbles, marks, colorLayers, vocabWords, glosses);
+            });
+            if (_disposed) return;
+
+            var tasks = new List<Task>(10)
+            {
+                host.SetUiAsync(L10n.IsEnglish ? "en" : L10n.IsTraditional ? "zh-Hant" : "zh"),
+                host.SetStepModeAsync(_audio.StepBySentence && _ttsSessionActive),
+            };
+
+            if (bubblesOn)
+            {
+                var lines = fetched.bubbles ?? [];
                 if (section == _currentSection) _sectionBubbles = lines;
-                await host.SetBubblesAsync(lines);
+                tasks.Add(host.SetBubblesAsync(lines));
             }
             else
             {
                 if (section == _currentSection) _sectionBubbles = [];
-                await host.SetBubblesAsync(null);
+                tasks.Add(host.SetBubblesAsync(null));
             }
 
             if (_pairedMap is not null)
@@ -441,43 +484,25 @@ public sealed partial class ReaderPaneView
                 {
                     var secRows = _pairedMap.Rows.Where(r => r.Section == section).ToArray();
                     var unread = secRows.Where(r => r.By == SyncBy.Unread).Select(r => (int)r.Sentence).ToArray();
-                    await host.SetUnreadAsync(unread.Length > 0 ? unread : null, unread.Length > 0 ? L10n.Tr("原声略过", "Unread in audio") : null);
+                    tasks.Add(host.SetUnreadAsync(unread.Length > 0 ? unread : null, unread.Length > 0 ? L10n.Tr("原声略过", "Unread in audio") : null));
                     var unsure = secRows.Where(r => r.By == SyncBy.Spread || r.Conf < 90).Select(r => (int)r.Sentence).OrderBy(x => x).ToArray();
-                    if (unsure.Length > 0) await host.SetFlagAsync(unsure[0], unsure[^1]);
-                    else await host.SetFlagAsync(null);
+                    if (unsure.Length > 0) tasks.Add(host.SetFlagAsync(unsure[0], unsure[^1]));
+                    else tasks.Add(host.SetFlagAsync(null));
                 }
                 catch { }
             }
 
-            var marks = await Task.Run(() => _library.GetMarks(_bookId).Where(m => m.Section == section).ToList());
-            await host.SetMarksAsync(marks);
-
-            SectionColorLayer[] colorLayers;
-            try { colorLayers = await Task.Run(() => _library.Core.SectionColorLayers(_bookId, section)); }
-            catch { colorLayers = []; }
-            if (!_disposed) await host.SetColorLayersAsync(colorLayers);
-
-            bool isForeign = IsForeignBook();
-            await host.SetLookupAsync(isForeign && _library.Prefs.ForeignLookup);
+            tasks.Add(host.SetMarksAsync(fetched.marks));
+            tasks.Add(host.SetColorLayersAsync(fetched.colorLayers));
+            tasks.Add(host.SetLookupAsync(isForeign && _library.Prefs.ForeignLookup));
             if (isForeign)
             {
-                if (_library.Prefs.ForeignMarkVocab)
-                    await host.SetVocabAsync(_library.GetWords().Where(w => !w.Known).Select(w => w.Word));
-                else
-                    await host.SetVocabAsync([]);
-
-                if (_library.Prefs.ForeignGlossEnabled)
-                {
-                    byte lvl = Math.Clamp(_library.Prefs.GlossLevel, (byte)2, (byte)6);
-                    bool vocabularyOnly = _library.Prefs.GlossVocabOnly;
-                    var glosses = await Task.Run(() => _library.GetGlosses(_bookId, section, lvl, vocabularyOnly));
-                    await host.SetGlossesAsync(glosses);
-                }
-                else
-                {
-                    await host.SetGlossesAsync([]);
-                }
+                tasks.Add(host.SetVocabAsync(fetched.vocabWords ?? []));
+                tasks.Add(host.SetGlossesAsync(fetched.glosses ?? []));
             }
+
+            await Task.WhenAll(tasks);
+            if (_disposed) return;
 
             if (_translationsActive)
             {
@@ -626,7 +651,6 @@ public sealed partial class ReaderPaneView
                         }
 
                         UpdateHeaderAndStatus();
-                        _ = _pager.PreloadNeighborsAsync(_currentSection);
                         await DecorateSectionHostAsync(host, sectionAtStart);
                         TocProbeOnDecorated();
                         TocProbeOnInitialReady();
@@ -659,6 +683,8 @@ public sealed partial class ReaderPaneView
                         }
 
                         if (navigation == _sectionNavigation && host == _pager.Current) _bookOpening.Stop();
+                        // Defer preloading neighbor sections until after the active chapter is decorated and revealed.
+                        _ = _pager.PreloadNeighborsAsync(_currentSection);
 
                         if (_autoListenOnReady)
                         {
@@ -868,10 +894,26 @@ public sealed partial class ReaderPaneView
                         if (spansToAdd.Count == 0) break;
                         if (!string.IsNullOrEmpty(_textRevisionDigest))
                         {
-                            string generation;
-                            try { generation = _library.Core.ReadCoverageGeneration(_bookId, _textRevisionDigest); }
-                            catch { break; }
-                            EnqueueReadSpans(spansToAdd, generation);
+                            string bookId = _bookId;
+                            string rev = _textRevisionDigest;
+                            int expectedEpoch = Volatile.Read(ref _textRevisionEpoch);
+                            var uiQueue = DispatcherQueue;
+                            _ = Task.Run(() =>
+                            {
+                                string? generation = null;
+                                try
+                                {
+                                    if (Volatile.Read(ref _textRevisionEpoch) == expectedEpoch)
+                                        generation = _library.Core.ReadCoverageGeneration(bookId, rev);
+                                }
+                                catch { }
+                                if (generation is null) return;
+                                uiQueue.TryEnqueue(() =>
+                                {
+                                    if (_disposed || Volatile.Read(ref _textRevisionEpoch) != expectedEpoch) return;
+                                    EnqueueReadSpans(spansToAdd, generation);
+                                });
+                            });
                         }
                         else
                         {
@@ -962,7 +1004,7 @@ public sealed partial class ReaderPaneView
                     if (msg.Ctrl == true && msg.DeltaY is double dy)
                     {
                         // Native Windows Ctrl+Wheel real-time reading font size zoom!
-                        AdjustFontSize(dy < 0 ? +1 : -1);
+                        AdjustFontSize(dy < 0 ? +1 : -1, debounced: true);
                     }
                     else if (_settings.Mode == LayoutMode.Paginated && msg.DeltaY is double pdy)
                     {
@@ -1758,14 +1800,18 @@ public sealed partial class ReaderPaneView
             ? Math.Max(0, _currentSentence)
             : Math.Max(0, _layout?.FirstSentenceOn(_currentPage) ?? _currentSentence);
 
-    private void SaveCurrentProgress()
+    private void SaveCurrentProgress(bool synchronous = false)
     {
-        try
+        int sent = Math.Max(0, CurrentReadingSentence());
+        uint sec = _currentSection;
+        string bookId = _bookId;
+        if (synchronous)
         {
-            int sent = CurrentReadingSentence();
-            _library.SaveProgress(_bookId, _currentSection, (uint)Math.Max(0, sent));
+            try { _library.SaveProgress(bookId, sec, (uint)sent); }
+            catch { }
+            return;
         }
-        catch { }
+        ChainFlushWork(() => _library.SaveProgress(bookId, sec, (uint)sent));
     }
 
     private void EnqueueReadSpans(IEnumerable<TextSpan> spans, string generation)
@@ -1969,14 +2015,18 @@ public sealed partial class ReaderPaneView
 
     private void DismissOverlays(bool clearReaderSelection = true)
     {
-        SelectionCard.Visibility = Visibility.Collapsed;
+        bool hadActiveMark = _editingMark is not null;
+        bool hadWordLookup = _activeWordLookup is not null || _activeWordMsg is not null;
+        bool hadSelection = _activeSelection is not null;
+
+        if (SelectionCard.Visibility != Visibility.Collapsed) SelectionCard.Visibility = Visibility.Collapsed;
         SelectionCard.Opacity = 1;
         SelectionCard.IsHitTestVisible = true;
-        WordCard.Visibility = Visibility.Collapsed;
-        SentenceCard.Visibility = Visibility.Collapsed;
-        InfoPopupCard.Visibility = Visibility.Collapsed;
-        DictEntryWebView.Visibility = Visibility.Collapsed;
-        DictResizeGrip.Visibility = Visibility.Collapsed;
+        if (WordCard.Visibility != Visibility.Collapsed) WordCard.Visibility = Visibility.Collapsed;
+        if (SentenceCard.Visibility != Visibility.Collapsed) SentenceCard.Visibility = Visibility.Collapsed;
+        if (InfoPopupCard.Visibility != Visibility.Collapsed) InfoPopupCard.Visibility = Visibility.Collapsed;
+        if (DictEntryWebView.Visibility != Visibility.Collapsed) DictEntryWebView.Visibility = Visibility.Collapsed;
+        if (DictResizeGrip.Visibility != Visibility.Collapsed) DictResizeGrip.Visibility = Visibility.Collapsed;
         _dictFullExpanded = false;
         _dictResizing = false;
         _dictContentHeight = 0;
@@ -1989,9 +2039,11 @@ public sealed partial class ReaderPaneView
         try { _sentenceTransCts?.Cancel(); } catch { }
         if (_pager.IsInitialized)
         {
-            _ = _pager.Current.SetActiveMarkAsync(null);
-            _ = _pager.Current.SetLookingAsync(null, null);
-            if (clearReaderSelection)
+            if (hadActiveMark)
+                _ = _pager.Current.SetActiveMarkAsync(null);
+            if (hadWordLookup)
+                _ = _pager.Current.SetLookingAsync(null, null);
+            if (clearReaderSelection && (hadSelection || hadActiveMark || hadWordLookup))
                 _ = _pager.Current.ClearReaderSelectionAsync();
         }
     }

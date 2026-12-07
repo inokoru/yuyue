@@ -220,10 +220,13 @@ public sealed class ReaderTabView : UserControl, ITabContent
         _primaryPane.OnAppearanceChanged();
         _secondaryPane?.OnAppearanceChanged();
     }
-    public void OnReaderSettingsChanged()
+    public void OnReaderSettingsChanged() => OnReaderSettingsChanged(null);
+    public void OnReaderSettingsChanged(object? source)
     {
-        _primaryPane.ReloadReaderSettingsFromCore();
-        _secondaryPane?.ReloadReaderSettingsFromCore();
+        if (!ReferenceEquals(_primaryPane, source))
+            _primaryPane.ReloadReaderSettingsFromCore();
+        if (_secondaryPane is not null && !ReferenceEquals(_secondaryPane, source))
+            _secondaryPane.ReloadReaderSettingsFromCore();
     }
     public void OnVoiceChanged()
     {

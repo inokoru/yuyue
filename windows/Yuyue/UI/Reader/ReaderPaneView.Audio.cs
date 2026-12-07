@@ -278,7 +278,17 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
         DispatcherQueue.TryEnqueue(() =>
         {
             if (_disposed) return;
-            ApplyPaperAndChrome();
+            string? sleepTag = FormatActiveSleepTag();
+            if (sleepTag is not null && _sleepTagText is not null)
+            {
+                if (_sleepTagText.Text != sleepTag)
+                    _sleepTagText.Text = sleepTag;
+                UpdateFloatingBarContent();
+            }
+            else
+            {
+                ApplyPaperAndChrome();
+            }
         });
     }
 

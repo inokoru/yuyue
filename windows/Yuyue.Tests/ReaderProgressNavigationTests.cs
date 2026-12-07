@@ -155,6 +155,39 @@ public sealed class ReaderProgressNavigationTests
         Assert.Equal(ProgressReturnDirection.Down, ReaderProgressNavigation.ReturnDirection(0.8, 0.3));
 
         Assert.Equal("第五回", ReaderProgressNavigation.ExtractChapterNumber("第五回 游幻境指迷十二钗"));
+        Assert.Equal("第五回", ReaderProgressNavigation.ExtractChapterNumber("第五回游幻境指迷十二钗"));
+        Assert.Equal("Chapter 05", ReaderProgressNavigation.ExtractChapterNumber("Chapter 05 逃避人"));
+        Assert.Equal("Ch. 5", ReaderProgressNavigation.ExtractChapterNumber("Ch. 5: Avoidance"));
+        Assert.Null(ReaderProgressNavigation.ExtractChapterNumber("Chapter 05"));
         Assert.Null(ReaderProgressNavigation.ExtractChapterNumber("序言"));
+    }
+
+    [Fact]
+    public void SegmentedTrackCoordinateMapping_AlignsThumbWithClampedFrontMatterSegments()
+    {
+        var chapters = new[]
+        {
+            new ReaderProgressNavigation.ChapterSpan(0, "封面", 0.0, 0.002),
+            new ReaderProgressNavigation.ChapterSpan(1, "序言", 0.002, 0.005),
+            new ReaderProgressNavigation.ChapterSpan(2, "第一章", 0.005, 0.505),
+            new ReaderProgressNavigation.ChapterSpan(3, "第二章", 0.505, 1.0),
+        };
+        var segs = ReaderProgressNavigation.BuildSegments(chapters);
+
+        Assert.Equal(0.0, ReaderProgressNavigation.FractionToTrackPosition(0.0, segs, 300.0, 2.0), precision: 4);
+        Assert.Equal(300.0, ReaderProgressNavigation.FractionToTrackPosition(1.0, segs, 300.0, 2.0), precision: 4);
+
+        // Round-trip across both short front-matter chapters and main chapters
+        foreach (double f in new[] { 0.0, 0.001, 0.004, 0.25, 0.505, 0.75, 1.0 })
+        {
+            double x = ReaderProgressNavigation.FractionToTrackPosition(f, segs, 300.0, 2.0);
+            double back = ReaderProgressNavigation.TrackPositionToFraction(x, segs, 300.0, 2.0);
+            Assert.Equal(f, back, precision: 3);
+        }
+
+        // Clamped front-matter segments occupy more visual width than their raw 0.5% fraction,
+        // and the mapped X position advances past those two visual segments accordingly.
+        double ch1StartX = ReaderProgressNavigation.FractionToTrackPosition(0.005, segs, 300.0, 2.0);
+        Assert.True(ch1StartX > 0.005 * 300.0);
     }
 }

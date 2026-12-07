@@ -404,8 +404,21 @@ public sealed class SystemIntegrationService : IDisposable
     private bool _lastTrayAnimated;
     private bool _lastTrayPlaying;
     private string? _lastTrayTitle;
+    private bool _clientAnimationsCached;
+    private bool _clientAnimationsEnabled = true;
+    private int _trayPreloadStarted;
+    private const int TrayAnimIntervalMs = 250; // 4 fps reduces Shell_NotifyIconW cross-process IPC 2.5x while staying smooth
 
     public void RefreshTrayState() => UpdateTrayState();
+
+    private bool AreClientAnimationsEnabledCached(bool refresh = false)
+    {
+        if (!refresh && _clientAnimationsCached) return _clientAnimationsEnabled;
+        bool enabled = AreClientAnimationsEnabled();
+        _clientAnimationsEnabled = enabled;
+        _clientAnimationsCached = true;
+        return enabled;
+    }
 
     private static bool AreClientAnimationsEnabled()
     {
@@ -421,15 +434,15 @@ public sealed class SystemIntegrationService : IDisposable
         }
     }
 
-    private bool ShouldAnimateTray() =>
+    private bool ShouldAnimateTray(bool refreshAnimationSetting = false) =>
         IsAudioPlaying
         && (IsMainWindowHiddenInTray?.Invoke() == true)
-        && AreClientAnimationsEnabled();
+        && AreClientAnimationsEnabledCached(refreshAnimationSetting);
 
     private void UpdateTrayState()
     {
         EnsureTrayVisible();
-        bool animateInTray = ShouldAnimateTray();
+        bool animateInTray = ShouldAnimateTray(refreshAnimationSetting: true);
         lock (_trayLock)
         {
             if (!_disposed && animateInTray)
@@ -437,8 +450,8 @@ public sealed class SystemIntegrationService : IDisposable
                 _animTimer ??= new System.Threading.Timer(
                     _ => TickTrayAnimation(),
                     null,
-                    TrayIconRenderer.PlayingFrameIntervalMs,
-                    TrayIconRenderer.PlayingFrameIntervalMs);
+                    TrayAnimIntervalMs,
+                    TrayAnimIntervalMs);
             }
             else
             {
@@ -564,6 +577,19 @@ public sealed class SystemIntegrationService : IDisposable
     private void EnsureTrayIconsLoadedLocked()
     {
         if (_stillIcon != IntPtr.Zero) return;
+
+        // Kick off PNG sprite decoding off the UI thread so the first tray show never stalls frame delivery.
+        if (Interlocked.CompareExchange(ref _trayPreloadStarted, 1, 0) == 0)
+        {
+            _ = Task.Run(() =>
+            {
+                _ = TrayIconRenderer.LoadDefault();
+                if (!_disposed)
+                    EnsureTrayVisible();
+            });
+            return;
+        }
+        if (!TrayIconRenderer.IsDefaultLoaded) return;
 
         var frames = TrayIconRenderer.LoadDefault();
         IntPtr still = CreateHIconFromBgra(frames.Side, frames.StillBgra);

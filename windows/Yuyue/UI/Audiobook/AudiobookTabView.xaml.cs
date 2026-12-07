@@ -129,7 +129,6 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
 
         _posTimer = new DispatcherTimer { Interval = System.TimeSpan.FromMilliseconds(500) };
         _posTimer.Tick += (_, _) => OnPositionTick();
-        _posTimer.Start();
 
         BuildSleepMenu();
         LoadBookMetadata();
@@ -182,8 +181,25 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
     private void SaveAndApplyBookVolume()
     {
         BookVolumeStore.Save(_library.Prefs, _bookId, CurrentBookVolumeState);
-        _library.SavePrefs();
+        _library.SavePrefsDebounced();
         ApplyPlayerVolume();
+    }
+
+    private void SyncPosTimer()
+    {
+        if (_disposed)
+        {
+            _posTimer.Stop();
+            return;
+        }
+        if (_playing || _sleepDeadlineUtc is not null)
+        {
+            if (!_posTimer.IsEnabled) _posTimer.Start();
+        }
+        else if (_posTimer.IsEnabled)
+        {
+            _posTimer.Stop();
+        }
     }
 
     private void ApplyLoudnessGain(double gain, bool persist)
@@ -368,6 +384,7 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
                 FlushListeningTime();
             }
             _library.SystemIntegration.SetAudioPlaying(this, _playing, _detail.Summary.Title, TogglePlayPause);
+            SyncPosTimer();
             UpdatePlayVisuals();
             TabMetaChanged?.Invoke();
             StateChanged?.Invoke();
@@ -612,11 +629,12 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
             FlushListeningTime();
             SaveProgress();
             _playing = false;
+            SyncPosTimer();
             UpdatePlayVisuals();
         }
     }
 
-    private void FlushListeningTime()
+    private void FlushListeningTime(bool asyncWrite = false)
     {
         if (_lastListenTickUtc is DateTime prev && _playing)
         {
@@ -632,7 +650,17 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
         uint wholeSec = (uint)Math.Floor(_accumulatedListenSec);
         if (wholeSec == 0) return;
         _accumulatedListenSec -= wholeSec;
-        try { _library.AddTime(_bookId, _accumulatedListenChapter, 0, wholeSec); } catch { }
+        string bookId = _bookId;
+        uint ch = _accumulatedListenChapter;
+        if (asyncWrite)
+        {
+            _ = Task.Run(() =>
+            {
+                try { _library.AddTime(bookId, ch, 0, wholeSec); } catch { }
+            });
+            return;
+        }
+        try { _library.AddTime(bookId, ch, 0, wholeSec); } catch { }
     }
 
     private void OnPositionTick()
@@ -663,6 +691,7 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
                 catch { }
                 bool dark = ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
                 SleepBtn.Content = YYIcons.Make("moon", 16, ThemeHelper.Brush(ThemeHelper.Palette(dark).T2));
+                SyncPosTimer();
                 _ownerWindow.ShowToast("定时到了 · 已暂停并加书签");
             }
             else
@@ -689,8 +718,8 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
                 _accumulatedListenSec += dt;
                 if (_accumulatedListenSec >= 15.0)
                 {
-                    FlushListeningTime();
-                    SaveProgress();
+                    FlushListeningTime(asyncWrite: true);
+                    SaveProgress(asyncWrite: true);
                 }
             }
             _lastListenTickUtc = now;
@@ -712,8 +741,10 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
         double chapDur = Math.Max(1, chap?.Seconds ?? _recording.Seconds);
         double chapElapsed = Math.Clamp(globalSec - chapStart, 0, chapDur);
 
-        ChapterTitleText.Text = !string.IsNullOrWhiteSpace(chap?.Title) ? chap!.Title! : L10n.T($"第 {chapIdx + 1} 集");
-        DurationText.Text = FormatClock(chapDur);
+        string nextChapTitle = !string.IsNullOrWhiteSpace(chap?.Title) ? chap!.Title! : L10n.T($"第 {chapIdx + 1} 集");
+        if (ChapterTitleText.Text != nextChapTitle) ChapterTitleText.Text = nextChapTitle;
+        string nextDur = FormatClock(chapDur);
+        if (DurationText.Text != nextDur) DurationText.Text = nextDur;
 
         double totalRem = Math.Max(0, _recording.Seconds - globalSec);
         if (_skipSettings.ShortenPauses)
@@ -723,34 +754,43 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
         }
         int remH = (int)(totalRem / 3600);
         int remM = (int)((totalRem % 3600) / 60);
-        RemainingText.Text = remH > 0
+        string nextRem = remH > 0
             ? (remM > 0 ? L10n.T($"全书还剩 {remH} 小时 {remM} 分") : L10n.T($"全书还剩 {remH} 小时"))
             : L10n.T($"全书还剩 {Math.Max(1, (int)(totalRem / 60))} 分钟");
+        if (RemainingText.Text != nextRem) RemainingText.Text = nextRem;
 
         if (!_isScrubbingSlider)
         {
-            ElapsedText.Text = FormatClock(chapElapsed);
+            string nextElapsed = FormatClock(chapElapsed);
+            if (ElapsedText.Text != nextElapsed) ElapsedText.Text = nextElapsed;
             _suppressSlider = true;
-            ChapterSlider.Maximum = chapDur;
-            ChapterSlider.Value = chapElapsed;
+            if (Math.Abs(ChapterSlider.Maximum - chapDur) > 0.05) ChapterSlider.Maximum = chapDur;
+            if (Math.Abs(ChapterSlider.Value - chapElapsed) > 0.05) ChapterSlider.Value = chapElapsed;
             _suppressSlider = false;
         }
 
-        StatusLeftText.Text = L10n.T($"第 {chapIdx + 1} / {Math.Max(1, _recording.Chapters.Length)} 集 · {_rate:0.##}×");
+        string nextStatus = L10n.T($"第 {chapIdx + 1} / {Math.Max(1, _recording.Chapters.Length)} 集 · {_rate:0.##}×");
+        if (StatusLeftText.Text != nextStatus) StatusLeftText.Text = nextStatus;
 
         if (chapChanged && _rightTab == "chapters") RenderRightPane();
         StateChanged?.Invoke();
     }
 
-    private void SaveProgress()
+    private void SaveProgress(bool asyncWrite = false)
     {
         if (_recording is null) return;
-        try
+        double globalSec = GetGlobalPositionSeconds();
+        var (chIdx, relMs) = ToChapterPosition(globalSec);
+        string bookId = _bookId;
+        if (asyncWrite)
         {
-            double globalSec = GetGlobalPositionSeconds();
-            var (chIdx, relMs) = ToChapterPosition(globalSec);
-            _library.SaveProgress(_bookId, chIdx, relMs);
+            _ = Task.Run(() =>
+            {
+                try { _library.SaveProgress(bookId, chIdx, relMs); } catch { }
+            });
+            return;
         }
+        try { _library.SaveProgress(bookId, chIdx, relMs); }
         catch { }
     }
 
@@ -1272,6 +1312,7 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
                 _sleepDeadlineUtc = minutes > 0 ? DateTime.UtcNow.AddMinutes(minutes) : null;
                 _sleepArmedPos = minutes > 0 ? ToChapterPosition(GetGlobalPositionSeconds()) : null;
                 if (_sleepDeadlineUtc is null) SleepStatusText.Text = "";
+                SyncPosTimer();
                 ApplyAppearance();
             };
             menu.Items.Add(mi);

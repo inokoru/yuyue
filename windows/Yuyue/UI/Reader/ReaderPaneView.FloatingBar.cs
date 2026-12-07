@@ -383,16 +383,23 @@ public sealed partial class ReaderPaneView
         UpdateFloatingPinButton(pDark, eink);
     }
 
+    private (bool Pinned, bool Dark, bool Eink, string TintId, Color Ink1, Color Ink2)? _lastFloatPinKey;
+    private (bool Playing, bool Dark, string TintId)? _lastFloatPlayKey;
+    private (bool TtsActive, bool Playing, bool IsEn, bool IsHant)? _lastFloatTooltipKey;
+
     private void UpdateFloatingPinButton(bool? darkOverride = null, bool? einkOverride = null)
     {
         bool pDark = darkOverride ?? CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
         bool eink = einkOverride ?? (_library.Prefs.GlobalEinkMode
             || (_settings is not null && PaperAppearance.Resolve(_library, _settings).Preset == Paper.Eink));
-        var tc = ThemeHelper.TintColors(_library.Prefs.Tint, pDark);
         Color ink1 = CurrentPaperChrome?.Ink1 ?? ThemeHelper.Palette(pDark).T1;
         Color ink2 = CurrentPaperChrome?.Ink2 ?? ThemeHelper.Palette(pDark).T2;
         bool pinned = IsFloatingBarPinned;
+        var key = (pinned, pDark, eink, _library.Prefs.Tint.Id, ink1, ink2);
+        if (_lastFloatPinKey == key) return;
+        _lastFloatPinKey = key;
 
+        var tc = ThemeHelper.TintColors(_library.Prefs.Tint, pDark);
         Color iconColor = pinned ? (eink ? ink1 : tc.Accent) : ink2;
         var icon = YYIcons.Make("pin", 14.5, ThemeHelper.Brush(iconColor), filled: pinned);
         icon.RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5);
@@ -417,11 +424,15 @@ public sealed partial class ReaderPaneView
     private void UpdateFloatingPlayPauseButton(bool? darkOverride = null)
     {
         bool pDark = darkOverride ?? CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
+        bool playing = _audio?.IsPlaying == true;
+        var key = (playing, pDark, _library.Prefs.Tint.Id);
+        if (_lastFloatPlayKey == key) return;
+        _lastFloatPlayKey = key;
+
         var tc = ThemeHelper.TintColors(_library.Prefs.Tint, pDark);
         FloatPlayPauseBtn.Background = ThemeHelper.Brush(tc.Accent);
         double lum = 0.2126 * tc.Accent.R + 0.7152 * tc.Accent.G + 0.0722 * tc.Accent.B;
         Color iconColor = lum > 175 ? Color.FromArgb(255, 11, 17, 23) : Colors.White;
-        bool playing = _audio?.IsPlaying == true;
         FloatPlayPauseBtn.Content = YYIcons.Make(playing ? "pause" : "play", 13.5, ThemeHelper.Brush(iconColor), filled: true);
     }
 
@@ -436,25 +447,29 @@ public sealed partial class ReaderPaneView
     {
         double trackW = FloatProgressBarHost.ActualWidth;
         if (trackW <= 0) return;
-        FloatProgressFill.Width = Math.Round(trackW * Math.Clamp(_floatingProgressRatio, 0.0, 1.0), 1);
+        double targetW = Math.Round(trackW * Math.Clamp(_floatingProgressRatio, 0.0, 1.0), 1);
+        if (Math.Abs(FloatProgressFill.Width - targetW) > 0.05)
+            FloatProgressFill.Width = targetW;
     }
 
-    private void UpdateFloatingBarContent()
+    private void UpdateFloatingBarContent(double? bookFracOverride = null, string? chapTitleOverride = null)
     {
         if (_disposed || _detail is null || _settings is null) return;
 
-        string chapTitle = ResolveCurrentChapterTitle();
+        string chapTitle = chapTitleOverride ?? ResolveCurrentChapterTitle();
         string fallbackTitle = !string.IsNullOrWhiteSpace(chapTitle) ? chapTitle : _detail.Summary.Title;
         bool playing = _audio?.IsPlaying == true;
         string? spoken = _ttsSessionActive && _speakingSentence >= 0 && _speakingSentence < _currentSentences.Count
             ? _currentSentences[_speakingSentence]?.Trim()
             : null;
 
-        FloatTitleText.Text = !string.IsNullOrWhiteSpace(spoken) ? spoken : fallbackTitle;
+        string nextTitle = !string.IsNullOrWhiteSpace(spoken) ? spoken : fallbackTitle;
+        if (FloatTitleText.Text != nextTitle)
+            FloatTitleText.Text = nextTitle;
 
         string pageLabel;
         string compactPageLabel;
-        double bookFrac = CalculateCurrentBookFraction();
+        double bookFrac = bookFracOverride ?? CalculateCurrentBookFraction();
         double bookPct = Math.Clamp(bookFrac * 100.0, 0.0, 100.0);
         int remMin = 1;
 
@@ -483,8 +498,9 @@ public sealed partial class ReaderPaneView
         string pctText = $"{bookPct:0.#}%";
         if (_ttsSessionActive)
         {
-            FloatLiveDot.Visibility = Visibility.Visible;
-            FloatLiveDot.Opacity = playing ? 1.0 : 0.42;
+            if (FloatLiveDot.Visibility != Visibility.Visible) FloatLiveDot.Visibility = Visibility.Visible;
+            double dotOp = playing ? 1.0 : 0.42;
+            if (Math.Abs(FloatLiveDot.Opacity - dotOp) > 0.01) FloatLiveDot.Opacity = dotOp;
 
             var subParts = new List<string>(4);
             double rate = _audio?.Rate ?? 1.0;
@@ -504,38 +520,47 @@ public sealed partial class ReaderPaneView
             }
             if (hasCustomRate) subParts.Add($"{rate:0.##}×");
             if (!string.IsNullOrWhiteSpace(sleepTag)) subParts.Add(sleepTag);
-            FloatSubText.Text = string.Join(" · ", subParts);
+            string subText = string.Join(" · ", subParts);
+            if (FloatSubText.Text != subText) FloatSubText.Text = subText;
         }
         else
         {
-            FloatLiveDot.Visibility = Visibility.Collapsed;
-            FloatSubText.Text = _settings.Mode == LayoutMode.Scrolled
+            if (FloatLiveDot.Visibility != Visibility.Collapsed) FloatLiveDot.Visibility = Visibility.Collapsed;
+            string subText = _settings.Mode == LayoutMode.Scrolled
                 ? $"{pageLabel} · {pctText}"
                 : $"{pageLabel} · {pctText} · {L10n.T($"还剩 {remMin} 分")}";
+            if (FloatSubText.Text != subText) FloatSubText.Text = subText;
         }
 
         // Subtle idle bottom-right corner badge
-        FloatingIdleDot.Visibility = (_ttsSessionActive && playing) ? Visibility.Visible : Visibility.Collapsed;
-        FloatingIdleText.Text = (_ttsSessionActive && playing)
+        var idleDotVis = (_ttsSessionActive && playing) ? Visibility.Visible : Visibility.Collapsed;
+        if (FloatingIdleDot.Visibility != idleDotVis) FloatingIdleDot.Visibility = idleDotVis;
+        string idleText = (_ttsSessionActive && playing)
             ? $"{pageLabel} · {pctText} · {L10n.T("朗读中")}"
             : $"{pageLabel} · {pctText}";
+        if (FloatingIdleText.Text != idleText) FloatingIdleText.Text = idleText;
 
-        // Contextual tooltips & pin state
-        ToolTipService.SetToolTip(FloatPrevBtn, L10n.T(_ttsSessionActive ? "上一句 (Ctrl+[)" : "上一页 (←)"));
-        ToolTipService.SetToolTip(FloatNextBtn, L10n.T(_ttsSessionActive ? "下一句 (Ctrl+])" : "下一页 (→)"));
-        ToolTipService.SetToolTip(
-            FloatPlayPauseBtn,
-            L10n.T(playing ? "暂停朗读 (空格)" : (_ttsSessionActive ? "继续朗读 (空格)" : "从当前页开始朗读")));
+        // Contextual tooltips & pin state (only update when state/language changes)
+        var ttKey = (_ttsSessionActive, playing, L10n.IsEnglish, L10n.IsTraditional);
+        if (_lastFloatTooltipKey != ttKey)
+        {
+            _lastFloatTooltipKey = ttKey;
+            ToolTipService.SetToolTip(FloatPrevBtn, L10n.T(_ttsSessionActive ? "上一句 (Ctrl+[)" : "上一页 (←)"));
+            ToolTipService.SetToolTip(FloatNextBtn, L10n.T(_ttsSessionActive ? "下一句 (Ctrl+])" : "下一页 (→)"));
+            ToolTipService.SetToolTip(
+                FloatPlayPauseBtn,
+                L10n.T(playing ? "暂停朗读 (空格)" : (_ttsSessionActive ? "继续朗读 (空格)" : "从当前页开始朗读")));
+        }
 
         UpdateFloatingPlayPauseButton();
         UpdateFloatingPinButton();
-        UpdateListenOnlyContent();
+        UpdateListenOnlyContent(chapTitle);
     }
 
-    private void UpdateListenOnlyContent()
+    private void UpdateListenOnlyContent(string? chapTitleOverride = null)
     {
-        if (_detail is null) return;
-        string ch = ResolveCurrentChapterTitle();
+        if (_detail is null || ListenOnlyCover.Visibility != Visibility.Visible) return;
+        string ch = chapTitleOverride ?? ResolveCurrentChapterTitle();
         ListenOnlyTitle.Text = string.IsNullOrWhiteSpace(ch)
             ? _detail.Summary.Title
             : $"{_detail.Summary.Title} · {ch}";

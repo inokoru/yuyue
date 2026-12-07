@@ -70,6 +70,9 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
     private bool _disposed;
     private bool _initStarted;
     private bool _initializing;
+    private DispatcherTimer? _settingsPushTimer;
+    private bool _settingsPushPendingSave;
+    private DispatcherTimer? _resizeGeometryTimer;
 
     // Docked pane state
     private bool _leftPaneOpen;
@@ -1586,46 +1589,35 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
 
     private double CalculateBookFraction(uint section, int sentence)
     {
-        double totalUnits = 0;
-        for (int i = 0; i < _detail.Sections.Length; i++)
-        {
-            var s = _detail.Sections[i];
-            if (s.Linear && s.Kind == SectionKind.Text)
-                totalUnits += s.Units;
-        }
-        if (totalUnits <= 0)
+        if (_detail is null) return 0;
+        EnsureProgressCache();
+        if (_totalTextUnits <= 0)
             return _detail.Sections.Length > 0 ? Math.Clamp((double)section / _detail.Sections.Length, 0, 1) : 0;
 
-        double before = 0;
-        for (int i = 0; i < Math.Min((int)section, _detail.Sections.Length); i++)
-        {
-            var s = _detail.Sections[i];
-            if (s.Linear && s.Kind == SectionKind.Text)
-                before += s.Units;
-        }
+        int secIdx = Math.Clamp((int)section, 0, _detail.Sections.Length);
+        double before = secIdx < _sectionUnitPrefix.Length ? _sectionUnitPrefix[secIdx] : _totalTextUnits;
         if (section < _detail.Sections.Length)
         {
             var cur = _detail.Sections[section];
             if (cur.Linear && cur.Kind == SectionKind.Text && cur.Sentences > 0)
                 before += cur.Units * Math.Clamp((double)sentence / cur.Sentences, 0, 1);
         }
-        return Math.Clamp(before / totalUnits, 0, 1);
+        return Math.Clamp(before / _totalTextUnits, 0, 1);
     }
 
     private int EstimateBookPage(uint section, int sentence)
     {
-        double totalUnits = 0;
-        double before = 0;
-        for (int i = 0; i < _detail.Sections.Length; i++)
+        if (_detail is null) return 1;
+        EnsureProgressCache();
+        if (_totalTextUnits <= 0) return (int)section + 1;
+        int secIdx = Math.Clamp((int)section, 0, _detail.Sections.Length);
+        double before = secIdx < _sectionUnitPrefix.Length ? _sectionUnitPrefix[secIdx] : _totalTextUnits;
+        if (section < _detail.Sections.Length)
         {
-            var s = _detail.Sections[i];
-            if (!s.Linear || s.Kind != SectionKind.Text) continue;
-            totalUnits += s.Units;
-            if (i < section) before += s.Units;
-            else if (i == section && s.Sentences > 0)
-                before += s.Units * Math.Clamp((double)sentence / s.Sentences, 0, 1);
+            var cur = _detail.Sections[section];
+            if (cur.Linear && cur.Kind == SectionKind.Text && cur.Sentences > 0)
+                before += cur.Units * Math.Clamp((double)sentence / cur.Sentences, 0, 1);
         }
-        if (totalUnits <= 0) return (int)section + 1;
         return Math.Max(1, (int)Math.Ceiling(before / 450.0));
     }
 
@@ -2001,10 +1993,10 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         if (!Equals(StatusColBtn.Content, colLabel))
             StatusColBtn.Content = colLabel;
 
-        UpdateFloatingBarContent();
-        UpdateTocProgressHeader();
-        UpdateScrolledEdgeScrubberVisibility();
-        UpdateReturnPillUI();
+        UpdateFloatingBarContent(bookFrac, chapTitle);
+        UpdateTocProgressHeader(bookFrac, chapTitle);
+        UpdateScrolledEdgeScrubberVisibility(bookFrac);
+        UpdateReturnPillUI(bookFrac);
     }
 
     private string ResolveCurrentChapterTitle()
@@ -2019,12 +2011,38 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         return L10n.T($"第 {_currentSection + 1} 节");
     }
 
-    private void AdjustFontSize(double delta) => SetFontSize(Math.Clamp(_settings.FontSize + delta, 12, 34));
-
-    private void SetFontSize(double size)
+    private void ScheduleDebouncedSettingsPush(bool save)
     {
-        _settings = _settings with { FontSize = Math.Clamp(Math.Round(size), 12, 34) };
-        PushSettingsToReader(save: true);
+        if (_disposed) return;
+        _settingsPushPendingSave |= save;
+        if (_settingsPushTimer is null)
+        {
+            _settingsPushTimer = new DispatcherTimer { Interval = System.TimeSpan.FromMilliseconds(75) };
+            _settingsPushTimer.Tick += (_, _) =>
+            {
+                _settingsPushTimer.Stop();
+                bool shouldSave = _settingsPushPendingSave;
+                _settingsPushPendingSave = false;
+                if (!_disposed)
+                    PushSettingsToReader(save: shouldSave);
+            };
+        }
+        _settingsPushTimer.Stop();
+        _settingsPushTimer.Start();
+    }
+
+    private void AdjustFontSize(double delta, bool debounced = false) =>
+        SetFontSize(Math.Clamp(_settings.FontSize + delta, 12, 34), debounced);
+
+    private void SetFontSize(double size, bool debounced = false)
+    {
+        double clamped = Math.Clamp(Math.Round(size), 12, 34);
+        if (Math.Abs(_settings.FontSize - clamped) < 0.01) return;
+        _settings = _settings with { FontSize = clamped };
+        if (debounced)
+            ScheduleDebouncedSettingsPush(save: true);
+        else
+            PushSettingsToReader(save: true);
         UpdateHeaderAndStatus();
     }
 
@@ -2533,7 +2551,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
             szSlider.ValueChanged += (_, args) =>
             {
                 szValTb.Text = $"{Math.Round(args.NewValue)} px";
-                SetFontSize(args.NewValue);
+                SetFontSize(args.NewValue, debounced: true);
             };
             root.Children.Add(szHeader);
             root.Children.Add(szSlider);
@@ -2580,8 +2598,10 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
             lhSlider.ValueChanged += (_, args) =>
             {
                 lhValTb.Text = $"{args.NewValue:0.0}";
-                _settings = _settings with { LineHeight = Math.Round(args.NewValue, 1) };
-                PushSettingsToReader(save: true);
+                double nextLh = Math.Round(args.NewValue, 1);
+                if (Math.Abs((_settings.LineHeight ?? 1.9) - nextLh) < 0.01) return;
+                _settings = _settings with { LineHeight = nextLh };
+                ScheduleDebouncedSettingsPush(save: true);
             };
             root.Children.Add(lhHeader);
             root.Children.Add(lhSlider);
@@ -2900,8 +2920,19 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         UpdateFloatingBarResponsiveLayout();
         if (_pager.IsInitialized)
         {
-            PushGeometryToReader();
-            UpdateHeaderAndStatus();
+            if (_resizeGeometryTimer is null)
+            {
+                _resizeGeometryTimer = new DispatcherTimer { Interval = System.TimeSpan.FromMilliseconds(60) };
+                _resizeGeometryTimer.Tick += (_, _) =>
+                {
+                    _resizeGeometryTimer.Stop();
+                    if (_disposed || !_pager.IsInitialized) return;
+                    PushGeometryToReader();
+                    UpdateHeaderAndStatus();
+                };
+            }
+            _resizeGeometryTimer.Stop();
+            _resizeGeometryTimer.Start();
         }
     }
 
@@ -2975,13 +3006,20 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
 
         if (_accumReadSec > 0 || _accumListenSec > 0)
         {
-            try
+            uint readSec = _accumReadSec;
+            uint listenSec = _accumListenSec;
+            uint sec = _currentSection;
+            string bookId = _bookId;
+            _accumReadSec = 0;
+            _accumListenSec = 0;
+            if (includePartial)
             {
-                _library.AddTime(_bookId, _currentSection, _accumReadSec, _accumListenSec);
-                _accumReadSec = 0;
-                _accumListenSec = 0;
+                try { _library.AddTime(bookId, sec, readSec, listenSec); } catch { }
             }
-            catch { }
+            else
+            {
+                ChainFlushWork(() => _library.AddTime(bookId, sec, readSec, listenSec));
+            }
         }
     }
 
@@ -3022,6 +3060,8 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
     {
         if (_disposed) return;
         _timeTracker.Stop();
+        _settingsPushTimer?.Stop();
+        _resizeGeometryTimer?.Stop();
         _bookOpening.Stop();
         _alertTimer?.Stop();
         _companionUndoTimer?.Stop();
@@ -3034,7 +3074,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         CancelCompanionTurn();
         FlushReadCoverage();
         FlushReadingTime(includePartial: true);
-        SaveCurrentProgress();
+        SaveCurrentProgress(synchronous: true);
         _disposed = true;
         ++_pageTurnToken;
         _pageTurnOverlay.Dispose();

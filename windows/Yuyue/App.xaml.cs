@@ -972,10 +972,10 @@ public partial class App : Application
         _miniPlayerWindow?.ApplyAppearance();
     }
 
-    public void BroadcastReaderSettingsChanged()
+    public void BroadcastReaderSettingsChanged(object? excludeSender = null)
     {
         foreach (var w in EnumerateAllShellWindows())
-            foreach (var tab in w.Tabs) tab.OnReaderSettingsChanged();
+            foreach (var tab in w.Tabs) tab.OnReaderSettingsChanged(excludeSender);
     }
 
     public void BroadcastVoiceChanged()

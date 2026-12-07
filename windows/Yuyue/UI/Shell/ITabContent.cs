@@ -42,6 +42,7 @@ public interface ITabContent : IDisposable
     void OnTabDeactivated();
     void OnAppearanceChanged();
     void OnReaderSettingsChanged();
+    void OnReaderSettingsChanged(object? source) => OnReaderSettingsChanged();
     void OnVoiceChanged();
     void OnForeignPrefsChanged();
     void OnSnapshotRestored();

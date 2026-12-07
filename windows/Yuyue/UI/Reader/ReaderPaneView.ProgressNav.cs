@@ -45,6 +45,47 @@ public sealed partial class ReaderPaneView
     private double _lastObservedEdgeFraction = -1;
     private DispatcherTimer? _edgeScrubHideTimer;
 
+    // Cached unit prefix sums, navigable chapters & progress segments (invalidated when _detail reference changes)
+    private BookDetail? _progressCacheDetail;
+    private double[] _sectionUnitPrefix = [];
+    private double _totalTextUnits;
+    private List<NavigableChapter>? _cachedNavigableChapters;
+    private IReadOnlyList<ProgressSegment>? _cachedProgressSegments;
+    private int _lastScrubTocChapterIdx = int.MinValue;
+    private (uint Sec, int Sent, ProgressReturnDirection Dir, int Page, bool Dark, bool Eink, string TintId, Color Bg, Color Ink1)? _lastReturnPillKey;
+
+    private void EnsureProgressCache()
+    {
+        if (_detail is null)
+        {
+            _progressCacheDetail = null;
+            _sectionUnitPrefix = [];
+            _totalTextUnits = 0;
+            _cachedNavigableChapters = null;
+            _cachedProgressSegments = null;
+            return;
+        }
+        if (ReferenceEquals(_progressCacheDetail, _detail)) return;
+
+        int n = _detail.Sections.Length;
+        var prefix = new double[n + 1];
+        double acc = 0;
+        for (int i = 0; i < n; i++)
+        {
+            prefix[i] = acc;
+            var s = _detail.Sections[i];
+            if (s.Linear && s.Kind == SectionKind.Text)
+                acc += s.Units;
+        }
+        prefix[n] = acc;
+        _sectionUnitPrefix = prefix;
+        _totalTextUnits = acc;
+        _progressCacheDetail = _detail;
+        _cachedNavigableChapters = null;
+        _cachedProgressSegments = null;
+        _lastScrubTocChapterIdx = int.MinValue;
+    }
+
     // MARK: - Unit-Weighted Progress Math & Chapter Resolution
 
     private double CalculateCurrentBookFraction()
@@ -68,13 +109,8 @@ public sealed partial class ReaderPaneView
     private int TotalEstimatedBookPages()
     {
         if (_detail is null) return 1;
-        double totalUnits = 0;
-        for (int i = 0; i < _detail.Sections.Length; i++)
-        {
-            var s = _detail.Sections[i];
-            if (s.Linear && s.Kind == SectionKind.Text)
-                totalUnits += s.Units;
-        }
+        EnsureProgressCache();
+        double totalUnits = _totalTextUnits;
         double? perPage = null;
         if (_currentSection < _detail.Sections.Length)
         {
@@ -94,9 +130,11 @@ public sealed partial class ReaderPaneView
 
     private List<NavigableChapter> BuildNavigableChapters()
     {
-        var list = new List<NavigableChapter>();
-        if (_detail is null) return list;
+        if (_detail is null) return [];
+        EnsureProgressCache();
+        if (_cachedNavigableChapters is not null) return _cachedNavigableChapters;
 
+        var list = new List<NavigableChapter>();
         var items = _detail.Toc;
         if (items.Length == 0)
         {
@@ -120,6 +158,7 @@ public sealed partial class ReaderPaneView
                     : 1.0;
                 list.Add(new NavigableChapter(idx, -1, title, sec, null, 0, start, end));
             }
+            _cachedNavigableChapters = list;
             return list;
         }
 
@@ -165,19 +204,27 @@ public sealed partial class ReaderPaneView
                 : 1.0;
             list.Add(new NavigableChapter(idx, tocIdx, item.Title, item.Section, item.Anchor, sent, start, end));
         }
+        _cachedNavigableChapters = list;
         return list;
     }
 
     private IReadOnlyList<ProgressSegment> BuildProgressSegments(IReadOnlyList<NavigableChapter>? chapters = null)
     {
-        chapters ??= BuildNavigableChapters();
-        var spans = new List<ReaderProgressNavigation.ChapterSpan>(chapters.Count);
-        for (int i = 0; i < chapters.Count; i++)
+        EnsureProgressCache();
+        if (chapters is null && _cachedProgressSegments is not null)
+            return _cachedProgressSegments;
+
+        var src = chapters ?? BuildNavigableChapters();
+        var spans = new List<ReaderProgressNavigation.ChapterSpan>(src.Count);
+        for (int i = 0; i < src.Count; i++)
         {
-            var c = chapters[i];
+            var c = src[i];
             spans.Add(new ReaderProgressNavigation.ChapterSpan(c.Index, c.Title, c.StartFraction, c.EndFraction));
         }
-        return ReaderProgressNavigation.BuildSegments(spans);
+        var segments = ReaderProgressNavigation.BuildSegments(spans);
+        if (chapters is null)
+            _cachedProgressSegments = segments;
+        return segments;
     }
 
     private NavigableChapter? ChapterAtFraction(double rawFraction, IReadOnlyList<NavigableChapter>? chapters = null)
@@ -185,15 +232,24 @@ public sealed partial class ReaderPaneView
         chapters ??= BuildNavigableChapters();
         if (chapters.Count == 0) return null;
         double f = Math.Clamp(rawFraction, 0.0, 1.0);
-        NavigableChapter best = chapters[0];
-        for (int i = 0; i < chapters.Count; i++)
+        double limit = f + 0.0005;
+        int lo = 0;
+        int hi = chapters.Count - 1;
+        int bestIdx = 0;
+        while (lo <= hi)
         {
-            if (chapters[i].StartFraction <= f + 0.0005)
-                best = chapters[i];
+            int mid = lo + ((hi - lo) >> 1);
+            if (chapters[mid].StartFraction <= limit)
+            {
+                bestIdx = mid;
+                lo = mid + 1;
+            }
             else
-                break;
+            {
+                hi = mid - 1;
+            }
         }
-        return best;
+        return chapters[bestIdx];
     }
 
     private double? ReturnOriginFraction() =>
@@ -249,16 +305,57 @@ public sealed partial class ReaderPaneView
         UpdateTocCurrentHighlight();
     }
 
-    private void StepNavigableChapter(bool forward)
+    private (bool CanPrev, bool CanNext) ResolveChapterStepAvailability(IReadOnlyList<NavigableChapter> chapters)
     {
-        if (_disposed || _detail is null) return;
+        if (_disposed || _detail is null) return (false, false);
+        if (chapters.Count == 0)
+        {
+            return (
+                _library.PreviousSection(_bookId, _currentSection) is not null,
+                _library.NextSection(_bookId, _currentSection) is not null);
+        }
+
+        int curTocIdx = ResolveCurrentTocIndex();
+        int curIdx = -1;
+        if (curTocIdx >= 0)
+            curIdx = FindChapterIndexByToc(chapters, curTocIdx);
+        if (curIdx < 0)
+        {
+            for (int i = 0; i < chapters.Count; i++)
+            {
+                if (chapters[i].Section <= _currentSection) curIdx = i;
+                else break;
+            }
+        }
+        curIdx = Math.Max(0, curIdx);
+
+        double curFrac = CalculateCurrentBookFraction();
+        var curChap = chapters[curIdx];
+        double chapSpan = Math.Max(0.0001, curChap.EndFraction - curChap.StartFraction);
+        double withinChap = Math.Clamp((curFrac - curChap.StartFraction) / chapSpan, 0.0, 1.0);
+
+        return (curIdx > 0 || withinChap > 0.08, curIdx < chapters.Count - 1);
+    }
+
+    private static int FindChapterIndexByToc(IReadOnlyList<NavigableChapter> chapters, int tocIdx)
+    {
+        for (int i = 0; i < chapters.Count; i++)
+        {
+            if (chapters[i].TocIndex == tocIdx) return i;
+        }
+        return -1;
+    }
+
+    private double? StepNavigableChapter(bool forward)
+    {
+        if (_disposed || _detail is null) return null;
         var chapters = BuildNavigableChapters();
         if (chapters.Count == 0)
         {
             RecordReturnOrigin();
             if (forward) MoveToNextSection();
             else MoveToPreviousSection(joinAtEnd: false);
-            return;
+            return CalculateCurrentBookFraction();
         }
 
         int curTocIdx = ResolveCurrentTocIndex();
@@ -284,7 +381,7 @@ public sealed partial class ReaderPaneView
             ? curIdx
             : Math.Clamp(curIdx + (forward ? 1 : -1), 0, chapters.Count - 1);
 
-        if (targetIdx == curIdx && (forward || withinChap <= 0.08)) return;
+        if (targetIdx == curIdx && (forward || withinChap <= 0.08)) return null;
         var target = chapters[targetIdx];
 
         PushHistoryPoint();
@@ -297,6 +394,7 @@ public sealed partial class ReaderPaneView
             UpdateTocCurrentHighlight();
         }
         _ = JumpToTocAsync(target.Section, target.Anchor);
+        return target.StartFraction;
     }
 
     private void ApplyJumpResolution(ProgressJumpResolution resolution, IReadOnlyList<NavigableChapter> chapters)
@@ -328,12 +426,14 @@ public sealed partial class ReaderPaneView
 
     // MARK: - Directional Return Pill UI
 
-    private void UpdateReturnPillUI()
+    private void UpdateReturnPillUI(double? bookFracOverride = null)
     {
         if (_disposed) return;
         if (_returnFrom is not var (sec, sent))
         {
-            ReturnPillHost.Visibility = Visibility.Collapsed;
+            _lastReturnPillKey = null;
+            if (ReturnPillHost.Visibility != Visibility.Collapsed)
+                ReturnPillHost.Visibility = Visibility.Collapsed;
             return;
         }
 
@@ -344,12 +444,18 @@ public sealed partial class ReaderPaneView
         Color ink1 = CurrentPaperChrome?.Ink1 ?? ThemeHelper.Palette(dark).T1;
         Color ink2 = CurrentPaperChrome?.Ink2 ?? ThemeHelper.Palette(dark).T2;
         Color line = CurrentPaperChrome?.Line ?? ThemeHelper.Palette(dark).Line;
-        var accentBrush = ThemeHelper.Brush(eink ? ink1 : tc.Accent);
 
         double originFrac = CalculateBookFraction(sec, sent);
         int estPage = ReaderProgressNavigation.EstimatedPage(originFrac, TotalEstimatedBookPages());
-        var dir = CurrentReturnDirection();
+        double curFrac = bookFracOverride ?? CalculateCurrentBookFraction();
+        var dir = ReaderProgressNavigation.ReturnDirection(originFrac, curFrac);
 
+        var key = (sec, sent, dir, estPage, dark, eink, _library.Prefs.Tint.Id, bg, ink1);
+        if (_lastReturnPillKey == key && ReturnPillHost.Visibility == Visibility.Visible)
+            return;
+        _lastReturnPillKey = key;
+
+        var accentBrush = ThemeHelper.Brush(eink ? ink1 : tc.Accent);
         ReturnPillArrow.Content = YYIcons.Make(
             dir == ProgressReturnDirection.Up ? "arrow-up" : "arrow-down-plain",
             12.5,
@@ -365,6 +471,23 @@ public sealed partial class ReaderPaneView
             eink ? bg : Color.FromArgb(dark ? (byte)242 : (byte)246, bg.R, bg.G, bg.B));
         ReturnPillHost.BorderBrush = ThemeHelper.Brush(
             eink ? ink1 : (dark ? Color.FromArgb(44, 255, 255, 255) : line));
+        if (eink)
+        {
+            ReturnPillHost.Shadow = null;
+            ReturnPillHost.Translation = System.Numerics.Vector3.Zero;
+        }
+        else if (ReturnPillHost.Shadow is null)
+        {
+            try
+            {
+                var shadow = new ThemeShadow();
+                shadow.Receivers.Add(WebViewSlotHost);
+                shadow.Receivers.Add(ListenOnlyCover);
+                ReturnPillHost.Shadow = shadow;
+                ReturnPillHost.Translation = new System.Numerics.Vector3(0, 0, 16f);
+            }
+            catch { }
+        }
         ReturnPillHost.Visibility = Visibility.Visible;
     }
 
@@ -381,7 +504,7 @@ public sealed partial class ReaderPaneView
         ShowJumpProgressFlyout(TopTitleBtn, FlyoutPlacementMode.Bottom, initialEditing: false);
     }
 
-    // MARK: - Reusable Micro-Gapped Segmented Progress Bar (TOC Header & Jump Flyout)
+    // MARK: - Windows 11 Fluent 2 Segmented Progress Scrubber (TOC Header & Jump Flyout)
 
     private (Grid Host, Action<double, double?> Refresh) BuildSegmentedProgressBar(
         IReadOnlyList<ProgressSegment> segments,
@@ -390,6 +513,9 @@ public sealed partial class ReaderPaneView
         Color accentColor,
         Color trackColor,
         Color surfaceColor,
+        bool dark,
+        bool eink,
+        bool compactThumb,
         Action<double?>? onScrubbingChanged,
         Action<double> onCommit)
     {
@@ -399,13 +525,18 @@ public sealed partial class ReaderPaneView
         double? hoveredFraction = null;
         bool pointerCaptured = false;
 
+        double thumbSize = compactThumb ? 12.0 : 16.0;
+        double thumbHalf = thumbSize / 2.0;
+        double gap = segments.Count > 1 ? 2.0 : 0.0;
+        const double trackHeight = 4.0;
+
         double totalWeight = 0;
         for (int i = 0; i < segments.Count; i++) totalWeight += Math.Max(0.015, segments[i].Weight);
         if (totalWeight <= 0) totalWeight = 1.0;
 
         var host = new Grid
         {
-            Height = 24,
+            Height = compactThumb ? 20 : 24,
             Background = new SolidColorBrush(Colors.Transparent),
             HorizontalAlignment = HorizontalAlignment.Stretch,
         };
@@ -413,7 +544,8 @@ public sealed partial class ReaderPaneView
 
         var segGrid = new Grid
         {
-            ColumnSpacing = segments.Count > 1 ? 2.5 : 0,
+            ColumnSpacing = gap,
+            Margin = new Thickness(thumbHalf, 0, thumbHalf, 0),
             VerticalAlignment = VerticalAlignment.Center,
             IsHitTestVisible = false,
         };
@@ -421,8 +553,16 @@ public sealed partial class ReaderPaneView
         var trackBorders = new List<Border>(segments.Count);
         var fillBorders = new List<Border>(segments.Count);
         var accentBrush = ThemeHelper.Brush(accentColor);
-        var hotTrackBrush = ThemeHelper.Brush(Color.FromArgb(62, accentColor.R, accentColor.G, accentColor.B));
+        var hotTrackBrush = ThemeHelper.Brush(Color.FromArgb(dark ? (byte)76 : (byte)64, accentColor.R, accentColor.G, accentColor.B));
         var idleTrackBrush = ThemeHelper.Brush(trackColor);
+
+        CornerRadius SegmentCorner(int idx, bool partialFill = false)
+        {
+            if (segments.Count <= 1) return new CornerRadius(2);
+            double leftR = idx == 0 ? 2.0 : 0.5;
+            double rightR = (!partialFill && idx == segments.Count - 1) ? 2.0 : 0.5;
+            return new CornerRadius(leftR, rightR, rightR, leftR);
+        }
 
         for (int i = 0; i < segments.Count; i++)
         {
@@ -434,13 +574,13 @@ public sealed partial class ReaderPaneView
                 HorizontalAlignment = HorizontalAlignment.Left,
                 VerticalAlignment = VerticalAlignment.Stretch,
                 Background = accentBrush,
-                CornerRadius = new CornerRadius(4.5),
+                CornerRadius = SegmentCorner(i),
                 Width = 0,
             };
             var track = new Border
             {
-                Height = 4,
-                CornerRadius = new CornerRadius(4.5),
+                Height = trackHeight,
+                CornerRadius = SegmentCorner(i),
                 Background = idleTrackBrush,
                 VerticalAlignment = VerticalAlignment.Center,
                 Child = fill,
@@ -452,14 +592,14 @@ public sealed partial class ReaderPaneView
         }
         host.Children.Add(segGrid);
 
-        // Hollow origin anchor ring when returnTo is active
+        // Hollow origin anchor ring when returnTo is active (renders beneath Fluent thumb)
         var originDot = new Ellipse
         {
             Width = 8,
             Height = 8,
             Fill = ThemeHelper.Brush(surfaceColor),
             Stroke = accentBrush,
-            StrokeThickness = 2,
+            StrokeThickness = 1.75,
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Center,
             Visibility = Visibility.Collapsed,
@@ -469,13 +609,43 @@ public sealed partial class ReaderPaneView
         originDot.RenderTransform = originTranslate;
         host.Children.Add(originDot);
 
+        // Native Windows 11 Fluent 2 circular slider thumb (surface ring + 1px border + accent inner dot)
+        double restDot = compactThumb ? 6.0 : 8.0;
+        double hoverDot = compactThumb ? 7.5 : 10.0;
+        double pressDot = compactThumb ? 5.0 : 6.5;
+
+        var thumbDot = new Ellipse
+        {
+            Width = restDot,
+            Height = restDot,
+            Fill = accentBrush,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var thumbBorder = new Border
+        {
+            Width = thumbSize,
+            Height = thumbSize,
+            CornerRadius = new CornerRadius(thumbHalf),
+            Background = ThemeHelper.Brush(eink ? surfaceColor : (dark ? Color.FromArgb(255, 58, 55, 52) : Colors.White)),
+            BorderBrush = ThemeHelper.Brush(eink ? accentColor : (dark ? Color.FromArgb(255, 84, 80, 75) : Color.FromArgb(255, 202, 196, 188))),
+            BorderThickness = new Thickness(1),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center,
+            IsHitTestVisible = false,
+            Child = thumbDot,
+        };
+        var thumbTranslate = new TranslateTransform();
+        thumbBorder.RenderTransform = thumbTranslate;
+        host.Children.Add(thumbBorder);
+
         int SegmentIndexAt(double f)
         {
             for (int i = 0; i < segments.Count; i++)
             {
                 if (f >= segments[i].StartFraction && f <= segments[i].EndFraction) return i;
             }
-            return segments.Count - 1;
+            return Math.Max(0, segments.Count - 1);
         }
 
         void Render()
@@ -484,30 +654,45 @@ public sealed partial class ReaderPaneView
             int? hotIdx = draggingFraction is double d
                 ? SegmentIndexAt(d)
                 : (hoveredFraction is double h ? SegmentIndexAt(h) : null);
-            bool engaged = draggingFraction is not null || hoveredFraction is not null;
 
             double hostWidth = host.ActualWidth;
-            double gapTotal = segments.Count > 1 ? 2.5 * (segments.Count - 1) : 0;
-            double usable = Math.Max(1.0, hostWidth - gapTotal);
+            double trackAreaWidth = Math.Max(0.0, hostWidth - thumbSize);
+            double gapTotal = segments.Count > 1 ? gap * (segments.Count - 1) : 0.0;
+            double usable = Math.Max(0.0, trackAreaWidth - gapTotal);
 
             for (int i = 0; i < segments.Count; i++)
             {
                 bool isHot = hotIdx == i;
-                double barH = isHot ? 9.0 : (engaged ? 5.5 : 4.0);
-                trackBorders[i].Height = barH;
-                trackBorders[i].CornerRadius = new CornerRadius(barH / 2.0);
                 trackBorders[i].Background = isHot ? hotTrackBrush : idleTrackBrush;
 
-                double segW = Math.Max(2.0, usable * (Math.Max(0.015, segments[i].Weight) / totalWeight));
+                double segW = usable * (Math.Max(0.015, segments[i].Weight) / totalWeight);
                 double ratio = segments[i].FillRatio(activeFrac);
-                fillBorders[i].Width = hostWidth > 0 ? Math.Round(segW * ratio, 1) : 0;
-                fillBorders[i].CornerRadius = new CornerRadius(barH / 2.0);
+                fillBorders[i].Width = usable > 0 ? Math.Round(segW * ratio, 1) : 0;
+                fillBorders[i].CornerRadius = SegmentCorner(i, partialFill: ratio > 0 && ratio < 0.999);
             }
 
-            if (currentOrigin is double orig && Math.Abs(orig - activeFrac) > 0.015 && hostWidth > 8)
+            if (trackAreaWidth > 0)
             {
+                double thumbTrackX = ReaderProgressNavigation.FractionToTrackPosition(activeFrac, segments, trackAreaWidth, gap);
+                thumbTranslate.X = Math.Clamp(thumbTrackX, 0.0, trackAreaWidth);
+                thumbBorder.Visibility = Visibility.Visible;
+
+                double dotSize = draggingFraction is not null
+                    ? pressDot
+                    : (hoveredFraction is not null ? hoverDot : restDot);
+                thumbDot.Width = dotSize;
+                thumbDot.Height = dotSize;
+            }
+            else
+            {
+                thumbBorder.Visibility = Visibility.Collapsed;
+            }
+
+            if (currentOrigin is double orig && Math.Abs(orig - activeFrac) > 0.015 && trackAreaWidth > 8)
+            {
+                double origX = ReaderProgressNavigation.FractionToTrackPosition(orig, segments, trackAreaWidth, gap);
                 originDot.Visibility = Visibility.Visible;
-                originTranslate.X = Math.Clamp(hostWidth * orig - 4.0, 0.0, hostWidth - 8.0);
+                originTranslate.X = Math.Clamp(thumbHalf + origX - 4.0, 0.0, Math.Max(0.0, hostWidth - 8.0));
             }
             else
             {
@@ -517,9 +702,12 @@ public sealed partial class ReaderPaneView
 
         double PointerToFraction(PointerRoutedEventArgs e)
         {
-            double w = Math.Max(1.0, host.ActualWidth);
+            double hostWidth = host.ActualWidth;
+            double trackAreaWidth = hostWidth - thumbSize;
             double x = e.GetCurrentPoint(host).Position.X;
-            return Math.Clamp(x / w, 0.0, 1.0);
+            if (trackAreaWidth <= 1.0)
+                return hostWidth > 1.0 ? Math.Clamp(x / hostWidth, 0.0, 1.0) : 0.0;
+            return ReaderProgressNavigation.TrackPositionToFraction(x - thumbHalf, segments, trackAreaWidth, gap);
         }
 
         host.SizeChanged += (_, _) => Render();
@@ -596,7 +784,7 @@ public sealed partial class ReaderPaneView
         return (host, Refresh);
     }
 
-    // MARK: - Minimal 3-Row Progress Jump Flyout
+    // MARK: - Windows 11 Fluent 2 Progress & Chapter Jump Flyout
 
     private void ShowJumpProgressFlyout(FrameworkElement anchor, FlyoutPlacementMode placement, bool initialEditing = false)
     {
@@ -607,28 +795,41 @@ public sealed partial class ReaderPaneView
         var p = ThemeHelper.Palette(dark);
         var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
         Color accentCol = eink ? p.T1 : tc.Accent;
-        Color trackCol = Color.FromArgb(dark ? (byte)36 : (byte)28, p.T1.R, p.T1.G, p.T1.B);
+        Color trackCol = eink
+            ? Color.FromArgb(42, p.T1.R, p.T1.G, p.T1.B)
+            : (dark ? Color.FromArgb(255, 52, 50, 47) : Color.FromArgb(255, 224, 220, 213));
+        Color footerBg = eink
+            ? p.Card
+            : (dark ? Color.FromArgb(255, 25, 24, 22) : Color.FromArgb(255, 242, 239, 234));
 
         var chapters = BuildNavigableChapters();
         var segments = BuildProgressSegments(chapters);
         int totalPages = TotalEstimatedBookPages();
         double bookFrac = CalculateCurrentBookFraction();
         double? scrubbingFrac = null;
-        bool editing = initialEditing;
         ProgressJumpUnit unit = ProgressJumpUnit.Page;
         Flyout? flyoutRef = null;
 
         var root = new StackPanel
         {
-            Spacing = 9,
-            Width = 316,
-            Padding = new Thickness(15, 13, 15, 12),
+            Spacing = 0,
+            Width = 348,
             Background = ThemeHelper.Brush(p.Card),
             RequestedTheme = dark ? ElementTheme.Dark : ElementTheme.Light,
         };
         ThemeHelper.ApplyControlThemeResources(root.Resources, dark, _library.Prefs.Tint);
+        if (eink)
+        {
+            root.Resources["TextControlBorderBrushFocused"] = ThemeHelper.Brush(p.T1);
+        }
 
-        // Row 1: Chapter title (left) + live page/percent readout or parse preview (right)
+        var body = new StackPanel
+        {
+            Spacing = 12,
+            Padding = new Thickness(16, 14, 16, 14),
+        };
+
+        // Row 1: Chapter title (left) + live page/percent readout or jump preview (right)
         var header = new Grid { ColumnSpacing = 10 };
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -647,194 +848,153 @@ public sealed partial class ReaderPaneView
 
         var statTb = L10n.Skip(new TextBlock
         {
-            FontSize = 11.5,
+            FontSize = 12,
             FontWeight = FontWeights.SemiBold,
             Foreground = ThemeHelper.Brush(accentCol),
             VerticalAlignment = VerticalAlignment.Center,
         });
         Grid.SetColumn(statTb, 1);
         header.Children.Add(statTb);
-        root.Children.Add(header);
+        body.Children.Add(header);
 
-        // Row 3 widgets declared before wiring updates
-        var actionHost = new Grid { Height = 34 };
-
-        // Nav row: ‹ 上一章 | 跳至 X 页 · Y% | 下一章 ›
-        var navRow = new Grid { ColumnSpacing = 6 };
-        navRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        navRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        navRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        var prevChapBtn = new Button
-        {
-            Style = (Style)Application.Current.Resources["YYToolbarIconButtonStyle"],
-            Height = 32,
-            MinHeight = 32,
-            Padding = new Thickness(8, 0, 8, 0),
-            CornerRadius = new CornerRadius(10),
-            Content = MakeChapterStepLabel(L10n.Tr("上一章", "Prev"), leadingChevron: true, ThemeHelper.Brush(p.T2)),
-        };
-        Grid.SetColumn(prevChapBtn, 0);
-        navRow.Children.Add(prevChapBtn);
-
-        var jumpPillLabel = L10n.Skip(new TextBlock
-        {
-            FontSize = 12,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = ThemeHelper.Brush(accentCol),
-            VerticalAlignment = VerticalAlignment.Center,
-        });
-        var jumpPillContent = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 5,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        jumpPillContent.Children.Add(L10n.Skip(new TextBlock
-        {
-            Text = L10n.Tr("跳至", "Go to"),
-            FontSize = 11,
-            Foreground = ThemeHelper.Brush(p.T2),
-            VerticalAlignment = VerticalAlignment.Center,
-        }));
-        jumpPillContent.Children.Add(jumpPillLabel);
-
-        var jumpPillBtn = new Button
-        {
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            Height = 32,
-            MinHeight = 32,
-            CornerRadius = new CornerRadius(16),
-            Padding = new Thickness(10, 0, 10, 0),
-            Background = ThemeHelper.Brush(Color.FromArgb(dark ? (byte)22 : (byte)13, p.T1.R, p.T1.G, p.T1.B)),
-            BorderBrush = ThemeHelper.Brush(Color.FromArgb(dark ? (byte)28 : (byte)18, p.T1.R, p.T1.G, p.T1.B)),
-            BorderThickness = new Thickness(1),
-            Content = jumpPillContent,
-            UseSystemFocusVisuals = false,
-        };
-        Grid.SetColumn(jumpPillBtn, 1);
-        navRow.Children.Add(jumpPillBtn);
-
-        var nextChapBtn = new Button
-        {
-            Style = (Style)Application.Current.Resources["YYToolbarIconButtonStyle"],
-            Height = 32,
-            MinHeight = 32,
-            Padding = new Thickness(8, 0, 8, 0),
-            CornerRadius = new CornerRadius(10),
-            Content = MakeChapterStepLabel(L10n.Tr("下一章", "Next"), leadingChevron: false, ThemeHelper.Brush(p.T2)),
-        };
-        Grid.SetColumn(nextChapBtn, 2);
-        navRow.Children.Add(nextChapBtn);
-
-        // Edit row: borderless pill input + 页/% chips + circular accent submit + cancel
-        var editShell = new Border
-        {
-            Height = 34,
-            CornerRadius = new CornerRadius(17),
-            Background = ThemeHelper.Brush(Color.FromArgb(dark ? (byte)22 : (byte)13, p.T1.R, p.T1.G, p.T1.B)),
-            BorderBrush = ThemeHelper.Brush(Color.FromArgb(120, accentCol.R, accentCol.G, accentCol.B)),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(11, 0, 4, 0),
-            Visibility = Visibility.Collapsed,
-        };
-        var editGrid = new Grid { ColumnSpacing = 5 };
-        editGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        editGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        editGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        editGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        // Row 3 widgets declared before wiring scrubber callbacks:
+        // Native Fluent 2 single-line input + 6px segmented unit switch + 6px accent Go button
+        var jumpRow = new Grid { ColumnSpacing = 6 };
+        jumpRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        jumpRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        jumpRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         var inputBox = new TextBox
         {
-            BorderThickness = new Thickness(0),
-            Background = new SolidColorBrush(Colors.Transparent),
+            Style = (Style)Application.Current.Resources["YYSingleLineTextBoxStyle"],
+            Height = 32,
+            MinHeight = 32,
             FontSize = 12.5,
-            Padding = new Thickness(0, 4, 0, 4),
-            MinHeight = 26,
-            VerticalAlignment = VerticalAlignment.Center,
+            CornerRadius = new CornerRadius(6),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
             Foreground = ThemeHelper.Brush(p.T1),
+            Background = ThemeHelper.Brush(p.Card),
         };
+        AutomationProperties.SetName(inputBox, L10n.Tr("输入页码、百分比或章节", "Enter page, percentage, or chapter"));
         Grid.SetColumn(inputBox, 0);
-        editGrid.Children.Add(inputBox);
+        jumpRow.Children.Add(inputBox);
 
-        var unitSwitch = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            Spacing = 2,
-            VerticalAlignment = VerticalAlignment.Center,
-            Background = ThemeHelper.Brush(Color.FromArgb(dark ? (byte)26 : (byte)16, p.T1.R, p.T1.G, p.T1.B)),
-            CornerRadius = new CornerRadius(12),
-            Padding = new Thickness(2),
-        };
-        var pageUnitBtn = new Button
-        {
-            Content = L10n.Tr("页", "p"),
-            FontSize = 11,
-            Height = 22,
-            MinHeight = 22,
-            MinWidth = 0,
-            Padding = new Thickness(8, 0, 8, 0),
-            CornerRadius = new CornerRadius(11),
-            BorderThickness = new Thickness(0),
-            UseSystemFocusVisuals = false,
-        };
-        var pctUnitBtn = new Button
-        {
-            Content = "%",
-            FontSize = 11,
-            Height = 22,
-            MinHeight = 22,
-            MinWidth = 0,
-            Padding = new Thickness(8, 0, 8, 0),
-            CornerRadius = new CornerRadius(11),
-            BorderThickness = new Thickness(0),
-            UseSystemFocusVisuals = false,
-        };
-        unitSwitch.Children.Add(pageUnitBtn);
-        unitSwitch.Children.Add(pctUnitBtn);
-        Grid.SetColumn(unitSwitch, 1);
-        editGrid.Children.Add(unitSwitch);
+        Action? refreshViewRef = null;
+        var unitSeg = YYChrome.MakeSegmentedBar(
+            [("page", L10n.Tr("页", "p")), ("percent", "%")],
+            "page",
+            selected =>
+            {
+                unit = selected == "percent" ? ProgressJumpUnit.Percent : ProgressJumpUnit.Page;
+                refreshViewRef?.Invoke();
+                inputBox.Focus(FocusState.Programmatic);
+            },
+            dark,
+            fontSize: 12,
+            height: 32,
+            stretch: true);
+        unitSeg.Width = 76;
+        Grid.SetColumn(unitSeg, 1);
+        jumpRow.Children.Add(unitSeg);
 
         double lum = 0.2126 * accentCol.R + 0.7152 * accentCol.G + 0.0722 * accentCol.B;
         Color onAccent = lum > 175 ? Color.FromArgb(255, 11, 17, 23) : Colors.White;
         var submitBtn = new Button
         {
-            Width = 26,
-            Height = 26,
-            MinWidth = 26,
-            MinHeight = 26,
-            Padding = new Thickness(0),
-            CornerRadius = new CornerRadius(13),
-            BorderThickness = new Thickness(0),
+            Style = (Style)Application.Current.Resources["YYFluentAccentButtonStyle"],
+            Content = L10n.Tr("前往", "Go"),
+            Height = 32,
+            MinHeight = 32,
+            Padding = new Thickness(14, 0, 14, 0),
+            CornerRadius = new CornerRadius(6),
             Background = ThemeHelper.Brush(accentCol),
-            Content = YYIcons.Make("arrow-right", 11.5, ThemeHelper.Brush(onAccent)),
-            Opacity = 0.30,
+            Foreground = ThemeHelper.Brush(onAccent),
             IsEnabled = false,
-            UseSystemFocusVisuals = false,
         };
         AutomationProperties.SetName(submitBtn, L10n.Tr("前往", "Go"));
         Grid.SetColumn(submitBtn, 2);
-        editGrid.Children.Add(submitBtn);
+        jumpRow.Children.Add(submitBtn);
 
-        var cancelBtn = new Button
+        // Recessed Windows 11 Fluent 2 footer command band: ‹ 上一章 | 下一章 ›   |   目录
+        var footerGrid = new Grid { ColumnSpacing = 8 };
+        footerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        footerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var chapStepRow = new StackPanel
         {
-            Style = (Style)Application.Current.Resources["YYToolbarIconButtonStyle"],
-            Width = 24,
-            Height = 24,
-            MinWidth = 24,
-            MinHeight = 24,
-            Padding = new Thickness(0),
-            CornerRadius = new CornerRadius(12),
-            Content = YYIcons.Make("xmark", 10, ThemeHelper.Brush(p.T2)),
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            VerticalAlignment = VerticalAlignment.Center,
         };
-        AutomationProperties.SetName(cancelBtn, L10n.Tr("取消", "Cancel"));
-        Grid.SetColumn(cancelBtn, 3);
-        editGrid.Children.Add(cancelBtn);
 
-        editShell.Child = editGrid;
-        actionHost.Children.Add(navRow);
-        actionHost.Children.Add(editShell);
+        var prevChapBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
+            Height = 28,
+            MinHeight = 28,
+            Padding = new Thickness(9, 0, 10, 0),
+            CornerRadius = new CornerRadius(6),
+            Content = MakeChapterStepLabel(L10n.Tr("上一章", "Prev"), leadingChevron: true, ThemeHelper.Brush(p.T1)),
+        };
+        chapStepRow.Children.Add(prevChapBtn);
+
+        var nextChapBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
+            Height = 28,
+            MinHeight = 28,
+            Padding = new Thickness(10, 0, 9, 0),
+            CornerRadius = new CornerRadius(6),
+            Content = MakeChapterStepLabel(L10n.Tr("下一章", "Next"), leadingChevron: false, ThemeHelper.Brush(p.T1)),
+        };
+        chapStepRow.Children.Add(nextChapBtn);
+        Grid.SetColumn(chapStepRow, 0);
+        footerGrid.Children.Add(chapStepRow);
+
+        if (!(_leftPaneOpen && _leftPaneTab == "toc"))
+        {
+            var tocBtnContent = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 5,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            tocBtnContent.Children.Add(YYIcons.Make("list", 12.5, ThemeHelper.Brush(p.T2)));
+            tocBtnContent.Children.Add(L10n.Skip(new TextBlock
+            {
+                Text = L10n.Tr("目录", "TOC"),
+                FontSize = 12,
+                Foreground = ThemeHelper.Brush(p.T2),
+                VerticalAlignment = VerticalAlignment.Center,
+            }));
+            var tocBtn = new Button
+            {
+                Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+                Height = 28,
+                MinHeight = 28,
+                Padding = new Thickness(8, 0, 8, 0),
+                CornerRadius = new CornerRadius(6),
+                Content = tocBtnContent,
+            };
+            ToolTipService.SetToolTip(tocBtn, L10n.Tr("打开目录栏", "Open table of contents"));
+            tocBtn.Click += (_, _) =>
+            {
+                flyoutRef?.Hide();
+                OpenLeftPane("toc");
+            };
+            Grid.SetColumn(tocBtn, 1);
+            footerGrid.Children.Add(tocBtn);
+        }
+
+        var footerBand = new Border
+        {
+            Background = ThemeHelper.Brush(footerBg),
+            BorderBrush = ThemeHelper.Brush(p.Line),
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            CornerRadius = new CornerRadius(0, 0, 10, 10),
+            Padding = new Thickness(16, 10, 16, 10),
+            Child = footerGrid,
+        };
 
         Action<double, double?>? segRefresh = null;
 
@@ -847,41 +1007,35 @@ public sealed partial class ReaderPaneView
                 ? (ChapterAtFraction(sf, chapters)?.Title ?? ResolveCurrentChapterTitle())
                 : ResolveCurrentChapterTitle();
 
-            jumpPillLabel.Text = L10n.Tr($"{activePage} 页 · {activePct}%", $"p. {activePage} · {activePct}%");
+            var (canPrev, canNext) = ResolveChapterStepAvailability(chapters);
+            prevChapBtn.IsEnabled = canPrev;
+            nextChapBtn.IsEnabled = canNext;
 
-            bool onPage = unit == ProgressJumpUnit.Page;
-            pageUnitBtn.Background = onPage ? ThemeHelper.Brush(p.Card) : new SolidColorBrush(Colors.Transparent);
-            pageUnitBtn.Foreground = ThemeHelper.Brush(onPage ? p.T1 : p.T2);
-            pageUnitBtn.FontWeight = onPage ? FontWeights.SemiBold : FontWeights.Normal;
-            pctUnitBtn.Background = !onPage ? ThemeHelper.Brush(p.Card) : new SolidColorBrush(Colors.Transparent);
-            pctUnitBtn.Foreground = ThemeHelper.Brush(!onPage ? p.T1 : p.T2);
-            pctUnitBtn.FontWeight = !onPage ? FontWeights.SemiBold : FontWeights.Normal;
-            inputBox.PlaceholderText = onPage
+            inputBox.PlaceholderText = unit == ProgressJumpUnit.Page
                 ? L10n.Tr($"输入 1–{totalPages} 页", $"Page 1–{totalPages}")
                 : L10n.Tr("输入 0–100%", "0–100%");
 
-            navRow.Visibility = editing ? Visibility.Collapsed : Visibility.Visible;
-            editShell.Visibility = editing ? Visibility.Visible : Visibility.Collapsed;
+            var res = ReaderProgressNavigation.ParseJump(inputBox.Text, unit, totalPages, chapters.Count);
+            submitBtn.IsEnabled = res.IsValid;
 
-            if (!editing)
+            if (scrubbingFrac is not null || res.Kind == ProgressJumpResolutionKind.Empty)
             {
                 chapTb.Text = baseTitle;
+                statTb.Foreground = ThemeHelper.Brush(accentCol);
                 statTb.Text = L10n.Tr($"第 {activePage} / {totalPages} 页 · {activePct}%", $"Page {activePage} / {totalPages} · {activePct}%");
                 return;
             }
-
-            var res = ReaderProgressNavigation.ParseJump(inputBox.Text, unit, totalPages, chapters.Count);
-            submitBtn.IsEnabled = res.IsValid;
-            submitBtn.Opacity = res.IsValid ? 1.0 : 0.30;
 
             switch (res.Kind)
             {
                 case ProgressJumpResolutionKind.Page:
                     chapTb.Text = ChapterAtFraction(res.Fraction, chapters)?.Title ?? baseTitle;
+                    statTb.Foreground = ThemeHelper.Brush(accentCol);
                     statTb.Text = L10n.Tr($"→ 第 {res.Value} 页 · {(int)Math.Round(res.Fraction * 100)}%", $"→ p. {res.Value} · {(int)Math.Round(res.Fraction * 100)}%");
                     break;
                 case ProgressJumpResolutionKind.Percent:
                     chapTb.Text = ChapterAtFraction(res.Fraction, chapters)?.Title ?? baseTitle;
+                    statTb.Foreground = ThemeHelper.Brush(accentCol);
                     statTb.Text = L10n.Tr($"→ {res.Value}% · 约 {ReaderProgressNavigation.EstimatedPage(res.Fraction, totalPages)} 页", $"→ {res.Value}% · ~p. {ReaderProgressNavigation.EstimatedPage(res.Fraction, totalPages)}");
                     break;
                 case ProgressJumpResolutionKind.Chapter:
@@ -889,14 +1043,12 @@ public sealed partial class ReaderPaneView
                     double cf = ch?.StartFraction ?? 0;
                     int cp = ReaderProgressNavigation.EstimatedPage(cf, totalPages);
                     chapTb.Text = ch?.Title ?? baseTitle;
+                    statTb.Foreground = ThemeHelper.Brush(accentCol);
                     statTb.Text = L10n.Tr($"→ 第 {cp} 页 · {(int)Math.Round(cf * 100)}%", $"→ p. {cp} · {(int)Math.Round(cf * 100)}%");
-                    break;
-                case ProgressJumpResolutionKind.Empty:
-                    chapTb.Text = baseTitle;
-                    statTb.Text = L10n.Tr($"第 {activePage} / {totalPages} 页 · {activePct}%", $"Page {activePage} / {totalPages} · {activePct}%");
                     break;
                 case ProgressJumpResolutionKind.Invalid:
                     chapTb.Text = baseTitle;
+                    statTb.Foreground = ThemeHelper.Brush(eink ? p.T1 : p.Danger);
                     statTb.Text = res.Error switch
                     {
                         ProgressJumpErrorKind.PageOutOfRange => L10n.Tr($"估算共 {res.Limit} 页", $"Est. {res.Limit} pages"),
@@ -907,18 +1059,18 @@ public sealed partial class ReaderPaneView
                     break;
             }
         }
+        refreshViewRef = RefreshView;
 
         void Submit()
         {
             var res = ReaderProgressNavigation.ParseJump(inputBox.Text, unit, totalPages, chapters.Count);
             if (!res.IsValid) return;
-            editing = false;
             inputBox.Text = "";
             ApplyJumpResolution(res, chapters);
             flyoutRef?.Hide();
         }
 
-        // Row 2: Segmented chapter progress bar
+        // Row 2: Fluent 2 segmented chapter scrubber (negative 8px side margin aligns track flush with header & input)
         var (segBar, refreshBar) = BuildSegmentedProgressBar(
             segments,
             bookFrac,
@@ -926,9 +1078,11 @@ public sealed partial class ReaderPaneView
             accentCol,
             trackCol,
             p.Card,
+            dark,
+            eink,
+            compactThumb: false,
             onScrubbingChanged: f =>
             {
-                if (f is not null && editing) editing = false;
                 scrubbingFrac = f;
                 RefreshView();
             },
@@ -936,45 +1090,40 @@ public sealed partial class ReaderPaneView
             {
                 scrubbingFrac = null;
                 bookFrac = f;
+                if (!string.IsNullOrEmpty(inputBox.Text)) inputBox.Text = "";
                 SeekToFraction(f);
                 segRefresh?.Invoke(f, ReturnOriginFraction());
                 RefreshView();
             });
+        segBar.Margin = new Thickness(-8, -2, -8, -2);
         segRefresh = refreshBar;
-        root.Children.Add(segBar);
-        root.Children.Add(actionHost);
+        body.Children.Add(segBar);
+        body.Children.Add(jumpRow);
+
+        root.Children.Add(body);
+        root.Children.Add(footerBand);
 
         prevChapBtn.Click += (_, _) =>
         {
-            StepNavigableChapter(forward: false);
-            bookFrac = CalculateCurrentBookFraction();
+            double? landed = StepNavigableChapter(forward: false);
+            bookFrac = landed ?? CalculateCurrentBookFraction();
             segRefresh?.Invoke(bookFrac, ReturnOriginFraction());
             RefreshView();
         };
         nextChapBtn.Click += (_, _) =>
         {
-            StepNavigableChapter(forward: true);
-            bookFrac = CalculateCurrentBookFraction();
+            double? landed = StepNavigableChapter(forward: true);
+            bookFrac = landed ?? CalculateCurrentBookFraction();
             segRefresh?.Invoke(bookFrac, ReturnOriginFraction());
             RefreshView();
         };
-        jumpPillBtn.Click += (_, _) =>
-        {
-            inputBox.Text = "";
-            editing = true;
-            RefreshView();
-            inputBox.Focus(FocusState.Programmatic);
-        };
-        pageUnitBtn.Click += (_, _) => { unit = ProgressJumpUnit.Page; RefreshView(); inputBox.Focus(FocusState.Programmatic); };
-        pctUnitBtn.Click += (_, _) => { unit = ProgressJumpUnit.Percent; RefreshView(); inputBox.Focus(FocusState.Programmatic); };
         inputBox.TextChanged += (_, _) => RefreshView();
         inputBox.KeyDown += (_, args) =>
         {
             if (args.Key == VirtualKey.Enter) { Submit(); args.Handled = true; }
-            else if (args.Key == VirtualKey.Escape) { editing = false; inputBox.Text = ""; RefreshView(); args.Handled = true; }
+            else if (args.Key == VirtualKey.Escape) { flyoutRef?.Hide(); args.Handled = true; }
         };
         submitBtn.Click += (_, _) => Submit();
-        cancelBtn.Click += (_, _) => { editing = false; inputBox.Text = ""; RefreshView(); };
 
         RefreshView();
 
@@ -985,10 +1134,24 @@ public sealed partial class ReaderPaneView
             FlyoutPresenterStyle = (Style)Application.Current.Resources["YYFloatFlyoutPresenterStyle"],
             Content = root,
         };
-        if (initialEditing)
+
+        void SyncPresenterTheme()
         {
-            flyoutRef.Opened += (_, _) => inputBox.Focus(FocusState.Programmatic);
+            if (VisualTreeHelper.GetParent(root) is FlyoutPresenter fp)
+            {
+                fp.RequestedTheme = dark ? ElementTheme.Dark : ElementTheme.Light;
+                fp.Background = ThemeHelper.Brush(p.Card);
+                fp.BorderBrush = ThemeHelper.Brush(eink ? p.T1 : p.Line);
+            }
         }
+
+        flyoutRef.Opening += (_, _) => SyncPresenterTheme();
+        flyoutRef.Opened += (_, _) =>
+        {
+            SyncPresenterTheme();
+            if (initialEditing) inputBox.Focus(FocusState.Programmatic);
+        };
+
         TrackFloatingFlyout(flyoutRef);
         UiTypography.ApplyTree(root);
         flyoutRef.ShowAt(anchor);
@@ -996,10 +1159,10 @@ public sealed partial class ReaderPaneView
 
     private static StackPanel MakeChapterStepLabel(string text, bool leadingChevron, Brush fg)
     {
-        var sp = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
-        if (leadingChevron) sp.Children.Add(YYIcons.Make("chevron-left", 11, fg));
+        var sp = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+        if (leadingChevron) sp.Children.Add(YYIcons.Make("chevron-left", 10.5, fg));
         sp.Children.Add(L10n.Skip(new TextBlock { Text = text, FontSize = 12, Foreground = fg, VerticalAlignment = VerticalAlignment.Center }));
-        if (!leadingChevron) sp.Children.Add(YYIcons.Make("chevron-right", 11, fg));
+        if (!leadingChevron) sp.Children.Add(YYIcons.Make("chevron-right", 10.5, fg));
         return sp;
     }
 
@@ -1030,7 +1193,7 @@ public sealed partial class ReaderPaneView
         var host = new StackPanel
         {
             Spacing = 4,
-            Margin = new Thickness(12, 2, 12, 8),
+            Margin = new Thickness(12, 4, 12, 8),
         };
 
         // Compact floating preview badge visible above track ONLY while dragging
@@ -1059,11 +1222,11 @@ public sealed partial class ReaderPaneView
         var scrubPill = new Border
         {
             Visibility = Visibility.Collapsed,
-            CornerRadius = new CornerRadius(11),
+            CornerRadius = new CornerRadius(6),
             Background = ThemeHelper.Brush(p.Card),
             BorderBrush = ThemeHelper.Brush(p.Line),
             BorderThickness = new Thickness(1),
-            Padding = new Thickness(9, 4, 9, 4),
+            Padding = new Thickness(8, 4, 8, 4),
             Child = scrubRow,
         };
         _tocScrubPill = scrubPill;
@@ -1078,6 +1241,9 @@ public sealed partial class ReaderPaneView
             accentCol,
             trackCol,
             CurrentPaperChrome?.PaperBg ?? p.Bg,
+            dark,
+            eink,
+            compactThumb: true,
             onScrubbingChanged: f =>
             {
                 _tocScrubbingFraction = f;
@@ -1090,6 +1256,7 @@ public sealed partial class ReaderPaneView
                 SeekToFraction(f);
                 UpdateTocProgressHeader();
             });
+        segBar.Margin = new Thickness(-6, 0, -6, 0);
         _tocProgressRefresh = refreshSeg;
         host.Children.Add(segBar);
 
@@ -1109,19 +1276,25 @@ public sealed partial class ReaderPaneView
         });
         _tocProgressReadoutText = readoutText;
 
-        var jumpTriggerContent = new StackPanel
+        var jumpTriggerContent = new Grid
         {
-            Orientation = Orientation.Horizontal,
-            Spacing = 3,
+            ColumnSpacing = 3,
             VerticalAlignment = VerticalAlignment.Center,
         };
+        jumpTriggerContent.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        jumpTriggerContent.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(readoutText, 0);
         jumpTriggerContent.Children.Add(readoutText);
-        jumpTriggerContent.Children.Add(YYIcons.Make("chevron-right", 10, ThemeHelper.Brush(accentCol)));
+        var jumpChevron = YYIcons.Make("chevron-right", 10, ThemeHelper.Brush(accentCol));
+        jumpChevron.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(jumpChevron, 1);
+        jumpTriggerContent.Children.Add(jumpChevron);
 
         var jumpTriggerBtn = new Button
         {
             Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
             HorizontalAlignment = HorizontalAlignment.Left,
+            HorizontalContentAlignment = HorizontalAlignment.Left,
             Padding = new Thickness(2, 1, 4, 1),
             MinHeight = 20,
             Content = jumpTriggerContent,
@@ -1149,10 +1322,13 @@ public sealed partial class ReaderPaneView
         return host;
     }
 
-    private void UpdateTocProgressHeader()
+    private void UpdateTocProgressHeader(double? bookFracOverride = null, string? chapTitleOverride = null)
     {
         if (_disposed || _detail is null) return;
-        double activeFrac = _tocScrubbingFraction ?? CalculateCurrentBookFraction();
+        if ((!_leftPaneOpen || _leftPaneTab != "toc") && _tocScrubbingFraction is null) return;
+        if (_tocProgressReadoutText is null && _tocProgressPageText is null && _tocProgressRefresh is null && _tocScrubPill is null) return;
+
+        double activeFrac = _tocScrubbingFraction ?? bookFracOverride ?? CalculateCurrentBookFraction();
         int totalPages = TotalEstimatedBookPages();
         int pageNum = ReaderProgressNavigation.EstimatedPage(activeFrac, totalPages);
         int pct = (int)Math.Round(activeFrac * 100.0);
@@ -1162,28 +1338,43 @@ public sealed partial class ReaderPaneView
 
         string? chapTitle = _tocScrubbingFraction is double sf
             ? ChapterAtFraction(sf)?.Title
-            : ResolveCurrentChapterTitle();
+            : (chapTitleOverride ?? ResolveCurrentChapterTitle());
         string? compact = ReaderProgressNavigation.ExtractChapterNumber(chapTitle) ?? chapTitle;
 
         if (_tocProgressReadoutText is not null)
         {
-            _tocProgressReadoutText.Text = string.IsNullOrWhiteSpace(compact)
-                ? $"{pct}%"
-                : L10n.Tr($"读到{compact} · {pct}%", $"{compact} · {pct}%");
+            string readout;
+            if (string.IsNullOrWhiteSpace(compact))
+            {
+                readout = $"{pct}%";
+            }
+            else
+            {
+                string zhLabel = char.IsAsciiLetterOrDigit(compact[0])
+                    ? $"读到 {compact} · {pct}%"
+                    : $"读到{compact} · {pct}%";
+                readout = L10n.Tr(zhLabel, $"{compact} · {pct}%");
+            }
+            if (_tocProgressReadoutText.Text != readout)
+                _tocProgressReadoutText.Text = readout;
         }
         if (_tocProgressPageText is not null)
         {
-            _tocProgressPageText.Text = L10n.Tr($"第 {pageNum} / {totalPages} 页", $"p. {pageNum}/{totalPages}");
+            string pageText = L10n.Tr($"第 {pageNum} / {totalPages} 页", $"p. {pageNum}/{totalPages}");
+            if (_tocProgressPageText.Text != pageText)
+                _tocProgressPageText.Text = pageText;
         }
         if (_tocScrubPill is not null && _tocScrubTitleText is not null && _tocScrubStatText is not null)
         {
             if (_tocScrubbingFraction is not null)
             {
-                _tocScrubTitleText.Text = chapTitle ?? _detail.Summary.Title;
-                _tocScrubStatText.Text = L10n.Tr($"{pageNum} 页 · {pct}%", $"p. {pageNum} · {pct}%");
-                _tocScrubPill.Visibility = Visibility.Visible;
+                string scrubTitle = chapTitle ?? _detail.Summary.Title;
+                string scrubStat = L10n.Tr($"{pageNum} 页 · {pct}%", $"p. {pageNum} · {pct}%");
+                if (_tocScrubTitleText.Text != scrubTitle) _tocScrubTitleText.Text = scrubTitle;
+                if (_tocScrubStatText.Text != scrubStat) _tocScrubStatText.Text = scrubStat;
+                if (_tocScrubPill.Visibility != Visibility.Visible) _tocScrubPill.Visibility = Visibility.Visible;
             }
-            else
+            else if (_tocScrubPill.Visibility != Visibility.Collapsed)
             {
                 _tocScrubPill.Visibility = Visibility.Collapsed;
             }
@@ -1195,11 +1386,14 @@ public sealed partial class ReaderPaneView
         if (_tocListStack is null || _tocListStack.Parent is null) return;
         if (scrubFraction is null)
         {
+            _lastScrubTocChapterIdx = int.MinValue;
             UpdateTocCurrentHighlight();
             return;
         }
         var ch = ChapterAtFraction(scrubFraction.Value);
         if (ch is null) return;
+        if (ch.Value.Index == _lastScrubTocChapterIdx) return;
+        _lastScrubTocChapterIdx = ch.Value.Index;
 
         bool dark = CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
         var p = ThemeHelper.Palette(dark);
@@ -1221,14 +1415,16 @@ public sealed partial class ReaderPaneView
 
     // MARK: - Scrolled-Mode Right-Edge Pure Native Interactive Hairline Scrubber (Option 3)
 
-    private void UpdateScrolledEdgeScrubberVisibility()
+    private void UpdateScrolledEdgeScrubberVisibility(double? bookFracOverride = null)
     {
         if (_disposed || _detail is null || _settings is null) return;
         bool allowed = _settings.Mode == LayoutMode.Scrolled
             && _detail.Summary.Format != BookFormat.Podcast
             && ListenOnlyCover.Visibility != Visibility.Visible;
 
-        ScrolledEdgeScrubberHost.Visibility = allowed ? Visibility.Visible : Visibility.Collapsed;
+        var targetVis = allowed ? Visibility.Visible : Visibility.Collapsed;
+        if (ScrolledEdgeScrubberHost.Visibility != targetVis)
+            ScrolledEdgeScrubberHost.Visibility = targetVis;
         if (!allowed)
         {
             _edgeScrubDragging = false;
@@ -1236,20 +1432,24 @@ public sealed partial class ReaderPaneView
             _edgeScrubAwake = false;
             _edgeScrubFraction = null;
             _edgeScrubHideTimer?.Stop();
-            EdgeScrubBubble.Visibility = Visibility.Collapsed;
+            if (EdgeScrubBubble.Visibility != Visibility.Collapsed)
+                EdgeScrubBubble.Visibility = Visibility.Collapsed;
             return;
         }
 
-        double curFrac = CalculateCurrentBookFraction();
+        double curFrac = bookFracOverride ?? CalculateCurrentBookFraction();
+        bool woke = false;
         if (!_edgeScrubDragging && _lastObservedEdgeFraction >= 0 && Math.Abs(curFrac - _lastObservedEdgeFraction) > 0.0002)
         {
-            WakeScrolledEdgeScrubber(1800);
+            WakeScrolledEdgeScrubber(1800, curFrac);
+            woke = true;
         }
         _lastObservedEdgeFraction = curFrac;
-        UpdateScrolledEdgeScrubberVisuals();
+        if (!woke)
+            UpdateScrolledEdgeScrubberVisuals(curFrac);
     }
 
-    private void WakeScrolledEdgeScrubber(int delayMs)
+    private void WakeScrolledEdgeScrubber(int delayMs, double? fracOverride = null)
     {
         _edgeScrubAwake = true;
         if (_edgeScrubHideTimer is null)
@@ -1268,7 +1468,7 @@ public sealed partial class ReaderPaneView
         _edgeScrubHideTimer.Stop();
         _edgeScrubHideTimer.Interval = System.TimeSpan.FromMilliseconds(delayMs);
         _edgeScrubHideTimer.Start();
-        UpdateScrolledEdgeScrubberVisuals();
+        UpdateScrolledEdgeScrubberVisuals(fracOverride);
     }
 
     private void ApplyScrolledEdgeScrubberTheme()
@@ -1300,7 +1500,7 @@ public sealed partial class ReaderPaneView
         return (top, Math.Max(80.0, bottom - top));
     }
 
-    private void UpdateScrolledEdgeScrubberVisuals()
+    private void UpdateScrolledEdgeScrubberVisuals(double? fracOverride = null)
     {
         if (_disposed || ScrolledEdgeScrubberHost.Visibility != Visibility.Visible) return;
 
@@ -1310,7 +1510,7 @@ public sealed partial class ReaderPaneView
         var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
         Color accentCol = eink ? ink1 : tc.Accent;
 
-        double visibleFrac = Math.Clamp(_edgeScrubFraction ?? CalculateCurrentBookFraction(), 0.0, 1.0);
+        double visibleFrac = Math.Clamp(_edgeScrubFraction ?? fracOverride ?? CalculateCurrentBookFraction(), 0.0, 1.0);
         var (railTop, railHeight) = GetEdgeScrubberRailMetrics();
         double thumbCenterY = railTop + visibleFrac * railHeight;
         EdgeScrubThumbTranslate.Y = Math.Max(0, thumbCenterY - 32.0);

@@ -537,13 +537,25 @@ public sealed partial class LibraryView
         // Header right: Search across book title / chapter title / quote / thought + Select toggle + Export Menu
         var searchBox = YYChrome.MakeSearchBox("搜索书名、章节、划线或想法…", _notesQuery, width: 236);
         _notesSearchBox = searchBox;
+        DispatcherTimer? notesSearchTimer = null;
         searchBox.TextChanged += (_, _) =>
         {
             _notesQuery = searchBox.Text ?? "";
             _notesTimelineLimit = 100;
             _notesBookLimit = 100;
             ClearNotesSelection(rerender: false);
-            RenderNotesResults(resultsHost, filterBarHost, dark, searchBox);
+            if (notesSearchTimer is null)
+            {
+                notesSearchTimer = new DispatcherTimer { Interval = System.TimeSpan.FromMilliseconds(150) };
+                notesSearchTimer.Tick += (_, _) =>
+                {
+                    notesSearchTimer.Stop();
+                    if (ReferenceEquals(_notesSearchBox, searchBox))
+                        RenderNotesResults(resultsHost, filterBarHost, dark, searchBox);
+                };
+            }
+            notesSearchTimer.Stop();
+            notesSearchTimer.Start();
         };
 
         var selectBtn = new Button
@@ -2090,10 +2102,21 @@ public sealed partial class LibraryView
         var resultsHost = new StackPanel { Spacing = 8 };
 
         var searchBox = YYChrome.MakeSearchBox("搜索生词或释义…", _wordsQuery, width: 196);
+        DispatcherTimer? wordsSearchTimer = null;
         searchBox.TextChanged += (_, _) =>
         {
             _wordsQuery = searchBox.Text ?? "";
-            RenderWordsResults(resultsHost, dark);
+            if (wordsSearchTimer is null)
+            {
+                wordsSearchTimer = new DispatcherTimer { Interval = System.TimeSpan.FromMilliseconds(150) };
+                wordsSearchTimer.Tick += (_, _) =>
+                {
+                    wordsSearchTimer.Stop();
+                    RenderWordsResults(resultsHost, dark);
+                };
+            }
+            wordsSearchTimer.Stop();
+            wordsSearchTimer.Start();
         };
 
         var exportBtn = new Button

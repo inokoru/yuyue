@@ -206,31 +206,55 @@ public sealed partial class MiniPlayerWindow : Window
         ProgressFill.Width = Math.Round(trackW * ratio);
     }
 
+    private (bool Dark, string TintId)? _lastAccentKey;
+    private bool? _lastPlayingIcon;
+
     private void RefreshUi()
     {
         bool dark = ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
-        var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
-        PlayPauseBtn.Background = ThemeHelper.Brush(tc.Fill);
-        ProgressFill.Background = ThemeHelper.Brush(tc.Fill);
+        var accentKey = (dark, _library.Prefs.Tint.Id);
+        if (_lastAccentKey != accentKey)
+        {
+            _lastAccentKey = accentKey;
+            var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
+            var fillBrush = ThemeHelper.Brush(tc.Fill);
+            PlayPauseBtn.Background = fillBrush;
+            ProgressFill.Background = fillBrush;
+        }
 
         if (_source is null)
         {
             _loadedCoverPath = null;
             CoverImage.Source = null;
-            TitleText.Text = L10n.T("语阅 · 迷你听书");
-            SubtitleText.Text = L10n.T("在书籍或有声书中开始朗读后将在此同步显示");
-            RateBtn.Content = "1.0×";
-            PlayPauseBtn.Content = YYIcons.Make("play", 13, ThemeHelper.Brush(Colors.White), filled: true);
-            ProgressFill.Width = 0;
+            string idleTitle = L10n.T("语阅 · 迷你听书");
+            string idleSub = L10n.T("在书籍或有声书中开始朗读后将在此同步显示");
+            if (TitleText.Text != idleTitle) TitleText.Text = idleTitle;
+            if (SubtitleText.Text != idleSub) SubtitleText.Text = idleSub;
+            if (!Equals(RateBtn.Content, "1.0×")) RateBtn.Content = "1.0×";
+            if (_lastPlayingIcon != false)
+            {
+                _lastPlayingIcon = false;
+                PlayPauseBtn.Content = YYIcons.Make("play", 13, ThemeHelper.Brush(Colors.White), filled: true);
+            }
+            if (ProgressFill.Width != 0) ProgressFill.Width = 0;
             CoverImage.Visibility = Visibility.Collapsed;
             CoverFallbackIcon.Visibility = Visibility.Visible;
             return;
         }
 
-        TitleText.Text = string.IsNullOrWhiteSpace(_source.Title) ? L10n.T("正在播放") : _source.Title;
-        SubtitleText.Text = string.IsNullOrWhiteSpace(_source.Subtitle) ? L10n.T("正在朗读…") : _source.Subtitle;
-        RateBtn.Content = $"{_source.PlaybackRate:0.##}×";
-        PlayPauseBtn.Content = YYIcons.Make(_source.IsPlaying ? "pause" : "play", 13, ThemeHelper.Brush(Colors.White), filled: true);
+        string nextTitle = string.IsNullOrWhiteSpace(_source.Title) ? L10n.T("正在播放") : _source.Title;
+        string nextSub = string.IsNullOrWhiteSpace(_source.Subtitle) ? L10n.T("正在朗读…") : _source.Subtitle;
+        string nextRate = $"{_source.PlaybackRate:0.##}×";
+        if (TitleText.Text != nextTitle) TitleText.Text = nextTitle;
+        if (SubtitleText.Text != nextSub) SubtitleText.Text = nextSub;
+        if (!Equals(RateBtn.Content, nextRate)) RateBtn.Content = nextRate;
+
+        bool playing = _source.IsPlaying;
+        if (_lastPlayingIcon != playing)
+        {
+            _lastPlayingIcon = playing;
+            PlayPauseBtn.Content = YYIcons.Make(playing ? "pause" : "play", 13, ThemeHelper.Brush(Colors.White), filled: true);
+        }
 
         UpdateProgressWidth();
 

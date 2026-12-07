@@ -983,6 +983,12 @@ public sealed class ReaderWebViewHost : IDisposable
         catch { }
     }
 
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (long Ticks, byte[] Bytes)> s_appAssetCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly object s_woff2CacheLock = new();
+    private static string? s_woff2CacheDir;
+    private static long s_woff2CacheTicks = -1;
+    private static string s_woff2CacheStyle = "";
+
     private async void OnWebResourceRequested(CoreWebView2 sender, CoreWebView2WebResourceRequestedEventArgs args)
     {
         if (!Uri.TryCreate(args.Request.Uri, UriKind.Absolute, out var uri)) return;
@@ -996,19 +1002,40 @@ public sealed class ReaderWebViewHost : IDisposable
             var rel = path["/app/".Length..];
             if (rel.Contains("..")) { args.Response = NotFound(env); return; }
             var full = Path.Combine(_readerAssetsDir, rel.Replace('/', Path.DirectorySeparatorChar));
-            if (File.Exists(full))
+            var deferral = args.GetDeferral();
+            try
             {
-                var mime = rel.EndsWith(".js", StringComparison.OrdinalIgnoreCase)
-                    ? "text/javascript; charset=utf-8"
-                    : rel.EndsWith(".css", StringComparison.OrdinalIgnoreCase)
-                        ? "text/css; charset=utf-8"
-                        : "application/octet-stream";
-                args.Response = FromBytes(env, File.ReadAllBytes(full), mime, cacheable: true);
-                TraceNav($"app {path} {reqSw.ElapsedMilliseconds}ms");
-                return;
+                var info = new FileInfo(full);
+                if (info.Exists)
+                {
+                    long ticks = info.LastWriteTimeUtc.Ticks;
+                    byte[] bytes;
+                    if (s_appAssetCache.TryGetValue(full, out var hit) && hit.Ticks == ticks)
+                    {
+                        bytes = hit.Bytes;
+                    }
+                    else
+                    {
+                        bytes = await File.ReadAllBytesAsync(full);
+                        s_appAssetCache[full] = (ticks, bytes);
+                    }
+                    var mime = rel.EndsWith(".js", StringComparison.OrdinalIgnoreCase)
+                        ? "text/javascript; charset=utf-8"
+                        : rel.EndsWith(".css", StringComparison.OrdinalIgnoreCase)
+                            ? "text/css; charset=utf-8"
+                            : "application/octet-stream";
+                    args.Response = await FromBytesAsync(env, bytes, mime, cacheable: true);
+                    TraceNav($"app {path} {reqSw.ElapsedMilliseconds}ms");
+                    return;
+                }
+                args.Response = NotFound(env);
+                TraceNav($"app-miss {path} {reqSw.ElapsedMilliseconds}ms");
             }
-            args.Response = NotFound(env);
-            TraceNav($"app-miss {path} {reqSw.ElapsedMilliseconds}ms");
+            catch
+            {
+                args.Response = NotFound(env);
+            }
+            finally { deferral.Complete(); }
             return;
         }
 
@@ -1022,21 +1049,31 @@ public sealed class ReaderWebViewHost : IDisposable
                 return;
             }
             var full = Path.Combine(_library.FontsDir, rel);
-            if (File.Exists(full))
+            var deferral = args.GetDeferral();
+            try
             {
-                var mime = rel.EndsWith(".woff2", StringComparison.OrdinalIgnoreCase)
-                    ? "font/woff2"
-                    : rel.EndsWith(".otf", StringComparison.OrdinalIgnoreCase)
-                        ? "font/otf"
-                        : rel.EndsWith(".ttc", StringComparison.OrdinalIgnoreCase)
-                            ? "font/collection"
-                            : "font/ttf";
-                args.Response = FromBytes(env, File.ReadAllBytes(full), mime, cacheable: true);
-                TraceNav($"font {path} {reqSw.ElapsedMilliseconds}ms");
-                return;
+                if (File.Exists(full))
+                {
+                    var mime = rel.EndsWith(".woff2", StringComparison.OrdinalIgnoreCase)
+                        ? "font/woff2"
+                        : rel.EndsWith(".otf", StringComparison.OrdinalIgnoreCase)
+                            ? "font/otf"
+                            : rel.EndsWith(".ttc", StringComparison.OrdinalIgnoreCase)
+                                ? "font/collection"
+                                : "font/ttf";
+                    byte[] bytes = await File.ReadAllBytesAsync(full);
+                    args.Response = await FromBytesAsync(env, bytes, mime, cacheable: true);
+                    TraceNav($"font {path} {reqSw.ElapsedMilliseconds}ms");
+                    return;
+                }
+                args.Response = NotFound(env);
+                TraceNav($"font-miss {path} {reqSw.ElapsedMilliseconds}ms");
             }
-            args.Response = NotFound(env);
-            TraceNav($"font-miss {path} {reqSw.ElapsedMilliseconds}ms");
+            catch
+            {
+                args.Response = NotFound(env);
+            }
+            finally { deferral.Complete(); }
             return;
         }
 
@@ -1053,15 +1090,15 @@ public sealed class ReaderWebViewHost : IDisposable
                 {
                     case Served.Html html:
                         string body = BuildSectionHtml(path, html.Body);
-                        args.Response = FromBytes(env, Encoding.UTF8.GetBytes(body), "text/html; charset=utf-8");
+                        args.Response = await FromBytesAsync(env, Encoding.UTF8.GetBytes(body), "text/html; charset=utf-8");
                         LastSectionHtmlMs = htmlSw.ElapsedMilliseconds;
                         TraceNav($"html {path} serve={LastSectionHtmlMs}ms total={reqSw.ElapsedMilliseconds}ms");
                         break;
                     case Served.File file:
-                        args.Response = FromBytes(env, await File.ReadAllBytesAsync(file.Path), file.Mime);
+                        args.Response = await FromBytesAsync(env, await File.ReadAllBytesAsync(file.Path), file.Mime, cacheable: true);
                         break;
                     case Served.Bytes bytes:
-                        args.Response = FromBytes(env, bytes.Data, bytes.Mime);
+                        args.Response = await FromBytesAsync(env, bytes.Data, bytes.Mime, cacheable: true);
                         break;
                     default:
                         args.Response = NotFound(env);
@@ -1126,40 +1163,63 @@ public sealed class ReaderWebViewHost : IDisposable
     {
         try
         {
-            if (!Directory.Exists(_library.FontsDir)) return body;
-            StringBuilder? css = null;
-            foreach (string full in Directory.EnumerateFiles(_library.FontsDir, "*.woff2"))
+            string fontsDir = _library.FontsDir;
+            string styleTag;
+            lock (s_woff2CacheLock)
             {
-                string name = Path.GetFileName(full);
-                if (string.IsNullOrEmpty(name) || name.StartsWith('.') || name.Contains('"') || name.Contains('\''))
-                    continue;
-                var clean = new StringBuilder(name.Length);
-                foreach (char ch in name)
+                long dirTicks = Directory.Exists(fontsDir) ? Directory.GetLastWriteTimeUtc(fontsDir).Ticks : -1;
+                if (dirTicks < 0)
                 {
-                    if (ch is not ('"' or '\\' or '<' or '>' or ';' or '{' or '}'))
-                        clean.Append(ch);
+                    s_woff2CacheDir = fontsDir;
+                    s_woff2CacheTicks = -1;
+                    s_woff2CacheStyle = "";
+                    return body;
                 }
-                css ??= new StringBuilder();
-                css.Append($"@font-face{{font-family:\"yy-file:{clean}\";src:url(\"/fonts/{Uri.EscapeDataString(name)}\");font-display:swap}}");
+                if (string.Equals(s_woff2CacheDir, fontsDir, StringComparison.OrdinalIgnoreCase) && s_woff2CacheTicks == dirTicks)
+                {
+                    styleTag = s_woff2CacheStyle;
+                }
+                else
+                {
+                    StringBuilder? css = null;
+                    foreach (string full in Directory.EnumerateFiles(fontsDir, "*.woff2"))
+                    {
+                        string name = Path.GetFileName(full);
+                        if (string.IsNullOrEmpty(name) || name.StartsWith('.') || name.Contains('"') || name.Contains('\''))
+                            continue;
+                        var clean = new StringBuilder(name.Length);
+                        foreach (char ch in name)
+                        {
+                            if (ch is not ('"' or '\\' or '<' or '>' or ';' or '{' or '}'))
+                                clean.Append(ch);
+                        }
+                        css ??= new StringBuilder();
+                        css.Append($"@font-face{{font-family:\"yy-file:{clean}\";src:url(\"/fonts/{Uri.EscapeDataString(name)}\");font-display:swap}}");
+                    }
+                    styleTag = css is not null ? $"<style>{css}</style>\n" : "";
+                    s_woff2CacheDir = fontsDir;
+                    s_woff2CacheTicks = dirTicks;
+                    s_woff2CacheStyle = styleTag;
+                }
             }
-            if (css is not null)
+            if (!string.IsNullOrEmpty(styleTag))
             {
                 int headEnd = body.IndexOf("</head>", StringComparison.OrdinalIgnoreCase);
                 if (headEnd >= 0)
-                    body = body.Insert(headEnd, $"<style>{css}</style>\n");
+                    body = body.Insert(headEnd, styleTag);
             }
         }
         catch { }
         return body;
     }
 
-    private static CoreWebView2WebResourceResponse FromBytes(CoreWebView2Environment env, byte[] bytes, string contentType, bool cacheable = false)
+    private static async Task<CoreWebView2WebResourceResponse> FromBytesAsync(CoreWebView2Environment env, byte[] bytes, string contentType, bool cacheable = false)
     {
         var stream = new InMemoryRandomAccessStream();
         using (var writer = new DataWriter(stream.GetOutputStreamAt(0)))
         {
             writer.WriteBytes(bytes);
-            writer.StoreAsync().AsTask().GetAwaiter().GetResult();
+            await writer.StoreAsync().AsTask();
             writer.DetachStream();
         }
         stream.Seek(0);

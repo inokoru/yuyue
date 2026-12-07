@@ -665,17 +665,53 @@ public sealed class LibraryService : IDisposable
         return new DevicePrefs();
     }
 
+    private static readonly JsonSerializerOptions s_prefsJsonOptions = new() { WriteIndented = true };
+    private readonly object _prefsWriteLock = new();
+    private System.Threading.Timer? _prefsDebounceTimer;
+    private volatile bool _prefsWritePending;
+
     public event Action? PrefsSaved;
     public event Action? ReaderSettingsSaved;
 
     public void SavePrefs()
     {
+        lock (_prefsWriteLock)
+        {
+            _prefsWritePending = false;
+            _prefsDebounceTimer?.Change(Timeout.Infinite, Timeout.Infinite);
+            WritePrefsLocked();
+        }
+        PrefsSaved?.Invoke();
+    }
+
+    public void SavePrefsDebounced(int delayMs = 250)
+    {
+        lock (_prefsWriteLock)
+        {
+            _prefsWritePending = true;
+            _prefsDebounceTimer ??= new System.Threading.Timer(_ => FlushPendingPrefs(), null, Timeout.Infinite, Timeout.Infinite);
+            _prefsDebounceTimer.Change(Math.Max(50, delayMs), Timeout.Infinite);
+        }
+        PrefsSaved?.Invoke();
+    }
+
+    public void FlushPendingPrefs()
+    {
+        lock (_prefsWriteLock)
+        {
+            if (!_prefsWritePending) return;
+            _prefsWritePending = false;
+            WritePrefsLocked();
+        }
+    }
+
+    private void WritePrefsLocked()
+    {
         try
         {
-            File.WriteAllText(_prefsPath, JsonSerializer.Serialize(Prefs, new JsonSerializerOptions { WriteIndented = true }));
+            File.WriteAllText(_prefsPath, JsonSerializer.Serialize(Prefs, s_prefsJsonOptions));
         }
         catch { /* ignore */ }
-        PrefsSaved?.Invoke();
     }
 
     private static string ResolveDataDir(string? customDataDir)
@@ -952,6 +988,12 @@ public sealed class LibraryService : IDisposable
 
     public void Dispose()
     {
+        FlushPendingPrefs();
+        lock (_prefsWriteLock)
+        {
+            _prefsDebounceTimer?.Dispose();
+            _prefsDebounceTimer = null;
+        }
         try { Analytics.Dispose(); } catch { }
         Kokoro.CancelDownload();
         KokoroEngine.Instance.CloseSession();

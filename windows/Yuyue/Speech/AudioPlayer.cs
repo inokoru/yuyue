@@ -546,6 +546,8 @@ public sealed class AudioPlayer : IDisposable
             SetVoice(_library.Prefs.GetVoiceForLanguage(_language));
     }
 
+    private float _lastAppliedBoostGain = 1.0f;
+
     public void SetFollowSystemVolume(bool follow)
     {
         if (_followSystemVolume == follow) return;
@@ -556,6 +558,7 @@ public sealed class AudioPlayer : IDisposable
     public void SetBookVolume(float volume)
     {
         float clamped = BookVolumeStore.Clamp(volume);
+        if (!_followSystemVolume && Math.Abs(_bookVolume - clamped) < 0.001f) return;
         _followSystemVolume = false;
         _bookVolume = clamped;
         if (clamped >= BookVolumeStore.MinRestoreVolume) _lastNonZeroVolume = clamped;
@@ -576,11 +579,15 @@ public sealed class AudioPlayer : IDisposable
         if (_library is not null && !string.IsNullOrWhiteSpace(_bookId))
         {
             BookVolumeStore.Save(_library.Prefs, _bookId, VolumeState);
-            _library.SavePrefs();
+            _library.SavePrefsDebounced();
         }
         ApplyCurrentVolume();
-        // Refresh prefetched WAV clips when boost gain changes so upcoming sentences use the updated boost immediately.
-        if (!IsUsingPairedRecording)
+        // Refresh prefetched WAV clips ONLY when boost gain (> 1.0) actually changed;
+        // adjustments within 0..100% apply instantaneously via _player.Volume with zero re-synthesis.
+        float nextBoost = _followSystemVolume ? 1.0f : Math.Max(1.0f, _bookVolume);
+        bool boostChanged = Math.Abs(nextBoost - _lastAppliedBoostGain) > 0.005f;
+        _lastAppliedBoostGain = nextBoost;
+        if (boostChanged && !IsUsingPairedRecording)
             ClearPrefetch();
         if (_pairedFillTtsPlayer is { } fill)
         {
@@ -1129,7 +1136,12 @@ public sealed class AudioPlayer : IDisposable
                     // 1:1 AudiobookPlayer.swift: ONLY count pause cuts (Extra == null) into AudiobookAddSaved
                     if (moment.Extra is null && delta > 0.1 && delta < 30.0)
                     {
-                        try { _library.Core.AudiobookAddSaved(_pairedAudioBookId, delta); } catch { }
+                        string abId = _pairedAudioBookId;
+                        double savedDelta = delta;
+                        _ = Task.Run(() =>
+                        {
+                            try { _library.Core.AudiobookAddSaved(abId, savedDelta); } catch { }
+                        });
                     }
                     else if (moment.Extra is { } ex)
                     {

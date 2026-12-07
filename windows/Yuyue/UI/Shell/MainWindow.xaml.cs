@@ -331,11 +331,14 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
         Action metaHandler = () => DispatcherQueue.TryEnqueue(() =>
         {
             if (!_tabs.Contains(content)) return;
-            RebuildTabStrip();
             if (ReferenceEquals(content, _activeTab))
             {
                 ApplyActiveTabChrome();
                 UpdateWindowTitle();
+            }
+            else
+            {
+                RebuildTabStrip();
             }
         });
         _tabMetaHandlers[content] = metaHandler;

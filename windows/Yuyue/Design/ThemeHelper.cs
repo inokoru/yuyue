@@ -80,12 +80,32 @@ public static class ThemeHelper
         }
     }
 
+    private static readonly object s_uiSettingsLock = new();
+    private static Windows.UI.ViewManagement.UISettings? s_uiSettings;
+    private static bool? s_cachedSystemDark;
+
+    [ThreadStatic]
+    private static Dictionary<uint, SolidColorBrush>? s_brushCache;
+
     public static bool IsSystemDark()
     {
+        if (s_cachedSystemDark is bool cached) return cached;
         try
         {
-            var bg = new Windows.UI.ViewManagement.UISettings().GetColorValue(Windows.UI.ViewManagement.UIColorType.Background);
-            return (bg.R + bg.G + bg.B) < 384;
+            lock (s_uiSettingsLock)
+            {
+                if (s_cachedSystemDark is bool lockedCached) return lockedCached;
+                if (s_uiSettings is null)
+                {
+                    var settings = new Windows.UI.ViewManagement.UISettings();
+                    settings.ColorValuesChanged += (_, _) => s_cachedSystemDark = null;
+                    s_uiSettings = settings;
+                }
+                var bg = s_uiSettings.GetColorValue(Windows.UI.ViewManagement.UIColorType.Background);
+                bool dark = (bg.R + bg.G + bg.B) < 384;
+                s_cachedSystemDark = dark;
+                return dark;
+            }
         }
         catch
         {
@@ -104,7 +124,19 @@ public static class ThemeHelper
 
     public static YYTintColors TintColors(YYTint tint, bool dark) => dark ? tint.Dark : tint.Light;
 
-    public static SolidColorBrush Brush(Color color) => new(color);
+    public static SolidColorBrush Brush(Color color)
+    {
+        uint key = ((uint)color.A << 24) | ((uint)color.R << 16) | ((uint)color.G << 8) | color.B;
+        var cache = s_brushCache;
+        if (cache is not null && cache.TryGetValue(key, out var existing))
+            return existing;
+
+        var brush = new SolidColorBrush(color);
+        cache ??= s_brushCache = new Dictionary<uint, SolidColorBrush>(64);
+        if (cache.Count < 512)
+            cache[key] = brush;
+        return brush;
+    }
 
     /// <summary>
     /// Writes WinUI 3 control theme resources (<c>Slider</c>, <c>ToggleSwitch</c>, <c>TextBox</c>, accent fills)

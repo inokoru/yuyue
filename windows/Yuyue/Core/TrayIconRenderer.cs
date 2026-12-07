@@ -24,6 +24,8 @@ internal static class TrayIconRenderer
         () => LoadFromDirectory(Path.Combine(AppContext.BaseDirectory, "Assets")),
         LazyThreadSafetyMode.ExecutionAndPublication);
 
+    public static bool IsDefaultLoaded => s_defaultFrames.IsValueCreated;
+
     public static TrayIconFrameSet LoadDefault() => s_defaultFrames.Value;
 
     public static int MaskBufferByteLength(int side)
