@@ -255,6 +255,23 @@ fn unzip_books(path: &Path, into: &Path) -> Result<BookArchive> {
                     name: item.name,
                     reason: match error {
                         CoreError::Io { detail } => detail,
+                        CoreError::Empty => tr("这个文件是空的，里面没有内容", "This file is empty."),
+                        CoreError::TooLarge => tr(
+                            "解压后的文件太大，无法导入",
+                            "The extracted file is too large to import.",
+                        ),
+                        CoreError::PasswordProtected => tr(
+                            "这个压缩包设了密码，打不开",
+                            "This ZIP is password-protected.",
+                        ),
+                        CoreError::PermissionDenied => tr(
+                            "没有权限读这个文件",
+                            "No permission to read this file.",
+                        ),
+                        CoreError::OutOfSpace => tr(
+                            "磁盘空间不足，请清理空间后重新导入",
+                            "The disk is full. Free some space, then import.",
+                        ),
                         _ => tr(
                             "无法从压缩包读取这个文件",
                             "This file could not be read from the ZIP.",
@@ -291,11 +308,11 @@ fn find_entry(
             return Ok(None);
         }
         if info.encrypted() {
-            return Err(CoreError::bad_book("password"));
+            return Err(CoreError::PasswordProtected);
         }
         let size = info.size();
         if size > MAX_BOOK_BYTES {
-            return Err(CoreError::bad_book("too large"));
+            return Err(CoreError::TooLarge);
         }
         let leaf = book_leaf(&name).ok_or_else(|| CoreError::bad_book("invalid archive entry"))?;
         let Some((stem, ext)) = leaf.rsplit_once('.') else {
@@ -393,7 +410,7 @@ pub(crate) fn hash_entry(
     with_cached_zip(archive, |zip| {
         let (idx, _, size) = find_entry(zip, entry_name, entry_index)?;
         if size == 0 {
-            return Err(CoreError::bad_book("empty"));
+            return Err(CoreError::Empty);
         }
         let mut input = zip.by_index(idx)?.take(size + 1);
         let mut hasher = blake3::Hasher::new();

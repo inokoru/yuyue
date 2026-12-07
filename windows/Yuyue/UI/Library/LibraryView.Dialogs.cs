@@ -62,24 +62,18 @@ public sealed partial class LibraryView
     {
         CoreException.Protected => L10n.T("此书受 DRM 版权保护，暂无法打开"),
         CoreException.Unsupported => L10n.T("不支持这种文件，目前能打开 EPUB、PDF、MOBI、AZW3、TXT、MD"),
-        CoreException.BadBook bad => FormatBadBookError(bad.detail),
+        CoreException.Empty => L10n.T("这个文件是空的，里面没有内容"),
+        CoreException.TooLarge => L10n.T("这本书太大了，读不进来"),
+        CoreException.PasswordProtected => L10n.T("此压缩包受密码保护，无法打开"),
+        CoreException.PermissionDenied => L10n.T("读不到这个文件"),
+        CoreException.OutOfSpace => L10n.T("磁盘空间不足，请清理空间后重新导入"),
+        CoreException.BadBook => L10n.T("无法读取此书，文件可能已损坏或格式不匹配"),
         CoreException.NotFound => L10n.T("找不到此书文件，可能已被移动或删除"),
         CoreException.Io io => string.IsNullOrWhiteSpace(io.detail) ? L10n.T("无法读取文件") : L10n.T($"出错了（{io.detail}）"),
         CoreException.Invalid inv => string.IsNullOrWhiteSpace(inv.detail) ? L10n.T("文件参数无效") : inv.detail,
         CoreException.Db db => string.IsNullOrWhiteSpace(db.detail) ? L10n.T("出错了") : L10n.T($"出错了（{db.detail}）"),
         _ => string.IsNullOrWhiteSpace(ex.Message) ? L10n.T("未知错误") : ex.Message,
     };
-
-    private static string FormatBadBookError(string? detail)
-    {
-        if (string.IsNullOrWhiteSpace(detail))
-            return L10n.T("无法读取此书，文件可能已损坏或格式不匹配");
-        if (detail.Contains("empty", StringComparison.OrdinalIgnoreCase))
-            return L10n.T("这个文件是空的，里面没有内容");
-        if (detail.Contains("too large", StringComparison.OrdinalIgnoreCase))
-            return L10n.T("这本书太大了，读不进来");
-        return L10n.T("无法读取此书，文件可能已损坏或格式不匹配");
-    }
 
     private sealed class ImportRowState
     {

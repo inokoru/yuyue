@@ -348,12 +348,11 @@ impl Archive {
     fn read_direct(&mut self, path: &str) -> Result<Vec<u8>> {
         let key = normalize_archive_key(path);
         let idx = *self.indices.get(&key).ok_or_else(|| CoreError::not_found(path))?;
-        let name = self.names.get(&key).cloned().unwrap_or_else(|| path.to_string());
         let file = self.zip.by_index(idx)?;
         let mut bytes = Vec::new();
         file.take(MAX_ENTRY + 1).read_to_end(&mut bytes)?;
         if bytes.len() as u64 > MAX_ENTRY {
-            return Err(CoreError::bad_book(format!("{name} is too large")));
+            return Err(CoreError::TooLarge);
         }
         Ok(bytes)
     }
@@ -362,7 +361,7 @@ impl Archive {
         let bytes = self.read_direct(path)?;
         self.total += bytes.len() as u64;
         if self.total > MAX_TOTAL {
-            return Err(CoreError::bad_book("the book is too large"));
+            return Err(CoreError::TooLarge);
         }
         Ok(bytes)
     }

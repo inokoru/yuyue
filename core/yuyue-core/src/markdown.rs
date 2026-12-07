@@ -175,7 +175,7 @@ pub(crate) fn build(
 ) -> Result<Manifest> {
     let decoded = txt::decode(bytes);
     if decoded.trim().is_empty() {
-        return Err(CoreError::bad_book("empty"));
+        return Err(CoreError::Empty);
     }
 
     let r_dir = tmp.join("r");
@@ -183,7 +183,7 @@ pub(crate) fn build(
 
     let mut top_blocks = parse_blocks(&decoded, &mut images);
     if top_blocks.is_empty() {
-        return Err(CoreError::bad_book("empty"));
+        return Err(CoreError::Empty);
     }
 
     // Pass 1: Assign stable public slugs & DOM IDs across the entire document.
@@ -1406,13 +1406,13 @@ mod tests {
         fs::write(&pdf_as_md, b"%PDF-1.7\n% body\n%%EOF\n").unwrap();
         assert_eq!(book::import(&books, &pdf_as_md).unwrap().format, Format::Pdf);
 
-        // Empty and whitespace-only .md fail with BadBook("empty").
+        // Empty and whitespace-only .md fail with CoreError::Empty.
         let empty = dir.join("empty.md");
         fs::write(&empty, b"").unwrap();
-        assert!(matches!(book::import(&books, &empty), Err(CoreError::BadBook { ref detail }) if detail == "empty"));
+        assert!(matches!(book::import(&books, &empty), Err(CoreError::Empty)));
         let ws = dir.join("ws.md");
         fs::write(&ws, "   \n\t\r\n  ").unwrap();
-        assert!(matches!(book::import(&books, &ws), Err(CoreError::BadBook { ref detail }) if detail == "empty"));
+        assert!(matches!(book::import(&books, &ws), Err(CoreError::Empty)));
 
         // Binary NUL file named .md fails with BadBook("unreadable").
         let bin = dir.join("bad.md");

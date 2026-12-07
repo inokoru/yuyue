@@ -619,7 +619,7 @@ fn ingest_from_disk(
     let mut header = Vec::new();
     (&mut file).take(8192).read_to_end(&mut header)?;
     if header.is_empty() {
-        return Err(CoreError::bad_book("empty"));
+        return Err(CoreError::Empty);
     }
     let format = detect_source(source, &header)?;
     file.rewind()?;
@@ -735,7 +735,7 @@ pub(crate) fn link_zip_entry(
     let archive = check_outside_library(books_dir, archive)?;
     let (leaf, bytes) = crate::book_archive::read_entry_with_name(&archive, entry_name, entry_index)?;
     if bytes.is_empty() {
-        return Err(CoreError::bad_book("empty"));
+        return Err(CoreError::Empty);
     }
     let leaf_path = Path::new(&leaf);
     let format = detect_source(leaf_path, &bytes[..bytes.len().min(8192)])?;
@@ -2111,7 +2111,7 @@ mod tests {
         let books = temp_dir("empty-broken");
         let empty = books.join("empty.txt");
         fs::write(&empty, b"").unwrap();
-        assert!(matches!(import(&books, &empty), Err(CoreError::BadBook { ref detail }) if detail == "empty"));
+        assert!(matches!(import(&books, &empty), Err(CoreError::Empty)));
         let broken = books.join("broken.epub");
         fs::write(&broken, b"\x00not an epub at all").unwrap();
         assert!(matches!(import(&books, &broken), Err(CoreError::BadBook { .. })));

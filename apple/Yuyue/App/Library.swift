@@ -28,11 +28,14 @@ extension BlockedBook {
             case .NotFound:
                 title = String(localized: "找不到这本书的文件")
                 reimport = true
-            case .Io(let detail) where detail.contains("os error 1)") || detail.contains("os error 13)"):
+            case .PermissionDenied:
                 title = String(localized: "读不到这个文件")
                 reimport = true
-            case .BadBook(let detail) where detail.contains("too large"):
+            case .TooLarge:
                 title = String(localized: "这本书太大了")
+                reimport = false
+            case .Empty:
+                title = String(localized: "这个文件是空的")
                 reimport = false
             case .Unsupported:
                 title = String(localized: "暂不支持此文件格式")
@@ -1368,7 +1371,7 @@ final class Library {
         linkSource: Bool = false
     ) async throws -> BookSummary {
         if let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? NSNumber)?.int64Value, size == 0 {
-            throw CoreError.BadBook(detail: "empty")
+            throw CoreError.Empty
         }
         let url = URL(filePath: path)
         let stem = url.deletingPathExtension().lastPathComponent
@@ -1452,14 +1455,13 @@ final class Library {
         switch error {
         case .Unsupported: return String(localized: "不支持这种文件，目前能打开 EPUB、PDF、MOBI、AZW3、TXT、MD")
         case .Protected: return String(localized: "此书受 DRM 版权保护，暂无法打开")
-        case .BadBook(let message) where message == "empty": return String(localized: "这个文件是空的，里面没有内容")
-        case .BadBook(let message) where message.lowercased().contains("password"): return String(localized: "此压缩包受密码保护，无法打开")
-        case .BadBook(let message) where message.contains("too large"): return String(localized: "这本书太大了，读不进来")
+        case .Empty: return String(localized: "这个文件是空的，里面没有内容")
+        case .TooLarge: return String(localized: "这本书太大了，读不进来")
+        case .PasswordProtected: return String(localized: "此压缩包受密码保护，无法打开")
+        case .PermissionDenied: return String(localized: "没有权限读这个文件，从访达拖进来或用“导入”选一次就行")
+        case .OutOfSpace: return String(localized: "磁盘空间不足，请清理空间后重新导入")
         case .BadBook: return String(localized: "无法读取此书，文件可能已损坏或格式不匹配")
         case .NotFound: return String(localized: "找不到此书文件，可能已被移动或删除。请从书架移除后重新导入。")
-        case .Io(let message) where message.contains("os error 1)") || message.contains("os error 13)"):
-            return String(localized: "没有权限读这个文件，从访达拖进来或用“导入”选一次就行")
-        case .Io(let message) where message.contains("os error 28)"): return String(localized: "磁盘空间不足，请清理空间后重新导入")
         case .Io(let message), .Db(let message), .Invalid(let message): return String(localized: "出错了（\(message)）")
         }
     }

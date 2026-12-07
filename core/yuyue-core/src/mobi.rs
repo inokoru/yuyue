@@ -1060,7 +1060,7 @@ fn kf8_book(
             let to = from.saturating_add(frag.length).min(text.len());
             let piece = text.get(from..to).unwrap_or_default();
             if total_part_bytes.saturating_add(part.len()).saturating_add(piece.len()) > MAX_TEXT {
-                return Err(bad("book is too large"));
+                return Err(CoreError::TooLarge);
             }
             frag_at[f] = (i, insert);
             part.splice(insert..insert, piece.iter().copied());
@@ -1068,7 +1068,7 @@ fn kf8_book(
         }
         total_part_bytes = total_part_bytes.saturating_add(part.len());
         if total_part_bytes > MAX_TEXT {
-            return Err(bad("book is too large"));
+            return Err(CoreError::TooLarge);
         }
         next_frag = next_frag.saturating_add(count);
         parts.push(part);
