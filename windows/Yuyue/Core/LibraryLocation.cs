@@ -421,7 +421,7 @@ public static class LibraryLocation
         {
             try
             {
-                acquired = mutex.WaitOne(TimeSpan.FromSeconds(15));
+                acquired = mutex.WaitOne(System.TimeSpan.FromSeconds(15));
             }
             catch (AbandonedMutexException)
             {

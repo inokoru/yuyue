@@ -95,7 +95,7 @@ public static class Program
                 }
 
                 var activationArgs = AppInstance.GetCurrent().GetActivatedEventArgs();
-                Task.Run(() => keyInstance.RedirectActivationToAsync(activationArgs).AsTask().Wait()).Wait(TimeSpan.FromSeconds(5));
+                Task.Run(() => keyInstance.RedirectActivationToAsync(activationArgs).AsTask().Wait()).Wait(System.TimeSpan.FromSeconds(5));
                 return true;
             }
             catch
