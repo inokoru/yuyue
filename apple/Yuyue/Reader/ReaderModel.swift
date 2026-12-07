@@ -133,6 +133,12 @@ final class ReaderModel {
     /// Active column count (1 or 2) and outer margin in points reported by the pager.
     private(set) var activeColumns = 1
     private(set) var activeSideMargin: CGFloat = 24
+    /// Latest laid-out viewport dimensions reported by the reader bridge (CSS px / points).
+    private(set) var activePageWidth: Double = 0
+    private(set) var activePageHeight: Double = 0
+    /// Measured section layouts under the current typography/viewport signature for stable book-page calibration.
+    var sectionPageSamples: [UInt32: SectionPageSample] = [:]
+    @ObservationIgnored var sectionPageSampleSignature = ""
     var chromeShown = false {
         didSet {
             if chromeShown { barsAway = false }
@@ -1469,6 +1475,9 @@ extension ReaderModel: ReaderPagerDelegate {
         section = current.section
         page = current.page
         pageCount = layout.pageCount
+        activePageWidth = layout.pageWidth > 0 ? layout.pageWidth : Double(pager.bounds.width)
+        activePageHeight = layout.pageHeight > 0 ? layout.pageHeight : Double(pager.bounds.height)
+        recordSectionPageSample(section: current.section, pageCount: layout.pageCount)
         if let pending = pendingPinnedTocID, let sec = current.section {
             pinnedTocChapterID = pending
             pinnedTocOrigin = (sec, current.page)

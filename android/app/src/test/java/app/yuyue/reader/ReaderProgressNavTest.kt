@@ -159,4 +159,12 @@ class ReaderProgressNavTest {
         assertEquals(ProgressReturnDirection.Up, ReaderProgressNav.returnDirection(0.5, 0.5))
         assertEquals(ProgressReturnDirection.Down, ReaderProgressNav.returnDirection(0.8, 0.3))
     }
+
+    @Test
+    fun footerModeCyclesDeterministicallyAndFallsBackToBookPage() {
+        assertEquals(ReaderFooterMode.BookPage, ReaderFooterMode.of("unknown"))
+        assertEquals(ReaderFooterMode.ChapterRemain, ReaderFooterMode.BookPage.next)
+        assertEquals(ReaderFooterMode.BookRemain, ReaderFooterMode.ChapterRemain.next)
+        assertEquals(ReaderFooterMode.BookPage, ReaderFooterMode.BookRemain.next)
+    }
 }

@@ -302,6 +302,8 @@ public sealed class ReaderPagerHost : IDisposable
             Type = "ready",
             Section = section,
             PageCount = layout.PageCount,
+            PageWidth = layout.PageWidth,
+            PageHeight = layout.PageHeight,
             SentencePages = layout.SentencePages,
             PageFirstSentence = layout.PageFirstSentence,
         });
@@ -513,7 +515,7 @@ public sealed class ReaderPagerHost : IDisposable
         if (msg.Type is "ready" or "layout")
         {
             if (slot.Section != msg.Section) return;
-            slot.Layout = new SectionLayout(msg.PageCount ?? 1, msg.SentencePages, msg.PageFirstSentence);
+            slot.Layout = new SectionLayout(msg.PageCount ?? 1, msg.SentencePages, msg.PageFirstSentence, msg.PageWidth ?? 0, msg.PageHeight ?? 0);
             if (msg.Type == "ready") slot.HtmlReady = true;
         }
 

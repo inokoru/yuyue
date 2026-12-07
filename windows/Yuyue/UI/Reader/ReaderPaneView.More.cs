@@ -320,6 +320,36 @@ public sealed partial class ReaderPaneView
             closeFlyout();
             if (on != _isFullScreen) _ownerWindow.ToggleFullScreen();
         }));
+        if (_detail.Summary.Format != BookFormat.Podcast)
+        {
+            var fmRow = new Grid { ColumnSpacing = 8, Padding = new Thickness(8, 2, 0, 2), MinHeight = 34 };
+            fmRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
+            fmRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            fmRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var fmIc = YYIcons.Make("doc-lines", 13.5, ThemeHelper.Brush(p.T2));
+            fmIc.VerticalAlignment = VerticalAlignment.Center;
+            fmRow.Children.Add(fmIc);
+            var fmTb = new TextBlock { Text = L10n.T("底栏显示"), FontSize = 12.5, Foreground = ThemeHelper.Brush(p.T1), VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetColumn(fmTb, 1);
+            fmRow.Children.Add(fmTb);
+            var fmSeg = YYChrome.MakeSegmentedBar(
+                [("bookPage", "页数"), ("chapterRemain", "本章"), ("bookRemain", "剩余")],
+                ReaderFooterModeHelper.Parse(_library.Prefs.ReaderFooterMode).ToKey(),
+                v =>
+                {
+                    _library.Prefs.ReaderFooterMode = ReaderFooterModeHelper.Parse(v).ToKey();
+                    _library.SavePrefs();
+                    UpdateHeaderAndStatus();
+                },
+                dark,
+                fontSize: 11,
+                height: 26,
+                stretch: true);
+            fmSeg.Width = 156;
+            Grid.SetColumn(fmSeg, 2);
+            fmRow.Children.Add(fmSeg);
+            root.Children.Add(fmRow);
+        }
         root.Children.Add(ToggleRow("bubble-lines", "对话气泡", null, _bubblesOn, on =>
         {
             _bubblesOn = on;

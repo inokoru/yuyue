@@ -45,6 +45,8 @@ struct MacReaderView: View {
     /// hidden while pointer is away from the bottom edge unless locked (`capsulePinned`),
     /// hovered, briefly peeking on playback start, or holding a popover/alert/listen-only state.
     @AppStorage(MacReaderCapsulePrefs.pinnedKey) private var capsulePinned = false
+    @AppStorage(ReaderFooterMode.storageKey) private var footerModeRaw = ReaderFooterMode.bookPage.rawValue
+    @AppStorage(ImmersivePrefs.progressKey) private var hidesProgress = true
     @State private var peek = false
     @State private var bottomEdgeHovered = false
     @State private var capsuleHovered = false
@@ -689,6 +691,31 @@ struct MacReaderView: View {
                 )
             }
         }
+        .overlay(alignment: .bottom) {
+            // Quiet single-line reading footer shown while the floating capsule is tucked away.
+            if barAway,
+               !model.listenOnly,
+               !model.searchShown,
+               model.detail?.summary.format != .podcast,
+               (!model.immersive || !hidesProgress) {
+                HStack(spacing: 12) {
+                    Text(model.chapterTitle ?? model.detail?.summary.title ?? "")
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 12)
+                    Text(model.footerProgressText(mode: ReaderFooterMode.of(footerModeRaw)))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                }
+                .font(.yy(size: 11))
+                .foregroundStyle(paper.ink2.opacity(0.8))
+                .padding(.horizontal, max(24, model.activeSideMargin))
+                .padding(.bottom, 10)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+                .transition(.opacity)
+            }
+        }
         .overlay(alignment: .bottomLeading) {
             // All that is left of the progress while the capsule is away in 沉浸阅读.
             ZStack {
@@ -923,7 +950,9 @@ struct MacReaderView: View {
         if model.detail?.summary.format == .podcast {
             // An episode isn't paged for the listener: the show (its author) and how long it runs.
             if let m = model.detail?.summary.listenMinutes, m > 0 { parts.append(String(localized: "约 \(Int(m)) 分钟")) }
-        } else if let page = model.bookPage { parts.append(String(localized: "第 \(page) 页")) }
+        } else if let page = model.bookPage {
+            parts.append(String(localized: "第 \(page) / \(model.totalEstimatedPages) 页"))
+        }
         return parts.joined(separator: " · ")
     }
 
@@ -2229,6 +2258,8 @@ private struct TocPanel: View {
             let displayPct = Int((displayFraction * 100).rounded())
             let displayChapter = scrubbingFraction.flatMap { model.chapter(atFraction: $0)?.title } ?? model.chapterTitle
             let totalPages = model.totalEstimatedPages
+            let displayPage = scrubbingFraction.map { ReaderProgressNav.estimatedPage(at: $0, totalPages: totalPages) }
+                ?? (model.bookPage ?? ReaderProgressNav.estimatedPage(at: displayFraction, totalPages: totalPages))
             SegmentedBookProgressBar(
                 segments: model.progressSegments,
                 fraction: model.bookFraction,
@@ -2271,13 +2302,18 @@ private struct TocPanel: View {
                 }
                 .buttonStyle(YYPressStyle(scale: 0.96))
                 .help(String(localized: "点击输入页码或百分比跳页"))
-                Spacer()
-                if read + listen > 0 {
-                    Text([read > 0 ? String(localized: "读 \(durationText(seconds: read))") : nil, listen > 0 ? String(localized: "听 \(durationText(seconds: listen))") : nil].compactMap { $0 }.joined(separator: " · "))
-                        .font(.yy(size: 10.5))
-                        .monospacedDigit()
-                        .foregroundStyle(YYColor.t3)
+                Spacer(minLength: 6)
+                HStack(spacing: 4) {
+                    if read + listen > 0 {
+                        Text([read > 0 ? String(localized: "读 \(durationText(seconds: read))") : nil, listen > 0 ? String(localized: "听 \(durationText(seconds: listen))") : nil].compactMap { $0 }.joined(separator: " · "))
+                        Text("·")
+                    }
+                    Text(String(localized: "第 \(displayPage) / \(totalPages) 页"))
+                        .layoutPriority(1)
                 }
+                .font(.yy(size: 10.5))
+                .monospacedDigit()
+                .foregroundStyle(YYColor.t3)
             }
             .lineLimit(1)
             .padding(.horizontal, 2).padding(.top, 3)

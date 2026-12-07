@@ -505,6 +505,26 @@ extension ReaderModel {
         return fraction(section: section, sentence: sentence)
     }
 
+    /// 0–1 through the book with smooth page-level interpolation for paginated chapters
+    /// that contain very few sentences (e.g. image-heavy or single-sentence sections).
+    var livePageFraction: Double {
+        guard let section else { return 0 }
+        if settings.mode == .paginated, pageCount > 1, sentenceCount <= 1 {
+            let (prefix, total) = unitPrefix
+            guard total > 0, let sections = detail?.sections else { return 0 }
+            let idx = Int(section)
+            var before = idx < prefix.count ? prefix[idx] : total
+            if sections.indices.contains(idx) {
+                let s = sections[idx]
+                if s.linear && s.kind == .text {
+                    before += Double(s.units) * Double(page) / Double(pageCount)
+                }
+            }
+            return min(1, max(0, before / total))
+        }
+        return bookFraction
+    }
+
     /// Sentences in the current section.
     var sentenceCount: Int {
         guard let section, let s = detail?.sections[safe: Int(section)] else { return 0 }
@@ -556,28 +576,85 @@ extension ReaderModel {
         )
     }
 
-    /// The page in the whole book, guessed from how much text the current section puts on a page.
-    func estimatedPage(section: UInt32, sentence: Int) -> Int? {
-        guard let here = self.section, let s = detail?.sections[safe: Int(here)], s.units > 0 else { return nil }
-        let perPage = Double(s.units) / Double(max(1, pageCount))
-        guard perPage > 0 else { return nil }
-        let (prefix, total) = unitPrefix
-        let idx = Int(section)
-        var before = idx < prefix.count ? prefix[idx] : total
-        if let t = detail?.sections[safe: idx] {
-            before += Double(t.units) * Double(sentence) / Double(max(1, t.sentences))
+    /// Records one measured section layout sample, resetting calibration when typography or viewport changes.
+    func recordSectionPageSample(section sec: UInt32?, pageCount: Int) {
+        let effLineHeight = settings.lineHeight ?? paperTokens.text.lineHeight
+        let sig = "\(Int((settings.fontSize * 10).rounded()))|\(Int((effLineHeight * 100).rounded()))|\(Int((settings.bodyWidth * 100).rounded()))|\(settings.mode)|\(activeColumns)|\(Int(activeSideMargin.rounded()))|\(Int(activePageWidth.rounded()))x\(Int(activePageHeight.rounded()))|\(settings.paper)|\(bubbles)"
+        if sig != sectionPageSampleSignature {
+            sectionPageSampleSignature = sig
+            sectionPageSamples.removeAll(keepingCapacity: true)
         }
-        return Int(before / perPage) + 1
+        guard let sec,
+              let s = detail?.sections[safe: Int(sec)],
+              s.linear, s.kind == .text, s.units > 0, pageCount > 0 else { return }
+        let sample = SectionPageSample(units: s.units, pageCount: UInt32(pageCount))
+        if sectionPageSamples[sec] != sample {
+            sectionPageSamples[sec] = sample
+        }
+    }
+
+    /// Stable whole-book page estimate computed by `yuyue-core`.
+    var bookPageEstimateResult: BookPageEstimate {
+        let totalUnits = UInt64(max(0, Int64(unitPrefix.total.rounded())))
+        let totalReadMinutes = detail?.summary.readMinutes ?? 0
+        let effLineHeight = settings.lineHeight ?? paperTokens.text.lineHeight
+        let vw = activePageWidth > 0 ? activePageWidth : Double(pager.bounds.width)
+        let vh = activePageHeight > 0 ? activePageHeight : Double(pager.bounds.height)
+        return bookPageEstimate(
+            totalUnits: totalUnits,
+            bookFraction: livePageFraction,
+            totalReadMinutes: totalReadMinutes,
+            fontSize: settings.fontSize,
+            lineHeight: effLineHeight,
+            viewportWidth: vw,
+            viewportHeight: vh,
+            sideMargin: Double(activeSideMargin),
+            columns: UInt32(max(1, activeColumns)),
+            samples: Array(sectionPageSamples.values)
+        )
+    }
+
+    /// The page in the whole book for any `(section, sentence)` using the calibrated whole-book scale.
+    func estimatedPage(section: UInt32, sentence: Int) -> Int? {
+        guard detail != nil, unitPrefix.total > 0 else { return nil }
+        let total = totalEstimatedPages
+        let f = fraction(section: section, sentence: sentence)
+        return ReaderProgressNav.estimatedPage(at: f, totalPages: total)
     }
 
     var bookPage: Int? {
-        guard let section else { return nil }
-        if let layout = pager.current?.layout, pager.current?.section == section {
-            // The pages before this section, guessed; this section's own, as laid out.
-            let first = estimatedPage(section: section, sentence: 0) ?? 1
-            return first + min(page, layout.pageCount - 1)
+        guard section != nil, detail != nil, unitPrefix.total > 0 else { return nil }
+        return Int(bookPageEstimateResult.currentPage)
+    }
+
+    /// Estimated remaining minutes for the whole book.
+    var bookMinutesLeft: Int {
+        Int(bookPageEstimateResult.remainingMinutes)
+    }
+
+    /// Quiet reading footer progress string respecting the user's chosen `ReaderFooterMode`.
+    func footerProgressText(mode: ReaderFooterMode) -> String {
+        if detail?.summary.format == .podcast {
+            return capsuleNote
         }
-        return estimatedPage(section: section, sentence: sentence)
+        if let player, player.narrated, section != nil,
+           player.recording?.secondsLeft(section: section ?? 0, sentence: sentence) != nil {
+            return capsuleNote
+        }
+        let est = bookPageEstimateResult
+        let pct = Int((min(1, max(0, livePageFraction)) * 100).rounded())
+        switch mode {
+        case .bookPage:
+            return String(localized: "第 \(Int(est.currentPage)) / \(Int(est.totalPages)) 页 · \(pct)%")
+        case .chapterRemain:
+            return capsuleNote
+        case .bookRemain:
+            let rem = Int(est.remainingMinutes)
+            if rem > 0 {
+                return String(localized: "\(pct)% · 全书剩 \(durationText(seconds: rem * 60))")
+            }
+            return String(localized: "\(pct)% · 已读完")
+        }
     }
 
     // MARK: Time

@@ -134,6 +134,26 @@ enum class ProgressReturnDirection {
     Down,
 }
 
+/** What the quiet reading footer displays on the trailing side (shared across all four platforms). */
+enum class ReaderFooterMode(val raw: String) {
+    BookPage("bookPage"),
+    ChapterRemain("chapterRemain"),
+    BookRemain("bookRemain");
+
+    val next: ReaderFooterMode
+        get() = when (this) {
+            BookPage -> ChapterRemain
+            ChapterRemain -> BookRemain
+            BookRemain -> BookPage
+        }
+
+    companion object {
+        const val STORAGE_KEY = "reader.footerMode"
+
+        fun of(raw: String): ReaderFooterMode = entries.firstOrNull { it.raw == raw } ?: BookPage
+    }
+}
+
 /** Pure, deterministic math for book-wide scrubbing, segmented tracks, and page/%/chapter parsing. */
 object ReaderProgressNav {
     const val MAX_VISUAL_SEGMENTS = 24
@@ -310,10 +330,8 @@ object ReaderProgressNav {
 
 val ReaderModel.totalEstimatedPages: Int
     get() {
-        val cache = progressCache() ?: return 1
-        val curUnits = cache.detail.sections.getOrNull(section)?.units?.toDouble()?.takeIf { it > 0.0 }
-        val perPage = curUnits?.let { it / maxOf(1, pageCount).toDouble() }
-        return ReaderProgressNav.totalEstimatedPages(cache.totalUnits, perPage)
+        if (detail == null) return 1
+        return maxOf(1, bookPageEstimateResult.totalPages.toInt())
     }
 
 val ReaderModel.navigableChapters: List<TocChapter>

@@ -51,6 +51,10 @@ public sealed partial class ReaderPaneView
     private double _totalTextUnits;
     private List<NavigableChapter>? _cachedNavigableChapters;
     private IReadOnlyList<ProgressSegment>? _cachedProgressSegments;
+    private readonly Dictionary<uint, SectionPageSample> _sectionPageSamples = [];
+    private string _sectionPageSampleSignature = "";
+    private double _activePageWidth;
+    private double _activePageHeight;
     private int _lastScrubTocChapterIdx = int.MinValue;
     private (uint Sec, int Sent, ProgressReturnDirection Dir, int Page, bool Dark, bool Eink, string TintId, Color Bg, Color Ink1)? _lastReturnPillKey;
 
@@ -106,27 +110,92 @@ public sealed partial class ReaderPaneView
         return CalculateBookFraction(_currentSection, CurrentReadingSentence());
     }
 
-    private int TotalEstimatedBookPages()
+    private void RecordSectionPageSample(uint section, int pageCount, double pageWidth, double pageHeight)
     {
-        if (_detail is null) return 1;
-        EnsureProgressCache();
-        double totalUnits = _totalTextUnits;
-        double? perPage = null;
-        if (_currentSection < _detail.Sections.Length)
+        if (pageWidth > 0) _activePageWidth = pageWidth;
+        if (pageHeight > 0) _activePageHeight = pageHeight;
+        if (_detail is null || _settings is null) return;
+
+        var geom = BuildGeometry();
+        double vw = _activePageWidth > 0 ? _activePageWidth : (BookStage.ActualWidth > 0 ? BookStage.ActualWidth : 940.0);
+        double vh = _activePageHeight > 0 ? _activePageHeight : (BookStage.ActualHeight > 0 ? BookStage.ActualHeight : 720.0);
+        double effLh = _settings.LineHeight ?? 1.9;
+        string sig = $"{(int)Math.Round(_settings.FontSize * 10)}|{(int)Math.Round(effLh * 100)}|{(int)Math.Round(_settings.BodyWidth * 100)}|{_settings.Mode}|{geom.Columns}|{(int)Math.Round(geom.Margin)}|{(int)Math.Round(vw)}x{(int)Math.Round(vh)}|{_settings.Paper}|{_bubblesOn}";
+        if (!string.Equals(sig, _sectionPageSampleSignature, StringComparison.Ordinal))
         {
-            var cur = _detail.Sections[_currentSection];
-            int pc = Math.Max(1, _layout?.PageCount ?? 1);
-            if (cur.Units > 0 && _settings?.Mode != LayoutMode.Scrolled)
-                perPage = (double)cur.Units / pc;
+            _sectionPageSampleSignature = sig;
+            _sectionPageSamples.Clear();
         }
-        return ReaderProgressNavigation.TotalEstimatedPages(totalUnits, perPage);
+        if (section >= _detail.Sections.Length || pageCount <= 0) return;
+        var s = _detail.Sections[section];
+        if (!s.Linear || s.Kind != SectionKind.Text || s.Units == 0) return;
+        _sectionPageSamples[section] = new SectionPageSample(s.Units, (uint)pageCount);
     }
 
-    private int CurrentEstimatedBookPage(double? fractionOverride = null)
+    private BookPageEstimate EstimateWholeBookPages(double? fractionOverride = null)
     {
-        double f = fractionOverride ?? CalculateCurrentBookFraction();
-        return ReaderProgressNavigation.EstimatedPage(f, TotalEstimatedBookPages());
+        if (_detail is null)
+            return new BookPageEstimate(1u, 1u, ReaderProgressNavigation.FallbackUnitsPerPage, 0u);
+        EnsureProgressCache();
+        double f = Math.Clamp(fractionOverride ?? CalculateCurrentBookFraction(), 0.0, 1.0);
+        ulong totalUnits = (ulong)Math.Max(0L, (long)Math.Round(_totalTextUnits));
+        var geom = BuildGeometry();
+        double vw = _activePageWidth > 0 ? _activePageWidth : (BookStage.ActualWidth > 0 ? BookStage.ActualWidth : 940.0);
+        double vh = _activePageHeight > 0 ? _activePageHeight : (BookStage.ActualHeight > 0 ? BookStage.ActualHeight : 720.0);
+        double fontSize = _settings?.FontSize ?? 18.0;
+        double lineHeight = _settings?.LineHeight ?? 1.9;
+        return YuyueCoreMethods.BookPageEstimate(
+            totalUnits,
+            f,
+            _detail.Summary.ReadMinutes,
+            fontSize,
+            lineHeight,
+            vw,
+            vh,
+            geom.Margin,
+            (uint)Math.Max(1, (int)geom.Columns),
+            [.. _sectionPageSamples.Values]);
     }
+
+    private static string FormatWholeBookDuration(uint minutes)
+    {
+        int total = Math.Max(1, (int)minutes);
+        int h = total / 60;
+        int m = total % 60;
+        if (h == 0) return L10n.Tr($"{m} 分钟", $"{m} min");
+        if (m == 0) return L10n.Tr($"{h} 小时", $"{h} hr");
+        return L10n.Tr($"{h} 小时 {m} 分", $"{h}h {m}m");
+    }
+
+    private string FormatFooterProgress(double bookFrac, int chapterPageNum, int chapterPageTotal, int chapterRemMin)
+    {
+        var est = EstimateWholeBookPages(bookFrac);
+        double bookPct = Math.Clamp(bookFrac * 100.0, 0.0, 100.0);
+        int pctInt = (int)Math.Round(bookPct);
+        var mode = ReaderFooterModeHelper.Parse(_library.Prefs.ReaderFooterMode);
+        if (_detail?.Summary.Format == BookFormat.Podcast)
+        {
+            double secPct = _settings?.Mode == LayoutMode.Scrolled
+                ? Math.Clamp(_scrollProgress, 0.0, 1.0)
+                : Math.Clamp((double)chapterPageNum / Math.Max(1, chapterPageTotal), 0.0, 1.0);
+            return L10n.Tr($"本集 {(int)Math.Round(secPct * 100)}% · 还剩 {chapterRemMin} 分钟", $"Episode {(int)Math.Round(secPct * 100)}% · {chapterRemMin} min left");
+        }
+        return mode switch
+        {
+            ReaderFooterMode.ChapterRemain => _settings?.Mode == LayoutMode.Scrolled
+                ? L10n.Tr($"本章 {(int)Math.Round(Math.Clamp(_scrollProgress, 0.0, 1.0) * 100)}% · 还剩 {chapterRemMin} 分钟", $"Chapter {(int)Math.Round(Math.Clamp(_scrollProgress, 0.0, 1.0) * 100)}% · {chapterRemMin} min left")
+                : L10n.Tr($"本章 {chapterPageNum}/{chapterPageTotal} 页 · 还剩 {chapterRemMin} 分钟", $"Ch. {chapterPageNum}/{chapterPageTotal} · {chapterRemMin} min left"),
+            ReaderFooterMode.BookRemain => est.RemainingMinutes > 0
+                ? L10n.Tr($"{pctInt}% · 全书剩 {FormatWholeBookDuration(est.RemainingMinutes)}", $"{pctInt}% · {FormatWholeBookDuration(est.RemainingMinutes)} left")
+                : L10n.Tr($"{pctInt}% · 已读完", $"{pctInt}% · Finished"),
+            _ => L10n.Tr($"第 {est.CurrentPage} / {est.TotalPages} 页 · {bookPct:0.#}%", $"p. {est.CurrentPage}/{est.TotalPages} · {bookPct:0.#}%"),
+        };
+    }
+
+    private int TotalEstimatedBookPages() => Math.Max(1, (int)EstimateWholeBookPages().TotalPages);
+
+    private int CurrentEstimatedBookPage(double? fractionOverride = null) =>
+        Math.Max(1, (int)EstimateWholeBookPages(fractionOverride).CurrentPage);
 
     private List<NavigableChapter> BuildNavigableChapters()
     {

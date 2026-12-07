@@ -1012,7 +1012,14 @@ private fun Chrome(
             }
             AnimatedVisibility(bottomMode == BottomBarMode.None && model.immersive && !popupOpen, enter = fadeIn(YYMotion.standard()), exit = fadeOut(YYMotion.exit())) {
                 if (!ImmersivePrefs.hidesProgress) {
-                    Text(model.capsuleNote, fontSize = 12.sp, color = paper.ink2, style = YY.tnum, modifier = Modifier.padding(bottom = 2.dp))
+                    val footerModeRaw by rememberPref(ReaderFooterMode.STORAGE_KEY, ReaderFooterMode.BookPage.raw)
+                    Text(
+                        model.footerProgressText(ReaderFooterMode.of(footerModeRaw)),
+                        fontSize = 12.sp,
+                        color = paper.ink2,
+                        style = YY.tnum,
+                        modifier = Modifier.padding(bottom = 2.dp),
+                    )
                 } else if (ImmersivePrefs.keepsLine) {
                     val frac = model.bookFraction.toFloat().coerceIn(0f, 1f)
                     val lineColor = paper.ink.copy(alpha = 0.25f)
@@ -1102,7 +1109,11 @@ private fun TopBar(
     openMore: () -> Unit,
     close: () -> Unit,
 ) {
-    val line = listOfNotNull(model.chapterTitle?.takeIf { it != model.detail?.summary?.title }, model.bookPage?.let { t("第 %lld 页", it) }).joinToString(" · ")
+    val totalPages = model.totalEstimatedPages
+    val line = listOfNotNull(
+        model.chapterTitle?.takeIf { it != model.detail?.summary?.title },
+        model.bookPage?.let { t("第 %lld / %lld 页", it, totalPages) },
+    ).joinToString(" · ")
     val pct = (model.bookFraction * 100.0).roundToInt()
     val accent = if (EInk.on) paper.ink else if (paper.isDark) app.yuyue.design.LocalTint.current.paperAccentDark else app.yuyue.design.LocalTint.current.paperAccentLight
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1442,6 +1453,9 @@ internal fun ReaderCapsuleBar(
 private fun ReadingFooter(model: ReaderModel, paper: YYPaper, modifier: Modifier = Modifier) {
     val label = model.chapterTitle ?: model.detail?.summary?.title ?: ""
     val ink = paper.ink2.copy(alpha = 0.8f)
+    var footerModeRaw by rememberPref(ReaderFooterMode.STORAGE_KEY, ReaderFooterMode.BookPage.raw)
+    val mode = ReaderFooterMode.of(footerModeRaw)
+    val readout = model.footerProgressText(mode)
     Row(
         modifier.padding(bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1456,11 +1470,21 @@ private fun ReadingFooter(model: ReaderModel, paper: YYPaper, modifier: Modifier
             modifier = Modifier.weight(1f),
         )
         Text(
-            model.capsuleNote,
+            readout,
             fontSize = 11.sp,
             color = ink,
             style = YY.tnum,
             maxLines = 1,
+            modifier = if (model.isPodcast) {
+                Modifier
+            } else {
+                Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(onClickLabel = t("切换底栏进度显示")) {
+                        footerModeRaw = mode.next.raw
+                    }
+                    .padding(horizontal = 4.dp, vertical = 2.dp)
+            },
         )
     }
 }

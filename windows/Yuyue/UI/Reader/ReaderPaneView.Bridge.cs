@@ -130,6 +130,7 @@ public sealed partial class ReaderPaneView
         if (!forceReload && _pager.TryGetPreloadedLayout(section, out var preloadedLayout) && preloadedLayout is not null)
         {
             _layout = preloadedLayout;
+            RecordSectionPageSample(section, preloadedLayout.PageCount, preloadedLayout.PageWidth, preloadedLayout.PageHeight);
             if (_settings.Mode == LayoutMode.Scrolled)
             {
                 _currentPage = _pendingEndOfSection ? Math.Max(0, preloadedLayout.PageCount - 1) : 0;
@@ -622,7 +623,8 @@ public sealed partial class ReaderPaneView
             {
                 case "ready":
                 case "layout":
-                    _layout = new SectionLayout(msg.PageCount ?? 1, msg.SentencePages, msg.PageFirstSentence);
+                    _layout = new SectionLayout(msg.PageCount ?? 1, msg.SentencePages, msg.PageFirstSentence, msg.PageWidth ?? 0, msg.PageHeight ?? 0);
+                    RecordSectionPageSample(_currentSection, _layout.PageCount, _layout.PageWidth, _layout.PageHeight);
                     _livePageTracker.Reset();
                     if (msg.Type == "ready")
                     {

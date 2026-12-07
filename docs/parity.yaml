@@ -376,6 +376,32 @@ features:
         tests:
           - rust:yuyue-core/src/api.rs::library_reading_and_progress
 
+  - id: reading.book_page_count
+    title: 全书稳态页数估算、底栏与顶栏/目录页码展示
+    owner_layer: core+native
+    testing_ref: 一.10
+    platforms:
+      mac:
+        status: done
+        tests:
+          - rust:yuyue-core/src/pagination.rs::calibrates_smoothly_and_stays_stable_when_visiting_short_chapters
+          - apple:YuyueSnapshotTests/ReaderProgressNavTests.swift::core bookPageEstimate stays steady across covers and short chapters
+      ios:
+        status: done
+        tests:
+          - rust:yuyue-core/src/pagination.rs::calibrates_smoothly_and_stays_stable_when_visiting_short_chapters
+          - apple:YuyueSnapshotTests/ReaderProgressNavTests.swift::core bookPageEstimate stays steady across covers and short chapters
+      android:
+        status: done
+        tests:
+          - rust:yuyue-core/src/pagination.rs::calibrates_smoothly_and_stays_stable_when_visiting_short_chapters
+          - android:app/src/test/java/app/yuyue/reader/ReaderProgressNavTest.kt::footerModeCyclesDeterministicallyAndFallsBackToBookPage
+      windows:
+        status: done
+        tests:
+          - rust:yuyue-core/src/pagination.rs::calibrates_smoothly_and_stays_stable_when_visiting_short_chapters
+          - windows:Yuyue.Tests/ReaderProgressNavigationTests.cs::EstimatedPagesReturnDirectionAndChapterNumber_RemainConsistent
+
   # ==================== 二、听书与声音 ====================
   - id: listening.tts_and_ink
     title: 朗读、墨线逐句推进与自动翻页

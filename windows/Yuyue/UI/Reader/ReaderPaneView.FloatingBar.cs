@@ -471,25 +471,24 @@ public sealed partial class ReaderPaneView
         string compactPageLabel;
         double bookFrac = bookFracOverride ?? CalculateCurrentBookFraction();
         double bookPct = Math.Clamp(bookFrac * 100.0, 0.0, 100.0);
-        int remMin = 1;
+        var bookEst = EstimateWholeBookPages(bookFrac);
+        int pageTotal = Math.Max(1, _layout?.PageCount ?? 1);
+        int pageNum = Math.Clamp(_currentPage + 1, 1, pageTotal);
+        int remPages = Math.Max(0, pageTotal - pageNum);
+        int remMin = Math.Max(1, (int)Math.Ceiling(remPages * 1.2));
 
-        if (_settings.Mode == LayoutMode.Scrolled)
+        if (_detail.Summary.Format == BookFormat.Podcast)
         {
-            double secPct = Math.Clamp(_scrollProgress, 0.0, 1.0);
-            int secPctInt = (int)Math.Round(secPct * 100);
-            pageLabel = L10n.T($"本章 {secPctInt}%");
+            double secPct = _settings.Mode == LayoutMode.Scrolled
+                ? Math.Clamp(_scrollProgress, 0.0, 1.0)
+                : Math.Clamp((double)pageNum / pageTotal, 0.0, 1.0);
+            pageLabel = L10n.Tr($"本集 {(int)Math.Round(secPct * 100)}%", $"Ep. {(int)Math.Round(secPct * 100)}%");
             compactPageLabel = pageLabel;
         }
         else
         {
-            int pageTotal = Math.Max(1, _layout?.PageCount ?? 1);
-            int pageNum = Math.Clamp(_currentPage + 1, 1, pageTotal);
-            int remPages = Math.Max(0, pageTotal - pageNum);
-            remMin = Math.Max(1, (int)Math.Ceiling(remPages * 1.2));
-            pageLabel = L10n.T($"第 {pageNum} / {pageTotal} 页");
-            compactPageLabel = L10n.IsEnglish
-                ? $"P.{pageNum}/{pageTotal}"
-                : (L10n.IsTraditional ? $"{pageNum}/{pageTotal} 頁" : $"{pageNum}/{pageTotal} 页");
+            pageLabel = L10n.Tr($"第 {bookEst.CurrentPage} / {bookEst.TotalPages} 页", $"Page {bookEst.CurrentPage} / {bookEst.TotalPages}");
+            compactPageLabel = L10n.Tr($"{bookEst.CurrentPage}/{bookEst.TotalPages} 页", $"p.{bookEst.CurrentPage}/{bookEst.TotalPages}");
         }
 
         _floatingProgressRatio = Math.Clamp(bookFrac, 0.0, 1.0);
@@ -532,12 +531,13 @@ public sealed partial class ReaderPaneView
             if (FloatSubText.Text != subText) FloatSubText.Text = subText;
         }
 
-        // Subtle idle bottom-right corner badge
+        // Subtle idle bottom-right corner badge (respects ReaderFooterMode preference)
         var idleDotVis = (_ttsSessionActive && playing) ? Visibility.Visible : Visibility.Collapsed;
         if (FloatingIdleDot.Visibility != idleDotVis) FloatingIdleDot.Visibility = idleDotVis;
+        string footerReadout = FormatFooterProgress(bookFrac, pageNum, pageTotal, remMin);
         string idleText = (_ttsSessionActive && playing)
-            ? $"{pageLabel} · {pctText} · {L10n.T("朗读中")}"
-            : $"{pageLabel} · {pctText}";
+            ? $"{footerReadout} · {L10n.T("朗读中")}"
+            : footerReadout;
         if (FloatingIdleText.Text != idleText) FloatingIdleText.Text = idleText;
 
         // Contextual tooltips & pin state (only update when state/language changes)

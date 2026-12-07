@@ -51,6 +51,35 @@ nonisolated enum ProgressReturnDirection: Equatable, Sendable {
     case down
 }
 
+/// What the quiet reading footer displays on the trailing side (shared across all four platforms).
+nonisolated enum ReaderFooterMode: String, CaseIterable, Equatable, Sendable {
+    case bookPage
+    case chapterRemain
+    case bookRemain
+
+    static let storageKey = "reader.footerMode"
+
+    static func of(_ raw: String) -> ReaderFooterMode {
+        ReaderFooterMode(rawValue: raw) ?? .bookPage
+    }
+
+    var next: ReaderFooterMode {
+        switch self {
+        case .bookPage: .chapterRemain
+        case .chapterRemain: .bookRemain
+        case .bookRemain: .bookPage
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .bookPage: String(localized: "页数")
+        case .chapterRemain: String(localized: "本章")
+        case .bookRemain: String(localized: "剩余")
+        }
+    }
+}
+
 /// Pure, deterministic math for book-wide scrubbing, segmented tracks, and page/%/chapter parsing.
 nonisolated enum ReaderProgressNav {
     static let maxVisualSegments = 24
@@ -240,15 +269,10 @@ extension ReaderModel {
         return built
     }
 
-    /// Total estimated pages in the book under the current typography layout.
+    /// Total estimated pages in the book under the current typography layout (calibrated by `yuyue-core`).
     var totalEstimatedPages: Int {
-        guard let detail else { return 1 }
-        let totalUnits = unitPrefix.total
-        let perPage: Double? = section.flatMap { sec in
-            guard let s = detail.sections[safe: Int(sec)], s.units > 0 else { return nil }
-            return Double(s.units) / Double(max(1, pageCount))
-        }
-        return ReaderProgressNav.totalEstimatedPages(totalUnits: totalUnits, unitsPerPage: perPage)
+        guard detail != nil else { return 1 }
+        return max(1, Int(bookPageEstimateResult.totalPages))
     }
 
     /// Non-boilerplate TOC chapters used for segmented scrubber and chapter stepping.

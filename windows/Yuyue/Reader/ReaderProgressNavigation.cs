@@ -62,6 +62,39 @@ public enum ProgressReturnDirection
     Down,
 }
 
+/// <summary>What the quiet reading footer / idle badge displays (shared across all four platforms).</summary>
+public enum ReaderFooterMode
+{
+    BookPage,
+    ChapterRemain,
+    BookRemain,
+}
+
+public static class ReaderFooterModeHelper
+{
+    public static ReaderFooterMode Parse(string? raw) => raw switch
+    {
+        "chapterRemain" => ReaderFooterMode.ChapterRemain,
+        "bookRemain" => ReaderFooterMode.BookRemain,
+        _ => ReaderFooterMode.BookPage,
+    };
+
+    public static string ToKey(this ReaderFooterMode mode) => mode switch
+    {
+        ReaderFooterMode.ChapterRemain => "chapterRemain",
+        ReaderFooterMode.BookRemain => "bookRemain",
+        _ => "bookPage",
+    };
+
+    public static ReaderFooterMode Next(this ReaderFooterMode mode) => mode switch
+    {
+        ReaderFooterMode.BookPage => ReaderFooterMode.ChapterRemain,
+        ReaderFooterMode.ChapterRemain => ReaderFooterMode.BookRemain,
+        ReaderFooterMode.BookRemain => ReaderFooterMode.BookPage,
+        _ => ReaderFooterMode.BookPage,
+    };
+}
+
 /// <summary>
 /// Pure, deterministic math for book-wide scrubbing, segmented tracks, and page/%/chapter jump parsing.
 /// Mirrors Apple's ReaderProgressNav and Android's ReaderProgressNav 1:1.

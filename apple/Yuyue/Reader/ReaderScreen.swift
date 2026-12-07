@@ -928,6 +928,8 @@ private struct TocList: View {
                         Text([book?.authors.first, at.map { String(localized: "读到\($0)") }, String(localized: "全书 \(displayPct)%")].compactMap { $0 }.joined(separator: " · "))
                             .font(YYUI.font(10)).monospacedDigit().foregroundStyle(YYColor.t3)
                     } else {
+                        let displayPage = scrubbingFraction.map { ReaderProgressNav.estimatedPage(at: $0, totalPages: totalPages) }
+                            ?? (model.bookPage ?? ReaderProgressNav.estimatedPage(at: displayFraction, totalPages: totalPages))
                         Button {
                             dismiss()
                             DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
@@ -943,10 +945,15 @@ private struct TocList: View {
                                 Text(at.map { String(localized: "读到\($0)") } ?? String(localized: "读到这里"))
                                     .foregroundStyle(YYColor.t2)
                                 Text("·").foregroundStyle(YYColor.t3)
+                                Text(String(localized: "第 \(displayPage) / \(totalPages) 页"))
+                                    .foregroundStyle(YYColor.t2)
+                                    .layoutPriority(1)
+                                Text("·").foregroundStyle(YYColor.t3)
                                 Text("\(displayPct)%")
                                     .foregroundStyle(tint.accent)
                                     .fontWeight(.semibold)
                                     .contentTransition(.numericText(value: Double(displayPct)))
+                                    .layoutPriority(1)
                             }
                             .font(YYUI.font(10.5))
                             .monospacedDigit()

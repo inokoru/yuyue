@@ -320,6 +320,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
 
         L10n.Skip(TopBookTitleText);
         L10n.Skip(TopChapterText);
+        L10n.Skip(TopPageText);
         L10n.Skip(SelectionNotePreviewText);
         L10n.Skip(WordHeadwordText);
         L10n.Skip(WordPhoneticText);
@@ -787,6 +788,8 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         TopBookTitleText.Foreground = fg1;
         TopChapterSep.Foreground = fg2;
         TopChapterText.Foreground = fg2;
+        TopPageSep.Foreground = fg2;
+        TopPageText.Foreground = fg2;
         TopProgressPctText.Foreground = (resolved.Preset == Paper.Eink || _library.Prefs.GlobalEinkMode) ? fg1 : accent;
         TopProgressChevron.Content = YYIcons.Make("chevron-down", 10, fg2);
         TopBarDivider.Background = fg2;
@@ -1610,15 +1613,8 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         if (_detail is null) return 1;
         EnsureProgressCache();
         if (_totalTextUnits <= 0) return (int)section + 1;
-        int secIdx = Math.Clamp((int)section, 0, _detail.Sections.Length);
-        double before = secIdx < _sectionUnitPrefix.Length ? _sectionUnitPrefix[secIdx] : _totalTextUnits;
-        if (section < _detail.Sections.Length)
-        {
-            var cur = _detail.Sections[section];
-            if (cur.Linear && cur.Kind == SectionKind.Text && cur.Sentences > 0)
-                before += cur.Units * Math.Clamp((double)sentence / cur.Sentences, 0, 1);
-        }
-        return Math.Max(1, (int)Math.Ceiling(before / 450.0));
+        double f = CalculateBookFraction(section, sentence);
+        return ReaderProgressNavigation.EstimatedPage(f, TotalEstimatedBookPages());
     }
 
     public void AskCompanion(string question)
@@ -1959,25 +1955,26 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
 
         double bookFrac = CalculateCurrentBookFraction();
         double bookPct = Math.Clamp(bookFrac * 100.0, 0.0, 100.0);
+        var bookEst = EstimateWholeBookPages(bookFrac);
+        bool showBookPages = _detail.Summary.Format != BookFormat.Podcast && _totalTextUnits > 0;
+        string topPageText = showBookPages
+            ? L10n.Tr($"第 {bookEst.CurrentPage} / {bookEst.TotalPages} 页", $"p. {bookEst.CurrentPage}/{bookEst.TotalPages}")
+            : "";
+        if (TopPageText.Text != topPageText)
+            TopPageText.Text = topPageText;
+        var pageVis = showBookPages ? Visibility.Visible : Visibility.Collapsed;
+        if (TopPageSep.Visibility != pageVis) TopPageSep.Visibility = pageVis;
+        if (TopPageText.Visibility != pageVis) TopPageText.Visibility = pageVis;
+
         string topPctText = $"{(int)Math.Round(bookPct)}%";
         if (TopProgressPctText.Text != topPctText)
             TopProgressPctText.Text = topPctText;
 
-        string statusText;
-        if (_settings.Mode == LayoutMode.Scrolled)
-        {
-            double secPct = Math.Clamp(_scrollProgress, 0.0, 1.0);
-            statusText = L10n.T($"本章 {(int)Math.Round(secPct * 100)}% · {bookPct:0.#}%");
-        }
-        else
-        {
-            int pageTotal = Math.Max(1, _layout?.PageCount ?? 1);
-            int pageNum = Math.Clamp(_currentPage + 1, 1, pageTotal);
-            int remPages = Math.Max(0, pageTotal - pageNum);
-            int remMin = Math.Max(1, (int)Math.Ceiling(remPages * 1.2));
-
-            statusText = L10n.T($"第 {pageNum} / {pageTotal} 页 · {bookPct:0.#}% · 本章还剩 {remMin} 分钟");
-        }
+        int pageTotal = Math.Max(1, _layout?.PageCount ?? 1);
+        int pageNum = Math.Clamp(_currentPage + 1, 1, pageTotal);
+        int remPages = Math.Max(0, pageTotal - pageNum);
+        int remMin = Math.Max(1, (int)Math.Ceiling(remPages * 1.2));
+        string statusText = FormatFooterProgress(bookFrac, pageNum, pageTotal, remMin);
         if (StatusProgressText.Text != statusText)
             StatusProgressText.Text = statusText;
 

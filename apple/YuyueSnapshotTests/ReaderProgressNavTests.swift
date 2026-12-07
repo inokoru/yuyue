@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import YuyueCore
 @testable import Yuyue
 
 struct ReaderProgressNavTests {
@@ -142,5 +143,47 @@ struct ReaderProgressNavTests {
         #expect(ReaderProgressNav.returnDirection(originFraction: 0.2, currentFraction: 0.6) == .up)
         #expect(ReaderProgressNav.returnDirection(originFraction: 0.5, currentFraction: 0.5) == .up)
         #expect(ReaderProgressNav.returnDirection(originFraction: 0.8, currentFraction: 0.3) == .down)
+    }
+
+    @Test func `core bookPageEstimate stays steady across covers and short chapters`() {
+        let onNormal = bookPageEstimate(
+            totalUnits: 146_000,
+            bookFraction: 0.35,
+            totalReadMinutes: 480,
+            fontSize: 18,
+            lineHeight: 1.9,
+            viewportWidth: 390,
+            viewportHeight: 844,
+            sideMargin: 24,
+            columns: 1,
+            samples: [
+                SectionPageSample(units: 6_300, pageCount: 15),
+                SectionPageSample(units: 8_400, pageCount: 20),
+            ]
+        )
+        let onShort = bookPageEstimate(
+            totalUnits: 146_000,
+            bookFraction: 0.36,
+            totalReadMinutes: 480,
+            fontSize: 18,
+            lineHeight: 1.9,
+            viewportWidth: 390,
+            viewportHeight: 844,
+            sideMargin: 24,
+            columns: 1,
+            samples: [
+                SectionPageSample(units: 6_300, pageCount: 15),
+                SectionPageSample(units: 8_400, pageCount: 20),
+                SectionPageSample(units: 95, pageCount: 1),
+            ]
+        )
+        #expect(onNormal.totalPages == onShort.totalPages)
+        #expect(onShort.currentPage >= onNormal.currentPage)
+        #expect(onNormal.remainingMinutes > 0)
+
+        #expect(ReaderFooterMode.of("invalid") == .bookPage)
+        #expect(ReaderFooterMode.bookPage.next == .chapterRemain)
+        #expect(ReaderFooterMode.chapterRemain.next == .bookRemain)
+        #expect(ReaderFooterMode.bookRemain.next == .bookPage)
     }
 }

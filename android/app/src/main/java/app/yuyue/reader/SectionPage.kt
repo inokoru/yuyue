@@ -37,6 +37,7 @@ class ReaderMessage(val json: JSONObject) {
     val section: Int? = json.optIntOrNull("section")
     val pageCount: Int? = json.optIntOrNull("pageCount")
     val pageWidth: Double? = json.optDoubleOrNull("pageWidth")
+    val pageHeight: Double? = json.optDoubleOrNull("pageHeight")
     val sentence: Int? = json.optIntOrNull("sentence")
     val page: Int? = json.optIntOrNull("page")
     val progress: Double? = json.optDoubleOrNull("progress")
@@ -81,7 +82,13 @@ class ReaderMessage(val json: JSONObject) {
 }
 
 /** Where the pages of a laid-out section fall (from `ready` / `layout`). */
-data class SectionLayout(val pageCount: Int, val pageWidth: Double, val sentencePages: List<Int>, val pageFirstSentence: List<Int>) {
+data class SectionLayout(
+    val pageCount: Int,
+    val pageWidth: Double,
+    val sentencePages: List<Int>,
+    val pageFirstSentence: List<Int>,
+    val pageHeight: Double = 0.0,
+) {
     fun pageOf(sentence: Int): Int = sentencePages.getOrElse(sentence) { 0 }
 
     /** The sentence that stands for a page: the first one that starts on it (as on Apple). */
@@ -101,7 +108,7 @@ data class SectionLayout(val pageCount: Int, val pageWidth: Double, val sentence
     companion object {
         fun of(m: ReaderMessage): SectionLayout? {
             val count = m.pageCount ?: return null
-            return SectionLayout(maxOf(1, count), m.pageWidth ?: 0.0, m.sentencePages, m.pageFirstSentence)
+            return SectionLayout(maxOf(1, count), m.pageWidth ?: 0.0, m.sentencePages, m.pageFirstSentence, m.pageHeight ?: 0.0)
         }
     }
 }

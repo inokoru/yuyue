@@ -40,6 +40,7 @@ struct PhoneReaderChrome: View {
     @State private var chromeActivity = 0
     @Namespace private var listenTuck
     @AppStorage(ImmersivePrefs.progressKey) private var hidesProgress = true
+    @AppStorage(ReaderFooterMode.storageKey) private var footerModeRaw = ReaderFooterMode.bookPage.rawValue
     @State private var exported: URL?
     @FocusState private var typing: Bool
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -634,22 +635,46 @@ struct PhoneReaderChrome: View {
     }
 
     /// Quiet single-line reading footer shown when pure-reading with the full chrome tucked away.
-    /// Aligned with the page's text margins and non-interactive so edge taps always turn pages.
+    /// Aligned with the page's text margins; the trailing progress readout can be tapped to cycle
+    /// between whole-book pages, chapter remaining time, and whole-book remaining time.
     private var readingFooter: some View {
-        HStack(spacing: 12) {
+        let mode = ReaderFooterMode.of(footerModeRaw)
+        let isPodcast = model.detail?.summary.format == .podcast
+        let readout = model.footerProgressText(mode: mode)
+        return HStack(spacing: 12) {
             Text(model.chapterTitle ?? model.detail?.summary.title ?? "")
                 .lineLimit(1)
                 .truncationMode(.tail)
+                .allowsHitTesting(false)
             Spacer(minLength: 8)
-            Text(model.capsuleNote)
-                .monospacedDigit()
-                .lineLimit(1)
+                .allowsHitTesting(false)
+            if isPodcast {
+                Text(readout)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .allowsHitTesting(false)
+            } else {
+                Button {
+                    withAnimation(YYMotion.quick) {
+                        footerModeRaw = mode.next.rawValue
+                    }
+                } label: {
+                    Text(readout)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .contentTransition(.numericText())
+                        .padding(.vertical, 2)
+                        .padding(.horizontal, 4)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "切换底栏进度显示"))
+                .accessibilityValue(readout)
+            }
         }
         .font(.yy(size: 11))
         .foregroundStyle(paper.ink2.opacity(0.8))
         .padding(.bottom, 4)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
 
     @ViewBuilder private var morphCapsule: some View {
@@ -679,7 +704,7 @@ struct PhoneReaderChrome: View {
     @ViewBuilder private var immersiveNote: some View {
         if model.immersive, bottomMode == .none {
             if !hidesProgress {
-                Text(model.capsuleNote)
+                Text(model.footerProgressText(mode: ReaderFooterMode.of(footerModeRaw)))
                     .font(.yy(size: 10).monospacedDigit())
                     .foregroundStyle(paper.ink2)
                     .padding(.bottom, 2)
@@ -851,8 +876,9 @@ struct PhoneReaderChrome: View {
     private var whereLine: String {
         // On a spread, the left page's number, as printed under it.
         let spread = InnerDisplay.isOn(sizeClass) && model.settings.mode == .paginated && !model.pager.chat
+        let total = spread ? model.totalEstimatedPages * 2 : model.totalEstimatedPages
         return [model.chapterTitle == model.detail?.summary.title ? nil : model.chapterTitle,
-                model.bookPage.map { String(localized: "第 \(spread ? $0 * 2 - 1 : $0) 页") }].compactMap { $0 }.joined(separator: " · ")
+                model.bookPage.map { String(localized: "第 \(spread ? $0 * 2 - 1 : $0) / \(total) 页") }].compactMap { $0 }.joined(separator: " · ")
     }
 
     // MARK: The capsule

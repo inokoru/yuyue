@@ -23,6 +23,12 @@ public sealed class ReaderMessage
     [JsonPropertyName("pageCount")]
     public int? PageCount { get; set; }
 
+    [JsonPropertyName("pageWidth")]
+    public double? PageWidth { get; set; }
+
+    [JsonPropertyName("pageHeight")]
+    public double? PageHeight { get; set; }
+
     [JsonPropertyName("sentencePages")]
     public int[]? SentencePages { get; set; }
 
@@ -213,12 +219,16 @@ public sealed class ReaderWord
 public sealed class SectionLayout
 {
     public int PageCount { get; }
+    public double PageWidth { get; }
+    public double PageHeight { get; }
     public int[] SentencePages { get; }
     public int[] PageFirstSentence { get; }
 
-    public SectionLayout(int pageCount, int[]? sentencePages, int[]? pageFirstSentence)
+    public SectionLayout(int pageCount, int[]? sentencePages, int[]? pageFirstSentence, double pageWidth = 0, double pageHeight = 0)
     {
         PageCount = Math.Max(1, pageCount);
+        PageWidth = pageWidth;
+        PageHeight = pageHeight;
         SentencePages = sentencePages ?? [];
         PageFirstSentence = pageFirstSentence ?? [];
     }

@@ -29,6 +29,7 @@ struct MacReaderMorePopover: View {
     @AppStorage(EInk.key) private var einkOn = false
     @AppStorage(ChapterSummaryPrefs.showAtTopKey) private var showChapterSummaryAtTop = true
     @AppStorage(MacReaderCapsulePrefs.pinnedKey) private var capsulePinned = false
+    @AppStorage(ReaderFooterMode.storageKey) private var footerModeRaw = ReaderFooterMode.bookPage.rawValue
     @State private var activeRuleCount = 0
     @State private var activeColorRuleCount = 0
     @State private var highlightOpen = false
@@ -172,6 +173,9 @@ struct MacReaderMorePopover: View {
                     offTrack: switchOffTrack
                 ) {
                     capsulePinned.toggle()
+                }
+                if !isPdf, format != .podcast {
+                    footerModeRow
                 }
                 if model.chapterSummaries.isSupported {
                     MacPopoverToggleRow(
@@ -375,6 +379,43 @@ struct MacReaderMorePopover: View {
             }
             .padding(2)
             .frame(width: 168)
+            .background(insetBg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 32)
+    }
+
+    private var footerModeRow: some View {
+        let current = ReaderFooterMode.of(footerModeRaw)
+        return HStack(spacing: 8) {
+            Image(systemName: "doc.plaintext")
+                .font(.yy(size: 13, weight: .medium))
+                .foregroundStyle(ink2)
+                .frame(width: 16)
+            Text("底栏显示")
+                .font(.yy(size: 12.5, weight: .medium))
+                .foregroundStyle(ink)
+            Spacer(minLength: 4)
+            HStack(spacing: 2) {
+                ForEach(ReaderFooterMode.allCases, id: \.rawValue) { mode in
+                    let on = current == mode
+                    Button {
+                        footerModeRaw = mode.rawValue
+                    } label: {
+                        Text(mode.shortLabel)
+                            .font(.yy(size: 11, weight: .medium))
+                            .foregroundStyle(on ? ink : ink2)
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 22)
+                            .background(on ? cardBg : .clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .shadow(color: on ? .black.opacity(0.08) : .clear, radius: 1.5, y: 1)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(2)
+            .frame(width: 150)
             .background(insetBg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .padding(.horizontal, 8)

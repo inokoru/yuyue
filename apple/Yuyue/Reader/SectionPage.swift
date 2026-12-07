@@ -48,6 +48,7 @@ struct ReaderMessage: Decodable {
     let section: UInt32?
     let pageCount: Int?
     let pageWidth: Double?
+    let pageHeight: Double?
     let sentencePages: [Int]?
     let pageFirstSentence: [Int]?
     let x: Double?
@@ -93,12 +94,16 @@ struct ReaderMessage: Decodable {
 /// Where the pages of a laid-out section fall (from `ready` / `layout`).
 struct SectionLayout: Equatable {
     var pageCount: Int
+    var pageWidth: Double
+    var pageHeight: Double
     var sentencePages: [Int]
     var pageFirstSentence: [Int]
 
     init?(_ m: ReaderMessage) {
         guard let pageCount = m.pageCount else { return nil }
         self.pageCount = max(1, pageCount)
+        pageWidth = m.pageWidth ?? 0
+        pageHeight = m.pageHeight ?? 0
         sentencePages = m.sentencePages ?? []
         pageFirstSentence = m.pageFirstSentence ?? []
     }

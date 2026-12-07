@@ -160,6 +160,14 @@ public sealed class ReaderProgressNavigationTests
         Assert.Equal("Ch. 5", ReaderProgressNavigation.ExtractChapterNumber("Ch. 5: Avoidance"));
         Assert.Null(ReaderProgressNavigation.ExtractChapterNumber("Chapter 05"));
         Assert.Null(ReaderProgressNavigation.ExtractChapterNumber("序言"));
+
+        Assert.Equal(ReaderFooterMode.BookPage, ReaderFooterModeHelper.Parse("unknown"));
+        Assert.Equal(ReaderFooterMode.ChapterRemain, ReaderFooterMode.BookPage.Next());
+        Assert.Equal(ReaderFooterMode.BookRemain, ReaderFooterMode.ChapterRemain.Next());
+        Assert.Equal(ReaderFooterMode.BookPage, ReaderFooterMode.BookRemain.Next());
+        Assert.Equal("bookPage", ReaderFooterMode.BookPage.ToKey());
+        Assert.Equal("chapterRemain", ReaderFooterMode.ChapterRemain.ToKey());
+        Assert.Equal("bookRemain", ReaderFooterMode.BookRemain.ToKey());
     }
 
     [Fact]
