@@ -219,6 +219,11 @@ public static class YYIcons
                 path.Stroke = brush;
                 path.StrokeThickness = 1.2;
             }
+            else if (name == "pin")
+            {
+                path.Stroke = brush;
+                path.StrokeThickness = 1.35;
+            }
         }
         else
         {

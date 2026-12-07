@@ -2,6 +2,7 @@ using System.Numerics;
 using Microsoft.UI;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
@@ -55,7 +56,6 @@ public sealed partial class ReaderPaneView
     {
         L10n.Skip(FloatTitleText);
         L10n.Skip(FloatSubText);
-        L10n.Skip(FloatVoiceLabel);
         L10n.Skip(FloatingIdleText);
         L10n.Skip(ListenOnlyPrevText);
         L10n.Skip(ListenOnlySentenceText);
@@ -360,10 +360,6 @@ public sealed partial class ReaderPaneView
         FloatNextBtn.Content = YYIcons.Make("chevron-right", 15, fg1);
         FloatMoreBtn.Content = YYIcons.Make("more", 15, fg2);
 
-        FloatVoiceBtn.Background = ThemeHelper.Brush(tc.Soft);
-        FloatVoiceLabel.Foreground = accent;
-        FloatVoiceChevron.Foreground = accent;
-
         FloatProgressTrack.Background = ThemeHelper.Brush(Color.FromArgb(pDark ? (byte)24 : (byte)18, ink1.R, ink1.G, ink1.B));
         FloatProgressFill.Background = accent;
 
@@ -384,6 +380,38 @@ public sealed partial class ReaderPaneView
         StatusFloatingSwitchBtn.Foreground = fg2;
 
         UpdateFloatingPlayPauseButton(pDark);
+        UpdateFloatingPinButton(pDark, eink);
+    }
+
+    private void UpdateFloatingPinButton(bool? darkOverride = null, bool? einkOverride = null)
+    {
+        bool pDark = darkOverride ?? CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
+        bool eink = einkOverride ?? (_library.Prefs.GlobalEinkMode
+            || (_settings is not null && PaperAppearance.Resolve(_library, _settings).Preset == Paper.Eink));
+        var tc = ThemeHelper.TintColors(_library.Prefs.Tint, pDark);
+        Color ink1 = CurrentPaperChrome?.Ink1 ?? ThemeHelper.Palette(pDark).T1;
+        Color ink2 = CurrentPaperChrome?.Ink2 ?? ThemeHelper.Palette(pDark).T2;
+        bool pinned = IsFloatingBarPinned;
+
+        Color iconColor = pinned ? (eink ? ink1 : tc.Accent) : ink2;
+        var icon = YYIcons.Make("pin", 14.5, ThemeHelper.Brush(iconColor), filled: pinned);
+        icon.RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5);
+        icon.RenderTransform = new RotateTransform { Angle = pinned ? 0 : 35 };
+        FloatPinBtn.Content = icon;
+
+        Color bgColor = pinned
+            ? (eink
+                ? Color.FromArgb(30, ink1.R, ink1.G, ink1.B)
+                : Color.FromArgb(pDark ? (byte)46 : (byte)30, tc.Accent.R, tc.Accent.G, tc.Accent.B))
+            : Colors.Transparent;
+        FloatPinBtn.Background = ThemeHelper.Brush(bgColor);
+
+        ToolTipService.SetToolTip(
+            FloatPinBtn,
+            L10n.T(pinned ? "取消锁定：移开鼠标自动隐藏" : "锁定胶囊：常驻显示"));
+        AutomationProperties.SetName(
+            FloatPinBtn,
+            L10n.T(pinned ? "取消锁定胶囊" : "锁定胶囊：常驻显示"));
     }
 
     private void UpdateFloatingPlayPauseButton(bool? darkOverride = null)
@@ -492,10 +520,7 @@ public sealed partial class ReaderPaneView
             ? $"{pageLabel} · {pctText} · {L10n.T("朗读中")}"
             : $"{pageLabel} · {pctText}";
 
-        // Voice chip & contextual tooltips
-        string voiceName = _audio?.VoiceName ?? "";
-        FloatVoiceLabel.Text = string.IsNullOrWhiteSpace(voiceName) ? L10n.T("朗读") : voiceName;
-
+        // Contextual tooltips & pin state
         ToolTipService.SetToolTip(FloatPrevBtn, L10n.T(_ttsSessionActive ? "上一句 (Ctrl+[)" : "上一页 (←)"));
         ToolTipService.SetToolTip(FloatNextBtn, L10n.T(_ttsSessionActive ? "下一句 (Ctrl+])" : "下一页 (→)"));
         ToolTipService.SetToolTip(
@@ -503,6 +528,7 @@ public sealed partial class ReaderPaneView
             L10n.T(playing ? "暂停朗读 (空格)" : (_ttsSessionActive ? "继续朗读 (空格)" : "从当前页开始朗读")));
 
         UpdateFloatingPlayPauseButton();
+        UpdateFloatingPinButton();
         UpdateListenOnlyContent();
     }
 
@@ -587,6 +613,68 @@ public sealed partial class ReaderPaneView
             Background = ThemeHelper.Brush(p.Line),
             Margin = new Thickness(0, 1, 0, 1),
         };
+
+        // 0. Narration voice selector row
+        string curVoiceName = _audio?.VoiceName ?? "";
+        var voiceRowContent = new Grid { ColumnSpacing = 8 };
+        voiceRowContent.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        voiceRowContent.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        voiceRowContent.Children.Add(new TextBlock
+        {
+            Text = L10n.T("朗读声音"),
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = fg1,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        var voiceRight = new Grid
+        {
+            ColumnSpacing = 4,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        voiceRight.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        voiceRight.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        voiceRight.Children.Add(L10n.Skip(new TextBlock
+        {
+            Text = string.IsNullOrWhiteSpace(curVoiceName) ? L10n.T("默认") : curVoiceName,
+            FontSize = 12,
+            FontWeight = FontWeights.Medium,
+            Foreground = accent,
+            MaxLines = 1,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center,
+        }));
+        var voiceChev = YYIcons.Make("chevron-right", 11, fg2);
+        Grid.SetColumn(voiceChev, 1);
+        voiceRight.Children.Add(voiceChev);
+        Grid.SetColumn(voiceRight, 1);
+        voiceRowContent.Children.Add(voiceRight);
+
+        var voiceRowBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["YYToolbarIconButtonStyle"],
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Height = 32,
+            MinHeight = 32,
+            Padding = new Thickness(6, 0, 6, 0),
+            CornerRadius = new CornerRadius(6),
+            Content = voiceRowContent,
+        };
+        ToolTipService.SetToolTip(voiceRowBtn, L10n.T("点击试听并切换朗读声音"));
+        voiceRowBtn.Click += (_, _) =>
+        {
+            flyoutRef?.Hide();
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!_disposed) TtsVoice_Click(FloatMoreBtn, new RoutedEventArgs());
+            });
+        };
+        stack.Children.Add(voiceRowBtn);
+
+        stack.Children.Add(MakeHairline());
 
         // 1. Speech rate stepper + presets
         double curRate = Math.Clamp(_audio?.Rate ?? _library.Prefs.SpeechRate, 0.8, 3.0);
@@ -873,7 +961,7 @@ public sealed partial class ReaderPaneView
         };
         stack.Children.Add(hlRowBtn);
 
-        // 5. Toggle rows: Step-by-sentence, Pure listening, Pin floating capsule
+        // 5. Toggle rows: Step-by-sentence, Pure listening
         Grid MakeToggleRow(string label, string? subtitle, bool isOn, Action<bool> onToggled)
         {
             var g = new Grid { ColumnSpacing = 10, Padding = new Thickness(6, 0, 2, 0) };
@@ -924,12 +1012,6 @@ public sealed partial class ReaderPaneView
                 if (cur == on) return;
                 TtsPureListen_Click(this, new RoutedEventArgs());
             }));
-
-        stack.Children.Add(MakeToggleRow(
-            "悬浮胶囊常驻显示",
-            "关闭自动隐藏，始终停留在底部",
-            IsFloatingBarPinned,
-            SetFloatingBarPinned));
 
         stack.Children.Add(MakeHairline());
 
@@ -1135,7 +1217,7 @@ public sealed partial class ReaderPaneView
         }
     }
 
-    private void FloatVoiceBtn_Click(object sender, RoutedEventArgs e) => TtsVoice_Click(sender, e);
+    private void FloatPinBtn_Click(object sender, RoutedEventArgs e) => SetFloatingBarPinned(!IsFloatingBarPinned);
 
     private void StatusSwitchToFloating_Click(object sender, RoutedEventArgs e) => SetBottomBarMode("floating");
 }

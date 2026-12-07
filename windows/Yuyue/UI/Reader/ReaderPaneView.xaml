@@ -876,38 +876,19 @@
 
                             <Border x:Name="FloatSep2" Width="1" Height="20" Margin="4,0,4,0" VerticalAlignment="Center" />
 
-                            <!-- 右：音色胶囊 + 更多菜单（倍速/音量/定时/高亮/逐句/纯听/迷你窗/常驻/切回底栏） -->
+                            <!-- 右：图钉常驻锁定 + 更多菜单（声音/倍速/音量/定时/高亮/逐句/纯听/迷你窗/切回底栏） -->
                             <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                                 <Button
-                                    x:Name="FloatVoiceBtn"
+                                    x:Name="FloatPinBtn"
                                     Style="{StaticResource YYToolbarIconButtonStyle}"
-                                    Height="30"
-                                    MinHeight="30"
-                                    MinWidth="0"
-                                    CornerRadius="15"
-                                    Padding="11,0,9,0"
-                                    BorderThickness="0"
-                                    VerticalAlignment="Center"
-                                    ToolTipService.ToolTip="点击试听并切换朗读声音"
-                                    Click="FloatVoiceBtn_Click">
-                                    <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                                        <TextBlock
-                                            x:Name="FloatVoiceLabel"
-                                            Text="朗读"
-                                            FontSize="12"
-                                            FontWeight="SemiBold"
-                                            MaxWidth="78"
-                                            MaxLines="1"
-                                            TextTrimming="CharacterEllipsis"
-                                            VerticalAlignment="Center" />
-                                        <TextBlock
-                                            x:Name="FloatVoiceChevron"
-                                            Text="▾"
-                                            FontSize="9.5"
-                                            Opacity="0.78"
-                                            VerticalAlignment="Center" />
-                                    </StackPanel>
-                                </Button>
+                                    Width="34"
+                                    Height="34"
+                                    MinWidth="34"
+                                    MinHeight="34"
+                                    CornerRadius="17"
+                                    Padding="0"
+                                    ToolTipService.ToolTip="锁定胶囊：常驻显示"
+                                    Click="FloatPinBtn_Click" />
                                 <Button
                                     x:Name="FloatMoreBtn"
                                     Style="{StaticResource YYToolbarIconButtonStyle}"
