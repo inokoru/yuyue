@@ -54,10 +54,17 @@ final class Sync {
     /// Book IDs currently being downloaded on demand from the sync folder.
     private(set) var downloadingBooks: Set<String> = []
     /// Bumped whenever the sync target changes so views observing computed settings (`webdav`, `chosenFolder`) refresh.
-    private(set) var targetRevision = 0
-    var method: Method {
-        didSet { UserDefaults.standard.set(method.rawValue, forKey: Keys.method) }
+    private(set) var targetRevision = 0 {
+        didSet { refreshIsOn() }
     }
+    var method: Method {
+        didSet {
+            UserDefaults.standard.set(method.rawValue, forKey: Keys.method)
+            refreshIsOn()
+        }
+    }
+    /// Cached sync active flag so SwiftUI view bodies never trigger Keychain/FileManager IPC on every hover or redraw.
+    private(set) var isOn = false
 
     @ObservationIgnored private let core: YuyueCore
     /// Changes from other devices arrived.
@@ -73,13 +80,16 @@ final class Sync {
         self.core = core
         method = UserDefaults.standard.string(forKey: Keys.method).flatMap(Method.init) ?? .none
         lastSynced = UserDefaults.standard.object(forKey: Keys.last) as? Date
+        refreshIsOn()
         loadDevices()
         #if os(iOS)
         network.start(queue: .global(qos: .utility))
         #endif
     }
 
-    var isOn: Bool { folder != nil }
+    private func refreshIsOn() {
+        isOn = folder != nil
+    }
 
     /// 同步这些: what this device neither sends nor takes. Books, collections and the device
     /// list always go.

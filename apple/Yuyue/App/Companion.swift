@@ -302,7 +302,7 @@ enum CompanionTest {
     }
 }
 
-enum CompanionError: LocalizedError {
+nonisolated enum CompanionError: LocalizedError, Sendable {
     case notReady
     case unavailable(String)
     case badKey
@@ -816,19 +816,10 @@ enum Companion {
         ])
         // A long or live answer is streamed: the line stays busy and tokens appear as they arrive.
         if long {
-            var inTok = 0, outTok = 0, cachedTok = 0
-            let reply = try await stream(r, onStream: onStream) { event in
-                let kind = event["type"] as? String
-                if kind == "message_start",
-                   let msg = event["message"] as? [String: Any],
-                   let u = msg["usage"] as? [String: Any] {
-                    inTok = (u["input_tokens"] as? Int ?? 0) + (u["cache_creation_input_tokens"] as? Int ?? 0)
-                    cachedTok = u["cache_read_input_tokens"] as? Int ?? 0
-                } else if kind == "message_delta", let u = event["usage"] as? [String: Any] {
-                    if let o = u["output_tokens"] as? Int { outTok = o }
-                }
-                return kind == "content_block_delta" ? (event["delta"] as? [String: Any])?["text"] as? String : nil
-            }
+            let streamed = try await stream(r, format: .anthropic, onStream: onStream)
+            let reply = streamed.text
+            var inTok = streamed.input, outTok = streamed.output
+            let cachedTok = streamed.cached
             var estimated = false
             if inTok == 0 && outTok == 0 {
                 inTok = estimateTokens(system + prompt)
@@ -895,16 +886,10 @@ enum Companion {
         }
         r.httpBody = try JSONSerialization.data(withJSONObject: payload)
         if long {
-            var inTok = 0, outTok = 0, cachedTok = 0
-            let reply = try await stream(r, onStream: onStream) { event in
-                if let u = event["usage"] as? [String: Any] {
-                    let parsed = Self.parseOpenAIUsage(u)
-                    if parsed.input > 0 { inTok = parsed.input }
-                    if parsed.output > 0 { outTok = parsed.output }
-                    if parsed.cached > 0 { cachedTok = parsed.cached }
-                }
-                return ((event["choices"] as? [[String: Any]])?.first?["delta"] as? [String: Any])?["content"] as? String
-            }
+            let streamed = try await stream(r, format: .openAI, onStream: onStream)
+            let reply = streamed.text
+            var inTok = streamed.input, outTok = streamed.output
+            let cachedTok = streamed.cached
             var estimated = false
             if inTok == 0 && outTok == 0 {
                 inTok = estimateTokens(system + prompt)
@@ -975,8 +960,17 @@ enum Companion {
         return result
     }
 
-    /// A streamed answer (server-sent events), joined: `text` takes what each event adds.
-    private static func stream(_ request: URLRequest, onStream: (@Sendable (String) -> Void)? = nil, text: ([String: Any]) -> String?) async throws -> String {
+    private nonisolated enum StreamFormat: Sendable {
+        case anthropic
+        case openAI
+    }
+
+    /// A streamed answer (server-sent events), parsed off MainActor so SSE JSON decoding never stalls UI.
+    @concurrent nonisolated private static func stream(
+        _ request: URLRequest,
+        format: StreamFormat,
+        onStream: (@Sendable (String) -> Void)? = nil
+    ) async throws -> (text: String, input: Int, output: Int, cached: Int) {
         var r = request
         r.timeoutInterval = 120
         let (bytes, response) = try await URLSession.shared.bytes(for: r)
@@ -989,6 +983,9 @@ enum Companion {
             throw CompanionError.status(code, nil)
         }
         var out = ""
+        var inTok = 0
+        var outTok = 0
+        var cachedTok = 0
         var rawLines: [String] = []
         var sawSSE = false
         var lastEmit = ContinuousClock.now - .seconds(1)
@@ -1002,7 +999,29 @@ enum Companion {
             let payload = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
             if payload == "[DONE]" { break }
             guard let event = (try? JSONSerialization.jsonObject(with: Data(payload.utf8))) as? [String: Any] else { continue }
-            if let piece = text(event), !piece.isEmpty {
+            let piece: String?
+            switch format {
+            case .anthropic:
+                let kind = event["type"] as? String
+                if kind == "message_start",
+                   let msg = event["message"] as? [String: Any],
+                   let u = msg["usage"] as? [String: Any] {
+                    inTok = (u["input_tokens"] as? Int ?? 0) + (u["cache_creation_input_tokens"] as? Int ?? 0)
+                    cachedTok = u["cache_read_input_tokens"] as? Int ?? 0
+                } else if kind == "message_delta", let u = event["usage"] as? [String: Any] {
+                    if let o = u["output_tokens"] as? Int { outTok = o }
+                }
+                piece = kind == "content_block_delta" ? (event["delta"] as? [String: Any])?["text"] as? String : nil
+            case .openAI:
+                if let u = event["usage"] as? [String: Any] {
+                    let parsed = Self.parseOpenAIUsage(u)
+                    if parsed.input > 0 { inTok = parsed.input }
+                    if parsed.output > 0 { outTok = parsed.output }
+                    if parsed.cached > 0 { cachedTok = parsed.cached }
+                }
+                piece = ((event["choices"] as? [[String: Any]])?.first?["delta"] as? [String: Any])?["content"] as? String
+            }
+            if let piece, !piece.isEmpty {
                 out += piece
                 if let onStream {
                     let now = ContinuousClock.now
@@ -1027,7 +1046,7 @@ enum Companion {
         if let onStream, out.count > emittedLen {
             onStream(out)
         }
-        return out
+        return (out, inTok, outTok, cachedTok)
     }
 
     private static func send(_ r: URLRequest) async throws -> [String: Any] {
@@ -1042,7 +1061,7 @@ enum Companion {
     }
 
     /// Throws what an error status means: a wrong key, no credit, busy.
-    private static func check(_ code: Int, _ data: Data) throws {
+    nonisolated private static func check(_ code: Int, _ data: Data) throws {
         let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
         guard (200 ..< 300).contains(code) else {
             let error = json["error"] as? [String: Any]

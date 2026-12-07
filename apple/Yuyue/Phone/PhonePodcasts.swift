@@ -73,9 +73,16 @@ struct PhonePodcasts: View {
             // Horizontal show filter rail
             showFilterRail
 
-            // Active tabletop listening card (same 3-zone stationery card in both active & ready states)
+            // Active tabletop listening card (isolated child View so 16.7Hz hub.currentTime only updates this card)
             if let current = hub.activeIssue {
-                activeTabletopCard(current)
+                PhonePodcastTabletopCard(
+                    hub: hub,
+                    issue: current,
+                    tint: tint,
+                    scheme: scheme,
+                    onOpen: { openedIssueID = current.id },
+                    onMarked: { hasNewClipDot = true }
+                )
             } else {
                 readyTabletopCard
             }
@@ -301,132 +308,6 @@ struct PhonePodcasts: View {
             .contentShape(Capsule())
         }
         .buttonStyle(YYPressStyle(scale: 0.97))
-    }
-
-    // MARK: - Active & Ready Tabletop Listening Card (Exact `mob-song.png` Silhouette)
-
-    private func activeTabletopCard(_ issue: PodcastIssue) -> some View {
-        let isCurrent = hub.activeIssueID == issue.id
-        let pos = isCurrent ? hub.currentTime : issue.positionSec
-        let dur = isCurrent && hub.duration > 0 ? hub.duration : Double(issue.durationSec)
-        let frac = dur > 0 ? min(1, max(0.04, pos / dur)) : 0
-        let sentence = hub.activeSentence(for: issue.id)
-        let excerpt: String = {
-            if let sentence {
-                return PodcastFormat.sentenceText(sentence, track: issue.track)
-            }
-            return issue.summary.isEmpty
-                ? String(localized: "轻点进入访谈书页，查看逐字稿与原声摘录。")
-                : issue.summary
-        }()
-        let supportsTrackSwitch = hub.supportsTrackSwitch(issue)
-
-        return PodcastStationeryCard(cornerRadius: 15) {
-            VStack(spacing: 0) {
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack(spacing: 10) {
-                        PodcastShowMark(
-                            title: issue.studioKind != nil ? String(localized: "书房电台") : issue.showTitle,
-                            artworkURL: issue.artworkUrl,
-                            isStudio: issue.studioKind != nil,
-                            size: 32
-                        )
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(issue.title)
-                                .font(.yy(size: 13.5, weight: .semibold))
-                                .foregroundStyle(YYColor.t1)
-                                .lineLimit(1)
-                            let rem = PodcastFormat.remaining(position: pos, duration: dur)
-                            Text([issue.showTitle, rem].filter { !$0.isEmpty }.joined(separator: " · "))
-                                .font(.yy(size: 11.5))
-                                .monospacedDigit()
-                                .foregroundStyle(YYColor.t3)
-                                .lineLimit(1)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(.rect)
-                        .onTapGesture { openedIssueID = issue.id }
-
-                        Button {
-                            hub.selectAndPlay(issue)
-                        } label: {
-                            Image(systemName: isCurrent && hub.isPlaying ? "pause.fill" : "play.fill")
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundStyle(YYColor.card)
-                                .offset(x: isCurrent && hub.isPlaying ? 0 : 1)
-                                .frame(width: 30, height: 30)
-                                .background(YYColor.t1, in: Circle())
-                                .contentShape(Circle())
-                        }
-                        .buttonStyle(YYPressStyle(scale: 0.94))
-                    }
-
-                    Button {
-                        openedIssueID = issue.id
-                    } label: {
-                        Text(excerpt)
-                            .font(PodcastStyle.editorialFont(for: excerpt, size: 13, weight: .regular))
-                            .foregroundStyle(YYColor.t1)
-                            .lineSpacing(4)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 8.5)
-                            .background(PodcastStyle.leafSurface(scheme), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                    .strokeBorder(YYColor.line, lineWidth: 0.5)
-                            )
-                            .contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.top, 9)
-
-                    GeometryReader { g in
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(YYColor.inset).frame(height: 2)
-                            Capsule().fill(YYColor.t1).frame(width: max(3, g.size.width * frac), height: 2)
-                        }
-                    }
-                    .frame(height: 2)
-                    .padding(.top, 10)
-                }
-                .padding(.horizontal, 14)
-                .padding(.top, 13)
-                .padding(.bottom, 11)
-
-                Rectangle().fill(YYColor.line).frame(height: 0.5)
-
-                HStack(spacing: 8) {
-                    if supportsTrackSwitch {
-                        PodcastTrackSegmentedControl(selection: issue.track, compact: true) { newTrack in
-                            hub.setTrack(newTrack, for: issue)
-                        }
-                    } else if let kind = issue.studioKind {
-                        Text("\(kind.title) · 不剧透锁")
-                            .font(.yy(size: 11, weight: .medium))
-                            .foregroundStyle(tint.accent)
-                    } else {
-                        Text(String(localized: "原声 · 书摘与插话就绪"))
-                            .font(.yy(size: 11, weight: .medium))
-                            .foregroundStyle(YYColor.t3)
-                    }
-                    Spacer(minLength: 6)
-                    PodcastPaperPill(title: String(localized: "划线"), height: 24, horizontalPadding: 10) {
-                        Task {
-                            if await hub.markCurrentMoment() != nil {
-                                hasNewClipDot = true
-                            }
-                        }
-                    }
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(PodcastStyle.leafSurface(scheme))
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
-        }
     }
 
     private var readyTabletopCard: some View {
@@ -1013,6 +894,138 @@ struct PhonePodcastMiniPlayerBar: View {
             radius: 16,
             y: 6
         )
+    }
+}
+
+/// Isolated tabletop card so 16.7Hz `hub.currentTime` updates never re-evaluate the entire `PhonePodcasts` list.
+private struct PhonePodcastTabletopCard: View {
+    let hub: PodcastHub
+    let issue: PodcastIssue
+    let tint: YYTint
+    let scheme: ColorScheme
+    let onOpen: () -> Void
+    let onMarked: () -> Void
+
+    var body: some View {
+        let isCurrent = hub.activeIssueID == issue.id
+        let pos = isCurrent ? hub.currentTime : issue.positionSec
+        let dur = isCurrent && hub.duration > 0 ? hub.duration : Double(issue.durationSec)
+        let frac = dur > 0 ? min(1, max(0.04, pos / dur)) : 0
+        let sentence = hub.activeSentence(for: issue.id)
+        let excerpt: String = {
+            if let sentence {
+                return PodcastFormat.sentenceText(sentence, track: issue.track)
+            }
+            return issue.summary.isEmpty
+                ? String(localized: "轻点进入访谈书页，查看逐字稿与原声摘录。")
+                : issue.summary
+        }()
+        let supportsTrackSwitch = hub.supportsTrackSwitch(issue)
+
+        PodcastStationeryCard(cornerRadius: 15) {
+            VStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 10) {
+                        PodcastShowMark(
+                            title: issue.studioKind != nil ? String(localized: "书房电台") : issue.showTitle,
+                            artworkURL: issue.artworkUrl,
+                            isStudio: issue.studioKind != nil,
+                            size: 32
+                        )
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(issue.title)
+                                .font(.yy(size: 13.5, weight: .semibold))
+                                .foregroundStyle(YYColor.t1)
+                                .lineLimit(1)
+                            let rem = PodcastFormat.remaining(position: pos, duration: dur)
+                            Text([issue.showTitle, rem].filter { !$0.isEmpty }.joined(separator: " · "))
+                                .font(.yy(size: 11.5))
+                                .monospacedDigit()
+                                .foregroundStyle(YYColor.t3)
+                                .lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(.rect)
+                        .onTapGesture(perform: onOpen)
+
+                        Button {
+                            hub.selectAndPlay(issue)
+                        } label: {
+                            Image(systemName: isCurrent && hub.isPlaying ? "pause.fill" : "play.fill")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(YYColor.card)
+                                .offset(x: isCurrent && hub.isPlaying ? 0 : 1)
+                                .frame(width: 30, height: 30)
+                                .background(YYColor.t1, in: Circle())
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(YYPressStyle(scale: 0.94))
+                    }
+
+                    Button(action: onOpen) {
+                        Text(excerpt)
+                            .font(PodcastStyle.editorialFont(for: excerpt, size: 13, weight: .regular))
+                            .foregroundStyle(YYColor.t1)
+                            .lineSpacing(4)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 8.5)
+                            .background(PodcastStyle.leafSurface(scheme), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .strokeBorder(YYColor.line, lineWidth: 0.5)
+                            )
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, 9)
+
+                    GeometryReader { g in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(YYColor.inset).frame(height: 2)
+                            Capsule().fill(YYColor.t1).frame(width: max(3, g.size.width * frac), height: 2)
+                        }
+                    }
+                    .frame(height: 2)
+                    .padding(.top, 10)
+                }
+                .padding(.horizontal, 14)
+                .padding(.top, 13)
+                .padding(.bottom, 11)
+
+                Rectangle().fill(YYColor.line).frame(height: 0.5)
+
+                HStack(spacing: 8) {
+                    if supportsTrackSwitch {
+                        PodcastTrackSegmentedControl(selection: issue.track, compact: true) { newTrack in
+                            hub.setTrack(newTrack, for: issue)
+                        }
+                    } else if let kind = issue.studioKind {
+                        Text("\(kind.title) · 不剧透锁")
+                            .font(.yy(size: 11, weight: .medium))
+                            .foregroundStyle(tint.accent)
+                    } else {
+                        Text(String(localized: "原声 · 书摘与插话就绪"))
+                            .font(.yy(size: 11, weight: .medium))
+                            .foregroundStyle(YYColor.t3)
+                    }
+                    Spacer(minLength: 6)
+                    PodcastPaperPill(title: String(localized: "划线"), height: 24, horizontalPadding: 10) {
+                        Task {
+                            if await hub.markCurrentMoment() != nil {
+                                onMarked()
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(PodcastStyle.leafSurface(scheme))
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+        }
     }
 }
 #endif

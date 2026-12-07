@@ -212,9 +212,32 @@ nonisolated final class Recording: @unchecked Sendable {
     private let dir: URL
     private let files: [String]
     private let starts: [Double]
-    private let lock = NSLock()
+    /// Protects fast in-memory `timings` and its O(1)/O(log K) indices; never held across blocking audio I/O.
+    private let timingsLock = NSLock()
+    /// Serializes `AVAudioFile` opening and disk `read(into:frameCount:)` independently of metadata reads.
+    private let ioLock = NSLock()
     private var timings: Timings
+    private var indexByKey: [UInt64: Int] = [:]
+    private var heardBySection: [UInt32: [Timings.Sentence]] = [:]
     private var open: [Int: AVAudioFile] = [:]
+
+    private static func sentenceKey(_ section: UInt32, _ sentence: UInt32) -> UInt64 {
+        (UInt64(section) << 32) | UInt64(sentence)
+    }
+
+    private static func buildIndices(for timings: Timings) -> ([UInt64: Int], [UInt32: [Timings.Sentence]]) {
+        var byKey: [UInt64: Int] = [:]
+        byKey.reserveCapacity(timings.sentences.count)
+        var bySec: [UInt32: [Timings.Sentence]] = [:]
+        for (i, s) in timings.sentences.enumerated() {
+            let k = sentenceKey(s.section, s.sentence)
+            if byKey[k] == nil { byKey[k] = i }
+            if s.start >= 0 {
+                bySec[s.section, default: []].append(s)
+            }
+        }
+        return (byKey, bySec)
+    }
 
     init(dir: URL, audiobook: Audiobook, timings: Timings) {
         self.dir = dir
@@ -222,17 +245,27 @@ nonisolated final class Recording: @unchecked Sendable {
         var at = 0.0
         starts = audiobook.seconds.map { s in defer { at += s }; return at }
         self.timings = timings
+        let (byKey, bySec) = Self.buildIndices(for: timings)
+        self.indexByKey = byKey
+        self.heardBySection = bySec
     }
 
     func update(_ timings: Timings) {
-        lock.withLock { self.timings = timings }
+        let (byKey, bySec) = Self.buildIndices(for: timings)
+        timingsLock.withLock {
+            self.timings = timings
+            self.indexByKey = byKey
+            self.heardBySection = bySec
+        }
     }
 
     /// The sentence in the narrator's voice, or nil when the recording doesn't have it; from
     /// `from` seconds when that's inside it (a word found by 搜索).
     func speech(section: UInt32, sentence: Int, from: Double? = nil) -> Speech? {
-        let t: Timings.Sentence? = lock.withLock {
-            timings.index(section, sentence).map { timings.sentences[$0] }
+        guard sentence >= 0 else { return nil }
+        let key = Self.sentenceKey(section, UInt32(sentence))
+        let t: Timings.Sentence? = timingsLock.withLock {
+            indexByKey[key].map { timings.sentences[$0] }
         }
         guard let t, t.start >= 0, t.end > t.start else { return nil }
         let start = from.map { min(max($0, t.start), t.end - 0.05) } ?? t.start
@@ -241,22 +274,39 @@ nonisolated final class Recording: @unchecked Sendable {
 
     /// Where the sentence starts in the recording.
     func start(section: UInt32, sentence: Int) -> Double? {
-        lock.withLock { timings.index(section, sentence).map { timings.sentences[$0].start }.flatMap { $0 >= 0 ? $0 : nil } }
+        guard sentence >= 0 else { return nil }
+        let key = Self.sentenceKey(section, UInt32(sentence))
+        return timingsLock.withLock {
+            guard let idx = indexByKey[key] else { return nil }
+            let st = timings.sentences[idx].start
+            return st >= 0 ? st : nil
+        }
     }
 
     /// Seconds of the recording from this sentence to the end of its chapter, for 本章还剩.
     func secondsLeft(section: UInt32, sentence: Int) -> Double? {
-        lock.withLock {
-            let here = timings.sentences.filter { $0.section == section && $0.start >= 0 }
-            guard let end = here.last?.end, let from = here.first(where: { $0.sentence >= UInt32(sentence) })?.start else { return nil }
-            return max(0, end - from)
+        let target = UInt32(max(0, sentence))
+        return timingsLock.withLock {
+            guard let here = heardBySection[section], let end = here.last?.end else { return nil }
+            var lo = 0
+            var hi = here.count
+            while lo < hi {
+                let mid = lo + ((hi - lo) >> 1)
+                if here[mid].sentence < target {
+                    lo = mid + 1
+                } else {
+                    hi = mid
+                }
+            }
+            guard lo < here.count else { return nil }
+            return max(0, end - here[lo].start)
         }
     }
 
     /// Any stretch of the recording, for 试听.
     func clip(from start: Double, to end: Double) -> Speech? {
-        lock.lock()
-        defer { lock.unlock() }
+        ioLock.lock()
+        defer { ioLock.unlock() }
         guard let i = starts.lastIndex(where: { $0 <= start }), let file = file(i) else { return nil }
         let rate = file.processingFormat.sampleRate
         let from = AVAudioFramePosition((start - starts[i]) * rate)

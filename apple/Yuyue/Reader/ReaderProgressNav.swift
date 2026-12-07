@@ -221,12 +221,29 @@ nonisolated enum ReaderProgressNav {
 // MARK: - ReaderModel Progress Seeking Extensions
 
 extension ReaderModel {
+    private func progressNavCache() -> (navigable: [TocChapter], starts: [Double], segments: [ProgressSegment]) {
+        if let cached = cachedProgressNav { return cached }
+        let all = tocChapters
+        let main = all.filter { !$0.isBoilerplate }
+        let chapters = main.isEmpty ? all : main
+        let starts: [Double] = chapters.map { c in
+            fraction(section: c.item.section, sentence: Int(c.item.sentence ?? 0))
+        }
+        let spans: [ReaderProgressNav.ChapterSpan] = chapters.enumerated().map { idx, c in
+            let start = starts[idx]
+            let end = idx + 1 < chapters.count ? max(start, starts[idx + 1]) : 1.0
+            return ReaderProgressNav.ChapterSpan(id: c.id, title: c.title, startFraction: start, endFraction: end)
+        }
+        let segments = ReaderProgressNav.buildSegments(chapters: spans)
+        let built = (chapters, starts, segments)
+        cachedProgressNav = built
+        return built
+    }
+
     /// Total estimated pages in the book under the current typography layout.
     var totalEstimatedPages: Int {
         guard let detail else { return 1 }
-        let totalUnits = detail.sections.reduce(0.0) { acc, s in
-            acc + ((s.linear && s.kind == .text) ? Double(s.units) : 0)
-        }
+        let totalUnits = unitPrefix.total
         let perPage: Double? = section.flatMap { sec in
             guard let s = detail.sections[safe: Int(sec)], s.units > 0 else { return nil }
             return Double(s.units) / Double(max(1, pageCount))
@@ -236,43 +253,33 @@ extension ReaderModel {
 
     /// Non-boilerplate TOC chapters used for segmented scrubber and chapter stepping.
     var navigableChapters: [TocChapter] {
-        let all = tocChapters
-        let main = all.filter { !$0.isBoilerplate }
-        return main.isEmpty ? all : main
+        progressNavCache().navigable
     }
 
     /// Visual segments along the whole-book scrubber bar.
     var progressSegments: [ProgressSegment] {
-        let chapters = navigableChapters
-        let spans: [ReaderProgressNav.ChapterSpan] = chapters.enumerated().map { idx, c in
-            let start = fraction(section: c.item.section, sentence: Int(c.item.sentence ?? 0))
-            let end: Double
-            if idx + 1 < chapters.count {
-                let next = chapters[idx + 1]
-                end = max(start, fraction(section: next.item.section, sentence: Int(next.item.sentence ?? 0)))
-            } else {
-                end = 1.0
-            }
-            return ReaderProgressNav.ChapterSpan(id: c.id, title: c.title, startFraction: start, endFraction: end)
-        }
-        return ReaderProgressNav.buildSegments(chapters: spans)
+        progressNavCache().segments
     }
 
     /// Chapter title matching any 0–1 whole-book fraction (for live scrubbing previews without reloading WebView).
     func chapter(atFraction rawFraction: Double) -> TocChapter? {
-        let chapters = navigableChapters
+        let cache = progressNavCache()
+        let chapters = cache.navigable
         guard !chapters.isEmpty else { return nil }
-        let f = min(1, max(0, rawFraction))
-        var best = chapters[0]
-        for c in chapters {
-            let start = fraction(section: c.item.section, sentence: Int(c.item.sentence ?? 0))
-            if start <= f + 0.0005 {
-                best = c
+        let limit = min(1, max(0, rawFraction)) + 0.0005
+        var lo = 0
+        var hi = chapters.count - 1
+        var bestIdx = 0
+        while lo <= hi {
+            let mid = lo + ((hi - lo) >> 1)
+            if cache.starts[mid] <= limit {
+                bestIdx = mid
+                lo = mid + 1
             } else {
-                break
+                hi = mid - 1
             }
         }
-        return best
+        return chapters[bestIdx]
     }
 
     /// Fraction (0–1) of the saved return origin, when present.

@@ -95,19 +95,45 @@ extension MarkStyle {
 extension ReaderModel {
     private static let styleKey = "reader.markStyle"
 
+    @concurrent nonisolated private static func fetchInitialNotes(
+        core: YuyueCore,
+        bookID: String
+    ) async -> (marks: [Mark], bookmarks: [Bookmark], times: [UInt32: SectionTime]) {
+        let marks = (try? core.marks(book: bookID)) ?? []
+        let bookmarks = (try? core.bookmarks(book: bookID)) ?? []
+        let times = Dictionary(((try? core.sectionTimes(book: bookID)) ?? []).map { ($0.section, $0) }) { a, _ in a }
+        return (marks, bookmarks, times)
+    }
+
     func loadNotes() {
         if let saved = UserDefaults.standard.string(forKey: Self.styleKey), let style = MarkStyle(css: saved) {
             lastStyle = style
         }
-        reloadNotes()
-        times = Dictionary(((try? core.sectionTimes(book: bookID)) ?? []).map { ($0.section, $0) }) { a, _ in a }
+        let core = self.core
+        let bookID = self.bookID
+        Task { [weak self] in
+            let fetched = await Self.fetchInitialNotes(core: core, bookID: bookID)
+            guard let self, !self.retired else { return }
+            if self.marks.isEmpty && !fetched.marks.isEmpty {
+                self.marks = fetched.marks
+                self.pager.setMarks(fetched.marks)
+            }
+            if self.bookmarks.isEmpty && !fetched.bookmarks.isEmpty {
+                self.bookmarks = fetched.bookmarks
+            }
+            if self.times.isEmpty && !fetched.times.isEmpty {
+                self.times = fetched.times
+            }
+        }
     }
 
-    func reloadNotes() {
+    func reloadNotes(notify: Bool = true) {
         marks = (try? core.marks(book: bookID)) ?? []
         bookmarks = (try? core.bookmarks(book: bookID)) ?? []
         pager.setMarks(marks)
-        NotificationCenter.default.post(name: .notesChanged, object: bookID)
+        if notify {
+            NotificationCenter.default.post(name: .notesChanged, object: bookID)
+        }
     }
 
     // MARK: Highlights
@@ -441,7 +467,7 @@ extension ReaderModel {
 
     // MARK: Where the reader is
 
-    private var unitPrefix: (prefix: [Double], total: Double) {
+    var unitPrefix: (prefix: [Double], total: Double) {
         if let cached = cachedUnitPrefix { return cached }
         let sections = detail?.sections ?? []
         var prefix = [Double](repeating: 0, count: sections.count + 1)

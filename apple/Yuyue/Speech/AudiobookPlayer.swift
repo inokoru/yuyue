@@ -769,7 +769,7 @@ final class AudiobookPlayer {
         heardCoverage.reset()
         guard let recording, recording.files.indices.contains(i) else { return }
         queue.removeAllItems()
-        let here = recording.files[i...].prefix { FileManager.default.fileExists(atPath: $0.path) }
+        let here = recording.files[i...].prefix(3).prefix { FileManager.default.fileExists(atPath: $0.path) }
         if here.isEmpty {
             items = []
             itemsStart = 0
@@ -877,19 +877,34 @@ final class AudiobookPlayer {
         }
     }
 
-    private func recordCompletedAlignedSentence(_ bs: BookSentence) {
-        guard let rev = try? core.bookTextRevision(bookId: bs.book).digest else { return }
-        guard let sents = try? core.sentences(bookId: bs.book, section: bs.section),
-              Int(bs.sentence) < sents.count
+    @concurrent nonisolated private static func persistHeardSentence(
+        core: YuyueCore,
+        book: String,
+        section: UInt32,
+        sentence: UInt32
+    ) async {
+        guard let rev = try? core.bookTextRevision(bookId: book).digest else { return }
+        guard let sents = try? core.sentences(bookId: book, section: section),
+              Int(sentence) < sents.count
         else { return }
-        let u16Len = UInt32(sents[Int(bs.sentence)].utf16.count)
+        let u16Len = UInt32(sents[Int(sentence)].utf16.count)
         guard u16Len > 0 else { return }
         let span = TextSpan(
-            section: bs.section,
-            start: TextPoint(sentence: bs.sentence, offset: 0),
-            end: TextPoint(sentence: bs.sentence, offset: u16Len)
+            section: section,
+            start: TextPoint(sentence: sentence, offset: 0),
+            end: TextPoint(sentence: sentence, offset: u16Len)
         )
-        _ = try? core.recordHeardSpans(bookId: bs.book, revision: rev, spans: [span])
+        _ = try? core.recordHeardSpans(bookId: book, revision: rev, spans: [span])
+    }
+
+    private func recordCompletedAlignedSentence(_ bs: BookSentence) {
+        let core = self.core
+        let book = bs.book
+        let section = bs.section
+        let sentence = bs.sentence
+        Task {
+            await Self.persistHeardSentence(core: core, book: book, section: section, sentence: sentence)
+        }
     }
 
     /// `time` from the file playing and how far into it.
@@ -988,19 +1003,59 @@ final class AudiobookPlayer {
 
     // MARK: Progress and time listened
 
+    @concurrent nonisolated private static func persistProgress(
+        core: YuyueCore,
+        bookID: String,
+        position: Position,
+        savedDelta: Double
+    ) async -> Error? {
+        if savedDelta > 0 {
+            try? core.audiobookAddSaved(bookId: bookID, seconds: savedDelta)
+        }
+        do {
+            try core.saveProgress(bookId: bookID, position: position)
+            return nil
+        } catch {
+            return error
+        }
+    }
+
+    @concurrent nonisolated private static func persistListenTime(
+        core: YuyueCore,
+        bookID: String,
+        section: UInt32,
+        seconds: UInt32,
+        day: String
+    ) async {
+        try? core.addTime(book: bookID, section: section, readSeconds: 0, listenSeconds: seconds, day: day)
+    }
+
     private func save(now: Bool = false) {
         guard !abandoned, recording != nil else { return }
         savedAt = Date()
-        if unsavedSaving > 0 {
-            try? core.audiobookAddSaved(bookId: bookID, seconds: unsavedSaving)
-            unsavedSaving = 0
+        let savedDelta = unsavedSaving
+        if savedDelta > 0 { unsavedSaving = 0 }
+        let pos = position(at: time)
+        if now {
+            if savedDelta > 0 {
+                try? core.audiobookAddSaved(bookId: bookID, seconds: savedDelta)
+            }
+            do {
+                try core.saveProgress(bookId: bookID, position: pos)
+            } catch {
+                failure = Library.message(for: error)
+            }
+            library.reload()
+            return
         }
-        do {
-            try core.saveProgress(bookId: bookID, position: position(at: time))
-        } catch {
-            failure = Library.message(for: error)
+        let core = self.core
+        let bookID = self.bookID
+        Task { [weak self] in
+            let err = await Self.persistProgress(core: core, bookID: bookID, position: pos, savedDelta: savedDelta)
+            if let err, let self {
+                self.failure = Library.message(for: err)
+            }
         }
-        if now { library.reload() }
     }
 
     private func listened(stopping: Bool = false) {
@@ -1008,7 +1063,18 @@ final class AudiobookPlayer {
         if let since = listenSince {
             let seconds = now.timeIntervalSince(since)
             if seconds > 0, seconds < 600 {
-                try? core.addTime(book: bookID, section: UInt32(chapter), readSeconds: 0, listenSeconds: UInt32(seconds.rounded()), day: Notes.today)
+                let sec = UInt32(chapter)
+                let rounded = UInt32(seconds.rounded())
+                let day = Notes.today
+                if stopping {
+                    try? core.addTime(book: bookID, section: sec, readSeconds: 0, listenSeconds: rounded, day: day)
+                } else {
+                    let core = self.core
+                    let bookID = self.bookID
+                    Task {
+                        await Self.persistListenTime(core: core, bookID: bookID, section: sec, seconds: rounded, day: day)
+                    }
+                }
             }
         }
         listenSince = isPlaying && !stopping ? now : nil

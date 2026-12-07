@@ -686,8 +686,11 @@ final class PageTurnSound {
 
     fileprivate func makeWavPlayer(_ data: Data, volume: Double) -> AVAudioPlayer? {
         #if os(iOS)
-        // Respect hardware mute switch and never interrupt other apps' audio.
-        try? AVAudioSession.sharedInstance().setCategory(.ambient, options: [.mixWithOthers])
+        // Respect hardware mute switch and never interrupt other apps' audio; avoid redundant audio HAL IPC on every turn.
+        let session = AVAudioSession.sharedInstance()
+        if session.category != .ambient || !session.categoryOptions.contains(.mixWithOthers) {
+            try? session.setCategory(.ambient, options: [.mixWithOthers])
+        }
         #endif
         guard let player = try? AVAudioPlayer(data: data) else { return nil }
         let clamped = min(PageTurnPrefs.volumeRange.upperBound, max(PageTurnPrefs.volumeRange.lowerBound, volume))

@@ -17,11 +17,13 @@ final class ReaderModel {
         didSet {
             cachedTocChapters = nil
             cachedUnitPrefix = nil
+            cachedProgressNav = nil
         }
     }
     @ObservationIgnored var cachedTocChapters: [TocChapter]?
     /// Prefix sums of `units` for `linear && kind == .text` sections: `prefix[i]` = total units in sections `< i`.
     @ObservationIgnored var cachedUnitPrefix: (prefix: [Double], total: Double)?
+    @ObservationIgnored var cachedProgressNav: (navigable: [TocChapter], starts: [Double], segments: [ProgressSegment])?
     private(set) var settings: ReaderSettings
     /// Whether this book keeps settings of its own (只用于这本书).
     private(set) var ownSettings = false
@@ -1386,7 +1388,7 @@ final class ReaderModel {
             try? await Task.sleep(for: .milliseconds(300))
             guard !Task.isCancelled, let self else { return }
             self.saving = nil
-            if let latest = self.saved { self.write(latest) }
+            if let latest = self.saved { self.writeAsync(latest) }
         }
     }
 
@@ -1396,6 +1398,29 @@ final class ReaderModel {
         saving.cancel()
         self.saving = nil
         if let saved { write(saved) }
+    }
+
+    @concurrent nonisolated private static func persistProgress(core: YuyueCore, bookID: String, position: Position) async -> (error: Error?, latestFraction: Double?) {
+        do {
+            try core.saveProgress(bookId: bookID, position: position)
+            let frac = (try? core.latestProgress(bookId: bookID))?.fraction
+            return (nil, frac)
+        } catch {
+            return (error, nil)
+        }
+    }
+
+    private func writeAsync(_ position: Position) {
+        let core = self.core
+        let bookID = self.bookID
+        Task { [weak self] in
+            let res = await Self.persistProgress(core: core, bookID: bookID, position: position)
+            guard let self, !self.retired else { return }
+            if let error = res.error {
+                self.failure = Library.message(for: error)
+            }
+            self.askIfFinished(fractionOverride: res.latestFraction)
+        }
     }
 
     private func write(_ position: Position) {
@@ -1410,12 +1435,13 @@ final class ReaderModel {
     /// 读完了？: at the very end, once a reading, ask rather than mark it 读过 unasked.
     var askingFinished = false
 
-    private func askIfFinished(atEnd: Bool = false) {
+    private func askIfFinished(atEnd: Bool = false, fractionOverride: Double? = nil) {
         let key = "finishAsked.\(bookID)"
         guard !askingFinished, !UserDefaults.standard.bool(forKey: key),
               let book = library?.book(bookID), book.status != .finished, book.format != .audio else { return }
         if !atEnd {
-            guard let fraction = (try? core.latestProgress(bookId: bookID))?.fraction, fraction >= 0.995 else { return }
+            let fraction = fractionOverride ?? (try? core.latestProgress(bookId: bookID))?.fraction
+            guard let fraction, fraction >= 0.995 else { return }
         }
         UserDefaults.standard.set(true, forKey: key)
         askingFinished = true
@@ -1474,14 +1500,24 @@ extension ReaderModel: ReaderPagerDelegate {
             pendingCoverageReturn = nil
         }
         if let revision = textRevisionDigest {
-            guard let generation = try? core.readCoverageGeneration(bookId: bookID, revision: revision) else { return }
-            enqueueReadSpans(spans, revision: revision, generation: generation)
+            let core = self.core
+            let bookID = self.bookID
+            let expectedEpoch = self.textRevisionEpoch
+            Task { [weak self] in
+                let generation = await Self.fetchReadCoverageGeneration(core: core, bookID: bookID, revision: revision)
+                guard let self, !self.retired, self.textRevisionEpoch == expectedEpoch, let generation else { return }
+                self.enqueueReadSpans(spans, revision: revision, generation: generation)
+            }
         } else {
             if deferredReadSpans.count < 128 {
                 deferredReadSpans.append(contentsOf: spans)
             }
             warmTextRevisionIfNeeded()
         }
+    }
+
+    @concurrent nonisolated private static func fetchReadCoverageGeneration(core: YuyueCore, bookID: String, revision: String) async -> String? {
+        try? core.readCoverageGeneration(bookId: bookID, revision: revision)
     }
 
     func pager(_ pager: ReaderPager, chapterSummaryAction action: String, section: UInt32) {

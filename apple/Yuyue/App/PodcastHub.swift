@@ -1972,22 +1972,60 @@ final class PodcastHub {
         guard let id = activeIssueID else { return }
         let sents = sentences(for: id)
         guard !sents.isEmpty else { return }
-        var firstSpoken: MagazineSentence?
-        var hit: MagazineSentence?
-        var lastPassed: MagazineSentence?
-        for s in sents where s.skipReason == nil {
-            if firstSpoken == nil { firstSpoken = s }
-            if currentTime >= s.t0 && currentTime <= s.t1 {
-                hit = s
-                break
+        let t = currentTime
+        // O(1) fast path: most 60ms ticks stay inside the already-active sentence.
+        if let curID = activeSentenceID,
+           let curIdx = sents.firstIndex(where: { $0.id == curID }) {
+            let cur = sents[curIdx]
+            if cur.skipReason == nil && t >= cur.t0 && t <= cur.t1 {
+                return
             }
-            if currentTime >= s.t0 {
-                lastPassed = s
+            if curIdx + 1 < sents.count {
+                let next = sents[curIdx + 1]
+                if next.skipReason == nil && t >= next.t0 && t <= next.t1 {
+                    activeSentenceID = next.id
+                    return
+                }
             }
         }
-        if let chosen = hit ?? lastPassed ?? firstSpoken, activeSentenceID != chosen.id {
+        // Binary search by t0 (sentences are ordered chronologically), scanning nearby for skipReason == nil.
+        var lo = 0
+        var hi = sents.count - 1
+        var best = -1
+        while lo <= hi {
+            let mid = lo + ((hi - lo) >> 1)
+            if sents[mid].t0 <= t {
+                best = mid
+                lo = mid + 1
+            } else {
+                hi = mid - 1
+            }
+        }
+        var chosen: MagazineSentence?
+        if best >= 0 {
+            for idx in stride(from: best, through: 0, by: -1) {
+                let s = sents[idx]
+                if s.skipReason == nil {
+                    chosen = s
+                    break
+                }
+            }
+        }
+        if chosen == nil {
+            chosen = sents.first(where: { $0.skipReason == nil })
+        }
+        if let chosen, activeSentenceID != chosen.id {
             activeSentenceID = chosen.id
         }
+    }
+
+    @concurrent nonisolated private static func persistPodcastPlayback(
+        core: YuyueCore,
+        issueID: String,
+        positionSec: Double,
+        durationSec: UInt32?
+    ) async {
+        try? core.podcastSavePlayback(issueId: issueID, positionSec: positionSec, durationSec: durationSec)
     }
 
     private func savePlaybackProgress(force: Bool) {
@@ -1995,7 +2033,15 @@ final class PodcastHub {
         if !force && Date().timeIntervalSince(lastSavedPositionAt) < 4 { return }
         lastSavedPositionAt = .now
         let dur = duration > 0 ? UInt32(duration.rounded()) : nil
-        try? core.podcastSavePlayback(issueId: id, positionSec: currentTime, durationSec: dur)
+        let pos = currentTime
+        if force {
+            try? core.podcastSavePlayback(issueId: id, positionSec: pos, durationSec: dur)
+        } else {
+            let core = self.core
+            Task {
+                await Self.persistPodcastPlayback(core: core, issueID: id, positionSec: pos, durationSec: dur)
+            }
+        }
     }
 
     private func handleIssueFinished() {

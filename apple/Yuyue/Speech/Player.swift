@@ -405,13 +405,8 @@ final class Player {
             MainActor.assumeIsolated { self?.extendSleep() }
         })
         #endif
-        if let ctx = LiveVoiceModel.context, KokoroModel.installed(ctx.dataDir) {
-            let coreRef = ctx.core
-            let dirRef = ctx.dataDir
-            Task.detached(priority: .utility) {
-                await KokoroEngine.shared.prewarm(core: coreRef, dataDir: dirRef)
-            }
-        }
+        // Kokoro ONNX weights (~168MB) are loaded lazily when the user actually plays with a Kokoro voice
+        // instead of eagerly on every book open.
     }
 
     @ObservationIgnored private var ttsTrackedForRun = false

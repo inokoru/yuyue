@@ -232,14 +232,14 @@ struct PhoneShelf: View {
         }
         .task(id: foldedKinds.contains(.notes) ? library.books.map(\.id) : []) {
             guard foldedKinds.contains(.notes) else { return }
-            let raw = await NotedBook.loadRaw(core: library.core, books: library.books)
-            noteCounts = (raw.reduce(0) { $0 + $1.2.count }, raw.count)
+            noteCounts = await Self.loadNoteCounts(core: library.core, availableIDs: Set(library.books.filter(\.available).map(\.id)))
         }
         .onReceive(NotificationCenter.default.publisher(for: .notesChanged)) { _ in
             guard foldedKinds.contains(.notes) else { return }
+            let core = library.core
+            let availableIDs = Set(library.books.filter(\.available).map(\.id))
             Task {
-                let raw = await NotedBook.loadRaw(core: library.core, books: library.books)
-                noteCounts = (raw.reduce(0) { $0 + $1.2.count }, raw.count)
+                noteCounts = await Self.loadNoteCounts(core: core, availableIDs: availableIDs)
             }
         }
         .sheet(isPresented: $feedbackShown) {
@@ -1241,6 +1241,20 @@ struct PhoneShelf: View {
             .contentShape(.rect)
         }
         .buttonStyle(YYPressStyle(scale: 0.96))
+    }
+
+    @concurrent nonisolated private static func loadNoteCounts(
+        core: YuyueCore,
+        availableIDs: Set<String>
+    ) async -> (marks: Int, books: Int) {
+        let counts = (try? core.markCounts()) ?? [:]
+        var marks = 0
+        var books = 0
+        for (id, count) in counts where count > 0 && availableIDs.contains(id) {
+            marks += Int(count)
+            books += 1
+        }
+        return (marks, books)
     }
 
     private func stopSelecting() {

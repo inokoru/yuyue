@@ -1301,6 +1301,10 @@ private struct CompanionFloatingWindowHost<Content: View>: NSViewRepresentable {
         private var appObservers: [NSObjectProtocol] = []
         private var lastAppliedRevision: Int = -1
         private var wasShowing: Bool = false
+        private weak var lastRootModel: ReaderModel?
+        private var lastRootPaper: YYPaper?
+        private var lastRootTintID: String?
+        private var lastRootFlatMode: Bool?
 
         func attachReaderWindow(_ window: NSWindow?) {
             if readerWindow !== window {
@@ -1332,24 +1336,37 @@ private struct CompanionFloatingWindowHost<Content: View>: NSViewRepresentable {
                 layout.readerWindow = readerWindow
             }
 
-            let root = AnyView(
-                CompanionFloatingWindowRoot(
-                    layout: layout,
-                    model: model,
-                    paper: paper,
-                    tint: tint,
-                    flatMode: flatMode,
-                    content: content
-                )
-            )
-
             let shouldShow = layout.isFloatingWindowActive && readerWindow != nil && !(readerWindow?.isMiniaturized ?? false)
             if shouldShow {
                 let p = ensurePanel()
                 p.onRequestClose = onClose
-                p.appearance = NSAppearance(named: paper.isDark ? .darkAqua : .aqua)
+                let appearanceName: NSAppearance.Name = paper.isDark ? .darkAqua : .aqua
+                if p.appearance?.name != appearanceName {
+                    p.appearance = NSAppearance(named: appearanceName)
+                }
                 p.tidyChrome()
-                hosting?.rootView = root
+
+                let needsRootUpdate = !wasShowing
+                    || lastRootModel !== model
+                    || lastRootPaper != paper
+                    || lastRootTintID != tint.id
+                    || lastRootFlatMode != flatMode
+                if needsRootUpdate {
+                    lastRootModel = model
+                    lastRootPaper = paper
+                    lastRootTintID = tint.id
+                    lastRootFlatMode = flatMode
+                    hosting?.rootView = AnyView(
+                        CompanionFloatingWindowRoot(
+                            layout: layout,
+                            model: model,
+                            paper: paper,
+                            tint: tint,
+                            flatMode: flatMode,
+                            content: content
+                        )
+                    )
+                }
 
                 if !wasShowing || lastAppliedRevision != layout.floatingFrameRevision {
                     lastAppliedRevision = layout.floatingFrameRevision

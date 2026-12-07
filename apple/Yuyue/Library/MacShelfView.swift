@@ -64,7 +64,6 @@ struct MacShelfView: View {
     @State private var dropCollection: String?
     @State private var selectedBooks: Set<String> = []
     @State private var selectionAnchor: String?
-    @State private var hoveredBookID: String?
     @State private var batchPickingSheet = false
     @State private var shelfMarquee = MacMarqueeController()
     @FocusState private var nameFocused: Bool
@@ -1627,7 +1626,7 @@ struct MacShelfView: View {
 
     private func cell(_ book: BookSummary) -> some View {
         let isSelected = selectedBooks.contains(book.id)
-        let showCheck = isSelected || !selectedBooks.isEmpty || hoveredBookID == book.id
+        let hasAnySelection = !selectedBooks.isEmpty
         return Button { handleShelfBookTap(book) } label: {
             VStack(alignment: .leading, spacing: 0) {
                 BookCover(book: book)
@@ -1678,23 +1677,12 @@ struct MacShelfView: View {
             .contentShape(.rect)
         }
         .buttonStyle(YYPressStyle())
-        .overlay(alignment: .topLeading) {
-            if showCheck {
-                Button { toggleShelfBookSelection(book.id) } label: {
-                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                        .font(.yy(size: 16, weight: .semibold))
-                        .foregroundStyle(isSelected ? tint.accent : YYColor.t2)
-                        .background(YYColor.card.opacity(0.92), in: .circle)
-                        .padding(5)
-                        .contentShape(.circle)
-                }
-                .buttonStyle(.plain)
-                .transition(.opacity)
-            }
-        }
-        .onHover { over in
-            hoveredBookID = over ? book.id : (hoveredBookID == book.id ? nil : hoveredBookID)
-        }
+        .modifier(MacShelfHoverCheckModifier(
+            isSelected: isSelected,
+            alwaysShow: hasAnySelection,
+            accent: tint.accent,
+            onToggle: { toggleShelfBookSelection(book.id) }
+        ))
         .overlay(RightClickCatcher { showMenu(for: book, at: $0) })
         .draggable(BookDrag.payload(dragged: book.id, selected: selectedBooks)) {
             let dragCount = (selectedBooks.count > 1 && selectedBooks.contains(book.id)) ? selectedBooks.count : 1
@@ -2201,6 +2189,36 @@ struct MacShelfEmpty: View {
             Text(text).font(.yy(size: 12.5)).foregroundStyle(YYColor.t2)
         }
         .frame(maxWidth: .infinity, minHeight: 260)
+    }
+}
+
+/// Isolated per-cell hover state so sweeping the pointer across covers never invalidates all of `MacShelfView`.
+private struct MacShelfHoverCheckModifier: ViewModifier {
+    let isSelected: Bool
+    let alwaysShow: Bool
+    let accent: Color
+    let onToggle: () -> Void
+    @State private var isHovered = false
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(alignment: .topLeading) {
+                if isSelected || alwaysShow || isHovered {
+                    Button(action: onToggle) {
+                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                            .font(.yy(size: 16, weight: .semibold))
+                            .foregroundStyle(isSelected ? accent : YYColor.t2)
+                            .background(YYColor.card.opacity(0.92), in: .circle)
+                            .padding(5)
+                            .contentShape(.circle)
+                    }
+                    .buttonStyle(.plain)
+                    .transition(.opacity)
+                }
+            }
+            .onHover { over in
+                if isHovered != over { isHovered = over }
+            }
     }
 }
 #endif

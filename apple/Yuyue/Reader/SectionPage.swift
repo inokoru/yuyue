@@ -428,6 +428,40 @@ final class SchemeHandler: NSObject, WKURLSchemeHandler {
     }
 
     private static var appAssetCache: [String: Data] = [:]
+    private var activeTasks: [ObjectIdentifier: Task<Void, Never>] = [:]
+
+    private nonisolated enum FetchedResource: Sendable {
+        case html(String, ReaderSettings?)
+        case data(Data, String, Bool)
+        case notFound
+    }
+
+    @concurrent nonisolated private static func fetchBookResource(
+        core: YuyueCore,
+        bookID: String,
+        path: String,
+        geometry: PageGeometry,
+        fetchSettings: Bool
+    ) async -> FetchedResource {
+        switch core.serve(path: path, geometry: geometry) {
+        case .html(let body):
+            var settings: ReaderSettings?
+            if fetchSettings {
+                let own = (try? core.bookReaderSettings(bookId: bookID)) ?? nil
+                settings = own ?? (try? core.readerSettings())
+            }
+            return .html(body, settings)
+        case .file(let file, let mime):
+            if let data = try? Data(contentsOf: URL(filePath: file), options: .mappedIfSafe) {
+                return .data(data, mime, true)
+            }
+            return .notFound
+        case .bytes(let data, let mime):
+            return .data(data, mime, true)
+        case .notFound:
+            return .notFound
+        }
+    }
 
     func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
         guard let url = task.request.url else { return }
@@ -447,36 +481,46 @@ final class SchemeHandler: NSObject, WKURLSchemeHandler {
             return respond(task, url, data: data, mime: name.hasSuffix(".css") ? "text/css" : "text/javascript", cacheable: true)
         }
         guard let (core, bookID, geometry) = book else { return respond(task, url, status: 404) }
-        switch core.serve(path: path, geometry: geometry()) {
-        case .html(let body):
-            var html = body
-            if PaperAppearance.shared.follow {
-                let own = (try? core.bookReaderSettings(bookId: bookID)) ?? nil
-                let settings = own ?? (try? core.readerSettings()) ?? .standard
-                let resolved = PaperAppearance.shared.resolve(settings)
-                if resolved != PaperAppearance.shared.raw(settings) {
-                    html = PaperAppearance.shared.applyToHTML(html, resolved: resolved)
+        let geom = geometry()
+        let followPaper = PaperAppearance.shared.follow
+        let taskKey = ObjectIdentifier(task as AnyObject)
+        let work = Task { [weak self] in
+            let fetched = await Self.fetchBookResource(
+                core: core,
+                bookID: bookID,
+                path: path,
+                geometry: geom,
+                fetchSettings: followPaper
+            )
+            guard !Task.isCancelled, let self, self.activeTasks.removeValue(forKey: taskKey) != nil else { return }
+            switch fetched {
+            case .html(let body, let loadedSettings):
+                var html = body
+                if PaperAppearance.shared.follow {
+                    let settings = loadedSettings ?? .standard
+                    let resolved = PaperAppearance.shared.resolve(settings)
+                    if resolved != PaperAppearance.shared.raw(settings) {
+                        html = PaperAppearance.shared.applyToHTML(html, resolved: resolved)
+                    }
                 }
+                if EInk.on, let range = html.range(of: "<html ") {
+                    let attrs = EInk.grayscale ? #"data-yy-eink="1" data-yy-eink-gray="1" "# : #"data-yy-eink="1" "#
+                    html = html.replacingCharacters(in: range, with: "<html " + attrs)
+                }
+                self.respond(task, url, data: Data(html.utf8), mime: "text/html; charset=utf-8")
+            case .data(let data, let mime, let cacheable):
+                self.respond(task, url, data: data, mime: mime, cacheable: cacheable)
+            case .notFound:
+                self.respond(task, url, status: 404)
             }
-            if EInk.on, let range = html.range(of: "<html ") {
-                let attrs = EInk.grayscale ? #"data-yy-eink="1" data-yy-eink-gray="1" "# : #"data-yy-eink="1" "#
-                html = html.replacingCharacters(in: range, with: "<html " + attrs)
-            }
-            respond(task, url, data: Data(html.utf8), mime: "text/html; charset=utf-8")
-        case .file(let file, let mime):
-            if let data = try? Data(contentsOf: URL(filePath: file), options: .mappedIfSafe) {
-                respond(task, url, data: data, mime: mime, cacheable: true)
-            } else {
-                respond(task, url, status: 404)
-            }
-        case .bytes(let data, let mime):
-            respond(task, url, data: data, mime: mime, cacheable: true)
-        case .notFound:
-            respond(task, url, status: 404)
         }
+        activeTasks[taskKey] = work
     }
 
-    func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {}
+    func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {
+        let taskKey = ObjectIdentifier(task as AnyObject)
+        activeTasks.removeValue(forKey: taskKey)?.cancel()
+    }
 
     private func respond(_ task: any WKURLSchemeTask, _ url: URL, status: Int = 200, data: Data = Data(), mime: String = "text/plain", cacheable: Bool = false) {
         let cache = (cacheable && status == 200) ? "private, max-age=3600" : "no-store"

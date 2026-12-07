@@ -366,9 +366,28 @@ final class ReaderPager: PlatformView {
         arrange()
     }
 
+    private var prevSectionCache: [UInt32: UInt32?] = [:]
+    private var nextSectionCache: [UInt32: UInt32?] = [:]
+
+    private func cachedPreviousSection(of section: UInt32) -> UInt32? {
+        if let hit = prevSectionCache[section] { return hit }
+        let val = (try? core.previousSection(bookId: bookID, section: section, speech: false)) ?? nil
+        prevSectionCache[section] = val
+        return val
+    }
+
+    private func cachedNextSection(of section: UInt32) -> UInt32? {
+        if let hit = nextSectionCache[section] { return hit }
+        let val = (try? core.nextSection(bookId: bookID, section: section, speech: false)) ?? nil
+        nextSectionCache[section] = val
+        return val
+    }
+
     /// The words changed underneath (替换规则): loads the sections again, at the same place.
     func reload() {
         invalidateCurlSnapshots()
+        prevSectionCache.removeAll(keepingCapacity: true)
+        nextSectionCache.removeAll(keepingCapacity: true)
         guard let here = position ?? current?.section.map({ Position(section: $0, sentence: 0) }) else { return }
         current = nil
         open(section: here.section, target: .sentence(Int(here.sentence)))
@@ -378,17 +397,18 @@ final class ReaderPager: PlatformView {
     private func loadNeighbours() {
         guard let current, let section = current.section else { return }
         var wanted: [SectionPage] = []
-        if let previous = try? core.previousSection(bookId: bookID, section: section, speech: false) {
+        if let previous = cachedPreviousSection(of: section) {
             wanted.append(page(for: previous, target: .end))
         }
         wanted.append(current)
-        if let next = try? core.nextSection(bookId: bookID, section: section, speech: false) {
+        if let next = cachedNextSection(of: section) {
             wanted.append(page(for: next, target: .start))
         }
         for slot in slots where !wanted.contains(where: { $0 === slot }) { recycle(slot) }
         slots = wanted
         arrange()
-        for slot in slots { syncContinuousNeighbors(for: slot) }
+        // Only mount continuous preview iframes on the active current WebView (avoids 6-18 offscreen iframes).
+        syncContinuousNeighbors(for: current)
         // The section just left keeps the page it was on; turning back into it starts at its edge.
         for slot in slots { join(slot) }
     }
@@ -397,9 +417,7 @@ final class ReaderPager: PlatformView {
         var urls: [String] = []
         var cursor = section
         for _ in 0..<limit {
-            let step = forward
-                ? (try? core.nextSection(bookId: bookID, section: cursor, speech: false))
-                : (try? core.previousSection(bookId: bookID, section: cursor, speech: false))
+            let step = forward ? cachedNextSection(of: cursor) : cachedPreviousSection(of: cursor)
             guard let nextSec = step, nextSec != cursor else { break }
             urls.append("\(nextSec).html?yy-preview=1")
             cursor = nextSec
@@ -428,9 +446,9 @@ final class ReaderPager: PlatformView {
         guard mode == .scrolled, let section = current?.section else { return false }
         switch edge {
         case .previous:
-            return (try? core.previousSection(bookId: bookID, section: section, speech: false)) != nil
+            return cachedPreviousSection(of: section) != nil
         case .next:
-            return (try? core.nextSection(bookId: bookID, section: section, speech: false)) != nil
+            return cachedNextSection(of: section) != nil
         }
     }
 
@@ -570,7 +588,7 @@ final class ReaderPager: PlatformView {
                 let arrived = await page.settle()
                 if arrived {
                     sendInk(to: page)
-                    if mode == .scrolled { syncContinuousNeighbors(for: page) }
+                    if mode == .scrolled, page === current { syncContinuousNeighbors(for: page) }
                 } else {
                     // Laid out again, a neighbour may have moved off its joining page.
                     join(page)
@@ -1054,16 +1072,26 @@ final class ReaderPager: PlatformView {
     /// The lines last drawn per section: a click on a bubble says which by its place in the list.
     private var bubbleLines: [UInt32: [BubbleLine]] = [:]
 
+    @concurrent nonisolated private static func fetchBubbles(core: YuyueCore, bookID: String, section: UInt32) async -> [BubbleLine] {
+        (try? core.sectionBubbles(bookId: bookID, section: section)) ?? []
+    }
+
     private func sendBubbles(to page: SectionPage) {
         guard let section = page.section else { return }
         guard bubbles else { return page.call("yy.setBubbles(null)") }
-        let got = (try? core.sectionBubbles(bookId: bookID, section: section)) ?? []
-        bubbleLines[section] = got
-        let lines = got.map { l -> [String: Any] in
-            ["first": Int(l.first), "last": Int(l.last), "start": Int(l.start), "end": Int(l.end), "who": l.who ?? NSNull(),
-             "avatar": l.avatar, "color": l.color, "right": l.right, "choices": l.choices]
+        let core = self.core
+        let bookID = self.bookID
+        let gen = page.generation
+        Task { [weak self, weak page] in
+            let got = await Self.fetchBubbles(core: core, bookID: bookID, section: section)
+            guard let self, let page, self.bubbles, page.section == section, page.generation == gen else { return }
+            self.bubbleLines[section] = got
+            let lines = got.map { l -> [String: Any] in
+                ["first": Int(l.first), "last": Int(l.last), "start": Int(l.start), "end": Int(l.end), "who": l.who ?? NSNull(),
+                 "avatar": l.avatar, "color": l.color, "right": l.right, "choices": l.choices]
+            }
+            page.call("yy.setBubbles(l)", ["l": lines])
         }
-        page.call("yy.setBubbles(l)", ["l": lines])
     }
 
     // MARK: 每章摘要
@@ -1141,27 +1169,37 @@ final class ReaderPager: PlatformView {
         slots.forEach(sendColorLayers)
     }
 
+    @concurrent nonisolated private static func fetchColorLayers(core: YuyueCore, bookID: String, section: UInt32) async -> [SectionColorLayer] {
+        (try? core.sectionColorLayers(bookId: bookID, section: section)) ?? []
+    }
+
     private func sendColorLayers(to page: SectionPage) {
         guard let section = page.section else { return }
-        let layers = (try? core.sectionColorLayers(bookId: bookID, section: section)) ?? []
-        let payload: [[String: Any]] = layers.map { layer in
-            [
-                "id": layer.ruleId,
-                "lightColor": layer.lightColor,
-                "darkColor": layer.darkColor,
-                "lightBg": layer.lightBg,
-                "darkBg": layer.darkBg,
-                "style": layer.style.css,
-                "priority": Int(layer.priority),
-                "spans": layer.spans.map { sp in
-                    [
-                        "start": ["s": Int(sp.startSentence), "o": Int(sp.startOffset)],
-                        "end": ["s": Int(sp.endSentence), "o": Int(sp.endOffset)],
-                    ]
-                },
-            ]
+        let core = self.core
+        let bookID = self.bookID
+        let gen = page.generation
+        Task { [weak page] in
+            let layers = await Self.fetchColorLayers(core: core, bookID: bookID, section: section)
+            guard let page, page.section == section, page.generation == gen else { return }
+            let payload: [[String: Any]] = layers.map { layer in
+                [
+                    "id": layer.ruleId,
+                    "lightColor": layer.lightColor,
+                    "darkColor": layer.darkColor,
+                    "lightBg": layer.lightBg,
+                    "darkBg": layer.darkBg,
+                    "style": layer.style.css,
+                    "priority": Int(layer.priority),
+                    "spans": layer.spans.map { sp in
+                        [
+                            "start": ["s": Int(sp.startSentence), "o": Int(sp.startOffset)],
+                            "end": ["s": Int(sp.endSentence), "o": Int(sp.endOffset)],
+                        ]
+                    },
+                ]
+            }
+            page.call("yy.setColorLayers(c)", ["c": payload])
         }
-        page.call("yy.setColorLayers(c)", ["c": payload])
     }
 
     /// Marks where `query` turns up; `current` in the solid colour. nil clears.
