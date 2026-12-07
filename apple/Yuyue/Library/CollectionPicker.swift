@@ -7,8 +7,21 @@ import YuyueCore
 /// has yet can be made into a collection with the book already in it.
 struct CollectionPicker: View {
     let library: Library
-    let bookID: String
+    let bookIDs: [String]
     var close: () -> Void = {}
+
+    init(library: Library, bookID: String, close: @escaping () -> Void = {}) {
+        self.library = library
+        self.bookIDs = [bookID]
+        self.close = close
+    }
+
+    init(library: Library, bookIDs: [String], close: @escaping () -> Void = {}) {
+        self.library = library
+        var seen: Set<String> = []
+        self.bookIDs = bookIDs.filter { seen.insert($0).inserted }
+        self.close = close
+    }
 
     @State private var query = ""
     @State private var searching = false
@@ -22,7 +35,14 @@ struct CollectionPicker: View {
     private enum Focus { case list, field }
     private let tint = YYTint.standard
 
-    private var book: BookSummary? { library.books.first { $0.id == bookID } }
+    private var books: [BookSummary] {
+        let idSet = Set(bookIDs)
+        return library.books.filter { idSet.contains($0.id) }
+    }
+
+    private var book: BookSummary? { books.first }
+
+    private var isBatch: Bool { bookIDs.count > 1 }
 
     var body: some View {
         VStack(spacing: 12) {
@@ -44,7 +64,7 @@ struct CollectionPicker: View {
         .focused($focus, equals: .list)
         .onKeyPress(phases: .down) { key(press: $0) }
         .onAppear {
-            let mine = Set(book?.collections ?? [])
+            let mine: Set<String> = Set(books.flatMap(\.collections))
             inside = library.collections.filter { mine.contains($0.id) }.map(\.id)
             others = library.collections.filter { !mine.contains($0.id) }.sorted { $0.usedAt > $1.usedAt }.map(\.id)
             focus = .list
@@ -71,7 +91,7 @@ struct CollectionPicker: View {
                     .font(.yy(size: 13, weight: .semibold))
                     .foregroundStyle(YYColor.t1)
                     .lineLimit(1)
-                Text(book?.title ?? "")
+                Text(isBatch ? String(localized: "已选 \(bookIDs.count) 本") : (book?.title ?? ""))
                     .font(.yy(size: 10.5))
                     .foregroundStyle(YYColor.t3)
                     .lineLimit(1)
@@ -189,7 +209,7 @@ struct CollectionPicker: View {
                                 .font(.yy(size: 13, weight: .semibold))
                                 .foregroundStyle(tint.accent)
                                 .lineLimit(1)
-                            Text("建好就把这本书放进去")
+                            Text(isBatch ? String(localized: "建好就把选中的书放进去") : String(localized: "建好就把这本书放进去"))
                                 .font(.yy(size: 11))
                                 .foregroundStyle(YYColor.t3)
                         }
@@ -227,7 +247,9 @@ struct CollectionPicker: View {
     }
 
     private func row(_ c: BookCollection, lit: Bool) -> some View {
-        let on = book?.collections.contains(c.id) == true
+        let memberCount = books.filter { $0.collections.contains(c.id) }.count
+        let allIn = !books.isEmpty && memberCount == books.count
+        let partial = memberCount > 0 && !allIn
         let matcher = NameMatcher(query)
         return Button { toggle(c) } label: {
             HStack(spacing: 12) {
@@ -242,8 +264,8 @@ struct CollectionPicker: View {
                         .foregroundStyle(YYColor.t3)
                 }
                 Spacer(minLength: 0)
-                if on {
-                    Image(systemName: "checkmark")
+                if allIn || partial {
+                    Image(systemName: allIn ? "checkmark" : "minus")
                         .font(.yy(size: 13, weight: .semibold))
                         .foregroundStyle(tint.accent)
                         .transition(YYMotion.reduce ? .opacity : .scale(scale: 0.92).combined(with: .opacity))
@@ -257,8 +279,8 @@ struct CollectionPicker: View {
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 ? c.id : (hovered == c.id ? nil : hovered) }
-        .accessibilityAddTraits(on ? .isSelected : [])
-        .accessibilityHint(on ? String(localized: "点击从此合集移除") : String(localized: "点击加入此合集"))
+        .accessibilityAddTraits(allIn ? .isSelected : [])
+        .accessibilityHint(allIn ? String(localized: "点击从此合集移除") : String(localized: "点击加入此合集"))
     }
 
     private func tile(_ symbol: String, background: Color, color: Color) -> some View {
@@ -298,14 +320,20 @@ struct CollectionPicker: View {
     // MARK: Actions
 
     private func toggle(_ c: BookCollection) {
-        let on = book?.collections.contains(c.id) == true
+        let allIn = !books.isEmpty && books.allSatisfy { $0.collections.contains(c.id) }
+        let targetInside = !allIn
         withAnimation(YYMotion.layout) {
-            library.setBook(bookID, in: c.id, !on)
+            for id in bookIDs {
+                library.setBook(id, in: c.id, targetInside)
+            }
         }
     }
 
     private func create() {
-        guard canCreate, let id = library.createCollection(name, with: bookID) else { return }
+        guard canCreate, let first = bookIDs.first, let id = library.createCollection(name, with: first) else { return }
+        for extra in bookIDs.dropFirst() {
+            library.setBook(extra, in: id, true)
+        }
         inside.append(id)
         query = ""
         searching = false

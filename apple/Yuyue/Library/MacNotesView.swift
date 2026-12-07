@@ -26,6 +26,8 @@ struct MacNotesView: View {
     @State private var anchorID: String?
     @State private var confirmingDelete = false
     @State private var showingStylePicker = false
+    @State private var notesMarquee = MacMarqueeController()
+    @State private var marqueeNotesWasSelecting = false
 
     private struct EditingMark: Identifiable {
         let id: String
@@ -73,8 +75,10 @@ struct MacNotesView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
                         chips(for: allMarks).padding(.bottom, 4)
+                            .marqueeExcluded(id: "timeline-chips", in: notesMarquee)
                         if let deck, !deck.items.isEmpty || deck.doneToday > 0 {
                             ReviewDeckCard(review: deck, library: library) { reviewing = deck }
+                                .marqueeExcluded(id: "review-deck", in: notesMarquee)
                         }
                         byDay
                     }
@@ -82,7 +86,28 @@ struct MacNotesView: View {
                     .padding(.trailing, 28)
                     .padding(.top, 2)
                     .padding(.bottom, 28)
+                    .marqueeContent(notesMarquee)
                 }
+                .marqueeViewport(
+                    notesMarquee,
+                    tint: tint,
+                    isEnabled: !byBook
+                        && reviewing == nil
+                        && sharing == nil
+                        && writing == nil
+                        && !confirmingDelete
+                        && !showingStylePicker,
+                    currentSelection: { selected },
+                    onBegin: { beginNotesMarquee() },
+                    onUpdate: { selected = $0 },
+                    onFinish: { finishNotesMarquee($0) },
+                    onCancel: { cancelNotesMarquee($0) },
+                    onSelectAll: {
+                        if selecting && !visibleEntries.isEmpty {
+                            toggleSelectAll()
+                        }
+                    }
+                )
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -91,9 +116,17 @@ struct MacNotesView: View {
         .yyHideWindowToolbarChrome()
         .task(id: library.books.map(\.id)) { load() }
         .onReceive(NotificationCenter.default.publisher(for: .notesChanged)) { _ in load() }
-        .onChange(of: byBook) { stopSelecting() }
+        .onChange(of: byBook) {
+            notesMarquee.itemFrames.removeAll()
+            notesMarquee.excludedFrames.removeAll()
+            stopSelecting()
+        }
         .onChange(of: only) { stopSelecting() }
-        .onChange(of: chosen) { stopSelecting() }
+        .onChange(of: chosen) {
+            notesMarquee.itemFrames.removeAll()
+            notesMarquee.excludedFrames.removeAll()
+            stopSelecting()
+        }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if selecting { selectionDock }
         }
@@ -215,11 +248,36 @@ struct MacNotesView: View {
     }
 
     private func stopSelecting() {
+        notesMarquee.selectionRect = nil
         withAnimation(YYMotion.layout) {
             selecting = false
             selected = []
             anchorID = nil
         }
+    }
+
+    private func beginNotesMarquee() {
+        marqueeNotesWasSelecting = selecting
+        if !selecting {
+            selecting = true
+        }
+    }
+
+    private func finishNotesMarquee(_ finalSel: Set<String>) {
+        selected = finalSel
+        if finalSel.isEmpty {
+            anchorID = nil
+            if !marqueeNotesWasSelecting {
+                selecting = false
+            }
+        } else if anchorID == nil || !finalSel.contains(anchorID ?? "") {
+            anchorID = visibleEntries.map { noteKey($0.0, $0.1) }.first { finalSel.contains($0) }
+        }
+    }
+
+    private func cancelNotesMarquee(_ restore: Set<String>) {
+        selected = restore
+        selecting = marqueeNotesWasSelecting
     }
 
     private func toggleSelection(_ key: String, extendRange: Bool = false) {
@@ -435,10 +493,33 @@ struct MacNotesView: View {
             }
             ScrollView {
                 if let n = notes.first(where: { $0.id == chosen }) {
-                    bookNotes(n).padding(.top, 4).padding(.bottom, 28)
+                    bookNotes(n)
+                        .padding(.top, 4)
+                        .padding(.bottom, 28)
+                        .marqueeContent(notesMarquee)
                 }
             }
             .scrollIndicators(.automatic)
+            .marqueeViewport(
+                notesMarquee,
+                tint: tint,
+                isEnabled: byBook
+                    && reviewing == nil
+                    && sharing == nil
+                    && writing == nil
+                    && !confirmingDelete
+                    && !showingStylePicker,
+                currentSelection: { selected },
+                onBegin: { beginNotesMarquee() },
+                onUpdate: { selected = $0 },
+                onFinish: { finishNotesMarquee($0) },
+                onCancel: { cancelNotesMarquee($0) },
+                onSelectAll: {
+                    if selecting && !visibleEntries.isEmpty {
+                        toggleSelectAll()
+                    }
+                }
+            )
         }
         .padding(.leading, 22)
         .padding(.trailing, 28)
@@ -521,7 +602,9 @@ struct MacNotesView: View {
                 smallButton(String(localized: "回顾"), "arrow.trianglehead.2.clockwise") { reviewing = Review(core: library.core, book: n.book) }
                 smallButton(String(localized: "打开书"), "book") { open(n, nil) }
             }
+            .marqueeExcluded(id: "book-notes-header", in: notesMarquee)
             chips(for: n.marks)
+                .marqueeExcluded(id: "book-notes-chips", in: notesMarquee)
             ForEach(chapters(n), id: \.0) { title, marks in
                 let chKeys = marks.map { noteKey(n, $0) }
                 VStack(alignment: .leading, spacing: 8) {
@@ -707,6 +790,7 @@ struct MacNotesView: View {
         .background(isPicked ? tint.soft : Color.clear, in: .rect(cornerRadius: 8))
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(.rect)
+        .marqueeItem(id: key, in: notesMarquee)
         .onTapGesture {
             let flags = NSEvent.modifierFlags
             if selecting || flags.contains(.command) || flags.contains(.shift) {

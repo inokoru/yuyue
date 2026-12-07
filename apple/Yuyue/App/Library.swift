@@ -361,6 +361,45 @@ final class Library {
         showStatusToast(book: book, to: status, previous: previous)
     }
 
+    /// Updates a batch of books to one reading status; Undo restores each book's previous status.
+    func setStatus(_ books: [BookSummary], _ status: ReadingStatus) {
+        let changed = books.filter { $0.status != status }
+        guard !changed.isEmpty else { return }
+        if changed.count == 1 {
+            setStatus(changed[0], status)
+            return
+        }
+        let snapshots = changed.map { (id: $0.id, previous: $0.status) }
+        run {
+            for snap in snapshots {
+                if status == .finished {
+                    try core.setFinished(book: snap.id, finished: true)
+                } else if snap.previous == .finished && status == .reading {
+                    try core.setFinished(book: snap.id, finished: false)
+                } else {
+                    try core.setStatus(book: snap.id, status: status)
+                }
+            }
+        }
+        show(Toast(
+            icon: status.symbol,
+            title: String(localized: "已将 \(changed.count) 本书标为「\(status.name)」"),
+            detail: ""
+        ) { [weak self] in
+            self?.run {
+                for snap in snapshots {
+                    if snap.previous == .finished {
+                        try self?.core.setFinished(book: snap.id, finished: true)
+                    } else if status == .finished && snap.previous == .reading {
+                        try self?.core.setFinished(book: snap.id, finished: false)
+                    } else {
+                        try self?.core.setStatus(book: snap.id, status: snap.previous)
+                    }
+                }
+            }
+        })
+    }
+
     private func showStatusToast(book: BookSummary, to status: ReadingStatus, previous: ReadingStatus) {
         let id = book.id
         show(Toast(

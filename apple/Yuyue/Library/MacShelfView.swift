@@ -62,6 +62,11 @@ struct MacShelfView: View {
     @State private var renamingPromptText = ""
     @State private var cameFromWall = false
     @State private var dropCollection: String?
+    @State private var selectedBooks: Set<String> = []
+    @State private var selectionAnchor: String?
+    @State private var hoveredBookID: String?
+    @State private var batchPickingSheet = false
+    @State private var shelfMarquee = MacMarqueeController()
     @FocusState private var nameFocused: Bool
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
@@ -156,6 +161,10 @@ struct MacShelfView: View {
         }
         .sheet(item: Binding(get: { pickingSheet.map(PickingID.init) }, set: { pickingSheet = $0?.id })) { p in
             CollectionPicker(library: library, bookID: p.id) { pickingSheet = nil }
+                .presentationBackground(YYColor.bg)
+        }
+        .sheet(isPresented: $batchPickingSheet) {
+            CollectionPicker(library: library, bookIDs: Array(selectedBooks)) { batchPickingSheet = false }
                 .presentationBackground(YYColor.bg)
         }
         .deletingRecord($deletingRecord, library: library)
@@ -294,6 +303,12 @@ struct MacShelfView: View {
         }
         .onChange(of: filter) { old, next in
             importMenuShown = false
+            selectedBooks = []
+            selectionAnchor = nil
+            batchPickingSheet = false
+            shelfMarquee.selectionRect = nil
+            shelfMarquee.itemFrames.removeAll()
+            shelfMarquee.excludedFrames.removeAll()
             UserDefaults.standard.set((next ?? .all).storageKey, forKey: ShelfFilter.prefKey)
             if case .collection = next, old != .collections {
                 // Navigated directly from the sidebar rather than the wall.
@@ -307,6 +322,15 @@ struct MacShelfView: View {
         .onChange(of: library.collections.map(\.id)) { _, ids in
             if case .collection(let id) = filter, !ids.contains(id) {
                 filter = .all
+            }
+        }
+        .onChange(of: library.books.map(\.id)) { _, ids in
+            let valid = Set(ids)
+            if !selectedBooks.isEmpty {
+                selectedBooks = selectedBooks.intersection(valid)
+            }
+            if let anchor = selectionAnchor, !valid.contains(anchor) {
+                selectionAnchor = nil
             }
         }
         .yyPrompt(
@@ -985,6 +1009,183 @@ struct MacShelfView: View {
         .padding(.trailing, 28)
     }
 
+    private var isBooksShelfFilter: Bool {
+        switch filter ?? .all {
+        case .all, .audio, .collection: true
+        default: false
+        }
+    }
+
+    private var orderedVisibleShelfBookIDs: [String] {
+        let currentReading = reading
+        let carded = Set(currentReading.map(\.id))
+        return currentReading.map(\.id) + shown.filter { !carded.contains($0.id) }.map(\.id)
+    }
+
+    private var pickedShelfBooks: [BookSummary] {
+        let idSet = selectedBooks
+        return shown.filter { idSet.contains($0.id) }
+    }
+
+    private func clearShelfSelection() {
+        withAnimation(YYMotion.quick) {
+            selectedBooks = []
+            selectionAnchor = nil
+        }
+    }
+
+    private func toggleShelfBookSelection(_ id: String, extendRange: Bool = false) {
+        withAnimation(YYMotion.quick) {
+            if extendRange {
+                let ids = MarqueeMath.rangeSelection(
+                    ordered: orderedVisibleShelfBookIDs,
+                    anchor: selectionAnchor,
+                    target: id
+                )
+                if NSEvent.modifierFlags.contains(.command) {
+                    selectedBooks.formUnion(ids)
+                } else {
+                    selectedBooks = Set(ids)
+                }
+                if selectionAnchor == nil { selectionAnchor = id }
+            } else {
+                if selectedBooks.contains(id) {
+                    selectedBooks.remove(id)
+                } else {
+                    selectedBooks.insert(id)
+                }
+                selectionAnchor = id
+            }
+        }
+    }
+
+    private func handleShelfBookTap(_ book: BookSummary) {
+        let flags = NSEvent.modifierFlags
+        if flags.contains(.command) || flags.contains(.shift) || !selectedBooks.isEmpty {
+            toggleShelfBookSelection(book.id, extendRange: flags.contains(.shift))
+            return
+        }
+        open(book, nil)
+    }
+
+    private func selectAllVisibleShelfBooks() {
+        let ids = orderedVisibleShelfBookIDs
+        guard !ids.isEmpty else { return }
+        withAnimation(YYMotion.quick) {
+            if selectedBooks.count == ids.count && Set(ids).isSubset(of: selectedBooks) {
+                selectedBooks = []
+                selectionAnchor = nil
+            } else {
+                selectedBooks = Set(ids)
+                selectionAnchor = ids.first
+            }
+        }
+    }
+
+    private func deleteSelectedShelfBooks() {
+        let targets = pickedShelfBooks
+        guard !targets.isEmpty else { return }
+        if targets.count == 1, let only = targets.first, only.hasRecord || only.record {
+            clearShelfSelection()
+            deletingRecord = only
+            return
+        }
+        let recordCount = targets.filter { $0.hasRecord || $0.record }.count
+        if recordCount > 0 {
+            confirming = YYConfirm(
+                title: String(localized: "删除选中的 \(targets.count) 本书？"),
+                message: String(localized: "其中 \(recordCount) 本包含阅读记录或笔记，删除后短时间内可撤销。"),
+                button: String(localized: "删除")
+            ) {
+                library.delete(targets)
+                clearShelfSelection()
+            }
+        } else {
+            library.delete(targets)
+            clearShelfSelection()
+        }
+    }
+
+    private var shelfSelectionDock: some View {
+        let items = pickedShelfBooks
+        let visibleCount = orderedVisibleShelfBookIDs.count
+        let allSelected = visibleCount > 0 && items.count == visibleCount
+        return HStack(spacing: 10) {
+            Text(String(localized: "已选 \(items.count) 本"))
+                .font(.yy(size: 12, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(YYColor.t1)
+            Rectangle().fill(YYColor.line).frame(width: 0.5, height: 16)
+            Button(allSelected ? String(localized: "取消全选") : String(localized: "全选 (\(visibleCount))")) {
+                selectAllVisibleShelfBooks()
+            }
+            .buttonStyle(.plain)
+            .font(.yy(size: 12))
+            .foregroundStyle(tint.accent)
+
+            Button {
+                batchPickingSheet = true
+            } label: {
+                Label("加入合集", systemImage: "rectangle.stack")
+                    .font(.yy(size: 12))
+                    .foregroundStyle(items.isEmpty ? YYColor.t3 : YYColor.t1)
+            }
+            .buttonStyle(.plain)
+            .disabled(items.isEmpty)
+
+            Menu {
+                ForEach(ReadingStatus.shelfOrder) { status in
+                    Button {
+                        library.setStatus(items, status)
+                        clearShelfSelection()
+                    } label: {
+                        Label(status.name, systemImage: status.symbol)
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "tag")
+                    Text("状态")
+                    Image(systemName: "chevron.up.chevron.down").font(.yy(size: 9, weight: .semibold))
+                }
+                .font(.yy(size: 12))
+                .foregroundStyle(items.isEmpty ? YYColor.t3 : YYColor.t1)
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .disabled(items.isEmpty)
+
+            Button {
+                deleteSelectedShelfBooks()
+            } label: {
+                Text(items.isEmpty ? String(localized: "删除") : String(localized: "删除 (\(items.count))"))
+                    .font(.yy(size: 12, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12).frame(height: 28)
+                    .background(items.isEmpty ? YYColor.danger.opacity(0.35) : YYColor.danger, in: .capsule)
+            }
+            .buttonStyle(.plain)
+            .disabled(items.isEmpty)
+
+            Button { clearShelfSelection() } label: {
+                Image(systemName: "xmark")
+                    .font(.yy(size: 11, weight: .semibold))
+                    .foregroundStyle(YYColor.t3)
+                    .frame(width: 24, height: 24)
+            }
+            .buttonStyle(.plain)
+            .help("退出多选 (Esc)")
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(YYColor.card, in: .capsule)
+        .overlay(Capsule().strokeBorder(YYColor.line, lineWidth: 0.5))
+        .yyShadow(scheme == .dark ? YYShadow.ringDark : YYShadow.ringLight)
+        .padding(.bottom, 16)
+        .transition(YYMotion.reduce ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+    }
+
     private var main: some View {
         let currentShown = shown
         let currentAllReading = allReading
@@ -1013,18 +1214,21 @@ struct MacShelfView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         mainHeader
+                            .marqueeExcluded(id: "main-header", in: shelfMarquee)
 
                         if !library.imports.isEmpty {
                             MacImportCard(library: library, tint: tint) { id in reveal(id) }
                                 .padding(.leading, 22)
                                 .padding(.trailing, 28)
                                 .padding(.bottom, 18)
+                                .marqueeExcluded(id: "import-card", in: shelfMarquee)
                                 .transition(.opacity.combined(with: .move(edge: .top)))
                         }
 
                         if !currentReading.isEmpty {
                             VStack(alignment: .leading, spacing: 0) {
                                 readingHeader(count: currentAllReading.count)
+                                    .marqueeExcluded(id: "reading-header", in: shelfMarquee)
                                 Group {
                                     if currentReading.count == 1, let book = currentReading.first {
                                         // 暂时关闭封面取色染色，恢复浅色卡片；需要时改回 tinted: true
@@ -1069,6 +1273,7 @@ struct MacShelfView: View {
                                 }
                                 .padding(.horizontal, 2)
                                 .padding(.bottom, 14)
+                                .marqueeExcluded(id: "rest-header", in: shelfMarquee)
 
                                 if case .status(let s) = filter ?? .all {
                                     statusShelves(s, books)
@@ -1087,10 +1292,66 @@ struct MacShelfView: View {
                             .padding(.trailing, 28)
                         }
                     }
-                    .padding(.bottom, 80)
+                    .padding(.bottom, selectedBooks.isEmpty ? 80 : 120)
+                    .marqueeContent(shelfMarquee)
                 }
                 .scrollDisabled(menu != nil || importMenuShown)
+                .marqueeViewport(
+                    shelfMarquee,
+                    tint: tint,
+                    isEnabled: isBooksShelfFilter
+                        && menu == nil
+                        && !importMenuShown
+                        && dropCount == nil
+                        && renaming == nil
+                        && quick == nil,
+                    currentSelection: { selectedBooks },
+                    onUpdate: { next in
+                        selectedBooks = next
+                    },
+                    onFinish: { finalSel in
+                        selectedBooks = finalSel
+                        if finalSel.isEmpty {
+                            selectionAnchor = nil
+                        } else if selectionAnchor == nil || !finalSel.contains(selectionAnchor ?? "") {
+                            selectionAnchor = orderedVisibleShelfBookIDs.first { finalSel.contains($0) }
+                        }
+                    },
+                    onCancel: { restore in
+                        selectedBooks = restore
+                    },
+                    onEmptyClick: {
+                        if !selectedBooks.isEmpty {
+                            clearShelfSelection()
+                        }
+                    },
+                    onSelectAll: {
+                        selectAllVisibleShelfBooks()
+                    }
+                )
             }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !selectedBooks.isEmpty {
+                shelfSelectionDock
+            }
+        }
+        .onKeyPress(.escape) {
+            guard !selectedBooks.isEmpty else { return .ignored }
+            clearShelfSelection()
+            return .handled
+        }
+        .onKeyPress(.delete) {
+            guard !selectedBooks.isEmpty else { return .ignored }
+            deleteSelectedShelfBooks()
+            return .handled
+        }
+        .onKeyPress(.return) {
+            let targets = pickedShelfBooks
+            guard !targets.isEmpty else { return .ignored }
+            for b in targets { open(b, nil) }
+            clearShelfSelection()
+            return .handled
         }
         // The title sits level with the window's buttons, as in the shelf's design.
         .ignoresSafeArea(.container, edges: .top)
@@ -1204,22 +1465,43 @@ struct MacShelfView: View {
 
     /// One 在读 card with reveal ring and right-click / `···` menu wired.
     private func readingTile(_ book: BookSummary, tinted: Bool) -> some View {
-        ReadingCard(
+        let isSelected = selectedBooks.contains(book.id)
+        return ReadingCard(
             book: book,
             listening: library.listening == book.id,
             tinted: tinted,
             menuAt: { showMenu(for: book, at: $0) }
         ) { intent in
-            open(book, intent)
+            if intent == nil {
+                handleShelfBookTap(book)
+            } else {
+                open(book, intent)
+            }
         }
         .id(book.id)
         .overlay {
-            if revealed == book.id {
-                RoundedRectangle(cornerRadius: YYRadius.block).strokeBorder(tint.accent, lineWidth: 2.5).padding(-3)
+            if isSelected || revealed == book.id {
+                RoundedRectangle(cornerRadius: YYRadius.block)
+                    .strokeBorder(tint.accent, lineWidth: isSelected ? 2 : 2.5)
+                    .padding(-3)
                     .allowsHitTesting(false)
             }
         }
+        .overlay(alignment: .topLeading) {
+            if isSelected || !selectedBooks.isEmpty {
+                Button { toggleShelfBookSelection(book.id) } label: {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.yy(size: 16, weight: .semibold))
+                        .foregroundStyle(isSelected ? tint.accent : YYColor.t3)
+                        .background(YYColor.card.opacity(0.92), in: .circle)
+                        .padding(6)
+                        .contentShape(.circle)
+                }
+                .buttonStyle(.plain)
+            }
+        }
         .overlay(RightClickCatcher { showMenu(for: book, at: $0) })
+        .marqueeItem(id: book.id, in: shelfMarquee)
         .transition(.scale(scale: 0.96).combined(with: .opacity))
     }
 
@@ -1344,15 +1626,20 @@ struct MacShelfView: View {
     }
 
     private func cell(_ book: BookSummary) -> some View {
-        Button { open(book, nil) } label: {
+        let isSelected = selectedBooks.contains(book.id)
+        let showCheck = isSelected || !selectedBooks.isEmpty || hoveredBookID == book.id
+        return Button { handleShelfBookTap(book) } label: {
             VStack(alignment: .leading, spacing: 0) {
                 BookCover(book: book)
                     .opacity(book.available ? book.status.shelfCoverOpacity : 0.45)
                     // The cover lifts under the pointer.
                     .yyLift()
                     .overlay {
-                        if revealed == book.id {
-                            RoundedRectangle(cornerRadius: 4).strokeBorder(tint.accent, lineWidth: 2.5).padding(-4)
+                        if isSelected || revealed == book.id {
+                            RoundedRectangle(cornerRadius: 4)
+                                .strokeBorder(tint.accent, lineWidth: isSelected ? 2 : 2.5)
+                                .padding(-4)
+                                .allowsHitTesting(false)
                         }
                     }
                     .overlay(alignment: .bottomTrailing) {
@@ -1391,10 +1678,41 @@ struct MacShelfView: View {
             .contentShape(.rect)
         }
         .buttonStyle(YYPressStyle())
-        .overlay(RightClickCatcher { showMenu(for: book, at: $0) })
-        .draggable(book.id) {
-            BookCover(book: book).frame(width: 60)
+        .overlay(alignment: .topLeading) {
+            if showCheck {
+                Button { toggleShelfBookSelection(book.id) } label: {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.yy(size: 16, weight: .semibold))
+                        .foregroundStyle(isSelected ? tint.accent : YYColor.t2)
+                        .background(YYColor.card.opacity(0.92), in: .circle)
+                        .padding(5)
+                        .contentShape(.circle)
+                }
+                .buttonStyle(.plain)
+                .transition(.opacity)
+            }
         }
+        .onHover { over in
+            hoveredBookID = over ? book.id : (hoveredBookID == book.id ? nil : hoveredBookID)
+        }
+        .overlay(RightClickCatcher { showMenu(for: book, at: $0) })
+        .draggable(BookDrag.payload(dragged: book.id, selected: selectedBooks)) {
+            let dragCount = (selectedBooks.count > 1 && selectedBooks.contains(book.id)) ? selectedBooks.count : 1
+            ZStack(alignment: .topTrailing) {
+                BookCover(book: book).frame(width: 60)
+                if dragCount > 1 {
+                    Text("\(dragCount)")
+                        .font(.yy(size: 11, weight: .bold))
+                        .monospacedDigit()
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 6)
+                        .frame(minWidth: 20, minHeight: 20)
+                        .background(tint.accent, in: .capsule)
+                        .offset(x: 6, y: -6)
+                }
+            }
+        }
+        .marqueeItem(id: book.id, in: shelfMarquee)
         .accessibilityLabel("《\(book.title)》\(book.author.map { "，\($0)" } ?? "")，\(book.shelfNote)")
         .accessibilityAction(named: "更多") { showMenu(for: book, at: nil) }
     }

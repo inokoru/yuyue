@@ -272,7 +272,14 @@ struct ShelfDrop: DropDelegate {
                 files(got)
             } else {
                 var got: [String] = []
-                for p in texts { if let s = await Self.load(p, String.self) { got.append(s) } }
+                var seen: Set<String> = []
+                for p in texts {
+                    if let s = await Self.load(p, String.self) {
+                        for id in BookDrag.decode(s) where seen.insert(id).inserted {
+                            got.append(id)
+                        }
+                    }
+                }
                 books(got)
             }
         }

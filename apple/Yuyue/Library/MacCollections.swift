@@ -851,12 +851,35 @@ enum ShortAgo {
     }
 }
 
-/// The ids of books dragged from the shelf (each a cover's `draggable(book.id)`).
+/// The ids of books dragged from the shelf (single `book.id` or multi-book `yuyue-books:` payload).
 enum BookDrag {
+    static let multiPrefix = "yuyue-books:"
+
+    static func payload(dragged bookID: String, selected: Set<String>) -> String {
+        if selected.count > 1 && selected.contains(bookID) {
+            return multiPrefix + selected.sorted().joined(separator: "\n")
+        }
+        return bookID
+    }
+
+    static func decode(_ raw: String) -> [String] {
+        if raw.hasPrefix(multiPrefix) {
+            return raw.dropFirst(multiPrefix.count)
+                .split(separator: "\n")
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+        }
+        return raw.isEmpty ? [] : [raw]
+    }
+
     static func ids(_ providers: [NSItemProvider]) async -> [String] {
         var out: [String] = []
+        var seen: Set<String> = []
         for p in providers where p.canLoadObject(ofClass: String.self) {
-            if let s = await load(p) { out.append(s) }
+            guard let s = await load(p) else { continue }
+            for id in decode(s) where seen.insert(id).inserted {
+                out.append(id)
+            }
         }
         return out
     }

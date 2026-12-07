@@ -20431,6 +20431,22 @@
         }
       }
     },
+    "全选 (%lld)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select All (%lld)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全選 (%lld)"
+          }
+        }
+      }
+    },
     "全选本组" : {
       "localizations" : {
         "en" : {
@@ -21462,6 +21478,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "關閉（保持底欄原寬）"
+          }
+        }
+      }
+    },
+    "其中 %lld 本包含阅读记录或笔记，删除后短时间内可撤销。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld include reading records or notes. You can undo shortly after deleting."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "其中 %lld 本包含閱讀記錄或筆記，刪除後短時間內可復原。"
           }
         }
       }
@@ -23615,6 +23647,22 @@
         }
       }
     },
+    "删除 (%lld)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete (%lld)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刪除 (%lld)"
+          }
+        }
+      }
+    },
     "删除%@？" : {
       "localizations" : {
         "en" : {
@@ -24152,6 +24200,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "刪除這檔節目…"
+          }
+        }
+      }
+    },
+    "删除选中的 %lld 本书？" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete %lld selected books?"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刪除選中的 %lld 本書？"
           }
         }
       }
@@ -39526,6 +39590,22 @@
         }
       }
     },
+    "已将 %lld 本书标为「%@」" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Marked %lld books as \"%@\""
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已將 %lld 本書標為「%@」"
+          }
+        }
+      }
+    },
     "已将《%@》放上书桌" : {
       "localizations" : {
         "en" : {
@@ -42342,6 +42422,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "建好就把這本書放進去"
+          }
+        }
+      }
+    },
+    "建好就把选中的书放进去" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Selected books go in once it's made"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "建好就把選中的書放進去"
           }
         }
       }
