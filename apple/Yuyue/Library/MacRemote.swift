@@ -78,6 +78,7 @@ struct MacImportPopover: View {
     let tint: YYTint
     var width: CGFloat = 304
     let onImportLocal: () -> Void
+    var onLinkLocal: () -> Void = {}
     let onOpenSource: (RemoteSource) -> Void
     let onAddSource: () -> Void
 
@@ -96,10 +97,20 @@ struct MacImportPopover: View {
                 symbol: "folder",
                 accent: false,
                 title: String(localized: "从文件导入…"),
-                detail: String(localized: "EPUB、PDF、TXT、MD、MOBI、AZW3"),
+                detail: String(localized: "EPUB、PDF、TXT、MD、MOBI、AZW3、ZIP"),
                 trailing: "⌘O",
                 chevron: false,
                 action: onImportLocal
+            )
+            row(
+                id: "link-local",
+                symbol: "link",
+                accent: false,
+                title: String(localized: "关联原文件…"),
+                detail: String(localized: "不复制到书库，支持单本、文件夹与 ZIP"),
+                trailing: "⌥⌘O",
+                chevron: false,
+                action: onLinkLocal
             )
 
             Rectangle()

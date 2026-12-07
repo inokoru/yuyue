@@ -96320,6 +96320,256 @@
           }
         }
       }
+    },
+    "EPUB、PDF、TXT、MD、MOBI、AZW3、ZIP" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "EPUB, PDF, TXT, MD, MOBI, AZW3, ZIP"
+          }
+        }
+      }
+    },
+    "不复制到书库，支持单本、文件夹与 ZIP" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No copy to library · books, folders & ZIP"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不復制到書庫，支持單本、資料夾與 ZIP"
+          }
+        }
+      }
+    },
+    "仅关联原文件（不复制）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Link original files only (no copy)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "僅關聯原文件（不復制）"
+          }
+        }
+      }
+    },
+    "保留书籍在原文件夹中，支持 EPUB / PDF / TXT / MD / MOBI 与 ZIP 压缩包；移除书籍不会删除原文件" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keep books in their original folder (supports EPUB, PDF, TXT, MD, MOBI, and ZIP). Removing a book never deletes the original file."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保留書籍在原資料夾中，支持 EPUB / PDF / TXT / MD / MOBI 與 ZIP 壓縮包；移除書籍不會刪除原文件"
+          }
+        }
+      }
+    },
+    "关联原文件…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Link Original Files…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "關聯原文件…"
+          }
+        }
+      }
+    },
+    "原文件不会被删除，笔记和进度都留着" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Original file stays intact; notes and progress are kept"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "原文件不會被刪除，筆記和進度都留著"
+          }
+        }
+      }
+    },
+    "导入、关联原文件与自动导入文件夹" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Import, Link Original Files & Watched Folder"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "匯入、關聯原文件與自動匯入資料夾"
+          }
+        }
+      }
+    },
+    "拖入默认复制到书库；如需保留在原位置，可使用「关联原文件…」(⌥⌘O)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Drag and drop copies into the library; use \"Link Original Files…\" (⌥⌘O) to keep files in place"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "拖入預設複製到書庫；如需保留在原位置，可使用「關聯原文件…」(⌥⌘O)"
+          }
+        }
+      }
+    },
+    "支持 EPUB、PDF、MOBI、AZW3、TXT、MD、ZIP，支持关联原文件与文件夹自动导入" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Supports EPUB, PDF, MOBI, AZW3, TXT, MD, and ZIP, with linked files and watched folders"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "支持 EPUB、PDF、MOBI、AZW3、TXT、MD、ZIP，支持關聯原文件與資料夾自動匯入"
+          }
+        }
+      }
+    },
+    "留下记录的话，评分、短评和读到哪都还在“书”里。关联的原文件不会被删除。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keeping the record preserves your rating, notes, and reading progress in Books. Linked original files will not be deleted."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "留下記錄的話，評分、短評和讀到哪都還在「書」裡。關聯的原文件不會被刪除。"
+          }
+        }
+      }
+    },
+    "正在监听“%@”，回到语阅时自动扫描新书" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Watching \"%@\" — scans for new books when returning to Yuyue"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在監聽「%@」，回到語閱時自動掃描新書"
+          }
+        }
+      }
+    },
+    "阅读排版缓存" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reading layout cache"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "閱讀排版快取"
+          }
+        }
+      }
+    },
+    "阅读排版缓存 · %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reading layout cache · %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "閱讀排版快取 · %@"
+          }
+        }
+      }
+    },
+    "仅清理章节排版与分句缓存，不影响书籍原文件、进度和笔记，下次打开自动重建" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clears chapter layout and sentence caches only. Book files, progress, and notes are unaffected and rebuild automatically when reopened."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "僅清理章節排版與分句快取，不影響書籍原文件、進度和筆記，下次打開自動重建"
+          }
+        }
+      }
+    },
+    "清理阅读排版缓存？" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clear reading layout cache?"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "清理閱讀排版快取？"
+          }
+        }
+      }
+    },
+    "仅清理章节排版与分句缓存，不影响书籍原文件、进度和笔记，下次打开书籍时会自动重新生成。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clears chapter layout and sentence caches only. Book files, progress, and notes are unaffected and will regenerate automatically when opened."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "僅清理章節排版與分句快取，不影響書籍原文件、進度和筆記，下次打開書籍時會自動重新生成。"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

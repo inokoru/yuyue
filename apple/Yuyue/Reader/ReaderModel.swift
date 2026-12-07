@@ -327,7 +327,7 @@ final class ReaderModel {
     @ObservationIgnored nonisolated(unsafe) var searching: Task<Void, Never>?
     @ObservationIgnored nonisolated(unsafe) private var watching: [Task<Void, Never>] = []
     /// The book is being built again; this model is about to be replaced and writes nothing more.
-    @ObservationIgnored private var retired = false
+    @ObservationIgnored var retired = false
     /// Heard at once, not later on a task: the core builds the book right after it's posted.
     @ObservationIgnored nonisolated(unsafe) private var rebuildObserver: NSObjectProtocol?
     @ObservationIgnored nonisolated(unsafe) private var terminationObserver: NSObjectProtocol?
@@ -1502,10 +1502,10 @@ extension ReaderModel: ReaderPagerDelegate {
         if let revision = textRevisionDigest {
             let core = self.core
             let bookID = self.bookID
-            let expectedEpoch = self.textRevisionEpoch
+            let expectedEpoch = self.textRevisionEpoch.withLock { $0 }
             Task { [weak self] in
                 let generation = await Self.fetchReadCoverageGeneration(core: core, bookID: bookID, revision: revision)
-                guard let self, !self.retired, self.textRevisionEpoch == expectedEpoch, let generation else { return }
+                guard let self, !self.retired, self.textRevisionEpoch.withLock({ $0 }) == expectedEpoch, let generation else { return }
                 self.enqueueReadSpans(spans, revision: revision, generation: generation)
             }
         } else {

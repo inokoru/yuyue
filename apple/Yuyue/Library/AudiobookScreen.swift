@@ -873,7 +873,12 @@ struct RecordingSettings: View {
     }
 
     @concurrent nonisolated private static func exportEpub(_ core: YuyueCore, id: String, path: String) async -> Bool {
-        (try? core.audiobookExportEpub(bookId: id, out: path)) != nil
+        #if os(macOS)
+        if let ebookID = (try? core.audiobookMap(bookId: id))?.bookId {
+            LinkedSourceAccess.ensureActive(forBookID: ebookID)
+        }
+        #endif
+        return (try? core.audiobookExportEpub(bookId: id, out: path)) != nil
     }
 
     private func binding(_ key: WritableKeyPath<SkipSettings, Bool>) -> Binding<Bool> {

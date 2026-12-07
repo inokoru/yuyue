@@ -443,7 +443,15 @@ final class SchemeHandler: NSObject, WKURLSchemeHandler {
         geometry: PageGeometry,
         fetchSettings: Bool
     ) async -> FetchedResource {
-        switch core.serve(path: path, geometry: geometry) {
+        var served = core.serve(path: path, geometry: geometry)
+        #if os(macOS)
+        if case .notFound = served,
+           path.hasPrefix("/book/\(bookID)/r/") || path.hasPrefix("/book/\(bookID)/s/") {
+            LinkedSourceAccess.ensureActive(forBookID: bookID)
+            served = core.serve(path: path, geometry: geometry)
+        }
+        #endif
+        switch served {
         case .html(let body):
             var settings: ReaderSettings?
             if fetchSettings {

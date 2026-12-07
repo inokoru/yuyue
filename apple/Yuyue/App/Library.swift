@@ -114,6 +114,8 @@ final class Library {
     #if os(macOS)
     /// 语阅 in the menu bar while listening or running 声音工坊.
     @ObservationIgnored private var menuBar: MacMenuBar?
+    /// Persists and activates macOS sandbox security-scoped bookmarks for linked files, ZIPs, and folders.
+    @ObservationIgnored let linkedAccess: LinkedSourceAccess
     #endif
     @ObservationIgnored private var madeNoteSender: NoteSender?
     /// 笔记 › 导出's sends, told in the library's notes.
@@ -150,6 +152,7 @@ final class Library {
         Audiobooks.shared = audiobooks
         podcastHub = PodcastHub(core: core, dataDir: dir)
         #if os(macOS)
+        linkedAccess = LinkedSourceAccess(dataDir: dir)
         #if DEBUG
         // `-debugSynth 1`: say one line with the default narrator card and log what came back.
         if UserDefaults.standard.bool(forKey: "debugSynth") {
@@ -166,6 +169,7 @@ final class Library {
         }
         #endif
         menuBar = MacMenuBar(library: self)
+        watched.syncWatchedScope(into: self)
         #endif
         reload()
         // Deferred post-launch maintenance & Bonjour discovery so cold-start Frame 1 renders immediately.
@@ -216,6 +220,14 @@ final class Library {
 
     @concurrent nonisolated private static func purgeDeletedInBackground(_ core: YuyueCore) async {
         _ = try? core.purgeDeleted(olderThanMs: 30 * 24 * 3600 * 1000)
+        #if os(macOS)
+        _ = LinkedSourceAccess.withAllAccess {
+            try? core.pruneSectionCache(maxBooks: 50, maxBytes: 300 * 1024 * 1024)
+        }
+        LinkedSourceAccess.pruneForgotten(using: core)
+        #else
+        _ = try? core.pruneSectionCache(maxBooks: 50, maxBytes: 300 * 1024 * 1024)
+        #endif
     }
 
     // MARK: Opening
@@ -281,6 +293,9 @@ final class Library {
     private func refusal(of book: BookSummary) -> BlockedBook? {
         // Already on screen: it opened, and a jump in it needs no second build.
         if isShowing(book.id) { return nil }
+        #if os(macOS)
+        linkedAccess.ensureAccess(forBookID: book.id)
+        #endif
         switch book.format {
         case .audio: return nil
         case .pdf: return PdfModel.refusal(book.id, url: originalFile(of: book))
@@ -335,11 +350,32 @@ final class Library {
         intents.removeValue(forKey: bookID)
     }
 
-    /// The imported file, for 在访达中显示.
+    /// The readable book file on disk (materializes a linked ZIP entry on demand when needed).
     func originalFile(of book: BookSummary) -> URL? {
+        #if os(macOS)
+        linkedAccess.ensureAccess(forBookID: book.id)
+        if let path = try? core.originalFile(bookId: book.id) {
+            return URL(filePath: path)
+        }
+        #endif
         let dir = booksDir.appending(path: book.id, directoryHint: .isDirectory)
         let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
         return files.first { $0.lastPathComponent.hasPrefix("original.") }
+    }
+
+    /// The user-facing source file for 在访达中显示 (reveals the `.zip` archive itself for ZIP-linked books).
+    func sourceFile(of book: BookSummary) -> URL? {
+        #if os(macOS)
+        linkedAccess.ensureAccess(forBookID: book.id)
+        if let path = try? core.sourceFile(bookId: book.id) {
+            return URL(filePath: path)
+        }
+        #endif
+        return originalFile(of: book)
+    }
+
+    func isLinked(_ bookID: String) -> Bool {
+        core.isLinkedBook(bookId: bookID)
     }
 
     // MARK: Organising
@@ -713,16 +749,42 @@ final class Library {
     /// What 导入 can pick: books, or a folder of them.
     static let importTypes: [UTType] = [.epub, .yuyueSnapshot, .pdf, .plainText, .folder, .audio, .zip] + ["md", "markdown", "mobi", "azw3", "azw", "prc", "aax", "aa"].compactMap { UTType(filenameExtension: $0) }
 
+    #if os(macOS)
+    /// What 关联原文件… can pick on macOS: books, `.zip` novel archives, or a folder of them.
+    static let linkTypes: [UTType] = [.epub, .pdf, .plainText, .folder, .zip] + ["md", "markdown", "mobi", "azw3", "azw", "prc"].compactMap { UTType(filenameExtension: $0) }
+    #endif
+
     /// Imports the files, into the collection when given; `folder` names the watched folder
     /// they came from; `resourceDir` authorizes relative local resources (e.g. Markdown images).
-    func importFiles(_ urls: [URL], into collection: String? = nil, from folder: String? = nil, resourceDir: URL? = nil, source: String = "file_picker") async {
+    func importFiles(
+        _ urls: [URL],
+        into collection: String? = nil,
+        from folder: String? = nil,
+        resourceDir: URL? = nil,
+        linkSource: Bool = false,
+        coveredByWatchedScope: Bool = false,
+        source: String = "file_picker"
+    ) async {
         importing += 1
         defer { importing -= 1 }
+        #if os(macOS)
+        let effectiveLink = linkSource
+        #else
+        let effectiveLink = false
+        #endif
         // A folder of books brings in each of them.
         let folders = urls.filter { $0.hasDirectoryPath && $0.startAccessingSecurityScopedResource() }
         defer { folders.forEach { $0.stopAccessingSecurityScopedResource() } }
+        #if os(macOS)
+        if effectiveLink && !coveredByWatchedScope {
+            for dir in folders {
+                linkedAccess.rememberFolder(dir)
+            }
+        }
+        #endif
         var zipped: [[URL]] = []
         var archivedBooks: [URL] = []
+        var linkedZipItems: [(archiveURL: URL, entry: BookArchiveEntry, coveredByFolder: Bool)] = []
         var archiveFailures: [(name: String, reason: String)] = []
         var archiveScratch: [URL] = []
         defer { for dir in archiveScratch { try? FileManager.default.removeItem(at: dir) } }
@@ -730,30 +792,61 @@ final class Library {
         var unpackedArchives: [URL] = []
         #endif
         var incoming = urls
-        for z in urls where !z.hasDirectoryPath && z.pathExtension.lowercased() == "zip" {
+        var dirsWithZips: Set<URL> = []
+        var zipCandidates: [(url: URL, coveredByFolder: Bool)] = urls
+            .filter { !$0.hasDirectoryPath && $0.pathExtension.lowercased() == "zip" }
+            .map { ($0, coveredByWatchedScope) }
+        for dir in urls where dir.hasDirectoryPath {
+            let foundZips = Self.zipsInside(dir)
+            if !foundZips.isEmpty {
+                dirsWithZips.insert(dir)
+                for z in foundZips {
+                    zipCandidates.append((z, true))
+                }
+            }
+        }
+        for candidate in zipCandidates {
+            let z = candidate.url
             let scoped = z.startAccessingSecurityScopedResource()
             defer { if scoped { z.stopAccessingSecurityScopedResource() } }
             let scratch = FileManager.default.temporaryDirectory.appending(path: "unzip-\(UUID().uuidString)", directoryHint: .isDirectory)
             do {
-                let archive = try await Self.unzipBooks(core, zip: z.path(percentEncoded: false), into: scratch.path(percentEncoded: false))
-                if archive.hasAudio {
-                    // The recording takes its name from the folder the audio is unpacked into.
-                    let audioFolder = scratch.appending(path: z.deletingPathExtension().lastPathComponent, directoryHint: .isDirectory)
-                    let files = await Self.unzipAudiobook(core, zip: z.path(percentEncoded: false), into: audioFolder.path(percentEncoded: false))
-                    if !files.isEmpty {
-                        zipped.append(files.map { URL(filePath: $0) })
-                        incoming.removeAll { $0 == z }
+                if effectiveLink {
+                    let inspected = try await Self.inspectBookArchive(core, zip: z.path(percentEncoded: false))
+                    if inspected.hasAudio {
+                        let audioFolder = scratch.appending(path: z.deletingPathExtension().lastPathComponent, directoryHint: .isDirectory)
+                        let files = await Self.unzipAudiobook(core, zip: z.path(percentEncoded: false), into: audioFolder.path(percentEncoded: false))
+                        if !files.isEmpty {
+                            zipped.append(files.map { URL(filePath: $0) })
+                            incoming.removeAll { $0 == z }
+                        }
+                        continue
                     }
-                    continue
+                    guard !inspected.entries.isEmpty || !inspected.failures.isEmpty else { continue }
+                    linkedZipItems.append(contentsOf: inspected.entries.map { (archiveURL: z, entry: $0, coveredByFolder: candidate.coveredByFolder) })
+                    archiveFailures.append(contentsOf: inspected.failures.map { ($0.name, $0.reason) })
+                    incoming.removeAll { $0 == z }
+                } else {
+                    let archive = try await Self.unzipBooks(core, zip: z.path(percentEncoded: false), into: scratch.path(percentEncoded: false))
+                    if archive.hasAudio {
+                        // The recording takes its name from the folder the audio is unpacked into.
+                        let audioFolder = scratch.appending(path: z.deletingPathExtension().lastPathComponent, directoryHint: .isDirectory)
+                        let files = await Self.unzipAudiobook(core, zip: z.path(percentEncoded: false), into: audioFolder.path(percentEncoded: false))
+                        if !files.isEmpty {
+                            zipped.append(files.map { URL(filePath: $0) })
+                            incoming.removeAll { $0 == z }
+                        }
+                        continue
+                    }
+                    guard !archive.files.isEmpty || !archive.failures.isEmpty else { continue }
+                    archiveScratch.append(scratch)
+                    archivedBooks.append(contentsOf: archive.files.map { URL(filePath: $0) })
+                    archiveFailures.append(contentsOf: archive.failures.map { ($0.name, $0.reason) })
+                    incoming.removeAll { $0 == z }
+                    #if os(iOS)
+                    unpackedArchives.append(z)
+                    #endif
                 }
-                guard !archive.files.isEmpty || !archive.failures.isEmpty else { continue }
-                archiveScratch.append(scratch)
-                archivedBooks.append(contentsOf: archive.files.map { URL(filePath: $0) })
-                archiveFailures.append(contentsOf: archive.failures.map { ($0.name, $0.reason) })
-                incoming.removeAll { $0 == z }
-                #if os(iOS)
-                unpackedArchives.append(z)
-                #endif
             } catch {
                 try? FileManager.default.removeItem(at: scratch)
                 archiveFailures.append((z.lastPathComponent, Self.message(for: error)))
@@ -769,26 +862,69 @@ final class Library {
                 Task { for files in recordings { await importRecording(files, source: source) } }
             }
         }
-        let entries: [(url: URL, resourceDir: URL?)] =
-            rest.flatMap { Self.booksInside($0, fallbackDir: resourceDir) }
-            + archivedBooks.map { (url: $0, resourceDir: $0.deletingLastPathComponent()) }
-        let urls = entries.map(\.url)
+        enum ImportItem {
+            case file(url: URL, resourceDir: URL?, link: Bool, coveredByFolder: Bool)
+            #if os(macOS)
+            case zipEntry(archiveURL: URL, entry: BookArchiveEntry, coveredByFolder: Bool)
+            #endif
+
+            var displayName: String {
+                switch self {
+                case .file(let url, _, _, _): url.lastPathComponent
+                #if os(macOS)
+                case .zipEntry(_, let entry, _): entry.name
+                #endif
+                }
+            }
+
+            var scopeURL: URL {
+                switch self {
+                case .file(let url, _, _, _): url
+                #if os(macOS)
+                case .zipEntry(let archiveURL, _, _): archiveURL
+                #endif
+                }
+            }
+
+            var isSnapshot: Bool {
+                if case .file(let url, _, _, _) = self {
+                    return url.pathExtension.lowercased() == Snapshots.fileExtension
+                }
+                return false
+            }
+        }
+
+        var items: [ImportItem] = rest.flatMap { input -> [ImportItem] in
+            let isDir = input.hasDirectoryPath
+            let found = Self.booksInside(input, fallbackDir: resourceDir, allowEmptyDir: dirsWithZips.contains(input))
+            return found.map {
+                .file(url: $0.url, resourceDir: $0.resourceDir, link: effectiveLink, coveredByFolder: isDir || coveredByWatchedScope)
+            }
+        }
+        items += archivedBooks.map { .file(url: $0, resourceDir: $0.deletingLastPathComponent(), link: false, coveredByFolder: false) }
+        #if os(macOS)
+        items += linkedZipItems.map { .zipEntry(archiveURL: $0.archiveURL, entry: $0.entry, coveredByFolder: $0.coveredByFolder) }
+        #endif
+
         var failures = archiveFailures.map { "\($0.name)：\($0.reason)" }
         var imported: [BookSummary] = []
         var importNotices: [String] = []
         #if os(iOS)
         var alreadyExisted = 0
         #endif
+        #if os(macOS)
+        var linkedBookmarks: [(url: URL, bookID: String)] = []
+        #endif
         let place = collection.flatMap { id in collections.first { $0.id == id }?.name } ?? String(localized: "全部")
-        var rows: [UUID: URL] = [:]
+        var itemRows: [Int: UUID] = [:]
         #if os(macOS)
         if imports.allSatisfy(\.settled), Date.now.timeIntervalSince(importsTouched) > 2 {
             imports = []
             importsStarted = .now
         }
-        for url in urls where url.pathExtension.lowercased() != Snapshots.fileExtension {
-            let file = ImportFile(name: url.lastPathComponent)
-            rows[file.id] = url
+        for (idx, item) in items.enumerated() where !item.isSnapshot {
+            let file = ImportFile(name: item.displayName)
+            itemRows[idx] = file.id
             imports.append(file)
             importsTouched = .now
         }
@@ -799,21 +935,47 @@ final class Library {
         }
         #endif
         var had = Set(books.map(\.id))
-        for entry in entries {
-            let url = entry.url
-            if url.pathExtension.lowercased() == Snapshots.fileExtension {
+        for (idx, item) in items.enumerated() {
+            if case .file(let url, _, _, _) = item, item.isSnapshot {
                 openedSnapshot = url
                 continue
             }
-            let row = rows.first { $0.value == url }?.key
+            let row = itemRows[idx]
             setImport(row, .reading)
-            let scoped = url.startAccessingSecurityScopedResource()
+            let scopeURL = item.scopeURL
+            let scoped = scopeURL.startAccessingSecurityScopedResource()
             do {
-                let book = try await Self.importBook(
-                    core,
-                    path: url.path(percentEncoded: false),
-                    resourceDir: entry.resourceDir?.path(percentEncoded: false)
-                )
+                let book: BookSummary
+                #if os(macOS)
+                let needsBookmark: Bool
+                #endif
+                switch item {
+                case .file(let url, let resDir, let link, let covered):
+                    book = try await Self.importBook(
+                        core,
+                        path: url.path(percentEncoded: false),
+                        resourceDir: resDir?.path(percentEncoded: false),
+                        linkSource: link
+                    )
+                    #if os(macOS)
+                    needsBookmark = link && !covered
+                    #endif
+                #if os(macOS)
+                case .zipEntry(let archiveURL, let entry, let covered):
+                    book = try await Self.linkZipEntry(
+                        core,
+                        archivePath: archiveURL.path(percentEncoded: false),
+                        entryName: entry.entry,
+                        entryIndex: entry.index
+                    )
+                    needsBookmark = !covered
+                #endif
+                }
+                #if os(macOS)
+                if needsBookmark {
+                    linkedBookmarks.append((url: scopeURL, bookID: book.id))
+                }
+                #endif
                 if let notice = core.takeImportNotice(bookId: book.id), !notice.isEmpty,
                    !importNotices.contains(notice) {
                     importNotices.append(notice)
@@ -826,21 +988,28 @@ final class Library {
                 } else {
                     imported.append(book)
                     AirTraffic.trackBookImported(
-                        format: AirTraffic.resolveBookFormat(book.format, fileNameOrExt: url.lastPathComponent),
+                        format: AirTraffic.resolveBookFormat(book.format, fileNameOrExt: item.displayName),
                         source: source
                     )
                     if let collection { try? core.setInCollection(collection: collection, book: book.id, inside: true) }
                     setImport(row, .added(book.id, line: Self.importedLine(book, place: place)))
                 }
             } catch {
-                failures.append("\(url.lastPathComponent)：\(Self.message(for: error))")
+                failures.append("\(item.displayName)：\(Self.message(for: error))")
                 setImport(row, .failed(Self.message(for: error)))
             }
-            if scoped { url.stopAccessingSecurityScopedResource() }
+            if scoped { scopeURL.stopAccessingSecurityScopedResource() }
             #if os(iOS)
-            Self.removeInboxCopy(url)
+            if case .file(let url, _, _, _) = item {
+                Self.removeInboxCopy(url)
+            }
             #endif
         }
+        #if os(macOS)
+        if !linkedBookmarks.isEmpty {
+            linkedAccess.rememberBatch(linkedBookmarks)
+        }
+        #endif
         reload()
         #if os(macOS)
         foldImports()
@@ -1031,18 +1200,28 @@ final class Library {
 
     /// The books in a folder, all the way down. Files coming from a selected/dropped folder
     /// carry that folder as `resourceDir` so Markdown relative images can be safely embedded.
-    nonisolated private static func booksInside(_ url: URL, fallbackDir: URL?) -> [(url: URL, resourceDir: URL?)] {
+    nonisolated private static func zipsInside(_ url: URL) -> [URL] {
+        guard url.hasDirectoryPath,
+              let all = FileManager.default.enumerator(at: url, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles, .skipsPackageDescendants])
+        else { return [] }
+        return all.compactMap { $0 as? URL }
+            .filter { !$0.hasDirectoryPath && $0.pathExtension.lowercased() == "zip" }
+            .sorted { $0.path < $1.path }
+    }
+
+    nonisolated private static func booksInside(_ url: URL, fallbackDir: URL?, allowEmptyDir: Bool = false) -> [(url: URL, resourceDir: URL?)] {
         let fm = FileManager.default
         let books: Set<String> = ["epub", "azw3", "mobi", "azw", "prc", "pdf", "txt", "md", "markdown"]
         guard url.hasDirectoryPath,
               let top = try? fm.contentsOfDirectory(at: url, includingPropertiesForKeys: nil, options: .skipsHiddenFiles),
               !top.isEmpty,
               let all = fm.enumerator(at: url, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles, .skipsPackageDescendants])
-        else { return [(url: url, resourceDir: fallbackDir)] }
+        else { return allowEmptyDir ? [] : [(url: url, resourceDir: fallbackDir)] }
         let found = all.compactMap { $0 as? URL }.filter { books.contains($0.pathExtension.lowercased()) }
-        return found.isEmpty
-            ? [(url: url, resourceDir: fallbackDir)]
-            : found.sorted { $0.path < $1.path }.map { (url: $0, resourceDir: url) }
+        if found.isEmpty {
+            return allowEmptyDir ? [] : [(url: url, resourceDir: fallbackDir)]
+        }
+        return found.sorted { $0.path < $1.path }.map { (url: $0, resourceDir: url) }
     }
 
     private func setImport(_ id: UUID?, _ state: ImportFile.State) {
@@ -1143,9 +1322,11 @@ final class Library {
 
     /// Deletes straight away; the note at the bottom can put it back.
     func delete(_ book: BookSummary) {
+        let linked = isLinked(book.id)
         closeOpenBook(book.id)
         run { try core.deleteBook(id: book.id) }
-        show(Toast(icon: "trash", danger: true, title: String(localized: "已删除《\(book.title)》"), detail: String(localized: "笔记和进度都留着")) { [weak self] in
+        let detail = linked ? String(localized: "原文件不会被删除，笔记和进度都留着") : String(localized: "笔记和进度都留着")
+        show(Toast(icon: "trash", danger: true, title: String(localized: "已删除《\(book.title)》"), detail: detail) { [weak self] in
             self?.run { _ = try self?.core.restoreBook(id: book.id) }
         })
     }
@@ -1157,12 +1338,14 @@ final class Library {
             delete(books[0])
             return
         }
+        let anyLinked = books.contains { isLinked($0.id) }
         for book in books { closeOpenBook(book.id) }
         let ids = books.map(\.id)
         run {
             for id in ids { try core.deleteBook(id: id) }
         }
-        show(Toast(icon: "trash", danger: true, title: String(localized: "已删除 \(books.count) 本书"), detail: String(localized: "笔记和进度都留着")) { [weak self] in
+        let detail = anyLinked ? String(localized: "原文件不会被删除，笔记和进度都留着") : String(localized: "笔记和进度都留着")
+        show(Toast(icon: "trash", danger: true, title: String(localized: "已删除 \(books.count) 本书"), detail: detail) { [weak self] in
             self?.run {
                 for id in ids { _ = try self?.core.restoreBook(id: id) }
             }
@@ -1181,7 +1364,8 @@ final class Library {
         resourceDir: String? = nil,
         fallbackTitle: String? = nil,
         fallbackAuthors: [String] = [],
-        fallbackCover: Data? = nil
+        fallbackCover: Data? = nil,
+        linkSource: Bool = false
     ) async throws -> BookSummary {
         if let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? NSNumber)?.int64Value, size == 0 {
             throw CoreError.BadBook(detail: "empty")
@@ -1189,29 +1373,16 @@ final class Library {
         let url = URL(filePath: path)
         let stem = url.deletingPathExtension().lastPathComponent
         var book = if let resourceDir {
-            try core.importBookInDir(path: path, resourceDir: resourceDir)
+            linkSource
+                ? try core.linkBookInDir(path: path, resourceDir: resourceDir)
+                : try core.importBookInDir(path: path, resourceDir: resourceDir)
         } else {
-            try core.importBook(path: path)
+            linkSource
+                ? try core.linkBook(path: path)
+                : try core.importBook(path: path)
         }
         if book.format == .pdf {
-            guard book.readMinutes == 0 else { return book }
-            // The core keeps a PDF as it is; the system's viewer says what is in it.
-            do {
-                var info = try PdfInfoReader.read(url)
-                if info.title == nil, let fallbackTitle {
-                    info.title = fallbackTitle
-                }
-                if info.authors.isEmpty, !fallbackAuthors.isEmpty {
-                    info.authors = fallbackAuthors
-                }
-                if info.cover == nil, let fallbackCover {
-                    info.cover = Self.coverJPEG(fallbackCover) ?? fallbackCover
-                }
-                return try core.setPdfInfo(bookId: book.id, info: info)
-            } catch {
-                try? core.deleteBook(id: book.id)
-                throw error
-            }
+            return try Self.enrichPDF(core, book: book, url: url, fallbackTitle: fallbackTitle, fallbackAuthors: fallbackAuthors, fallbackCover: fallbackCover)
         }
         let needsTitle = fallbackTitle != nil && (book.title.isEmpty || book.title == stem)
         let needsAuthors = !fallbackAuthors.isEmpty && book.authors.isEmpty
@@ -1231,6 +1402,44 @@ final class Library {
 
     @concurrent nonisolated private static func unzipBooks(_ core: YuyueCore, zip: String, into: String) async throws -> BookArchive {
         try core.unzipBooks(path: zip, into: into)
+    }
+
+    @concurrent nonisolated private static func inspectBookArchive(_ core: YuyueCore, zip: String) async throws -> BookArchiveEntries {
+        try core.inspectBookArchive(path: zip)
+    }
+
+    @concurrent nonisolated static func linkZipEntry(
+        _ core: YuyueCore,
+        archivePath: String,
+        entryName: String,
+        entryIndex: UInt32
+    ) async throws -> BookSummary {
+        let book = try core.linkZipEntry(archivePath: archivePath, entryName: entryName, entryIndex: entryIndex)
+        if book.format == .pdf, let orig = try? core.originalFile(bookId: book.id) {
+            return try Self.enrichPDF(core, book: book, url: URL(filePath: orig))
+        }
+        return book
+    }
+
+    nonisolated private static func enrichPDF(
+        _ core: YuyueCore,
+        book: BookSummary,
+        url: URL,
+        fallbackTitle: String? = nil,
+        fallbackAuthors: [String] = [],
+        fallbackCover: Data? = nil
+    ) throws -> BookSummary {
+        guard book.readMinutes == 0 else { return book }
+        do {
+            var info = try PdfInfoReader.read(url)
+            if info.title == nil, let fallbackTitle { info.title = fallbackTitle }
+            if info.authors.isEmpty, !fallbackAuthors.isEmpty { info.authors = fallbackAuthors }
+            if info.cover == nil, let fallbackCover { info.cover = Self.coverJPEG(fallbackCover) ?? fallbackCover }
+            return try core.setPdfInfo(bookId: book.id, info: info)
+        } catch {
+            try? core.deleteBook(id: book.id)
+            throw error
+        }
     }
 
     static func message(for error: Error) -> String {

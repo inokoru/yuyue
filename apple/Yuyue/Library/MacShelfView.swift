@@ -34,6 +34,7 @@ struct MacShelfView: View {
     @State private var quick: String?
     @State private var sort = ShelfSort.recent
     @State private var importerShown = false
+    @State private var importingAsLink = false
     @State private var importMenuShown = false
     @State private var importTriggerBox = YYViewBox()
     @State private var importOverlayBox = YYViewBox()
@@ -113,12 +114,24 @@ struct MacShelfView: View {
 
     private var shelfWithImports: some View {
         deskCanvas
-            .fileImporter(isPresented: $importerShown, allowedContentTypes: Library.importTypes, allowsMultipleSelection: true) { result in
+            .fileImporter(
+                isPresented: $importerShown,
+                allowedContentTypes: importingAsLink ? Library.linkTypes : Library.importTypes,
+                allowsMultipleSelection: true
+            ) { result in
+                let link = importingAsLink
                 if case .success(let urls) = result {
-                    Task { await library.importFiles(urls, into: currentCollection) }
+                    Task { await library.importFiles(urls, into: currentCollection, linkSource: link) }
                 }
             }
-            .onReceive(NotificationCenter.default.publisher(for: .importLocalFiles)) { _ in importerShown = true }
+            .onReceive(NotificationCenter.default.publisher(for: .importLocalFiles)) { _ in
+                importingAsLink = false
+                importerShown = true
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .linkLocalFiles)) { _ in
+                importingAsLink = true
+                importerShown = true
+            }
             .onReceive(NotificationCenter.default.publisher(for: .openRemoteLibrary)) { _ in
                 if let first = library.sources.all.first {
                     filter = .remote(first.id)
@@ -143,9 +156,13 @@ struct MacShelfView: View {
                 }
                 .paperWindow()
             }
+            .task { await library.watched.scan(into: library) }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                Task { await library.watched.scan(into: library) }
+            }
     }
 
-    var body: some View {
+    private var shelfWithSheets: some View {
         shelfWithImports
         .onAppear(perform: takeOpenedFiles)
         // Opened again for a new language: straight back to 设置, where it was changed.
@@ -201,6 +218,10 @@ struct MacShelfView: View {
         .task(id: library.books.map(\.id)) { countNotes() }
         .onReceive(NotificationCenter.default.publisher(for: .notesChanged)) { _ in countNotes() }
         .onReceive(NotificationCenter.default.publisher(for: .vocabChanged)) { _ in countNotes() }
+    }
+
+    var body: some View {
+        shelfWithSheets
         #if DEBUG
         .task {
             // `-debugImport <file>|<file>` imports them as 导入 would, even onto an empty shelf;
@@ -1393,6 +1414,7 @@ struct MacShelfView: View {
             triggerBox: importTriggerBox,
             onImportLocal: {
                 withAnimation(YYMotion.quick) { importMenuShown = false }
+                importingAsLink = false
                 importerShown = true
             },
             onToggleMenu: {
@@ -1428,6 +1450,12 @@ struct MacShelfView: View {
                 width: width,
                 onImportLocal: {
                     withAnimation(YYMotion.quick) { importMenuShown = false }
+                    importingAsLink = false
+                    importerShown = true
+                },
+                onLinkLocal: {
+                    withAnimation(YYMotion.quick) { importMenuShown = false }
+                    importingAsLink = true
                     importerShown = true
                 },
                 onOpenSource: { source in
@@ -1802,7 +1830,7 @@ struct MacShelfView: View {
                 if filter == .books || { if case .status = filter { true } else { false } }() { pickingSheet = book.id } else { picking = book.id }
             }
         case .revealInFinder:
-            if let url = library.originalFile(of: book) {
+            if let url = library.sourceFile(of: book) {
                 NSWorkspace.shared.activateFileViewerSelecting([url])
             }
         case .delete:

@@ -327,6 +327,9 @@ struct TxtLayoutView: View {
         // On this actor. A detached task that hops back here never finishes, and the
         // preview stays on 正在读.
         do {
+            #if os(macOS)
+            LinkedSourceAccess.ensureActive(forBookID: bookID)
+            #endif
             let found = try core.txtLayout(bookId: bookID, choice: choice)
             guard !Task.isCancelled else { return }
             layout = found
@@ -360,6 +363,9 @@ struct TxtLayoutView: View {
     }
 
     @concurrent nonisolated private static func applyChoice(_ core: YuyueCore, book: String, choice: TxtChoice) async throws {
+        #if os(macOS)
+        LinkedSourceAccess.ensureActive(forBookID: book)
+        #endif
         _ = try core.setTxtChoice(bookId: book, choice: choice)
     }
 }

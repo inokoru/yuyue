@@ -1335,7 +1335,7 @@ final class PodcastHub {
                let speech = try? await voice.render(text, language: language),
                !Task.isCancelled, self.isSpeakingInterruptReply {
                 AirTraffic.trackTtsStarted(engine: AirTraffic.ttsEngine(for: voice), surface: "podcast")
-                await self.pcmPlayer.play(speech, rate: 1.0, ducked: false)
+                await self.pcmPlayer.play(speech, rate: 1.0, volume: BookPlaybackGain(linearVolume: 1, boostGain: 1))
                 self.isSpeakingInterruptReply = false
                 return
             }
@@ -1389,7 +1389,7 @@ final class PodcastHub {
         if let targetVoice,
            let speech = try? await targetVoice.render(text, language: language),
            !Task.isCancelled {
-            await pcmPlayer.play(speech, rate: 1.0, ducked: false)
+            await pcmPlayer.play(speech, rate: 1.0, volume: BookPlaybackGain(linearVolume: 1, boostGain: 1))
             return
         }
 

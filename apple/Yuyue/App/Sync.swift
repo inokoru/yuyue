@@ -204,9 +204,16 @@ final class Sync {
     }
 
     nonisolated private static func computeFilesSize(core: YuyueCore) -> Int64 {
-        let books = ((try? core.books()) ?? []).filter(\.available).compactMap { try? core.originalFile(bookId: $0.id) }
-        let fm = FileManager.default
-        return books.reduce(0) { $0 + ((try? fm.attributesOfItem(atPath: $1)[.size] as? Int64) ?? 0) }
+        let compute: () -> Int64 = {
+            let books = ((try? core.books()) ?? []).filter(\.available).compactMap { try? core.originalFile(bookId: $0.id) }
+            let fm = FileManager.default
+            return books.reduce(0) { $0 + ((try? fm.attributesOfItem(atPath: $1)[.size] as? Int64) ?? 0) }
+        }
+        #if os(macOS)
+        return LinkedSourceAccess.withAllAccess(compute)
+        #else
+        return compute()
+        #endif
     }
 
     /// What the 听读书 made here would take in the folder.
@@ -718,8 +725,11 @@ final class Sync {
         for book in books where book.available {
             let prefix = book.format == .markdown ? book.id + ".mdbook." : book.id + ".book."
             guard !files.keys.contains(where: { $0.hasPrefix(prefix) }),
-                  !Task.isCancelled,
-                  let path = try? core.originalFile(bookId: book.id) else { continue }
+                  !Task.isCancelled else { continue }
+            #if os(macOS)
+            LinkedSourceAccess.ensureActive(forBookID: book.id)
+            #endif
+            guard let path = try? core.originalFile(bookId: book.id) else { continue }
             let url = URL(filePath: path)
             let ext = book.format == .markdown ? "md" : url.pathExtension
             try? await folder.upload("\(prefix)\(ext)", from: url)

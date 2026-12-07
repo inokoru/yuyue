@@ -149,6 +149,11 @@ struct BookRecordPage: View {
             timeSpent = library.timeSpent(on: book)
         }
         marks = ((try? library.core.marks(book: book.id)) ?? []).sorted { $0.at > $1.at }
+        #if os(macOS)
+        if !book.record {
+            library.linkedAccess.ensureAccess(forBookID: book.id)
+        }
+        #endif
         about = book.record ? nil : (try? library.core.bookDescription(book: book.id)) ?? nil
         podcastMentions = library.podcastHub.mentions(for: book)
         if !commentFocused { comment = book.comment ?? "" }

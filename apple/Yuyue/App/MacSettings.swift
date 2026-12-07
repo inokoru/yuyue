@@ -3,6 +3,7 @@ import YuyueCore
 
 #if os(macOS)
 import ServiceManagement
+import UniformTypeIdentifiers
 
 /// Keeps a weak reference to the settings `NSWindow` so confirmation alerts don't lose the parent window.
 @MainActor
@@ -870,6 +871,7 @@ private struct GeneralSettings: View {
     @State private var langLater = false
     @State private var sourceForm: SourceFormMode?
     @State private var confirming: YYConfirm?
+    @State private var watchPickerShown = false
     @Environment(\.openWindow) private var openWindow
 
     private var canRelaunch: Bool {
@@ -897,11 +899,38 @@ private struct GeneralSettings: View {
             }
             SettingsHeading(String(localized: "导入"))
             SettingsCard {
-                SettingsRow(String(localized: "拖入书架即可导入"), detail: String(localized: "文件会复制到书库，移动或删除原文件不受影响")) {
-                    Text(verbatim: "EPUB PDF MOBI AZW3 TXT MD").font(.yy(size: 11, design: .monospaced)).foregroundStyle(YYColor.t3)
+                SettingsRow(String(localized: "拖入书架即可导入"), detail: String(localized: "拖入默认复制到书库；如需保留在原位置，可使用「关联原文件…」(⌥⌘O)")) {
+                    Text(verbatim: "EPUB PDF MOBI AZW3 TXT MD ZIP").font(.yy(size: 11, design: .monospaced)).foregroundStyle(YYColor.t3)
                         .lineLimit(1).fixedSize()
                 }
                 .settingsAnchor(.generalImport)
+                SettingsRow(
+                    String(localized: "自动导入文件夹"),
+                    detail: library.watched.name.map { String(localized: "正在监听“\($0)”，回到语阅时自动扫描新书") }
+                        ?? String(localized: "放进这个文件夹的书，下次打开语阅时自动导入")
+                ) {
+                    HStack(spacing: 10) {
+                        Button(library.watched.name == nil ? String(localized: "选择文件夹") : String(localized: "更换文件夹")) {
+                            watchPickerShown = true
+                        }
+                        if library.watched.name != nil {
+                            Button(String(localized: "停止自动导入"), role: .destructive) {
+                                library.watched.stop(in: library)
+                            }
+                        }
+                    }
+                }
+                if library.watched.name != nil {
+                    SettingsRow(
+                        String(localized: "仅关联原文件（不复制）"),
+                        detail: String(localized: "保留书籍在原文件夹中，支持 EPUB / PDF / TXT / MD / MOBI 与 ZIP 压缩包；移除书籍不会删除原文件")
+                    ) {
+                        SettingsSwitch(isOn: Binding(
+                            get: { library.watched.linkSource },
+                            set: { library.watched.setLinkSource($0, into: library) }
+                        ))
+                    }
+                }
             }
             SettingsHeading(
                 String(localized: "书库来源"),
@@ -945,6 +974,16 @@ private struct GeneralSettings: View {
                 .buttonStyle(.automatic)
         }
         .yyConfirm($confirming)
+        .fileImporter(isPresented: $watchPickerShown, allowedContentTypes: [.folder], allowsMultipleSelection: false) { result in
+            guard case .success(let urls) = result, let folder = urls.first else { return }
+            Task {
+                do {
+                    try await library.watched.choose(folder, into: library)
+                } catch {
+                    library.alert = Library.message(for: error)
+                }
+            }
+        }
     }
 
     private var languageDetail: String {
@@ -2006,6 +2045,21 @@ private struct StorageSettings: View {
                         .lineLimit(1).fixedSize()
                     }
                 }
+                SettingsRow(String(localized: "阅读排版缓存"), detail: String(localized: "仅清理章节排版与分句缓存，不影响书籍原文件、进度和笔记，下次打开自动重建")) {
+                    HStack(spacing: 10) {
+                        Text(Self.size(usage?.sectionCacheClearableBytes ?? 0))
+                            .font(.yy(size: 12)).monospacedDigit().foregroundStyle(YYColor.t2)
+                        Button("清理", role: .destructive) {
+                            confirming = YYConfirm(title: String(localized: "清理阅读排版缓存？"),
+                                                   message: String(localized: "仅清理章节排版与分句缓存，不影响书籍原文件、进度和笔记，下次打开书籍时会自动重新生成。"),
+                                                   button: String(localized: "清理")) {
+                                clearSectionCache()
+                            }
+                        }
+                        .disabled((usage?.sectionCacheClearableBytes ?? 0) == 0 || cleaning)
+                    }
+                    .lineLimit(1).fixedSize()
+                }
                 SettingsRow(String(localized: "书伴问答缓存"), detail: String(localized: "同章节重复提问直接读取本地缓存，不重复调用模型")) {
                     HStack(spacing: 10) {
                         Text(Self.size(companionBytes))
@@ -2106,6 +2160,16 @@ private struct StorageSettings: View {
         Task { await measure() }
     }
 
+    private func clearSectionCache() {
+        cleaning = true
+        let core = library.core
+        Task {
+            await StorageUsage.clearSectionCache(core: core)
+            await measure()
+            cleaning = false
+        }
+    }
+
     private func purge() {
         cleaning = true
         let core = library.core
@@ -2118,6 +2182,7 @@ private struct StorageSettings: View {
 
     @concurrent nonisolated private static func purgeOffMain(_ core: YuyueCore) async {
         _ = try? core.purgeDeleted(olderThanMs: 0)
+        LinkedSourceAccess.pruneForgotten(using: core)
     }
 
     static func size(_ bytes: Int64) -> String {
@@ -2195,12 +2260,35 @@ nonisolated struct StorageUsage: Sendable {
     var alignerBytes: Int64 = 0
     var voiceModelBytes: Int64 = 0
     var fontBytes: Int64 = 0
+    var sectionCacheBytes: Int64 = 0
+    var sectionCacheClearableBytes: Int64 = 0
     var bookBytes: Int64 { books.reduce(0) { $0 + $1.bytes } }
     var otherBytes: Int64 { max(0, total - bookBytes - deletedBytes - audioBytes - alignerBytes - voiceModelBytes - fontBytes) }
 
     @concurrent nonisolated static func measure(dir: URL, active: [String: String], core: YuyueCore? = nil) async -> StorageUsage {
         let deletedBooks = (try? core?.deletedBooks()) ?? []
-        return measureSync(dir: dir, active: active, deletedBooks: deletedBooks)
+        let sectionStats: SectionCacheStats?
+        #if os(macOS)
+        sectionStats = LinkedSourceAccess.withAllAccess { try? core?.sectionCacheStats() }
+        #else
+        sectionStats = try? core?.sectionCacheStats()
+        #endif
+        var u = measureSync(dir: dir, active: active, deletedBooks: deletedBooks)
+        if let sectionStats {
+            u.sectionCacheBytes = Int64(sectionStats.totalBytes)
+            u.sectionCacheClearableBytes = Int64(sectionStats.clearableBytes)
+        }
+        return u
+    }
+
+    @concurrent nonisolated static func clearSectionCache(core: YuyueCore) async {
+        #if os(macOS)
+        _ = LinkedSourceAccess.withAllAccess {
+            try? core.pruneSectionCache(maxBooks: 0, maxBytes: 0)
+        }
+        #else
+        _ = try? core.pruneSectionCache(maxBooks: 0, maxBytes: 0)
+        #endif
     }
 
     nonisolated private static func measureSync(dir: URL, active: [String: String], deletedBooks: [BookSummary]) -> StorageUsage {

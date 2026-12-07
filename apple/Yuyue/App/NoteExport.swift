@@ -465,6 +465,9 @@ enum NoteExport {
     }
 
     @concurrent nonisolated private static func exportEpub(_ core: YuyueCore, bookID: String, path: String) async throws {
+        #if os(macOS)
+        LinkedSourceAccess.ensureActive(forBookID: bookID)
+        #endif
         try core.exportEpub(bookId: bookID, notes: true, path: path)
     }
 }

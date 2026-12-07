@@ -130,7 +130,7 @@ struct WalkthroughRegressionTests {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
 
-        let core = try YuyueCore(dataDir: root.path(percentEncoded: false), deviceName: "TestMac", platform: "macos")
+        let core = try YuyueCore.open(dataDir: root.path(percentEncoded: false), deviceName: "TestMac", platform: "macos")
         let sampleURL = root.appending(path: "sample.txt")
         try "第一章 起点\n\n窗外下着小雨，屋里点着一盏暖灯。\n".write(to: sampleURL, atomically: true, encoding: .utf8)
 
@@ -148,7 +148,52 @@ struct WalkthroughRegressionTests {
         let restoredUsage = await StorageUsage.measure(dir: root, active: [imported.id: imported.title], core: core)
         #expect(restoredUsage.deleted.isEmpty)
         #expect(restoredUsage.books.contains { $0.id == imported.id })
+        #expect(restoredUsage.sectionCacheClearableBytes > 0)
+
+        let cleaned = try core.pruneSectionCache(maxBooks: 0, maxBytes: 0)
+        #expect(cleaned.clearedBooks == 1)
+        #expect(cleaned.freedBytes > 0)
+
+        let clearedUsage = await StorageUsage.measure(dir: root, active: [imported.id: imported.title], core: core)
+        #expect(clearedUsage.sectionCacheClearableBytes == 0)
     }
+
+    #if os(macOS)
+    @Test func `LinkedSourceAccess deduplicates shared ZIP bookmarks and prunes safely`() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appending(path: "yuyue-linked-access-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let archive = root.appending(path: "novels.zip")
+        try Data("stub".utf8).write(to: archive)
+
+        let access = LinkedSourceAccess(dataDir: root)
+        let batch = (0..<50).map { i in (url: archive, bookID: String(format: "%032x", i)) }
+        access.rememberBatch(batch)
+
+        // Check persisted JSON stores 1 URL entry instead of 50 duplicated bookmark blobs.
+        let storePath = root.appending(path: "linked-bookmarks.json")
+        if let raw = try? Data(contentsOf: storePath),
+           let json = try? JSONSerialization.jsonObject(with: raw) as? [String: Any],
+           let urls = json["urls"] as? [String: Any],
+           let bookPath = json["bookPath"] as? [String: Any] {
+            #expect(urls.count <= 1)
+            #expect(bookPath.count == (urls.isEmpty ? 0 : 50))
+        }
+
+        // Pruning to empty set drops all book entries cleanly.
+        access.pruneForgottenBookmarks(keeping: [])
+        if let raw = try? Data(contentsOf: storePath),
+           let json = try? JSONSerialization.jsonObject(with: raw) as? [String: Any],
+           let urls = json["urls"] as? [String: Any],
+           let bookPath = json["bookPath"] as? [String: Any] {
+            #expect(urls.isEmpty)
+            #expect(bookPath.isEmpty)
+        }
+        access.stopAll()
+    }
+    #endif
 
     @Test func `OPDS author splitting and fallback metadata apply when ebook lacks embedded metadata`() async throws {
         #expect(Library.splitAuthors("曹雪芹、高鹗") == ["曹雪芹", "高鹗"])

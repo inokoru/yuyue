@@ -703,6 +703,25 @@ struct PhoneStorage: View {
                 }
                 HStack(spacing: YYUI.s(10)) {
                     VStack(alignment: .leading, spacing: YYUI.s(1)) {
+                        Text("阅读排版缓存 · \(Self.size(usage?.sectionCacheClearableBytes ?? 0))")
+                            .font(YYUI.font(11.5, .medium).monospacedDigit()).foregroundStyle(YYColor.t1)
+                        Text("仅清理章节排版与分句缓存，不影响书籍原文件、进度和笔记，下次打开自动重建").font(YYUI.font(10)).foregroundStyle(YYColor.t3)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                    Button("清理") {
+                        confirming = YYConfirm(title: String(localized: "清理阅读排版缓存？"),
+                                               message: String(localized: "仅清理章节排版与分句缓存，不影响书籍原文件、进度和笔记，下次打开书籍时会自动重新生成。"),
+                                               button: String(localized: "清理")) {
+                            clearSectionCache()
+                        }
+                    }
+                    .buttonStyle(YYButtonStyle(kind: .danger, size: .small))
+                    .disabled((usage?.sectionCacheClearableBytes ?? 0) == 0 || cleaning)
+                }
+                .padding(.vertical, YYUI.s(9))
+                HStack(spacing: YYUI.s(10)) {
+                    VStack(alignment: .leading, spacing: YYUI.s(1)) {
                         Text("书伴问答缓存 · \(Self.size(companionCache))")
                             .font(YYUI.font(11.5, .medium).monospacedDigit()).foregroundStyle(YYColor.t1)
                         Text("同章节重复提问直接读取本地缓存，不重复调用模型").font(YYUI.font(10)).foregroundStyle(YYColor.t3)
@@ -859,6 +878,16 @@ struct PhoneStorage: View {
     private func restore(_ book: BookSummary) {
         library.restoreBook(book)
         Task { await measure() }
+    }
+
+    private func clearSectionCache() {
+        cleaning = true
+        let core = library.core
+        Task {
+            await StorageUsage.clearSectionCache(core: core)
+            await measure()
+            cleaning = false
+        }
     }
 
     private func purge() {

@@ -26,6 +26,11 @@ struct YuyueApp: App {
                     NotificationCenter.default.post(name: .importLocalFiles, object: nil)
                 }
                 .keyboardShortcut("o")
+                Button("关联原文件…") {
+                    MacMenuBar.openWindow?(id: "library")
+                    NotificationCenter.default.post(name: .linkLocalFiles, object: nil)
+                }
+                .keyboardShortcut("o", modifiers: [.command, .option])
                 Button("远程书库…") {
                     MacMenuBar.openWindow?(id: "library")
                     NotificationCenter.default.post(name: .openRemoteLibrary, object: nil)
@@ -147,6 +152,7 @@ extension Notification.Name {
     /// An episode's ‹ 播客: the shelf window opens on 播客, not on 全部.
     static let showPodcasts = Notification.Name("yuyue.showPodcasts")
     static let importLocalFiles = Notification.Name("yuyue.importLocalFiles")
+    static let linkLocalFiles = Notification.Name("yuyue.linkLocalFiles")
     static let openRemoteLibrary = Notification.Name("yuyue.openRemoteLibrary")
     static let showRemoteSource = Notification.Name("yuyue.showRemoteSource")
 }

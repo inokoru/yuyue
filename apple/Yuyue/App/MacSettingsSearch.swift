@@ -283,10 +283,10 @@ enum SettingsSearchIndex {
             ),
             SettingsSearchItem(
                 anchor: .generalImport,
-                title: String(localized: "拖入书架即可导入"),
-                detail: String(localized: "支持 EPUB、PDF、MOBI、AZW3、TXT、MD，文件会复制到书库"),
+                title: String(localized: "导入、关联原文件与自动导入文件夹"),
+                detail: String(localized: "支持 EPUB、PDF、MOBI、AZW3、TXT、MD、ZIP，支持关联原文件与文件夹自动导入"),
                 section: String(localized: "导入"),
-                keywords: ["import", "drag", "drop", "epub", "pdf", "mobi", "azw3", "txt", "md", "导入", "拖拽", "格式", "电子书"],
+                keywords: ["import", "drag", "drop", "link", "zip", "watch", "folder", "epub", "pdf", "mobi", "azw3", "txt", "md", "导入", "拖拽", "关联", "原文件", "自动导入", "监听", "文件夹", "格式", "电子书"],
                 isPopular: false
             ),
             SettingsSearchItem(

@@ -117,6 +117,14 @@ final class Snapshots {
     }
 
     @concurrent nonisolated private static func writeSnapshot(_ core: YuyueCore, path: String, parts: SnapshotParts) async throws {
+        #if os(macOS)
+        if parts.files {
+            try LinkedSourceAccess.withAllAccess {
+                _ = try core.makeSnapshot(path: path, parts: parts)
+            }
+            return
+        }
+        #endif
         _ = try core.makeSnapshot(path: path, parts: parts)
     }
 

@@ -337,7 +337,13 @@ extension View {
             Button(String(localized: "彻底删除（含阅读记录）"), role: .destructive) { library.delete(b) }
             Button(String(localized: "取消"), role: .cancel) {}
         } message: { b in
-            Text(b.record ? String(localized: "评分、短评与阅读记录将一并删除。") : String(localized: "留下记录的话，评分、短评和读到哪都还在“书”里。"))
+            if b.record {
+                Text(String(localized: "评分、短评与阅读记录将一并删除。"))
+            } else if library.isLinked(b.id) {
+                Text(String(localized: "留下记录的话，评分、短评和读到哪都还在“书”里。关联的原文件不会被删除。"))
+            } else {
+                Text(String(localized: "留下记录的话，评分、短评和读到哪都还在“书”里。"))
+            }
         }
     }
 }
