@@ -473,7 +473,7 @@ struct MacShelfView: View {
 
     private var sidebarRows: some View {
         VStack(alignment: .leading, spacing: 0) {
-            sidebarGroup(String(localized: "资料库"), key: "library")
+            sidebarGroup(String(localized: "书架"), key: "library")
             if !closedGroups.contains("library") {
                 sidebarRow(.all, String(localized: "书"), "asset." + (filter == .all ? PhoneTabIcon.shelf : PhoneTabIcon.shelfLine), library.shelfBooks.count)
                 // 进度: every book kept, files or not, by 在读 · 想读 · 读过 · 搁置 · 弃读; the count is 在读.
@@ -782,7 +782,7 @@ struct MacShelfView: View {
         SidebarToggle(shown: sidebarShown) { toggleSidebar() }
     }
 
-    /// 资料库, 状态, 笔记, 合集: each folds away by its title, and stays so.
+    /// 书架, 状态, 笔记, 合集: each folds away by its title, and stays so.
     @AppStorage("shelf.closedGroups") private var closedGroupsRaw = ""
     private var closedGroups: Set<String> { Set(closedGroupsRaw.split(separator: ",").map(String.init)) }
 

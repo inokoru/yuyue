@@ -84306,22 +84306,6 @@
         }
       }
     },
-    "资料库" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Library"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "資料庫"
-          }
-        }
-      }
-    },
     "资源的密钥 1" : {
       "localizations" : {
         "en" : {

@@ -52,7 +52,7 @@
             <!-- 导航分组列表 -->
             <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Hidden" Padding="0,0,0,8">
                 <StackPanel x:Name="NavItemsRoot" Spacing="2">
-                    <TextBlock x:Name="GroupLabelLibrary" Text="资料库" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource YYText3Brush}" Margin="10,6,8,4" />
+                    <TextBlock x:Name="GroupLabelLibrary" Text="书架" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource YYText3Brush}" Margin="10,6,8,4" />
                     <StackPanel x:Name="NavLibraryStack" Spacing="2" />
 
                     <TextBlock x:Name="GroupLabelNotes" Text="笔记" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource YYText3Brush}" Margin="10,14,8,4" />
