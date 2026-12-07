@@ -182,6 +182,11 @@ test('late pictures re-lay out and post `layout`', async ({ page }) => {
 test('picture-only sections are one centred page', async ({ page }) => {
   for (const doc of ['pride/s/0.html', 'hlm/s/0.html']) {
     await open(page, doc);
+    await page.waitForFunction(() => {
+      const pic = document.querySelector('#yy-content img, #yy-content svg');
+      if (!pic) return false;
+      return pic.tagName !== 'IMG' || ((pic as HTMLImageElement).complete && (pic as HTMLImageElement).naturalWidth > 0);
+    });
     const r = await page.evaluate(() => {
       const pic = document.querySelector('#yy-content img, #yy-content svg') as Element;
       const b = pic.getBoundingClientRect();
@@ -314,8 +319,27 @@ test('tall opening picture right after chapter heading fits on Page 0 without bl
   );
 
   await open(page, 'open-pic/s/0.html');
-  const g = await page.evaluate(() => (window as any).yy.geometry());
-  expect(g.pageCount).toBe(1);
+  // `open()` resolves at `ready` before `<img>` finishes decoding; wait for image load + relayout (`fitPictures`).
+  await page.waitForFunction(() => {
+    const img = document.getElementById('bird') as HTMLImageElement | null;
+    return !!img && img.complete && img.naturalHeight > 0;
+  });
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() => {
+          const g = (window as any).yy.geometry();
+          const img = document.getElementById('bird')!;
+          const r = img.getBoundingClientRect();
+          return {
+            pageCount: g.pageCount,
+            fitted: img.classList.contains('yy-open-pic'),
+            onPage0: r.left >= 24 && r.left + r.width <= 360 - 24 + 1,
+          };
+        }),
+      { timeout: 3000 },
+    )
+    .toEqual({ pageCount: 1, fitted: true, onPage0: true });
   const imgBox = await page.evaluate(() => {
     const r = document.getElementById('bird')!.getBoundingClientRect();
     return { x: r.left, y: r.top, w: r.width, h: r.height };
