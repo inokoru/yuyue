@@ -23,6 +23,7 @@ import androidx.activity.compose.BackHandler
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -35,6 +36,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -69,7 +71,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -81,6 +86,7 @@ import app.yuyue.design.ButtonKind
 import app.yuyue.design.YYSheetDragHandle
 import app.yuyue.design.pressScale
 import app.yuyue.design.Icons
+import app.yuyue.design.LocalEInkOn
 import app.yuyue.design.ProgressLine
 import app.yuyue.design.YY
 import app.yuyue.design.YYButton
@@ -784,15 +790,22 @@ private fun Cell(
                 onLongClick = if (selecting) null else ({ haptics.performHapticFeedback(HapticFeedbackType.LongPress); menu = true }),
             ),
         ) {
+            val eink = LocalEInkOn.current
             val coverAlpha = when {
                 !book.available -> 0.45f
-                book.status == ReadingStatus.PAUSED -> 0.74f
-                book.status == ReadingStatus.DROPPED -> 0.56f
+                book.status == ReadingStatus.PAUSED -> if (eink) 0.80f else 0.86f
+                book.status == ReadingStatus.DROPPED -> if (eink) 0.60f else 0.68f
+                else -> 1f
+            }
+            val coverSaturation = when {
+                !book.available -> 1f
+                book.status == ReadingStatus.PAUSED -> 0.72f
+                book.status == ReadingStatus.DROPPED -> 0.26f
                 else -> 1f
             }
             val downloading = !book.available && book.id in library.sync.downloadingBooks
             Box(Modifier.padding(bottom = 8.dp)) {
-                BookCover(book, Modifier.fillMaxWidth().alpha(coverAlpha))
+                BookCover(book, Modifier.fillMaxWidth().alpha(coverAlpha), saturation = coverSaturation)
                 when {
                     selecting -> Box(Modifier.align(Alignment.BottomEnd).padding(6.dp)) {
                         Icon(
@@ -820,8 +833,8 @@ private fun Cell(
                         Icon(Icons.headphones, null, tint = tint.accent, modifier = Modifier.size(11.dp))
                         Text(t("听中 · %@", book.percent), fontSize = 11.sp, color = tint.accent, style = YY.tnum)
                     }
-                } else if (book.available && book.status != ReadingStatus.READING) {
-                    ShelfStatusPill(book.status, book.shelfNote)
+                } else if (book.available) {
+                    ShelfStatusTag(book.status, book.shelfNote, book.progress)
                 } else {
                     Text(
                         book.shelfNote,
@@ -838,31 +851,128 @@ private fun Cell(
     }
 }
 
+/** Borderless editorial status line beneath shelf titles (素签微标):
+ *  hairline progress bar for active reading, low-chroma micro-glyph + ink text for other states. */
 @Composable
-private fun ShelfStatusPill(status: ReadingStatus, label: String) {
+private fun ShelfStatusTag(status: ReadingStatus, label: String, progress: Double) {
     val tint = YY.tint
-    val tone = when (status) {
-        ReadingStatus.FINISHED -> YY.c.ok
-        ReadingStatus.WANT -> Color(0xFF2B6CC4)
-        ReadingStatus.PAUSED -> Color(0xFFB76E12)
-        ReadingStatus.DROPPED -> Color(0xFFB5483E)
-        ReadingStatus.READING -> tint.accent
-    }
-    Row(
-        Modifier
-            .clip(RoundedCornerShape(4.dp))
-            .background(tone.copy(alpha = 0.13f))
-            .border(0.75.dp, tone.copy(alpha = 0.34f), RoundedCornerShape(4.dp))
-            .padding(horizontal = 6.dp, vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        if (status == ReadingStatus.FINISHED) {
-            Icon(Icons.check, null, tint = tone, modifier = Modifier.size(10.dp))
-        } else {
-            Box(Modifier.size(5.dp).clip(CircleShape).background(tone))
+    val dark = YY.dark
+    val eink = LocalEInkOn.current
+
+    val finishedInk = if (dark) Color(0xFF6BB38B) else Color(0xFF3D7A5A)
+    val wantInk = if (dark) Color(0xFF8EA4B8) else Color(0xFF5A7084)
+    val pausedInk = if (dark) Color(0xFFCFA05E) else Color(0xFF9E6F34)
+    val droppedInk = if (dark) Color(0xFF78746F) else Color(0xFF9B958E)
+
+    val glyphColor = if (eink) {
+        when (status) {
+            ReadingStatus.READING, ReadingStatus.FINISHED, ReadingStatus.PAUSED -> YY.c.t2
+            ReadingStatus.WANT, ReadingStatus.DROPPED -> YY.c.t3
         }
-        Text(label, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = tone, maxLines = 1)
+    } else {
+        when (status) {
+            ReadingStatus.READING -> tint.accent
+            ReadingStatus.FINISHED -> finishedInk
+            ReadingStatus.WANT -> wantInk
+            ReadingStatus.PAUSED -> pausedInk
+            ReadingStatus.DROPPED -> droppedInk
+        }
+    }
+
+    val textColor = if (eink) {
+        when (status) {
+            ReadingStatus.FINISHED, ReadingStatus.PAUSED -> YY.c.t2
+            ReadingStatus.READING, ReadingStatus.WANT, ReadingStatus.DROPPED -> YY.c.t3
+        }
+    } else {
+        when (status) {
+            ReadingStatus.FINISHED -> finishedInk
+            ReadingStatus.PAUSED -> pausedInk
+            ReadingStatus.DROPPED -> droppedInk
+            ReadingStatus.READING, ReadingStatus.WANT -> YY.c.t3
+        }
+    }
+
+    val fontWeight = when (status) {
+        ReadingStatus.FINISHED, ReadingStatus.PAUSED -> FontWeight.Medium
+        ReadingStatus.READING, ReadingStatus.WANT, ReadingStatus.DROPPED -> FontWeight.Normal
+    }
+
+    val hasLeadingMark = status != ReadingStatus.READING || progress > 0.0
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(if (hasLeadingMark) 4.dp else 0.dp),
+    ) {
+        when (status) {
+            ReadingStatus.READING -> {
+                if (progress > 0.0) {
+                    val clamped = progress.toFloat().coerceIn(0f, 1f)
+                    val trackWidth = 22.dp
+                    val trackHeight = 2.5.dp
+                    val fillWidth = maxOf(trackHeight, trackWidth * clamped)
+                    Box(
+                        Modifier
+                            .width(trackWidth)
+                            .height(trackHeight)
+                            .clip(CircleShape)
+                            .background(YY.c.line),
+                    ) {
+                        Box(
+                            Modifier
+                                .width(fillWidth)
+                                .fillMaxHeight()
+                                .clip(CircleShape)
+                                .background(glyphColor),
+                        )
+                    }
+                }
+            }
+            ReadingStatus.FINISHED -> {
+                Icon(Icons.check, null, tint = glyphColor, modifier = Modifier.size(10.dp))
+            }
+            ReadingStatus.WANT -> {
+                Box(
+                    Modifier
+                        .size(7.5.dp)
+                        .border(1.35.dp, glyphColor, CircleShape),
+                )
+            }
+            ReadingStatus.PAUSED -> {
+                Row(horizontalArrangement = Arrangement.spacedBy(1.8.dp)) {
+                    Box(Modifier.width(1.8.dp).height(7.5.dp).clip(CircleShape).background(glyphColor))
+                    Box(Modifier.width(1.8.dp).height(7.5.dp).clip(CircleShape).background(glyphColor))
+                }
+            }
+            ReadingStatus.DROPPED -> {
+                Canvas(Modifier.size(9.5.dp)) {
+                    val strokePx = 1.25.dp.toPx()
+                    val radius = (size.minDimension - strokePx) / 2f
+                    drawCircle(
+                        color = glyphColor,
+                        radius = radius,
+                        style = Stroke(width = strokePx),
+                    )
+                    val inset = size.minDimension * 0.24f
+                    drawLine(
+                        color = glyphColor,
+                        start = Offset(inset, size.height - inset),
+                        end = Offset(size.width - inset, inset),
+                        strokeWidth = strokePx,
+                        cap = StrokeCap.Round,
+                    )
+                }
+            }
+        }
+        Text(
+            label,
+            fontSize = 11.sp,
+            fontWeight = fontWeight,
+            color = textColor,
+            style = YY.tnum,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

@@ -58,6 +58,7 @@ struct PhoneShelf: View {
     @AppStorage("shelf.coverSize") private var coverSize = 100.0
     @AppStorage(ShelfStylePrefs.viewKey) private var viewStyleRaw = ShelfViewStyle.grid.rawValue
     @AppStorage(ShelfStylePrefs.woodKey) private var woodLedge = false
+    @AppStorage(EInk.key) private var eink = false
     private var viewStyle: ShelfViewStyle { ShelfViewStyle.of(viewStyleRaw) }
     /// Regular width (iPhone Duo open, iPad): a fixed even grid, 继续 above it, the welcome in two columns.
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -1082,7 +1083,8 @@ struct PhoneShelf: View {
         } label: {
             VStack(alignment: .leading, spacing: 0) {
                 BookCover(book: book)
-                    .opacity(book.available ? book.status.shelfCoverOpacity : 0.45)
+                    .saturation(book.available ? book.status.shelfCoverSaturation : 1)
+                    .opacity(book.available ? book.status.shelfCoverOpacity(eink: eink) : 0.45)
                     .overlay(alignment: .bottomTrailing) {
                         if selecting {
                             Image(systemName: selected.contains(book.id) ? "checkmark.circle.fill" : "circle")
@@ -1143,8 +1145,14 @@ struct PhoneShelf: View {
                 .labelStyle(TightLabel())
                 .font(regular ? SwiftUI.Font.yy(size: 13) : SwiftUI.Font.caption2)
                 .foregroundStyle(tint.accent)
-        } else if book.available && book.status != .reading {
-            ShelfStatusPill(status: book.status, text: library.shelfNote(book), tint: tint, fontSize: regular ? 11.5 : 10)
+        } else if book.available {
+            ShelfStatusTag(
+                status: book.status,
+                text: library.shelfNote(book),
+                progress: book.progress,
+                tint: tint,
+                fontSize: regular ? 12.5 : 11
+            )
         } else {
             Text(library.shelfNote(book))
                 .font(regular ? SwiftUI.Font.yy(size: 13) : SwiftUI.Font.caption2)

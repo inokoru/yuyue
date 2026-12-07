@@ -52,12 +52,20 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import uniffi.yuyue_core.BookSummary
 
+private fun coverColorFilter(einkGray: Boolean, saturation: Float): ColorFilter? = when {
+    einkGray -> GrayscaleColorFilter
+    saturation < 0.999f -> ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(saturation) })
+    else -> null
+}
+
 /** The cover, or a plain paper with the title when the book has none. */
 @Composable
-fun BookCover(book: BookSummary, modifier: Modifier = Modifier) {
+fun BookCover(book: BookSummary, modifier: Modifier = Modifier, saturation: Float = 1f) {
     if (book.format == uniffi.yuyue_core.BookFormat.AUDIO) {
         // A recording's cover is square, at the bottom of the book's place.
-        Box(modifier.aspectRatio(2f / 3f), contentAlignment = Alignment.BottomCenter) { SquareCover(book, Modifier.fillMaxWidth(), radius = 4.dp, shadow = 3.dp) }
+        Box(modifier.aspectRatio(2f / 3f), contentAlignment = Alignment.BottomCenter) {
+            SquareCover(book, Modifier.fillMaxWidth(), radius = 4.dp, shadow = 3.dp, saturation = saturation)
+        }
         return
     }
     var bitmap by remember(book.coverPath) { mutableStateOf(book.coverPath?.let(Thumbnails::cached)) }
@@ -67,6 +75,7 @@ fun BookCover(book: BookSummary, modifier: Modifier = Modifier) {
     // 墨水屏模式: read hoisted CompositionLocal instead of per-cover SharedPreferences listener.
     val eink = LocalEInkOn.current
     val einkGray = LocalEInkGrayscale.current
+    val colorFilter = remember(eink, einkGray, saturation) { coverColorFilter(eink && einkGray, saturation) }
     val shape = RoundedCornerShape(4.dp)
     Box(
         modifier
@@ -82,7 +91,7 @@ fun BookCover(book: BookSummary, modifier: Modifier = Modifier) {
                     b.asImageBitmap(), null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
-                    colorFilter = if (eink && einkGray) GrayscaleColorFilter else null,
+                    colorFilter = colorFilter,
                 )
             } else {
                 Placeholder(book)
@@ -182,13 +191,14 @@ internal fun CoverPlate(title: String, author: String?, pdf: Boolean, modifier: 
 
 /** A recording's cover, square; the headphones on grey when it has none. */
 @Composable
-fun SquareCover(book: BookSummary, modifier: Modifier = Modifier, radius: Dp = 10.dp, shadow: Dp = 14.dp) {
+fun SquareCover(book: BookSummary, modifier: Modifier = Modifier, radius: Dp = 10.dp, shadow: Dp = 14.dp, saturation: Float = 1f) {
     var bitmap by remember(book.coverPath) { mutableStateOf(book.coverPath?.let(Thumbnails::cached)) }
     LaunchedEffect(book.coverPath) {
         if (bitmap == null) bitmap = book.coverPath?.let { Thumbnails.load(it, 420) }
     }
     val eink = LocalEInkOn.current
     val einkGray = LocalEInkGrayscale.current
+    val colorFilter = remember(eink, einkGray, saturation) { coverColorFilter(eink && einkGray, saturation) }
     val shape = RoundedCornerShape(radius)
     Box(
         modifier
@@ -205,7 +215,7 @@ fun SquareCover(book: BookSummary, modifier: Modifier = Modifier, radius: Dp = 1
                 b.asImageBitmap(), null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
-                colorFilter = if (eink && einkGray) GrayscaleColorFilter else null,
+                colorFilter = colorFilter,
             )
         } else {
             Icon(Icons.headphones, null, tint = YY.c.t3, modifier = Modifier.fillMaxSize(0.25f))

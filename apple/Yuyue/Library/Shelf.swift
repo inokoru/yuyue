@@ -332,55 +332,138 @@ struct AudioBadge: View {
     }
 }
 
-/// Clean color-coded status pill displayed beneath the title on shelf cards (keeps book cover artwork unobstructed).
-struct ShelfStatusPill: View {
+/// Borderless editorial status line beneath shelf titles (素签微标):
+/// hairline progress bar for active reading, low-chroma micro-glyph + ink text for other states.
+struct ShelfStatusTag: View {
     let status: ReadingStatus
     let text: String
+    var progress: Double = 0
     var tint: YYTint = .standard
-    var fontSize: CGFloat = 10
+    var fontSize: CGFloat = 10.5
+    @AppStorage(EInk.key) private var eink = false
 
     var body: some View {
-        let tone = status.shelfTone(tint: tint)
-        HStack(spacing: 3.5) {
-            if status == .finished {
-                Image(systemName: "checkmark")
-                    .font(.yy(size: max(8, fontSize - 1.5), weight: .bold))
-                    .foregroundStyle(tone)
-            } else {
-                Circle()
-                    .fill(tone)
-                    .frame(width: 5, height: 5)
-            }
+        let textColor = status.shelfTextColor(eink: eink)
+        let glyphColor = status.shelfGlyphColor(tint: tint, eink: eink)
+        let weight: SwiftUI.Font.Weight = switch status {
+        case .finished, .paused: .medium
+        case .reading, .want, .dropped: .regular
+        }
+
+        HStack(spacing: 4) {
+            leadingMark(color: glyphColor)
             Text(text)
-                .font(.yy(size: fontSize, weight: .semibold))
+                .font(.yy(size: fontSize, weight: weight))
                 .monospacedDigit()
-                .foregroundStyle(tone)
+                .foregroundStyle(textColor)
                 .lineLimit(1)
         }
-        .padding(.horizontal, 5.5)
-        .padding(.vertical, 1.5)
-        .background(tone.opacity(0.13), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(tone.opacity(0.32), lineWidth: 0.75))
+    }
+
+    @ViewBuilder
+    private func leadingMark(color: Color) -> some View {
+        switch status {
+        case .reading:
+            if progress > 0 {
+                let clamped = CGFloat(min(1, max(0, progress)))
+                let trackWidth: CGFloat = fontSize >= 12 ? 24 : 22
+                let trackHeight: CGFloat = 2.5
+                Capsule()
+                    .fill(YYColor.line)
+                    .frame(width: trackWidth, height: trackHeight)
+                    .overlay(alignment: .leading) {
+                        Capsule()
+                            .fill(color)
+                            .frame(width: max(trackHeight, trackWidth * clamped), height: trackHeight)
+                    }
+                    .accessibilityHidden(true)
+            }
+        case .finished:
+            Image(systemName: "checkmark")
+                .font(.yy(size: max(8.5, fontSize - 1), weight: .semibold))
+                .foregroundStyle(color)
+                .accessibilityHidden(true)
+        case .want:
+            let d = max(7, fontSize * 0.72)
+            Circle()
+                .strokeBorder(color, lineWidth: 1.35)
+                .frame(width: d, height: d)
+                .accessibilityHidden(true)
+        case .paused:
+            let h = max(7, fontSize * 0.72)
+            HStack(spacing: 1.8) {
+                Capsule().fill(color).frame(width: 1.8, height: h)
+                Capsule().fill(color).frame(width: 1.8, height: h)
+            }
+            .accessibilityHidden(true)
+        case .dropped:
+            let d = max(8.5, fontSize * 0.88)
+            ZStack {
+                Circle()
+                    .strokeBorder(color, lineWidth: 1.25)
+                Rectangle()
+                    .fill(color)
+                    .frame(width: d * 0.72, height: 1.2)
+                    .rotationEffect(.degrees(-45))
+            }
+            .frame(width: d, height: d)
+            .accessibilityHidden(true)
+        }
     }
 }
 
 extension ReadingStatus {
-    /// Subtle cover dimming for paused/dropped books so shelf state shifts are immediately visible without stickers on covers.
-    var shelfCoverOpacity: Double {
+    /// Subtle cover dimming for paused/dropped books so shelf state shifts read quietly without stickers on covers.
+    func shelfCoverOpacity(eink: Bool = false) -> Double {
         switch self {
-        case .paused: 0.74
-        case .dropped: 0.56
+        case .paused: eink ? 0.80 : 0.86
+        case .dropped: eink ? 0.60 : 0.68
         case .reading, .want, .finished: 1.0
         }
     }
 
-    func shelfTone(tint: YYTint) -> Color {
+    /// Gentle cover desaturation paired with `shelfCoverOpacity` for paused/dropped books.
+    var shelfCoverSaturation: Double {
         switch self {
-        case .finished: YYColor.ok
-        case .want: Color(red: 43 / 255, green: 108 / 255, blue: 196 / 255)
-        case .paused: Color(red: 183 / 255, green: 110 / 255, blue: 18 / 255)
-        case .dropped: Color(red: 181 / 255, green: 72 / 255, blue: 62 / 255)
-        case .reading: tint.accent
+        case .paused: 0.72
+        case .dropped: 0.26
+        case .reading, .want, .finished: 1.0
+        }
+    }
+
+    private static let finishedInk = Color.yyDynamic(light: YYRGBA(61, 122, 90), dark: YYRGBA(107, 179, 139))
+    private static let wantInk = Color.yyDynamic(light: YYRGBA(90, 112, 132), dark: YYRGBA(142, 164, 184))
+    private static let pausedInk = Color.yyDynamic(light: YYRGBA(158, 111, 52), dark: YYRGBA(207, 160, 94))
+    private static let droppedInk = Color.yyDynamic(light: YYRGBA(155, 149, 142), dark: YYRGBA(120, 116, 111))
+
+    func shelfGlyphColor(tint: YYTint, eink: Bool = false) -> Color {
+        if eink {
+            switch self {
+            case .reading, .finished, .paused: return YYColor.t2
+            case .want, .dropped: return YYColor.t3
+            }
+        }
+        switch self {
+        case .reading: return tint.accent
+        case .finished: return Self.finishedInk
+        case .want: return Self.wantInk
+        case .paused: return Self.pausedInk
+        case .dropped: return Self.droppedInk
+        }
+    }
+
+    func shelfTextColor(eink: Bool = false) -> Color {
+        if eink {
+            switch self {
+            case .finished, .paused: return YYColor.t2
+            case .reading, .want, .dropped: return YYColor.t3
+            }
+        }
+        switch self {
+        case .finished: return Self.finishedInk
+        case .paused: return Self.pausedInk
+        case .dropped: return Self.droppedInk
+        case .reading, .want: return YYColor.t3
         }
     }
 }

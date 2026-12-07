@@ -1658,7 +1658,8 @@ struct MacShelfView: View {
         return Button { handleShelfBookTap(book) } label: {
             VStack(alignment: .leading, spacing: 0) {
                 BookCover(book: book)
-                    .opacity(book.available ? book.status.shelfCoverOpacity : 0.45)
+                    .saturation(book.available ? book.status.shelfCoverSaturation : 1)
+                    .opacity(book.available ? book.status.shelfCoverOpacity(eink: eink) : 0.45)
                     // The cover lifts under the pointer.
                     .yyLift()
                     .overlay {
@@ -1744,8 +1745,14 @@ struct MacShelfView: View {
                 .font(.yy(size: 10.5))
                 .monospacedDigit()
                 .foregroundStyle(tint.accent)
-        } else if book.available && book.status != .reading {
-            ShelfStatusPill(status: book.status, text: library.shelfNote(book), tint: tint, fontSize: 10)
+        } else if book.available {
+            ShelfStatusTag(
+                status: book.status,
+                text: library.shelfNote(book),
+                progress: book.progress,
+                tint: tint,
+                fontSize: 10.5
+            )
         } else {
             Text(library.shelfNote(book))
                 .font(.yy(size: 10.5))
