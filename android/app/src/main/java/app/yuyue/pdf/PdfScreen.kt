@@ -359,6 +359,7 @@ class PdfModel(private val library: Library, val bookID: String, private val con
             app.yuyue.analytics.AirTraffic.trackReadingOpened("pdf", paperThemeRaw)
         }
     }
+    private val initCompleted = true
 
     fun activeCropRect(i: Int): PdfCropRect =
         if (cropMargins) cropPlan?.rectFor(i) ?: PdfCropRect.Full else PdfCropRect.Full

@@ -4,13 +4,23 @@
 
 Each version has a section, newest first. The app's changelog page and update notices come from here.
 
-## 0.2.5 · 2026-12-07
+## 0.2.5 · 2026-12-08
 
 ### zh
-- 修复部分 EPUB 书籍（目录锚点指向章节根元素且单章较长）在导入时报错失败的问题，并保留这类章节的目录标题归属。
+- 阅读纸张支持自定义背景图：四端「我的纸」新增本地选图、主色自适应、铺满/拉伸/平铺模式与不透明度调节；优化行内生僻字图片与公式缩放融合；macOS 排版卡片统一为 5 列纸张网格与 `+ 新建` 砖块，修复墨水屏预览自定义纸张时浮卡重置。
+- 全书稳定页数与底栏进度切换：全端阅读底栏、顶栏与目录头部展示校准后的全书总页数，支持在「页数 / 本章 / 剩余」三种模式间切换。
+- PDF 自动切白边与移动端对齐：四端 PDF 阅读器新增「自动切白边」开关；iOS 补齐书内搜索与目录/笔记分段面板；Android 全面补齐目录书签、书内搜索、长按拖拽选词、6 种划线高亮、想法编辑与撤销提示。
+- 书架列表视图与多选打磨：macOS、iOS、Android 新增书架「列表视图」（对齐 Windows）；全端统一语义绿多选勾选、升级远程书库连接失败提示并统一 `drop.halffull` 外观图标；macOS 统一毛玻璃多选胶囊与原地切换按钮，并修复 macOS 26+ 卡片圆角裁切。
+- 听书对齐、笔记索引与存储拆分：Windows 补齐跨设备有声书时间轴回读与同步微调；Android 与 Windows 补齐逐句模式同步与长时间暂停智能回退；Apple 补齐有声书不确定对齐标旗；四端接入持久化笔记索引并在存储页新增「重建索引」与独立的「排版缓存」体积拆分。
+- 同步省流、窗口记忆与兼容性修复：全端切换事件驱动同步以大幅减少 WebDAV 轮询；Windows 自动记住主窗口位置、尺寸、多屏 DPI 状态与迷你播放器位置；修复含冒号等特殊路径 EPUB 资源、目录锚点指向 `<body>`、TXT 书名未闭合书名号与章节缓存自愈问题。
 
 ### en
-- Fixed an EPUB import crash on long chapters whose table-of-contents anchor points to the chapter body element, preserving chapter titles cleanly.
+- Custom reading paper backgrounds & typography: import background images into My Paper across all four platforms with dominant-color adaptation, cover/stretch/tile fit modes, and opacity control; fit inline rare-character glyph images to line height; aligned macOS TypesetCard to a 5-column paper grid with a `+ New` tile and fixed e-ink preview state resets.
+- Stable whole-book page counts & footer switcher: display calibrated total book pages in the reading footer, top bar, and TOC header across all platforms, with a 3-mode footer switcher (Pages / Chapter / Left).
+- PDF auto-crop margins & mobile parity: added automatic white-margin cropping on macOS, iOS, Android, and Windows; added iOS in-PDF search and segmented TOC/Notes sheets; brought Android PDF reading to full parity with bookmarks, search, draggable text selection, 6-style highlights, thoughts, and undo banners.
+- Shelf list view & multi-select polish: added List View to macOS, iOS, and Android bookshelves (matching Windows); unified semantic-green multi-select checkmarks, upgraded remote library error screens, and updated style icons across all platforms; unified macOS glass selection capsules, zero-shift Select/Done toggles, and fixed macOS 26+ card corner clipping.
+- Audiobook sync, notes search index & storage clarity: added synced audiobook timeline readback and nudges on Windows, step-mode sync and smart TTS rewind on Android/Windows, and unsure alignment stretch flags on Apple; wired the persistent SQLite notes index with a manual Rebuild Index action and split clearable Layout Cache from book file sizes in Storage across all four platforms.
+- Event-driven sync, Windows placement & import fixes: switched to event-driven sync to cut WebDAV polling; persisted Windows main window size, position, DPI/Snap state, and Mini Player placement; fixed EPUB imports with colon paths or body-id TOC targets, preserved unmatched Chinese book marks in TXT titles, and self-healed intact section caches.
 
 ## 0.2.4 · 2026-12-07
 
