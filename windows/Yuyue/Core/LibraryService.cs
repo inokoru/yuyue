@@ -869,6 +869,7 @@ public sealed class LibraryService : IDisposable
     public void SetBookReaderSettings(string bookId, ReaderSettings? settings) => Core.SetBookReaderSettings(bookId, settings);
     public Progress? GetProgress(string bookId) => Core.Progress(bookId);
     public void SaveProgress(string bookId, uint section, uint sentence) => Core.SaveProgress(bookId, new Position(section, sentence));
+    public Listening? GetListening(string recordingId) => Core.Listening(recordingId);
     public void SaveListening(Listening listening) => Core.SaveListening(listening);
     public void AddTime(string bookId, uint section, uint readSec, uint listenSec) =>
         Core.AddTime(bookId, section, readSec, listenSec, DateTime.Now.ToString("yyyy-MM-dd"));

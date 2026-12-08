@@ -110,6 +110,8 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
         try { _skipSettings = _library.Core.AudiobookSkipSettings(bookId); } catch { }
         LoadHeardMap();
         _library.AudiobookWork.StatusChanged += OnAudiobookWorkStatusChanged;
+        _library.AudiobookWork.TimingsChanged += OnAudiobookTimingsChanged;
+        _library.Sync.LibraryChanged += OnSyncLibraryChanged;
         _rate = Math.Clamp(_library.Prefs.AudiobookRate, 0.5, 3.0);
 
         InitializeComponent();
@@ -575,7 +577,36 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
         if (status.Phase != AudiobookWorkPhase.Done) return;
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (!_disposed) LoadHeardMap();
+            if (!_disposed)
+            {
+                LoadHeardMap();
+                RenderRightPane();
+            }
+        });
+    }
+
+    private void OnAudiobookTimingsChanged(string recordingId)
+    {
+        if (_disposed || !string.Equals(recordingId, _bookId, StringComparison.Ordinal)) return;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!_disposed)
+            {
+                LoadHeardMap();
+                RenderRightPane();
+            }
+        });
+    }
+
+    private void OnSyncLibraryChanged()
+    {
+        if (_disposed) return;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_disposed) return;
+            try { _skipSettings = _library.Core.AudiobookSkipSettings(_bookId); } catch { }
+            LoadHeardMap();
+            RenderRightPane();
         });
     }
 
@@ -1022,13 +1053,16 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
                 var ebook = _library.GetKeptBooks().FirstOrDefault(b => b.Id == pair.Book);
                 AudiobookProgress? alignProg = null;
                 try { alignProg = _library.Core.AudiobookProgress(_bookId); } catch { }
+                Listening? syncedListening = null;
+                try { syncedListening = _library.GetListening(_bookId); } catch { }
                 bool workActive = _library.AudiobookWork.IsRunning(_bookId);
                 var workSt = _library.AudiobookWork.GetStatus(_bookId);
-                bool alignDone = alignProg?.Done == true || pair.Made;
+                bool hasSyncedTimeline = syncedListening is { Sentences.Length: > 0 };
+                bool alignDone = alignProg?.Done == true || pair.Made || syncedListening?.MadeMs is not null;
 
                 string alignDesc = workActive && workSt is not null
                     ? workSt.Message
-                    : (alignDone && alignProg is { Sentences: > 0 }
+                    : (alignDone && (alignProg is { Sentences: > 0 } || hasSyncedTimeline)
                         ? L10n.T("合成完成 · 播放时书页将同步跟随")
                         : L10n.T("合成以后听到哪句，书页就走到哪句"));
 
@@ -1066,7 +1100,17 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
                 RightPaneStack.Children.Add(alignBtn);
 
                 var checkBtn = new Button { Style = (Style)Application.Current.Resources["YYFluentButtonStyle"], HorizontalAlignment = HorizontalAlignment.Stretch, Content = L10n.T("对齐检查与微调…") };
-                checkBtn.Click += (_, _) => AlignCheckAndPolishService.OpenAlignCheckWindow(_library, _bookId);
+                checkBtn.Click += (_, _) => AlignCheckAndPolishService.OpenAlignCheckWindow(
+                    _library,
+                    _bookId,
+                    onSaved: () => DispatcherQueue.TryEnqueue(() =>
+                    {
+                        if (!_disposed)
+                        {
+                            LoadHeardMap();
+                            RenderRightPane();
+                        }
+                    }));
                 RightPaneStack.Children.Add(checkBtn);
 
                 if (_library.AudiobookWork.HasSavedEmissions(_bookId))
@@ -1492,6 +1536,8 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
         try
         {
             _library.AudiobookWork.StatusChanged -= OnAudiobookWorkStatusChanged;
+            _library.AudiobookWork.TimingsChanged -= OnAudiobookTimingsChanged;
+            _library.Sync.LibraryChanged -= OnSyncLibraryChanged;
             _player.MediaOpened -= OnMediaOpened;
             _player.MediaFailed -= OnMediaFailed;
             _player.MediaEnded -= OnMediaEnded;

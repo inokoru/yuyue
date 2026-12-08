@@ -19,6 +19,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
     private (uint Section, int Sentence)? _sleepArmedSpot;
     private bool _sleepStopAtPageEnd;
     private int _sleepEndPageTarget = -1;
+    private string? _pairedTimelineSignature;
 
     // IMiniPlayerSource implementation
     string IMiniPlayerSource.SourceId => $"reader:{_bookId}";
@@ -59,20 +60,98 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
         BuildRateFlyout();
         BuildVolumeFlyout();
 
-        // Attach paired human audiobook if configured
+        // Attach paired human audiobook if configured (locally aligned or synced via Core.Listening)
+        RefreshPairedRecording(pushOverlays: false);
+        _library.Sync.LibraryChanged += OnSyncLibraryChanged;
+        _library.AudiobookWork.StatusChanged += OnAudiobookWorkStatusChanged;
+        _library.AudiobookWork.TimingsChanged += OnAudiobookTimingsChanged;
+    }
+
+    private void OnSyncLibraryChanged()
+    {
+        if (_disposed) return;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!_disposed) RefreshPairedRecording(pushOverlays: true);
+        });
+    }
+
+    private void OnAudiobookWorkStatusChanged(AudiobookWorkStatus status)
+    {
+        if (_disposed || status.Phase != AudiobookWorkPhase.Done) return;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!_disposed) RefreshPairedRecording(pushOverlays: true);
+        });
+    }
+
+    private void OnAudiobookTimingsChanged(string recordingId)
+    {
+        if (_disposed) return;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!_disposed) RefreshPairedRecording(pushOverlays: true);
+        });
+    }
+
+    private void RefreshPairedRecording(bool pushOverlays)
+    {
+        if (_disposed || _audio is null) return;
         try
         {
-            var pair = _library.Core.ListeningPairs().FirstOrDefault(x => x.Book == _bookId);
-            if (pair is not null)
+            var (pair, synced, map) = AudiobookWork.ResolvePairedTimelineForBook(_library.Core, _bookId);
+            if (pair is null)
             {
-                var rec = _library.Core.AudioRecording(pair.Recording);
-                var map = _library.Core.AudiobookMap(pair.Recording);
-                if (rec is not null && rec.Files.Length > 0)
+                if (_pairedTimelineSignature == "none") return;
+                _pairedTimelineSignature = "none";
+                _pairedAudioBookId = null;
+                _pairedMap = null;
+                _audio.SetPairedRecording(null, null, null, useRecording: false);
+                if (pushOverlays && _pager.IsInitialized)
                 {
-                    _pairedAudioBookId = pair.Recording;
-                    _pairedMap = map;
-                    _audio.SetPairedRecording(pair.Recording, rec, map, useRecording: map is not null);
+                    _ = _pager.Current.SetUnreadAsync(null, null);
+                    _ = _pager.Current.SetFlagAsync(null);
                 }
+                return;
+            }
+
+            AudioRecording? rec = null;
+            try { rec = _library.Core.AudioRecording(pair.Recording); } catch { }
+
+            string sig = rec is { Files.Length: > 0 }
+                ? $"{rec.Files.Length}|{AudiobookWork.BuildTimelineFingerprint(pair.Recording, synced, map)}"
+                : "none";
+            if (sig == _pairedTimelineSignature) return;
+            _pairedTimelineSignature = sig;
+
+            if (rec is not null && rec.Files.Length > 0)
+            {
+                _pairedAudioBookId = pair.Recording;
+                _pairedMap = map;
+                bool hasTimeline = map is not null && (map.Rows.Length > 0 || synced is { Sentences.Length: > 0 });
+                _audio.SetPairedRecording(pair.Recording, rec, map, useRecording: hasTimeline);
+                if (pushOverlays && _pager.IsInitialized)
+                {
+                    if (_pairedMap is not null)
+                    {
+                        var secRows = _pairedMap.Rows.Where(r => r.Section == _currentSection).ToArray();
+                        var unread = secRows.Where(r => r.By == SyncBy.Unread).Select(r => (int)r.Sentence).ToArray();
+                        _ = _pager.Current.SetUnreadAsync(unread.Length > 0 ? unread : null, unread.Length > 0 ? L10n.Tr("原声略过", "Unread in audio") : null);
+                        var unsure = secRows.Where(r => r.By == SyncBy.Spread || r.Conf < 90).Select(r => (int)r.Sentence).OrderBy(x => x).ToArray();
+                        _ = unsure.Length > 0 ? _pager.Current.SetFlagAsync(unsure[0], unsure[^1]) : _pager.Current.SetFlagAsync(null);
+                    }
+                    else
+                    {
+                        _ = _pager.Current.SetUnreadAsync(null, null);
+                        _ = _pager.Current.SetFlagAsync(null);
+                    }
+                }
+            }
+            else
+            {
+                _pairedAudioBookId = null;
+                _pairedMap = null;
+                _audio.SetPairedRecording(null, null, null, useRecording: false);
             }
         }
         catch { }
@@ -1844,6 +1923,13 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
 
     private void DisposeAudioPlayer()
     {
+        try
+        {
+            _library.Sync.LibraryChanged -= OnSyncLibraryChanged;
+            _library.AudiobookWork.StatusChanged -= OnAudiobookWorkStatusChanged;
+            _library.AudiobookWork.TimingsChanged -= OnAudiobookTimingsChanged;
+        }
+        catch { }
         try
         {
             if (_audio is not null)

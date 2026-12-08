@@ -38,6 +38,12 @@ public sealed class AudiobookWork : IDisposable
 
     public event Action<AudiobookWorkStatus>? StatusChanged;
 
+    /// <summary>
+    /// Raised with the recording ID whenever its synced listening timeline is written or nudged,
+    /// mirroring Apple <c>Audiobooks.timingsChanged</c> and Android <c>Recordings.changed</c>.
+    /// </summary>
+    public event Action<string>? TimingsChanged;
+
     public AudiobookWork(YuyueCore core, string dataDir, Action? onAlignStarted = null)
     {
         _core = core;
@@ -441,25 +447,173 @@ public sealed class AudiobookWork : IDisposable
     }
 
     /// <summary>
+    /// Reads back the synced listening timeline for <paramref name="recordingId"/> from the CRDT store
+    /// via <see cref="YuyueCore.Listening"/> (whether created locally or synced from another device).
+    /// </summary>
+    public Listening? GetSyncedListening(string recordingId) => ReadSyncedListening(_core, recordingId);
+
+    /// <summary>
+    /// Static helper reading back <see cref="YuyueCore.Listening"/> safely.
+    /// </summary>
+    public static Listening? ReadSyncedListening(YuyueCore core, string recordingId)
+    {
+        if (string.IsNullOrEmpty(recordingId)) return null;
+        try { return core.Listening(recordingId); }
+        catch { return null; }
+    }
+
+    /// <summary>
+    /// Resolves the paired audiobook recording, synced <see cref="Listening"/> timeline, and graded
+    /// <see cref="SyncMap"/> for e-book <paramref name="bookId"/> (preferring pairs that already have
+    /// a completed or populated synced timeline from this or another device).
+    /// </summary>
+    public static (ListenPair? Pair, Listening? Synced, SyncMap? Map) ResolvePairedTimelineForBook(YuyueCore core, string bookId)
+    {
+        if (string.IsNullOrEmpty(bookId)) return (null, null, null);
+        try
+        {
+            var pairs = core.ListeningPairs()
+                .Where(x => string.Equals(x.Book, bookId, StringComparison.Ordinal))
+                .ToArray();
+            if (pairs.Length == 0) return (null, null, null);
+
+            ListenPair? bestPair = null;
+            Listening? bestListening = null;
+            SyncMap? bestMap = null;
+            int bestScore = -1;
+
+            foreach (var pair in pairs)
+            {
+                bool hasLocalAudio = false;
+                try { hasLocalAudio = core.AudioRecording(pair.Recording).Files.Length > 0; } catch { }
+                var listening = ReadSyncedListening(core, pair.Recording);
+                SyncMap? map = null;
+                try { map = core.AudiobookMap(pair.Recording); } catch { }
+
+                int score = (hasLocalAudio ? 8 : 0)
+                    + (map is { Rows.Length: > 0 } ? 4 : 0)
+                    + (listening is { Sentences.Length: > 0 } ? 2 : 0)
+                    + (pair.Made || listening?.MadeMs is not null ? 1 : 0);
+                if (score > bestScore)
+                {
+                    bestScore = score;
+                    bestPair = pair;
+                    bestListening = listening;
+                    bestMap = map;
+                }
+            }
+            return (bestPair, bestListening, bestMap);
+        }
+        catch
+        {
+            return (null, null, null);
+        }
+    }
+
+    /// <summary>
+    /// Builds a lightweight fingerprint of a paired recording timeline so live sync refreshes
+    /// only rebind playback or WebView overlays when the pairing or sentence timings actually changed.
+    /// </summary>
+    internal static string BuildTimelineFingerprint(string? recordingId, Listening? listening, SyncMap? map)
+    {
+        if (string.IsNullOrEmpty(recordingId)) return string.Empty;
+        int mapCount = map?.Rows.Length ?? 0;
+        uint mapFirstT0 = mapCount > 0 ? map!.Rows[0].T0Ms : 0u;
+        uint mapLastT1 = mapCount > 0 ? map!.Rows[mapCount - 1].T1Ms : 0u;
+        int syncCount = listening?.Sentences.Length ?? 0;
+        long madeMs = listening?.MadeMs ?? -1L;
+        int adjustedCount = 0;
+        ulong hash = 14695981039346656037UL;
+        if (listening is not null)
+        {
+            foreach (var s in listening.Sentences)
+            {
+                if (s.Adjusted) adjustedCount++;
+                hash = (hash ^ s.Section) * 1099511628211UL;
+                hash = (hash ^ s.Sentence) * 1099511628211UL;
+                hash = (hash ^ (ulong)BitConverter.DoubleToInt64Bits(Math.Round(s.Start, 3))) * 1099511628211UL;
+                hash = (hash ^ (ulong)BitConverter.DoubleToInt64Bits(Math.Round(s.End, 3))) * 1099511628211UL;
+            }
+        }
+        return $"{recordingId}|{mapCount}:{mapFirstT0}:{mapLastT1}|{syncCount}:{madeMs}:{adjustedCount}:{hash:X16}";
+    }
+
+    /// <summary>
+    /// Clamps each timed sentence's <see cref="ListenSentence.End"/> so it never overlaps the next
+    /// timed sentence's <see cref="ListenSentence.Start"/> (parity with Android <c>Recordings.kt</c>).
+    /// </summary>
+    internal static ListenSentence[] ClampSentenceEnds(ListenSentence[] sentences)
+    {
+        if (sentences.Length == 0) return sentences;
+        var ordered = sentences
+            .OrderBy(s => s.Section)
+            .ThenBy(s => s.Sentence)
+            .ToArray();
+        double? nextStart = null;
+        for (int i = ordered.Length - 1; i >= 0; i--)
+        {
+            var s = ordered[i];
+            if (s.Start < 0.0) continue;
+            if (nextStart is double n && s.End > n && n > s.Start)
+            {
+                ordered[i] = s with { End = n };
+            }
+            nextStart = ordered[i].Start;
+        }
+        return ordered;
+    }
+
+    /// <summary>
     /// Writes the aligned listening timeline into the CRDT store via <see cref="YuyueCore.SaveListening"/>
-    /// so paired phones/Macs inherit the Windows alignment without re-aligning (parity with Apple Audiobooks.swift).
+    /// while preserving existing hand-adjusted sentences (<see cref="ListenSentence.Adjusted"/>) and
+    /// metadata read back from <see cref="YuyueCore.Listening"/> (parity with Apple <c>Audiobooks.swift</c>
+    /// and Android <c>Recordings.kt</c>).
     /// </summary>
     public void SyncListeningGuide(string recordingId)
     {
+        if (SyncListeningGuide(_core, recordingId))
+            TimingsChanged?.Invoke(recordingId);
+    }
+
+    public static bool SyncListeningGuide(YuyueCore core, string recordingId)
+    {
         try
         {
-            var map = _core.AudiobookMap(recordingId);
-            if (map is null || string.IsNullOrEmpty(map.BookId) || map.Rows.Length == 0) return;
-            var rec = _core.AudioRecording(recordingId);
-            var sentences = map.Rows
-                .Select(r => new ListenSentence(
-                    Section: r.Section,
-                    Sentence: r.Sentence,
-                    Start: r.By == SyncBy.Unread ? -1.0 : r.T0Ms / 1000.0,
-                    End: r.By == SyncBy.Unread ? -1.0 : r.T1Ms / 1000.0,
-                    Heard: r.Conf / 255f,
-                    Adjusted: r.By == SyncBy.User))
+            var map = core.AudiobookMap(recordingId);
+            if (map is null || string.IsNullOrEmpty(map.BookId) || map.Rows.Length == 0) return false;
+            var rec = core.AudioRecording(recordingId);
+            var existing = ReadSyncedListening(core, recordingId);
+            bool sameBook = existing is not null && string.Equals(existing.Book, map.BookId, StringComparison.Ordinal);
+
+            var byHand = new Dictionary<(uint Section, uint Sentence), ListenSentence>();
+            if (sameBook && existing is not null)
+            {
+                foreach (var s in existing.Sentences)
+                {
+                    if (s.Adjusted && s.Start >= 0.0)
+                        byHand[(s.Section, s.Sentence)] = s;
+                }
+            }
+
+            var rawSentences = map.Rows
+                .Select(r =>
+                {
+                    var key = (r.Section, r.Sentence);
+                    if (r.By != SyncBy.User && byHand.TryGetValue(key, out var hand))
+                    {
+                        return hand;
+                    }
+                    return new ListenSentence(
+                        Section: r.Section,
+                        Sentence: r.Sentence,
+                        Start: r.By == SyncBy.Unread ? -1.0 : r.T0Ms / 1000.0,
+                        End: r.By == SyncBy.Unread ? -1.0 : r.T1Ms / 1000.0,
+                        Heard: r.Conf / 255f,
+                        Adjusted: r.By == SyncBy.User);
+                })
                 .ToArray();
+            var sentences = ClampSentenceEnds(rawSentences);
+
             var sections = map.Rows
                 .GroupBy(r => r.Section)
                 .Select(g =>
@@ -471,8 +625,8 @@ public sealed class AudiobookWork : IDisposable
                     return new SectionFit(g.Key, total, heard, missing, unsure);
                 })
                 .ToArray();
-            double intro = map.Rows.Where(r => r.By != SyncBy.Unread).Select(r => r.T0Ms / 1000.0).DefaultIfEmpty(0.0).Min();
-            var skip = _core.AudiobookSkipSettings(recordingId);
+            double intro = sentences.Where(s => s.Start >= 0.0).Select(s => s.Start).DefaultIfEmpty(0.0).Min();
+            var skip = core.AudiobookSkipSettings(recordingId);
             var listening = new Listening(
                 Recording: recordingId,
                 Book: map.BookId,
@@ -481,11 +635,77 @@ public sealed class AudiobookWork : IDisposable
                 Intro: intro,
                 Through: rec.Seconds,
                 IntroSkipped: skip.HeadTail,
-                MadeMs: DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-                Took: null);
-            _core.SaveListening(listening);
+                MadeMs: (sameBook ? existing?.MadeMs : null) ?? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                Took: sameBook ? existing?.Took : null);
+            core.SaveListening(listening);
+            return true;
         }
-        catch { }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Nudges <paramref name="section"/>/<paramref name="sentence"/> to start at <paramref name="targetSeconds"/>.
+    /// Pins in Core AND reads back/updates the synced <see cref="Listening"/> timeline via
+    /// <see cref="YuyueCore.Listening"/> + <see cref="YuyueCore.SaveListening"/> so tweaks apply immediately
+    /// even when the timeline was synced from another device (no local <c>work.json</c>) and propagate back.
+    /// </summary>
+    public SyncMap? NudgeSentenceStart(string recordingId, uint section, uint sentence, double targetSeconds)
+    {
+        var updated = NudgeSentenceStart(_core, recordingId, section, sentence, targetSeconds);
+        TimingsChanged?.Invoke(recordingId);
+        return updated;
+    }
+
+    public static SyncMap? NudgeSentenceStart(YuyueCore core, string recordingId, uint section, uint sentence, double targetSeconds)
+    {
+        double target = Math.Max(0.0, targetSeconds);
+        core.AudiobookPin(recordingId, section, sentence, target);
+
+        var existing = ReadSyncedListening(core, recordingId);
+        if (existing is not null && existing.Sentences.Length > 0)
+        {
+            bool found = false;
+            var list = new List<ListenSentence>(existing.Sentences.Length + 1);
+            foreach (var s in existing.Sentences)
+            {
+                if (s.Section == section && s.Sentence == sentence)
+                {
+                    found = true;
+                    double delta = s.Start >= 0.0 ? target - s.Start : 0.0;
+                    double newEnd = s.Start >= 0.0 && s.End > s.Start
+                        ? Math.Max(target + 0.05, s.End + delta)
+                        : target + 0.5;
+                    list.Add(s with
+                    {
+                        Start = target,
+                        End = newEnd,
+                        Heard = Math.Max(s.Heard, 1.0f),
+                        Adjusted = true,
+                    });
+                }
+                else
+                {
+                    list.Add(s);
+                }
+            }
+            if (!found)
+            {
+                list.Add(new ListenSentence(section, sentence, target, target + 0.5, 1.0f, true));
+            }
+
+            var clamped = ClampSentenceEnds(list.ToArray());
+            double intro = clamped.Where(s => s.Start >= 0.0).Select(s => s.Start).DefaultIfEmpty(existing.Intro).Min();
+            core.SaveListening(existing with { Sentences = clamped, Intro = intro });
+        }
+        else
+        {
+            SyncListeningGuide(core, recordingId);
+        }
+
+        return core.AudiobookMap(recordingId);
     }
 
     private static void CleanupTempPcmFiles(string folder)

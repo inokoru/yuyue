@@ -603,9 +603,9 @@ public static class AlignCheckAndPolishService
                 double nextSec = Math.Max(0, cur.T0Ms / 1000.0 + deltaSec);
                 try
                 {
-                    library.Core.AudiobookPin(audioBookId, cur.Section, cur.Sentence, nextSec);
+                    map = library.AudiobookWork.NudgeSentenceStart(audioBookId, cur.Section, cur.Sentence, nextSec) ?? map;
                     pinnedIndices.Add(at);
-                    map = library.Core.AudiobookMap(audioBookId) ?? map;
+                    onSaved?.Invoke();
                     RenderAll();
                     PlayAroundRow(map.Rows[Math.Clamp(at, 0, map.Rows.Length - 1)]);
                 }
@@ -699,9 +699,9 @@ public static class AlignCheckAndPolishService
                 case VirtualKey.Left:
                     try
                     {
-                        library.Core.AudiobookPin(audioBookId, cur.Section, cur.Sentence, Math.Max(0, cur.T0Ms / 1000.0 - 0.1));
+                        map = library.AudiobookWork.NudgeSentenceStart(audioBookId, cur.Section, cur.Sentence, Math.Max(0, cur.T0Ms / 1000.0 - 0.1)) ?? map;
                         pinnedIndices.Add(at);
-                        map = library.Core.AudiobookMap(audioBookId) ?? map;
+                        onSaved?.Invoke();
                         RenderAll();
                     }
                     catch { }
@@ -710,9 +710,9 @@ public static class AlignCheckAndPolishService
                 case VirtualKey.Right:
                     try
                     {
-                        library.Core.AudiobookPin(audioBookId, cur.Section, cur.Sentence, cur.T0Ms / 1000.0 + 0.1);
+                        map = library.AudiobookWork.NudgeSentenceStart(audioBookId, cur.Section, cur.Sentence, cur.T0Ms / 1000.0 + 0.1) ?? map;
                         pinnedIndices.Add(at);
-                        map = library.Core.AudiobookMap(audioBookId) ?? map;
+                        onSaved?.Invoke();
                         RenderAll();
                     }
                     catch { }
