@@ -27,3 +27,22 @@
 
 6. **修启发式误判先做减法，禁止拿更长词表“打地鼠”**
    - 当某条关键词猜测出现误判时，优先选择**删除猜测、改用结构化字段/状态码，或交给模型/用户处理**，而不是继续往硬编码词表里追加更多同义词或例外列表。
+
+## 四端功能对齐硬规则（macOS / iOS / Android / Windows）
+
+1. **默认四端同改，禁止静默漏端**
+   - 语阅包含 **macOS、iOS（含 `apple/Yuyue/Phone/` 与共享 SwiftUI 视图）、Android、Windows** 四套原生界面。
+   - 凡新增或改动用户可见功能、设置项、阅读器交互、书架/笔记/PDF/听书体验、Core UniFFI 接口或 `reader/` 书页能力，**默认必须同步落地四端**；除非用户明确限定范围（如“只改 Windows”或桌面/移动专属能力），禁止改完 1~2 端就直接收工或静默留债。
+
+2. **非 UI 逻辑优先下沉，禁止真欠账靠“假覆盖”蒙混**
+   - 纯业务规则、几何/解析计算、状态流转优先写入 `core/yuyue-core` 或 `reader/`，避免在 Swift / Kotlin / C# 重复写三份。
+   - 必须把新接口接到真实 UI 入口；禁止只在 Service/Helper 包装或单元测试里调用而不接界面，造成覆盖审计“假绿”。
+
+3. **动代码必过三道多端硬门禁**
+   - `node scripts/audit-api-parity.mjs`：四端（Mac / iOS / Android / Windows）扫描 Core 方法、顶层 UniFFI 函数、`window.yy.*` 与桥接消息，**存在未登记缺口、回归或过期豁免会直接报错（exit 1）**；确属平台专属或经用户确认暂缓项，必须显式写入 `docs/parity-exceptions.json` 并写明原因。
+   - `node scripts/check-parity.mjs`：新增或补齐大功能同步更新 `docs/parity.yaml`；`owner_layer` 含 `native` 的条目，每端标 `done` 时必须补充本端证据（`apple:` / `android:` / `windows:` / `midscene:`），禁止四端复制同一条共享 `rust:` / `conformance:` 测试顶包。
+   - `node scripts/check-platform-diff.mjs --working-tree`：核对本次改动是否出现“动了共享层却只接部分端”或“跨端 `feat` 漏了某一端”；刻意单端/双端改动需在提交信息或 PR 说明写明 `Platform-Parity: <原因>`。
+
+4. **交付前强制汇报四端矩阵**
+   - 每次涉及跨端功能的改动结束时，回复中必须明确列出 **macOS / iOS / Android / Windows** 四端状态（已实现 / 原本已有 / 平台不适用 / 未接及原因）；任何未接完的端必须显式标出并请用户确认，绝不静默略过。
+   - 完整五层架构见 `docs/dev/multi-platform-architecture.md`。

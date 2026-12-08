@@ -30,13 +30,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v5
         with:
           node-version: 24
       - name: 功能对照表校验（Layer 1）
         run: node scripts/check-parity.mjs
-      - name: 三端 Core UniFFI / 书页 API 覆盖审计（Layer 0 & 1）
+      - name: 四端 Core UniFFI / 书页 API 覆盖硬门禁（Layer 0 & 1）
         run: node scripts/audit-api-parity.mjs
+      - name: PR 多端改动覆盖校验（防漏端）
+        if: github.event_name == 'pull_request'
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: node scripts/check-platform-diff.mjs --base "${{ github.event.pull_request.base.sha }}" --head "${{ github.event.pull_request.head.sha }}" --title "$PR_TITLE" --body-env PR_BODY
       - name: 书页通信 Schema 同步校验（Layer 3）
         run: node reader/scripts/generate-schema.mjs --check
       - name: Midscene 跨端剧本校验（Layer 4）

@@ -10,8 +10,9 @@
  *  5. Every declared test reference MUST resolve to an existing file (and symbol, if `::symbol` is given).
  *
  * Usage:
- *   node scripts/check-parity.mjs              # validate and print summary matrix
- *   node scripts/check-parity.mjs --strict-auto # also fail if any `done` item has only `manual:` tests
+ *   node scripts/check-parity.mjs                 # validate and print summary matrix
+ *   node scripts/check-parity.mjs --strict-auto   # also fail if any `done` item has only `manual:` tests
+ *   node scripts/check-parity.mjs --strict-native # also fail if a native-layer `done` item cites only shared rust/conformance/reader tests
  */
 
 import fs from 'node:fs';
@@ -22,7 +23,24 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PARITY_PATH = path.join(ROOT, 'docs', 'parity.yaml');
 const PLATFORMS = ['mac', 'ios', 'android', 'windows'];
 const VALID_STATUSES = new Set(['done', 'partial', 'planned', 'na']);
+const VALID_OWNER_LAYERS = new Set([
+  'core',
+  'reader',
+  'native',
+  'core+reader',
+  'core+native',
+  'reader+native',
+  'core+reader+native',
+]);
+const PLATFORM_NATIVE_SCHEME = {
+  mac: 'apple:',
+  ios: 'apple:',
+  android: 'android:',
+  windows: 'windows:',
+};
+const ALL_NATIVE_SCHEMES = ['apple:', 'android:', 'windows:'];
 const STRICT_AUTO = process.argv.includes('--strict-auto');
+const STRICT_NATIVE = process.argv.includes('--strict-native');
 
 /**
  * Minimal, strict YAML parser tailored to docs/parity.yaml (zero external dependencies).
@@ -245,15 +263,24 @@ function main() {
 
   const seenIds = new Set();
   const counts = Object.fromEntries(
-    PLATFORMS.map((p) => [p, { done: 0, partial: 0, planned: 0, na: 0, autoTested: 0 }]),
+    PLATFORMS.map((p) => [
+      p,
+      { done: 0, partial: 0, planned: 0, na: 0, autoTested: 0, nativeDone: 0, nativeEvidenced: 0 },
+    ]),
   );
+  const sharedOnlyWarnings = [];
 
   for (const f of parsed.features) {
     if (!f.id) errors.push(`line ${f.line}: feature missing id`);
     if (seenIds.has(f.id)) errors.push(`line ${f.line}: duplicate feature id "${f.id}"`);
     seenIds.add(f.id);
     if (!f.title) errors.push(`${f.id}: missing title`);
-    if (!f.owner_layer) errors.push(`${f.id}: missing owner_layer`);
+    if (!f.owner_layer) {
+      errors.push(`${f.id}: missing owner_layer`);
+    } else if (!VALID_OWNER_LAYERS.has(f.owner_layer)) {
+      errors.push(`${f.id}: invalid owner_layer "${f.owner_layer}"`);
+    }
+    const involvesNative = f.owner_layer.split('+').includes('native');
 
     for (const p of Object.keys(f.platforms)) {
       if (!PLATFORMS.includes(p)) errors.push(`${f.id}: unknown platform "${p}"`);
@@ -280,13 +307,35 @@ function main() {
         if (STRICT_AUTO && !hasAuto) {
           errors.push(`${f.id}.${p}: --strict-auto requires at least one automated test (only manual refs present)`);
         }
+        if (involvesNative) {
+          counts[p].nativeDone++;
+          const ownScheme = PLATFORM_NATIVE_SCHEME[p];
+          const hasNativeEvidence = entry.tests.some(
+            (t) =>
+              t.startsWith(ownScheme) ||
+              t.startsWith('midscene:') ||
+              t.startsWith('script:') ||
+              t.startsWith('manual:'),
+          );
+          if (hasNativeEvidence) {
+            counts[p].nativeEvidenced++;
+          } else {
+            const msg = `${f.id}.${p}: owner_layer="${f.owner_layer}" has only shared core/reader tests (no ${ownScheme} / midscene: / script: / manual: evidence)`;
+            sharedOnlyWarnings.push(msg);
+            if (STRICT_NATIVE) errors.push(msg);
+          }
+        }
       } else {
         if (!entry.note || !entry.note.trim()) {
           errors.push(`${f.id}.${p}: status "${entry.status}" requires a non-empty "note" explaining why`);
         }
       }
 
+      const ownScheme = PLATFORM_NATIVE_SCHEME[p];
       for (const ref of entry.tests) {
+        if (ALL_NATIVE_SCHEMES.some((s) => s !== ownScheme && ref.startsWith(s))) {
+          errors.push(`${f.id}.${p}: cross-platform test ref "${ref}" does not belong to platform "${p}"`);
+        }
         const err = verifyTestRef(ref);
         if (err) errors.push(`${f.id}.${p}: ${err}`);
       }
@@ -294,12 +343,18 @@ function main() {
   }
 
   console.log(`Parity matrix: ${parsed.features.length} features across ${PLATFORMS.join(', ')}`);
-  console.log('Platform   Done  Partial  Planned   N/A   Auto-tested (of Done)');
+  console.log('Platform   Done  Partial  Planned   N/A   Auto-tested   Native-evidenced');
   for (const p of PLATFORMS) {
     const c = counts[p];
-    const pct = c.done ? Math.round((c.autoTested / c.done) * 100) : 100;
+    const autoPct = c.done ? Math.round((c.autoTested / c.done) * 100) : 100;
+    const natPct = c.nativeDone ? Math.round((c.nativeEvidenced / c.nativeDone) * 100) : 100;
     console.log(
-      `${p.padEnd(10)} ${String(c.done).padStart(4)}  ${String(c.partial).padStart(7)}  ${String(c.planned).padStart(7)}  ${String(c.na).padStart(4)}   ${String(c.autoTested).padStart(2)}/${String(c.done).padEnd(2)} (${pct}%)`,
+      `${p.padEnd(10)} ${String(c.done).padStart(4)}  ${String(c.partial).padStart(7)}  ${String(c.planned).padStart(7)}  ${String(c.na).padStart(4)}   ${String(c.autoTested).padStart(2)}/${String(c.done).padEnd(2)} (${String(autoPct).padStart(3)}%)   ${String(c.nativeEvidenced).padStart(2)}/${String(c.nativeDone).padEnd(2)} (${String(natPct).padStart(3)}%)`,
+    );
+  }
+  if (sharedOnlyWarnings.length && !STRICT_NATIVE) {
+    console.log(
+      `\nNote: ${sharedOnlyWarnings.length} native-layer "done" entries still rely only on shared rust/conformance/reader tests (run with --strict-native to list/enforce).`,
     );
   }
 

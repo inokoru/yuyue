@@ -1,0 +1,329 @@
+{
+  "schema_version": 1,
+  "description": "Explicit registry of cross-platform API parity exceptions and tracked gaps enforced by scripts/audit-api-parity.mjs. Every Core UniFFI method/function, Reader window.yy.* API, and Reader->Native bridge message not covered on all 4 platforms (mac, ios, android, windows) MUST be explicitly registered here with exact missing platforms and reason, or CI will fail.",
+  "categories": {
+    "platform_only": "Genuine OS or form-factor architectural difference (e.g. Android SAF vs desktop file linking, mobile edge capsule vs desktop capsule, desktop right-click menu).",
+    "equivalent_api": "Missing platform(s) intentionally use another Core or native API providing the same capability (e.g. *_saved variants, import_dictionary_with_css, zero-boxing Kotlin port).",
+    "cli_or_internal": "Exported for yuyue-cli, conformance fixtures, or internal tests rather than native app UI.",
+    "tracked_gap": "Real cross-platform parity debt to be closed (or explicitly retired)."
+  },
+  "core_methods": {
+    "all_tags": {
+      "category": "tracked_gap",
+      "missing": ["android", "windows"],
+      "reason": "Tag suggestion aggregate API is only wrapped in Apple Library.swift (and not yet wired in Android/Windows UI)."
+    },
+    "audiobook_align_window": {
+      "category": "equivalent_api",
+      "missing": ["android", "windows"],
+      "alternative": "audiobook_align_window_saved",
+      "reason": "Android and Windows use the file-backed audiobook_align_window_saved variant to avoid passing large emission buffers over FFI."
+    },
+    "audiobook_heard_letters": {
+      "category": "equivalent_api",
+      "missing": ["android", "windows"],
+      "alternative": "audiobook_heard_letters_saved",
+      "reason": "Android and Windows use the file-backed audiobook_heard_letters_saved variant."
+    },
+    "book_has_dialogue": {
+      "category": "tracked_gap",
+      "missing": ["windows"],
+      "reason": "Dialogue detection gate for drama/bubble entry points is wired on Apple and Android but missing on Windows."
+    },
+    "card_clip_path": {
+      "category": "equivalent_api",
+      "missing": ["mac", "ios"],
+      "alternative": "card_clip_resolved",
+      "reason": "Apple calls card_clip_resolved directly, which card_clip_path wraps."
+    },
+    "cards_pack_book_json": {
+      "category": "platform_only",
+      "missing": ["ios", "android"],
+      "reason": "LAN recording/voice-card sharing sender side runs on desktop (macOS/Windows); mobile platforms act as receivers."
+    },
+    "chapter_summaries": {
+      "category": "tracked_gap",
+      "missing": ["android", "windows"],
+      "reason": "Per-chapter AI summary feature is currently implemented on Apple (macOS + iOS) only; Android and Windows pending."
+    },
+    "companion_prepare_chapter_summary": {
+      "category": "tracked_gap",
+      "missing": ["android", "windows"],
+      "reason": "Per-chapter AI summary prompt builder is currently wired on Apple (macOS + iOS) only; Android and Windows pending."
+    },
+    "companion_research_export_note_markdown": {
+      "category": "tracked_gap",
+      "missing": ["mac", "ios", "android"],
+      "reason": "Multi-book research note export is absent on Apple/Android (and only wrapped in Windows CompanionStudioService for tests, not wired to UI)."
+    },
+    "companion_research_list_notes": {
+      "category": "tracked_gap",
+      "missing": ["mac", "ios", "android"],
+      "reason": "Multi-book research note listing is absent on Apple/Android (and only wrapped in Windows CompanionStudioService for tests, not wired to UI)."
+    },
+    "companion_research_revoke_book": {
+      "category": "tracked_gap",
+      "missing": ["mac", "ios", "android"],
+      "reason": "Mid-session research book revocation is absent on Apple/Android (and only wrapped in Windows CompanionStudioService for tests, not wired to UI)."
+    },
+    "companion_research_save_note": {
+      "category": "tracked_gap",
+      "missing": ["mac", "ios", "android"],
+      "reason": "Multi-book research note persistence is absent on Apple/Android (and only wrapped in Windows CompanionStudioService for tests, not wired to UI)."
+    },
+    "delete_chapter_summary": {
+      "category": "tracked_gap",
+      "missing": ["android", "windows"],
+      "reason": "Per-chapter AI summary deletion is currently wired on Apple (macOS + iOS) only; Android and Windows pending."
+    },
+    "drama_cast": {
+      "category": "equivalent_api",
+      "missing": ["android", "windows"],
+      "alternative": "drama_cast_voices",
+      "reason": "Android and Windows resolve cast and voice assignment together via drama_cast_voices."
+    },
+    "drama_clip_manifest": {
+      "category": "platform_only",
+      "missing": ["ios", "android"],
+      "reason": "LAN drama clip sharing sender side runs on desktop (macOS/Windows); mobile platforms receive via drama_adopt_clips."
+    },
+    "drama_manifest_keys": {
+      "category": "platform_only",
+      "missing": ["ios", "android"],
+      "reason": "LAN drama clip sharing sender side runs on desktop (macOS/Windows); mobile platforms receive via drama_adopt_clips."
+    },
+    "drama_plain_text": {
+      "category": "tracked_gap",
+      "missing": ["android", "windows"],
+      "reason": "Core reading-mark stripping helper is only called by Apple CardVoice; Android and Windows do not call it."
+    },
+    "drama_resample": {
+      "category": "equivalent_api",
+      "missing": ["mac", "ios", "windows"],
+      "reason": "48 kHz resampling helper specifically for Android 16/24 kHz voices; Apple uses AVAudioEngine and Windows uses AudioPlayer.ResampleMono16."
+    },
+    "export_changes": {
+      "category": "cli_or_internal",
+      "missing": ["mac", "ios", "android", "windows"],
+      "reason": "Exported for yuyue-cli and conformance fixtures; native apps use sync_pull/sync_push."
+    },
+    "external_source": {
+      "category": "platform_only",
+      "missing": ["mac", "ios", "windows"],
+      "reason": "Android SAF external URI source metadata; desktop uses local file path linking via source_file."
+    },
+    "import_changes": {
+      "category": "cli_or_internal",
+      "missing": ["mac", "ios", "android", "windows"],
+      "reason": "Exported for yuyue-cli and conformance fixtures; native apps use sync_pull/sync_push."
+    },
+    "import_dictionary": {
+      "category": "equivalent_api",
+      "missing": ["android"],
+      "alternative": "import_dictionary_with_css",
+      "reason": "All 4 platforms call import_dictionary_with_css; Apple/Windows only match import_dictionary via local wrapper method names."
+    },
+    "kokoro_accelerated_model": {
+      "category": "tracked_gap",
+      "missing": ["android", "windows"],
+      "reason": "CPU-optimized Kokoro ONNX graph caching is wired on Apple only; Android and Windows still load the raw ONNX graph."
+    },
+    "kokoro_postprocess": {
+      "category": "equivalent_api",
+      "missing": ["android"],
+      "alternative": "KokoroVoice.kt::postprocessPcm",
+      "reason": "Android intentionally maintains a zero-boxing Kotlin FloatArray port to avoid ~300k JNA Float allocations per clause."
+    },
+    "link_book": {
+      "category": "platform_only",
+      "missing": ["android"],
+      "reason": "Direct filesystem path linking for desktop/Apple; Android uses SAF URI link_external_book."
+    },
+    "link_book_in_dir": {
+      "category": "platform_only",
+      "missing": ["android"],
+      "reason": "Direct filesystem directory linking for desktop/Apple; Android uses SAF URI link_external_book."
+    },
+    "link_external_book": {
+      "category": "platform_only",
+      "missing": ["mac", "ios", "windows"],
+      "reason": "Android SAF content-URI book/ZIP linking."
+    },
+    "link_external_pdf": {
+      "category": "platform_only",
+      "missing": ["mac", "ios", "windows"],
+      "reason": "Android SAF content-URI PDF linking."
+    },
+    "link_zip_entry": {
+      "category": "platform_only",
+      "missing": ["android"],
+      "reason": "Direct filesystem ZIP entry linking for desktop/Apple; Android uses SAF URI link_external_book."
+    },
+    "live_voice_noise": {
+      "category": "equivalent_api",
+      "missing": ["mac", "ios"],
+      "reason": "Apple generates deterministic initial noise directly in Swift CardVoice; Android and Windows call Core live_voice_noise."
+    },
+    "materialize_cache_path": {
+      "category": "platform_only",
+      "missing": ["mac", "ios", "windows"],
+      "reason": "Android SAF external-source local cache materialization target path."
+    },
+    "record_read_spans": {
+      "category": "cli_or_internal",
+      "missing": ["mac", "ios", "android", "windows"],
+      "reason": "Exported low-level coverage span helper unused by native apps (apps use companion_record_read_spans)."
+    },
+    "save_chapter_summary": {
+      "category": "tracked_gap",
+      "missing": ["android", "windows"],
+      "reason": "Per-chapter AI summary persistence is currently wired on Apple (macOS + iOS) only; Android and Windows pending."
+    },
+    "section_script": {
+      "category": "tracked_gap",
+      "missing": ["mac", "ios", "android"],
+      "reason": "Section script inspection API is currently only called in Windows drama dialogs."
+    },
+    "set_manual_progress": {
+      "category": "tracked_gap",
+      "missing": ["windows"],
+      "reason": "Manual reading progress API for record-only/paper books is wrapped on Apple/Android but missing on Windows."
+    },
+    "source_file": {
+      "category": "platform_only",
+      "missing": ["ios", "android"],
+      "reason": "Desktop linked local file path lookup (macOS/Windows); iOS copies into sandbox and Android uses SAF external_source."
+    },
+    "speaker_known_gender": {
+      "category": "tracked_gap",
+      "missing": ["mac", "ios", "windows"],
+      "reason": "Measured voice-print gender lookup is currently wired on Android only."
+    },
+    "speaker_set_gender": {
+      "category": "tracked_gap",
+      "missing": ["mac", "ios", "windows"],
+      "reason": "Measured voice-print gender caching is currently wired on Android only."
+    },
+    "step_manual_progress": {
+      "category": "cli_or_internal",
+      "missing": ["mac", "ios", "android", "windows"],
+      "reason": "Exported manual-progress increment helper currently unused by any native UI."
+    },
+    "word_counts": {
+      "category": "tracked_gap",
+      "missing": ["ios", "android", "windows"],
+      "reason": "Vocabulary occurrence counts across books are only wired in macOS MacWordsView; iOS, Android, and Windows lack this display."
+    }
+  },
+  "core_functions": {
+    "capsule_is_drag": {
+      "category": "platform_only",
+      "missing": ["mac", "windows"],
+      "reason": "Mobile vertical edge-docked listening capsule drag threshold (iOS + Android only; desktop uses horizontal auto-hiding capsule)."
+    },
+    "capsule_position_after_drag": {
+      "category": "platform_only",
+      "missing": ["mac", "windows"],
+      "reason": "Mobile vertical edge-docked listening capsule drag math (iOS + Android only)."
+    },
+    "capsule_position_from_ratio": {
+      "category": "platform_only",
+      "missing": ["mac", "windows"],
+      "reason": "Mobile vertical edge-docked listening capsule ratio clamping (iOS + Android only)."
+    },
+    "markdown_book_id": {
+      "category": "cli_or_internal",
+      "missing": ["mac", "ios", "android", "windows"],
+      "reason": "Pure domain-separated ID helper exported for conformance tests and CLI; native apps receive IDs from import_book."
+    },
+    "parse_podcast_subtitle_bytes": {
+      "category": "cli_or_internal",
+      "missing": ["mac", "ios", "android", "windows"],
+      "reason": "Standalone parser exported for tests; native apps use YuyueCore.podcast_import_subtitle_bytes."
+    },
+    "parse_podcast_transcript": {
+      "category": "cli_or_internal",
+      "missing": ["mac", "ios", "android", "windows"],
+      "reason": "Standalone parser exported for tests; native apps import transcripts through YuyueCore methods."
+    },
+    "reading": {
+      "category": "cli_or_internal",
+      "missing": ["mac", "ios", "android", "windows"],
+      "reason": "Pinyin syllable segmentation helper exported for Core tools/tests; not directly invoked by native UI."
+    },
+    "tune_speech_pcm": {
+      "category": "equivalent_api",
+      "missing": ["mac", "ios"],
+      "reason": "Software PCM speed/pitch tuning used by Android/Windows TunedVoice; Apple tunes audio natively via AVAudioUnitTimePitch."
+    }
+  },
+  "reader_api": {
+    "yy.canScrollTableAt": {
+      "category": "platform_only",
+      "missing": ["mac", "ios", "windows"],
+      "reason": "Android ViewPager2 horizontal swipe vs scrollable HTML table conflict guard."
+    },
+    "yy.currentSentence": {
+      "category": "tracked_gap",
+      "missing": ["mac", "ios", "android"],
+      "reason": "Current visible sentence query helper is only used by Windows; Apple and Android track active sentence via bridge events."
+    },
+    "yy.markRect": {
+      "category": "tracked_gap",
+      "missing": ["android"],
+      "reason": "Highlight bounding-box query for anchoring note popovers is wired on Apple/Windows; Android relies on touch coordinates instead."
+    },
+    "yy.nextPage": {
+      "category": "platform_only",
+      "missing": ["ios", "android", "windows"],
+      "reason": "macOS WKWebView step pagination helper; iOS/Android/Windows drive page turns via native pager or scrollToPage."
+    },
+    "yy.prevPage": {
+      "category": "platform_only",
+      "missing": ["ios", "android", "windows"],
+      "reason": "macOS WKWebView step pagination helper; iOS/Android/Windows drive page turns via native pager or scrollToPage."
+    },
+    "yy.scrollToPage": {
+      "category": "platform_only",
+      "missing": ["android"],
+      "reason": "Apple/Windows invoke yy.scrollToPage directly; Android pager coordinates page jumps through its native ViewPager/scroll bridge."
+    },
+    "yy.select": {
+      "category": "tracked_gap",
+      "missing": ["android"],
+      "reason": "Programmatic text selection API is wired on Apple/Windows but not Android."
+    },
+    "yy.setChapterSummary": {
+      "category": "tracked_gap",
+      "missing": ["android", "windows"],
+      "reason": "Per-chapter summary headnote rendering in reader is wired on Apple only; Android and Windows pending."
+    },
+    "yy.setPlaying": {
+      "category": "tracked_gap",
+      "missing": ["mac", "ios", "android"],
+      "reason": "Reader ink sweep playing-state toggle (ink.setPlaying) is currently only called on Windows; Apple and Android never call it."
+    },
+    "yy.visibleTextRanges": {
+      "category": "cli_or_internal",
+      "missing": ["mac", "ios", "android", "windows"],
+      "reason": "Pull-query helper for Playwright tests; native apps receive visibleTextRanges via push bridge messages."
+    },
+    "yy.wordAt": {
+      "category": "platform_only",
+      "missing": ["ios", "android", "windows"],
+      "reason": "macOS pointer coordinate word lookup helper; mobile and Windows rely on tap/selection bridge messages."
+    }
+  },
+  "bridge_messages": {
+    "chapterSummary": {
+      "category": "tracked_gap",
+      "missing": ["android", "windows"],
+      "reason": "Per-chapter summary headnote action bridge message is handled on Apple only; Android and Windows pending."
+    },
+    "context": {
+      "category": "platform_only",
+      "missing": ["android"],
+      "reason": "Desktop/pointer right-click context menu bridge message (macOS/iPadOS pointer + Windows); Android uses long-press/selection menu."
+    }
+  }
+}
