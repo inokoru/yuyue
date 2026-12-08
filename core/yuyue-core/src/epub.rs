@@ -97,6 +97,9 @@ pub struct Book {
     pub toc: Vec<TocEntry>,
     /// The section reading starts at: past the cover and licence pages.
     pub start: u32,
+    /// Whether the EPUB declares vertical right-to-left reading (`page-progression-direction="rtl"`
+    /// or `writing-mode: vertical-rl` on the root / body).
+    pub vertical: bool,
     archive: Archive,
     /// Stylesheets that were inline `<style>` elements: path under `r/` → CSS.
     styles: Vec<(String, String)>,
@@ -876,6 +879,7 @@ pub fn read(path: &Path) -> Result<Book> {
     };
     let cover = resolve_cover(&package, &docs, &a.sections, &mut archive);
     let title = package.title.or_else(|| a.sections.get(start as usize).and_then(|s| s.title.clone()));
+    let vertical = package.page_progression_rtl || detect_vertical_from_styles(&a.sections, &styles, &mut archive);
 
     Ok(Book {
         title,
@@ -886,6 +890,7 @@ pub fn read(path: &Path) -> Result<Book> {
         sections: a.sections,
         toc,
         start,
+        vertical,
         archive,
         styles,
         targets,
@@ -942,6 +947,7 @@ struct Package {
     identifiers: Vec<String>,
     manifest: HashMap<String, Item>,
     spine: Vec<(String, bool)>,
+    page_progression_rtl: bool,
     nav: Option<String>,
     ncx: Option<String>,
     /// Candidate archive paths for the cover (image, SVG, or XHTML cover page), in priority order.
@@ -1101,6 +1107,9 @@ fn parse_package(text: &str, opf: &str) -> Result<Package> {
     }
 
     let spine_el = root.child_elements().find(|e| e.name == "spine").ok_or_else(|| CoreError::bad_book("no spine"))?;
+    let page_progression_rtl = spine_el
+        .attr("page-progression-direction")
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("rtl"));
     let spine = spine_el
         .child_elements()
         .filter(|e| e.name == "itemref")
@@ -1176,10 +1185,113 @@ fn parse_package(text: &str, opf: &str) -> Result<Package> {
         identifiers,
         manifest,
         spine,
+        page_progression_rtl,
         nav,
         ncx,
         cover_candidates,
     })
+}
+
+/// Detects whether an already-imported EPUB declares vertical right-to-left reading
+/// (`<spine page-progression-direction="rtl">` or root/body `writing-mode: vertical-rl`).
+pub fn detect_vertical(path: &Path) -> bool {
+    let check = |archive: &mut Archive| -> bool {
+        let Ok(opf) = find_package(archive) else { return false };
+        let Ok(opf_bytes) = archive.read(&opf) else { return false };
+        let Ok(root) = dom::parse_xml(&decode_markup(&opf_bytes)) else { return false };
+        if let Some(spine) = root.child_elements().find(|e| e.name == "spine")
+            && spine.attr("page-progression-direction").is_some_and(|v| v.trim().eq_ignore_ascii_case("rtl"))
+        {
+            return true;
+        }
+        let empty = HashSet::new();
+        for name in archive.order.clone() {
+            if !name.to_ascii_lowercase().ends_with(".css") {
+                continue;
+            }
+            if let Ok(bytes) = archive.read(&name) {
+                let css = String::from_utf8_lossy(&bytes);
+                if css_declares_root_vertical(&css, &empty) {
+                    return true;
+                }
+            }
+        }
+        false
+    };
+    if let Some(res) = with_cached_epub(path, |entry| check(&mut entry.archive)) {
+        return res;
+    }
+    Archive::open(path).map(|mut a| check(&mut a)).unwrap_or(false)
+}
+
+fn detect_vertical_from_styles(sections: &[Section], inline: &[(String, String)], archive: &mut Archive) -> bool {
+    let mut body_classes: HashSet<&str> = HashSet::new();
+    let mut style_paths: HashSet<&str> = HashSet::new();
+    for s in sections.iter().filter(|s| s.linear && s.kind == Kind::Text) {
+        if let Some(cls) = s.body_class.as_deref() {
+            for c in cls.split_ascii_whitespace() {
+                if !c.is_empty() {
+                    body_classes.insert(c);
+                }
+            }
+        }
+        for st in &s.styles {
+            style_paths.insert(st.as_str());
+        }
+    }
+    let inline_map: HashMap<&str, &str> = inline.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    for path in style_paths {
+        if let Some(css) = inline_map.get(path) {
+            if css_declares_root_vertical(css, &body_classes) {
+                return true;
+            }
+            continue;
+        }
+        if let Ok(bytes) = archive.read(path) {
+            let css = String::from_utf8_lossy(&bytes);
+            if css_declares_root_vertical(&css, &body_classes) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn css_declares_root_vertical(css: &str, body_classes: &HashSet<&str>) -> bool {
+    static COMMENTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)/\*.*?\*/").unwrap());
+    static VERTICAL_DECL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)(?:^|[;{\s])(?:-(?:epub|webkit)-)?writing-mode\s*:\s*vertical-rl\b").unwrap()
+    });
+    let stripped = COMMENTS.replace_all(css, "");
+    for block in stripped.split('}') {
+        let Some((selectors, decls)) = block.rsplit_once('{') else { continue };
+        if !VERTICAL_DECL.is_match(decls) {
+            continue;
+        }
+        for sel in selectors.split(',') {
+            let s = sel.trim();
+            if s.is_empty() || s.starts_with('@') {
+                continue;
+            }
+            // Match root/html/body selectors (e.g. `html`, `body`, `:root`, `html.vrtl`, `body.vrtl`)
+            // or a standalone `.class` present on `<body class="...">`.
+            let last_part = s.split_whitespace().last().unwrap_or(s);
+            let head = last_part.split(['.', '#', ':', '[']).next().unwrap_or("");
+            if head.eq_ignore_ascii_case("html")
+                || head.eq_ignore_ascii_case("body")
+                || last_part.eq_ignore_ascii_case(":root")
+            {
+                return true;
+            }
+            if let Some(cls) = last_part.strip_prefix('.')
+                && !cls.contains(['.', '#', ':', '['])
+                && body_classes.contains(cls)
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn is_raster_image_bytes(bytes: &[u8]) -> bool {
@@ -3165,6 +3277,32 @@ code line 4</pre>
         assert_eq!(book.toc[1].section, 1);
         assert_eq!(book.toc[2].section, 2);
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn detects_vertical_epub_from_spine_rtl_and_root_css() {
+        let container = br#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#;
+        let opf_rtl = r#"<?xml version="1.0"?><package version="3.0" unique-identifier="id" xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/"><metadata><dc:identifier id="id">jp-rtl</dc:identifier><dc:title>縦書きテスト</dc:title><dc:language>ja</dc:language></metadata><manifest><item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/></manifest><spine page-progression-direction="rtl"><itemref idref="c1"/></spine></package>"#.as_bytes();
+        let ch1 = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><html xmlns=\"http://www.w3.org/1999/xhtml\" xml:lang=\"ja\"><body><p><ruby>熾<rt>し</rt>烈<rt>れつ</rt></ruby>な争奪戦。</p></body></html>".as_bytes();
+        let path_rtl = write_test_epub(
+            "jp-vertical-rtl",
+            &[("META-INF/container.xml", container), ("OEBPS/content.opf", opf_rtl), ("OEBPS/ch1.xhtml", ch1)],
+        );
+        let book_rtl = read(&path_rtl).unwrap();
+        assert!(book_rtl.vertical, "spine page-progression-direction=rtl must set vertical=true");
+        assert!(detect_vertical(&path_rtl));
+        let _ = std::fs::remove_file(&path_rtl);
+
+        let opf_css = r#"<?xml version="1.0"?><package version="3.0" unique-identifier="id" xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/"><metadata><dc:identifier id="id">jp-css</dc:identifier><dc:title>縦書きCSS</dc:title><dc:language>ja</dc:language></metadata><manifest><item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/><item id="s1" href="style.css" media-type="text/css"/></manifest><spine><itemref idref="c1"/></spine></package>"#.as_bytes();
+        let ch1_css = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"><head><link rel=\"stylesheet\" href=\"style.css\"/></head><body class=\"vrtl\"><p>本文テスト。</p></body></html>".as_bytes();
+        let css = b"/* comment */ .vrtl { -epub-writing-mode: vertical-rl; writing-mode: vertical-rl; }";
+        let path_css = write_test_epub(
+            "jp-vertical-css",
+            &[("META-INF/container.xml", container), ("OEBPS/content.opf", opf_css), ("OEBPS/ch1.xhtml", ch1_css), ("OEBPS/style.css", css)],
+        );
+        let book_css = read(&path_css).unwrap();
+        assert!(book_css.vertical, "body class writing-mode: vertical-rl must set vertical=true");
+        let _ = std::fs::remove_file(&path_css);
     }
 
 }

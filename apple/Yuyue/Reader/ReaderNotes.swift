@@ -509,7 +509,7 @@ extension ReaderModel {
     /// that contain very few sentences (e.g. image-heavy or single-sentence sections).
     var livePageFraction: Double {
         guard let section else { return 0 }
-        if settings.mode == .paginated, pageCount > 1, sentenceCount <= 1 {
+        if effectiveMode == .paginated, pageCount > 1, sentenceCount <= 1 {
             let (prefix, total) = unitPrefix
             guard total > 0, let sections = detail?.sections else { return 0 }
             let idx = Int(section)
@@ -546,7 +546,7 @@ extension ReaderModel {
 
     /// 0–1 through the current chapter, matching the progress line on the reading capsule.
     var chapterProgress: Double {
-        if settings.mode == .paginated, pageCount > 1, sentenceCount <= 1 {
+        if effectiveMode == .paginated, pageCount > 1, sentenceCount <= 1 {
             return min(1, Double(page + 1) / Double(pageCount))
         }
         let n = sentenceCount
@@ -579,7 +579,7 @@ extension ReaderModel {
     /// Records one measured section layout sample, resetting calibration when typography or viewport changes.
     func recordSectionPageSample(section sec: UInt32?, pageCount: Int) {
         let effLineHeight = settings.lineHeight ?? paperTokens.text.lineHeight
-        let sig = "\(Int((settings.fontSize * 10).rounded()))|\(Int((effLineHeight * 100).rounded()))|\(Int((settings.bodyWidth * 100).rounded()))|\(settings.mode)|\(activeColumns)|\(Int(activeSideMargin.rounded()))|\(Int(activePageWidth.rounded()))x\(Int(activePageHeight.rounded()))|\(settings.paper)|\(bubbles)"
+        let sig = "\(Int((settings.fontSize * 10).rounded()))|\(Int((effLineHeight * 100).rounded()))|\(Int((settings.bodyWidth * 100).rounded()))|\(effectiveMode)|\(isVertical)|\(activeColumns)|\(Int(activeSideMargin.rounded()))|\(Int(activePageWidth.rounded()))x\(Int(activePageHeight.rounded()))|\(settings.paper)|\(bubbles)"
         if sig != sectionPageSampleSignature {
             sectionPageSampleSignature = sig
             sectionPageSamples.removeAll(keepingCapacity: true)

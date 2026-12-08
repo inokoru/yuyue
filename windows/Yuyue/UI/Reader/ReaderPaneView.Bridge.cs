@@ -53,6 +53,20 @@ public sealed partial class ReaderPaneView
     partial void TocProbeOnDecorated();
     partial void TocProbeOnInitialReady();
 
+    private bool SupportsWritingDirection =>
+        _detail is null || _detail.Summary.Format is not (BookFormat.Pdf or BookFormat.Audio or BookFormat.Podcast);
+
+    private bool IsVertical =>
+        SupportsWritingDirection && (_settings?.Writing ?? WritingDirection.Auto) switch
+        {
+            WritingDirection.Vertical => true,
+            WritingDirection.Horizontal => false,
+            _ => _detail?.Vertical == true,
+        };
+
+    private LayoutMode EffectiveLayoutMode =>
+        IsVertical ? LayoutMode.Paginated : (_settings?.Mode ?? LayoutMode.Paginated);
+
     private bool IsPageTurnReducedMotion =>
         _library.Prefs.GlobalEinkMode || _library.Prefs.EffectivePageTurnStyle() == PageTurnStyle.None;
 
@@ -61,8 +75,8 @@ public sealed partial class ReaderPaneView
         double width = BookStage.ActualWidth > 0 ? BookStage.ActualWidth : 940;
         byte cols = EffectiveColumnCount();
         double bw = Math.Clamp(_settings.BodyWidth, 0.0, 1.0);
-        bool scrolledCustom = _settings.Mode == LayoutMode.Scrolled && _library.Prefs.ReaderScrollWidth is > 0 and <= 100;
-        if (_settings.Mode == LayoutMode.Scrolled)
+        bool scrolledCustom = EffectiveLayoutMode == LayoutMode.Scrolled && _library.Prefs.ReaderScrollWidth is > 0 and <= 100;
+        if (EffectiveLayoutMode == LayoutMode.Scrolled)
             cols = 1;
         double minMargin = cols == 2
             ? Math.Max(16.0, 38.0 + (0.5 - bw) * 24.0)
@@ -131,7 +145,7 @@ public sealed partial class ReaderPaneView
         {
             _layout = preloadedLayout;
             RecordSectionPageSample(section, preloadedLayout.PageCount, preloadedLayout.PageWidth, preloadedLayout.PageHeight);
-            if (_settings.Mode == LayoutMode.Scrolled)
+            if (EffectiveLayoutMode == LayoutMode.Scrolled)
             {
                 _currentPage = _pendingEndOfSection ? Math.Max(0, preloadedLayout.PageCount - 1) : 0;
                 _scrollProgress = _pendingEndOfSection ? 1.0 : 0.0;
@@ -229,7 +243,7 @@ public sealed partial class ReaderPaneView
         if (!found)
             await host.ScrollToStartOfSectionAsync();
         if (!StillCurrent()) return;
-        int page = _settings.Mode == LayoutMode.Paginated ? await host.CurrentPageAsync() : 0;
+        int page = EffectiveLayoutMode == LayoutMode.Paginated ? await host.CurrentPageAsync() : 0;
         int? sentence = await host.CurrentSentenceAsync();
         if (!StillCurrent()) return;
         _currentPage = page;
@@ -307,7 +321,8 @@ public sealed partial class ReaderPaneView
             tint = _library.Prefs.Tint.Id,
             eink = _library.Prefs.GlobalEinkMode,
             einkGray = _library.Prefs.GlobalEinkMode && _library.Prefs.GlobalEinkGray,
-            mode = _settings.Mode == LayoutMode.Scrolled ? "scrolled" : "paginated",
+            mode = EffectiveLayoutMode == LayoutMode.Scrolled ? "scrolled" : "paginated",
+            writing = IsVertical ? "vertical" : null,
             paging = "snap",
             fontSize = _settings.FontSize,
             fontWeight = _settings.FontWeight,
@@ -316,7 +331,7 @@ public sealed partial class ReaderPaneView
             justify = _settings.Justify,
             indent = _settings.Indent,
             font = ResolveFontCssValue(_settings.Font, _settings.FontFace),
-            compress = _settings.Compress,
+            compress = !IsVertical && _settings.Compress,
             inkStyle = ColorRulesDialog.ReadHighlightCss(_settings.ReadHighlight),
             inkColors = ColorRulesDialog.InkColorsCss(_settings.ReadHighlightColor),
             motion = g.ReducedMotion ? "reduced" : "full",
@@ -663,7 +678,7 @@ public sealed partial class ReaderPaneView
                             await _pager.Current.ScrollToSectionEdgeAsync(atEnd: true);
                             if (_disposed || _currentSection != sectionAtStart) return;
                             _currentSentence = _layout?.FirstSentenceOn(_currentPage) ?? Math.Max(0, _currentSentences.Count - 1);
-                            if (_settings.Mode == LayoutMode.Scrolled) _scrollProgress = 1.0;
+                            if (EffectiveLayoutMode == LayoutMode.Scrolled) _scrollProgress = 1.0;
                         }
                         else if (_pendingJumpSentence is int jumpS)
                         {
@@ -674,7 +689,7 @@ public sealed partial class ReaderPaneView
                                 await _pager.Current.ScrollToSentenceAsync(clampedS, animated: false, align: "top");
                                 if (_disposed || _currentSection != sectionAtStart) return;
                                 _currentSentence = clampedS;
-                                _currentPage = _settings.Mode == LayoutMode.Paginated
+                                _currentPage = EffectiveLayoutMode == LayoutMode.Paginated
                                     ? await _pager.Current.CurrentPageAsync()
                                     : (_layout?.PageOf(clampedS) ?? 0);
                             }
@@ -781,7 +796,7 @@ public sealed partial class ReaderPaneView
 
                 case "winPage":
                 {
-                    if (_settings.Mode == LayoutMode.Paginated && msg.Page is int livePg && livePg >= 0)
+                    if (EffectiveLayoutMode == LayoutMode.Paginated && msg.Page is int livePg && livePg >= 0)
                     {
                         int clamped = _layout is not null
                             ? Math.Clamp(livePg, 0, Math.Max(0, _layout.PageCount - 1))
@@ -800,7 +815,7 @@ public sealed partial class ReaderPaneView
 
                 case "winScroll":
                 {
-                    if (_settings.Mode == LayoutMode.Scrolled
+                    if (EffectiveLayoutMode == LayoutMode.Scrolled
                         && msg.Progress is double liveProg
                         && _livePageTracker.ShouldAcceptLiveScroll(msg.Seq ?? 0))
                     {
@@ -837,7 +852,7 @@ public sealed partial class ReaderPaneView
                     UpdateHeaderAndStatus();
                     if (_leftPaneOpen && _leftPaneTab == "toc") UpdateTocCurrentHighlight();
                     SaveCurrentProgress();
-                    if (_settings.Mode == LayoutMode.Scrolled
+                    if (EffectiveLayoutMode == LayoutMode.Scrolled
                         && _library.NextSection(_bookId, _currentSection) is null
                         && _currentSentences.Count > 0
                         && _currentSentence >= Math.Max(0, _currentSentences.Count - 2))
@@ -847,7 +862,7 @@ public sealed partial class ReaderPaneView
                     break;
 
                 case "activePage":
-                    if (msg.Page is int pg && pg >= 0 && _settings.Mode == LayoutMode.Paginated && (_audio.IsPlaying || _ttsSessionActive) && _ttsFollowPage && pg != _currentPage)
+                    if (msg.Page is int pg && pg >= 0 && EffectiveLayoutMode == LayoutMode.Paginated && (_audio.IsPlaying || _ttsSessionActive) && _ttsFollowPage && pg != _currentPage)
                     {
                         await JumpToPageAsync(pg);
                     }
@@ -1029,12 +1044,18 @@ public sealed partial class ReaderPaneView
                         StartListenFromSentence(stepTapSentence);
                         break;
                     }
-                    if (msg.X is double tx && BookStage.ActualWidth > 0 && _settings.Mode == LayoutMode.Paginated)
+                    if (msg.X is double tx && BookStage.ActualWidth > 0 && EffectiveLayoutMode == LayoutMode.Paginated)
                     {
                         if (tx < BookStage.ActualWidth * 0.16)
-                            await PrevPageOrSectionAsync();
+                        {
+                            if (IsVertical) await NextPageOrSectionAsync();
+                            else await PrevPageOrSectionAsync();
+                        }
                         else if (tx > BookStage.ActualWidth * 0.84)
-                            await NextPageOrSectionAsync();
+                        {
+                            if (IsVertical) await PrevPageOrSectionAsync();
+                            else await NextPageOrSectionAsync();
+                        }
                     }
                     break;
                 }
@@ -1045,7 +1066,7 @@ public sealed partial class ReaderPaneView
                         // Native Windows Ctrl+Wheel real-time reading font size zoom!
                         AdjustFontSize(dy < 0 ? +1 : -1, debounced: true);
                     }
-                    else if (_settings.Mode == LayoutMode.Paginated && msg.DeltaY is double pdy)
+                    else if (EffectiveLayoutMode == LayoutMode.Paginated && msg.DeltaY is double pdy)
                     {
                         _wheelAccum += pdy > 0 ? 1 : -1;
                         if (Math.Abs(_wheelAccum) >= 1)
@@ -1060,7 +1081,7 @@ public sealed partial class ReaderPaneView
 
                 case "continuousEdge":
                 {
-                    if (_settings.Mode != LayoutMode.Scrolled || msg.DeltaY is not double direction) break;
+                    if (EffectiveLayoutMode != LayoutMode.Scrolled || msg.DeltaY is not double direction) break;
                     bool backward = direction < 0;
                     uint? target = backward ? _library.PreviousSection(_bookId, _currentSection) : _library.NextSection(_bookId, _currentSection);
                     if (target is uint chapter)
@@ -1169,28 +1190,28 @@ public sealed partial class ReaderPaneView
         if (!ctrl && !alt && k == "ArrowRight")
         {
             if (TryHandleStepModeArrowKey("right")) return;
-            _ = NextPageOrSectionAsync();
+            _ = IsVertical ? PrevPageOrSectionAsync() : NextPageOrSectionAsync();
             return;
         }
         if (!ctrl && !alt && k == "PageDown") { _ = NextPageOrSectionAsync(); return; }
         if (!ctrl && !alt && k == "ArrowLeft")
         {
             if (TryHandleStepModeArrowKey("left")) return;
-            _ = PrevPageOrSectionAsync();
+            _ = IsVertical ? NextPageOrSectionAsync() : PrevPageOrSectionAsync();
             return;
         }
         if (!ctrl && !alt && k == "PageUp") { _ = PrevPageOrSectionAsync(); return; }
         if (!ctrl && !alt && k == "ArrowDown")
         {
             if (TryHandleStepModeArrowKey("down")) return;
-            if (_settings.Mode == LayoutMode.Scrolled) _ = ScrollLinesAsync(down: true);
+            if (EffectiveLayoutMode == LayoutMode.Scrolled) _ = ScrollLinesAsync(down: true);
             else _ = NextPageOrSectionAsync();
             return;
         }
         if (!ctrl && !alt && k == "ArrowUp")
         {
             if (TryHandleStepModeArrowKey("up")) return;
-            if (_settings.Mode == LayoutMode.Scrolled) _ = ScrollLinesAsync(down: false);
+            if (EffectiveLayoutMode == LayoutMode.Scrolled) _ = ScrollLinesAsync(down: false);
             else _ = PrevPageOrSectionAsync();
             return;
         }
@@ -1273,7 +1294,7 @@ public sealed partial class ReaderPaneView
         _currentPage = clamped;
         _currentSentence = _layout?.FirstSentenceOn(clamped) ?? _currentSentence;
         UpdateHeaderAndStatus();
-        bool smoothJump = !IsPageTurnReducedMotion && _library.Prefs.EffectivePageTurnStyle() == PageTurnStyle.Slide;
+        bool smoothJump = !IsVertical && !IsPageTurnReducedMotion && _library.Prefs.EffectivePageTurnStyle() == PageTurnStyle.Slide;
         long navAtJump = _sectionNavigation;
         var host = _pager.Current;
         long seq = await host.ScrollToPageAsync(clamped, animated: smoothJump);
@@ -1287,7 +1308,7 @@ public sealed partial class ReaderPaneView
     {
         if (!turn.Moved) return;
 
-        if (_settings.Mode == LayoutMode.Scrolled)
+        if (EffectiveLayoutMode == LayoutMode.Scrolled)
         {
             if (turn.ScrollProgress is double sp)
             {
@@ -1336,18 +1357,22 @@ public sealed partial class ReaderPaneView
         }
 
         PageTurnStyle turnStyle = _library.Prefs.EffectivePageTurnStyle();
-        bool useOverlay = _settings.Mode == LayoutMode.Paginated
+        bool verticalAnimated = IsVertical
             && !_library.Prefs.GlobalEinkMode
-            && turnStyle is PageTurnStyle.Cover or PageTurnStyle.Curl;
+            && turnStyle != PageTurnStyle.None;
+        bool useOverlay = EffectiveLayoutMode == LayoutMode.Paginated
+            && !_library.Prefs.GlobalEinkMode
+            && (verticalAnimated || turnStyle is PageTurnStyle.Cover or PageTurnStyle.Curl);
         if (useOverlay)
         {
-            await TurnWithOverlayAsync(forward, turnStyle, readingAloud, host, navigation);
+            PageTurnStyle effectiveStyle = IsVertical ? PageTurnStyle.Cover : turnStyle;
+            await TurnWithOverlayAsync(forward, effectiveStyle, readingAloud, host, navigation);
             return;
         }
 
         ++_pageTurnToken;
         _pageTurnOverlay.Cancel();
-        var turn = await host.TurnPageAsync(forward, animated: !IsPageTurnReducedMotion);
+        var turn = await host.TurnPageAsync(forward, animated: !IsPageTurnReducedMotion && !IsVertical);
         if (_disposed || navigation != _sectionNavigation || host != _pager.Current) return;
         if (turn.Moved)
         {
@@ -1650,7 +1675,8 @@ public sealed partial class ReaderPaneView
                 width: w,
                 height: h,
                 durationOverrideSec: durFwd,
-                initialProgress: initProgFwd);
+                initialProgress: initProgFwd,
+                rtl: IsVertical);
         }
 
         // Backward turn: freeze viewport on outgoing page before jumping WebView2 backward (zero flash).
@@ -1766,7 +1792,8 @@ public sealed partial class ReaderPaneView
             width: w,
             height: h,
             durationOverrideSec: durBack,
-            initialProgress: initProgBack);
+            initialProgress: initProgBack,
+            rtl: IsVertical);
     }
 
     private (double DurationSec, double InitialProgress) ResolveOverlayTiming(
@@ -1835,7 +1862,7 @@ public sealed partial class ReaderPaneView
     }
 
     private int CurrentReadingSentence() =>
-        _settings.Mode == LayoutMode.Scrolled
+        EffectiveLayoutMode == LayoutMode.Scrolled
             ? Math.Max(0, _currentSentence)
             : Math.Max(0, _layout?.FirstSentenceOn(_currentPage) ?? _currentSentence);
 

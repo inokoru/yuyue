@@ -858,8 +858,10 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
 
         StatusPaperBtn.Content = L10n.T(resolved.Custom?.Name ?? paper.Name);
         StatusFontSizeText.Text = $"{Math.Round(_settings.FontSize)}px";
-        StatusModeBtn.Content = L10n.T(_settings.Mode == LayoutMode.Scrolled ? "上下滚动" : "左右翻页");
+        StatusModeBtn.Content = L10n.T(IsVertical ? "竖排" : (EffectiveLayoutMode == LayoutMode.Scrolled ? "上下滚动" : "左右翻页"));
+        StatusModeBtn.IsEnabled = !IsVertical;
         StatusColBtn.Content = L10n.T(EffectiveColumnCount() == 2 ? "双栏" : "单栏");
+        StatusColBtn.IsEnabled = !IsVertical && EffectiveLayoutMode == LayoutMode.Paginated;
 
         ApplyFloatingBarTheme(bg, sidePaneBg, ink1, ink2, line, pDark, resolved.Preset == Paper.Eink || _library.Prefs.GlobalEinkMode);
         SyncBottomChromeMode();
@@ -885,7 +887,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
 
     private byte EffectiveColumnCount()
     {
-        if (_settings.Mode == LayoutMode.Scrolled) return 1;
+        if (IsVertical || EffectiveLayoutMode == LayoutMode.Scrolled) return 1;
         if (!_library.Prefs.TwoColumns) return 1;
         double stageW = BookStage.ActualWidth > 0 ? BookStage.ActualWidth : 960;
         // When both docked panes or Split View squeeze center stage below 820px, cleanly adapt to airy single-column!
@@ -1815,7 +1817,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
             if (key == VirtualKey.Right)
             {
                 if (TryHandleStepModeArrowKey("right")) return true;
-                _ = NextPageOrSectionAsync();
+                _ = IsVertical ? PrevPageOrSectionAsync() : NextPageOrSectionAsync();
                 return true;
             }
             if (key == VirtualKey.PageDown)
@@ -1826,7 +1828,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
             if (key == VirtualKey.Left)
             {
                 if (TryHandleStepModeArrowKey("left")) return true;
-                _ = PrevPageOrSectionAsync();
+                _ = IsVertical ? NextPageOrSectionAsync() : PrevPageOrSectionAsync();
                 return true;
             }
             if (key == VirtualKey.PageUp)
@@ -1837,14 +1839,14 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
             if (key == VirtualKey.Down)
             {
                 if (TryHandleStepModeArrowKey("down")) return true;
-                if (_settings.Mode == LayoutMode.Scrolled) _ = ScrollLinesAsync(down: true);
+                if (EffectiveLayoutMode == LayoutMode.Scrolled) _ = ScrollLinesAsync(down: true);
                 else _ = NextPageOrSectionAsync();
                 return true;
             }
             if (key == VirtualKey.Up)
             {
                 if (TryHandleStepModeArrowKey("up")) return true;
-                if (_settings.Mode == LayoutMode.Scrolled) _ = ScrollLinesAsync(down: false);
+                if (EffectiveLayoutMode == LayoutMode.Scrolled) _ = ScrollLinesAsync(down: false);
                 else _ = PrevPageOrSectionAsync();
                 return true;
             }
@@ -2004,13 +2006,15 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         if (StatusFontSizeText.Text != fontSizeText)
             StatusFontSizeText.Text = fontSizeText;
 
-        string modeLabel = L10n.T(_settings.Mode == LayoutMode.Scrolled ? "上下滚动" : "左右翻页");
+        string modeLabel = L10n.T(IsVertical ? "竖排" : (EffectiveLayoutMode == LayoutMode.Scrolled ? "上下滚动" : "左右翻页"));
         if (!Equals(StatusModeBtn.Content, modeLabel))
             StatusModeBtn.Content = modeLabel;
+        StatusModeBtn.IsEnabled = !IsVertical;
 
         string colLabel = L10n.T(EffectiveColumnCount() == 2 ? "双栏" : "单栏");
         if (!Equals(StatusColBtn.Content, colLabel))
             StatusColBtn.Content = colLabel;
+        StatusColBtn.IsEnabled = !IsVertical && EffectiveLayoutMode == LayoutMode.Paginated;
 
         UpdateFloatingBarContent(bookFrac, chapTitle);
         UpdateTocProgressHeader(bookFrac, chapTitle);
@@ -2655,13 +2659,56 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
                 return g;
             }
 
-            root.Children.Add(MakeOptionRow("翻页方式", YYChrome.MakeSegmentedBar(
+            if (SupportsWritingDirection)
+            {
+                string writingKey = _settings.Writing switch
+                {
+                    WritingDirection.Horizontal => "horizontal",
+                    WritingDirection.Vertical => "vertical",
+                    _ => "auto",
+                };
+                root.Children.Add(MakeOptionRow("排版方向", YYChrome.MakeSegmentedBar(
+                    [("auto", "跟随原书"), ("horizontal", "横排"), ("vertical", "竖排")],
+                    writingKey,
+                    v =>
+                    {
+                        WritingDirection? next = v switch
+                        {
+                            "horizontal" => WritingDirection.Horizontal,
+                            "vertical" => WritingDirection.Vertical,
+                            _ => null,
+                        };
+                        _settings = _settings with { Writing = next };
+                        PushSettingsToReader(save: true);
+                        UpdateHeaderAndStatus();
+                        RebuildTypographyKeepingScroll();
+                    },
+                    dark, fontSize: 11.5, height: 28)));
+            }
+
+            var modeSeg = YYChrome.MakeSegmentedBar(
                 [("page", "左右翻页"), ("scroll", "上下滚动")],
                 _settings.Mode == LayoutMode.Scrolled ? "scroll" : "page",
                 v => { _settings = _settings with { Mode = v == "scroll" ? LayoutMode.Scrolled : LayoutMode.Paginated }; PushSettingsToReader(save: true); UpdateHeaderAndStatus(); RebuildTypographyKeepingScroll(); },
-                dark, fontSize: 11.5, height: 28)));
+                dark, fontSize: 11.5, height: 28);
+            if (IsVertical)
+            {
+                modeSeg.IsHitTestVisible = false;
+                modeSeg.Opacity = 0.5;
+            }
+            root.Children.Add(MakeOptionRow("翻页方式", modeSeg));
+            if (IsVertical)
+            {
+                root.Children.Add(new TextBlock
+                {
+                    Text = L10n.T("竖排自动使用翻页模式"),
+                    FontSize = 10.5,
+                    Foreground = ThemeHelper.Brush(p.T3),
+                    Margin = new Thickness(0, -6, 0, 2),
+                });
+            }
 
-            if (_settings.Mode == LayoutMode.Scrolled)
+            if (EffectiveLayoutMode == LayoutMode.Scrolled)
             {
                 root.Children.Add(MakeOptionRow("正文宽度", YYChrome.MakeSegmentedBar(
                     [("0", "默认"), ("65", "65%"), ("80", "80%"), ("100", "全宽")],
@@ -2674,7 +2721,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
                     }, dark, fontSize: 11.5, height: 28)));
             }
 
-            if (_settings.Mode == LayoutMode.Paginated)
+            if (EffectiveLayoutMode == LayoutMode.Paginated)
             {
                 root.Children.Add(MakeOptionRow("翻页动画", YYChrome.MakeSegmentedBar(
                     [("slide", "滑动"), ("cover", "覆盖"), ("curl", "仿真"), ("none", "无")],
@@ -2714,11 +2761,14 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
                 root.Children.Add(typoSfxPickerWrap);
             }
 
-            root.Children.Add(MakeOptionRow("栏数", YYChrome.MakeSegmentedBar(
-                [("1", "单栏"), ("2", "双栏")],
-                _library.Prefs.TwoColumns ? "2" : "1",
-                v => { _library.Prefs.TwoColumns = v == "2"; _library.SavePrefs(); PushSettingsToReader(save: false); UpdateHeaderAndStatus(); },
-                dark, fontSize: 11.5, height: 28)));
+            if (!IsVertical)
+            {
+                root.Children.Add(MakeOptionRow("栏数", YYChrome.MakeSegmentedBar(
+                    [("1", "单栏"), ("2", "双栏")],
+                    _library.Prefs.TwoColumns ? "2" : "1",
+                    v => { _library.Prefs.TwoColumns = v == "2"; _library.SavePrefs(); PushSettingsToReader(save: false); UpdateHeaderAndStatus(); },
+                    dark, fontSize: 11.5, height: 28)));
+            }
 
             root.Children.Add(MakeOptionRow("底部控制栏", YYChrome.MakeSegmentedBar(
                 [("floating", "悬浮胶囊"), ("docked", "经典固定")],
@@ -2938,6 +2988,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
 
     private void StatusModeToggle_Click(object sender, RoutedEventArgs e)
     {
+        if (IsVertical) return;
         _settings = _settings with
         {
             Mode = _settings.Mode == LayoutMode.Scrolled ? LayoutMode.Paginated : LayoutMode.Scrolled,
@@ -2948,6 +2999,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
 
     private void StatusColToggle_Click(object sender, RoutedEventArgs e)
     {
+        if (IsVertical) return;
         _library.Prefs.TwoColumns = !_library.Prefs.TwoColumns;
         _library.SavePrefs();
         PushGeometryToReader();

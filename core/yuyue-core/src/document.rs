@@ -45,6 +45,28 @@ impl Paper {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+#[serde(rename_all = "lowercase")]
+pub enum WritingDirection {
+    /// 跟随原书: honours EPUB `page-progression-direction="rtl"` / vertical CSS; horizontal otherwise.
+    #[default]
+    Auto,
+    /// 横排: horizontal top-to-bottom (`horizontal-tb`).
+    Horizontal,
+    /// 竖排: vertical right-to-left (`vertical-rl`) with right-to-left page progression.
+    Vertical,
+}
+
+impl WritingDirection {
+    pub fn resolves_vertical(self, book_vertical: bool) -> bool {
+        match self {
+            WritingDirection::Auto => book_vertical,
+            WritingDirection::Horizontal => false,
+            WritingDirection::Vertical => true,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 #[serde(rename_all = "lowercase")]
 pub enum LayoutMode {
@@ -150,6 +172,8 @@ pub struct PageSettings {
     pub read_highlight: ReadHighlightStyle,
     /// Resolved read-aloud highlight colors `(light_fg, dark_fg, light_bg, dark_bg)` when custom/preset chosen.
     pub read_highlight_colors: Option<(String, String, String, String)>,
+    /// Effective vertical right-to-left layout (`writing-mode: vertical-rl`).
+    pub vertical: bool,
 }
 
 impl Default for PageSettings {
@@ -179,6 +203,7 @@ impl Default for PageSettings {
             columns: 1,
             read_highlight: ReadHighlightStyle::Text,
             read_highlight_colors: None,
+            vertical: false,
         }
     }
 }
@@ -187,14 +212,16 @@ impl Default for PageSettings {
 pub fn section_document(manifest: &Manifest, n: u32, content: &str, settings: &PageSettings) -> String {
     let section = manifest.sections.get(n as usize);
     let s = settings;
+    let effective_mode = if s.vertical { LayoutMode::Paginated } else { s.mode };
+    let effective_compress = if s.vertical { false } else { s.compress };
     let mut html = String::with_capacity(content.len() + 2048);
     html.push_str("<!DOCTYPE html>\n");
     let _ = write!(
         html,
-        r#"<html lang="{}" data-yy-paper="{}" data-yy-mode="{}" data-yy-paging="{}" data-yy-justify="{}" data-yy-indent="{}" data-yy-compress="{}" data-yy-motion="{}"{}{}{}{}{} style="{}">"#,
+        r#"<html lang="{}" data-yy-paper="{}" data-yy-mode="{}" data-yy-paging="{}" data-yy-justify="{}" data-yy-indent="{}" data-yy-compress="{}" data-yy-motion="{}"{}{}{}{}{}{} style="{}">"#,
         escape(&html_lang(manifest.section_lang(n))),
         s.paper.css(),
-        match s.mode {
+        match effective_mode {
             LayoutMode::Paginated => "paginated",
             LayoutMode::Scrolled => "scrolled",
         },
@@ -204,8 +231,9 @@ pub fn section_document(manifest: &Manifest, n: u32, content: &str, settings: &P
         },
         tristate(s.justify),
         tristate(s.indent),
-        u8::from(s.compress),
+        u8::from(effective_compress),
         if s.reduced_motion { "reduced" } else { "full" },
+        if s.vertical { r#" data-yy-writing="vertical""# } else { "" },
         if s.font_face.is_some() {
             r#" data-yy-font="1""#
         } else {
@@ -277,7 +305,7 @@ fn custom_properties(s: &PageSettings) -> String {
         round(clamp(s.margin, 0.0, 400.0, 24.0)),
         round(clamp(s.top, 0.0, 600.0, 56.0)),
         round(clamp(s.bottom, 0.0, 600.0, 88.0)),
-        s.columns.clamp(1, 2),
+        if s.vertical { 1 } else { s.columns.clamp(1, 2) },
     );
     if let Some(lh) = s.line_height.filter(|v| v.is_finite()) {
         let _ = write!(css, ";--yy-lh:{}", round(lh.clamp(1.0, 4.0)));
@@ -359,6 +387,7 @@ mod tests {
             units: 1,
             read_minutes: 1,
             listen_minutes: 1,
+            vertical: Some(false),
         }
     }
 
@@ -412,6 +441,7 @@ mod tests {
             columns: 3,
             read_highlight: ReadHighlightStyle::Fill,
             read_highlight_colors: Some(("#B8600E".into(), "#F0B65E".into(), "rgba(184,96,14,0.22)".into(), "rgba(240,182,94,0.30)".into())),
+            vertical: false,
         };
         let html = section_document(&m, 1, "", &s);
         assert!(html.contains(r#"<html lang="en" data-yy-paper="kaminight" data-yy-mode="scrolled" data-yy-paging="native" data-yy-justify="0" data-yy-indent="1" data-yy-compress="0" data-yy-motion="reduced" data-yy-font="1" data-yy-fw="1" data-yy-ink-style="fill""#), "{html}");
@@ -449,5 +479,26 @@ mod tests {
         assert!(!html.contains("--yy-font-en:"), "{html}");
         assert_eq!(serde_json::to_string(&Font::Publisher).unwrap(), r#""publisher""#);
         assert_eq!(serde_json::from_str::<Font>(r#""publisher""#).unwrap(), Font::Publisher);
+    }
+
+    #[test]
+    fn vertical_mode_emits_writing_attr_and_forces_paginated_single_column() {
+        let m = manifest();
+        let s = PageSettings {
+            mode: LayoutMode::Scrolled,
+            columns: 2,
+            compress: true,
+            vertical: true,
+            ..PageSettings::default()
+        };
+        let html = section_document(&m, 0, "", &s);
+        assert!(html.contains(r#"data-yy-mode="paginated""#), "{html}");
+        assert!(html.contains(r#"data-yy-compress="0""#), "{html}");
+        assert!(html.contains(r#"data-yy-writing="vertical""#), "{html}");
+        assert!(html.contains("--yy-cols:1"), "{html}");
+        assert!(WritingDirection::Auto.resolves_vertical(true));
+        assert!(!WritingDirection::Auto.resolves_vertical(false));
+        assert!(!WritingDirection::Horizontal.resolves_vertical(true));
+        assert!(WritingDirection::Vertical.resolves_vertical(false));
     }
 }

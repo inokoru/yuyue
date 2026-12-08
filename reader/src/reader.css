@@ -249,7 +249,8 @@ yy-pages {
 yy-page {
   display: block !important;
   position: absolute !important;
-  top: 0 !important;
+  left: 0;
+  top: 0;
   width: var(--yy-pw, 100vw) !important;
   height: var(--yy-ph, 100vh) !important;
   margin: 0 !important;
@@ -2069,4 +2070,218 @@ html[data-yy-eink="1"] #yy-content aside.yy-ch-summary .yy-ch-sum-icon > i {
 html[data-yy-eink="1"] #yy-content aside.yy-ch-summary .yy-ch-sum-skel span {
   animation: none !important;
   background-color: #CCCCCC !important;
+}
+
+/* ---------- vertical writing mode (竖排, writing-mode: vertical-rl) ----------
+   Columns stack downward inside the document with pitch H = --yy-ph (`column-count: 1`,
+   `column-gap: top + bottom`) so browser CSS fragmentation gives zero clipped lines and
+   exact margins on every page with non-negative `scrollTop = p * H` across WebKit and Blink.
+   Native pagers present right-to-left horizontal turns (swipe right / tap left = next page). */
+html[data-yy-writing="vertical"] {
+  --yy-colw: calc(var(--yy-pw, 100vw) - 2 * var(--yy-margin));
+  writing-mode: vertical-rl !important;
+  -webkit-writing-mode: vertical-rl !important;
+  direction: ltr;
+  text-orientation: mixed;
+  line-break: strict;
+  font-feature-settings: "vpal" 1, "vkrn" 1;
+  width: var(--yy-pw, 100vw) !important;
+  height: var(--yy-ph, 100vh) !important;
+  max-width: none !important;
+  overflow-x: hidden !important;
+  overflow-y: auto !important;
+  position: relative !important;
+}
+html[data-yy-writing="vertical"][data-yy-android="1"] {
+  touch-action: none !important;
+}
+html[data-yy-writing="vertical"] body {
+  width: var(--yy-pw, 100vw) !important;
+  height: var(--yy-ph, 100vh) !important;
+  padding: var(--yy-top) var(--yy-margin) var(--yy-bottom) var(--yy-margin) !important;
+  overflow: visible !important;
+  -webkit-column-count: 1 !important;
+  column-count: 1 !important;
+  -webkit-column-width: auto !important;
+  column-width: auto !important;
+  -webkit-column-gap: calc(var(--yy-top) + var(--yy-bottom)) !important;
+  column-gap: calc(var(--yy-top) + var(--yy-bottom)) !important;
+  column-fill: auto !important;
+  column-rule: none !important;
+}
+@supports (overflow: clip) {
+  html[data-yy-writing="vertical"] body {
+    overflow-x: clip !important;
+    overflow-y: visible !important;
+  }
+}
+html[data-yy-writing="vertical"][data-yy-paging="snap"] {
+  -webkit-scroll-snap-type: y mandatory;
+  scroll-snap-type: y mandatory;
+}
+html[data-yy-writing="vertical"] yy-pages {
+  display: block !important;
+}
+html[data-yy-writing="vertical"] yy-pages,
+html[data-yy-writing="vertical"] yy-cr-fills,
+html[data-yy-writing="vertical"] yy-fills,
+html[data-yy-writing="vertical"] yy-selection,
+html[data-yy-writing="vertical"] yy-lines,
+html[data-yy-writing="vertical"] yy-handles,
+html[data-yy-writing="vertical"] yy-ink,
+html[data-yy-writing="vertical"] yy-glosses,
+html[data-yy-writing="vertical"] yy-from {
+  writing-mode: horizontal-tb !important;
+  -webkit-writing-mode: horizontal-tb !important;
+}
+html[data-yy-writing="vertical"] #yy-content[data-kind="image"] {
+  writing-mode: horizontal-tb !important;
+  -webkit-writing-mode: horizontal-tb !important;
+  width: 100%;
+  min-height: var(--yy-colh);
+}
+html[data-yy-writing="vertical"] #yy-content img,
+html[data-yy-writing="vertical"] #yy-content svg,
+html[data-yy-writing="vertical"] #yy-content video,
+html[data-yy-writing="vertical"] #yy-content canvas,
+html[data-yy-writing="vertical"] #yy-content object {
+  max-width: var(--yy-colw) !important;
+  max-height: var(--yy-colh) !important;
+}
+html[data-yy-writing="vertical"] #yy-content .yy-m {
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
+  margin-right: 0 !important;
+  margin-left: var(--yy-ps-eff) !important;
+}
+html[data-yy-writing="vertical"] #yy-content .yy-hm {
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+}
+html[data-yy-writing="vertical"] #yy-content .yy-t {
+  margin: 0 0 0 calc(var(--yy-fs) * 1.4286) !important;
+}
+html[data-yy-writing="vertical"] #yy-content .yy-t.yy-t-m {
+  margin-left: 0 !important;
+}
+html[data-yy-writing="vertical"] #yy-content .yy-t::after {
+  width: 0;
+  height: calc(var(--yy-fs) * 3.1429);
+  border-top: 0;
+  border-right: .5px solid var(--yy-p-accent);
+  margin: 0 calc(var(--yy-fs) * 1) 0 calc(var(--yy-fs) * .8571);
+}
+html[data-yy-writing="vertical"] #yy-content .yy-t.yy-a::after {
+  margin-top: auto;
+  margin-bottom: auto;
+  margin-left: calc(var(--yy-fs) * .8571);
+  margin-right: calc(var(--yy-fs) * 1);
+}
+html[data-yy-writing="vertical"] #yy-content .yy-meta {
+  margin: 0 calc(var(--yy-fs) * var(--yy-p-meta-mt)) 0 calc(var(--yy-fs) * 1) !important;
+  padding: 0 0 0 calc(var(--yy-fs) * var(--yy-p-meta-pb)) !important;
+  border-bottom: 0 !important;
+  border-left: var(--yy-p-meta-border) solid var(--yy-p-line) !important;
+}
+html[data-yy-writing="vertical"] #yy-content .yy-meta > span {
+  margin-right: 0;
+  margin-bottom: calc(var(--yy-fs) * .4286);
+}
+html[data-yy-writing="vertical"] #yy-content .yy-meta > span:last-child {
+  margin-bottom: 0;
+}
+html[data-yy-writing="vertical"] #yy-content .yy-meta .yy-rd::before,
+html[data-yy-writing="vertical"] #yy-content .yy-meta .yy-ls::before {
+  margin-right: 0;
+  margin-bottom: .28em;
+}
+html[data-yy-writing="vertical"] #yy-content rt {
+  ruby-position: over;
+  -webkit-ruby-position: before;
+}
+html[data-yy-writing="vertical"] #yy-content .pz-r {
+  letter-spacing: inherit !important;
+}
+html[data-yy-writing="vertical"] #yy-content .pz-l {
+  margin-left: 0 !important;
+}
+/* Vertical decorative highlight lines along the left edge of each vertical column (leaving <rt> clear on the right). */
+html[data-yy-writing="vertical"] yy-lines > i {
+  -webkit-mask-repeat: repeat-y;
+  mask-repeat: repeat-y;
+  -webkit-mask-position: left top;
+  mask-position: left top;
+}
+html[data-yy-writing="vertical"] yy-lines > .yy-underline {
+  width: 5.5px;
+  height: auto;
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='5.5' height='8' viewBox='0 0 5.5 8'%3E%3Cline x1='4.45' y1='0' x2='4.45' y2='8' stroke='%23000' stroke-width='1.25'/%3E%3Cline x1='1.35' y1='0' x2='1.35' y2='8' stroke='%23000' stroke-width='0.72' opacity='0.46'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='5.5' height='8' viewBox='0 0 5.5 8'%3E%3Cline x1='4.45' y1='0' x2='4.45' y2='8' stroke='%23000' stroke-width='1.25'/%3E%3Cline x1='1.35' y1='0' x2='1.35' y2='8' stroke='%23000' stroke-width='0.72' opacity='0.46'/%3E%3C/svg%3E");
+  -webkit-mask-size: 5.5px 8px;
+  mask-size: 5.5px 8px;
+}
+html[data-yy-writing="vertical"] yy-lines > .yy-dotted {
+  width: 3.6px;
+  height: auto;
+  margin-top: 0;
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='3.6' height='7.8' viewBox='0 0 3.6 7.8'%3E%3Ccircle cx='1.8' cy='3.9' r='1.08' fill='%23000'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='3.6' height='7.8' viewBox='0 0 3.6 7.8'%3E%3Ccircle cx='1.8' cy='3.9' r='1.08' fill='%23000'/%3E%3C/svg%3E");
+  -webkit-mask-size: 3.6px 7.8px;
+  mask-size: 3.6px 7.8px;
+}
+html[data-yy-writing="vertical"] yy-lines > .yy-wave {
+  width: 5px;
+  height: auto;
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='5' height='13' viewBox='0 0 5 13'%3E%3Cpath d='M2.6 0 Q0.75 3.25 2.6 6.5 T2.6 13' fill='none' stroke='%23000' stroke-width='1.3' stroke-linecap='round'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='5' height='13' viewBox='0 0 5 13'%3E%3Cpath d='M2.6 0 Q0.75 3.25 2.6 6.5 T2.6 13' fill='none' stroke='%23000' stroke-width='1.3' stroke-linecap='round'/%3E%3C/svg%3E");
+  -webkit-mask-size: 5px 13px;
+  mask-size: 5px 13px;
+}
+/* Vertical draggable start/end handles sit across the top/bottom of the vertical column. */
+html[data-yy-writing="vertical"] yy-handle {
+  width: auto;
+  height: 28px;
+  margin-left: 0;
+  margin-top: -14px;
+  align-items: center;
+  cursor: ns-resize;
+}
+html[data-yy-writing="vertical"] yy-handle > i {
+  width: 100%;
+  height: 2px;
+}
+html[data-yy-writing="vertical"] yy-handle > i::after {
+  top: 50%;
+  bottom: auto;
+  margin-left: 0;
+  margin-top: -5px;
+}
+html[data-yy-writing="vertical"] yy-handle[data-edge="start"] > i::after {
+  left: auto;
+  right: -6px;
+}
+html[data-yy-writing="vertical"] yy-handle[data-edge="end"] > i::after {
+  left: -6px;
+  right: auto;
+}
+/* Vertical read-aloud ink bars grow top-to-bottom (`scaleY(0 -> 1)`). */
+html[data-yy-writing="vertical"] yy-ink > i,
+html[data-yy-writing="vertical"] yy-ink > u.yy-ink-clip > i.yy-ink-bar {
+  transform-origin: 50% 0;
+}
+html[data-yy-writing="vertical"] yy-ink > u.yy-ink-clip > i.yy-ink-bar {
+  border-radius: 0 0 2px 2px;
+}
+html[data-yy-writing="vertical"] yy-ink.yy-ink-sweep > u.yy-ink-clip > i.yy-ink-bar {
+  background-image: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--yy-read-bg) 52%, transparent) 0%,
+    var(--yy-read-bg) 78%,
+    color-mix(in srgb, var(--yy-sweep-head) 38%, var(--yy-read-bg)) 100%
+  );
+}
+html[data-yy-writing="vertical"] yy-from {
+  transform: translate(-50%, -100%);
 }

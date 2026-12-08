@@ -173,7 +173,7 @@ struct PhoneReaderChrome: View {
         }
         .animation(Self.barMotion, value: model.progressJumpShown)
         .overlay(alignment: .trailing) {
-            if model.settings.mode == .scrolled,
+            if model.effectiveMode == .scrolled,
                !model.listenOnly,
                !model.searchShown,
                !model.progressJumpShown,
@@ -875,7 +875,7 @@ struct PhoneReaderChrome: View {
 
     private var whereLine: String {
         // On a spread, the left page's number, as printed under it.
-        let spread = InnerDisplay.isOn(sizeClass) && model.settings.mode == .paginated && !model.pager.chat
+        let spread = InnerDisplay.isOn(sizeClass) && model.effectiveMode == .paginated && !model.isVertical && !model.pager.chat
         let total = spread ? model.totalEstimatedPages * 2 : model.totalEstimatedPages
         return [model.chapterTitle == model.detail?.summary.title ? nil : model.chapterTitle,
                 model.bookPage.map { String(localized: "第 \(spread ? $0 * 2 - 1 : $0) / \(total) 页") }].compactMap { $0 }.joined(separator: " · ")
@@ -2135,7 +2135,8 @@ private struct PhoneTypesetSheet: View {
     private var estimatedHeight: CGFloat {
         var h: CGFloat = 460
         if (UIDevice.current.userInterfaceIdiom == .pad || model.pager.spread)
-            && model.settings.mode == .paginated
+            && model.effectiveMode == .paginated
+            && !model.isVertical
             && model.detail?.summary.format != .podcast {
             h += 40
         }

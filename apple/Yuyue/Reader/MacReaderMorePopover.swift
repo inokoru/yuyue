@@ -107,7 +107,7 @@ struct MacReaderMorePopover: View {
 
             // Section 2: Reading Modes & Switches (deduplicated from toolbar)
             VStack(spacing: 4) {
-                if model.settings.mode == .paginated, !einkOn {
+                if model.effectiveMode == .paginated, !einkOn {
                     pageTurnRow
                     MacPopoverToggleRow(
                         icon: pageTurnSound ? "speaker.wave.2" : "speaker.slash",

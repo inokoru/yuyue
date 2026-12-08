@@ -336,6 +336,33 @@ public sealed partial class SettingsView
             dark: dark));
         PageBodyStack.Children.Add(pinBarCard);
 
+        string writingKey = rs.Writing switch
+        {
+            WritingDirection.Horizontal => "horizontal",
+            WritingDirection.Vertical => "vertical",
+            _ => "auto",
+        };
+        var writingSeg = YYChrome.MakeSegmentedBar(
+            [("auto", "跟随原书"), ("horizontal", "横排"), ("vertical", "竖排")],
+            writingKey,
+            v =>
+            {
+                WritingDirection? next = v switch
+                {
+                    "horizontal" => WritingDirection.Horizontal,
+                    "vertical" => WritingDirection.Vertical,
+                    _ => null,
+                };
+                _library.SaveReaderSettings(_library.GetReaderSettings() with { Writing = next });
+                BroadcastReaderSettingsWithoutSelfRefresh();
+            },
+            dark,
+            fontSize: 12,
+            height: 30,
+            stretch: true);
+        writingSeg.Width = 220;
+        PageBodyStack.Children.Add(new FluentSettingsCard("排版方向", "竖排书自动从右向左翻页", "doc-lines", writingSeg, dark: dark));
+
         var modeCombo = new ComboBox { Width = 160 };
         modeCombo.Items.Add(L10n.T("左右翻页"));
         modeCombo.Items.Add(L10n.T("上下滚动"));

@@ -573,6 +573,26 @@ struct PhoneReading: View {
             }
             .padding(.top, YYUI.s(12))
             YYGroup {
+                VStack(alignment: .leading, spacing: YYUI.s(8)) {
+                    VStack(alignment: .leading, spacing: YYUI.s(2)) {
+                        Text(String(localized: "排版方向")).font(YYUI.font(11.5)).foregroundStyle(YYColor.t1)
+                        Text(String(localized: "竖排书自动从右向左翻页")).font(YYUI.font(10)).foregroundStyle(YYColor.t3)
+                    }
+                    YYSegments(
+                        items: [
+                            (WritingDirection.auto, String(localized: "跟随原书")),
+                            (.horizontal, String(localized: "横排")),
+                            (.vertical, String(localized: "竖排")),
+                        ],
+                        selection: Binding(
+                            get: { settings.writing ?? .auto },
+                            set: { v in change { $0.writing = v == .auto ? nil : v } }
+                        ),
+                        small: true
+                    )
+                    .fixedSize()
+                }
+                .padding(.vertical, YYUI.s(8))
                 YYRow(title: String(localized: "翻页方式")) {
                     YYSegments(items: [(LayoutMode.paginated, String(localized: "左右翻页")), (.scrolled, String(localized: "上下滚动"))],
                                selection: Binding(get: { settings.mode }, set: { v in change { $0.mode = v } }), small: true)

@@ -142,6 +142,10 @@ pub struct Manifest {
     pub units: u32,
     pub read_minutes: u32,
     pub listen_minutes: u32,
+    /// Whether the book itself declares vertical right-to-left layout (EPUB `page-progression-direction="rtl"`
+    /// or vertical root/body CSS). `None` on legacy manifests imported before detection existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vertical: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -1655,6 +1659,7 @@ fn build_pdf(tmp: &Path, id: &str, fallback_title: &str) -> Result<Manifest> {
         units: 0,
         read_minutes: 0,
         listen_minutes: 0,
+        vertical: Some(false),
     };
     fs::write(tmp.join("book.json"), serde_json::to_string_pretty(&manifest)?)?;
     Ok(manifest)
@@ -1820,6 +1825,7 @@ fn build_epub(
         book.start,
         built,
         book.toc.clone(),
+        Some(book.vertical),
         !sections_only,
     )
 }
@@ -1911,7 +1917,7 @@ fn build_txt(
         .or_else(|| parsed_fallback.and_then(|(_, a)| a))
         .into_iter()
         .collect();
-    finish_inner(tmp, id, Format::Txt, title, authors, language, None, None, start, built, toc, !sections_only)
+    finish_inner(tmp, id, Format::Txt, title, authors, language, None, None, start, built, toc, Some(false), !sections_only)
 }
 
 /// Adds the reading-time line to chapter openings, writes the sections and the manifest.
@@ -1929,7 +1935,7 @@ pub(crate) fn finish(
     built: Vec<Built>,
     toc: Vec<TocEntry>,
 ) -> Result<Manifest> {
-    finish_inner(tmp, id, format, title, authors, language, isbn, cover, start, built, toc, true)
+    finish_inner(tmp, id, format, title, authors, language, isbn, cover, start, built, toc, Some(false), true)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1945,6 +1951,7 @@ fn finish_inner(
     start: u32,
     mut built: Vec<Built>,
     toc: Vec<TocEntry>,
+    vertical: Option<bool>,
     write_manifest: bool,
 ) -> Result<Manifest> {
     let mut chapter_starts: HashSet<u32> = toc.iter().filter(|e| e.anchor.is_none()).map(|e| e.section).collect();
@@ -1997,6 +2004,7 @@ fn finish_inner(
         units: total.units(),
         read_minutes: total.read_minutes(),
         listen_minutes: total_spoken.listen_minutes(),
+        vertical,
     };
     if write_manifest {
         fs::write(tmp.join("book.json"), serde_json::to_string_pretty(&manifest)?)?;

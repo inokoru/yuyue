@@ -686,7 +686,7 @@ struct MacReaderView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: Audiobooks.timingsChanged)) { _ in model.timingsChanged() }
         .overlay(alignment: .trailing) {
-            if model.settings.mode == .scrolled,
+            if model.effectiveMode == .scrolled,
                !model.listenOnly,
                !model.searchShown,
                model.detail?.summary.format != .podcast {

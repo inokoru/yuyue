@@ -207,7 +207,7 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
     DisposableEffect(model) {
         // 音量键翻页: on unless reading aloud, when the keys are for the volume.
         VolumeKeys.handler = { forward ->
-            if (Prefs.bool("reader.volumeKeys", true) && !model.isPlaying && model.settings.mode == uniffi.yuyue_core.LayoutMode.PAGINATED) {
+            if (Prefs.bool("reader.volumeKeys", true) && !model.isPlaying && model.effectiveMode == uniffi.yuyue_core.LayoutMode.PAGINATED) {
                 model.turn(forward); true
             } else false
         }
@@ -379,7 +379,7 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
                 AndroidView({ model.pager.also { (it.parent as? android.view.ViewGroup)?.removeView(it) } }, Modifier.fillMaxSize())
                 PageTapHint(model, paper, blocked = chromeBusy || popupOpen)
             }
-            if (model.settings.mode == uniffi.yuyue_core.LayoutMode.SCROLLED && !model.isPodcast && !model.searchShown && !popupOpen) {
+            if (model.effectiveMode == uniffi.yuyue_core.LayoutMode.SCROLLED && !model.isPodcast && !model.searchShown && !popupOpen) {
                 ScrolledEdgeScrubber(
                     model = model,
                     paper = paper,
@@ -2379,7 +2379,10 @@ private fun PageTapHint(model: ReaderModel, paper: YYPaper, blocked: Boolean) {
     val tapZoneRaw by app.yuyue.design.rememberPref(PageTurnPrefs.TAP_ZONE_KEY, TapTurnZone.HORIZONTAL.key)
     val tapHintShown by app.yuyue.design.rememberPref(PageTurnPrefs.TAP_HINT_SHOWN_KEY, false)
     val tapZone = TapTurnZone.of(tapZoneRaw)
-    val paginated = model.settings.mode == uniffi.yuyue_core.LayoutMode.PAGINATED
+    val paginated = model.effectiveMode == uniffi.yuyue_core.LayoutMode.PAGINATED
+    val rtl = model.isVertical
+    val leftTitle = if (rtl) t("下一页") else t("上一页")
+    val rightTitle = if (rtl) t("上一页") else t("下一页")
     LaunchedEffect(tapHintShown, paginated, blocked) {
         if (tapHintShown || blocked || !paginated) return@LaunchedEffect
         Prefs.set(PageTurnPrefs.TAP_HINT_SHOWN_KEY, true)
@@ -2401,7 +2404,7 @@ private fun PageTapHint(model: ReaderModel, paper: YYPaper, blocked: Boolean) {
     ) {
         when (tapZone) {
             TapTurnZone.HORIZONTAL -> Row(Modifier.fillMaxSize()) {
-                listOf(Triple(t("上一页"), Icons.chevronLeft, 0.3f), Triple(t("菜单"), Icons.handTap, 0.4f), Triple(t("下一页"), Icons.chevronRight, 0.3f))
+                listOf(Triple(leftTitle, Icons.chevronLeft, 0.3f), Triple(t("菜单"), Icons.handTap, 0.4f), Triple(rightTitle, Icons.chevronRight, 0.3f))
                     .forEachIndexed { i, (title, icon, share) ->
                         Column(
                             Modifier.weight(share).fillMaxHeight().background(paper.ink.copy(alpha = if (i == 1) 0.07f else 0.035f)),
@@ -2435,7 +2438,7 @@ private fun PageTapHint(model: ReaderModel, paper: YYPaper, blocked: Boolean) {
                     verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
                 ) {
                     Icon(Icons.chevronLeft, null, tint = paper.ink.copy(alpha = 0.7f), modifier = Modifier.size(24.dp))
-                    Text(t("上一页"), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = paper.ink.copy(alpha = 0.7f))
+                    Text(leftTitle, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = paper.ink.copy(alpha = 0.7f))
                 }
                 Box(Modifier.width(0.5.dp).fillMaxHeight().background(paper.ink.copy(alpha = 0.12f)))
                 Column(Modifier.weight(0.4f).fillMaxHeight()) {
@@ -2459,7 +2462,7 @@ private fun PageTapHint(model: ReaderModel, paper: YYPaper, blocked: Boolean) {
                     verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
                 ) {
                     Icon(Icons.chevronRight, null, tint = paper.ink.copy(alpha = 0.7f), modifier = Modifier.size(24.dp))
-                    Text(t("下一页"), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = paper.ink.copy(alpha = 0.7f))
+                    Text(rightTitle, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = paper.ink.copy(alpha = 0.7f))
                 }
             }
         }

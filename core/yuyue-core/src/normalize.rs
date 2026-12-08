@@ -247,6 +247,8 @@ const UNWRAP: &[&str] = &["form", "font", "body", "html", "basefont"];
 const KEEP_STYLE: &[&str] = &[
     "text-align", "font-family", "font-style", "font-weight", "font-variant", "text-decoration",
     "vertical-align", "text-transform", "white-space",
+    "text-combine-upright", "-webkit-text-combine", "-epub-text-combine",
+    "text-orientation", "-webkit-text-orientation",
 ];
 
 /// Sizing properties kept on inline media (`<img>`, `<svg>`) when expressed in font-relative

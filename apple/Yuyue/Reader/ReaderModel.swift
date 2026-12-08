@@ -378,7 +378,10 @@ final class ReaderModel {
         let resolved = PaperAppearance.shared.resolve(settings)
         self.appliedPaper = resolved
         let initialPaper = EInk.on ? EInk.paper : resolved.tokens
-        pager = ReaderPager(core: core, bookID: bookID, mode: settings.mode, background: initialPaper.platformBackground)
+        let initialVertical = Self.resolvesVertical(writing: settings.writing, detail: detail)
+        let initialMode: LayoutMode = initialVertical ? .paginated : settings.mode
+        pager = ReaderPager(core: core, bookID: bookID, mode: initialMode, background: initialPaper.platformBackground)
+        pager.isVertical = initialVertical
         pager.prefersTwoColumns = UserDefaults.standard.object(forKey: "reader.twoColumns") as? Bool ?? true
         pager.chat = detail?.summary.format == .podcast
         pager.ink = initialPaper.platformInk
@@ -1070,9 +1073,32 @@ final class ReaderModel {
         return section.flatMap { detail?.chapterTitle(for: $0) }
     }
 
+    /// Whether the given writing direction + book detail resolves to vertical-rl layout.
+    nonisolated static func resolvesVertical(writing: WritingDirection?, detail: BookDetail?) -> Bool {
+        guard let format = detail?.summary.format, format != .pdf, format != .audio, format != .podcast else {
+            return false
+        }
+        switch writing ?? .auto {
+        case .auto: return detail?.vertical ?? false
+        case .horizontal: return false
+        case .vertical: return true
+        }
+    }
+
+    /// Whether the current book is rendered in vertical-rl writing mode.
+    var isVertical: Bool {
+        Self.resolvesVertical(writing: settings.writing, detail: detail)
+    }
+
+    /// Effective layout mode: vertical writing always paginates in a single column while preserving
+    /// the user's saved horizontal `settings.mode`.
+    var effectiveMode: LayoutMode {
+        isVertical ? .paginated : settings.mode
+    }
+
     /// "3 / 12" in paginated mode.
     var pageLabel: String? {
-        settings.mode == .paginated && section != nil ? "\(page + 1) / \(pageCount)" : nil
+        effectiveMode == .paginated && section != nil ? "\(page + 1) / \(pageCount)" : nil
     }
 
     private func turnedByHand() {
@@ -1209,7 +1235,7 @@ final class ReaderModel {
 
     private func isOnScreen(_ spot: Player.Spot) -> Bool {
         guard let current = pager.current, current.section == spot.section, let layout = current.layout else { return false }
-        return settings.mode == .scrolled || layout.page(of: spot.sentence) == current.page
+        return effectiveMode == .scrolled || layout.page(of: spot.sentence) == current.page
     }
 
     /// Lets the shelf show 听中 on this book.
@@ -1269,7 +1295,7 @@ final class ReaderModel {
         guard following else { return }
         if spot.section != pager.current?.section {
             pager.show(section: spot.section, target: .sentence(spot.sentence, align: .third), animated: !pager.reduceMotion)
-        } else if settings.mode == .scrolled, spotChanged, let current = pager.current {
+        } else if effectiveMode == .scrolled, spotChanged, let current = pager.current {
             let section = spot.section
             let target = spot.sentence
             let animated = !pager.reduceMotion
@@ -1277,7 +1303,7 @@ final class ReaderModel {
                 guard self?.pager.current === current, current.section == section else { return }
                 await current.go(to: .sentence(target, align: .third), animated: animated)
             }
-        } else if settings.mode == .paginated, spotChanged, elapsedMs <= 0, let current = pager.current, let layout = current.layout {
+        } else if effectiveMode == .paginated, spotChanged, elapsedMs <= 0, let current = pager.current, let layout = current.layout {
             let targetPage = layout.page(of: spot.sentence)
             if targetPage != current.page {
                 pager.turn(to: targetPage, animated: !pager.reduceMotion)
@@ -1363,14 +1389,17 @@ final class ReaderModel {
     private func applyToPager(_ new: ReaderSettings) {
         let resolved = PaperAppearance.shared.resolve(new)
         appliedPaper = resolved
+        let vertical = Self.resolvesVertical(writing: new.writing, detail: detail)
+        let effMode: LayoutMode = vertical ? .paginated : new.mode
         pager.fontSize = new.fontSize
         pager.bodyWidth = new.bodyWidth
-        pager.mode = new.mode
+        pager.isVertical = vertical
+        pager.mode = effMode
         let tokens = einkOn ? EInk.paper : resolved.tokens
         pager.background = tokens.platformBackground
         pager.ink = tokens.platformInk
         pager.accent = tokens.platformAccent
-        pager.apply(settings: new.script(resolved: resolved))
+        pager.apply(settings: new.script(resolved: resolved, vertical: vertical))
         applyImmersive()
     }
 
@@ -1387,7 +1416,7 @@ final class ReaderModel {
         pager.background = tokens.platformBackground
         pager.ink = tokens.platformInk
         pager.accent = tokens.platformAccent
-        var script = settings.script()
+        var script = settings.script(vertical: isVertical)
         let bgURL = Papers.shared.imageURL(for: draft)
         script["paper"] = paperColors(paper: draft).preset.tokens.id
         script["paperStyle"] = paperStyle(paper: draft)
@@ -1481,7 +1510,7 @@ extension ReaderModel: ReaderPagerDelegate {
             tick()
             // Only force bars back when the new chapter cannot scroll continuously.
             #if os(iOS)
-            if settings.mode != .scrolled || !pager.hasAnyContinuousNeighbor {
+            if effectiveMode != .scrolled || !pager.hasAnyContinuousNeighbor {
                 self.pager(pager, barsAway: false)
             }
             #endif
@@ -1762,8 +1791,8 @@ extension ReaderModel: ReaderPagerDelegate {
         }
         // Outer zones turn pages according to user's tap-turn preference; center brings up controls.
         let x = m.x ?? 0, y = m.y ?? 0, width = m.width ?? 0, height = m.height ?? 0
-        if settings.mode == .paginated {
-            switch PageTurnPrefs.tapZone.action(x: x, y: y, width: width, height: height) {
+        if effectiveMode == .paginated {
+            switch PageTurnPrefs.tapZone.action(x: x, y: y, width: width, height: height, rtl: isVertical) {
             case .prev: return turn(forward: false)
             case .next: return turn(forward: true)
             case .menu: break
@@ -1826,7 +1855,7 @@ extension ReaderModel: ReaderPagerDelegate {
     }
 
     func pager(_ pager: ReaderPager, inkReachedPage page: Int) {
-        guard following, settings.mode == .paginated, page != pager.current?.page else { return }
+        guard following, effectiveMode == .paginated, page != pager.current?.page else { return }
         pager.turn(to: page, animated: !pager.reduceMotion)
     }
 }
@@ -1865,7 +1894,7 @@ extension ReaderSettings {
     )
 
     /// As `yy.applySettings` takes them (reader contract §4). nil means the paper's default.
-    func script(resolved: PaperAppearance.Resolved? = nil) -> [String: Any] {
+    func script(resolved: PaperAppearance.Resolved? = nil, vertical: Bool = false) -> [String: Any] {
         func js(_ value: Any?) -> Any { value ?? NSNull() }
         let r = resolved ?? PaperAppearance.shared.resolve(self)
         let bgURL = Papers.shared.imageURL(for: r.custom)
@@ -1877,7 +1906,8 @@ extension ReaderSettings {
             "bgImageMode": js(bgURL != nil ? (r.custom?.bgImageMode ?? .cover).css : nil),
             "bgImageOpacity": js(bgURL != nil ? (r.custom?.bgImageOpacity ?? 1.0) : nil),
             "tint": YYTint.standard.id,
-            "mode": mode == .paginated ? "paginated" : "scrolled",
+            "mode": (vertical || mode == .paginated) ? "paginated" : "scrolled",
+            "writing": vertical ? "vertical" : NSNull(),
             "font": js(cssFont),
             "fontSize": fontSize,
             "fontWeight": js(fontWeight.map { Int($0) }),
@@ -1885,7 +1915,7 @@ extension ReaderSettings {
             "paragraphSpacing": js(paragraphSpacing),
             "justify": js(justify),
             "indent": js(indent),
-            "compress": compress,
+            "compress": vertical ? false : compress,
             "inkStyle": js(readHighlight?.css),
             "inkColors": js(YYHexColor.inkColorsCSS(for: readHighlightColor)),
         ]

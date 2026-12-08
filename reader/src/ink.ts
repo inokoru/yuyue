@@ -11,7 +11,7 @@
 
 import { post } from './bridge';
 import { translationBlockOf } from './foreign';
-import { fragmentsOf, pageOfRect, state } from './layout';
+import { fragmentsOf, pageOfRect, state, vertical } from './layout';
 import { Highlight as HighlightCtor, lineBoxes, registry, textNodes } from './marks';
 
 type InkStyle = 'text' | 'fill' | 'sweep' | 'focus' | 'line';
@@ -569,6 +569,7 @@ function build(s: number, dur: number, e: number, play: boolean, list: number[] 
   const sentenceOffsetMs = dur * spanIndex;
   const out = document.createDocumentFragment();
 
+  const vert = vertical();
   frags.forEach((_el, i) => {
     const share = chars > 0 ? lens[i] / chars : 1 / frags.length;
     const segStart = vDur * acc;
@@ -578,22 +579,23 @@ function build(s: number, dur: number, e: number, play: boolean, list: number[] 
 
     if (useBoxes) {
       let sum = 0;
-      for (const b of boxes) sum += b.right - b.left;
+      for (const b of boxes) sum += vert ? b.bottom - b.top : b.right - b.left;
       let before = 0;
       for (const b of boxes) {
         const w = b.right - b.left;
         const bh = b.bottom - b.top;
+        const span = vert ? bh : w;
         const boxStart = segStart + (sum > 0 ? (segDur * before) / sum : 0);
-        const boxDur = Math.max(1, sum > 0 ? (segDur * w) / sum : segDur);
+        const boxDur = Math.max(1, sum > 0 ? (segDur * span) / sum : segDur);
         if (boxStart + boxDur >= sentenceOffsetMs && boxStart <= sentenceOffsetMs + dur) {
           const localStart = Math.max(0, boxStart - sentenceOffsetMs);
           const last = events[events.length - 1];
           if (!last || last.page !== b.page) events.push({ t: localStart, page: b.page });
         }
-        before += w;
+        before += span;
 
-        const padX = 3;
-        const padY = 1;
+        const padX = vert ? 1 : 3;
+        const padY = vert ? 3 : 1;
         const cssRect = `left:${b.left + dx - padX}px;top:${b.top + dy - padY}px;width:${w + padX * 2}px;height:${bh + padY * 2}px`;
         if (full) {
           const box = document.createElement('i');
@@ -613,21 +615,25 @@ function build(s: number, dur: number, e: number, play: boolean, list: number[] 
       }
     } else {
       let sum = 0;
-      for (const b of boxes) sum += b.right - b.left;
+      for (const b of boxes) sum += vert ? b.bottom - b.top : b.right - b.left;
       let before = 0;
       for (const b of boxes) {
         const w = b.right - b.left;
+        const bh = b.bottom - b.top;
+        const span = vert ? bh : w;
         const boxStart = segStart + (sum > 0 ? (segDur * before) / sum : 0);
-        const boxDur = Math.max(1, sum > 0 ? (segDur * w) / sum : segDur);
+        const boxDur = Math.max(1, sum > 0 ? (segDur * span) / sum : segDur);
         if (boxStart + boxDur >= sentenceOffsetMs && boxStart <= sentenceOffsetMs + dur) {
           const localStart = Math.max(0, boxStart - sentenceOffsetMs);
           const last = events[events.length - 1];
           if (!last || last.page !== b.page) events.push({ t: localStart, page: b.page });
         }
-        before += w;
+        before += span;
         if (currentStyle === 'line' && !full) {
           const bar = document.createElement('i');
-          bar.style.cssText = `left:${b.left + dx}px;top:${b.bottom + dy - h}px;width:${w}px;height:${h}px`;
+          bar.style.cssText = vert
+            ? `left:${b.left + dx - h - 1}px;top:${b.top + dy}px;width:${h}px;height:${bh}px`
+            : `left:${b.left + dx}px;top:${b.bottom + dy - h}px;width:${w}px;height:${h}px`;
           out.appendChild(bar);
           bars.push({ el: bar, start: boxStart, dur: boxDur, anim: null });
         }
@@ -641,8 +647,11 @@ function build(s: number, dur: number, e: number, play: boolean, list: number[] 
     else if (currentStyle === 'sweep') layer.classList.add('yy-ink-sweep');
     else if (currentStyle === 'focus') layer.classList.add('yy-ink-focus');
     layer.appendChild(out);
+    const frames = vert
+      ? [{ transform: 'scaleY(0)' }, { transform: 'scaleY(1)' }]
+      : [{ transform: 'scaleX(0)' }, { transform: 'scaleX(1)' }];
     for (const g of bars) {
-      g.anim = g.el.animate([{ transform: 'scaleX(0)' }, { transform: 'scaleX(1)' }], {
+      g.anim = g.el.animate(frames, {
         duration: g.dur,
         delay: g.start,
         fill: 'both',

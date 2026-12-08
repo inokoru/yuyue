@@ -21,7 +21,7 @@ use percent_encoding::percent_decode_str;
 use serde_json::{Value, json};
 
 use crate::book::{self, Format, Manifest};
-use crate::document::{self, Font, LayoutMode, PageSettings, Paging, Paper, ReadHighlightStyle};
+use crate::document::{self, Font, LayoutMode, PageSettings, Paging, Paper, ReadHighlightStyle, WritingDirection};
 use crate::epub::Kind;
 use crate::error::{CoreError, Result};
 use crate::shelf::ReadingStatus;
@@ -255,6 +255,9 @@ pub struct BookDetail {
     pub start: u32,
     pub sections: Vec<SectionSummary>,
     pub toc: Vec<TocItem>,
+    /// Whether the book itself declares vertical right-to-left reading (EPUB `rtl` / `vertical-rl`).
+    #[uniffi(default = false)]
+    pub vertical: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
@@ -308,6 +311,9 @@ pub struct ReaderSettings {
     /// Body font weight (`None` = default; otherwise 100..=900, e.g. 300/400/500/600/700).
     #[uniffi(default = None)]
     pub font_weight: Option<u16>,
+    /// Writing direction preference (`None` = `Auto`, following the book's own layout).
+    #[uniffi(default = None)]
+    pub writing: Option<WritingDirection>,
 }
 
 impl Default for ReaderSettings {
@@ -329,6 +335,7 @@ impl Default for ReaderSettings {
             read_highlight: None,
             read_highlight_color: None,
             font_weight: None,
+            writing: None,
         }
     }
 }
@@ -708,6 +715,7 @@ impl YuyueCore {
             Some(sc) => sc.convert(t),
             None => t.to_string(),
         };
+        let vertical = self.book_is_vertical(&id, &m);
         Ok(BookDetail {
             summary: self.summary(&id)?,
             start: m.start,
@@ -739,6 +747,7 @@ impl YuyueCore {
                     sentence: e.sentence,
                 })
                 .collect(),
+            vertical,
         })
     }
 
@@ -1150,6 +1159,10 @@ impl YuyueCore {
             },
             read_highlight_color: get("readHighlightColor").as_str().and_then(crate::color_rules::normalize_color_spec),
             font_weight: get("fontWeight").as_u64().and_then(|v| u16::try_from(v).ok()).map(|w| w.clamp(100, 900)),
+            writing: match fields.get("writing") {
+                Some(v) => serde_json::from_value(v.clone()).ok(),
+                None => d.writing,
+            },
         })
     }
 
@@ -1189,6 +1202,7 @@ impl YuyueCore {
         put("readHighlight", s.read_highlight != current.read_highlight, json!(s.read_highlight));
         put("readHighlightColor", s.read_highlight_color != current.read_highlight_color, json!(s.read_highlight_color));
         put("fontWeight", s.font_weight != current.font_weight, json!(s.font_weight));
+        put("writing", s.writing != current.writing, json!(s.writing));
         if !fields.is_empty() {
             lock(&self.store).set_fields(entity, &fields)?;
         }
@@ -1622,11 +1636,36 @@ impl YuyueCore {
         Ok(out.into_iter().map(|(_, p)| p).collect())
     }
 
+    fn book_is_vertical(&self, book_id: &str, m: &book::Manifest) -> bool {
+        if let Some(v) = m.vertical {
+            return v;
+        }
+        if m.format != book::Format::Epub {
+            return false;
+        }
+        let detected = self
+            .book_dir(book_id)
+            .ok()
+            .map(|dir| crate::epub::detect_vertical(&dir.join("original.epub")))
+            .unwrap_or(false);
+        let mut updated = m.clone();
+        updated.vertical = Some(detected);
+        lock(&self.manifests).insert(book_id.to_string(), Arc::new(updated));
+        detected
+    }
+
     fn page_settings(&self, book_id: &str, g: &PageGeometry) -> Result<PageSettings> {
         // The book's own settings when it has them (只用于这本书).
         let r = match self.book_reader_settings(book_id.to_string())? {
             Some(own) => own,
             None => self.reader_settings()?,
+        };
+        let vertical = match self.manifest(book_id) {
+            Ok(m) if !matches!(m.format, book::Format::Pdf | book::Format::Audio | book::Format::Podcast) => {
+                let book_vertical = self.book_is_vertical(book_id, &m);
+                r.writing.unwrap_or_default().resolves_vertical(book_vertical)
+            }
+            _ => false,
         };
         let custom = match &r.custom_paper {
             Some(id) => crate::paper::find_paper(&lock(&self.store), id)?,
@@ -1669,6 +1708,7 @@ impl YuyueCore {
             columns: g.columns,
             read_highlight: r.read_highlight.unwrap_or_default(),
             read_highlight_colors: r.read_highlight_color.as_deref().map(crate::color_rules::resolve_pair_tuple),
+            vertical,
         })
     }
 
@@ -2542,6 +2582,51 @@ mod tests {
 
         drop(core);
         let _ = std::fs::remove_file(&epub_path);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn vertical_epub_defaults_to_vertical_and_respects_writing_direction_override() {
+        use std::io::Write as _;
+        let dir = std::env::temp_dir().join(format!("yuyue-vertical-writing-{}", now_ms()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let epub_path = dir.join("jp.epub");
+        {
+            let file = std::fs::File::create(&epub_path).unwrap();
+            let mut zip = zip::ZipWriter::new(file);
+            let opts = zip::write::SimpleFileOptions::default();
+            for (name, data) in [
+                ("META-INF/container.xml", br#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#.as_slice()),
+                ("OEBPS/content.opf", r#"<?xml version="1.0"?><package version="3.0" unique-identifier="id" xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/"><metadata><dc:identifier id="id">jp</dc:identifier><dc:title>縦書き本</dc:title><dc:language>ja</dc:language></metadata><manifest><item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/></manifest><spine page-progression-direction="rtl"><itemref idref="c1"/></spine></package>"#.as_bytes()),
+                ("OEBPS/ch1.xhtml", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><html xmlns=\"http://www.w3.org/1999/xhtml\" xml:lang=\"ja\"><body><p>屋上に申請を出した団体が対峙する。</p></body></html>".as_bytes()),
+            ] {
+                zip.start_file(name, opts).unwrap();
+                zip.write_all(data).unwrap();
+            }
+            zip.finish().unwrap();
+        }
+        let core = YuyueCore::open(dir.to_string_lossy().into_owned(), "Test".into(), "macos".into()).unwrap();
+        let summary = core.import_book(epub_path.to_string_lossy().into_owned()).unwrap();
+        let detail = core.book(summary.id.clone()).unwrap();
+        assert!(detail.vertical, "RTL EPUB detail should report vertical=true");
+
+        let auto_html = core.section_document(summary.id.clone(), 0, geometry()).unwrap();
+        assert!(auto_html.contains(r#"data-yy-writing="vertical""#), "{auto_html}");
+
+        let mut s = core.reader_settings().unwrap();
+        s.writing = Some(WritingDirection::Horizontal);
+        core.set_book_reader_settings(summary.id.clone(), Some(s.clone())).unwrap();
+        assert_eq!(core.book_reader_settings(summary.id.clone()).unwrap().unwrap().writing, Some(WritingDirection::Horizontal));
+        let horiz_html = core.section_document(summary.id.clone(), 0, geometry()).unwrap();
+        assert!(!horiz_html.contains(r#"data-yy-writing="vertical""#), "{horiz_html}");
+
+        s.writing = Some(WritingDirection::Vertical);
+        core.set_book_reader_settings(summary.id.clone(), Some(s)).unwrap();
+        let vert_html = core.section_document(summary.id.clone(), 0, geometry()).unwrap();
+        assert!(vert_html.contains(r#"data-yy-writing="vertical""#), "{vert_html}");
+
+        drop(core);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -744,6 +744,27 @@ fun ReadingPage(library: Library, push: (MePage) -> Unit) {
         Spacer(Modifier.height(YY.s(12)))
         YYGroup {
             row {
+                Column(
+                    Modifier.fillMaxWidth().padding(vertical = YY.s(8)),
+                    verticalArrangement = Arrangement.spacedBy(YY.s(8)),
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(t("排版方向"), fontSize = 14.sp, color = YY.c.t1)
+                        Text(t("竖排书自动从右向左翻页"), fontSize = 12.sp, color = YY.c.t3)
+                    }
+                    YYSegments(
+                        listOf(
+                            uniffi.yuyue_core.WritingDirection.AUTO to t("跟随原书"),
+                            uniffi.yuyue_core.WritingDirection.HORIZONTAL to t("横排"),
+                            uniffi.yuyue_core.WritingDirection.VERTICAL to t("竖排"),
+                        ),
+                        s.writing ?: uniffi.yuyue_core.WritingDirection.AUTO,
+                        { dir -> change { it.copy(writing = if (dir == uniffi.yuyue_core.WritingDirection.AUTO) null else dir) } },
+                        small = true,
+                    )
+                }
+            }
+            row {
                 YYRow(t("翻页方式"), trailing = {
                     YYSegments(listOf(LayoutMode.PAGINATED to t("左右翻页"), LayoutMode.SCROLLED to t("上下滚动")), s.mode, { m -> change { it.copy(mode = m) } }, small = true)
                 })

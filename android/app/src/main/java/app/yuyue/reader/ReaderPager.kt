@@ -81,6 +81,17 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
     var listener: Listener? = null
     @Volatile
     var mode: LayoutMode = LayoutMode.PAGINATED
+    /** Vertical writing mode (`vertical-rl`): paginated single-column pages laid out along Y inside
+     *  the WebView, with horizontal right-to-left paging (swipe right / tap left = next page). */
+    @Volatile
+    var isVertical: Boolean = false
+        set(v) {
+            if (field == v) return
+            field = v
+            cancelCover()
+            cancelCurl()
+            invalidateCurlCache()
+        }
     /** Used for the line length, which decides the side margins. */
     @Volatile
     var fontSize = 18.0
@@ -138,7 +149,9 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
     var isReadingAloud: Boolean = false
     private val instantTurn: Boolean get() = calm || pageTurn == PageTurn.NONE
     private val useCover: Boolean get() = !calm && mode == LayoutMode.PAGINATED && pageTurn == PageTurn.COVER
-    private val useCurl: Boolean get() = !calm && mode == LayoutMode.PAGINATED && pageTurn == PageTurn.CURL
+    private val useCoverOverlay: Boolean get() = useCover || (isVertical && mode == LayoutMode.PAGINATED && !instantTurn)
+    private val coverUsesSlide: Boolean get() = isVertical && pageTurn != PageTurn.COVER
+    private val useCurl: Boolean get() = !isVertical && !calm && mode == LayoutMode.PAGINATED && pageTurn == PageTurn.CURL
     var background: Int = 0
         set(v) {
             if (field == v) return
@@ -201,11 +214,12 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         isClickable = false
         isFocusable = false
     }
+    private val coverShadowDrawable = GradientDrawable(
+        GradientDrawable.Orientation.LEFT_RIGHT,
+        intArrayOf(0x36000000, 0x16000000, 0x00000000),
+    )
     private val coverShadow = View(context).apply {
-        background = GradientDrawable(
-            GradientDrawable.Orientation.LEFT_RIGHT,
-            intArrayOf(0x36000000, 0x16000000, 0x00000000),
-        )
+        background = coverShadowDrawable
         visibility = View.GONE
         isClickable = false
         isFocusable = false
@@ -315,6 +329,7 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
             prefersTwoColumns = prefersTwoColumns,
             chat = chat,
             mode = mode,
+            vertical = isVertical,
         )
         val margin = ReaderColumns.sideMargin(widthDp, fontSize, columns, bodyWidth)
         val top = (insetTop / density + 28).roundToInt().toDouble()
@@ -636,6 +651,21 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         return if (css > 0) (css * resources.displayMetrics.density).toFloat() else width.toFloat()
     }
 
+    private fun pageHeightPx(p: SectionPage): Float {
+        val css = p.layout?.pageHeight ?: 0.0
+        return if (css > 0) (css * resources.displayMetrics.density).toFloat() else height.toFloat()
+    }
+
+    private fun scrollToPageOffset(p: SectionPage, pagePos: Float) {
+        if (isVertical) {
+            val y = (pagePos * pageHeightPx(p)).roundToInt()
+            if (p.webView.scrollX != 0 || p.webView.scrollY != y) p.webView.scrollTo(0, y)
+        } else {
+            val x = (pagePos * pageWidthPx(p)).roundToInt()
+            if (p.webView.scrollX != x || p.webView.scrollY != 0) p.webView.scrollTo(x, 0)
+        }
+    }
+
     /** Puts every slot where `position` says. */
     private fun render() {
         val cur = current ?: return
@@ -644,8 +674,8 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         val inside = position.coerceIn(0f, (n - 1).toFloat())
         // Down a scrolled section the page's own place stands: nothing here may move it.
         val paged = mode == LayoutMode.PAGINATED
-        if (paged) cur.webView.scrollTo((inside * pageWidthPx(cur)).roundToInt(), 0)
-        cur.webView.translationX = (inside - position) * w
+        if (paged) scrollToPageOffset(cur, inside)
+        cur.webView.translationX = if (isVertical) (position - inside) * w else (inside - position) * w
         if (!pulling && !verticalTransitioning) cur.webView.translationY = 0f
         // Park neighbours just outside the viewport. Their transforms only change during a
         // chapter crossing, even when the current WebView scrolls on every animation frame.
@@ -653,16 +683,13 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         val next = nextSlot
         previous?.let { prev ->
             val last = (prev.layout?.pageCount ?: 1) - 1
-            if (paged) {
-                val x = (last * pageWidthPx(prev)).roundToInt()
-                if (prev.webView.scrollX != x || prev.webView.scrollY != 0) prev.webView.scrollTo(x, 0)
-            }
-            prev.webView.translationX = (-1 - position).coerceAtLeast(-1f) * w
+            if (paged) scrollToPageOffset(prev, last.toFloat())
+            prev.webView.translationX = if (isVertical) (1f + position).coerceAtMost(1f) * w else (-1 - position).coerceAtLeast(-1f) * w
             if (!verticalTransitioning) prev.webView.translationY = 0f
         }
         next?.let { nx ->
-            if (paged && (nx.webView.scrollX != 0 || nx.webView.scrollY != 0)) nx.webView.scrollTo(0, 0)
-            nx.webView.translationX = (n - position).coerceAtMost(1f) * w
+            if (paged) scrollToPageOffset(nx, 0f)
+            nx.webView.translationX = if (isVertical) (position - n).coerceAtLeast(-1f) * w else (n - position).coerceAtMost(1f) * w
             if (!verticalTransitioning) nx.webView.translationY = 0f
         }
         for (s in slots) if (s !== cur && s !== previous && s !== next) {
@@ -735,7 +762,7 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         pendingTurn = 0
         listener?.turnedByHand(this)
         pendingManualSound = true
-        if (useCover && beginCover(forward)) {
+        if (useCoverOverlay && beginCover(forward)) {
             settleCover(commit = true, initialVelocity = 0f)
             return
         }
@@ -743,7 +770,7 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
             settleCurl(commit = true, initialVelocity = 0f)
             return
         }
-        settle(target.toFloat(), animated = !instantTurn)
+        settle(target.toFloat(), animated = !instantTurn && !isVertical)
     }
 
     /** Goes to a page of the current section, as the voice moves on. */
@@ -752,6 +779,14 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         val n = cur.layout?.pageCount ?: return
         if (page !in 0 until n || page == cur.page) return
         pendingManualSound = false
+        if (isVertical) {
+            if (animated && !instantTurn && abs(page - cur.page) == 1 && beginCover(page > cur.page)) {
+                settleCover(commit = true, initialVelocity = 0f)
+                return
+            }
+            settle(page.toFloat(), animated = false)
+            return
+        }
         settle(page.toFloat(), animated && !instantTurn)
     }
 
@@ -961,42 +996,52 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
             s.webView.translationY = 0f
         }
 
+        val slide = coverUsesSlide
         if (forward) {
             val destView: View
             if (target < n) {
-                cur.webView.scrollTo((target * pageWidthPx(cur)).roundToInt(), 0)
+                scrollToPageOffset(cur, target.toFloat())
                 destView = cur.webView
             } else {
                 val nx = nextSlot ?: return false
-                nx.webView.scrollTo(0, 0)
+                scrollToPageOffset(nx, 0f)
                 destView = nx.webView
             }
-            destView.translationX = 0f
+            destView.translationX = if (slide) -w else 0f
             bringChildToFront(destView)
             bringChildToFront(coverOverlay)
-            bringChildToFront(coverShadow)
+            if (!slide) bringChildToFront(coverShadow)
             bringChildToFront(pullCue)
-            coverTargetWebView = null
+            coverTargetWebView = if (slide) destView else null
         } else {
             val incoming: View
             if (target >= 0) {
-                cur.webView.scrollTo((target * pageWidthPx(cur)).roundToInt(), 0)
+                scrollToPageOffset(cur, target.toFloat())
                 incoming = cur.webView
             } else {
                 val prev = previousSlot ?: return false
                 val last = (prev.layout?.pageCount ?: 1) - 1
-                prev.webView.scrollTo((last * pageWidthPx(prev)).roundToInt(), 0)
+                scrollToPageOffset(prev, last.toFloat())
                 incoming = prev.webView
             }
             bringChildToFront(coverOverlay)
             bringChildToFront(incoming)
-            bringChildToFront(coverShadow)
+            if (!slide) bringChildToFront(coverShadow)
             bringChildToFront(pullCue)
             coverTargetWebView = incoming
         }
 
         coverOverlay.visibility = View.VISIBLE
-        coverShadow.visibility = View.VISIBLE
+        if (slide) {
+            coverShadow.visibility = View.GONE
+        } else {
+            coverShadowDrawable.orientation = if (isVertical) {
+                GradientDrawable.Orientation.RIGHT_LEFT
+            } else {
+                GradientDrawable.Orientation.LEFT_RIGHT
+            }
+            coverShadow.visibility = View.VISIBLE
+        }
         renderCover(0f)
         return true
     }
@@ -1005,16 +1050,40 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         val p = progress.coerceIn(0f, 1f)
         coverProgress = p
         val w = width.toFloat()
+        if (coverUsesSlide) {
+            if (coverForward) {
+                coverOverlay.translationX = p * w
+                coverTargetWebView?.translationX = (-1f + p) * w
+            } else {
+                coverOverlay.translationX = -p * w
+                coverTargetWebView?.translationX = (1f - p) * w
+            }
+            return
+        }
         val edgeX: Float
-        if (coverForward) {
-            val x = -p * w
-            coverOverlay.translationX = x
-            edgeX = x + w
+        if (isVertical) {
+            val shadowW = coverShadow.width.toFloat().takeIf { it > 0f } ?: (22f * resources.displayMetrics.density)
+            if (coverForward) {
+                val x = p * w
+                coverOverlay.translationX = x
+                edgeX = x - shadowW
+            } else {
+                val x = (1f - p) * w
+                coverOverlay.translationX = 0f
+                coverTargetWebView?.translationX = x
+                edgeX = x - shadowW
+            }
         } else {
-            val x = (-1f + p) * w
-            coverOverlay.translationX = 0f
-            coverTargetWebView?.translationX = x
-            edgeX = x + w
+            if (coverForward) {
+                val x = -p * w
+                coverOverlay.translationX = x
+                edgeX = x + w
+            } else {
+                val x = (-1f + p) * w
+                coverOverlay.translationX = 0f
+                coverTargetWebView?.translationX = x
+                edgeX = x + w
+            }
         }
         coverShadow.translationX = edgeX
         val bell = (1f - abs(p * 2f - 1f)).coerceIn(0f, 1f)
@@ -1475,18 +1544,28 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
                     val cur = current ?: return true
                     val n = cur.layout?.pageCount ?: 1
                     val dx = e.x - downX
-                    if (useCover) {
+                    val forwardSign = if (isVertical) 1f else -1f
+                    if (useCoverOverlay) {
                         if (!coverActive && abs(dx) > 2f) {
-                            val forward = dx < 0f
+                            val forward = dx * forwardSign > 0f
                             if (beginCover(forward)) {
                                 pendingManualSound = true
                             }
                         }
                         if (coverActive) {
-                            val raw = if (coverForward) (-dx / width) else (dx / width)
+                            val raw = (if (coverForward) 1f else -1f) * forwardSign * dx / width
                             renderCover(raw)
                             return true
                         }
+                        if (isVertical && width > 0) {
+                            // Book edge in vertical RTL: horizontal rubber-band without touching scrollY.
+                            val sign = if (dx >= 0f) 1f else -1f
+                            cur.webView.translationX = sign * rubberBand(abs(dx) / width) * width
+                            return true
+                        }
+                    }
+                    if (isVertical && instantTurn) {
+                        return true
                     }
                     if (useCurl) {
                         if (!curlActive && abs(dx) > 2f) {
@@ -1531,15 +1610,42 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
                     velocity?.computeCurrentVelocity(1000)
                     val v = velocity?.xVelocity ?: 0f
                     if (coverActive) {
-                        val flingCommit = if (coverForward) v < -minFling * 2.2f else v > minFling * 2.2f
-                        val flingCancel = if (coverForward) v > minFling * 2.2f else v < -minFling * 2.2f
+                        val forwardSign = if (isVertical) 1f else -1f
+                        val signedV = (if (coverForward) 1f else -1f) * forwardSign * v
+                        val flingCommit = signedV > minFling * 2.2f
+                        val flingCancel = signedV < -minFling * 2.2f
                         val commit = when {
+                            e.actionMasked != MotionEvent.ACTION_UP -> false
                             flingCommit -> true
                             flingCancel -> false
                             else -> coverProgress >= 0.35f
                         }
-                        val v0 = if (width > 0) (if (coverForward) -v else v) / width else 0f
+                        val v0 = if (width > 0) signedV / width else 0f
                         settleCover(commit = commit, initialVelocity = v0)
+                        velocity?.recycle()
+                        velocity = null
+                        return true
+                    }
+                    if (isVertical) {
+                        val cur = current
+                        val n = cur?.layout?.pageCount ?: 1
+                        val dx = e.x - downX
+                        if (cur != null && abs(cur.webView.translationX) > 0.5f) {
+                            cur.webView.animate().translationX(0f).setDuration(180).start()
+                        } else if (instantTurn && e.actionMasked == MotionEvent.ACTION_UP && width > 0) {
+                            val swipeCommit = abs(v) > minFling * 2.5f || abs(dx) > width * 0.12f
+                            if (swipeCommit) {
+                                val delta = if (abs(v) > minFling * 2.5f) v else dx
+                                val forward = delta > 0f
+                                val target = (cur?.page ?: 0) + if (forward) 1 else -1
+                                val low = if (previousSlot?.isReady == true) -1 else 0
+                                val high = if (nextSlot?.isReady == true) n else (n - 1)
+                                if (target in low..high) {
+                                    pendingManualSound = true
+                                    settle(target.toFloat(), animated = false)
+                                }
+                            }
+                        }
                         velocity?.recycle()
                         velocity = null
                         return true
@@ -2345,7 +2451,8 @@ internal object ReaderColumns {
         prefersTwoColumns: Boolean,
         chat: Boolean,
         mode: LayoutMode,
-    ): UByte = if (prefersTwoColumns && !chat && mode == LayoutMode.PAGINATED && canUseTwoColumns(widthDp, heightDp)) {
+        vertical: Boolean = false,
+    ): UByte = if (!vertical && prefersTwoColumns && !chat && mode == LayoutMode.PAGINATED && canUseTwoColumns(widthDp, heightDp)) {
         2u
     } else {
         1u

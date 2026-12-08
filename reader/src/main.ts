@@ -77,7 +77,10 @@ let settled = { x: 0, y: 0 };
 let pinnedToStart = true;
 
 function isAtStart(): boolean {
-  return L.mode() === 'paginated' ? window.pageXOffset <= 1 : window.pageYOffset <= continuous.start() + 1;
+  if (L.mode() === 'paginated') {
+    return L.vertical() ? window.pageYOffset <= 1 : window.pageXOffset <= 1;
+  }
+  return window.pageYOffset <= continuous.start() + 1;
 }
 
 function geometry(): Geometry {
@@ -106,7 +109,10 @@ function postVisibleTextRanges(force = false): void {
 
 function anchorNow(): L.Anchor | null {
   if (lastAnchor && document.contains(lastAnchor.node)) return lastAnchor;
-  if (ready && L.mode() === 'paginated') return L.captureAnchor(Math.round(settled.x / L.state.W));
+  if (ready && L.mode() === 'paginated') {
+    const p = L.vertical() ? Math.round(settled.y / L.state.H) : Math.round(settled.x / L.state.W);
+    return L.captureAnchor(p);
+  }
   return L.captureAnchor();
 }
 
@@ -284,7 +290,7 @@ function onScrollEnd(): void {
 function navigated<T>(v: T): T {
   lastAnchor = null;
   if (L.mode() === 'paginated') {
-    settled = { x: L.logicalPage() * L.state.W, y: 0 };
+    settled = L.vertical() ? { x: 0, y: L.logicalPage() * L.state.H } : { x: L.logicalPage() * L.state.W, y: 0 };
   }
   if (pendingTimer) pendingAnchor = undefined;
   if (ready) {
@@ -312,9 +318,12 @@ const api = {
       return;
     }
     const before = L.mode();
+    const beforeVert = L.vertical();
     // A mode change follows what is on screen. A sticky anchor from a size change can be
     // anywhere on the page, and starting scrolled mode there could hide the text above it.
-    const changingMode = 'mode' in s && (s.mode === 'scrolled') !== (before === 'scrolled');
+    const nextVert = 'writing' in s ? s.writing === 'vertical' : beforeVert;
+    const nextScrolled = !nextVert && ('mode' in s ? s.mode === 'scrolled' : before === 'scrolled');
+    const changingMode = nextScrolled !== (before === 'scrolled');
     const anchor = changingMode
       ? (before === 'paginated' ? L.pageTopAnchor() : L.captureAnchor())
       : anchorNow();

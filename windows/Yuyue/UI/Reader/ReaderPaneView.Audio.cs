@@ -182,7 +182,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
             if (_pager.IsInitialized)
             {
                 _ = _pager.Current.SetActiveAsync(idx, durMs, 0, playing);
-                if (_ttsFollowPage && _settings.Mode == LayoutMode.Scrolled && sentenceChanged)
+                if (_ttsFollowPage && EffectiveLayoutMode == LayoutMode.Scrolled && sentenceChanged)
                     _ = _pager.Current.ScrollToSentenceAsync(idx, animated: !_library.Prefs.GlobalEinkMode, align: "third");
             }
             if (idx >= 0 && idx < _currentSentences.Count)
@@ -254,7 +254,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
             if (_pager.IsInitialized)
             {
                 _ = _pager.Current.SetActiveAsync(idx, durMs, elapsedMs, playing, words);
-                if (_ttsFollowPage && _settings.Mode == LayoutMode.Scrolled && sentenceChanged)
+                if (_ttsFollowPage && EffectiveLayoutMode == LayoutMode.Scrolled && sentenceChanged)
                     _ = _pager.Current.ScrollToSentenceAsync(idx, animated: !_library.Prefs.GlobalEinkMode, align: "third");
             }
             if (idx >= 0 && idx < _currentSentences.Count)

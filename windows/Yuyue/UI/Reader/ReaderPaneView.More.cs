@@ -257,7 +257,7 @@ public sealed partial class ReaderPaneView
         }
 
         // Section 2: Reading modes & switches
-        if (_settings.Mode == LayoutMode.Paginated && !eink)
+        if (EffectiveLayoutMode == LayoutMode.Paginated && !eink)
         {
             var ptRow = new Grid { ColumnSpacing = 8, Padding = new Thickness(8, 2, 0, 2), MinHeight = 34 };
             ptRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
@@ -290,7 +290,7 @@ public sealed partial class ReaderPaneView
             root.Children.Add(ptRow);
         }
 
-        if (_settings.Mode == LayoutMode.Paginated)
+        if (EffectiveLayoutMode == LayoutMode.Paginated)
         {
             var soundPickerWrap = new Border
             {

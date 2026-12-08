@@ -840,6 +840,12 @@
             "null"
           ]
         },
+        "writing": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "paging": {
           "type": [
             "string",

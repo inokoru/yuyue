@@ -403,6 +403,7 @@ fn build(tmp: &Path, id: &str, import: &AudioImport) -> Result<Manifest> {
         toc,
         read_minutes: 0,
         listen_minutes: ((total / 60.0).round() as u32).max(1),
+        vertical: Some(false),
     };
     fs::write(tmp.join("book.json"), serde_json::to_string_pretty(&manifest)?)?;
     Ok(manifest)

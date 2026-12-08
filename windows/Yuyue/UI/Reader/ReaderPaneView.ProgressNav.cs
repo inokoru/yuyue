@@ -95,7 +95,7 @@ public sealed partial class ReaderPaneView
     private double CalculateCurrentBookFraction()
     {
         if (_detail is null) return 0;
-        if (_settings?.Mode == LayoutMode.Scrolled && _currentSection < _detail.Sections.Length)
+        if (EffectiveLayoutMode == LayoutMode.Scrolled && _currentSection < _detail.Sections.Length)
         {
             var cur = _detail.Sections[_currentSection];
             if (cur.Linear && cur.Kind == SectionKind.Text && cur.Sentences > 0)
@@ -120,7 +120,7 @@ public sealed partial class ReaderPaneView
         double vw = _activePageWidth > 0 ? _activePageWidth : (BookStage.ActualWidth > 0 ? BookStage.ActualWidth : 940.0);
         double vh = _activePageHeight > 0 ? _activePageHeight : (BookStage.ActualHeight > 0 ? BookStage.ActualHeight : 720.0);
         double effLh = _settings.LineHeight ?? 1.9;
-        string sig = $"{(int)Math.Round(_settings.FontSize * 10)}|{(int)Math.Round(effLh * 100)}|{(int)Math.Round(_settings.BodyWidth * 100)}|{_settings.Mode}|{geom.Columns}|{(int)Math.Round(geom.Margin)}|{(int)Math.Round(vw)}x{(int)Math.Round(vh)}|{_settings.Paper}|{_bubblesOn}";
+        string sig = $"{(int)Math.Round(_settings.FontSize * 10)}|{(int)Math.Round(effLh * 100)}|{(int)Math.Round(_settings.BodyWidth * 100)}|{EffectiveLayoutMode}|{IsVertical}|{geom.Columns}|{(int)Math.Round(geom.Margin)}|{(int)Math.Round(vw)}x{(int)Math.Round(vh)}|{_settings.Paper}|{_bubblesOn}";
         if (!string.Equals(sig, _sectionPageSampleSignature, StringComparison.Ordinal))
         {
             _sectionPageSampleSignature = sig;
@@ -175,14 +175,14 @@ public sealed partial class ReaderPaneView
         var mode = ReaderFooterModeHelper.Parse(_library.Prefs.ReaderFooterMode);
         if (_detail?.Summary.Format == BookFormat.Podcast)
         {
-            double secPct = _settings?.Mode == LayoutMode.Scrolled
+            double secPct = EffectiveLayoutMode == LayoutMode.Scrolled
                 ? Math.Clamp(_scrollProgress, 0.0, 1.0)
                 : Math.Clamp((double)chapterPageNum / Math.Max(1, chapterPageTotal), 0.0, 1.0);
             return L10n.Tr($"本集 {(int)Math.Round(secPct * 100)}% · 还剩 {chapterRemMin} 分钟", $"Episode {(int)Math.Round(secPct * 100)}% · {chapterRemMin} min left");
         }
         return mode switch
         {
-            ReaderFooterMode.ChapterRemain => _settings?.Mode == LayoutMode.Scrolled
+            ReaderFooterMode.ChapterRemain => EffectiveLayoutMode == LayoutMode.Scrolled
                 ? L10n.Tr($"本章 {(int)Math.Round(Math.Clamp(_scrollProgress, 0.0, 1.0) * 100)}% · 还剩 {chapterRemMin} 分钟", $"Chapter {(int)Math.Round(Math.Clamp(_scrollProgress, 0.0, 1.0) * 100)}% · {chapterRemMin} min left")
                 : L10n.Tr($"本章 {chapterPageNum}/{chapterPageTotal} 页 · 还剩 {chapterRemMin} 分钟", $"Ch. {chapterPageNum}/{chapterPageTotal} · {chapterRemMin} min left"),
             ReaderFooterMode.BookRemain => est.RemainingMinutes > 0
@@ -361,7 +361,7 @@ public sealed partial class ReaderPaneView
             _ttsFollowPage = false;
         }
 
-        if (_settings?.Mode == LayoutMode.Scrolled && target.Value.Section < _detail.Sections.Length)
+        if (EffectiveLayoutMode == LayoutMode.Scrolled && target.Value.Section < _detail.Sections.Length)
         {
             uint totalSents = _detail.Sections[target.Value.Section].Sentences;
             _scrollProgress = totalSents > 1
@@ -1487,7 +1487,7 @@ public sealed partial class ReaderPaneView
     private void UpdateScrolledEdgeScrubberVisibility(double? bookFracOverride = null)
     {
         if (_disposed || _detail is null || _settings is null) return;
-        bool allowed = _settings.Mode == LayoutMode.Scrolled
+        bool allowed = EffectiveLayoutMode == LayoutMode.Scrolled
             && _detail.Summary.Format != BookFormat.Podcast
             && ListenOnlyCover.Visibility != Visibility.Visible;
 

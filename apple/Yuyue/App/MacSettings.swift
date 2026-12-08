@@ -1588,6 +1588,22 @@ private struct ReadingSettings: View {
                 .settingsAnchor(.readingMargin)
             }
             SettingsCard {
+                SettingsRow(String(localized: "排版方向"), detail: String(localized: "竖排书自动从右向左翻页"), stackWhenNarrow: true) {
+                    YYSegments(
+                        items: [
+                            (WritingDirection.auto, String(localized: "跟随原书")),
+                            (.horizontal, String(localized: "横排")),
+                            (.vertical, String(localized: "竖排")),
+                        ],
+                        selection: Binding(
+                            get: { settings.writing ?? .auto },
+                            set: { v in change { $0.writing = v == .auto ? nil : v } }
+                        ),
+                        small: true
+                    )
+                    .frame(minWidth: 196).fixedSize()
+                }
+                .settingsAnchor(.readingWritingDirection)
                 SettingsRow(String(localized: "翻页方式"), stackWhenNarrow: true) {
                     YYSegments(items: [(LayoutMode.paginated, String(localized: "左右翻页")), (.scrolled, String(localized: "上下滚动"))],
                                selection: Binding(get: { settings.mode }, set: { v in change { $0.mode = v } }), small: true)

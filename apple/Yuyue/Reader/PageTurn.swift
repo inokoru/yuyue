@@ -41,12 +41,14 @@ nonisolated enum TapTurnZone: String, CaseIterable, Hashable, Sendable {
         }
     }
 
-    func action(x: Double, y: Double, width: Double, height: Double) -> TapTurnAction {
+    func action(x: Double, y: Double, width: Double, height: Double, rtl: Bool = false) -> TapTurnAction {
         guard width > 0 else { return .menu }
+        let leftAction: TapTurnAction = rtl ? .next : .prev
+        let rightAction: TapTurnAction = rtl ? .prev : .next
         switch self {
         case .horizontal:
-            if x < width * 0.3 { return .prev }
-            if x > width * 0.7 { return .next }
+            if x < width * 0.3 { return leftAction }
+            if x > width * 0.7 { return rightAction }
             return .menu
         case .vertical:
             guard height > 0 else { return .menu }
@@ -54,8 +56,8 @@ nonisolated enum TapTurnZone: String, CaseIterable, Hashable, Sendable {
             if y > height * 0.7 { return .next }
             return .menu
         case .both:
-            if x < width * 0.3 { return .prev }
-            if x > width * 0.7 { return .next }
+            if x < width * 0.3 { return leftAction }
+            if x > width * 0.7 { return rightAction }
             if height > 0, y < height * 0.3 { return .prev }
             if height > 0, y > height * 0.7 { return .next }
             return .menu

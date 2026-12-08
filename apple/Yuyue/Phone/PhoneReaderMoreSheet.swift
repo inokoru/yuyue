@@ -45,7 +45,7 @@ struct PhoneReaderMoreSheet: View {
     private var isPdf: Bool { format == .pdf }
     private var isTxt: Bool { format == .txt }
     private var showTranslate: Bool { !isPdf && format != .podcast }
-    private var showTurn: Bool { model.settings.mode == .paginated }
+    private var showTurn: Bool { model.effectiveMode == .paginated }
     private var resolvedPaper: PaperAppearance.Resolved { PaperAppearance.shared.resolve(model.settings) }
     private var toolbarConfig: ReaderToolbarConfig {
         ReaderToolbarPrefs.config(topRaw: toolbarTopRaw, thumbRaw: toolbarThumbRaw, thumbSideRaw: toolbarThumbSideRaw)

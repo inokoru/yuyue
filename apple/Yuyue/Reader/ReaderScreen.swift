@@ -403,8 +403,8 @@ private struct ReaderContent: View {
             .accessibilityAction(named: Text("上一页")) { model.turn(forward: false) }
             .accessibilityAction(named: Text("菜单")) { model.chromeShown.toggle() }
             .overlay {
-                if tapHint, model.settings.mode == .paginated {
-                    PageTapHint(paper: paper).transition(.opacity).accessibilityHidden(true)
+                if tapHint, model.effectiveMode == .paginated {
+                    PageTapHint(paper: paper, rtl: model.isVertical).transition(.opacity).accessibilityHidden(true)
                 }
             }
             .overlay {
@@ -504,7 +504,7 @@ private struct ReaderContent: View {
     }
 
     private var tapHintTrigger: TapHintTrigger {
-        TapHintTrigger(shown: tapHintShown, paginated: model.settings.mode == .paginated, blocked: tapHintBlocked)
+        TapHintTrigger(shown: tapHintShown, paginated: model.effectiveMode == .paginated, blocked: tapHintBlocked)
     }
 
     /// iPhone Duo's inner display: two pages side by side, kept clear of the fold when half
@@ -646,7 +646,7 @@ private struct SpreadNumbers: View {
     @AppStorage(ImmersivePrefs.progressKey) private var hidesProgress = true
 
     var body: some View {
-        if model.settings.mode == .paginated, !model.pager.chat, !(model.immersive && hidesProgress),
+        if model.effectiveMode == .paginated, !model.isVertical, !model.pager.chat, !(model.immersive && hidesProgress),
            let page = model.bookPage {
             let paper = model.paperTokens
             HStack(spacing: 0) {
@@ -1507,16 +1507,20 @@ private struct TocList: View {
 /// 第一次进阅读器: faint tap zones — 上一页, 菜单, 下一页 — gone after a few seconds.
 private struct PageTapHint: View {
     let paper: YYPaper
+    var rtl: Bool = false
     @AppStorage(PageTurnPrefs.tapZoneKey) private var tapZoneRaw = TapTurnZone.horizontal.rawValue
+
+    private var leftTitle: String { rtl ? String(localized: "下一页") : String(localized: "上一页") }
+    private var rightTitle: String { rtl ? String(localized: "上一页") : String(localized: "下一页") }
 
     var body: some View {
         Group {
             switch TapTurnZone.of(tapZoneRaw) {
             case .horizontal:
                 HStack(spacing: 0) {
-                    hZone(String(localized: "上一页"), "chevron.left", 0.3, divider: true)
+                    hZone(leftTitle, "chevron.left", 0.3, divider: true)
                     hZone(String(localized: "菜单"), "hand.tap", 0.4, divider: true)
-                    hZone(String(localized: "下一页"), "chevron.right", 0.3, divider: false)
+                    hZone(rightTitle, "chevron.right", 0.3, divider: false)
                 }
             case .vertical:
                 VStack(spacing: 0) {
@@ -1526,7 +1530,7 @@ private struct PageTapHint: View {
                 }
             case .both:
                 HStack(spacing: 0) {
-                    hZone(String(localized: "上一页"), "chevron.left", 0.3, divider: true)
+                    hZone(leftTitle, "chevron.left", 0.3, divider: true)
                     VStack(spacing: 0) {
                         vZone(String(localized: "上一页"), "chevron.up", 0.3, divider: true)
                         vZone(String(localized: "菜单"), "hand.tap", 0.4, divider: true)
@@ -1536,7 +1540,7 @@ private struct PageTapHint: View {
                     .overlay(alignment: .trailing) {
                         Rectangle().fill(paper.ink.opacity(0.12)).frame(width: 0.5)
                     }
-                    hZone(String(localized: "下一页"), "chevron.right", 0.3, divider: false)
+                    hZone(rightTitle, "chevron.right", 0.3, divider: false)
                 }
             }
         }

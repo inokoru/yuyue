@@ -169,12 +169,14 @@ enum class TapTurnZone(val key: String) {
         BOTH -> t("上下左右")
     }
 
-    fun action(x: Double, y: Double, width: Double, height: Double): TapTurnAction {
+    fun action(x: Double, y: Double, width: Double, height: Double, rtl: Boolean = false): TapTurnAction {
         if (width <= 0.0) return TapTurnAction.MENU
+        val leftAction = if (rtl) TapTurnAction.NEXT else TapTurnAction.PREV
+        val rightAction = if (rtl) TapTurnAction.PREV else TapTurnAction.NEXT
         return when (this) {
             HORIZONTAL -> when {
-                x < width * 0.3 -> TapTurnAction.PREV
-                x > width * 0.7 -> TapTurnAction.NEXT
+                x < width * 0.3 -> leftAction
+                x > width * 0.7 -> rightAction
                 else -> TapTurnAction.MENU
             }
             VERTICAL -> when {
@@ -184,8 +186,8 @@ enum class TapTurnZone(val key: String) {
                 else -> TapTurnAction.MENU
             }
             BOTH -> when {
-                x < width * 0.3 -> TapTurnAction.PREV
-                x > width * 0.7 -> TapTurnAction.NEXT
+                x < width * 0.3 -> leftAction
+                x > width * 0.7 -> rightAction
                 height > 0.0 && y < height * 0.3 -> TapTurnAction.PREV
                 height > 0.0 && y > height * 0.7 -> TapTurnAction.NEXT
                 else -> TapTurnAction.MENU

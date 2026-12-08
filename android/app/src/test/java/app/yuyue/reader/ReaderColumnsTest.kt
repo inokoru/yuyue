@@ -52,6 +52,20 @@ class ReaderColumnsTest {
         assertEquals(1u.toUByte(), ReaderColumns.columnCount(1024.0, 640.0, prefersTwoColumns = false, chat = false, mode = LayoutMode.PAGINATED))
         assertEquals(1u.toUByte(), ReaderColumns.columnCount(1024.0, 640.0, prefersTwoColumns = true, chat = true, mode = LayoutMode.PAGINATED))
         assertEquals(1u.toUByte(), ReaderColumns.columnCount(1024.0, 640.0, prefersTwoColumns = true, chat = false, mode = LayoutMode.SCROLLED))
+        assertEquals(1u.toUByte(), ReaderColumns.columnCount(1024.0, 640.0, prefersTwoColumns = true, chat = false, mode = LayoutMode.PAGINATED, vertical = true))
+    }
+
+    @Test
+    fun tapTurnZoneMirrorsHorizontalSidesInRtlVerticalMode() {
+        assertEquals(TapTurnAction.PREV, TapTurnZone.HORIZONTAL.action(100.0, 1000.0, 1000.0, 2000.0, rtl = false))
+        assertEquals(TapTurnAction.NEXT, TapTurnZone.HORIZONTAL.action(900.0, 1000.0, 1000.0, 2000.0, rtl = false))
+        assertEquals(TapTurnAction.NEXT, TapTurnZone.HORIZONTAL.action(100.0, 1000.0, 1000.0, 2000.0, rtl = true))
+        assertEquals(TapTurnAction.PREV, TapTurnZone.HORIZONTAL.action(900.0, 1000.0, 1000.0, 2000.0, rtl = true))
+        assertEquals(TapTurnAction.MENU, TapTurnZone.HORIZONTAL.action(500.0, 1000.0, 1000.0, 2000.0, rtl = true))
+        assertEquals(TapTurnAction.NEXT, TapTurnZone.BOTH.action(100.0, 1000.0, 1000.0, 2000.0, rtl = true))
+        assertEquals(TapTurnAction.PREV, TapTurnZone.BOTH.action(900.0, 1000.0, 1000.0, 2000.0, rtl = true))
+        assertEquals(TapTurnAction.PREV, TapTurnZone.BOTH.action(500.0, 200.0, 1000.0, 2000.0, rtl = true))
+        assertEquals(TapTurnAction.NEXT, TapTurnZone.BOTH.action(500.0, 1800.0, 1000.0, 2000.0, rtl = true))
     }
 
     @Test

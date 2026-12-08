@@ -66,6 +66,14 @@ struct WalkthroughRegressionTests {
                 prefersTwoColumns: true, chat: false, mode: .paginated, requireLandscape: false
             ) == 2
         )
+        // Vertical writing mode always forces 1 column even on wide screens or Duo spreads
+        #expect(
+            ReaderPager.columnCount(
+                width: 1376, height: 1032, spread: true,
+                prefersTwoColumns: true, chat: false, mode: .paginated, requireLandscape: false,
+                vertical: true
+            ) == 1
+        )
     }
 
     @Test func `TOC chapter number column widens for five and six character chapter numbers`() {
@@ -1094,6 +1102,15 @@ struct WalkthroughRegressionTests {
         #expect(TapTurnZone.both.action(x: 500, y: 200, width: 1000, height: 2000) == .prev)
         #expect(TapTurnZone.both.action(x: 500, y: 1800, width: 1000, height: 2000) == .next)
         #expect(TapTurnZone.both.action(x: 500, y: 1000, width: 1000, height: 2000) == .menu)
+
+        // Vertical writing mode mirrors horizontal left/right tap zones (RTL: left = next, right = prev)
+        #expect(TapTurnZone.horizontal.action(x: 100, y: 1000, width: 1000, height: 2000, rtl: true) == .next)
+        #expect(TapTurnZone.horizontal.action(x: 900, y: 1000, width: 1000, height: 2000, rtl: true) == .prev)
+        #expect(TapTurnZone.horizontal.action(x: 500, y: 1000, width: 1000, height: 2000, rtl: true) == .menu)
+        #expect(TapTurnZone.both.action(x: 100, y: 1000, width: 1000, height: 2000, rtl: true) == .next)
+        #expect(TapTurnZone.both.action(x: 900, y: 1000, width: 1000, height: 2000, rtl: true) == .prev)
+        #expect(TapTurnZone.both.action(x: 500, y: 200, width: 1000, height: 2000, rtl: true) == .prev)
+        #expect(TapTurnZone.both.action(x: 500, y: 1800, width: 1000, height: 2000, rtl: true) == .next)
 
         let suite = "yuyue.tapTurnZone.test.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!

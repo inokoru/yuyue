@@ -9,7 +9,7 @@
 // renders identical crisp vector geometry.
 
 import { post } from './bridge';
-import { caretAt, caretRangeAt, currentPage, fragmentsOf, isSkippedTextElement, mode, pageEntry, paging, sentenceOf, state } from './layout';
+import { caretAt, caretRangeAt, currentPage, fragmentsOf, isSkippedTextElement, mode, pageEntry, paging, sentenceOf, state, vertical } from './layout';
 
 export interface Point {
   s: number;
@@ -282,17 +282,23 @@ function buildMarkNodes(m: MarkSpec, dx: number, dy: number): { isFill: boolean;
       nodes.push(i);
     }
   } else {
+    const vert = vertical();
+    const lineOff = m.style === 'dotted' ? 4.2 : 5.5;
     for (const b of boxes) {
       const i = document.createElement('i');
       i.className = 'yy-' + m.style;
-      i.style.cssText = `left:${b.left + dx}px;top:${b.bottom + dy + 0.5}px;width:${b.right - b.left}px`;
+      i.style.cssText = vert
+        ? `left:${b.left + dx - lineOff}px;top:${b.top + dy}px;height:${b.bottom - b.top}px`
+        : `left:${b.left + dx}px;top:${b.bottom + dy + 0.5}px;width:${b.right - b.left}px`;
       nodes.push(i);
     }
     if (m.note) {
       const last = boxes[boxes.length - 1];
       const pip = document.createElement('i');
       pip.className = 'yy-note-pip';
-      pip.style.cssText = `left:${last.right + dx + 1}px;top:${last.bottom + dy + 1}px`;
+      pip.style.cssText = vert
+        ? `left:${last.left + dx - lineOff - 1}px;top:${last.bottom + dy + 1}px`
+        : `left:${last.right + dx + 1}px;top:${last.bottom + dy + 1}px`;
       nodes.push(pip);
     }
   }
@@ -369,16 +375,28 @@ interface Box {
 }
 
 function mergeLineRects(rects: Box[]): Box[] {
+  const vert = vertical();
   const lines: Box[] = [];
   for (let i = 0; i < rects.length; i++) {
     const b = rects[i];
-    const mid = (b.top + b.bottom) / 2;
     let same: Box | undefined;
-    for (let j = lines.length - 1; j >= 0; j--) {
-      const l = lines[j];
-      if (mid > l.top && mid < l.bottom && b.left <= l.right + 2 && b.right >= l.left - 2) {
-        same = l;
-        break;
+    if (vert) {
+      const midX = (b.left + b.right) / 2;
+      for (let j = lines.length - 1; j >= 0; j--) {
+        const l = lines[j];
+        if (midX > l.left && midX < l.right && b.top <= l.bottom + 2 && b.bottom >= l.top - 2) {
+          same = l;
+          break;
+        }
+      }
+    } else {
+      const mid = (b.top + b.bottom) / 2;
+      for (let j = lines.length - 1; j >= 0; j--) {
+        const l = lines[j];
+        if (mid > l.top && mid < l.bottom && b.left <= l.right + 2 && b.right >= l.left - 2) {
+          same = l;
+          break;
+        }
       }
     }
     if (same) {
@@ -619,7 +637,9 @@ function onHandleMove(e: PointerEvent): void {
 
 /** Holds at the page entry until the finger moves back into the newly visible text. */
 function trackPageEdge(d: HandleDrag, x: number): boolean {
-  const edge = x <= PAGE_EDGE_WIDTH ? -1 : x >= window.innerWidth - PAGE_EDGE_WIDTH ? 1 : 0;
+  const rawEdge = x <= PAGE_EDGE_WIDTH ? -1 : x >= window.innerWidth - PAGE_EDGE_WIDTH ? 1 : 0;
+  // In vertical-rl books pages progress right-to-left, so holding at the left edge advances forward.
+  const edge = (vertical() ? -rawEdge : rawEdge) as 1 | -1 | 0;
   if (edge === d.edge) return d.turnedAtEdge;
   clearTimeout(d.edgeTimer);
   d.edge = edge;
@@ -730,8 +750,13 @@ export function placeHandles(pulse = false): void {
   const last = boxes[boxes.length - 1];
 
   handlesEl!.style.display = '';
-  startHandleEl!.style.cssText = `left:${first.left + dx}px;top:${first.top + dy}px;height:${Math.max(12, first.bottom - first.top)}px`;
-  endHandleEl!.style.cssText = `left:${last.right + dx}px;top:${last.top + dy}px;height:${Math.max(12, last.bottom - last.top)}px`;
+  if (vertical()) {
+    startHandleEl!.style.cssText = `left:${first.left + dx}px;top:${first.top + dy}px;width:${Math.max(12, first.right - first.left)}px`;
+    endHandleEl!.style.cssText = `left:${last.left + dx}px;top:${last.bottom + dy}px;width:${Math.max(12, last.right - last.left)}px`;
+  } else {
+    startHandleEl!.style.cssText = `left:${first.left + dx}px;top:${first.top + dy}px;height:${Math.max(12, first.bottom - first.top)}px`;
+    endHandleEl!.style.cssText = `left:${last.right + dx}px;top:${last.top + dy}px;height:${Math.max(12, last.bottom - last.top)}px`;
+  }
 
   if (pulse) {
     startHandleEl!.removeAttribute('data-pulse');
@@ -954,6 +979,12 @@ export function placeSource(): void {
   fromEl.setAttribute('aria-label', ui === 'en' ? 'Book Companion cited source' : '书伴原文出处');
   fromEl.setAttribute('aria-hidden', 'false');
   const root = getComputedStyle(document.documentElement);
+  if (vertical()) {
+    fromEl.style.display = '';
+    fromEl.style.left = box.left + window.pageXOffset + box.width / 2 + 'px';
+    fromEl.style.top = Math.max(window.pageYOffset + 12, box.top + window.pageYOffset - 10) + 'px';
+    return;
+  }
   const m = parseFloat(root.getPropertyValue('--yy-margin')) || 24;
   const x = box.left + window.pageXOffset;
   let left = m;
@@ -1039,7 +1070,7 @@ function postSelection(): void {
   // The selection's lines on this page; the card goes above the first of them.
   const boxes = Array.prototype.filter.call(
     r.getClientRects(),
-    (b: DOMRect) => b.width > 0 && b.right > 0 && b.left < window.innerWidth,
+    (b: DOMRect) => b.width > 0 && b.height > 0 && b.right > 0 && b.left < window.innerWidth && b.bottom > 0 && b.top < window.innerHeight,
   ) as DOMRect[];
   if (!boxes.length) return;
   let left = Infinity;
@@ -1166,7 +1197,10 @@ export function markRect(id: string): { x: number; y: number; width: number; hei
   const m = marks.filter((x) => x.id === id)[0];
   const r = m ? rangeOf(m.start, m.end) : null;
   if (!r) return null;
-  const boxes = Array.prototype.filter.call(r.getClientRects(), (b: DOMRect) => b.width > 0 && b.right > 0 && b.left < window.innerWidth) as DOMRect[];
+  const boxes = Array.prototype.filter.call(
+    r.getClientRects(),
+    (b: DOMRect) => b.width > 0 && b.height > 0 && b.right > 0 && b.left < window.innerWidth && b.bottom > 0 && b.top < window.innerHeight,
+  ) as DOMRect[];
   if (!boxes.length) return null;
   const b = boxes[0];
   return { x: Math.round(b.left), y: Math.round(b.top), width: Math.round(b.width), height: Math.round(b.height) };

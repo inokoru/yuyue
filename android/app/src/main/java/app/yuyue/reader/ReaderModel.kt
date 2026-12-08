@@ -344,10 +344,12 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         val s = own ?: runCatching { core.readerSettings() }.getOrNull() ?: settings
         settings = s
         ownSettings = own != null
+        val initVertical = resolvesVertical(s.writing, detail)
         pager.listener = this
         pager.fontSize = s.fontSize
         pager.bodyWidth = s.bodyWidth
-        pager.mode = s.mode
+        pager.isVertical = initVertical
+        pager.mode = if (initVertical) LayoutMode.PAGINATED else s.mode
         pager.chat = isPodcast
         pager.prefersTwoColumns = if (Prefs.isReady) Prefs.bool(ReaderColumns.KEY, ReaderColumns.DEFAULT) else ReaderColumns.DEFAULT
         pager.onGeometryChanged = { cols, margin, canTwo ->
@@ -764,7 +766,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         val cur = pager.current ?: return false
         if (cur.section != spot.section) return false
         val layout = cur.layout ?: return false
-        return settings.mode == LayoutMode.SCROLLED || layout.pageOf(spot.sentence) == cur.page
+        return effectiveMode == LayoutMode.SCROLLED || layout.pageOf(spot.sentence) == cur.page
     }
 
     private fun setListening(playing: Boolean, section: Int = this.section) {
@@ -817,7 +819,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         if (following) {
             if (spot.section != pager.current?.section) {
                 pager.show(spot.section, Target.Sentence(spot.sentence, "third"))
-            } else if (settings.mode == LayoutMode.SCROLLED && spotChanged) {
+            } else if (effectiveMode == LayoutMode.SCROLLED && spotChanged) {
                 pager.current?.call("yy.scrollToSentence(${spot.sentence}, ${!pager.calm}, {align: 'third'})")
             }
         }
@@ -1331,6 +1333,13 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         apply(new)
     }
 
+    /** Whether the current book is rendered in vertical-rl writing mode. */
+    val isVertical: Boolean get() = resolvesVertical(settings.writing, detail)
+
+    /** Effective layout mode: vertical writing always uses single-column paginated layout while
+     *  keeping the user's saved horizontal `settings.mode` untouched. */
+    val effectiveMode: LayoutMode get() = if (isVertical) LayoutMode.PAGINATED else settings.mode
+
     /** A Chinese book, which 简繁 can be shown for. */
     val isChinese: Boolean get() = detail?.summary?.language?.startsWith("zh") == true
 
@@ -1387,7 +1396,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         }
         previewing = customTokens(draft)
         val bgURL = Papers.imageURL(draft)
-        pager.apply(settings.script(pager.geometry()).apply {
+        pager.apply(settings.script(pager.geometry(), vertical = isVertical).apply {
             put("paper", uniffi.yuyue_core.paperColors(draft).preset.tokens.id)
             put("paperStyle", uniffi.yuyue_core.paperStyle(draft))
             put("texture", draft.texture.css ?: JSONObject.NULL)
@@ -1416,10 +1425,13 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
     }
 
     private fun apply(s: ReaderSettings) {
+        val vertical = resolvesVertical(s.writing, detail)
+        val effMode = if (vertical) LayoutMode.PAGINATED else s.mode
         pager.fontSize = s.fontSize
         pager.bodyWidth = s.bodyWidth
-        val modeChanged = pager.mode != s.mode
-        pager.mode = s.mode
+        pager.isVertical = vertical
+        val modeChanged = pager.mode != effMode
+        pager.mode = effMode
         if (modeChanged) barsAway(false)
         pager.background = paperTokens.bg.toArgb()
         pager.ink = paperTokens.ink.toArgb()
@@ -1427,7 +1439,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         applyImmersive()
         val g = pager.geometry()
         pager.recordGeometry(g)
-        pager.apply(s.script(g))
+        pager.apply(s.script(g, vertical = vertical))
         if (modeChanged) pager.reload()
     }
 
@@ -1525,7 +1537,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
     /** 0–1 through the book with smooth page-level interpolation for paginated chapters with very few sentences. */
     val livePageFraction: Double
         get() {
-            if (settings.mode == LayoutMode.PAGINATED && pageCount > 1 && sentenceCount <= 1) {
+            if (effectiveMode == LayoutMode.PAGINATED && pageCount > 1 && sentenceCount <= 1) {
                 val cache = progressCache() ?: return bookFraction
                 if (cache.totalUnits <= 0.0) return 0.0
                 val idx = section.coerceIn(0, cache.detail.sections.size)
@@ -1558,7 +1570,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
     /** 0–1 through the current chapter, matching the progress bar on the reading capsule. */
     val chapterProgress: Double
         get() = when {
-            settings.mode == LayoutMode.PAGINATED && pageCount > 1 && sentenceCount <= 1 ->
+            effectiveMode == LayoutMode.PAGINATED && pageCount > 1 && sentenceCount <= 1 ->
                 minOf(1.0, (page + 1).toDouble() / pageCount)
             sentenceCount > 0 -> minOf(1.0, (sentence + 1).toDouble() / sentenceCount)
             pageCount > 0 -> minOf(1.0, (page + 1).toDouble() / pageCount)
@@ -1578,7 +1590,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
 
     private fun recordSectionPageSample(sec: Int, layoutPageCount: Int) {
         val effLineHeight = settings.lineHeight ?: paperTokens.text.lineHeight.toDouble()
-        val sig = "${(settings.fontSize * 10.0).roundToInt()}|${(effLineHeight * 100.0).roundToInt()}|${(settings.bodyWidth * 100.0).roundToInt()}|${settings.mode}|$activeColumns|${activeSideMargin.roundToInt()}|${activePageWidth.roundToInt()}x${activePageHeight.roundToInt()}|${settings.paper}|$bubbles"
+        val sig = "${(settings.fontSize * 10.0).roundToInt()}|${(effLineHeight * 100.0).roundToInt()}|${(settings.bodyWidth * 100.0).roundToInt()}|${effectiveMode}|$isVertical|$activeColumns|${activeSideMargin.roundToInt()}|${activePageWidth.roundToInt()}x${activePageHeight.roundToInt()}|${settings.paper}|$bubbles"
         if (sig != sectionPageSampleSignature) {
             sectionPageSampleSignature = sig
             if (sectionPageSamples.isNotEmpty()) sectionPageSamples = emptyMap()
@@ -1989,7 +2001,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
             flushReadCoverage()
             tick()
             // Only force bars back when the new chapter cannot scroll continuously.
-            if (settings.mode != LayoutMode.SCROLLED || !pager.hasAnyContinuousNeighbor) {
+            if (effectiveMode != LayoutMode.SCROLLED || !pager.hasAnyContinuousNeighbor) {
                 barsAway(false)
             }
             if (isDramaActive()) {
@@ -2125,12 +2137,12 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         val x = m.x ?: return
         val h = m.height ?: 0.0
         val y = m.y ?: 0.0
-        if (settings.mode == LayoutMode.SCROLLED) {
+        if (effectiveMode == LayoutMode.SCROLLED) {
             toggleChrome()
             return
         }
         // 点哪里翻页: outer zones turn pages according to user's tap-turn preference; center toggles controls.
-        when (PageTurnPrefs.tapZone.action(x, y, w, h)) {
+        when (PageTurnPrefs.tapZone.action(x, y, w, h, rtl = isVertical)) {
             TapTurnAction.PREV -> turn(false)
             TapTurnAction.NEXT -> turn(true)
             TapTurnAction.MENU -> toggleChrome()
@@ -2271,6 +2283,16 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
 
         fun chapterTitle(d: BookDetail, section: Int): String? =
             d.toc.lastOrNull { it.section.toInt() <= section }?.title ?: d.sections.getOrNull(section)?.title
+
+        fun resolvesVertical(writing: uniffi.yuyue_core.WritingDirection?, detail: BookDetail?): Boolean {
+            val fmt = detail?.summary?.format
+            if (fmt == BookFormat.PDF || fmt == BookFormat.AUDIO || fmt == BookFormat.PODCAST) return false
+            return when (writing ?: uniffi.yuyue_core.WritingDirection.AUTO) {
+                uniffi.yuyue_core.WritingDirection.AUTO -> detail?.vertical == true
+                uniffi.yuyue_core.WritingDirection.HORIZONTAL -> false
+                uniffi.yuyue_core.WritingDirection.VERTICAL -> true
+            }
+        }
     }
 }
 
@@ -2286,7 +2308,7 @@ val MarkStyle.css: String
     }
 
 /** The reader's `applySettings` for these settings (contract §4). */
-fun ReaderSettings.script(g: uniffi.yuyue_core.PageGeometry): JSONObject = JSONObject().apply {
+fun ReaderSettings.script(g: uniffi.yuyue_core.PageGeometry, vertical: Boolean = false): JSONObject = JSONObject().apply {
     val resolved = PaperAppearance.resolve(this@script)
     put("paper", when (resolved.preset) { Paper.PLAIN -> "plain"; Paper.DARK -> "dark"; Paper.KAMI -> "kami"; Paper.KAMI_NIGHT -> "kaminight"; Paper.SAGE -> "sage"; Paper.EINK -> "eink" })
     val mine = resolved.custom
@@ -2297,14 +2319,15 @@ fun ReaderSettings.script(g: uniffi.yuyue_core.PageGeometry): JSONObject = JSONO
     put("bgImageMode", if (bgURL != null) (mine?.bgImageMode ?: uniffi.yuyue_core.PaperImageMode.COVER).css else JSONObject.NULL)
     put("bgImageOpacity", if (bgURL != null) (mine?.bgImageOpacity ?: 1.0) else JSONObject.NULL)
     put("tint", if (Prefs.isReady) Prefs.string("appearance.tint", app.yuyue.design.YYTints.Default.id) else app.yuyue.design.YYTints.Default.id)
-    put("mode", if (mode == LayoutMode.SCROLLED) "scrolled" else "paginated")
+    put("mode", if (!vertical && mode == LayoutMode.SCROLLED) "scrolled" else "paginated")
+    put("writing", if (vertical) "vertical" else JSONObject.NULL)
     put("fontSize", fontSize)
     put("fontWeight", fontWeight?.toInt() ?: JSONObject.NULL)
     put("lineHeight", lineHeight ?: JSONObject.NULL)
     put("paragraphSpacing", paragraphSpacing ?: JSONObject.NULL)
     put("justify", justify ?: JSONObject.NULL)
     put("indent", indent ?: JSONObject.NULL)
-    put("compress", compress)
+    put("compress", if (vertical) false else compress)
     put("font", cssFont() ?: JSONObject.NULL)
     put("margin", g.margin)
     put("top", g.top)

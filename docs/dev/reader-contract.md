@@ -77,6 +77,7 @@ paper default in the reader CSS: `auto` or an absent variable means "use the pap
 | `data-yy-eink` | `0` `1` or absent | device-local 墨水屏模式: pure white/black high-contrast surface without grain, black mark lines, no animation; overrides synced paper & 我的纸 |
 | `data-yy-eink-gray` | `0` `1` or absent | grayscale images/videos while `data-yy-eink="1"` (off on colour e-ink screens) |
 | `data-yy-mode` | `paginated` `scrolled` | 翻页 or 滚动 |
+| `data-yy-writing` | `vertical` or absent | vertical-rl writing mode (`writing-mode: vertical-rl` + single-column paginated layout along Y; native drives RTL horizontal turns) |
 | `data-yy-paging` | `native` `snap` | `native`: the platform scroll view pages (iOS), so the reader must not add scroll snapping or animate scrolling. `snap`: the reader adds CSS scroll snapping and the JS page API scrolls smoothly (Mac, Android, Windows) |
 | `data-yy-justify` | `auto` `0` `1` | 两端对齐 |
 | `data-yy-indent` | `auto` `0` `1` | 首行缩进 2em |
@@ -125,7 +126,7 @@ paper default in the reader CSS: `auto` or an absent variable means "use the pap
 
 | Call | Effect |
 |---|---|
-| `applySettings(s)` | `s` has the keys of §2 in camelCase (`paper`, `paperStyle`, `texture`, `bgImage`, `bgImageMode`, `bgImageOpacity`, `eink`, `einkGray`, `tint`, `inkStyle`, `inkColors`, `mode`, `paging`, `justify`, `indent`, `compress`, `motion`, `fontSize`, `fontWeight`, `lineHeight`, `paragraphSpacing`, `font`, `margin`, `top`, `bottom`, `cols`); missing keys keep their current value, `null` means paper default. Re-lays out when geometry changes, keeps the first visible sentence in view, posts `layout` |
+| `applySettings(s)` | `s` has the keys of §2 in camelCase (`paper`, `paperStyle`, `texture`, `bgImage`, `bgImageMode`, `bgImageOpacity`, `eink`, `einkGray`, `tint`, `inkStyle`, `inkColors`, `mode`, `writing`, `paging`, `justify`, `indent`, `compress`, `motion`, `fontSize`, `fontWeight`, `lineHeight`, `paragraphSpacing`, `font`, `margin`, `top`, `bottom`, `cols`); missing keys keep their current value, `null` means paper default. Re-lays out when geometry changes, keeps the first visible sentence in view, posts `layout` |
 | `scrollToPage(p, animated)` | go to page `p`. In `native` paging always instant (native animates by itself) |
 | `nextPage(animated)` / `prevPage(animated)` | returns `false` (and does nothing) at the last/first page, so native can move to the next/previous section |
 | `scrollToSentence(s, animated, opts?)` | go to the page where sentence `s` starts (scrolled mode: `opts.align === 'top'` aligns to top, default `'third'` brings it to the top third); returns the page |

@@ -61,6 +61,22 @@ final class ReaderPager: PlatformView {
     var mode: LayoutMode {
         didSet { if mode != oldValue { modeChanged() } }
     }
+    /// Vertical writing mode (`vertical-rl`): paginated single-column pages laid out along Y inside
+    /// the WebView, with horizontal right-to-left paging (swipe right / tap left / ← = next page).
+    var isVertical = false {
+        didSet {
+            if isVertical != oldValue {
+                position = nil
+                cancelCurl()
+                invalidateCurlSnapshots()
+                #if os(iOS)
+                cancelCover()
+                holding = false
+                syncScrollMode()
+                #endif
+            }
+        }
+    }
     var background: PlatformColor {
         didSet {
             slots.forEach { $0.setBackground(background) }
@@ -226,6 +242,8 @@ final class ReaderPager: PlatformView {
     private var macLastCrossAt: TimeInterval = 0
     private var macWheelEdge: PullEdge?
     private var macWheelAccum: CGFloat = 0
+    private var macVerticalSwipeAccum: CGFloat = 0
+    private var macVerticalSwipeFired = false
     private var macCueHideTask: Task<Void, Never>?
     private var macCurlActive = false
     private var macCurlForward = true
@@ -775,18 +793,36 @@ final class ReaderPager: PlatformView {
         !calm && mode == .paginated && pageTurn == .cover && !UIAccessibility.isReduceMotionEnabled
     }
 
+    private var useVerticalPan: Bool {
+        isVertical && mode == .paginated
+    }
+
+    private var useCustomHorizontalPan: Bool {
+        useCover || useVerticalPan
+    }
+
     private var useCurl: Bool {
-        !calm && mode == .paginated && pageTurn == .curl && !UIAccessibility.isReduceMotionEnabled
+        !isVertical && !calm && mode == .paginated && pageTurn == .curl && !UIAccessibility.isReduceMotionEnabled
+    }
+
+    private var nativeScrollEnabled: Bool {
+        mode != .paginated || (!holding && !useCustomHorizontalPan && !useCurl)
+    }
+
+    private func pageOffset(for page: Int) -> CGPoint {
+        isVertical
+            ? CGPoint(x: 0, y: CGFloat(page) * bounds.height)
+            : CGPoint(x: CGFloat(page) * bounds.width, y: 0)
     }
 
     private func syncScrollMode() {
-        let customPan = useCover || useCurl
+        let customPan = useCustomHorizontalPan || useCurl
         let enableNativeScroll = mode != .paginated || (!holding && !customPan)
         outer.isScrollEnabled = mode == .paginated && !holding && !customPan
         for page in slots + spare {
             page.webView.scrollView.isScrollEnabled = enableNativeScroll
         }
-        coverPan.isEnabled = useCover && !holding
+        coverPan.isEnabled = useCustomHorizontalPan && !holding
         curlPan.isEnabled = useCurl && !holding
     }
     #endif
@@ -837,26 +873,36 @@ final class ReaderPager: PlatformView {
                 return
             }
         } else {
-            if useCover {
-                if coverActive && coverAnimating {
-                    coverAnimationID &+= 1
-                    coverAnimating = false
-                    finishCover(commit: coverCommitting)
-                }
-                if beginCover(forward: forward) {
-                    pendingTurn = 0
-                    settleCover(commit: true, velocity: 0)
-                } else if let cur = self.current, let l = cur.layout,
-                          let idx = slots.firstIndex(where: { $0 === cur }) {
-                    let nextPage = cur.page + (forward ? 1 : -1)
-                    if nextPage < 0 || nextPage >= l.pageCount {
-                        let j = forward ? idx + 1 : idx - 1
-                        if slots.indices.contains(j), !slots[j].isReady {
-                            pendingTurn = forward ? 1 : -1
+            if useCustomHorizontalPan {
+                if isVertical && reduceMotion {
+                    let target = current.page + (forward ? 1 : -1)
+                    if target >= 0 && target < layout.pageCount {
+                        pendingTurn = 0
+                        turn(to: target, animated: false)
+                        playManualTurnSound()
+                        return
+                    }
+                } else {
+                    if coverActive && coverAnimating {
+                        coverAnimationID &+= 1
+                        coverAnimating = false
+                        finishCover(commit: coverCommitting)
+                    }
+                    if beginCover(forward: forward) {
+                        pendingTurn = 0
+                        settleCover(commit: true, velocity: 0)
+                    } else if let cur = self.current, let l = cur.layout,
+                              let idx = slots.firstIndex(where: { $0 === cur }) {
+                        let nextPage = cur.page + (forward ? 1 : -1)
+                        if nextPage < 0 || nextPage >= l.pageCount {
+                            let j = forward ? idx + 1 : idx - 1
+                            if slots.indices.contains(j), !slots[j].isReady {
+                                pendingTurn = forward ? 1 : -1
+                            }
                         }
                     }
+                    return
                 }
-                return
             }
             if useCurl {
                 if curlActive && curlAnimating {
@@ -902,19 +948,25 @@ final class ReaderPager: PlatformView {
         #else
         let generation = current.generation
         let wantCover = mode == .paginated && pageTurn == .cover && !reduceMotion
-        let wantCurl = mode == .paginated && pageTurn == .curl && !reduceMotion
+        let wantVerticalSlide = isVertical && mode == .paginated && !wantCover && !reduceMotion
+        let wantCurl = !isVertical && mode == .paginated && pageTurn == .curl && !reduceMotion
         if wantCurl {
             turnWithMacCurl(forward: forward, current: current, layout: layout, generation: generation)
             return
         }
         Task {
             let call = forward ? "yy.nextPage(a)" : "yy.prevPage(a)"
+            let jsAnimate = animated && !wantCover && !isVertical
             // The page it turned to, or -1 at the section's edge.
-            guard let landed = await current.ask("\(call) ? yy.currentPage() : -1", ["a": animated && !wantCover]) as? Int,
+            guard let landed = await current.ask("\(call) ? yy.currentPage() : -1", ["a": jsAnimate]) as? Int,
                   current === self.current, current.generation == generation
             else { return }
             if landed >= 0 {
-                if wantCover { applyMacCoverTransition(forward: forward) }
+                if wantCover {
+                    applyMacCoverTransition(forward: forward)
+                } else if wantVerticalSlide {
+                    applyMacVerticalSlideTransition(forward: forward)
+                }
                 current.page = min(landed, layout.pageCount - 1)
                 playManualTurnSound()
                 moved()
@@ -927,8 +979,12 @@ final class ReaderPager: PlatformView {
                 return
             }
             guard slots[j].isReady else { return }
-            if wantCover { applyMacCoverTransition(forward: forward) }
-            move(toSlot: j, animated: animated && !wantCover, snapEdge: true)
+            if wantCover {
+                applyMacCoverTransition(forward: forward)
+            } else if wantVerticalSlide {
+                applyMacVerticalSlideTransition(forward: forward)
+            }
+            move(toSlot: j, animated: jsAnimate, snapEdge: true)
             if mode == .paginated { playManualTurnSound() }
         }
         #endif
@@ -948,8 +1004,21 @@ final class ReaderPager: PlatformView {
         tr.duration = 0.24
         tr.timingFunction = CAMediaTimingFunction(name: .easeOut)
         tr.type = forward ? .reveal : .moveIn
-        tr.subtype = forward ? .fromRight : .fromLeft
+        if isVertical {
+            tr.subtype = forward ? .fromLeft : .fromRight
+        } else {
+            tr.subtype = forward ? .fromRight : .fromLeft
+        }
         layer?.add(tr, forKey: "yyCoverTurn")
+    }
+
+    private func applyMacVerticalSlideTransition(forward: Bool) {
+        let tr = CATransition()
+        tr.duration = 0.22
+        tr.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        tr.type = .push
+        tr.subtype = forward ? .fromLeft : .fromRight
+        layer?.add(tr, forKey: "yyVerticalSlideTurn")
     }
     #endif
 
@@ -960,14 +1029,18 @@ final class ReaderPager: PlatformView {
         guard page != current.page else { return }
         #if os(iOS)
         if mode == .paginated {
+            if isVertical && animated && !reduceMotion && abs(page - current.page) == 1 {
+                turn(forward: page > current.page)
+                return
+            }
             current.page = page
-            current.webView.scrollView.setContentOffset(CGPoint(x: CGFloat(page) * bounds.width, y: 0), animated: animated)
-            if !animated { moved() }
+            current.webView.scrollView.setContentOffset(pageOffset(for: page), animated: animated && !isVertical)
+            if !animated || isVertical { moved() }
             return
         }
         #endif
         Task {
-            await current.go(to: .page(page), animated: animated)
+            await current.go(to: .page(page), animated: animated && !isVertical)
             moved()
         }
     }
@@ -1534,8 +1607,10 @@ final class ReaderPager: PlatformView {
         prefersTwoColumns: Bool,
         chat: Bool,
         mode: LayoutMode,
-        requireLandscape: Bool
+        requireLandscape: Bool,
+        vertical: Bool = false
     ) -> UInt8 {
+        if vertical { return 1 }
         let book = spread && !chat && mode == .paginated
         let wideEnough = width >= 880 && (!requireLandscape || width > height)
         return book || (prefersTwoColumns && !chat && wideEnough && mode == .paginated) ? 2 : 1
@@ -1575,16 +1650,18 @@ final class ReaderPager: PlatformView {
         let width = Double(bounds.width)
         let height = Double(bounds.height)
         #if os(iOS)
-        let book = spread && !chat && mode == .paginated
+        let book = spread && !chat && !isVertical && mode == .paginated
         let columns = Self.columnCount(
             width: width, height: height, spread: spread,
-            prefersTwoColumns: prefersTwoColumns, chat: chat, mode: mode, requireLandscape: true
+            prefersTwoColumns: prefersTwoColumns, chat: chat, mode: mode, requireLandscape: true,
+            vertical: isVertical
         )
         #else
         let book = false
         let columns = Self.columnCount(
             width: width, height: height, spread: false,
-            prefersTwoColumns: prefersTwoColumns, chat: chat, mode: mode, requireLandscape: false
+            prefersTwoColumns: prefersTwoColumns, chat: chat, mode: mode, requireLandscape: false,
+            vertical: isVertical
         )
         #endif
         let bw = min(1.0, max(0.0, bodyWidth))
@@ -1706,7 +1783,7 @@ final class ReaderPager: PlatformView {
         pullArmed = false
         for page in slots + spare {
             page.webView.transform = .identity
-            page.webView.scrollView.isScrollEnabled = !(mode == .paginated && holding)
+            page.webView.scrollView.isScrollEnabled = nativeScrollEnabled
         }
         hidePullCue(animated: false)
         #else
@@ -1823,13 +1900,15 @@ final class ReaderPager: PlatformView {
         guard event.modifierFlags.intersection([.command, .option, .control]).isEmpty else { return false }
         let forward: Bool
         switch event.keyCode {
-        case 123, 116: forward = false  // ← page up
-        case 124, 121: forward = true  // → page down
+        case 123: forward = isVertical // ← (vertical RTL: next page; horizontal LTR: prev page)
+        case 124: forward = !isVertical // → (vertical RTL: prev page; horizontal LTR: next page)
+        case 116: forward = false // page up
+        case 121: forward = true // page down
         // Scrolling, ↑ and ↓ move by lines as anywhere else; the other keys move by a screen
         // and carry on into the next section at the end of this one.
-        case 126 where mode == .paginated: forward = false  // ↑
-        case 125 where mode == .paginated: forward = true  // ↓
-        case 49: forward = !event.modifierFlags.contains(.shift)  // space
+        case 126 where mode == .paginated: forward = false // ↑
+        case 125 where mode == .paginated: forward = true // ↓
+        case 49: forward = !event.modifierFlags.contains(.shift) // space
         default: return false
         }
         delegate?.pagerTurnedByHand(self)
@@ -1847,6 +1926,32 @@ final class ReaderPager: PlatformView {
     }
 
     private func handleScrollWheel(_ event: NSEvent) {
+        if isVertical, mode == .paginated, !verticalTransitioning, current != nil {
+            guard event.momentumPhase.isEmpty else { return }
+            let dx = event.scrollingDeltaX
+            let dy = event.scrollingDeltaY
+            if event.phase == .began {
+                macVerticalSwipeAccum = 0
+                macVerticalSwipeFired = false
+                return
+            }
+            if event.phase == .changed {
+                guard !macVerticalSwipeFired, abs(dx) > abs(dy) * 1.2 else { return }
+                macVerticalSwipeAccum += dx
+                if abs(macVerticalSwipeAccum) >= 44 {
+                    macVerticalSwipeFired = true
+                    delegate?.pagerTurnedByHand(self)
+                    // Natural horizontal swipe right (`dx > 0`) turns to the next page in RTL vertical mode.
+                    turn(forward: macVerticalSwipeAccum > 0)
+                }
+                return
+            }
+            if event.phase == .ended || event.phase == .cancelled {
+                macVerticalSwipeAccum = 0
+                macVerticalSwipeFired = false
+            }
+            return
+        }
         guard mode == .scrolled, !verticalTransitioning, let current else { return }
         // Ignore inertial momentum so a fast flick stops cleanly at the chapter boundary.
         guard event.momentumPhase.isEmpty else { return }
@@ -2202,7 +2307,7 @@ extension ReaderPager: UIScrollViewDelegate {
         scroll.bounces = !paged
         scroll.alwaysBounceHorizontal = false
         scroll.alwaysBounceVertical = !paged
-        scroll.isScrollEnabled = !(paged && holding)
+        scroll.isScrollEnabled = nativeScrollEnabled
     }
 
     private func x(of page: SectionPage) -> CGFloat {
@@ -2342,7 +2447,7 @@ extension ReaderPager: UIScrollViewDelegate {
         }
         hidePullCue(animated: false)
         guard animated, !reduceMotion, bounds.height > 0 else {
-            csv.isScrollEnabled = !(mode == .paginated && holding)
+            csv.isScrollEnabled = nativeScrollEnabled
             self.current = target
             self.barsLastY = target.webView.scrollView.contentOffset.y
             self.barsTravel = 0
@@ -2370,7 +2475,7 @@ extension ReaderPager: UIScrollViewDelegate {
             current.webView.transform = .identity
             target.webView.transform = .identity
             guard let self else { return }
-            csv.isScrollEnabled = !(self.mode == .paginated && self.holding)
+            csv.isScrollEnabled = self.nativeScrollEnabled
             self.verticalTransitioning = false
             guard self.current === current else { return }
             self.current = target
@@ -2462,7 +2567,9 @@ extension ReaderPager: UIScrollViewDelegate {
         if scrollView === outer {
             settle()
         } else if let current, scrollView === current.webView.scrollView, mode == .paginated, bounds.width > 0 {
-            let page = Int((scrollView.contentOffset.x / bounds.width).rounded())
+            let stride = isVertical ? bounds.height : bounds.width
+            let offset = isVertical ? scrollView.contentOffset.y : scrollView.contentOffset.x
+            let page = stride > 0 ? Int((offset / stride).rounded()) : 0
             let changed = page != current.page
             current.page = page
             if changed { playManualTurnSound() }
@@ -2484,28 +2591,53 @@ extension ReaderPager: UIScrollViewDelegate {
         moved()
     }
 
-    // MARK: Cover transition (iOS: 1:1 drag + tap with trailing edge shadow)
+    // MARK: Cover & RTL vertical pan transition (iOS: 1:1 drag + tap)
+
+    /// True when the active custom horizontal pan uses full slide (both outgoing and incoming views
+    /// track the finger) instead of cover-with-shadow. Used for RTL vertical mode unless `.cover` is chosen.
+    private var coverUsesSlide: Bool {
+        isVertical && pageTurn != .cover
+    }
 
     @objc private func handleCoverPan(_ pan: UIPanGestureRecognizer) {
-        guard useCover, !holding, !coverAnimating, bounds.width > 0 else { return }
+        guard useCustomHorizontalPan, !holding, !coverAnimating, bounds.width > 0 else { return }
         let tx = pan.translation(in: self).x
         let vx = pan.velocity(in: self).x
+        let forwardSign: CGFloat = isVertical ? 1 : -1
+
+        if isVertical && reduceMotion {
+            switch pan.state {
+            case .began:
+                pendingTurn = 0
+                delegate?.pagerTurnedByHand(self)
+            case .ended:
+                if abs(vx) > 420 || abs(tx) > 36 {
+                    let delta = abs(vx) > 420 ? vx : tx
+                    turn(forward: delta * forwardSign > 0)
+                }
+            default:
+                break
+            }
+            return
+        }
+
         switch pan.state {
         case .began:
             pendingTurn = 0
             delegate?.pagerTurnedByHand(self)
         case .changed:
             if !coverActive, abs(tx) > 4 {
-                _ = beginCover(forward: tx < 0)
+                _ = beginCover(forward: tx * forwardSign > 0)
             }
             if coverActive {
-                let raw = coverForward ? (-tx / bounds.width) : (tx / bounds.width)
+                let raw = (coverForward ? 1 : -1) * forwardSign * tx / bounds.width
                 renderCover(progress: raw)
             }
         case .ended, .cancelled, .failed:
             guard coverActive else { return }
-            let flingCommit = coverForward ? (vx < -420) : (vx > 420)
-            let flingCancel = coverForward ? (vx > 420) : (vx < -420)
+            let signedV = (coverForward ? 1 : -1) * forwardSign * vx
+            let flingCommit = signedV > 420
+            let flingCancel = signedV < -420
             let commit: Bool
             if pan.state != .ended {
                 commit = false
@@ -2554,24 +2686,40 @@ extension ReaderPager: UIScrollViewDelegate {
         // Position the destination page inside `outer` before revealing it.
         arranging = true
         let dest = slots[targetSlot]
-        dest.webView.scrollView.setContentOffset(CGPoint(x: CGFloat(targetPage) * bounds.width, y: 0), animated: false)
+        dest.webView.scrollView.setContentOffset(pageOffset(for: targetPage), animated: false)
         outer.contentOffset = CGPoint(x: CGFloat(targetSlot) * bounds.width, y: 0)
         arranging = false
 
-        if forward {
-            // Snapshot of outgoing page glides left over stationary destination.
+        let slide = coverUsesSlide
+        if slide {
             insertSubview(snap, aboveSubview: outer)
-            outer.transform = .identity
+            outer.transform = CGAffineTransform(translationX: forward ? -bounds.width : bounds.width, y: 0)
+            coverShadow.isHidden = true
         } else {
-            // Snapshot of outgoing page stays stationary underneath while incoming `outer` glides in from left.
-            insertSubview(snap, belowSubview: outer)
-            outer.transform = CGAffineTransform(translationX: -bounds.width, y: 0)
+            if forward {
+                // Outgoing page glides over stationary destination.
+                insertSubview(snap, aboveSubview: outer)
+                outer.transform = .identity
+            } else {
+                // Outgoing page stays underneath while incoming `outer` glides in.
+                insertSubview(snap, belowSubview: outer)
+                outer.transform = CGAffineTransform(translationX: isVertical ? bounds.width : -bounds.width, y: 0)
+            }
+            if let grad = coverShadow.layer.sublayers?.first as? CAGradientLayer {
+                if isVertical {
+                    grad.startPoint = CGPoint(x: 1, y: 0.5)
+                    grad.endPoint = CGPoint(x: 0, y: 0.5)
+                } else {
+                    grad.startPoint = CGPoint(x: 0, y: 0.5)
+                    grad.endPoint = CGPoint(x: 1, y: 0.5)
+                }
+            }
+            coverShadow.frame = CGRect(x: 0, y: 0, width: 22, height: bounds.height)
+            coverShadow.layer.sublayers?.first?.frame = coverShadow.bounds
+            bringSubviewToFront(coverShadow)
+            coverShadow.isHidden = false
         }
-        coverShadow.frame = CGRect(x: 0, y: 0, width: 22, height: bounds.height)
-        coverShadow.layer.sublayers?.first?.frame = coverShadow.bounds
-        bringSubviewToFront(coverShadow)
         bringSubviewToFront(pullCue)
-        coverShadow.isHidden = false
         renderCover(progress: 0)
         return true
     }
@@ -2580,16 +2728,39 @@ extension ReaderPager: UIScrollViewDelegate {
         let p = min(1, max(0, progress))
         coverProgress = p
         let w = bounds.width
+        if coverUsesSlide {
+            if coverForward {
+                coverSnapshot?.transform = CGAffineTransform(translationX: p * w, y: 0)
+                outer.transform = CGAffineTransform(translationX: (-1 + p) * w, y: 0)
+            } else {
+                coverSnapshot?.transform = CGAffineTransform(translationX: -p * w, y: 0)
+                outer.transform = CGAffineTransform(translationX: (1 - p) * w, y: 0)
+            }
+            return
+        }
         let edgeX: CGFloat
-        if coverForward {
-            let x = -p * w
-            coverSnapshot?.transform = CGAffineTransform(translationX: x, y: 0)
-            edgeX = x + w
+        if isVertical {
+            if coverForward {
+                let x = p * w
+                coverSnapshot?.transform = CGAffineTransform(translationX: x, y: 0)
+                edgeX = x - 22
+            } else {
+                let x = (1 - p) * w
+                coverSnapshot?.transform = .identity
+                outer.transform = CGAffineTransform(translationX: x, y: 0)
+                edgeX = x - 22
+            }
         } else {
-            let x = (-1 + p) * w
-            coverSnapshot?.transform = .identity
-            outer.transform = CGAffineTransform(translationX: x, y: 0)
-            edgeX = x + w
+            if coverForward {
+                let x = -p * w
+                coverSnapshot?.transform = CGAffineTransform(translationX: x, y: 0)
+                edgeX = x + w
+            } else {
+                let x = (-1 + p) * w
+                coverSnapshot?.transform = .identity
+                outer.transform = CGAffineTransform(translationX: x, y: 0)
+                edgeX = x + w
+            }
         }
         coverShadow.frame = CGRect(x: edgeX, y: 0, width: 22, height: bounds.height)
         coverShadow.layer.sublayers?.first?.frame = coverShadow.bounds
@@ -2645,7 +2816,7 @@ extension ReaderPager: UIScrollViewDelegate {
             arranging = true
             if slots.indices.contains(coverFromSlot) {
                 let orig = slots[coverFromSlot]
-                orig.webView.scrollView.setContentOffset(CGPoint(x: CGFloat(coverFromPage) * bounds.width, y: 0), animated: false)
+                orig.webView.scrollView.setContentOffset(pageOffset(for: coverFromPage), animated: false)
                 outer.contentOffset = CGPoint(x: CGFloat(coverFromSlot) * bounds.width, y: 0)
             }
             arranging = false
@@ -2988,7 +3159,7 @@ extension ReaderPager: UIScrollViewDelegate {
 extension ReaderPager: UIGestureRecognizerDelegate {
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         if gestureRecognizer === coverPan {
-            guard useCover, !holding else { return false }
+            guard useCustomHorizontalPan, !holding else { return false }
             let v = coverPan.velocity(in: self)
             return abs(v.x) > abs(v.y) * 1.2
         }

@@ -15,6 +15,8 @@ export interface Settings {
   /** Background image opacity over paper colour, 0.05–1 (null: 1). */
   bgImageOpacity?: number | string | null;
   mode?: string | null;
+  /** Writing direction: 'horizontal' | 'vertical' (null: horizontal). */
+  writing?: string | null;
   paging?: string | null;
   justify?: string | number | boolean | null;
   indent?: string | number | boolean | null;
@@ -45,6 +47,7 @@ type Kind = 'tri' | 'bool' | 'enum';
 const ATTRS: { [k: string]: { attr: string; kind: Kind; values?: string[]; def: string | null } } = {
   paper: { attr: 'data-yy-paper', kind: 'enum', values: ['plain', 'dark', 'kami', 'kaminight', 'sage', 'eink'], def: 'plain' },
   mode: { attr: 'data-yy-mode', kind: 'enum', values: ['paginated', 'scrolled'], def: 'paginated' },
+  writing: { attr: 'data-yy-writing', kind: 'enum', values: ['vertical'], def: null },
   paging: { attr: 'data-yy-paging', kind: 'enum', values: ['native', 'snap'], def: 'native' },
   justify: { attr: 'data-yy-justify', kind: 'tri', def: 'auto' },
   indent: { attr: 'data-yy-indent', kind: 'tri', def: 'auto' },
@@ -126,7 +129,7 @@ const VISUAL_ONLY_ATTRS: ReadonlySet<string> = new Set([
   'tint',
   'inkStyle',
 ]);
-const INK_ATTRS: ReadonlySet<string> = new Set(['motion', 'eink', 'inkStyle']);
+const INK_ATTRS: ReadonlySet<string> = new Set(['motion', 'eink', 'inkStyle', 'writing']);
 
 /** Applies the settings to <html> and classifies whether layout geometry or read-aloud ink changed. */
 export function applyToRootDetailed(s: Settings): ApplyResult {

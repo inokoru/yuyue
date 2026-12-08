@@ -660,7 +660,7 @@ fun ReaderMoreSheet(
             }
 
             // 4. Page Turn Strip + Tap Zone + Sound Style Picker (paginated)
-            if (model.settings.mode == LayoutMode.PAGINATED) {
+            if (model.effectiveMode == LayoutMode.PAGINATED) {
                 val currentTurn = PageTurn.of(pageTurnRaw)
                 val currentTapZone = TapTurnZone.of(tapTurnZoneRaw)
                 val stripShape = RoundedCornerShape(15.dp)

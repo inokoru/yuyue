@@ -80,8 +80,9 @@ function activeViewport(content: HTMLElement): ViewportBox | null {
     return { left: 1, right: vw - 1, top, bottom };
   }
 
-  // Paginated mode (1-col or 2-col): keep 1px horizontal inset so adjacent pages' edge pixels
-  // are never counted as visible on the active page.
+  // Paginated mode (1-col or 2-col): keep 1px inset along the page-stacking axis so adjacent
+  // pages' edge pixels are never counted as visible on the active page.
+  if (L.vertical()) return { left: 0, right: vw, top: 1, bottom: vh - 1 };
   return { left: 1, right: vw - 1, top: 0, bottom: vh };
 }
 

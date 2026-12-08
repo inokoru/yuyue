@@ -49,8 +49,11 @@ import app.yuyue.design.YY
 import app.yuyue.design.YYSegments
 import app.yuyue.design.rememberPref
 import app.yuyue.t
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import uniffi.yuyue_core.BookFormat
 import uniffi.yuyue_core.LayoutMode
+import uniffi.yuyue_core.WritingDirection
 import kotlin.math.roundToInt
 
 /** Independent reading brightness & eye-care preference keys on Android. */
@@ -195,7 +198,7 @@ private fun Main(model: ReaderModel, openMore: () -> Unit, openFonts: () -> Unit
             small = true, modifier = Modifier.width(220.dp),
         )
     }
-    if (model.canUseTwoColumns && s.mode == LayoutMode.PAGINATED && !model.isPodcast) {
+    if (model.canUseTwoColumns && model.effectiveMode == LayoutMode.PAGINATED && !model.isVertical && !model.isPodcast) {
         var twoColumns by rememberPref(ReaderColumns.KEY, ReaderColumns.DEFAULT)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(t("分栏"), fontSize = 12.sp, color = YY.c.t2, modifier = Modifier.weight(1f))
@@ -235,10 +238,37 @@ private fun More(model: ReaderModel, back: () -> Unit) {
         Icon(Icons.chevronLeft, null, tint = YY.tint.accent, modifier = Modifier.size(18.dp))
         Text(t("排版"), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = YY.tint.accent)
     }
-    Row2(t("翻页方式")) {
-        YYSegments(listOf(LayoutMode.PAGINATED to t("左右翻页"), LayoutMode.SCROLLED to t("上下滚动")), s.mode, { m -> model.update { it.copy(mode = m) } }, modifier = Modifier.widthIn(min = 160.dp))
+    val fmt = model.detail?.summary?.format
+    val supportsWritingDirection = fmt != BookFormat.PDF && fmt != BookFormat.AUDIO && fmt != BookFormat.PODCAST
+    if (supportsWritingDirection) {
+        Row2(t("排版方向")) {
+            YYSegments(
+                listOf(
+                    WritingDirection.AUTO to t("跟随原书"),
+                    WritingDirection.HORIZONTAL to t("横排"),
+                    WritingDirection.VERTICAL to t("竖排"),
+                ),
+                s.writing ?: WritingDirection.AUTO,
+                { dir -> model.update { it.copy(writing = if (dir == WritingDirection.AUTO) null else dir) } },
+                small = true,
+                modifier = Modifier.widthIn(min = 180.dp),
+            )
+        }
     }
-    if (s.mode == LayoutMode.PAGINATED) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row2(t("翻页方式")) {
+            YYSegments(
+                listOf(LayoutMode.PAGINATED to t("左右翻页"), LayoutMode.SCROLLED to t("上下滚动")),
+                s.mode,
+                { m -> if (!model.isVertical) model.update { it.copy(mode = m) } },
+                modifier = Modifier.widthIn(min = 160.dp).alpha(if (model.isVertical) 0.5f else 1f),
+            )
+        }
+        if (model.isVertical) {
+            Text(t("竖排自动使用翻页模式"), fontSize = 11.sp, color = YY.c.t3)
+        }
+    }
+    if (model.effectiveMode == LayoutMode.PAGINATED) {
         Row2(t("翻页动画")) {
             YYSegments(
                 listOf(

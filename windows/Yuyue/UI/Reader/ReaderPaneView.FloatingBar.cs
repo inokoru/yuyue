@@ -479,7 +479,7 @@ public sealed partial class ReaderPaneView
 
         if (_detail.Summary.Format == BookFormat.Podcast)
         {
-            double secPct = _settings.Mode == LayoutMode.Scrolled
+            double secPct = EffectiveLayoutMode == LayoutMode.Scrolled
                 ? Math.Clamp(_scrollProgress, 0.0, 1.0)
                 : Math.Clamp((double)pageNum / pageTotal, 0.0, 1.0);
             pageLabel = L10n.Tr($"本集 {(int)Math.Round(secPct * 100)}%", $"Ep. {(int)Math.Round(secPct * 100)}%");
@@ -525,7 +525,7 @@ public sealed partial class ReaderPaneView
         else
         {
             if (FloatLiveDot.Visibility != Visibility.Collapsed) FloatLiveDot.Visibility = Visibility.Collapsed;
-            string subText = _settings.Mode == LayoutMode.Scrolled
+            string subText = EffectiveLayoutMode == LayoutMode.Scrolled
                 ? $"{pageLabel} · {pctText}"
                 : $"{pageLabel} · {pctText} · {L10n.T($"还剩 {remMin} 分")}";
             if (FloatSubText.Text != subText) FloatSubText.Text = subText;

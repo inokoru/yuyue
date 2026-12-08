@@ -349,4 +349,22 @@ public sealed class ReaderBridgeContractTests
         Assert.True(tracker.ConfirmVerifiedSettledPage(settledPage: 20, webViewCurrentPage: 20));
         Assert.Null(tracker.PendingTargetPage);
     }
+
+    [Fact]
+    public void WindowsReader_SupportsVerticalWritingSettingsAndRtlPaging()
+    {
+        string schemaPath = Path.Combine(TestPaths.RepoRoot, "reader", "schema", "bridge-messages.schema.json");
+        string bridgePath = Path.Combine(TestPaths.RepoRoot, "windows", "Yuyue", "UI", "Reader", "ReaderPaneView.Bridge.cs");
+        string overlayPath = Path.Combine(TestPaths.RepoRoot, "windows", "Yuyue", "UI", "Reader", "PageTurnOverlay.cs");
+
+        string schema = File.ReadAllText(schemaPath);
+        string bridge = File.ReadAllText(bridgePath);
+        string overlay = File.ReadAllText(overlayPath);
+
+        Assert.Contains("\"writing\"", schema, StringComparison.Ordinal);
+        Assert.Contains("WritingDirection.Vertical", bridge, StringComparison.Ordinal);
+        Assert.Contains("writing = IsVertical ? \"vertical\" : null", bridge, StringComparison.Ordinal);
+        Assert.Contains("rtl: IsVertical", bridge, StringComparison.Ordinal);
+        Assert.Contains("bool rtl = false", overlay, StringComparison.Ordinal);
+    }
 }

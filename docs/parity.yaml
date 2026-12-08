@@ -193,6 +193,46 @@ features:
           - windows:Yuyue.Tests/WaveDParityTests.cs::FontShelfService_ImportsDeletesCustomFontsAndDiscoversSystemCjkFonts
           - midscene:02-reading-and-typography.yaml
 
+  - id: reading.vertical_writing
+    title: 竖版排版（vertical-rl）、EPUB 原书竖排识别与从右向左翻页
+    owner_layer: core+reader+native
+    testing_ref: 一.6
+    platforms:
+      mac:
+        status: done
+        tests:
+          - rust:yuyue-core/src/document.rs::vertical_mode_emits_writing_attr_and_forces_paginated_single_column
+          - rust:yuyue-core/src/epub.rs::detects_vertical_epub_from_spine_rtl_and_root_css
+          - rust:yuyue-core/src/api.rs::vertical_epub_defaults_to_vertical_and_respects_writing_direction_override
+          - reader:vertical.spec.ts
+          - apple:YuyueSnapshotTests/WalkthroughRegressionTests.swift::iPad portrait stays single column while landscape uses two columns
+          - apple:YuyueSnapshotTests/WalkthroughRegressionTests.swift::TapTurnZone routes horizontal vertical and combined page turn regions
+      ios:
+        status: done
+        tests:
+          - rust:yuyue-core/src/document.rs::vertical_mode_emits_writing_attr_and_forces_paginated_single_column
+          - rust:yuyue-core/src/epub.rs::detects_vertical_epub_from_spine_rtl_and_root_css
+          - rust:yuyue-core/src/api.rs::vertical_epub_defaults_to_vertical_and_respects_writing_direction_override
+          - reader:vertical.spec.ts
+          - apple:YuyueSnapshotTests/WalkthroughRegressionTests.swift::iPad portrait stays single column while landscape uses two columns
+          - apple:YuyueSnapshotTests/WalkthroughRegressionTests.swift::TapTurnZone routes horizontal vertical and combined page turn regions
+      android:
+        status: done
+        tests:
+          - rust:yuyue-core/src/document.rs::vertical_mode_emits_writing_attr_and_forces_paginated_single_column
+          - rust:yuyue-core/src/epub.rs::detects_vertical_epub_from_spine_rtl_and_root_css
+          - rust:yuyue-core/src/api.rs::vertical_epub_defaults_to_vertical_and_respects_writing_direction_override
+          - reader:vertical.spec.ts
+          - android:app/src/test/java/app/yuyue/reader/ReaderColumnsTest.kt::tapTurnZoneMirrorsHorizontalSidesInRtlVerticalMode
+      windows:
+        status: done
+        tests:
+          - rust:yuyue-core/src/document.rs::vertical_mode_emits_writing_attr_and_forces_paginated_single_column
+          - rust:yuyue-core/src/epub.rs::detects_vertical_epub_from_spine_rtl_and_root_css
+          - rust:yuyue-core/src/api.rs::vertical_epub_defaults_to_vertical_and_respects_writing_direction_override
+          - reader:vertical.spec.ts
+          - windows:Yuyue.Tests/ReaderBridgeContractTests.cs::WindowsReader_SupportsVerticalWritingSettingsAndRtlPaging
+
   - id: reading.search
     title: 书内搜索与全局快速搜索
     owner_layer: core+reader+native

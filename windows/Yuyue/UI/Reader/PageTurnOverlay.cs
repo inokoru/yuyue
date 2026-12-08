@@ -99,6 +99,7 @@ public sealed class PageTurnOverlay : Grid, IDisposable
         Visibility = Visibility.Collapsed,
     };
     private readonly TranslateTransform _coverShadowTransform = new();
+    private readonly LinearGradientBrush _coverShadowBrush;
 
     // Realistic page-curl layers (rendered in Z-order: underShadow -> front -> edgeShadows -> back).
     private readonly Canvas _curlHost = new()
@@ -128,6 +129,7 @@ public sealed class PageTurnOverlay : Grid, IDisposable
 
     private ActiveKind _activeKind = ActiveKind.None;
     private bool _forward = true;
+    private bool _rtl;
     private bool _twoPage;
     private bool _hasBackImage;
     private double _durationSec = 0.36;
@@ -162,10 +164,11 @@ public sealed class PageTurnOverlay : Grid, IDisposable
 
         _coverImage.RenderTransform = _coverTransform;
         _coverShadow.RenderTransform = _coverShadowTransform;
-        _coverShadow.Fill = MakeHorizontalShadowBrush(
+        _coverShadowBrush = MakeHorizontalShadowBrush(
             Color.FromArgb(56, 0, 0, 0),
             Color.FromArgb(20, 0, 0, 0),
             Color.FromArgb(0, 0, 0, 0));
+        _coverShadow.Fill = _coverShadowBrush;
 
         _underShadowPath.Fill = _underShadowBrush;
         _frontPath.Fill = _frontBrush;
@@ -322,9 +325,10 @@ public sealed class PageTurnOverlay : Grid, IDisposable
         double width,
         double height,
         double? durationOverrideSec = null,
-        double initialProgress = 0.0)
+        double initialProgress = 0.0,
+        bool rtl = false)
     {
-        PlayCover(forward, movingImage, underImage, width, height, durationOverrideSec, initialProgress);
+        PlayCover(forward, movingImage, underImage, width, height, durationOverrideSec, initialProgress, rtl);
         return _playTcs?.Task ?? Task.FromResult(false);
     }
 
@@ -335,7 +339,8 @@ public sealed class PageTurnOverlay : Grid, IDisposable
         double width,
         double height,
         double? durationOverrideSec = null,
-        double initialProgress = 0.0)
+        double initialProgress = 0.0,
+        bool rtl = false)
     {
         if (_disposed || width <= 1 || height <= 1)
         {
@@ -349,6 +354,9 @@ public sealed class PageTurnOverlay : Grid, IDisposable
         UpdateClip(width, height);
         _activeKind = ActiveKind.Cover;
         _forward = forward;
+        _rtl = rtl;
+        _coverShadowBrush.StartPoint = rtl ? new Point(1, 0.5) : new Point(0, 0.5);
+        _coverShadowBrush.EndPoint = rtl ? new Point(0, 0.5) : new Point(1, 0.5);
         _durationSec = durationOverrideSec ?? 0.25;
         _startProgress = Math.Clamp(initialProgress, 0.0, 0.85);
         _currentProgress = _startProgress;
@@ -594,9 +602,18 @@ public sealed class PageTurnOverlay : Grid, IDisposable
     private void RenderCover(double progress)
     {
         double p = Math.Clamp(progress, 0.0, 1.0);
-        double x = _forward ? (-p * _width) : ((-1.0 + p) * _width);
-        _coverTransform.X = x;
-        _coverShadowTransform.X = x + _width;
+        if (_rtl)
+        {
+            double x = _forward ? (p * _width) : ((1.0 - p) * _width);
+            _coverTransform.X = x;
+            _coverShadowTransform.X = x - _coverShadow.Width;
+        }
+        else
+        {
+            double x = _forward ? (-p * _width) : ((-1.0 + p) * _width);
+            _coverTransform.X = x;
+            _coverShadowTransform.X = x + _width;
+        }
         double bell = Math.Max(0.0, 1.0 - Math.Abs(p * 2.0 - 1.0));
         _coverShadow.Opacity = (p <= 0.002 || p >= 0.998) ? 0.0 : (0.35 + 0.65 * bell);
     }

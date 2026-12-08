@@ -34,6 +34,7 @@ enum SettingsAnchor: String, CaseIterable, Hashable, Identifiable, Sendable {
     case readingScript
     case readingLineHeight
     case readingMargin
+    case readingWritingDirection
     case readingLayoutMode
     case readingPageTurnAnimation
     case readingPageTurnSound
@@ -123,7 +124,7 @@ enum SettingsAnchor: String, CaseIterable, Hashable, Identifiable, Sendable {
              .appearanceCoverSize, .appearanceShowProgress,
              .appearanceShelfStyle, .appearanceWoodLedge, .appearanceLiquidGlass:
             .appearance
-        case .readingPaper, .readingFont, .readingFontSize, .readingScript, .readingLineHeight, .readingMargin, .readingLayoutMode,
+        case .readingPaper, .readingFont, .readingFontSize, .readingScript, .readingLineHeight, .readingMargin, .readingWritingDirection, .readingLayoutMode,
              .readingPageTurnAnimation, .readingPageTurnSound, .readingTwoColumns, .readingCapsulePinned, .readingJustify,
              .readingIndent, .readingCompressPunctuation, .readingColorRules, .readingImmersiveShortcut, .readingImmersiveAlways,
              .readingImmersiveLine, .readingImmersiveMarks, .readingImmersiveHints, .readingImmersiveStill,
@@ -432,6 +433,14 @@ enum SettingsSearchIndex {
                 detail: String(localized: "窄、适中或宽的页面左右留白"),
                 section: nil,
                 keywords: ["margin", "margins", "padding", "body width", "line width", "边距", "页边距", "留白", "左右间距", "行宽", "排版"],
+                isPopular: false
+            ),
+            SettingsSearchItem(
+                anchor: .readingWritingDirection,
+                title: String(localized: "排版方向"),
+                detail: String(localized: "跟随原书、横排或竖排"),
+                section: nil,
+                keywords: ["writing mode", "vertical", "horizontal", "rtl", "排版方向", "竖排", "竖版", "横排", "日文", "繁体"],
                 isPopular: false
             ),
             SettingsSearchItem(

@@ -110,6 +110,7 @@ function nextChar(el: Element, walker: TreeWalker): string {
 
 export function fitCompression(content: HTMLElement): void {
   if (document.documentElement.getAttribute('data-yy-compress') !== '1') return;
+  if (document.documentElement.getAttribute('data-yy-writing') === 'vertical') return;
   const els = content.querySelectorAll('.pz-r, .pz-l');
   if (!els.length) return;
   const memo: Memo = fonts && fonts.status === 'loading' ? {} : cache;

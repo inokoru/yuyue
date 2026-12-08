@@ -201,7 +201,7 @@ struct TypesetCard: View {
                                 Text(title).lineLimit(1).minimumScaleFactor(0.7)
                             }
                         }
-                        .disabled(model.settings.mode == .scrolled)
+                        .disabled(model.effectiveMode == .scrolled)
                     }
                 }
             }
@@ -230,13 +230,18 @@ struct TypesetCard: View {
     }
 
     private var showsColumnToggle: Bool {
-        guard model.detail?.summary.format != .podcast else { return false }
+        guard model.detail?.summary.format != .podcast, !model.isVertical else { return false }
         #if os(macOS)
         return true
         #else
         return (UIDevice.current.userInterfaceIdiom == .pad || model.pager.spread)
-            && model.settings.mode == .paginated
+            && model.effectiveMode == .paginated
         #endif
+    }
+
+    private var supportsWritingDirection: Bool {
+        guard let f = model.detail?.summary.format else { return true }
+        return f != .pdf && f != .audio && f != .podcast
     }
 
     private var moreSettings: some View {
@@ -248,11 +253,37 @@ struct TypesetCard: View {
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            row(String(localized: "翻页方式")) {
-                Segments(items: [(LayoutMode.paginated, String(localized: "左右翻页")), (.scrolled, String(localized: "上下滚动"))], selection: binding(\.mode)) { _, t in Text(t) }
-                    .frame(width: 170)
+            if supportsWritingDirection {
+                row(String(localized: "排版方向")) {
+                    Segments(
+                        items: [
+                            (WritingDirection.auto, String(localized: "跟随原书")),
+                            (.horizontal, String(localized: "横排")),
+                            (.vertical, String(localized: "竖排")),
+                        ],
+                        selection: Binding(
+                            get: { model.settings.writing ?? .auto },
+                            set: { v in model.update { $0.writing = v == .auto ? nil : v } }
+                        ),
+                        small: true
+                    ) { _, t in Text(t).lineLimit(1).minimumScaleFactor(0.75) }
+                        .frame(width: 170)
+                }
             }
-            if model.settings.mode == .paginated {
+            VStack(alignment: .leading, spacing: 4) {
+                row(String(localized: "翻页方式")) {
+                    Segments(items: [(LayoutMode.paginated, String(localized: "左右翻页")), (.scrolled, String(localized: "上下滚动"))], selection: binding(\.mode)) { _, t in Text(t) }
+                        .frame(width: 170)
+                        .disabled(model.isVertical)
+                        .opacity(model.isVertical ? 0.5 : 1)
+                }
+                if model.isVertical {
+                    Text("竖排自动使用翻页模式")
+                        .font(.yy(size: 10.5))
+                        .foregroundStyle(YYColor.t3)
+                }
+            }
+            if model.effectiveMode == .paginated {
                 row(String(localized: "翻页动画")) {
                     Segments(
                         items: [

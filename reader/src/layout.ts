@@ -61,8 +61,16 @@ export function reindex(): void {
   allChars = null;
 }
 
+export function vertical(): boolean {
+  return root.getAttribute('data-yy-writing') === 'vertical';
+}
+
 export function mode(): Mode {
-  return root.getAttribute('data-yy-mode') === 'scrolled' ? 'scrolled' : 'paginated';
+  return !vertical() && root.getAttribute('data-yy-mode') === 'scrolled' ? 'scrolled' : 'paginated';
+}
+
+function pageAxisHorizontal(): boolean {
+  return mode() === 'paginated' && !vertical();
 }
 
 export function paging(): 'native' | 'snap' {
@@ -99,13 +107,16 @@ function setVar(name: string, value: string): void {
   if (root.style.getPropertyValue(name) !== value) root.style.setProperty(name, value);
 }
 
-function setMarkers(n: number, W: number): void {
+function setMarkers(n: number, W: number, H: number): void {
+  const vert = vertical();
   while (pagesEl.childNodes.length > n) pagesEl.removeChild(pagesEl.lastChild as Node);
   while (pagesEl.childNodes.length < n) pagesEl.appendChild(document.createElement('yy-page'));
   for (let p = 0; p < n; p++) {
-    const left = p * W + 'px';
+    const left = vert ? '0px' : p * W + 'px';
+    const top = vert ? p * H + 'px' : '0px';
     const el = pagesEl.childNodes[p] as HTMLElement;
     if (el.style.left !== left) el.style.left = left;
+    if (el.style.top !== top) el.style.top = top;
   }
 }
 
@@ -139,6 +150,7 @@ function fitPictures(): void {
     return;
   }
 
+  if (vertical()) return;
   const header = (content.querySelector('.yy-meta') || content.querySelector('.yy-t')) as HTMLElement | null;
   if (!header) return;
   const pic = content.querySelector('img:not(.yy-glyph-fit):not(.yy-glyph-va):not(.yy-glyph-blend), svg') as HTMLElement | null;
@@ -265,26 +277,44 @@ export function measure(): void {
     fitPictures();
     fitTables();
     pagesEl.style.setProperty('display', 'none', 'important');
-    const raw = scroller().scrollWidth; // forces layout
-    const m = margin();
-    // The last column ends at c*W/cols - m (WebKit and Blink both leave out the trailing
-    // padding here); round that up to whole pages.
-    let n = Math.max(1, Math.ceil((raw - m - 1) / W));
-    pagesEl.style.removeProperty('display');
-    setMarkers(n, W);
-    const sw = scroller().scrollWidth;
-    if (sw > n * W + 1) {
-      // Something overflows past the last column (an unbreakable wide element). Give it its
-      // own page rather than let native paging stop on a half page.
-      const n2 = Math.ceil((sw - 1) / W);
-      log('warn', 'content overflows the last column by ' + (sw - n * W) + 'px; pageCount ' + n + ' -> ' + n2);
-      n = n2;
-      setMarkers(n, W);
+    if (vertical()) {
+      const raw = scroller().scrollHeight; // forces layout
+      const b = cssPx('--yy-bottom', 88);
+      // In vertical-rl + column-count:1, columns stack downward with pitch H; the last page
+      // leaves out the trailing bottom padding, matching horizontal-tb's trailing margin.
+      let n = Math.max(1, Math.ceil((raw - b - 1) / H));
+      pagesEl.style.removeProperty('display');
+      setMarkers(n, W, H);
+      const sh = scroller().scrollHeight;
+      if (sh > n * H + 1) {
+        const n2 = Math.ceil((sh - 1) / H);
+        log('warn', 'vertical content overflows the last page by ' + (sh - n * H) + 'px; pageCount ' + n + ' -> ' + n2);
+        n = n2;
+        setMarkers(n, W, H);
+      }
+      state.pageCount = n;
+    } else {
+      const raw = scroller().scrollWidth; // forces layout
+      const m = margin();
+      // The last column ends at c*W/cols - m (WebKit and Blink both leave out the trailing
+      // padding here); round that up to whole pages.
+      let n = Math.max(1, Math.ceil((raw - m - 1) / W));
+      pagesEl.style.removeProperty('display');
+      setMarkers(n, W, H);
+      const sw = scroller().scrollWidth;
+      if (sw > n * W + 1) {
+        // Something overflows past the last column (an unbreakable wide element). Give it its
+        // own page rather than let native paging stop on a half page.
+        const n2 = Math.ceil((sw - 1) / W);
+        log('warn', 'content overflows the last column by ' + (sw - n * W) + 'px; pageCount ' + n + ' -> ' + n2);
+        n = n2;
+        setMarkers(n, W, H);
+      }
+      state.pageCount = n;
     }
-    state.pageCount = n;
   } else {
     fitTables();
-    setMarkers(0, W);
+    setMarkers(0, W, H);
     continuous.invalidateBounds();
     const sh = continuous.end() - continuous.start();
     state.pageCount = Math.max(1, Math.ceil((sh - 1) / H));
@@ -296,11 +326,11 @@ type LineRect = Pick<DOMRect, 'left' | 'top' | 'width' | 'height'>;
 
 /** All line boxes read in one pass share the same viewport and chapter offset. */
 function pageMapper(): (r: LineRect) => number {
-  if (mode() === 'paginated') {
+  if (pageAxisHorizontal()) {
     const x = window.pageXOffset;
     return (r) => clampPage(Math.floor((r.left + x + r.width / 2) / state.W));
   }
-  const y = window.pageYOffset - continuous.start();
+  const y = window.pageYOffset - (mode() === 'scrolled' ? continuous.start() : 0);
   return (r) => clampPage(Math.floor((r.top + y + r.height / 2) / state.H));
 }
 
@@ -321,8 +351,8 @@ function computeGeometry(): void {
   const sp: number[] = [];
   const pf: number[] = [];
   const pageFor = pageMapper();
-  const horizontal = mode() === 'paginated';
-  const offset = horizontal ? window.pageXOffset : window.pageYOffset - continuous.start();
+  const horizontal = pageAxisHorizontal();
+  const offset = horizontal ? window.pageXOffset : window.pageYOffset - (mode() === 'scrolled' ? continuous.start() : 0);
   const pitch = horizontal ? state.W : state.H;
   stripSentences = Array.from({ length: n }, () => ({ first: state.sentenceCount, last: -1 }));
   for (let s = 0; s < state.sentenceCount; s++) sp.push(-1);
@@ -366,8 +396,8 @@ export function viewportSentences(): { first: number; last: number } {
   if (!stripSentences.length || state.W !== Math.floor(innerWidth) || state.H !== Math.floor(innerHeight)) {
     return { first: 0, last: state.sentenceCount - 1 };
   }
-  const horizontal = mode() === 'paginated';
-  const offset = horizontal ? window.pageXOffset : window.pageYOffset - continuous.start();
+  const horizontal = pageAxisHorizontal();
+  const offset = horizontal ? window.pageXOffset : window.pageYOffset - (mode() === 'scrolled' ? continuous.start() : 0);
   const pitch = horizontal ? state.W : state.H;
   const extent = horizontal ? innerWidth : innerHeight;
   const start = clampPage(Math.floor(offset / pitch));
@@ -391,9 +421,9 @@ const smoothOK = 'scrollBehavior' in document.documentElement.style;
 const clampPage = (p: number): number => (p < 0 ? 0 : p >= state.pageCount ? state.pageCount - 1 : p);
 
 export function currentPage(): number {
-  return clampPage(
-    mode() === 'paginated' ? Math.round(window.pageXOffset / state.W) : Math.floor((window.pageYOffset - continuous.start() + 1) / state.H),
-  );
+  if (pageAxisHorizontal()) return clampPage(Math.round(window.pageXOffset / state.W));
+  if (mode() === 'paginated') return clampPage(Math.round(window.pageYOffset / state.H));
+  return clampPage(Math.floor((window.pageYOffset - continuous.start() + 1) / state.H));
 }
 
 /** Page the reader is on or is animating to. */
@@ -439,7 +469,8 @@ function scrollToY(y: number, animated: boolean): number {
 export function scrollToPage(p: number, animated: boolean): number {
   p = clampPage(Math.floor(p) || 0);
   if (mode() === 'paginated') {
-    scrollTo(p * state.W, 0, animated);
+    if (vertical()) scrollTo(0, p * state.H, animated);
+    else scrollTo(p * state.W, 0, animated);
     targetPage = smooth(animated) && p !== currentPage() ? p : null;
   } else {
     scrollToY(continuous.start() + p * state.H, animated);
