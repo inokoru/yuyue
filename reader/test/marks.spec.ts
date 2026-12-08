@@ -176,3 +176,116 @@ test('line marks render vector yy-lines boxes with tint support and zero layout 
   await page.evaluate(() => (window as any).yy.setMarks([]));
   await expect(page.locator('yy-lines > i')).toHaveCount(0);
 });
+
+test('selection and copy exclude ruby annotations (rt/rp) and footnote refs while keeping English inter-sentence spaces', async ({ page }) => {
+  await open(page, 'edge/s/0.html', { mode: 'scrolled', paging: 'snap' });
+
+  // CSS blocks native selection highlight from covering <rt> and <rp>.
+  const rubySelect = await page.evaluate(() => {
+    const rt = document.querySelector('#yy-content rt')!;
+    const rp = document.querySelector('#yy-content rp')!;
+    const rtCs = getComputedStyle(rt);
+    const rpCs = getComputedStyle(rp);
+    return {
+      rt: rtCs.userSelect || (rtCs as any).webkitUserSelect,
+      rp: rpCs.userSelect || (rpCs as any).webkitUserSelect,
+    };
+  });
+  expect(rubySelect).toEqual({ rt: 'none', rp: 'none' });
+
+  // Selecting across <ruby><span class="s">背</span><rp>(</rp><rt>bèi</rt><rp>)</rp></ruby><span class="s">影...</span>
+  // posts clean text without "(bèi)".
+  await clearMessages(page);
+  await page.evaluate(() => {
+    const frags = [...document.querySelectorAll('.s[data-s="7"]')];
+    const r = document.createRange();
+    r.setStart(frags[0].firstChild!, 0);
+    r.setEnd(frags[1].firstChild!, 1);
+    const sel = window.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(r);
+    document.dispatchEvent(new Event('selectionchange'));
+  });
+  const [rubySel] = await waitMessages(page, 'selection');
+  expect(rubySel.text).toBe('背影');
+
+  // Native copy event also strips <rt>/<rp> even when DOM Selection spans them.
+  const copied = await page.evaluate(() => {
+    let plain: string | null = null;
+    const ev = new Event('copy', { bubbles: true, cancelable: true }) as ClipboardEvent;
+    Object.defineProperty(ev, 'clipboardData', {
+      value: { setData(type: string, val: string) { if (type === 'text/plain') plain = val; } },
+    });
+    document.dispatchEvent(ev);
+    return plain;
+  });
+  expect(copied).toBe('背影');
+
+  // Footnote superscript inside a sentence is also stripped from selection.text.
+  await clearMessages(page);
+  await page.evaluate(() => {
+    const frags = [...document.querySelectorAll('.s[data-s="8"]')];
+    const r = document.createRange();
+    r.setStart(frags[0].firstChild!, 0);
+    r.setEnd(frags[1].firstChild!, 1);
+    const sel = window.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(r);
+    document.dispatchEvent(new Event('selectionchange'));
+  });
+  const [noteSel] = await waitMessages(page, 'selection');
+  expect(noteSel.text).toBe('这是一个注释。');
+
+  // Japanese multi-kanji furigana (<ruby>熾<rt>し</rt>烈<rt>れつ</rt></ruby>な) never interleaves kana into selection.text or copy.
+  await page.route('**/book/jp-ruby/s/0.html*', (route) => route.fulfill({
+    contentType: 'text/html',
+    body: `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8"><link rel="stylesheet" href="/app/reader.css"></head><body>
+      <main id="yy-content" class="yy-section" data-section="0">
+        <p><ruby><span class="s" data-s="0">対</span><rt>たい</rt><span class="s" data-s="0">峙</span><rt>じ</rt></ruby><span class="s" data-s="0">し、</span><ruby><span class="s" data-s="0">熾</span><rt>し</rt><span class="s" data-s="0">烈</span><rt>れつ</rt></ruby><span class="s" data-s="0">な争奪戦を繰り広げる。</span></p>
+      </main><script src="/app/reader.js"></script></body></html>`,
+  }));
+  await open(page, 'jp-ruby/s/0.html', { mode: 'scrolled', paging: 'snap' });
+  await clearMessages(page);
+  await page.evaluate(() => {
+    const frags = [...document.querySelectorAll('.s[data-s="0"]')];
+    // Select "熾烈な" across frags[3] ("熾"), <rt>し</rt>, frags[4] ("烈"), <rt>れつ</rt>, frags[5] ("な...").
+    const r = document.createRange();
+    r.setStart(frags[3].firstChild!, 0);
+    r.setEnd(frags[5].firstChild!, 1);
+    const sel = window.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(r);
+    document.dispatchEvent(new Event('selectionchange'));
+  });
+  const [jpSel] = await waitMessages(page, 'selection');
+  expect(jpSel.text).toBe('熾烈な');
+  const jpCopied = await page.evaluate(() => {
+    let plain: string | null = null;
+    const ev = new Event('copy', { bubbles: true, cancelable: true }) as ClipboardEvent;
+    Object.defineProperty(ev, 'clipboardData', {
+      value: { setData(type: string, val: string) { if (type === 'text/plain') plain = val; } },
+    });
+    document.dispatchEvent(ev);
+    return plain;
+  });
+  expect(jpCopied).toBe('熾烈な');
+
+  // Cross-sentence selection in English prose keeps the space separating adjacent sentences.
+  await open(page, 'pride/s/1.html', { mode: 'scrolled', paging: 'snap' });
+  await clearMessages(page);
+  await page.evaluate(() => {
+    const s1 = document.querySelector('.s[data-s="1"]')!;
+    const s2 = document.querySelector('.s[data-s="2"]')!;
+    const t1 = s1.firstChild as Text;
+    const t2 = s2.firstChild as Text;
+    const r = document.createRange();
+    r.setStart(t1, t1.data.length - 11);
+    r.setEnd(t2, 12);
+    const sel = window.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(r);
+    document.dispatchEvent(new Event('selectionchange'));
+  });
+  const [enSel] = await waitMessages(page, 'selection');
+  expect(enSel.text).toBe('whatsoever. You may copy');
+});

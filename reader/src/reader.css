@@ -514,6 +514,10 @@ html:not([data-yy-raw]):not([data-yy-font="publisher"]) body #yy-content .yy-t *
 }
 
 /* ---------- inline content ---------- */
+#yy-content rt, #yy-content rp {
+  -webkit-user-select: none !important;
+  user-select: none !important;
+}
 #yy-content rt {
   font-family: var(--yy-sans) !important;
   font-size: .5em !important;

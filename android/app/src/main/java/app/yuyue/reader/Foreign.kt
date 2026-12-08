@@ -1087,14 +1087,18 @@ fun TranslateSheet(model: ReaderModel, text: String, recheck: Int, openSettings:
     }
 
     LaunchedEffect(trimmed, recheck, attempt) {
+        val sectionLang = model.languageAt(model.section)
         val cfg = CompanionConfig.current
         if (cfg?.isReady == true) {
             result = TranslationResult.Loading
             result = try {
-                val hasHan = trimmed.any { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN }
-                val chinese = if (app.yuyue.L10n.traditional) "繁體中文" else "简体中文"
-                val target = if (hasHan) "English" else if (app.yuyue.L10n.chinese) chinese else if (model.detail?.summary?.language?.lowercase()?.startsWith("en") == true) chinese else "English"
-                val sys = "Translate the following excerpt naturally and accurately into $target. Output only the translation."
+                val plan = selectionTranslationPlan(
+                    text = trimmed,
+                    bookLanguage = sectionLang,
+                    uiChinese = app.yuyue.L10n.chinese,
+                    uiTraditional = app.yuyue.L10n.traditional,
+                )
+                val sys = "Translate the following excerpt naturally and accurately into ${plan.targetLabel}. Output only the translation."
                 TranslationResult.Done(Companion.answer(cfg, sys, trimmed), cfg.provider.title)
             } catch (e: Exception) {
                 TranslationResult.Failed(Companion.message(e))
@@ -1103,7 +1107,7 @@ fun TranslateSheet(model: ReaderModel, text: String, recheck: Int, openSettings:
         }
         if (android.os.Build.VERSION.SDK_INT >= 31) {
             result = TranslationResult.Loading
-            val local = SystemTranslator.translate(context, trimmed, model.detail?.summary?.language)
+            val local = SystemTranslator.translate(context, trimmed, sectionLang)
             if (local != null) {
                 result = TranslationResult.Done(local, t("系统翻译"))
                 return@LaunchedEffect
@@ -1250,14 +1254,63 @@ private fun externalTranslationHandlers(context: Context): List<ResolveInfo> {
     }
 }
 
+internal data class SelectionTranslationPlan(
+    val sourceLang: String,
+    val targetLang: String,
+    val targetLabel: String,
+)
+
+internal fun selectionTranslationPlan(
+    text: String,
+    bookLanguage: String?,
+    uiChinese: Boolean,
+    uiTraditional: Boolean,
+): SelectionTranslationPlan {
+    val prefix = bookLanguage?.substringBefore('-')?.substringBefore('_')?.lowercase()
+        ?.takeIf { it.isNotEmpty() && it != "und" }
+    var hasHan = false
+    var hasKana = false
+    var hasHangul = false
+    var i = 0
+    while (i < text.length) {
+        val cp = text.codePointAt(i)
+        if (cp in 0x3040..0x30FF || cp in 0xFF65..0xFF9F) hasKana = true
+        when (Character.UnicodeScript.of(cp)) {
+            Character.UnicodeScript.HAN -> hasHan = true
+            Character.UnicodeScript.HANGUL -> hasHangul = true
+            else -> {}
+        }
+        i += Character.charCount(cp)
+    }
+    val isChineseSource = hasHan && !hasKana && !hasHangul && prefix != "ja" && prefix != "ko"
+    val sourceLang = when {
+        hasKana -> "ja"
+        hasHangul -> "ko"
+        isChineseSource -> "zh"
+        prefix != null && prefix != "zh" -> prefix
+        else -> "en"
+    }
+    val chineseLabel = if (uiTraditional) "繁體中文" else "简体中文"
+    val targetChinese = !isChineseSource && (uiChinese || sourceLang == "en")
+    return SelectionTranslationPlan(
+        sourceLang = sourceLang,
+        targetLang = if (targetChinese) "zh" else "en",
+        targetLabel = if (targetChinese) chineseLabel else "English",
+    )
+}
+
 @androidx.annotation.RequiresApi(31)
 private object SystemTranslator {
     suspend fun translate(context: Context, text: String, bookLanguage: String?): String? = withContext(Dispatchers.IO) {
         val manager = context.getSystemService(android.view.translation.TranslationManager::class.java) ?: return@withContext null
-        val hasHan = text.any { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN }
-        val srcLang = bookLanguage?.substringBefore('-')?.substringBefore('_')?.lowercase()?.ifEmpty { null }
-            ?: if (hasHan) "zh" else "en"
-        val dstLang = if (hasHan) "en" else if (app.yuyue.L10n.chinese || srcLang == "en") "zh" else "en"
+        val plan = selectionTranslationPlan(
+            text = text,
+            bookLanguage = bookLanguage,
+            uiChinese = app.yuyue.L10n.chinese,
+            uiTraditional = app.yuyue.L10n.traditional,
+        )
+        val srcLang = plan.sourceLang
+        val dstLang = plan.targetLang
         val cap = runCatching {
             manager.getOnDeviceTranslationCapabilities(
                 android.view.translation.TranslationSpec.DATA_FORMAT_TEXT,

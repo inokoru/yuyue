@@ -150,6 +150,35 @@ const before = (a: Point, b: Point): boolean => a.s < b.s || (a.s === b.s && a.o
 const notAfter = (a: Point, b: Point): boolean => !before(b, a);
 const samePoint = (a: Point, b: Point): boolean => a.s === b.s && a.o === b.o;
 
+function gapBetween(prevEl: Element, nextEl: Element, block: Element): string {
+  const sib = prevEl.nextSibling;
+  if (sib === nextEl) return '';
+  if (sib && sib.nodeType === 3 && sib.nextSibling === nextEl) {
+    return /\s/.test((sib as Text).data) ? ' ' : '';
+  }
+  const w = document.createTreeWalker(block, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, null);
+  w.currentNode = prevEl;
+  let hasSpace = false;
+  let hasBr = false;
+  for (let n = w.nextNode(); n; n = w.nextNode()) {
+    if (n === nextEl || nextEl.contains(n)) break;
+    if (prevEl.contains(n)) continue;
+    if (n.nodeType === 1) {
+      if ((n as Element).nodeName === 'BR') hasBr = true;
+      continue;
+    }
+    let skip = false;
+    for (let p = n.parentNode as Element | null; p && p !== block; p = p.parentNode as Element | null) {
+      if (isSkippedTextElement(p)) {
+        skip = true;
+        break;
+      }
+    }
+    if (!skip && /\s/.test((n as Text).data)) hasSpace = true;
+  }
+  return hasBr ? '\n' : hasSpace ? ' ' : '';
+}
+
 /** The clean text between two points, skipping ruby readings and note markers.
  *  Selections spanning multiple lines inside a `<pre>` preserve exact DOM newlines and blank lines. */
 function textBetween(start: Point, end: Point): string {
@@ -191,8 +220,18 @@ function textBetween(start: Point, end: Point): string {
       } else if (!out.endsWith('\n')) {
         out += '\n';
       }
-    } else if (blk && prevBlock && blk !== prevBlock && out && !out.endsWith('\n')) {
-      out += '\n';
+    } else if (blk && prevBlock && blk !== prevBlock) {
+      if (out && !out.endsWith('\n')) out += '\n';
+    } else if (blk && blk === prevBlock && out) {
+      const prevFrags = fragmentsOf(prevSentence);
+      const curFrags = fragmentsOf(s);
+      const lastPrev = prevFrags[prevFrags.length - 1];
+      const firstCur = curFrags[0];
+      if (lastPrev && firstCur) {
+        const sep = gapBetween(lastPrev, firstCur, blk);
+        if (sep === '\n' && !out.endsWith('\n')) out += '\n';
+        else if (sep === ' ' && !/\s$/.test(out) && !/^\s/.test(seg)) out += ' ';
+      }
     }
     out += seg;
     prevBlock = blk;
@@ -972,23 +1011,31 @@ function placeTouchSelection(boxes: Box[]): void {
   selectionEl.appendChild(fills);
 }
 
+function activeSelection(sel: Selection | null): { r: Range; start: Point; end: Point; text: string } | null {
+  const r = touchSelection
+    ? rangeOf(touchSelection.start, touchSelection.end)
+    : sel && sel.rangeCount && !sel.isCollapsed ? sel.getRangeAt(0) : null;
+  if (!r) return null;
+  const start = touchSelection?.start || pointOf(r.startContainer, r.startOffset, true);
+  const end = touchSelection?.end || pointOf(r.endContainer, r.endOffset, false);
+  if (!start || !end || !before(start, end)) return null;
+  const text = textBetween(start, end);
+  if (!text.trim()) return null;
+  return { r, start, end, text };
+}
+
 function postSelection(): void {
   clearTimeout(timer);
   timer = 0;
   if (activeDrag) return;
   const sel = window.getSelection ? window.getSelection() : null;
-  const r = touchSelection
-    ? rangeOf(touchSelection.start, touchSelection.end)
-    : sel && sel.rangeCount && !sel.isCollapsed ? sel.getRangeAt(0) : null;
-  const text = touchSelection ? textBetween(touchSelection.start, touchSelection.end) : sel?.toString() || '';
-  if (!r || !text.trim()) {
+  const current = activeSelection(sel);
+  if (!current) {
     if (posted) post({ type: 'selection', start: null, end: null, text: null, rect: null });
     posted = false;
     return;
   }
-  const start = touchSelection?.start || pointOf(r.startContainer, r.startOffset, true);
-  const end = touchSelection?.end || pointOf(r.endContainer, r.endOffset, false);
-  if (!start || !end || !before(start, end)) return;
+  const { r, start, end, text } = current;
   // The selection's lines on this page; the card goes above the first of them.
   const boxes = Array.prototype.filter.call(
     r.getClientRects(),
@@ -1066,6 +1113,31 @@ export function initSelection(turn: (page: number) => void): void {
   document.addEventListener('selectionchange', () => {
     if (!pressing && !touchSelection) schedule(250);
   });
+  // Native copy (Cmd+C / Ctrl+C) can still pull in `<rt>`/`<rp>` or `.yy-noteref` text in some
+  // engines (or in rich HTML paste) even when `user-select: none` is set; rewrite plain text from
+  // the clean sentence range whenever the selection spans skipped elements or differs from raw.
+  document.addEventListener('copy', (e: ClipboardEvent) => {
+    if (!e.clipboardData) return;
+    if (!touchSelection && document.documentElement.dataset.yyTrMode === 'only') return;
+    const sel = window.getSelection ? window.getSelection() : null;
+    const current = activeSelection(sel);
+    if (!current) return;
+    const raw = touchSelection ? null : sel?.toString() ?? null;
+    if (raw === null || raw !== current.text || containsSkipped(current.r)) {
+      e.clipboardData.setData('text/plain', current.text);
+      e.preventDefault();
+    }
+  });
+}
+
+function containsSkipped(r: Range): boolean {
+  const anc = r.commonAncestorContainer;
+  if (anc.nodeType === 3) return false;
+  const w = document.createTreeWalker(anc, NodeFilter.SHOW_ELEMENT, null);
+  for (let el = w.nextNode() as Element | null; el; el = w.nextNode() as Element | null) {
+    if (isSkippedTextElement(el) && r.intersectsNode(el)) return true;
+  }
+  return false;
 }
 
 export function clearSelection(): void {
