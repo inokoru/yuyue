@@ -416,6 +416,7 @@ final class ReaderModel {
                 self?.pausedOffSpot = false
                 self?.flush()
                 self?.pager.clearInk()
+                self?.pager.clearFlag()
                 self?.setListening(false)
             }
             player.onSleep = { [weak self] spot in self?.fellAsleep(at: spot) }
@@ -1238,6 +1239,7 @@ final class ReaderModel {
             if !playing { flush() }
         }
         showUnread()
+        updateFlag(for: spot)
         // A chapter the recording is only followed through as a whole: no ink line; the page
         // still keeps up with the sentence it's about at.
         if let player, player.narrated, player.guide?.chapterOnly(spot.section) == true {

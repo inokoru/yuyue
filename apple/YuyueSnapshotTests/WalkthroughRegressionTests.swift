@@ -1937,6 +1937,51 @@ struct WalkthroughRegressionTests {
         let rebuilt = await MarkIndexStore.rebuild(core: core)
         #expect(rebuilt == 2)
     }
+
+    @Test func audiobookGuideUnsureStretchAndChapterOnly() {
+        let map = SyncMap(
+            audioId: "audio-1",
+            bookId: "book-1",
+            matchKind: .same,
+            durations: [120.0],
+            chapters: [],
+            rows: [
+                // Section 0: auto, auto, spread(2..4), auto, spread(6..6)
+                SyncRow(section: 0, sentence: 0, t0Ms: 0, t1Ms: 2_000, by: .auto, conf: 240, noGap: false),
+                SyncRow(section: 0, sentence: 1, t0Ms: 2_000, t1Ms: 4_000, by: .auto, conf: 230, noGap: false),
+                SyncRow(section: 0, sentence: 2, t0Ms: 4_000, t1Ms: 6_000, by: .spread, conf: 60, noGap: false),
+                SyncRow(section: 0, sentence: 3, t0Ms: 6_000, t1Ms: 8_000, by: .spread, conf: 60, noGap: false),
+                SyncRow(section: 0, sentence: 4, t0Ms: 8_000, t1Ms: 10_000, by: .spread, conf: 60, noGap: false),
+                SyncRow(section: 0, sentence: 5, t0Ms: 10_000, t1Ms: 12_000, by: .auto, conf: 220, noGap: false),
+                SyncRow(section: 0, sentence: 6, t0Ms: 12_000, t1Ms: 14_000, by: .spread, conf: 50, noGap: false),
+                // Section 1: chapter-only section must not emit sentence-level margin flags
+                SyncRow(section: 1, sentence: 0, t0Ms: 20_000, t1Ms: 25_000, by: .chapter, conf: 120, noGap: false),
+                SyncRow(section: 1, sentence: 1, t0Ms: 25_000, t1Ms: 30_000, by: .spread, conf: 50, noGap: false),
+            ],
+            extras: [],
+            version: "test"
+        )
+        let settings = SkipSettings(
+            headTail: true,
+            middle: false,
+            shortenChapterGaps: false,
+            clearerVoice: false,
+            shortenPauses: false,
+            fillUnread: false,
+            wordFollow: false
+        )
+        let guide = RecordingGuide(map: map, settings: settings, timings: nil)
+
+        #expect(guide.unsureStretch(0, 0) == nil)
+        #expect(guide.unsureStretch(0, 1) == nil)
+        #expect(guide.unsureStretch(0, 2) == 2...4)
+        #expect(guide.unsureStretch(0, 3) == 2...4)
+        #expect(guide.unsureStretch(0, 4) == 2...4)
+        #expect(guide.unsureStretch(0, 5) == nil)
+        #expect(guide.unsureStretch(0, 6) == 6...6)
+        #expect(guide.chapterOnly(1))
+        #expect(guide.unsureStretch(1, 1) == nil)
+    }
 }
 
 #if os(macOS)

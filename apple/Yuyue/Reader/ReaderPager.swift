@@ -1346,6 +1346,30 @@ final class ReaderPager: PlatformView {
         slots.forEach(sendLooking)
     }
 
+    /// 有声书: an amber margin bar beside paragraphs of sentences first…last when the recording
+    /// isn't aligned sentence-by-sentence (`SyncBy.spread`).
+    private var flag: (section: UInt32, first: Int, last: Int)?
+
+    func setFlag(section: UInt32, first: Int, last: Int) {
+        if let flag, flag == (section, first, last) { return }
+        flag = (section, first, last)
+        invalidateCurlSnapshots()
+        slots.forEach(sendFlag)
+    }
+
+    func clearFlag() {
+        guard flag != nil else { return }
+        flag = nil
+        invalidateCurlSnapshots()
+        slots.forEach(sendFlag)
+    }
+
+    private func sendFlag(to page: SectionPage) {
+        guard page.section != nil else { return }
+        guard let flag, page.section == flag.section else { return page.call("yy.setFlag(null)") }
+        page.call("yy.setFlag(a, b)", ["a": flag.first, "b": flag.last])
+    }
+
     /// 有声书: by section, the sentences the recording doesn't read, shown a shade lighter.
     private var unread: [UInt32: [Int]] = [:]
 
@@ -1391,6 +1415,7 @@ final class ReaderPager: PlatformView {
         if !vocab.isEmpty { page.call("yy.setVocab(w)", ["w": vocab]) }
         sendGlosses(to: page)
         sendLooking(to: page)
+        sendFlag(to: page)
         sendUnread(to: page)
         if translating, page === current { translate(page) }
     }

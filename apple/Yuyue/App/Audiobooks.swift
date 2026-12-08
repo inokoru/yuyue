@@ -189,6 +189,16 @@ nonisolated struct RecordingGuide: @unchecked Sendable {
         return s
     }
 
+    /// Contiguous `.spread` stretch containing `sentence`, or `nil` when alignment is confident
+    /// or the whole chapter is only followed at chapter granularity.
+    func unsureStretch(_ section: UInt32, _ sentence: Int) -> ClosedRange<Int>? {
+        guard !chapterOnly(section), grade(section, sentence) == .spread else { return nil }
+        let first = stretchStart(section, sentence)
+        var last = sentence
+        while grade(section, last + 1) == .spread { last += 1 }
+        return first...last
+    }
+
     /// 片头: before the recording's first sentence.
     var head: ExtraSpan? { extras.first { $0.place == .head } }
 

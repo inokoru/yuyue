@@ -9,6 +9,7 @@ extension ReaderModel {
         wordCache.removeAll()
         unreadShown = false
         showUnread()
+        updateFlag(for: player?.spot)
     }
 
     /// The timings or map were updated (for example after 对准).
@@ -28,6 +29,20 @@ extension ReaderModel {
             if !u.isEmpty { all[section] = u }
         }
         pager.setUnread(all)
+    }
+
+    /// Marks the active `.spread` alignment stretch with `.yy-flag` while the recording is reading it,
+    /// and clears the margin bar once playback leaves the stretch or stops.
+    func updateFlag(for spot: Player.Spot?) {
+        guard let spot,
+              let player,
+              player.narrated,
+              player.state != .stopped,
+              let range = player.guide?.unsureStretch(spot.section, spot.sentence) else {
+            pager.clearFlag()
+            return
+        }
+        pager.setFlag(section: spot.section, first: range.lowerBound, last: range.upperBound)
     }
 
     /// The chapter on the page is only followed as a whole while the recording reads it.
