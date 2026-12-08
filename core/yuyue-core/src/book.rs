@@ -32,7 +32,7 @@ use crate::txt;
 
 /// Bumped whenever an import would come out differently; books from older versions are
 /// re-imported from their original file.
-pub const FORMAT_VERSION: u32 = 4;
+pub const FORMAT_VERSION: u32 = 5;
 
 /// Fixed domain prefix separating Markdown book IDs from legacy TXT IDs of identical bytes.
 pub const MARKDOWN_ID_PREFIX: &[u8] = b"yuyue:markdown:v1\0";

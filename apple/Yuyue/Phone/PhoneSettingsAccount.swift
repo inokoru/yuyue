@@ -843,6 +843,7 @@ struct PhoneStorage: View {
                     (String(localized: "其他"), 0, YYColor.tint)]
         }
         return [(String(localized: "书文件"), u.bookBytes, tint.fill),
+                (String(localized: "排版缓存"), u.sectionCacheClearableBytes, YYColor.t2.opacity(0.55)),
                 (String(localized: "有声书录音"), u.audioBytes, tint.fill.opacity(0.6)),
                 (String(localized: "朗读模型"), u.voiceModelBytes, YYColor.t2),
                 (String(localized: "对齐模型"), u.alignerBytes, YYColor.t3),

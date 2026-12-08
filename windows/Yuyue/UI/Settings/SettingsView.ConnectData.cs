@@ -2213,13 +2213,19 @@ public sealed partial class SettingsView
         PageBodyStack.Children.Add(new FluentSettingsCard("书库位置", locSubtitle, "drive", locActions, dark: dark));
 
         var counts = _library.GetSnapshotCounts();
-        string fileMb = $"{counts.FileBytes / (1024.0 * 1024.0):0.0} MB";
-        string dataMb = $"{counts.DataBytes / (1024.0 * 1024.0):0.0} MB";
-        PageBodyStack.Children.Add(new FluentSettingsCard(
+        string FormatLibraryStatsSubtitle(ulong clearableBytes)
+        {
+            ulong bookOnlyBytes = counts.FileBytes >= clearableBytes ? counts.FileBytes - clearableBytes : 0UL;
+            string fileMb = $"{bookOnlyBytes / (1024.0 * 1024.0):0.0} MB";
+            string dataMb = $"{counts.DataBytes / (1024.0 * 1024.0):0.0} MB";
+            return $"书 {counts.Books} 本（占用 {fileMb}）· 笔记 {counts.Notes} 条 · 生词 {counts.Words} 个 · 数据 {dataMb}";
+        }
+        var libraryStatsCard = new FluentSettingsCard(
             "书库统计",
-            $"书 {counts.Books} 本（占用 {fileMb}）· 笔记 {counts.Notes} 条 · 生词 {counts.Words} 个 · 数据 {dataMb}",
+            FormatLibraryStatsSubtitle(0UL),
             "book",
-            dark: dark));
+            dark: dark);
+        PageBodyStack.Children.Add(libraryStatsCard);
 
         var storageModelsCard = new FluentSettingsCard(
             "朗读模型与声音包",
@@ -2265,6 +2271,7 @@ public sealed partial class SettingsView
         {
             ulong clearableBytes = stats?.ClearableBytes ?? 0;
             uint clearableBooks = stats?.ClearableBooks ?? 0;
+            libraryStatsCard.Description = FormatLibraryStatsSubtitle(clearableBytes);
             cleanSectionBtn.IsEnabled = clearableBytes > 0;
             sectionCacheCard.Description = clearableBytes > 0
                 ? L10n.Tr(

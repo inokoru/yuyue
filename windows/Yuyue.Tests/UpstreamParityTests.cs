@@ -262,6 +262,7 @@ public sealed class UpstreamParityTests : IDisposable
         Assert.True(statsBefore.CachedBooks >= 1u);
         Assert.True(statsBefore.ClearableBooks >= 1u);
         Assert.True(statsBefore.ClearableBytes > 0UL);
+        Assert.Contains(statsBefore.ClearableEntries, e => e.BookId == book.Id && e.Bytes == statsBefore.ClearableBytes);
 
         var cleaned = _library.PruneSectionCache(0u, 0UL);
         Assert.True(cleaned.ClearedBooks >= 1u);
@@ -270,6 +271,7 @@ public sealed class UpstreamParityTests : IDisposable
         var statsAfter = _library.GetSectionCacheStats();
         Assert.Equal(0u, statsAfter.ClearableBooks);
         Assert.Equal(0UL, statsAfter.ClearableBytes);
+        Assert.Empty(statsAfter.ClearableEntries);
 
         // Reopening rebuilds transparently with identical sentences
         var afterSentences = _library.Core.Sentences(book.Id, 0);

@@ -2143,6 +2143,7 @@ private struct StorageSettings: View {
 
     private func bar(_ u: StorageUsage) -> some View {
         let parts: [(String, Int64, Color)] = [(String(localized: "书文件"), u.bookBytes, YYTint.standard.fill),
+                                               (String(localized: "排版缓存"), u.sectionCacheClearableBytes, YYColor.t2.opacity(0.55)),
                                                (String(localized: "有声书录音"), u.audioBytes, YYTint.standard.fill.opacity(0.6)),
                                                (String(localized: "朗读模型"), u.voiceModelBytes, YYColor.t2),
                                                (String(localized: "对齐模型"), u.alignerBytes, YYColor.t3),
@@ -2302,7 +2303,7 @@ nonisolated struct StorageUsage: Sendable {
     var sectionCacheBytes: Int64 = 0
     var sectionCacheClearableBytes: Int64 = 0
     var bookBytes: Int64 { books.reduce(0) { $0 + $1.bytes } }
-    var otherBytes: Int64 { max(0, total - bookBytes - deletedBytes - audioBytes - alignerBytes - voiceModelBytes - fontBytes) }
+    var otherBytes: Int64 { max(0, total - bookBytes - sectionCacheClearableBytes - deletedBytes - audioBytes - alignerBytes - voiceModelBytes - fontBytes) }
 
     @concurrent nonisolated static func measure(dir: URL, active: [String: String], core: YuyueCore? = nil) async -> StorageUsage {
         let deletedBooks = (try? core?.deletedBooks()) ?? []
@@ -2312,10 +2313,10 @@ nonisolated struct StorageUsage: Sendable {
         #else
         sectionStats = try? core?.sectionCacheStats()
         #endif
-        var u = measureSync(dir: dir, active: active, deletedBooks: deletedBooks)
+        let clearableBookIDs = Set((sectionStats?.clearableEntries ?? []).map(\.bookId))
+        var u = measureSync(dir: dir, active: active, deletedBooks: deletedBooks, clearableBookIDs: clearableBookIDs)
         if let sectionStats {
             u.sectionCacheBytes = Int64(sectionStats.totalBytes)
-            u.sectionCacheClearableBytes = Int64(sectionStats.clearableBytes)
         }
         return u
     }
@@ -2330,13 +2331,19 @@ nonisolated struct StorageUsage: Sendable {
         #endif
     }
 
-    nonisolated private static func measureSync(dir: URL, active: [String: String], deletedBooks: [BookSummary]) -> StorageUsage {
+    nonisolated private static func measureSync(
+        dir: URL,
+        active: [String: String],
+        deletedBooks: [BookSummary],
+        clearableBookIDs: Set<String>
+    ) -> StorageUsage {
         var u = StorageUsage()
         let baseComps = dir.standardizedFileURL.pathComponents
         let baseCount = baseComps.count
         let alignerName = Aligner.file
         let alignerPartName = ".\(Aligner.file).zip.part"
-        var bookSizes: [String: Int64] = [:]
+        var bookFileSizes: [String: Int64] = [:]
+        var bookCacheSizes: [String: Int64] = [:]
         var modelsBytes: Int64 = 0
 
         if let e = FileManager.default.enumerator(at: dir.standardizedFileURL, includingPropertiesForKeys: [.totalFileAllocatedSizeKey, .isRegularFileKey]) {
@@ -2351,7 +2358,15 @@ nonisolated struct StorageUsage: Sendable {
                 case "books":
                     if comps.count > baseCount + 1 {
                         let id = comps[baseCount + 1]
-                        if !id.hasPrefix(".") { bookSizes[id, default: 0] += sz }
+                        if !id.hasPrefix(".") {
+                            let isSectionCache = comps.count > baseCount + 2
+                                && (comps[baseCount + 2] == "sections.pak" || comps[baseCount + 2] == "s")
+                            if isSectionCache {
+                                bookCacheSizes[id, default: 0] += sz
+                            } else {
+                                bookFileSizes[id, default: 0] += sz
+                            }
+                        }
                     }
                 case "audiobooks":
                     u.audioBytes += sz
@@ -2373,14 +2388,23 @@ nonisolated struct StorageUsage: Sendable {
         // Include empty book folders in books/ so deleted count matches previous behavior.
         let booksDir = dir.appending(path: "books", directoryHint: .isDirectory)
         let ids = (try? FileManager.default.contentsOfDirectory(atPath: booksDir.path(percentEncoded: false))) ?? []
-        u.deleted = deletedBooks.map { DeletedBook(summary: $0, bytes: bookSizes[$0.id] ?? 0) }
+        u.deleted = deletedBooks.map {
+            let totalSize = (bookFileSizes[$0.id] ?? 0) + (bookCacheSizes[$0.id] ?? 0)
+            return DeletedBook(summary: $0, bytes: totalSize)
+        }
         for id in ids where !id.hasPrefix(".") {
-            let size = bookSizes[id] ?? 0
+            let fileSize = bookFileSizes[id] ?? 0
+            let cacheSize = bookCacheSizes[id] ?? 0
             if let title = active[id] {
-                u.books.append(Book(id: id, title: title, bytes: size))
+                if clearableBookIDs.contains(id) {
+                    u.books.append(Book(id: id, title: title, bytes: fileSize))
+                    u.sectionCacheClearableBytes += cacheSize
+                } else {
+                    u.books.append(Book(id: id, title: title, bytes: fileSize + cacheSize))
+                }
             } else {
                 u.unpurgedCount += 1
-                u.deletedBytes += size
+                u.deletedBytes += fileSize + cacheSize
             }
         }
         u.books.sort { $0.bytes > $1.bytes }

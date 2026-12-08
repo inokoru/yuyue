@@ -49048,6 +49048,22 @@
         }
       }
     },
+    "排版缓存" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Layout cache"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "排版快取"
+          }
+        }
+      }
+    },
     "排队中" : {
       "localizations" : {
         "en" : {

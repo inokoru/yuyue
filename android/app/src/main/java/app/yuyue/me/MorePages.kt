@@ -183,18 +183,48 @@ private class Usage(
 
 private fun bytes(f: File): Long = if (f.isFile) f.length() else f.listFiles()?.sumOf(::bytes) ?: 0
 
+/** Splits a book folder into `(nonCacheBytes, sectionCacheBytes)` (`sections.pak` / legacy `s/`). */
+private fun splitBookBytes(dir: File): Pair<Long, Long> {
+    var fileBytes = 0L
+    var cacheBytes = 0L
+    for (child in dir.listFiles().orEmpty()) {
+        val sz = bytes(child)
+        if (child.name == "sections.pak" || child.name == "s") {
+            cacheBytes += sz
+        } else {
+            fileBytes += sz
+        }
+    }
+    return fileBytes to cacheBytes
+}
+
 private fun measure(library: Library): Usage {
     val active = library.books.map { it.id }.toSet()
     val dirs = File(library.dataDir, "books").listFiles()?.filter { !it.name.startsWith(".") } ?: emptyList()
-    val sizes = dirs.map { it.name to bytes(it) }
-    val kept = sizes.filter { it.first in active }
+    val sectionStats = runCatching { library.core.sectionCacheStats() }.getOrNull()
+    val clearableBookIds = sectionStats?.clearableEntries?.mapTo(HashSet()) { it.bookId }.orEmpty()
+    val kept = ArrayList<Pair<String, Long>>()
+    var sectionCacheClearable = 0L
+    val totalSizes = HashMap<String, Long>()
+    for (dir in dirs) {
+        val (fileBytes, cacheBytes) = splitBookBytes(dir)
+        val fullBytes = fileBytes + cacheBytes
+        totalSizes[dir.name] = fullBytes
+        if (dir.name in active) {
+            if (dir.name in clearableBookIds) {
+                kept.add(dir.name to fileBytes)
+                sectionCacheClearable += cacheBytes
+            } else {
+                kept.add(dir.name to fullBytes)
+            }
+        }
+    }
     val deleted = library.core.deletedBooks()
     val deletedIds = deleted.map { it.id }.toSet()
-    val deletedBytes = sizes.filter { it.first in deletedIds }.sumOf { it.second }
+    val deletedBytes = totalSizes.filterKeys { it in deletedIds }.values.sum()
     val alignerFile = app.yuyue.speech.Aligner.file(library.dataDir)
     val aligner = bytes(alignerFile) + bytes(File(alignerFile.parentFile, ".${alignerFile.name}.part"))
     val voiceModel = maxOf(0L, bytes(File(library.dataDir, "models")) - aligner)
-    val sectionCacheClearable = runCatching { library.core.sectionCacheStats().clearableBytes.toLong() }.getOrDefault(0L)
     return Usage(
         bytes(library.dataDir), StatFs(library.dataDir.path).availableBytes, kept.sortedByDescending { it.second }, deleted, deletedBytes,
         audio = bytes(File(library.dataDir, "audiobooks")), voiceModel = voiceModel, aligner = aligner,
@@ -227,24 +257,27 @@ fun StoragePage(library: Library) {
     val u = usage
     val deleted = u?.deleted.orEmpty()
     val bookBytes = u?.books?.sumOf { it.second } ?: 0
+    val sectionCache = u?.sectionCacheClearable ?: 0L
     val audio = u?.audio ?: 0
     val voiceModel = u?.voiceModel ?: 0
     val aligner = u?.aligner ?: 0
     val fonts = u?.fonts ?: 0
     val deletedBytes = u?.deletedBytes ?: 0
-    // As the Mac's bar: books, recordings, voice models, aligner, fonts, what's deleted, the rest; the empty ones left out.
+    // As the Mac's bar: books, layout cache, recordings, voice models, aligner, fonts, what's deleted, the rest; the empty ones left out.
     val parts = listOf(
         t("书文件") to bookBytes,
+        t("排版缓存") to sectionCache,
         t("有声书录音") to audio,
         t("朗读模型") to voiceModel,
         t("对齐模型") to aligner,
         t("字体") to fonts,
         t("已删除") to deletedBytes,
-        t("其他") to maxOf(0L, (u?.total ?: 0L) - bookBytes - audio - voiceModel - aligner - fonts - deletedBytes),
+        t("其他") to maxOf(0L, (u?.total ?: 0L) - bookBytes - sectionCache - audio - voiceModel - aligner - fonts - deletedBytes),
     ).filterIndexed { i, p -> i == 0 || p.second > 0 }
     val fill = YY.tint.fill
     val colors = mapOf(
         t("书文件") to fill,
+        t("排版缓存") to YY.c.t2.copy(alpha = 0.55f),
         t("有声书录音") to fill.copy(alpha = 0.6f),
         t("朗读模型") to YY.c.t2,
         t("对齐模型") to YY.c.t3,

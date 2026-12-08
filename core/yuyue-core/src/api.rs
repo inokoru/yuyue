@@ -40,6 +40,13 @@ pub struct DeviceInfo {
     pub last_at: Option<i64>,
 }
 
+/// Per-book clearable section cache size (`sections.pak` / legacy `s/`).
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct BookSectionCache {
+    pub book_id: String,
+    pub bytes: u64,
+}
+
 /// Summary of on-disk normalized section caches (`sections.pak` and legacy `s/`).
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct SectionCacheStats {
@@ -51,6 +58,8 @@ pub struct SectionCacheStats {
     pub cached_books: u32,
     /// Number of active books whose section cache can be safely cleared now.
     pub clearable_books: u32,
+    /// Per-book breakdown of clearable section caches (`book_id`, `bytes`).
+    pub clearable_entries: Vec<BookSectionCache>,
 }
 
 /// Outcome of pruning or clearing normalized section caches (`prune_section_cache`).
@@ -814,6 +823,7 @@ impl YuyueCore {
             clearable_bytes: 0,
             cached_books: 0,
             clearable_books: 0,
+            clearable_entries: Vec::new(),
         };
         for entry in entries {
             stats.total_bytes = stats.total_bytes.saturating_add(entry.bytes);
@@ -821,6 +831,10 @@ impl YuyueCore {
             if book::can_evict_section_cache(&entry.dir, entry.format, &entry.id, entry.is_text_version, false) {
                 stats.clearable_bytes = stats.clearable_bytes.saturating_add(entry.bytes);
                 stats.clearable_books = stats.clearable_books.saturating_add(1);
+                stats.clearable_entries.push(BookSectionCache {
+                    book_id: entry.id,
+                    bytes: entry.bytes,
+                });
             }
         }
         Ok(stats)
@@ -2340,11 +2354,25 @@ mod tests {
         let stats = core.section_cache_stats().unwrap();
         assert_eq!(stats.cached_books, 6);
         assert_eq!(stats.clearable_books, 4); // fast check excludes tv_book and ext_book; modified linked file is caught on hash check during prune
+        assert_eq!(stats.clearable_entries.len(), 4);
+        assert_eq!(
+            stats.clearable_entries.iter().map(|e| e.bytes).sum::<u64>(),
+            stats.clearable_bytes
+        );
+        assert!(stats.clearable_entries.iter().any(|e| e.book_id == epub.id && e.bytes > 0));
+        assert!(!stats.clearable_entries.iter().any(|e| e.book_id == tv_book.id));
+        assert!(!stats.clearable_entries.iter().any(|e| e.book_id == ext_book.id));
 
         // Clear all clearable caches.
         let cleaned = core.prune_section_cache(0, 0).unwrap();
         assert_eq!(cleaned.cleared_books, 3, "epub + intact linked txt + linked zip cleared; modified/external/textversion protected");
         assert!(cleaned.freed_bytes > 0);
+        // After pruning, only protected books (ext_book + tv_book + linked_mod after hash-check) remain;
+        // linked_mod still shows in fast stats, while cleared books are gone from clearable_entries.
+        let stats_after = core.section_cache_stats().unwrap();
+        assert!(!stats_after.clearable_entries.iter().any(|e| e.book_id == epub.id));
+        assert!(!stats_after.clearable_entries.iter().any(|e| e.book_id == linked_ok.id));
+        assert!(!stats_after.clearable_entries.iter().any(|e| e.book_id == linked_zip.id));
         assert!(!epub_dir.join(crate::sections::PACK_FILE).exists());
         assert!(!core.book_dir(&linked_ok.id).unwrap().join(crate::sections::PACK_FILE).exists());
         assert!(!core.book_dir(&linked_zip.id).unwrap().join(crate::sections::PACK_FILE).exists());
@@ -2422,6 +2450,98 @@ mod tests {
         assert_eq!(book::sentences(&new_dir, 0).unwrap(), new_sents);
 
         drop(core);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn obfuscated_colon_and_star_epub_resources_render_and_serve() {
+        use std::io::Write as _;
+
+        let dir = temp("obfuscated-colon-epub");
+        let epub_path = std::env::temp_dir().join(format!("yuyue-api-colon-{}.epub", std::process::id()));
+        let png_bytes = vec![0x89u8, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4];
+        let css_bytes = b"body { color: #222; background: url(../Images/_*:***:logo.png); }".to_vec();
+
+        let container = br#"<?xml version="1.0" encoding="UTF-8"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+</container>"#;
+        let opf = br#"<?xml version="1.0" encoding="UTF-8"?>
+<package version="2.0" xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <metadata><dc:title>Obfuscated Paths</dc:title><dc:language>zh-CN</dc:language></metadata>
+  <manifest>
+    <item id="ch1" href="Text/_*:*:ch1.xhtml" media-type="application/xhtml+xml"/>
+    <item id="css" href="Styles/_**:*:style.css" media-type="text/css"/>
+    <item id="img" href="Images/_*:***:logo.png" media-type="image/png"/>
+  </manifest>
+  <spine><itemref idref="ch1"/></spine>
+</package>"#;
+        let ch1 = r#"<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml">
+<head><link rel="stylesheet" type="text/css" href="../Styles/_**:*:style.css"/></head>
+<body><p><img alt="logo" src="../Images/_*:***:logo.png"/></p><p>正文第一段。</p></body>
+</html>"#.as_bytes();
+
+        {
+            let file = std::fs::File::create(&epub_path).unwrap();
+            let mut zip = zip::ZipWriter::new(file);
+            let opts = zip::write::SimpleFileOptions::default();
+            for (name, data) in [
+                ("META-INF/container.xml", container.as_slice()),
+                ("OEBPS/content.opf", opf.as_slice()),
+                ("OEBPS/Text/_*:*:ch1.xhtml", ch1),
+                ("OEBPS/Styles/_**:*:style.css", css_bytes.as_slice()),
+                ("OEBPS/Images/_*:***:logo.png", png_bytes.as_slice()),
+            ] {
+                zip.start_file(name, opts).unwrap();
+                zip.write_all(data).unwrap();
+            }
+            zip.finish().unwrap();
+        }
+
+        let core = YuyueCore::open(dir.clone(), "Test".into(), "android".into()).unwrap();
+        let summary = core.import_book(epub_path.to_string_lossy().into_owned()).unwrap();
+        let book_dir = core.book_dir(&summary.id).unwrap();
+
+        let doc = core.section_document(summary.id.clone(), 0, geometry()).unwrap();
+        assert!(
+            doc.contains(r#"src="../r/OEBPS/Images/_*%3A***%3Alogo.png""#),
+            "expected encoded image src in section document, got: {doc}"
+        );
+        assert!(
+            doc.contains(r#"href="../r/OEBPS/Styles/_**%3A*%3Astyle.css""#),
+            "expected encoded stylesheet href in section document, got: {doc}"
+        );
+
+        let served_img_encoded = core.serve(format!("/book/{}/r/OEBPS/Images/_*%3A***%3Alogo.png", summary.id), geometry());
+        assert_eq!(
+            served_img_encoded,
+            Served::Bytes { data: png_bytes.clone(), mime: "image/png".into() }
+        );
+
+        let served_img_raw = core.serve(format!("/book/{}/r/OEBPS/Images/_*:***:logo.png", summary.id), geometry());
+        assert_eq!(
+            served_img_raw,
+            Served::Bytes { data: png_bytes, mime: "image/png".into() }
+        );
+
+        let served_css = core.serve(format!("/book/{}/r/OEBPS/Styles/_**%3A*%3Astyle.css", summary.id), geometry());
+        assert_eq!(
+            served_css,
+            Served::Bytes { data: css_bytes, mime: "text/css".into() }
+        );
+
+        assert!(
+            book::resource_path(&book_dir, "OEBPS/Images/_*:***:logo.png").is_none(),
+            "colon resource path must never touch host filesystem r/"
+        );
+
+        let listed = crate::epub::list_archive_resources(&book_dir.join("original.epub"));
+        assert!(listed.contains(&"OEBPS/Images/_*:***:logo.png".to_string()), "{listed:?}");
+        assert!(listed.contains(&"OEBPS/Styles/_**:*:style.css".to_string()), "{listed:?}");
+
+        drop(core);
+        let _ = std::fs::remove_file(&epub_path);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

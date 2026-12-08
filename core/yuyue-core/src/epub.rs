@@ -138,11 +138,7 @@ impl Book {
                 let (path, _) = split_fragment(raw);
                 self.archive.name(path)
             })?;
-        let normalized = safe_relative(name)?
-            .components()
-            .filter_map(|c| c.as_os_str().to_str())
-            .collect::<Vec<_>>()
-            .join("/");
+        let normalized = safe_archive_path(name)?;
         Some(format!("../r/{}", encode_path(&normalized)))
     }
 
@@ -380,6 +376,27 @@ impl Archive {
     }
 }
 
+/// A normalized relative path inside an archive (`/`-separated), allowing characters such as `:`
+/// that are valid inside ZIP entries and served in-memory, while still rejecting NUL, leading
+/// slashes, and `..` traversal. Use [`safe_relative`] instead when writing to the host filesystem.
+pub(crate) fn safe_archive_path(name: &str) -> Option<String> {
+    if name.contains('\0') || name.starts_with('/') || name.starts_with('\\') {
+        return None;
+    }
+    let normalized = name.replace('\\', "/");
+    let mut parts = Vec::new();
+    for segment in normalized.split('/') {
+        if segment.is_empty() || segment == "." {
+            continue;
+        }
+        if segment == ".." {
+            return None;
+        }
+        parts.push(segment);
+    }
+    (!parts.is_empty()).then(|| parts.join("/"))
+}
+
 /// A relative path for an archive name, or `None` if it would escape the destination
 /// directory ("../", absolute paths, drive letters).
 pub(crate) fn safe_relative(name: &str) -> Option<PathBuf> {
@@ -491,7 +508,7 @@ pub(crate) fn evict_cached_under(dir: &Path) {
 /// `META-INF/encryption.xml` are still served if their bytes are already plaintext assets
 /// (common in decrypted / 脱壳 EPUBs), while ciphertext stays hidden.
 pub(crate) fn read_cached_resource(epub_path: &Path, resource: &str) -> Option<Vec<u8>> {
-    safe_relative(resource)?;
+    safe_archive_path(resource)?;
     let key = normalize_archive_key(resource);
     with_cached_epub(epub_path, |entry| {
         if let Some(pos) = entry.cached_assets.iter().position(|(k, _)| k == &key) {
@@ -524,10 +541,7 @@ pub(crate) fn list_archive_resources(epub_path: &Path) -> Vec<String> {
             .resources()
             .into_iter()
             .filter(|name| !entry.encrypted.contains(&normalize_archive_key(name)))
-            .filter_map(|name| {
-                let rel = safe_relative(&name)?;
-                Some(rel.components().filter_map(|c| c.as_os_str().to_str()).collect::<Vec<_>>().join("/"))
-            })
+            .filter_map(|name| safe_archive_path(&name))
             .collect()
     })
     .unwrap_or_default()
@@ -2449,6 +2463,7 @@ const PATH_SEGMENT: &AsciiSet = &CONTROLS
     .add(b'#')
     .add(b'%')
     .add(b'\'')
+    .add(b':')
     .add(b'<')
     .add(b'>')
     .add(b'?')
@@ -2585,6 +2600,15 @@ mod tests {
         assert_eq!(resolve("OEBPS/ch1.xhtml", "https://example.com/x"), None);
         assert_eq!(resolve("OEBPS/ch1.xhtml", "data:image/png;base64,AAA"), None);
         assert_eq!(encode_path("OEBPS/图片/a b.png"), "OEBPS/%E5%9B%BE%E7%89%87/a%20b.png");
+        assert_eq!(encode_path("OEBPS/Images/_*:***.png"), "OEBPS/Images/_*%3A***.png");
+        assert_eq!(safe_archive_path("OEBPS/Images/_*:***:.png"), Some("OEBPS/Images/_*:***:.png".into()));
+        assert_eq!(safe_archive_path(r"OEBPS\Images\a:b*.png"), Some("OEBPS/Images/a:b*.png".into()));
+        assert_eq!(safe_archive_path("../evil"), None);
+        assert_eq!(safe_archive_path("OEBPS/../../evil"), None);
+        assert_eq!(safe_archive_path("/etc/passwd"), None);
+        assert_eq!(safe_archive_path(r"\etc\passwd"), None);
+        assert_eq!(safe_archive_path("a\0b.png"), None);
+        assert_eq!(safe_archive_path(""), None);
         assert_eq!(safe_relative("OEBPS/a.png"), Some(PathBuf::from("OEBPS/a.png")));
         assert_eq!(safe_relative("../evil"), None);
         assert_eq!(safe_relative("OEBPS/../../evil"), None);
