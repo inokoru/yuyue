@@ -96858,6 +96858,102 @@
           }
         }
       }
+    },
+    "这个文件是空的" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This file is empty"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這個檔案是空的"
+          }
+        }
+      }
+    },
+    "笔记搜索索引" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notes Search Index"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "筆記搜尋索引"
+          }
+        }
+      }
+    },
+    "用于加速全部笔记列表与全局搜索；若章节名或条目未同步，可手动重建" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Accelerates the global notes list and search; rebuild manually if chapter titles or entries look out of sync"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用於加速全部筆記列表與全域搜尋；若章節名或條目未同步，可手動重建"
+          }
+        }
+      }
+    },
+    "重建索引" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rebuild Index"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重建索引"
+          }
+        }
+      }
+    },
+    "已索引 %u 条" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Indexed %u items"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已索引 %u 條"
+          }
+        }
+      }
+    },
+    "笔记搜索索引 · 已索引 %u 条" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notes Search Index · %u indexed"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "筆記搜尋索引 · 已索引 %u 條"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

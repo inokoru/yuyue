@@ -59,6 +59,7 @@ import app.yuyue.design.YY
 import app.yuyue.design.YYGroup
 import app.yuyue.design.YYLabel
 import app.yuyue.library.Library
+import app.yuyue.notes.NotedBook
 import app.yuyue.reader.ReaderModel
 import app.yuyue.shelf.BookCover
 import app.yuyue.t
@@ -92,19 +93,26 @@ fun SearchScreen(library: Library) {
     fun dismissKeyboard() { focus.clearFocus(); keyboard?.hide() }
     val q = query.trim()
     val books = remember(library.books) { library.books.filter { it.available } }
+    val booksById = remember(books) { books.associateBy { it.id } }
     // Read off the main thread: over a big library they hold up the screen's first frame.
     // Null until read: no “没有结果” before there was anything to look through.
     val readDetails by produceState<Map<String, BookDetail?>?>(null, books) {
         value = withContext(Dispatchers.IO) { books.associate { it.id to runCatching { library.core.book(it.id) }.getOrNull() } }
     }
-    val readMarks by produceState<Map<String, List<Mark>>?>(null, books, library.notesVersion) {
-        value = withContext(Dispatchers.IO) { books.associate { it.id to runCatching { library.core.marks(it.id) }.getOrDefault(emptyList()) } }
+    val readNoteResults by produceState<Pair<List<NoteHit>, Int>?>(null, q, booksById, library.notesVersion) {
+        if (q.isEmpty()) {
+            value = emptyList<NoteHit>() to 0
+        } else {
+            value = withContext(Dispatchers.IO) {
+                val (hits, total) = NotedBook.searchIndexed(library.core, booksById, q, limit = 60)
+                hits.map { (b, m, ch) -> NoteHit(b, m, ch) } to total
+            }
+        }
     }
     val readVocab by produceState<List<VocabWord>?>(null, library.notesVersion) {
         value = withContext(Dispatchers.IO) { runCatching { library.core.words() }.getOrDefault(emptyList()) }
     }
     val details = readDetails.orEmpty()
-    val marks = readMarks.orEmpty()
     val vocab = readVocab.orEmpty()
     fun chapter(id: String, section: UInt) = details[id]?.let { ReaderModel.chapterTitle(it, section.toInt()) }
 
@@ -115,9 +123,8 @@ fun SearchScreen(library: Library) {
         books.filter { b -> b.title.lowercase().contains(lower) || b.authors.any { it.lowercase().contains(lower) } }.map { TitleHit(it, null) } +
             books.flatMap { b -> (details[b.id]?.toc ?: emptyList()).filter { it.title.contains(q, true) && it.title != b.title }.map { TitleHit(b, it) } }
     }.take(40)
-    val notes = if (q.isEmpty()) emptyList() else books.flatMap { b ->
-        (marks[b.id] ?: emptyList()).filter { it.text.contains(q, true) || it.note?.contains(q, true) == true }.map { NoteHit(b, it, chapter(b.id, it.section)) }
-    }.sortedByDescending { it.mark.at }
+    val notes = readNoteResults?.first.orEmpty()
+    val noteTotal = readNoteResults?.second ?: 0
     val words = if (q.isEmpty()) emptyList() else vocab.filter { it.word.contains(q, true) || it.meaning?.contains(q, true) == true }
 
     // 全文 can take a moment over a big library: wait for the typing to stop.
@@ -173,7 +180,7 @@ fun SearchScreen(library: Library) {
                 Chip(t("全部"), null, scope == Scope.All) { scope = Scope.All }
                 Chip(t("书"), titles.size, scope == Scope.Books) { scope = Scope.Books }
                 Chip(t("全文"), lineCount, scope == Scope.Lines, capped = lineCapped) { scope = Scope.Lines }
-                Chip(t("笔记"), notes.size, scope == Scope.Notes) { scope = Scope.Notes }
+                Chip(t("笔记"), noteTotal, scope == Scope.Notes) { scope = Scope.Notes }
                 Chip(t("生词"), words.size, scope == Scope.Words) { scope = Scope.Words }
             }
         }
@@ -222,11 +229,12 @@ fun SearchScreen(library: Library) {
                     }
                 }
                 if ((scope == Scope.All || scope == Scope.Notes) && notes.isNotEmpty()) {
-                    item { YYLabel(t("笔记"), t("%lld 条", notes.size)) }
+                    item { YYLabel(t("笔记"), t("%lld 条", noteTotal)) }
                     item {
                         YYGroup {
                             for (n in if (scope == Scope.All) notes.take(3) else notes) row {
-                                HitRow("", n.mark.text, n.mark.note?.let { "\n$it" } ?: "", listOfNotNull(n.book.title, n.chapter?.takeIf { it != n.book.title }).joinToString(" · ")) {
+                                val resolvedChapter = n.chapter ?: chapter(n.book.id, n.mark.section)
+                                HitRow("", n.mark.text, n.mark.note?.let { "\n$it" } ?: "", listOfNotNull(n.book.title, resolvedChapter?.takeIf { it != n.book.title }).joinToString(" · ")) {
                                     dismissKeyboard()
                                     library.open(n.book.id, Position(n.mark.section, n.mark.start.sentence), q)
                                 }
@@ -249,7 +257,7 @@ fun SearchScreen(library: Library) {
                         }
                     }
                 }
-                val ready = readDetails != null && readMarks != null && readVocab != null && searched == q
+                val ready = readDetails != null && readNoteResults != null && readVocab != null && searched == q
                 val nothing = if (!ready) null else when (scope) {
                     Scope.All -> if (titles.isEmpty() && lines.isEmpty() && notes.isEmpty() && words.isEmpty()) t("书名、原文、笔记里都没有“%@”。可以问问书伴", q) else null
                     Scope.Books -> if (titles.isEmpty()) t("没有书名里带“%@”的书", q) else null

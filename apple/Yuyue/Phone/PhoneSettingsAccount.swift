@@ -613,6 +613,8 @@ struct PhoneStorage: View {
     @State private var usage: StorageUsage?
     @State private var companionCache: Int64 = 0
     @State private var cleaning = false
+    @State private var rebuildingIndex = false
+    @State private var rebuiltMarkCount: UInt32?
     @State private var confirming: YYConfirm?
     private let tint = YYTint.standard
 
@@ -739,6 +741,26 @@ struct PhoneStorage: View {
                     }
                     .buttonStyle(YYButtonStyle(kind: .danger, size: .small))
                     .disabled(companionCache == 0)
+                }
+                .padding(.vertical, YYUI.s(9))
+                HStack(spacing: YYUI.s(10)) {
+                    VStack(alignment: .leading, spacing: YYUI.s(1)) {
+                        if let rebuiltMarkCount {
+                            Text("笔记搜索索引 · 已索引 \(rebuiltMarkCount) 条")
+                                .font(YYUI.font(11.5, .medium).monospacedDigit()).foregroundStyle(YYColor.t1)
+                        } else {
+                            Text("笔记搜索索引")
+                                .font(YYUI.font(11.5, .medium)).foregroundStyle(YYColor.t1)
+                        }
+                        Text("用于加速全部笔记列表与全局搜索；若章节名或条目未同步，可手动重建").font(YYUI.font(10)).foregroundStyle(YYColor.t3)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                    Button("重建索引") {
+                        rebuildMarkIndex()
+                    }
+                    .buttonStyle(YYButtonStyle(kind: .raised, size: .small))
+                    .disabled(rebuildingIndex)
                 }
                 .padding(.vertical, YYUI.s(9))
             }
@@ -887,6 +909,18 @@ struct PhoneStorage: View {
             await StorageUsage.clearSectionCache(core: core)
             await measure()
             cleaning = false
+        }
+    }
+
+    private func rebuildMarkIndex() {
+        rebuildingIndex = true
+        let core = library.core
+        Task {
+            if let count = await MarkIndexStore.rebuild(core: core) {
+                rebuiltMarkCount = count
+                NotificationCenter.default.post(name: .notesChanged, object: nil)
+            }
+            rebuildingIndex = false
         }
     }
 

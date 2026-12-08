@@ -2087,6 +2087,19 @@ private struct StorageSettings: View {
                     }
                     .lineLimit(1).fixedSize()
                 }
+                SettingsRow(String(localized: "笔记搜索索引"), detail: String(localized: "用于加速全部笔记列表与全局搜索；若章节名或条目未同步，可手动重建")) {
+                    HStack(spacing: 10) {
+                        if let rebuiltMarkCount {
+                            Text("已索引 \(rebuiltMarkCount) 条")
+                                .font(.yy(size: 12)).monospacedDigit().foregroundStyle(YYColor.t2)
+                        }
+                        Button("重建索引") {
+                            rebuildMarkIndex()
+                        }
+                        .disabled(rebuildingIndex)
+                    }
+                    .lineLimit(1).fixedSize()
+                }
                 .settingsAnchor(.storageCache)
             }
             if let usage, !usage.books.isEmpty {
@@ -2111,6 +2124,8 @@ private struct StorageSettings: View {
     }
 
     @State private var companionBytes: Int64 = 0
+    @State private var rebuildingIndex = false
+    @State private var rebuiltMarkCount: UInt32?
     private var companionDir: URL { library.dataDir.appending(path: "companion", directoryHint: .isDirectory) }
 
     @concurrent nonisolated private static func bytesAsync(in dir: URL) async -> Int64 {
@@ -2175,6 +2190,18 @@ private struct StorageSettings: View {
             await StorageUsage.clearSectionCache(core: core)
             await measure()
             cleaning = false
+        }
+    }
+
+    private func rebuildMarkIndex() {
+        rebuildingIndex = true
+        let core = library.core
+        Task {
+            if let count = await MarkIndexStore.rebuild(core: core) {
+                rebuiltMarkCount = count
+                NotificationCenter.default.post(name: .notesChanged, object: nil)
+            }
+            rebuildingIndex = false
         }
     }
 

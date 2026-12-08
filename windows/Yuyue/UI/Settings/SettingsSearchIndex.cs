@@ -70,7 +70,7 @@ public static class SettingsSearchIndex
         new("export", "笔记导出", "Obsidian / Notion / flomo / 新枝导出", "将划线与想法发送到常用笔记软件", "export obsidian notion flomo xinzhi markdown 导出 笔记"),
 
         // 存储
-        new("storage", "存储", "书库数据位置、便携模式与已用空间", "自定义书库目录、相对路径便携运行、迁移数据与清理缓存", "storage disk path folder portable move migrate relative 存储 空间 目录 缓存 便携 绿色 相对路径 迁移 更改位置"),
+        new("storage", "存储", "书库数据位置、便携模式与已用空间", "自定义书库目录、相对路径便携运行、迁移数据、清理缓存与重建笔记索引", "storage disk path folder portable move migrate relative mark index rebuild 存储 空间 目录 缓存 便携 绿色 相对路径 迁移 更改位置 笔记索引 重建索引"),
 
         // 数据
         new("data", "数据", "生成与导入 .yuyue 快照", "打包备份全部书、笔记与进度，随时迁移新电脑", "snapshot backup restore export csv 快照 备份 恢复 迁移"),

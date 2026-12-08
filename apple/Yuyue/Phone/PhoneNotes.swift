@@ -9,11 +9,19 @@ struct NotedBook: Identifiable {
     let book: BookSummary
     let detail: BookDetail?
     let marks: [Mark]
+    let chaptersByMarkID: [String: String]
     var id: String { book.id }
     var latest: Int64 { marks.map(\.at).max() ?? 0 }
 
+    init(book: BookSummary, detail: BookDetail? = nil, marks: [Mark], chaptersByMarkID: [String: String] = [:]) {
+        self.book = book
+        self.detail = detail
+        self.marks = marks
+        self.chaptersByMarkID = chaptersByMarkID
+    }
+
     func chapter(of mark: Mark) -> String? {
-        let c = detail?.chapterTitle(for: mark.section)
+        let c = chaptersByMarkID[mark.id] ?? detail?.chapterTitle(for: mark.section)
         return c == book.title ? nil : c
     }
 
@@ -29,27 +37,20 @@ struct NotedBook: Identifiable {
             ($0.section, $0.start.sentence, $0.start.offset) < ($1.section, $1.start.sentence, $1.start.offset)
         }
         for m in sorted {
-            let title = detail?.chapterTitle(for: m.section) ?? book.title
+            let title = chaptersByMarkID[m.id] ?? detail?.chapterTitle(for: m.section) ?? book.title
             if out.last?.0 == title { out[out.count - 1].1.append(m) } else { out.append((title, [m])) }
         }
         return out
     }
 
-    @concurrent nonisolated static func loadRaw(core: YuyueCore, books: [BookSummary], only ids: Set<String>? = nil) async -> [(BookSummary, BookDetail?, [Mark], Int64)] {
-        books.filter { $0.available && (ids?.contains($0.id) ?? true) }.compactMap { book in
-            guard let marks = try? core.marks(book: book.id), !marks.isEmpty else { return nil }
-            let latest = marks.map(\.at).max() ?? 0
-            return (book, try? core.book(id: book.id), marks, latest)
-        }
-        .sorted { $0.3 > $1.3 }
+    @concurrent nonisolated static func loadRaw(core: YuyueCore, books: [BookSummary], only ids: Set<String>? = nil) async -> [IndexedBookNotes] {
+        await MarkIndexStore.loadBooks(core: core, books: books, only: ids)
     }
 
     static func load(_ library: Library, only ids: Set<String>? = nil) -> [NotedBook] {
-        library.books.filter { $0.available && (ids?.contains($0.id) ?? true) }.compactMap { book in
-            guard let marks = try? library.core.marks(book: book.id), !marks.isEmpty else { return nil }
-            return NotedBook(book: book, detail: try? library.core.book(id: book.id), marks: marks)
+        MarkIndexStore.loadBooksSync(core: library.core, books: library.books, only: ids).map {
+            NotedBook(book: $0.book, marks: $0.marks, chaptersByMarkID: $0.chaptersByMarkID)
         }
-        .sorted { $0.latest > $1.latest }
     }
 
     /// For 发到 Obsidian, Notion, flomo.
@@ -147,7 +148,7 @@ struct PhoneNotes: View {
     private var shown: [NotedBook] {
         notes.compactMap { n in
             let marks = n.marks.filter(filter.keeps)
-            return marks.isEmpty ? nil : NotedBook(book: n.book, detail: n.detail, marks: marks)
+            return marks.isEmpty ? nil : NotedBook(book: n.book, detail: n.detail, marks: marks, chaptersByMarkID: n.chaptersByMarkID)
         }
     }
 
@@ -240,7 +241,7 @@ struct PhoneNotes: View {
         let core = library.core
         let snapshot = library.books
         let raw = await NotedBook.loadRaw(core: core, books: snapshot)
-        let loaded = raw.map { NotedBook(book: $0.0, detail: $0.1, marks: $0.2) }
+        let loaded = raw.map { NotedBook(book: $0.book, marks: $0.marks, chaptersByMarkID: $0.chaptersByMarkID) }
         notes = loaded
         deck = Review(core: core)
         selected = selected.filter { id in loaded.contains { n in n.marks.contains { n.id + "/" + $0.id == id } } }
@@ -610,9 +611,9 @@ struct PhoneNotes: View {
         var out: [NotedBook] = []
         for item in items {
             if let i = out.firstIndex(where: { $0.id == item.noted.id }) {
-                out[i] = NotedBook(book: out[i].book, detail: out[i].detail, marks: out[i].marks + [item.mark])
+                out[i] = NotedBook(book: out[i].book, detail: out[i].detail, marks: out[i].marks + [item.mark], chaptersByMarkID: out[i].chaptersByMarkID)
             } else {
-                out.append(NotedBook(book: item.noted.book, detail: item.noted.detail, marks: [item.mark]))
+                out.append(NotedBook(book: item.noted.book, detail: item.noted.detail, marks: [item.mark], chaptersByMarkID: item.noted.chaptersByMarkID))
             }
         }
         return out
@@ -656,7 +657,7 @@ struct PhoneNotes: View {
         withAnimation(YYMotion.layout) {
             notes = notes.compactMap { n in
                 let kept = n.marks.filter { !drop.contains("\(n.id)/\($0.id)") }
-                return kept.isEmpty ? nil : NotedBook(book: n.book, detail: n.detail, marks: kept)
+                return kept.isEmpty ? nil : NotedBook(book: n.book, detail: n.detail, marks: kept, chaptersByMarkID: n.chaptersByMarkID)
             }
             library.deleteMarks(targets)
         }
@@ -915,7 +916,7 @@ struct PhoneBookNotes: View {
         let items = pickedMarks
         let allIDs = visibleMarks.map(\.id)
         let allSelected = !allIDs.isEmpty && items.count == allIDs.count
-        let subset = NotedBook(book: noted.book, detail: noted.detail, marks: items)
+        let subset = NotedBook(book: noted.book, detail: noted.detail, marks: items, chaptersByMarkID: noted.chaptersByMarkID)
         return VStack(spacing: 0) {
             Text(items.isEmpty ? String(localized: "点笔记来选") : String(localized: "选了 \(items.count) 条"))
                 .font(.footnote).foregroundStyle(YYColor.t2)

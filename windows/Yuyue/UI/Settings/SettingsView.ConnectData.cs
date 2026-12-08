@@ -2305,6 +2305,40 @@ public sealed partial class SettingsView
             }
         };
 
+        var rebuildMarkIdxBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
+            Content = L10n.T("重建索引"),
+        };
+        var markIndexCard = new FluentSettingsCard(
+            "笔记搜索索引",
+            L10n.T("用于加速全部笔记列表与全局搜索；若章节名或条目未同步，可手动重建"),
+            "search",
+            rebuildMarkIdxBtn,
+            dark: dark);
+        PageBodyStack.Children.Add(markIndexCard);
+
+        rebuildMarkIdxBtn.Click += async (_, _) =>
+        {
+            rebuildMarkIdxBtn.IsEnabled = false;
+            try
+            {
+                uint count = await Task.Run(() => _library.RebuildMarkIndex());
+                if (_disposed) return;
+                markIndexCard.Description = L10n.Tr($"已索引 {count} 条标注", $"Indexed {count} annotations");
+                _ownerWindow.ShowToast(L10n.Tr($"已重建笔记搜索索引（{count} 条）", $"Rebuilt notes search index ({count} items)"));
+            }
+            catch (Exception ex)
+            {
+                if (!_disposed)
+                    _ownerWindow.ShowToast(L10n.Tr($"重建失败：{ex.Message}", $"Rebuild failed: {ex.Message}"));
+            }
+            finally
+            {
+                if (!_disposed) rebuildMarkIdxBtn.IsEnabled = true;
+            }
+        };
+
         var deletedItems = new List<(BookSummary Book, long Bytes)>();
         long deletedBytes = 0;
         try

@@ -724,6 +724,7 @@
   "移除后将改用在线或系统声音朗读，随时可以在听书设置里重新下载。": "Playback will switch to online or system voices. You can re-download anytime in Listening settings.",
   "稍后安装": "Install Later",
   "立即切换": "Switch Now",
+  "笔记搜索索引 · 已索引 %lld 条": "Notes Search Index · %lld indexed",
   "第 %lld / %lld 句 · 本章还剩 %lld 分钟": "Sentence %1$lld of %2$lld · %3$lld min left in chapter",
   "第 %lld / %lld 页": "Page %1$lld of %2$lld",
   "第 %lld 章 · 第 %lld 句": "Ch. %lld · Sentence %lld",

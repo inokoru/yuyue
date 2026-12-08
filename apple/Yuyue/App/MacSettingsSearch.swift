@@ -859,7 +859,7 @@ enum SettingsSearchIndex {
                 title: String(localized: "书伴问答缓存与离线模型"),
                 detail: String(localized: "清理书伴问答缓存，或移除已下载的朗读与对齐模型"),
                 section: nil,
-                keywords: ["cache", "clear cache", "voice model", "aligner", "kokoro", "缓存", "清理缓存", "模型", "朗读模型", "对齐模型", "书伴缓存"],
+                keywords: ["cache", "clear cache", "voice model", "aligner", "kokoro", "mark index", "rebuild index", "缓存", "清理缓存", "模型", "朗读模型", "对齐模型", "书伴缓存", "笔记搜索索引", "重建索引"],
                 isPopular: false
             ),
 

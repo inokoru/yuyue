@@ -1881,6 +1881,62 @@ struct WalkthroughRegressionTests {
         }
     }
     #endif
+
+    @Test func `global persistent mark index powers Apple notes listing, multi-token search, and rebuild`() async throws {
+        let work = FileManager.default.temporaryDirectory
+            .appending(path: "yuyue-mark-index-swift-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: work) }
+
+        let repoRoot = URL(filePath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let epub = repoRoot.appending(path: "fixtures/books/beiying.epub").path(percentEncoded: false)
+        let md = repoRoot.appending(path: "fixtures/books/lecture-1.md").path(percentEncoded: false)
+
+        let core = try YuyueCore.open(dataDir: work.path(percentEncoded: false), deviceName: "Apple Test", platform: "mac")
+        let b1 = try core.importBook(path: epub)
+        let b2 = try core.importBook(path: md)
+
+        let m1 = try core.addMark(
+            book: b1.id, section: 0,
+            start: TextPoint(sentence: 0, offset: 0), end: TextPoint(sentence: 0, offset: 6),
+            text: "买橘子背影片段", style: .yellow, note: "父亲月台思考"
+        )
+        let m2 = try core.addMark(
+            book: b2.id, section: 0,
+            start: TextPoint(sentence: 0, offset: 0), end: TextPoint(sentence: 0, offset: 6),
+            text: "Markdown heading quote", style: .blue, note: nil
+        )
+
+        let books = try core.books()
+        let booksByID = Dictionary(uniqueKeysWithValues: books.map { ($0.id, $0) })
+
+        // 1. Full library + single-book load via markIndexBooks + queryMarkIndex
+        let allLoaded = MarkIndexStore.loadBooksSync(core: core, books: books)
+        #expect(allLoaded.count == 2)
+        #expect(allLoaded.flatMap(\.marks).count == 2)
+        #expect(MarkIndexStore.totalAvailableNotes(core: core, booksByID: booksByID) == 2)
+
+        let singleLoaded = MarkIndexStore.loadBooksSync(core: core, books: books, only: [b1.id])
+        #expect(singleLoaded.count == 1)
+        #expect(singleLoaded[0].marks.map(\.id) == [m1.id])
+
+        // 2. Multi-token search across quote + thought + book title
+        let hit = MarkIndexStore.searchNotes(core: core, booksByID: booksByID, query: "橘子 月台", limit: 10)
+        #expect(hit.total == 1)
+        #expect(hit.items.first?.mark.id == m1.id)
+        #expect(hit.items.first?.book.id == b1.id)
+
+        let mdHit = MarkIndexStore.searchNotes(core: core, booksByID: booksByID, query: "Markdown", limit: 10)
+        #expect(mdHit.total == 1)
+        #expect(mdHit.items.first?.mark.id == m2.id)
+
+        // 3. Explicit rebuildMarkIndex returns live highlight count
+        let rebuilt = await MarkIndexStore.rebuild(core: core)
+        #expect(rebuilt == 2)
+    }
 }
 
 #if os(macOS)

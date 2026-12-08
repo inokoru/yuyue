@@ -75,7 +75,11 @@ import app.yuyue.t
 import uniffi.yuyue_core.BookDetail
 import uniffi.yuyue_core.BookSummary
 import uniffi.yuyue_core.Mark
+import uniffi.yuyue_core.MarkIndexFilter
+import uniffi.yuyue_core.MarkIndexSort
+import uniffi.yuyue_core.MarkNoteFilter
 import uniffi.yuyue_core.Position
+import uniffi.yuyue_core.YuyueCore
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -83,19 +87,27 @@ import java.time.format.TextStyle
 import java.util.Locale
 
 /** One book's highlights, as 笔记 lists them. */
-data class NotedBook(val book: BookSummary, val detail: BookDetail?, val marks: List<Mark>) {
+data class NotedBook(
+    val book: BookSummary,
+    val detail: BookDetail?,
+    val marks: List<Mark>,
+    val chaptersByMark: Map<String, String> = emptyMap(),
+) {
     val id: String get() = book.id
     val latest: Long get() = marks.maxOfOrNull { it.at } ?: 0
 
     fun quote(m: Mark) = QuoteShare(m.text, m.note, book.title, book.author, chapter(m), book.coverPath)
 
-    fun chapter(m: Mark): String? = detail?.let { ReaderModel.chapterTitle(it, m.section.toInt()) }?.takeIf { it != book.title }
+    fun chapter(m: Mark): String? =
+        (chaptersByMark[m.id]?.takeIf { it.isNotBlank() }
+            ?: detail?.let { ReaderModel.chapterTitle(it, m.section.toInt()) })
+            ?.takeIf { it != book.title }
 
     /** The marks in reading order, under their chapters. */
     fun chapters(marks: List<Mark> = this.marks): List<Pair<String, List<Mark>>> {
         val out = mutableListOf<Pair<String, MutableList<Mark>>>()
         for (m in marks.sortedWith(compareBy({ it.section }, { it.start.sentence }, { it.start.offset }))) {
-            val title = detail?.let { ReaderModel.chapterTitle(it, m.section.toInt()) } ?: book.title
+            val title = chapter(m) ?: book.title
             if (out.lastOrNull()?.first == title) out.last().second += m else out += title to mutableListOf(m)
         }
         return out
@@ -103,10 +115,105 @@ data class NotedBook(val book: BookSummary, val detail: BookDetail?, val marks: 
 
     companion object {
         fun load(library: Library, only: Set<String>? = null): List<NotedBook> =
-            library.books.filter { it.available && (only == null || it.id in only) }.mapNotNull { b ->
-                val marks = runCatching { library.core.marks(b.id) }.getOrDefault(emptyList())
-                if (marks.isEmpty()) null else NotedBook(b, runCatching { library.core.book(b.id) }.getOrNull(), marks)
+            loadIndexed(library.core, library.books, only)
+
+        /**
+         * Loads noted books from Core's persistent SQLite `mark_index` (`markIndexBooks` + `queryMarkIndex`),
+         * avoiding N+1 per-book `marks(bookId)` and `book(bookId)` calls.
+         */
+        internal fun loadIndexed(
+            core: YuyueCore,
+            books: List<BookSummary>,
+            only: Set<String>? = null,
+        ): List<NotedBook> {
+            val available = books
+                .filter { it.available && (only == null || it.id in only) }
+                .associateBy { it.id }
+            if (available.isEmpty()) return emptyList()
+
+            // Single-book fast path (e.g. reader export / per-book view).
+            if (only != null && only.size == 1) {
+                val bookId = only.first()
+                val book = available[bookId] ?: return emptyList()
+                val page = runCatching {
+                    core.queryMarkIndex(MarkIndexFilter(bookId = bookId, sort = MarkIndexSort.READING_ORDER))
+                }.getOrNull()
+                if (page != null) {
+                    if (page.items.isEmpty()) return emptyList()
+                    val chapters = HashMap<String, String>(page.items.size)
+                    val marks = ArrayList<Mark>(page.items.size)
+                    for (item in page.items) {
+                        marks += item.mark
+                        item.chapterTitle?.takeIf { it.isNotBlank() }?.let { chapters[item.mark.id] = it }
+                    }
+                    return listOf(NotedBook(book, null, marks, chapters))
+                }
+                return fallbackLoad(core, available)
+            }
+
+            // Full-library path: one aggregate book summary query + one indexed query.
+            val summaries = runCatching {
+                core.markIndexBooks(null, null, MarkNoteFilter.ALL)
+            }.getOrNull()
+            val page = runCatching {
+                core.queryMarkIndex(MarkIndexFilter(sort = MarkIndexSort.RECENT))
+            }.getOrNull()
+            if (summaries == null || page == null) return fallbackLoad(core, available)
+
+            val marksByBook = HashMap<String, MutableList<Mark>>()
+            val chaptersByBook = HashMap<String, MutableMap<String, String>>()
+            for (item in page.items) {
+                if (item.bookId !in available) continue
+                marksByBook.getOrPut(item.bookId) { mutableListOf() }.add(item.mark)
+                item.chapterTitle?.takeIf { it.isNotBlank() }?.let {
+                    chaptersByBook.getOrPut(item.bookId) { HashMap() }[item.mark.id] = it
+                }
+            }
+
+            return summaries.mapNotNull { summary ->
+                val book = available[summary.bookId] ?: return@mapNotNull null
+                val marks = marksByBook[summary.bookId]
+                if (marks.isNullOrEmpty()) return@mapNotNull null
+                NotedBook(book, null, marks, chaptersByBook[summary.bookId].orEmpty())
+            }
+        }
+
+        private fun fallbackLoad(
+            core: YuyueCore,
+            available: Map<String, BookSummary>,
+        ): List<NotedBook> =
+            available.values.mapNotNull { b ->
+                val marks = runCatching { core.marks(b.id) }.getOrDefault(emptyList())
+                if (marks.isEmpty()) null else NotedBook(b, runCatching { core.book(b.id) }.getOrNull(), marks)
             }.sortedByDescending { it.latest }
+
+        /**
+         * Global highlight & thought search via `queryMarkIndex` (multi-token match across book title,
+         * authors, chapter title, quote text, and thought text).
+         */
+        internal fun searchIndexed(
+            core: YuyueCore,
+            booksById: Map<String, BookSummary>,
+            query: String,
+            limit: Int = 60,
+        ): Pair<List<Triple<BookSummary, Mark, String?>>, Int> {
+            val trimmed = query.trim()
+            if (trimmed.isEmpty() || booksById.isEmpty()) return emptyList<Triple<BookSummary, Mark, String?>>() to 0
+            val page = runCatching {
+                core.queryMarkIndex(MarkIndexFilter(query = trimmed, sort = MarkIndexSort.RECENT, limit = 0u, offset = 0u))
+            }.getOrNull() ?: return emptyList<Triple<BookSummary, Mark, String?>>() to 0
+
+            val hits = ArrayList<Triple<BookSummary, Mark, String?>>(minOf(limit, page.items.size))
+            var total = 0
+            for (item in page.items) {
+                val book = booksById[item.bookId] ?: continue
+                total++
+                if (limit <= 0 || hits.size < limit) {
+                    hits += Triple(book, item.mark, item.chapterTitle)
+                }
+            }
+            return hits to total
+        }
 
         /** Markdown of the books' notes, chapter by chapter. */
         fun markdown(books: List<NotedBook>, title: String): String = buildString {

@@ -53,10 +53,15 @@ struct MacNotesView: View {
 
     struct BookNotes: Identifiable {
         let book: BookSummary
-        let detail: BookDetail?
         let marks: [Mark]
+        let chaptersByMarkID: [String: String]
+        let latest: Int64
         var id: String { book.id }
-        var latest: Int64 { marks.map(\.at).max() ?? 0 }
+
+        func chapterTitle(for mark: Mark) -> String? {
+            let title = chaptersByMarkID[mark.id]
+            return title?.isEmpty == false ? title : nil
+        }
     }
 
     var body: some View {
@@ -114,7 +119,7 @@ struct MacNotesView: View {
         .ignoresSafeArea(.container, edges: .top)
         .background(YYColor.bg)
         .yyHideWindowToolbarChrome()
-        .task(id: library.books.map(\.id)) { load() }
+        .task(id: library.books.map(\.id)) { await loadAsync() }
         .onReceive(NotificationCenter.default.publisher(for: .notesChanged)) { _ in load() }
         .onChange(of: byBook) {
             notesMarquee.itemFrames.removeAll()
@@ -183,12 +188,17 @@ struct MacNotesView: View {
     }
 
     private func load() {
-        notes = library.books.filter(\.available).compactMap { book in
-            guard let marks = try? library.core.marks(book: book.id), !marks.isEmpty else { return nil }
-            return BookNotes(book: book, detail: try? library.core.book(id: book.id), marks: marks)
+        Task { await loadAsync() }
+    }
+
+    private func loadAsync() async {
+        let core = library.core
+        let snapshot = library.books
+        let loaded = await MarkIndexStore.loadBooks(core: core, books: snapshot)
+        notes = loaded.map {
+            BookNotes(book: $0.book, marks: $0.marks, chaptersByMarkID: $0.chaptersByMarkID, latest: $0.latestAt)
         }
-        .sorted { $0.latest > $1.latest }
-        deck = Review(core: library.core)
+        deck = Review(core: core)
         #if DEBUG
         if UserDefaults.standard.bool(forKey: "debugReview"), !Self.debugShown {
             Self.debugShown = true
@@ -314,7 +324,7 @@ struct MacNotesView: View {
     }
 
     static func quote(_ n: BookNotes, _ mark: Mark) -> QuoteShare {
-        let chapter = n.detail?.chapterTitle(for: mark.section)
+        let chapter = n.chapterTitle(for: mark)
         return QuoteShare(text: mark.text, note: mark.note, title: n.book.title, author: n.book.author,
                           chapter: chapter == n.book.title ? nil : chapter, coverPath: n.book.coverPath)
     }
@@ -442,7 +452,7 @@ struct MacNotesView: View {
                                 HStack(spacing: 6) {
                                     BookCover(book: n.book).frame(width: 13)
                                     Text(n.book.title).font(.yy(size: 10.5, weight: .semibold)).foregroundStyle(YYColor.t2)
-                                    if let chapter = n.detail?.chapterTitle(for: mark.section), chapter != n.book.title {
+                                    if let chapter = n.chapterTitle(for: mark), chapter != n.book.title {
                                         Text("· \(chapter)").font(.yy(size: 10.5)).foregroundStyle(YYColor.t3)
                                     }
                                     Spacer()
@@ -660,7 +670,7 @@ struct MacNotesView: View {
             ($0.section, $0.start.sentence, $0.start.offset) < ($1.section, $1.start.sentence, $1.start.offset)
         }
         for m in marks {
-            let title = n.detail?.chapterTitle(for: m.section) ?? n.book.title
+            let title = n.chapterTitle(for: m) ?? n.book.title
             if out.last?.0 == title { out[out.count - 1].1.append(m) } else { out.append((title, [m])) }
         }
         return out

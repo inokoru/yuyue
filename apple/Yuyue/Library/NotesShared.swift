@@ -121,6 +121,148 @@ enum Notes {
     }
 }
 
+/// One book's highlights loaded from Core's persistent SQLite `mark_index` without N+1 scans.
+nonisolated struct IndexedBookNotes: Sendable {
+    let book: BookSummary
+    let marks: [Mark]
+    let chaptersByMarkID: [String: String]
+    let latestAt: Int64
+}
+
+/// Shared Apple (macOS + iOS) access to Core's global persistent `mark_index` APIs:
+/// `markIndexBooks`, `queryMarkIndex`, and `rebuildMarkIndex`.
+nonisolated enum MarkIndexStore {
+    static func loadBooksSync(
+        core: YuyueCore,
+        books: [BookSummary],
+        only ids: Set<String>? = nil
+    ) -> [IndexedBookNotes] {
+        let available = Dictionary(
+            books.filter { $0.available && (ids?.contains($0.id) ?? true) }.map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        guard !available.isEmpty else { return [] }
+
+        // Single-book fast path (e.g. PhoneBookNotes / per-book export): one targeted index query.
+        if let ids, ids.count == 1, let bookID = ids.first, let book = available[bookID] {
+            if let page = try? core.queryMarkIndex(filter: MarkIndexFilter(bookId: bookID, sort: .readingOrder)) {
+                guard !page.items.isEmpty else { return [] }
+                var marks: [Mark] = []
+                marks.reserveCapacity(page.items.count)
+                var chapters: [String: String] = [:]
+                var latest: Int64 = 0
+                for item in page.items {
+                    marks.append(item.mark)
+                    if let ch = item.chapterTitle, !ch.isEmpty {
+                        chapters[item.mark.id] = ch
+                    }
+                    if item.mark.at > latest { latest = item.mark.at }
+                }
+                return [IndexedBookNotes(book: book, marks: marks, chaptersByMarkID: chapters, latestAt: latest)]
+            }
+            return fallbackLoad(core: core, available: available)
+        }
+
+        // Full-library path: one aggregate book query + one flat index query, zero N+1 per-book scans.
+        guard let bookSummaries = try? core.markIndexBooks(query: nil, style: nil, noteFilter: .all),
+              let page = try? core.queryMarkIndex(filter: MarkIndexFilter(sort: .recent)) else {
+            return fallbackLoad(core: core, available: available)
+        }
+
+        var marksByBook: [String: [Mark]] = [:]
+        var chaptersByBook: [String: [String: String]] = [:]
+        for item in page.items {
+            guard available[item.bookId] != nil else { continue }
+            marksByBook[item.bookId, default: []].append(item.mark)
+            if let ch = item.chapterTitle, !ch.isEmpty {
+                chaptersByBook[item.bookId, default: [:]][item.mark.id] = ch
+            }
+        }
+
+        var out: [IndexedBookNotes] = []
+        out.reserveCapacity(bookSummaries.count)
+        for summary in bookSummaries {
+            guard let book = available[summary.bookId],
+                  let marks = marksByBook[summary.bookId],
+                  !marks.isEmpty else { continue }
+            out.append(IndexedBookNotes(
+                book: book,
+                marks: marks,
+                chaptersByMarkID: chaptersByBook[summary.bookId] ?? [:],
+                latestAt: summary.latestAt
+            ))
+        }
+        return out
+    }
+
+    @concurrent nonisolated static func loadBooks(
+        core: YuyueCore,
+        books: [BookSummary],
+        only ids: Set<String>? = nil
+    ) async -> [IndexedBookNotes] {
+        loadBooksSync(core: core, books: books, only: ids)
+    }
+
+    static func searchNotes(
+        core: YuyueCore,
+        booksByID: [String: BookSummary],
+        query: String,
+        limit: Int
+    ) -> (items: [(book: BookSummary, mark: Mark, chapter: String?)], total: Int) {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !booksByID.isEmpty else { return ([], 0) }
+        // Request the full matching set when filtering against local available books so
+        // unavailable/record-only entries never skew total count or truncate available hits.
+        let filter = MarkIndexFilter(query: trimmed, sort: .recent, limit: 0, offset: 0)
+        guard let page = try? core.queryMarkIndex(filter: filter) else { return ([], 0) }
+        var matched: [(BookSummary, Mark, String?)] = []
+        var total = 0
+        for item in page.items {
+            guard let book = booksByID[item.bookId] else { continue }
+            total += 1
+            if limit <= 0 || matched.count < limit {
+                matched.append((book, item.mark, item.chapterTitle))
+            }
+        }
+        return (matched, total)
+    }
+
+    static func totalAvailableNotes(core: YuyueCore, booksByID: [String: BookSummary]) -> Int {
+        guard !booksByID.isEmpty,
+              let summaries = try? core.markIndexBooks(query: nil, style: nil, noteFilter: .all) else {
+            return 0
+        }
+        return summaries.reduce(0) { acc, item in
+            booksByID[item.bookId] != nil ? acc + Int(item.totalMarks) : acc
+        }
+    }
+
+    @concurrent nonisolated static func rebuild(core: YuyueCore) async -> UInt32? {
+        try? core.rebuildMarkIndex()
+    }
+
+    private static func fallbackLoad(
+        core: YuyueCore,
+        available: [String: BookSummary]
+    ) -> [IndexedBookNotes] {
+        available.values.compactMap { book in
+            guard let marks = try? core.marks(book: book.id), !marks.isEmpty else { return nil }
+            let detail = try? core.book(id: book.id)
+            var chapters: [String: String] = [:]
+            if let detail {
+                for m in marks {
+                    if let ch = detail.chapterTitle(for: m.section), !ch.isEmpty {
+                        chapters[m.id] = ch
+                    }
+                }
+            }
+            let latest = marks.map(\.at).max() ?? 0
+            return IndexedBookNotes(book: book, marks: marks, chaptersByMarkID: chapters, latestAt: latest)
+        }
+        .sorted { $0.latestAt > $1.latestAt }
+    }
+}
+
 /// Visual 3×2 highlight style picker popover (fill swatches on row 1, editorial line glyphs on row 2),
 /// matching the prototype and reader swatches across macOS and iOS.
 struct BatchMarkStylePicker: View {

@@ -90,8 +90,8 @@ final class QuickSearch {
     @ObservationIgnored private let library: Library
     @ObservationIgnored private var vocab: [VocabWord] = []
     @ObservationIgnored private var books: [BookSummary] = []
+    @ObservationIgnored private var booksByID: [String: BookSummary] = [:]
     @ObservationIgnored private var details: [String: BookDetail] = [:]
-    @ObservationIgnored private var marks: [String: [Mark]] = [:]
     @ObservationIgnored private var finding: Task<Void, Never>?
     @ObservationIgnored private let many: Bool
     @ObservationIgnored private var loaded = false
@@ -105,31 +105,30 @@ final class QuickSearch {
         self.query = initialQuery
         limit = many ? (40, 60, 60) : (4, 4, 3)
         books = library.books.filter(\.available)
+        booksByID = Dictionary(books.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         find(scheduleFullText: false)
     }
 
-    /// Reads contents, notes and words off the main thread, then searches again with them.
+    /// Reads contents and words off the main thread, then searches again with them.
+    /// Highlights and thoughts are queried directly from Core's persistent `mark_index`.
     func prepare() async {
         guard !loaded else { return }
         loaded = true
-        (details, marks, vocab) = await Self.read(core: library.core, books: books.map(\.id), words: many)
+        (details, vocab) = await Self.read(core: library.core, books: books.map(\.id), words: many)
         if !query.trimmingCharacters(in: .whitespaces).isEmpty { find() }
     }
 
-    @concurrent nonisolated private static func read(core: YuyueCore, books: [String], words: Bool) async -> ([String: BookDetail], [String: [Mark]], [VocabWord]) {
+    @concurrent nonisolated private static func read(core: YuyueCore, books: [String], words: Bool) async -> ([String: BookDetail], [VocabWord]) {
         var details: [String: BookDetail] = [:]
-        var marks: [String: [Mark]] = [:]
         for id in books {
             details[id] = try? core.book(id: id)
-            marks[id] = (try? core.marks(book: id)) ?? []
         }
-        return (details, marks, words ? ((try? core.words()) ?? []) : [])
+        return (details, words ? ((try? core.words()) ?? []) : [])
     }
 
     var allNotes: Int {
         if let noteTotal { return noteTotal }
-        let counts = (try? library.core.markCounts()) ?? [:]
-        let n = books.reduce(0) { $0 + Int(counts[$1.id] ?? 0) }
+        let n = MarkIndexStore.totalAvailableNotes(core: library.core, booksByID: booksByID)
         noteTotal = n
         return n
     }
@@ -168,13 +167,9 @@ final class QuickSearch {
         }
         titles = Array(t.prefix(limit.titles))
 
-        let n = books.flatMap { book in
-            (marks[book.id] ?? []).filter { $0.text.localizedCaseInsensitiveContains(q) || ($0.note?.localizedCaseInsensitiveContains(q) ?? false) }
-                .map { NoteHit(book: book, mark: $0, chapter: details[book.id]?.chapterTitle(for: $0.section)) }
-        }
-        .sorted { $0.mark.at > $1.mark.at }
-        noteCount = n.count
-        notes = Array(n.prefix(limit.notes))
+        let foundNotes = MarkIndexStore.searchNotes(core: library.core, booksByID: booksByID, query: q, limit: limit.notes)
+        noteCount = foundNotes.total
+        notes = foundNotes.items.map { NoteHit(book: $0.book, mark: $0.mark, chapter: $0.chapter ?? details[$0.book.id]?.chapterTitle(for: $0.mark.section)) }
         words = vocab.filter { $0.word.localizedCaseInsensitiveContains(q) || ($0.meaning?.localizedCaseInsensitiveContains(q) ?? false) }
 
         guard scheduleFullText else { return }

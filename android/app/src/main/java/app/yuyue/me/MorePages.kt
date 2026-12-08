@@ -212,6 +212,8 @@ fun StoragePage(library: Library) {
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var version by remember { mutableIntStateOf(0) }
     var usage by remember { mutableStateOf<Usage?>(null) }
+    var rebuildingIndex by remember { mutableStateOf(false) }
+    var rebuiltMarkCount by remember { mutableStateOf<Int?>(null) }
     LaunchedEffect(version, library.books) {
         try {
             usage = withContext(Dispatchers.IO) { measure(library) }
@@ -321,6 +323,27 @@ fun StoragePage(library: Library) {
         YYGroup {
             row { DetailRow(t("书伴问答缓存 · %@", size(u?.companion ?: 0)), t("同章节重复提问直接读取本地缓存，不重复调用模型")) }
             row { DestructiveRow(t("清理"), enabled = (u?.companion ?: 0) > 0) { asking = "companion" } }
+        }
+        Spacer(Modifier.height(YY.s(12)))
+        YYGroup {
+            row {
+                val idxTitle = rebuiltMarkCount?.let { t("笔记搜索索引 · 已索引 %lld 条", it) } ?: t("笔记搜索索引")
+                DetailRow(idxTitle, t("用于加速全部笔记列表与全局搜索；若章节名或条目未同步，可手动重建")) {
+                    YYButton(t("重建索引"), ButtonKind.Raised, ButtonSize.Small, enabled = !rebuildingIndex) {
+                        rebuildingIndex = true
+                        scope.launch {
+                            val count = withContext(Dispatchers.IO) {
+                                runCatching { library.core.rebuildMarkIndex().toInt() }.getOrNull()
+                            }
+                            if (count != null) {
+                                rebuiltMarkCount = count
+                                library.notesChanged()
+                            }
+                            rebuildingIndex = false
+                        }
+                    }
+                }
+            }
         }
         when (asking) {
             "deleted" -> ConfirmDialog(t("清空最近删除的 %lld 本书？", deleted.size), t("清空后文件将彻底删除，无法恢复。"), t("立即清空"),
