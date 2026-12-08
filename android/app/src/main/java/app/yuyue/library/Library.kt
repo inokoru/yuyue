@@ -244,7 +244,6 @@ class Library(private val context: Context) {
     fun setTag(book: BookSummary, tag: String, on: Boolean) = run { core.setTag(book.id, tag, on) }
     /** 加一本书: only the title is needed. */
     fun addRecordBook(title: String, status: uniffi.yuyue_core.ReadingStatus) = run { core.addRecordBook(title, emptyList(), status) }
-    fun setManualProgress(book: BookSummary, unit: uniffi.yuyue_core.ProgressUnit, value: Int, total: Int) = run { core.setManualProgress(book.id, unit, value.toUInt(), total.toUInt()) }
     /** 只删文件，留下记录. */
     fun keepRecordOnly(book: BookSummary) = run { core.keepRecordOnly(book.id) }
 

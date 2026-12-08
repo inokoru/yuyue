@@ -789,8 +789,7 @@ struct WalkthroughRegressionTests {
                 rating: nil,
                 comment: nil,
                 tags: [],
-                startedAt: nil,
-                manual: nil
+                startedAt: nil
             )
         }
 
@@ -1674,8 +1673,7 @@ struct WalkthroughRegressionTests {
             rating: nil,
             comment: nil,
             tags: [],
-            startedAt: nil,
-            manual: nil
+            startedAt: nil
         )
 
         var openedIntents: [Library.OpenIntent?] = []
@@ -1812,8 +1810,7 @@ struct WalkthroughRegressionTests {
             rating: nil,
             comment: nil,
             tags: [],
-            startedAt: nil,
-            manual: nil
+            startedAt: nil
         )
 
         var toggledReadingCard = 0

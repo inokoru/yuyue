@@ -5,7 +5,6 @@ import app.yuyue.t
 import uniffi.yuyue_core.BookDetail
 import uniffi.yuyue_core.BookSummary
 import uniffi.yuyue_core.Position
-import uniffi.yuyue_core.ProgressUnit
 import uniffi.yuyue_core.ReadingStatus
 import uniffi.yuyue_core.SectionKind
 import java.text.Collator
@@ -55,7 +54,7 @@ val BookSummary.restLine: String
 
 /** Anything kept about it beyond the file: what 删除 has to ask about. */
 val BookSummary.hasRecord: Boolean
-    get() = rating != null || comment != null || tags.isNotEmpty() || status == ReadingStatus.FINISHED || status == ReadingStatus.PAUSED || status == ReadingStatus.DROPPED || manual != null
+    get() = rating != null || comment != null || tags.isNotEmpty() || status == ReadingStatus.FINISHED || status == ReadingStatus.PAUSED || status == ReadingStatus.DROPPED
 
 /** How 进度 lists the books in one status. */
 enum class BookSort(val key: String) {
@@ -67,7 +66,7 @@ enum class BookSort(val key: String) {
         }
 
     fun sorted(books: List<BookSummary>): List<BookSummary> {
-        fun touched(b: BookSummary) = maxOf(b.openedAt ?: 0, b.manual?.at ?: 0, b.finishedAt ?: 0, b.addedAt)
+        fun touched(b: BookSummary) = maxOf(b.openedAt ?: 0, b.finishedAt ?: 0, b.addedAt)
         val collator = Collator.getInstance()
         return when (this) {
             Recent -> books.sortedByDescending(::touched)

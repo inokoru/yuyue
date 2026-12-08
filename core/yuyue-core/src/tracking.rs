@@ -1,9 +1,8 @@
 //! 书的记录: what the reader keeps about a book besides reading it — a score, a line of their
-//! own, tags — and books kept only as a record (a paper book, one read elsewhere), whose
-//! progress is noted by hand.
+//! own, tags — and books kept only as a record (a paper book, one read elsewhere).
 //!
 //! Registers: `book/<id>` · `rating` (1–5), `comment`, `record` (no files: only the record is
-//! kept), `manual` (the progress noted by hand); `tag/<book>/<tag>` · `on`, one register per
+//! kept); `tag/<book>/<tag>` · `on`, one register per
 //! pair as collection membership is, so tags added on two devices both survive a sync.
 
 use std::collections::BTreeMap;
@@ -14,80 +13,6 @@ use crate::api::{BookSummary, YuyueCore, lock, now_ms};
 use crate::error::{CoreError, Result};
 use crate::shelf::ReadingStatus;
 use crate::store::Store;
-
-/// What a hand-noted position counts in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
-pub enum ProgressUnit {
-    Page,
-    Percent,
-    Chapter,
-}
-
-impl ProgressUnit {
-    fn key(self) -> &'static str {
-        match self {
-            ProgressUnit::Page => "page",
-            ProgressUnit::Percent => "percent",
-            ProgressUnit::Chapter => "chapter",
-        }
-    }
-
-    fn from_key(key: &str) -> Option<Self> {
-        Some(match key {
-            "page" => ProgressUnit::Page,
-            "percent" => ProgressUnit::Percent,
-            "chapter" => ProgressUnit::Chapter,
-            _ => return None,
-        })
-    }
-
-    /// How far one tap of “+” goes before the reader has shown otherwise.
-    fn first_step(self) -> u32 {
-        match self {
-            ProgressUnit::Page => 10,
-            ProgressUnit::Percent => 5,
-            ProgressUnit::Chapter => 1,
-        }
-    }
-
-    /// The longest step “+” learns. A bigger jump is catching up, not a sitting's reading.
-    fn longest_step(self) -> u32 {
-        match self {
-            ProgressUnit::Page => 50,
-            ProgressUnit::Percent => 20,
-            ProgressUnit::Chapter => 3,
-        }
-    }
-}
-
-/// 读到 148 / 320 页: progress noted by hand, for a book read somewhere the app can't see.
-#[derive(Clone, Debug, PartialEq, uniffi::Record)]
-pub struct ManualProgress {
-    pub unit: ProgressUnit,
-    pub value: u32,
-    /// Pages or chapters in all; 100 for a percentage. 0 while unknown.
-    pub total: u32,
-    /// What “+” adds: the last step the reader took forward.
-    pub step: u32,
-    pub at: i64,
-}
-
-impl ManualProgress {
-    pub(crate) fn fraction(&self) -> f64 {
-        if self.total == 0 { 0.0 } else { (self.value as f64 / self.total as f64).min(1.0) }
-    }
-}
-
-pub(crate) fn manual_of(fields: &BTreeMap<String, Value>) -> Option<ManualProgress> {
-    let m = fields.get("manual")?;
-    Some(ManualProgress {
-        unit: ProgressUnit::from_key(m["unit"].as_str()?)?,
-        value: m["value"].as_u64().unwrap_or(0) as u32,
-        total: m["total"].as_u64().unwrap_or(0) as u32,
-        step: m["step"].as_u64().unwrap_or(0) as u32,
-        at: m["at"].as_i64().unwrap_or(0),
-    })
-}
 
 pub(crate) fn rating_of(fields: &BTreeMap<String, Value>) -> Option<u8> {
     fields.get("rating").and_then(Value::as_u64).filter(|r| (1..=5).contains(r)).map(|r| r as u8)
@@ -233,49 +158,6 @@ impl YuyueCore {
         out.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
         Ok(out.into_iter().map(|(_, t)| t).collect())
     }
-
-    /// 读到 148 / 320 页: notes how far a book kept as a record has got. Going forward
-    /// remembers the step for “+”; a book still 想读 moves to 在读. Reaching the end doesn't
-    /// make it 读过: the app asks.
-    pub fn set_manual_progress(&self, book: String, unit: ProgressUnit, value: u32, total: u32) -> Result<ManualProgress> {
-        self.book_dir(&book)?;
-        let entity = format!("book/{book}");
-        let (before, status) = {
-            let store = lock(&self.store);
-            let fields = store.fields(&entity)?;
-            if fields.is_empty() {
-                return Err(CoreError::not_found("book"));
-            }
-            (manual_of(&fields), crate::shelf::status(&fields, 0.0))
-        };
-        let total = if unit == ProgressUnit::Percent { 100 } else { total };
-        let value = if total > 0 { value.min(total) } else { value };
-        let step = match &before {
-            Some(b) if b.unit == unit && value > b.value && value - b.value <= unit.longest_step() => value - b.value,
-            Some(b) if b.unit == unit && b.step > 0 => b.step,
-            _ => unit.first_step(),
-        };
-        let m = ManualProgress { unit, value, total, step, at: now_ms() };
-        lock(&self.store).set(
-            &entity,
-            "manual",
-            json!({ "unit": unit.key(), "value": m.value, "total": m.total, "step": m.step, "at": m.at }),
-        )?;
-        if status == ReadingStatus::Want && value > 0 {
-            self.set_status(book, ReadingStatus::Reading)?;
-        }
-        Ok(m)
-    }
-
-    /// “+20 页”: one step further.
-    pub fn step_manual_progress(&self, book: String) -> Result<ManualProgress> {
-        let fields = lock(&self.store).fields(&format!("book/{book}"))?;
-        let m = manual_of(&fields).ok_or_else(|| CoreError::not_found("progress"))?;
-        let step = if m.step > 0 { m.step } else { m.unit.first_step() };
-        let next = self.set_manual_progress(book, m.unit, m.value.saturating_add(step), m.total)?;
-        // The step stays what it was, not what this tap made it.
-        Ok(next)
-    }
 }
 
 #[cfg(test)]
@@ -349,34 +231,18 @@ mod tests {
     }
 
     #[test]
-    fn paper_book_and_hand_noted_progress() {
+    fn paper_book_record() {
         let dir = temp("paper");
         let core = YuyueCore::open(dir.clone(), "iPhone".into(), "ios".into()).unwrap();
         assert!(core.add_record_book("  ".into(), vec![], ReadingStatus::Want).is_err());
         let b = core.add_record_book(" 我与地坛 ".into(), vec!["史铁生".into()], ReadingStatus::Want).unwrap();
         assert_eq!((b.title.as_str(), b.record, b.available, b.status), ("我与地坛", true, false, ReadingStatus::Want));
+        assert_eq!(b.progress, 0.0);
 
-        let m = core.set_manual_progress(b.id.clone(), ProgressUnit::Page, 20, 320).unwrap();
-        assert_eq!((m.value, m.step), (20, 10));
-        assert_eq!(find(&core, &b.id).status, ReadingStatus::Reading, "noting progress begins it");
-        let m = core.set_manual_progress(b.id.clone(), ProgressUnit::Page, 40, 320).unwrap();
-        assert_eq!(m.step, 20, "a sitting's reading becomes the step");
-        let m = core.step_manual_progress(b.id.clone()).unwrap();
-        assert_eq!((m.value, m.step), (60, 20));
-        // Catching up a long way, or going back, keeps the step.
-        let m = core.set_manual_progress(b.id.clone(), ProgressUnit::Page, 148, 320).unwrap();
-        assert_eq!(m.step, 20);
-        let m = core.set_manual_progress(b.id.clone(), ProgressUnit::Page, 140, 320).unwrap();
-        assert_eq!(m.step, 20);
-        let s = find(&core, &b.id);
-        assert!((s.progress - 140.0 / 320.0).abs() < 1e-9);
-        assert_eq!(s.manual.unwrap().total, 320);
-        // Past the end stops at the end, and doesn't finish it.
-        core.set_manual_progress(b.id.clone(), ProgressUnit::Page, 999, 320).unwrap();
-        assert_eq!(find(&core, &b.id).status, ReadingStatus::Reading);
-
-        let p = core.set_manual_progress(b.id.clone(), ProgressUnit::Percent, 30, 0).unwrap();
-        assert_eq!((p.total, p.step), (100, 5));
+        core.set_status(b.id.clone(), ReadingStatus::Reading).unwrap();
+        let reading = find(&core, &b.id);
+        assert_eq!(reading.status, ReadingStatus::Reading);
+        assert!(reading.started_at.is_some());
 
         let later = core.add_record_book("边城".into(), vec![], ReadingStatus::Finished).unwrap();
         assert_eq!(later.status, ReadingStatus::Finished);

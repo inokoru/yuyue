@@ -212,9 +212,6 @@ pub struct BookSummary {
     /// When it was begun.
     #[uniffi(default = None)]
     pub started_at: Option<i64>,
-    /// Progress noted by hand (a book kept as a record).
-    #[uniffi(default = None)]
-    pub manual: Option<crate::tracking::ManualProgress>,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -1546,12 +1543,7 @@ impl YuyueCore {
     ) -> BookSummary {
         let record = crate::tracking::is_record(&fields);
         let text = |k: &str| fields.get(k).and_then(Value::as_str).map(str::to_string);
-        let manual = crate::tracking::manual_of(&fields);
-        let progress = match (&manual, &latest) {
-            (Some(m), _) if record || latest.is_none() => m.fraction(),
-            (_, Some(p)) => p.fraction,
-            _ => 0.0,
-        };
+        let progress = latest.as_ref().map_or(0.0, |p| p.fraction);
         let page = latest
             .as_ref()
             .filter(|p| manifest.as_ref().and_then(|m| m.sections.get(p.position.section as usize)).is_some_and(|s| s.pages > 0))
@@ -1601,7 +1593,6 @@ impl YuyueCore {
             comment: text("comment"),
             tags,
             started_at: fields.get("startedAt").and_then(Value::as_i64),
-            manual,
         }
     }
 

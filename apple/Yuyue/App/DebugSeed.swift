@@ -273,8 +273,6 @@ extension Library {
             for t in p.3 { try? core.setTag(book: book.id, tag: t, on: true) }
         }
         if let paper = try? core.addRecordBook(title: "我与地坛", authors: ["史铁生"], status: .reading) {
-            _ = try? core.setManualProgress(book: paper.id, unit: .page, value: 128, total: 320)
-            _ = try? core.setManualProgress(book: paper.id, unit: .page, value: 148, total: 320)
             try? core.setRating(book: paper.id, rating: 4)
             try? core.setComment(book: paper.id, comment: "死是一件不必急于求成的事。")
         }
@@ -292,19 +290,13 @@ extension Library {
         var book2ID: String?
         if books.isEmpty {
             if let b1 = try? core.addRecordBook(title: "红楼梦", authors: ["曹雪芹"], status: .reading) {
-                _ = try? core.setManualProgress(book: b1.id, unit: .page, value: 156, total: 340)
                 book1ID = b1.id
             }
             if let b2 = try? core.addRecordBook(title: "背影", authors: ["朱自清"], status: .reading) {
-                _ = try? core.setManualProgress(book: b2.id, unit: .page, value: 98, total: 350)
                 book2ID = b2.id
             }
-            if let b3 = try? core.addRecordBook(title: "Pride and Prejudice", authors: ["Jane Austen"], status: .reading) {
-                _ = try? core.setManualProgress(book: b3.id, unit: .page, value: 48, total: 368)
-            }
-            if let b4 = try? core.addRecordBook(title: "The Great Gatsby", authors: ["F. Scott Fitzgerald"], status: .reading) {
-                _ = try? core.setManualProgress(book: b4.id, unit: .page, value: 4, total: 15)
-            }
+            _ = try? core.addRecordBook(title: "Pride and Prejudice", authors: ["Jane Austen"], status: .reading)
+            _ = try? core.addRecordBook(title: "The Great Gatsby", authors: ["F. Scott Fitzgerald"], status: .reading)
             reload()
         } else {
             book1ID = books.first?.id

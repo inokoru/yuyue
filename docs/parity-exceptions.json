@@ -184,11 +184,6 @@
       "missing": ["mac", "ios", "android"],
       "reason": "Section script inspection API is currently only called in Windows drama dialogs."
     },
-    "set_manual_progress": {
-      "category": "tracked_gap",
-      "missing": ["windows"],
-      "reason": "Manual reading progress API for record-only/paper books is wrapped on Apple/Android but missing on Windows."
-    },
     "source_file": {
       "category": "platform_only",
       "missing": ["ios", "android"],
@@ -203,11 +198,6 @@
       "category": "tracked_gap",
       "missing": ["mac", "ios", "windows"],
       "reason": "Measured voice-print gender caching is currently wired on Android only."
-    },
-    "step_manual_progress": {
-      "category": "cli_or_internal",
-      "missing": ["mac", "ios", "android", "windows"],
-      "reason": "Exported manual-progress increment helper currently unused by any native UI."
     },
     "word_counts": {
       "category": "tracked_gap",

@@ -58,8 +58,7 @@ struct SyncCellularTests {
             rating: nil,
             comment: nil,
             tags: [],
-            startedAt: nil,
-            manual: nil
+            startedAt: nil
         )
     }
 

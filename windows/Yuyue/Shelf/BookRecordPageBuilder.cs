@@ -244,7 +244,6 @@ public sealed class BookRecordPageBuilder
     {
         long t = b.AddedAt;
         if (b.OpenedAt is long oa && oa > t) t = oa;
-        if (b.Manual?.At is long ma && ma > t) t = ma;
         if (b.FinishedAt is long fa && fa > t) t = fa;
         return t;
     }

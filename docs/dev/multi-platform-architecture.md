@@ -113,9 +113,9 @@
 | 桥接消息（16 种 Schema 类型） | 16 / 16 | 16 / 16 | 14 / 16 | 15 / 16 |
 | [docs/parity.yaml](../parity.yaml)（38 项功能） | 37 done / 1 partial | 36 done / 1 partial / 1 N/A | 36 done / 1 partial / 1 N/A | 34 done / 3 partial / 1 N/A |
 
-说明：全仓非四端齐平的 61 项接口已按类别显式登记在 [docs/parity-exceptions.json](../parity-exceptions.json) 并由 CI 强检（`platform_only`: 20、`equivalent_api`: 9、`cli_or_internal`: 9、`tracked_gap`: 23）：
+说明：全仓非四端齐平的 59 项接口已按类别显式登记在 [docs/parity-exceptions.json](../parity-exceptions.json) 并由 CI 强检（`platform_only`: 20、`equivalent_api`: 9、`cli_or_internal`: 8、`tracked_gap`: 22）：
 - **平台特性路径差异（`platform_only`）**：macOS/Windows 的本地路径与 ZIP 关联（`link_book` / `link_zip_entry` / `source_file`）与局域网录音发送端 vs Android SAF 外链（`link_external_book` / `materialize_cache_path`）、移动端竖向胶囊拖拽计算（`capsule_*`）、桌面右键 `context` 消息等。
-- **已知真实跨端欠账（`tracked_gap`，23 项）**：每章摘要（`chapter_summaries` / `yy.setChapterSummary` / `chapterSummary` 仅 Apple）、多书研究笔记与撤权（`companion_research_*` 仅 Windows 包装未接 UI）、`book_has_dialogue` / `set_manual_progress`（缺 Windows）、`word_counts`（仅 Mac）、`yy.markRect` / `yy.select`（缺 Android）等。
+- **已知真实跨端欠账（`tracked_gap`，22 项）**：每章摘要（`chapter_summaries` / `yy.setChapterSummary` / `chapterSummary` 仅 Apple）、多书研究笔记与撤权（`companion_research_*` 仅 Windows 包装未接 UI）、`book_has_dialogue`（缺 Windows）、`word_counts`（仅 Mac）、`yy.markRect` / `yy.select`（缺 Android）等。
 
 ---
 

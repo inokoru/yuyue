@@ -486,10 +486,6 @@ final class Library {
         return made
     }
 
-    func setManualProgress(_ book: BookSummary, _ unit: ProgressUnit, value: UInt32, total: UInt32) {
-        run { _ = try core.setManualProgress(book: book.id, unit: unit, value: value, total: total) }
-    }
-
     /// 只删文件，留下记录.
     func keepRecordOnly(_ book: BookSummary) {
         closeOpenBook(book.id)

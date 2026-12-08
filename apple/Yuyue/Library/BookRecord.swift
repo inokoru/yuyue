@@ -71,7 +71,7 @@ extension BookSummary {
 
     /// Anything kept about it beyond the file: what 删除 has to ask about.
     var hasRecord: Bool {
-        rating != nil || comment != nil || !tags.isEmpty || status == .finished || status == .paused || status == .dropped || manual != nil
+        rating != nil || comment != nil || !tags.isEmpty || status == .finished || status == .paused || status == .dropped
     }
 }
 
@@ -164,7 +164,7 @@ enum BookSort: String, CaseIterable {
     }
 
     func sorted(_ books: [BookSummary]) -> [BookSummary] {
-        let touched = { (b: BookSummary) in max(b.openedAt ?? 0, b.manual?.at ?? 0, b.finishedAt ?? 0, b.addedAt) }
+        let touched = { (b: BookSummary) in max(b.openedAt ?? 0, b.finishedAt ?? 0, b.addedAt) }
         return switch self {
         case .recent: books.sorted { touched($0) > touched($1) }
         case .added: books.sorted { $0.addedAt > $1.addedAt }
@@ -649,13 +649,10 @@ struct BookRecordCard: View {
         }
     }
 
-    /// 还剩约 8 小时 — 昨天记的
+    /// 还剩约 8 小时
     private var leftLine: String {
         switch book.status {
         case .reading, .paused, .dropped:
-            if book.record {
-                return book.manual.map { BookSummary.ago($0.at) + String(localized: "记的") } ?? ""
-            }
             return book.progress > 0 ? book.remaining : ""
         case .want:
             return BookSummary.ago(book.addedAt) + String(localized: "加的")
@@ -665,7 +662,7 @@ struct BookRecordCard: View {
     }
 }
 
-/// Compact 24pt action button inside BookRecordCard (接着读 / 开始读 / 记进度 / 打分).
+/// Compact 24pt action button inside BookRecordCard (接着读 / 开始读 / 打分).
 private struct CompactCardButton: ButtonStyle {
     var main: Bool
     @State private var hover = false

@@ -639,7 +639,8 @@ struct BookRecordPage: View {
             out.append(LogLine(id: "marks-\(day.timeIntervalSince1970)", at: Int64(day.timeIntervalSince1970 * 1000) + 1, text: String(localized: "划了 \(list.count) 句")))
         }
         if let f = book.finishedAt { out.append(LogLine(id: "done", at: f, text: String(localized: "读完"), bold: book.rating.map { String(repeating: "★", count: Int($0)) } ?? "")) }
-        if book.status == .paused || book.status == .dropped, let at = book.openedAt ?? book.manual?.at {
+        if book.status == .paused || book.status == .dropped {
+            let at = book.openedAt ?? book.startedAt ?? book.addedAt
             out.append(LogLine(id: "status", at: at + 1, text: book.status.name))
         }
         return out.sorted { $0.at > $1.at }
