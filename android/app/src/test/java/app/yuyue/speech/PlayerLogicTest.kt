@@ -382,4 +382,30 @@ class PlayerLogicTest {
             ),
         )
     }
+
+    @Test
+    fun smartRewindUsesCoreRuleAndRespectsStepModeAndHeardDuration() {
+        // Continuous mode paused ≥ 90s rewinds: replay current if ≥ 2s heard, else step back one sentence.
+        assertEquals(
+            Player.SmartRewindTarget.ReplayCurrent,
+            Player.smartRewindTarget(stepMode = false, enabled = true, pausedSeconds = 90.0, heardSeconds = 2.0),
+        )
+        assertEquals(
+            Player.SmartRewindTarget.PreviousSentence,
+            Player.smartRewindTarget(stepMode = false, enabled = true, pausedSeconds = 180.0, heardSeconds = 1.2),
+        )
+        // Short pauses, disabled pref, or step-by-sentence mode must never smart-rewind.
+        assertEquals(
+            Player.SmartRewindTarget.None,
+            Player.smartRewindTarget(stepMode = false, enabled = true, pausedSeconds = 89.9, heardSeconds = 0.0),
+        )
+        assertEquals(
+            Player.SmartRewindTarget.None,
+            Player.smartRewindTarget(stepMode = false, enabled = false, pausedSeconds = 300.0, heardSeconds = 0.0),
+        )
+        assertEquals(
+            Player.SmartRewindTarget.None,
+            Player.smartRewindTarget(stepMode = true, enabled = true, pausedSeconds = 300.0, heardSeconds = 0.0),
+        )
+    }
 }

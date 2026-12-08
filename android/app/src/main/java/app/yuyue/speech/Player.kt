@@ -32,6 +32,7 @@ import uniffi.yuyue_core.StepEndOutcome
 import uniffi.yuyue_core.YuyueCore
 import uniffi.yuyue_core.playbackAfterSentenceEnd
 import uniffi.yuyue_core.playbackControlAction
+import uniffi.yuyue_core.playbackShouldSmartRewind
 
 /**
  * Reads a book aloud one sentence at a time, for every voice alike, as on
@@ -119,6 +120,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
             if (v == stepModeState.value) return
             stepModeState.value = v
             Prefs.set(STEP_MODE_KEY, v)
+            onStepModeChanged?.invoke(v)
             if (v) {
                 if (state == State.Playing || state == State.Loading) {
                     pruneStagedForStepMode()
@@ -134,6 +136,8 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
     /** True when paused cleanly at the end of a completed sentence (step-by-sentence mode). */
     var pausedAtSentenceEnd by mutableStateOf(false)
         private set
+    private var pausedAtMs = 0L
+    private var pausedHeardSec = 0.0
     private var lastCompletedDurationMs = 0.0
     private var preRenderedNext: Line? = null
     private var lastPlayedLine: Line? = null
@@ -219,6 +223,9 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
     private var shake: ShakeWatch? = null
     var onStop: (() -> Unit)? = null
     var onSleep: ((Spot) -> Unit)? = null
+    var onStepModeChanged: ((Boolean) -> Unit)? = null
+    /** Fires when Smart Rewind rewinds playback after a long pause in continuous mode. */
+    var onSmartRewind: ((Spot) -> Unit)? = null
 
     private val scope: CoroutineScope = MainScope()
     private val main = Handler(Looper.getMainLooper())
@@ -310,6 +317,8 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         trackRecoveries = 0
         pausedForFocus = false
         pausedAtSentenceEnd = false
+        pausedAtMs = 0L
+        pausedHeardSec = 0.0
         (sleep as? Sleep.Until)?.let { if (System.currentTimeMillis() >= it.at) sleep = Sleep.Off }
         val cachedCurrent = queued.firstOrNull { it.extra == null && it.canReplay } ?: lastPlayedLine
         val nextCandidate = preRenderedNext?.takeIf { it.canReplay }
@@ -392,6 +401,8 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         missingVoice = null
         thermalNotice = null
         pausedAtSentenceEnd = false
+        pausedAtMs = 0L
+        pausedHeardSec = 0.0
         reset()
         startWord = null
         val start = first(Spot(from.section.toInt(), from.sentence.toInt()))
@@ -422,6 +433,8 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         rendering?.cancel()
         rendering = null
         main.removeCallbacks(watch)
+        pausedHeardSec = currentHeardSeconds()
+        pausedAtMs = SystemClock.elapsedRealtime()
         runCatching { track?.pause() }
         pausedAtSentenceEnd = false
         state = State.Paused
@@ -438,10 +451,35 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
     fun resume() {
         if (state != State.Paused) return
         pausedForFocus = false
+        val lastPauseMs = pausedAtMs
+        val heardSec = pausedHeardSec
+        pausedAtMs = 0L
+        pausedHeardSec = 0.0
         (sleep as? Sleep.Until)?.let { if (System.currentTimeMillis() >= it.at) sleep = Sleep.Off }
         if (pausedAtSentenceEnd) {
             spot?.let { play(it.position) }
             return
+        }
+        // Smart Rewind: after pausing ≥ 90s in continuous mode, gently reconnect with the narrative.
+        // Disabled in step-by-sentence mode (Core Layer 0 rule).
+        val current = spot
+        if (lastPauseMs > 0L && current != null) {
+            val pausedSec = (SystemClock.elapsedRealtime() - lastPauseMs) / 1000.0
+            val smartRewindEnabled = Prefs.bool(SMART_REWIND_KEY, true)
+            when (smartRewindTarget(stepMode = stepMode, enabled = smartRewindEnabled, pausedSeconds = pausedSec, heardSeconds = heardSec)) {
+                SmartRewindTarget.ReplayCurrent -> {
+                    onSmartRewind?.invoke(current)
+                    play(current.position)
+                    return
+                }
+                SmartRewindTarget.PreviousSentence -> {
+                    val target = before(current) ?: current
+                    onSmartRewind?.invoke(target)
+                    play(target.position)
+                    return
+                }
+                SmartRewindTarget.None -> Unit
+            }
         }
         val wasEmpty = queued.isEmpty()
         if (wasEmpty) feedTrack()
@@ -531,6 +569,8 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         ttsTrackedForSession = false
         pausedForFocus = false
         pausedAtSentenceEnd = false
+        pausedAtMs = 0L
+        pausedHeardSec = 0.0
         lastCompletedDurationMs = 0.0
         stopFade(restoreVolume = false)
         reset()
@@ -1563,6 +1603,8 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         spot = done
         nextToRender = done
         pausedAtSentenceEnd = true
+        pausedAtMs = 0L
+        pausedHeardSec = 0.0
         lastCompletedDurationMs = maxOf(1.0, durationMs)
         state = State.Paused
         stopFade(restoreVolume = true)
@@ -1580,6 +1622,8 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         sleepFrom = from
         spot = at
         nextToRender = at
+        pausedAtMs = 0L
+        pausedHeardSec = 0.0
         state = State.Paused
         report()
         Session.update()
@@ -1653,6 +1697,18 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         val t = track ?: return null
         val head = runCatching { t.playbackHeadPosition.toLong() and 0xffffffffL }.getOrDefault(0)
         return start + ((head - l.startFrame).coerceAtLeast(0)).toDouble() / l.speech.rate
+    }
+
+    private fun currentHeardSeconds(): Double {
+        val l = queued.firstOrNull()?.takeIf { it.extra == null }
+        val t = track
+        if (l != null && t != null) {
+            val head = runCatching { t.playbackHeadPosition.toLong() and 0xffffffffL }.getOrDefault(0L)
+            val heardFrames = (head - l.startFrame).coerceIn(0L, l.spokenFrames.toLong())
+            return heardFrames.toDouble() / l.speech.rate / maxOf(MIN_RATE, rate)
+        }
+        val cur = spot
+        return if (cur != null && lastReportSpot == cur) (lastReportElapsedMs / 1000.0).coerceAtLeast(0.0) else 0.0
     }
 
     private fun report() {
@@ -1872,11 +1928,16 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         RecoverStalledTrack,
     }
 
+    internal enum class SmartRewindTarget { None, ReplayCurrent, PreviousSentence }
+
     companion object {
         const val RATE_KEY = "player.rate"
         const val MIN_RATE = 0.5f
         const val MAX_RATE = 3.0f
         const val STEP_MODE_KEY = "listen.stepBySentence"
+        const val SMART_REWIND_KEY = "listen.smartRewind"
+        const val SMART_REWIND_THRESHOLD_SEC = 90.0
+        const val SMART_REWIND_STAY_ON_CURRENT_SEC = 2.0
         /** The timer's fade, in ms. */
         const val FADE_MS = 20_000L
         private const val AHEAD = 2
@@ -1981,6 +2042,23 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
             StepEndOutcome.SLEEP_AT_NEXT -> PlayedAction.SleepAt(next ?: done)
             StepEndOutcome.PAUSE_AT_DONE -> PlayedAction.PauseAtDone(done)
             StepEndOutcome.LOOP_BACK, StepEndOutcome.ADVANCE -> PlayedAction.Advance
+        }
+
+        internal fun smartRewindTarget(
+            stepMode: Boolean,
+            enabled: Boolean,
+            pausedSeconds: Double,
+            heardSeconds: Double,
+            thresholdSeconds: Double = SMART_REWIND_THRESHOLD_SEC,
+        ): SmartRewindTarget {
+            if (!playbackShouldSmartRewind(stepMode, enabled, pausedSeconds, thresholdSeconds)) {
+                return SmartRewindTarget.None
+            }
+            return if (heardSeconds >= SMART_REWIND_STAY_ON_CURRENT_SEC) {
+                SmartRewindTarget.ReplayCurrent
+            } else {
+                SmartRewindTarget.PreviousSentence
+            }
         }
 
         internal fun focusRequestTransition(result: Int, @Suppress("UNUSED_PARAMETER") state: State): FocusRequestTransition = when (result) {

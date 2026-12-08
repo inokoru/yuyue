@@ -782,6 +782,18 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         for (s in slots) sendInk(s)
     }
 
+    /** True while step-by-sentence listening is enabled: mouse clicks on sentences post `tap` at once (0ms). */
+    var stepMode: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            for (s in slots) sendStepMode(s)
+        }
+
+    private fun sendStepMode(page: SectionPage) {
+        page.call("yy.setStepMode($stepMode)")
+    }
+
     fun clearInk() {
         activeInk = null
         invalidateCurlCache()
@@ -1806,6 +1818,7 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
                     sendSource(page)
                     sendForeign(page)
                     sendInk(page)
+                    sendStepMode(page)
                     listener?.sectionReady(page)
                 }
                 page.take(m)

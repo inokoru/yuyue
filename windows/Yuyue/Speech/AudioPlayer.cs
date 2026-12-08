@@ -90,6 +90,8 @@ public sealed class AudioPlayer : IDisposable
     private bool _singleSentenceMode;
     private bool _stepBySentence;
     private bool _pausedAtSentenceEnd;
+    private DateTime? _ttsPausedUtc;
+    private double _ttsPausedHeardSec;
     private int _lastCompletedDurationMs;
     private bool _stopAfterSentence;
     private double _rate = 1.0;
@@ -162,6 +164,7 @@ public sealed class AudioPlayer : IDisposable
     public event Action? SentenceFinished;
     public event Action<uint, int>? SentenceCompleted;
     public event Action<int>? MarkHeardRequested;
+    public event Action<int>? SmartRewound;
     public event Action<string>? SynthesisError;
     public event Action? SleepStateChanged;
     public event Action<string>? SleepStopped;
@@ -274,6 +277,37 @@ public sealed class AudioPlayer : IDisposable
 
     public static StepControlAction EvaluateControl(SentencePlayState state, bool stepMode, StepControlInput input, bool headphoneMarksHeard) =>
         YuyueCoreMethods.PlaybackControlAction(state, stepMode, input, headphoneMarksHeard);
+
+    public const double SmartRewindThresholdSeconds = 90.0;
+    public const double SmartRewindStayOnCurrentSeconds = 2.0;
+
+    public enum SmartRewindTarget
+    {
+        None,
+        ReplayCurrent,
+        PreviousSentence,
+    }
+
+    public static bool EvaluateShouldSmartRewind(
+        bool stepMode,
+        bool enabled,
+        double pausedSeconds,
+        double thresholdSeconds = SmartRewindThresholdSeconds) =>
+        YuyueCoreMethods.PlaybackShouldSmartRewind(stepMode, enabled, pausedSeconds, thresholdSeconds);
+
+    public static SmartRewindTarget EvaluateSmartRewindTarget(
+        bool stepMode,
+        bool enabled,
+        double pausedSeconds,
+        double heardSeconds,
+        double thresholdSeconds = SmartRewindThresholdSeconds)
+    {
+        if (!EvaluateShouldSmartRewind(stepMode, enabled, pausedSeconds, thresholdSeconds))
+            return SmartRewindTarget.None;
+        return heardSeconds >= SmartRewindStayOnCurrentSeconds
+            ? SmartRewindTarget.ReplayCurrent
+            : SmartRewindTarget.PreviousSentence;
+    }
 
     public int SleepMode => _sleepMode;
     public bool FollowSystemVolume => _followSystemVolume;
@@ -1740,6 +1774,21 @@ public sealed class AudioPlayer : IDisposable
             _pairedPausedUtc = DateTime.UtcNow;
             _pairedLastHeardGlobalSec = -1;
         }
+        else if (!_singleSentenceMode && _currentIndex >= 0)
+        {
+            double heardSec = 0;
+            if (_currentRawDurationMs > 0 && _player.Source is not null)
+            {
+                try { heardSec = Math.Max(0, _player.PlaybackSession.Position.TotalSeconds / Math.Max(0.25, _rate)); }
+                catch { heardSec = 0; }
+            }
+            else if (_lastSyncedSentence == _currentIndex && _lastSyncedElapsedMs > 0)
+            {
+                heardSec = _lastSyncedElapsedMs / 1000.0;
+            }
+            _ttsPausedHeardSec = heardSec;
+            _ttsPausedUtc = DateTime.UtcNow;
+        }
         _isSleepFading = false;
         RestoreVolume();
         try { _player.Pause(); } catch { }
@@ -1752,10 +1801,49 @@ public sealed class AudioPlayer : IDisposable
         if (_currentIndex < 0 || (_sentences.Count > 0 && _currentIndex >= _sentences.Count)) return;
         ExpireSleepTimerIfPastDeadline();
         RestoreVolume();
+        DateTime? ttsPausedUtc = _ttsPausedUtc;
+        double ttsPausedHeardSec = _ttsPausedHeardSec;
+        _ttsPausedUtc = null;
+        _ttsPausedHeardSec = 0;
         if (_pausedAtSentenceEnd && !IsUsingPairedRecording)
         {
             ReplayCurrent();
             return;
+        }
+        // Smart Rewind: after pausing ≥ 90s in continuous TTS mode, gently reconnect with the narrative.
+        // Disabled in step-by-sentence mode (Core Layer 0 rule).
+        if (!IsUsingPairedRecording && !_singleSentenceMode && ttsPausedUtc is DateTime pausedUtc)
+        {
+            double pausedSec = (DateTime.UtcNow - pausedUtc).TotalSeconds;
+            bool enabled = _library?.Prefs.SmartRewind ?? true;
+            var rewindTarget = EvaluateSmartRewindTarget(_stepBySentence, enabled, pausedSec, ttsPausedHeardSec);
+            if (rewindTarget == SmartRewindTarget.ReplayCurrent)
+            {
+                SmartRewound?.Invoke(_currentIndex);
+                ReplayCurrent();
+                return;
+            }
+            if (rewindTarget == SmartRewindTarget.PreviousSentence)
+            {
+                int prevIdx = _currentIndex - 1;
+                while (prevIdx >= 0 && string.IsNullOrWhiteSpace(_sentences[prevIdx]))
+                    prevIdx--;
+                if (prevIdx >= 0)
+                {
+                    _currentIndex = prevIdx;
+                    SmartRewound?.Invoke(_currentIndex);
+                    _cts?.Cancel();
+                    _pausedAtSentenceEnd = false;
+                    _playing = true;
+                    _sleepLastTickUtc = DateTime.UtcNow;
+                    NotifyPlayingState(true);
+                    _ = SpeakCurrentAsync();
+                    return;
+                }
+                SmartRewound?.Invoke(_currentIndex);
+                ReplayCurrent();
+                return;
+            }
         }
         _playing = true;
         _sleepLastTickUtc = DateTime.UtcNow;
@@ -1810,6 +1898,8 @@ public sealed class AudioPlayer : IDisposable
     public void ReplayCurrent()
     {
         if (_currentIndex < 0 || _sentences.Count == 0) return;
+        _ttsPausedUtc = null;
+        _ttsPausedHeardSec = 0;
 
         // 0ms fast replay when the current sentence's MediaSource is still mounted on _player (e.g. PausedAtEnd / ←)
         if (!IsUsingPairedRecording
@@ -1875,6 +1965,8 @@ public sealed class AudioPlayer : IDisposable
         StopPairedFillTts();
         _playing = false;
         _pausedAtSentenceEnd = true;
+        _ttsPausedUtc = null;
+        _ttsPausedHeardSec = 0;
         _lastCompletedDurationMs = Math.Max(1, durMs);
         _isSleepFading = false;
         RestoreVolume();
@@ -1921,6 +2013,8 @@ public sealed class AudioPlayer : IDisposable
         StopPairedFillTts();
         _playing = false;
         _pausedAtSentenceEnd = false;
+        _ttsPausedUtc = null;
+        _ttsPausedHeardSec = 0;
         _isSleepFading = false;
         _currentRawDurationMs = 0;
         _loadedPlayerSentence = -1;
@@ -1946,6 +2040,8 @@ public sealed class AudioPlayer : IDisposable
         bool shouldPlay = forcePlay ?? (_stepBySentence || _playing || _currentIndex < 0);
         bool stayPaused = !shouldPlay && _currentIndex >= 0;
         _pausedAtSentenceEnd = false;
+        _ttsPausedUtc = null;
+        _ttsPausedHeardSec = 0;
         if (IsUsingPairedRecording && _library is not null && !string.IsNullOrEmpty(_pairedAudioBookId))
         {
             try
@@ -1993,6 +2089,8 @@ public sealed class AudioPlayer : IDisposable
         bool shouldPlay = forcePlay ?? (_stepBySentence || _playing || _currentIndex < 0);
         bool stayPaused = !shouldPlay && _currentIndex >= 0;
         _pausedAtSentenceEnd = false;
+        _ttsPausedUtc = null;
+        _ttsPausedHeardSec = 0;
         if (IsUsingPairedRecording && _library is not null && !string.IsNullOrEmpty(_pairedAudioBookId))
         {
             try
@@ -2418,6 +2516,8 @@ public sealed class AudioPlayer : IDisposable
         StopPairedFillTts();
         _playing = false;
         _pausedAtSentenceEnd = false;
+        _ttsPausedUtc = null;
+        _ttsPausedHeardSec = 0;
         _lastCompletedDurationMs = 0;
         _loadedPlayerSentence = -1;
         _loadedPlayerAudioKey = null;

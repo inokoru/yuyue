@@ -173,6 +173,26 @@ public sealed class SpeechAndDramaTests : IDisposable
         }
     }
 
+    [Fact]
+    public void AudioPlayer_SmartRewindUsesCoreRuleAndRespectsStepModeAndHeardDuration()
+    {
+        Assert.Equal(
+            AudioPlayer.SmartRewindTarget.ReplayCurrent,
+            AudioPlayer.EvaluateSmartRewindTarget(stepMode: false, enabled: true, pausedSeconds: 90.0, heardSeconds: 2.0));
+        Assert.Equal(
+            AudioPlayer.SmartRewindTarget.PreviousSentence,
+            AudioPlayer.EvaluateSmartRewindTarget(stepMode: false, enabled: true, pausedSeconds: 180.0, heardSeconds: 1.2));
+        Assert.Equal(
+            AudioPlayer.SmartRewindTarget.None,
+            AudioPlayer.EvaluateSmartRewindTarget(stepMode: false, enabled: true, pausedSeconds: 89.9, heardSeconds: 0.0));
+        Assert.Equal(
+            AudioPlayer.SmartRewindTarget.None,
+            AudioPlayer.EvaluateSmartRewindTarget(stepMode: false, enabled: false, pausedSeconds: 300.0, heardSeconds: 0.0));
+        Assert.Equal(
+            AudioPlayer.SmartRewindTarget.None,
+            AudioPlayer.EvaluateSmartRewindTarget(stepMode: true, enabled: true, pausedSeconds: 300.0, heardSeconds: 0.0));
+    }
+
     private static float Rms(ReadOnlySpan<float> span)
     {
         double sum = 0;

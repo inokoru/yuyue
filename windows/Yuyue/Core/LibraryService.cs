@@ -86,6 +86,7 @@ public sealed class DevicePrefs
     public HashSet<string> BookListenCustomVolumeBooks { get; set; } = new();
     public Dictionary<string, float> BookListenVolumes { get; set; } = new();
     public bool StepBySentence { get; set; } = false;
+    public bool SmartRewind { get; set; } = true;
     public bool StepGuideSeen { get; set; } = false;
     public string CloudVoiceAzureRegion { get; set; } = "eastasia";
     public bool DramaPreRenderPhone { get; set; } = false;

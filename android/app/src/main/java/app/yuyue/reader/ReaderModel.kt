@@ -380,9 +380,14 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
             }
         }
         player?.let { p ->
+            pager.stepMode = p.stepMode
+            p.onStepModeChanged = { on -> pager.stepMode = on }
             p.onSentence = { spot, duration, elapsed, playing -> setListening(playing, spot.section); reading(spot, duration, elapsed, playing) }
             p.onSentenceCompleted = { spot -> recordHeardSentence(spot) }
             p.onStop = { lastSpokenSpot = null; flush(); pager.clearInk(); setListening(false) }
+            p.onSmartRewind = { _ ->
+                show(Library.Toast(Library.Toast.Icon.Check, t("已为你回退一句"), t("接上暂停前的语境")))
+            }
             p.onSleep = { spot ->
                 rememberSleep(p.sleepFrom ?: spot)
                 try {
@@ -679,7 +684,10 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         get() = player?.stepMode ?: Prefs.bool(app.yuyue.speech.Player.STEP_MODE_KEY, false)
         set(v) {
             val p = player
-            if (p != null) p.stepMode = v else Prefs.set(app.yuyue.speech.Player.STEP_MODE_KEY, v)
+            if (p != null) p.stepMode = v else {
+                Prefs.set(app.yuyue.speech.Player.STEP_MODE_KEY, v)
+                pager.stepMode = v
+            }
         }
 
     private val following: Boolean get() = System.currentTimeMillis() >= followFrom

@@ -2308,5 +2308,6 @@
   "＋ 导入有声书": "+ Import Audiobook",
   "＋ 新建着色规则": "+ New coloring rule",
   "🎙 克隆一段自己的声音…": "Clone Your Own Voice…",
-  "💭 这句是全篇的落点": "This line anchors the whole chapter"
+  "💭 这句是全篇的落点": "This line anchors the whole chapter",
+  "已为你回退一句，接上暂停前的语境": "Stepped back one sentence to pick up the context before pausing"
 }

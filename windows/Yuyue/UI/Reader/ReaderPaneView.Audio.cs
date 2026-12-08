@@ -56,6 +56,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
         _audio.SleepStopped += OnAudioSleepStopped;
         _audio.PairedSentenceActive += OnAudioPairedSentenceActive;
         _audio.MarkHeardRequested += OnAudioMarkHeardRequested;
+        _audio.SmartRewound += OnAudioSmartRewound;
         _audio.VolumeChanged += OnAudioVolumeChanged;
         BuildRateFlyout();
         BuildVolumeFlyout();
@@ -348,6 +349,16 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
         {
             if (_disposed) return;
             ShowReaderAlert($"朗读遇到问题：{err}");
+        });
+    }
+
+    private void OnAudioSmartRewound(int sentenceIndex)
+    {
+        if (_disposed) return;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_disposed) return;
+            ShowReaderAlert("已为你回退一句，接上暂停前的语境");
         });
     }
 
@@ -1944,6 +1955,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
                 _audio.SleepStopped -= OnAudioSleepStopped;
                 _audio.PairedSentenceActive -= OnAudioPairedSentenceActive;
                 _audio.MarkHeardRequested -= OnAudioMarkHeardRequested;
+                _audio.SmartRewound -= OnAudioSmartRewound;
                 _audio.Pause();
                 _audio.Dispose();
             }
