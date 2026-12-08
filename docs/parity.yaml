@@ -1139,4 +1139,4 @@ features:
         status: done
         tests:
           - rust:yuyue-core/src/listening.rs::made_on_one_device_used_on_another
-          - windows:Yuyue.Tests/AlignerTests.cs::AlignerTests
+          - windows:Yuyue.Tests/AlignerTests.cs::SyncedListening_ReadsBackAcrossDevices_AndNudgeUpdatesMapAndPropagatesBack
