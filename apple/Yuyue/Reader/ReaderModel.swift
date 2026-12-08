@@ -205,9 +205,21 @@ final class ReaderModel {
     var bubbles = false {
         didSet {
             guard bubbles != oldValue else { return }
+            if DramaSynth.temporarilyUnavailable, bubbles {
+                bubbles = false
+                return
+            }
             pager.bubbles = bubbles
             try? core.setBookBubbles(bookId: bookID, on: bubbles)
         }
+    }
+    /// 人物 / 声剧模式 / 对话气泡被拦截时弹出的说明。
+    var dramaUnavailableNotice: DramaUnavailableFeature?
+    @discardableResult
+    func interceptDramaFeature(_ feature: DramaUnavailableFeature) -> Bool {
+        guard DramaSynth.temporarilyUnavailable else { return false }
+        dramaUnavailableNotice = feature
+        return true
     }
     /// Whether the book has enough dialogue for 气泡 and 人物: books without (essays, papers)
     /// don't offer them.
@@ -441,7 +453,7 @@ final class ReaderModel {
            UserDefaults.standard.string(forKey: Self.doubtKey(bookID)) != doubt {
             txtDoubt = doubt
         }
-        bubbles = (try? core.bookBubbles(bookId: bookID)) ?? false
+        bubbles = DramaSynth.temporarilyUnavailable ? false : ((try? core.bookBubbles(bookId: bookID)) ?? false)
         pager.bubbles = bubbles
         castObserver = NotificationCenter.default.addObserver(forName: CastContext.changed, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.pager.bubblesChanged() }
@@ -1561,6 +1573,11 @@ extension ReaderModel: ReaderPagerDelegate {
 
     /// 谁说的: the card for the line right-clicked, where it was.
     func pickSpeakerFromMenu() {
+        if interceptDramaFeature(.cast) {
+            if selection != nil { pager.clearSelection() }
+            selection = nil
+            return
+        }
         guard let c = contextLine else { return }
         if selection != nil { pager.clearSelection() }
         selection = nil

@@ -480,6 +480,7 @@ private struct ReaderContent: View {
                     .presentationBackgroundInteraction(.enabled(upThrough: .medium))
             }
             .sheet(item: $sharing) { PhoneQuoteShare(quote: $0) }
+            .dramaUnavailableAlert(Binding(get: { model.dramaUnavailableNotice }, set: { model.dramaUnavailableNotice = $0 }))
             .animation(.easeOut(duration: 0.2), value: model.bookmarkHere?.id)
             .onChange(of: tapHintTrigger, initial: true) { _, trigger in
                 guard !trigger.shown, trigger.paginated, !trigger.blocked else { return }

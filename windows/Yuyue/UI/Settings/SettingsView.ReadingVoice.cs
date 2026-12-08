@@ -1327,6 +1327,12 @@ public sealed partial class SettingsView
         var sfxImportBtn = new Button { Style = (Style)Application.Current.Resources["YYFluentButtonStyle"], Content = L10n.T("导入本地音效包…") };
         sfxImportBtn.Click += async (_, _) =>
         {
+            if (DramaSynthService.TemporarilyUnavailable)
+            {
+                var (title, message) = DramaSynthService.GetUnavailableNotice(DramaUnavailableFeature.DramaMode);
+                await YYChrome.ShowNoticeAsync(RootGrid.XamlRoot, dark, title, message, tint: _library.Prefs.Tint);
+                return;
+            }
             string? zip = await NativePickerHelper.PickSingleFileAsync(_ownerWindow, [".zip"]);
             if (!string.IsNullOrEmpty(zip))
             {

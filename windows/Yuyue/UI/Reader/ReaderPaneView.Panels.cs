@@ -6197,9 +6197,19 @@ public sealed partial class ReaderPaneView
         topCardStack.Children.Add(MakeToggleRow(
             "声剧模式",
             "实验性功能 · 按人物自动分声，带语气与场景音效",
-            _dramaModeOn,
+            !DramaSynthService.TemporarilyUnavailable && _dramaModeOn,
             on =>
             {
+                if (DramaSynthService.TemporarilyUnavailable)
+                {
+                    _dramaModeOn = false;
+                    if (on)
+                    {
+                        RenderRightPane();
+                        _ = ShowDramaUnavailableDialogAsync(DramaUnavailableFeature.DramaMode);
+                    }
+                    return;
+                }
                 _dramaModeOn = on;
                 try { _library.Core.DramaSetEnabled(_bookId, on); } catch { }
                 DramaSynthService.SetDramaMode(_library, _bookId, on);
@@ -6213,9 +6223,19 @@ public sealed partial class ReaderPaneView
         topCardStack.Children.Add(MakeToggleRow(
             "对话气泡",
             "将人物台词排成聊天气泡，点气泡可改认说话人",
-            _bubblesOn,
+            !DramaSynthService.TemporarilyUnavailable && _bubblesOn,
             on =>
             {
+                if (DramaSynthService.TemporarilyUnavailable)
+                {
+                    _bubblesOn = false;
+                    if (on)
+                    {
+                        RenderRightPane();
+                        _ = ShowDramaUnavailableDialogAsync(DramaUnavailableFeature.Bubbles);
+                    }
+                    return;
+                }
                 _bubblesOn = on;
                 try { _library.Core.SetBookBubbles(_bookId, on); } catch { }
                 _ = ApplySectionBubblesAsync();
@@ -6773,9 +6793,18 @@ public sealed partial class ReaderPaneView
             studioStack.Children.Add(makeToggleRow(
                 "后台预合成全书",
                 preHint,
-                snap.preRunning || snap.isPreparing,
+                !DramaSynthService.TemporarilyUnavailable && (snap.preRunning || snap.isPreparing),
                 on =>
                 {
+                    if (DramaSynthService.TemporarilyUnavailable)
+                    {
+                        if (on)
+                        {
+                            RenderRightPane();
+                            _ = ShowDramaUnavailableDialogAsync(DramaUnavailableFeature.DramaMode);
+                        }
+                        return;
+                    }
                     DramaSynthService.SetPreparing(_library, _bookId, on);
                     if (on) DramaSynthService.StartPreRender(_library, _bookId, bookLang, _currentSection);
                     else DramaSynthService.StopPreRender(_bookId);

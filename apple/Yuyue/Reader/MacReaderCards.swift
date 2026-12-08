@@ -815,6 +815,7 @@ struct ListenCard: View {
     private let openCast: (() -> Void)?
     private let openVoicePicker: (() -> Void)?
     @State private var castShown = false
+    @State private var dramaNotice: DramaUnavailableFeature?
     @State private var voicePickerShown = false
     @State private var sleepOpen = false
     @State private var highlightOpen = false
@@ -930,10 +931,17 @@ struct ListenCard: View {
                 }
             }
         }
+        .dramaUnavailableAlert($dramaNotice)
     }
 
     private func presentCast() {
-        if let openCast { openCast() } else { castShown = true }
+        if let openCast {
+            openCast()
+        } else if DramaSynth.temporarilyUnavailable {
+            dramaNotice = .cast
+        } else {
+            castShown = true
+        }
     }
 
     private func presentVoicePicker() {
@@ -1063,13 +1071,13 @@ struct ListenCard: View {
                 // 分角色 / 声剧
                 let detailText: String = if dramaOn {
                     String(localized: "声剧开")
-                } else if ownVoices == 0 {
+                } else if DramaSynth.temporarilyUnavailable || ownVoices == 0 {
                     String(localized: "全部跟随旁白")
                 } else {
                     String(localized: "\(ownVoices) 人单独设")
                 }
                 Tile(icon: "person.2", title: String(localized: "人物声音"),
-                     detail: detailText, on: dramaOn || ownVoices > 0) {
+                     detail: detailText, on: !DramaSynth.temporarilyUnavailable && (dramaOn || ownVoices > 0)) {
                     presentCast()
                 }
                 .help("开启声剧、给书里的人物换声音、调快慢高低")

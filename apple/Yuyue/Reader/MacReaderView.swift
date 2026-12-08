@@ -362,6 +362,7 @@ struct MacReaderView: View {
                 listenSheetContent(sheet)
             }
             .yySystemTranslation(presented: $translating, translator: model.translator)
+            .dramaUnavailableAlert(Binding(get: { model.dramaUnavailableNotice }, set: { model.dramaUnavailableNotice = $0 }))
     }
 
     @ViewBuilder
@@ -438,6 +439,11 @@ struct MacReaderView: View {
                 cancelCapsuleHoverTasks()
             }
             .onChange(of: panel) { _, new in
+                if DramaSynth.temporarilyUnavailable, new == .cast {
+                    panel = nil
+                    model.dramaUnavailableNotice = .cast
+                    return
+                }
                 if new != .search { savedPanel = new?.rawValue ?? "" }
                 if new != .search, model.searchShown { model.endSearch() }
                 companionLayout.setOpen(new == .companion)
@@ -454,7 +460,9 @@ struct MacReaderView: View {
     private func handleAppear() {
         // A question from 搜索 · 问 opened this window on 书伴.
         if model.companion.turns.isEmpty {
-            panel = ReaderPanel(rawValue: savedPanel).flatMap { $0 == .search ? nil : $0 }
+            panel = ReaderPanel(rawValue: savedPanel).flatMap {
+                ($0 == .search || (DramaSynth.temporarilyUnavailable && $0 == .cast)) ? nil : $0
+            }
         }
         model.pager.prefersTwoColumns = UserDefaults.standard.object(forKey: "reader.twoColumns") as? Bool ?? true
         #if DEBUG
@@ -1271,7 +1279,9 @@ struct MacReaderView: View {
                     model: model,
                     openCast: {
                         listenShown = false
-                        listenSheet = .cast
+                        if !model.interceptDramaFeature(.cast) {
+                            listenSheet = .cast
+                        }
                     },
                     openVoicePicker: {
                         listenShown = false
@@ -1449,7 +1459,12 @@ struct MacReaderView: View {
                     Color.clear.contentShape(.rect).onTapGesture { model.speakerPick = nil }
                     SpeakerCard(pick: pick, choose: { model.setSpeaker($0, section: pick.section, line: pick.line) },
                                 others: { model.speakerOthers = pick; model.speakerPick = nil },
-                                voice: { _ in model.speakerPick = nil; panel = .cast })
+                                voice: { _ in
+                                    model.speakerPick = nil
+                                    if !model.interceptDramaFeature(.cast) {
+                                        panel = .cast
+                                    }
+                                })
                         .modifier(AtPoint(point: pick.at, size: g.size))
                 }
             }

@@ -339,8 +339,8 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         _detail = _library.GetBookDetail(bookId);
         _previousOpenedAtMs = _detail.Summary.OpenedAt;
         try { _appliedScript = _library.Core.BookScript(_bookId); } catch { _appliedScript = null; }
-        try { _bubblesOn = _library.Core.BookBubbles(_bookId); } catch { _bubblesOn = false; }
-        try { _dramaModeOn = _library.Core.DramaEnabled(_bookId); } catch { _dramaModeOn = false; }
+        try { _bubblesOn = !DramaSynthService.TemporarilyUnavailable && _library.Core.BookBubbles(_bookId); } catch { _bubblesOn = false; }
+        try { _dramaModeOn = !DramaSynthService.TemporarilyUnavailable && _library.Core.DramaEnabled(_bookId); } catch { _dramaModeOn = false; }
         try { _isTextVersion = _library.Core.AudiobookIsTextVersion(_bookId); } catch { _isTextVersion = false; }
         LoadCompanionBookState();
         if (_library.Prefs.BookTranslateModes.TryGetValue(_bookId, out var savedMode) && savedMode is "bilingual" or "only")
@@ -467,6 +467,11 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
             _leftPaneWidth = Math.Clamp(transferState.LeftPaneWidth, 200, 420);
             _rightPaneOpen = transferState.RightPaneOpen;
             _rightPaneTab = string.IsNullOrWhiteSpace(transferState.RightPaneTab) ? "notes" : transferState.RightPaneTab;
+            if (DramaSynthService.TemporarilyUnavailable && _rightPaneTab == "cast")
+            {
+                _rightPaneOpen = false;
+                _rightPaneTab = "notes";
+            }
             _rightPaneWidth = Math.Clamp(transferState.RightPaneWidth, CompanionDeckGeometry.MinSidebarWidth, CompanionDeckGeometry.MaxSidebarWidth);
             _tocFilterQuery = transferState.TocFilterQuery ?? "";
             _notesPaneQuery = transferState.NotesPaneQuery ?? "";
@@ -1442,8 +1447,21 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         ApplyDockedPanesLayout();
     }
 
+    private async Task ShowDramaUnavailableDialogAsync(DramaUnavailableFeature feature)
+    {
+        if (_disposed || RootGrid.XamlRoot is not { } xr) return;
+        bool dark = CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
+        var (title, message) = DramaSynthService.GetUnavailableNotice(feature);
+        await YYChrome.ShowNoticeAsync(xr, dark, title, message, tint: _library.Prefs.Tint);
+    }
+
     public void OpenRightPane(string tab)
     {
+        if (tab == "cast" && DramaSynthService.TemporarilyUnavailable)
+        {
+            _ = ShowDramaUnavailableDialogAsync(DramaUnavailableFeature.Cast);
+            return;
+        }
         _rightPaneTab = tab;
         _rightPaneOpen = true;
         if (tab == "companion") RefreshCompanionCoverageSummary();
@@ -2764,9 +2782,23 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
             compSw.Toggled += (_, _) => { _settings = _settings with { Compress = compSw.IsOn }; PushSettingsToReader(save: true); };
             root.Children.Add(MakeOptionRow("中文标点挤压", compSw));
 
-            var bubblesSw = new ToggleSwitch { IsOn = _bubblesOn };
+            var bubblesSw = new ToggleSwitch { IsOn = !DramaSynthService.TemporarilyUnavailable && _bubblesOn };
+            bool revertingBubbles = false;
             bubblesSw.Toggled += (_, _) =>
             {
+                if (revertingBubbles) return;
+                if (DramaSynthService.TemporarilyUnavailable)
+                {
+                    if (bubblesSw.IsOn)
+                    {
+                        revertingBubbles = true;
+                        bubblesSw.IsOn = false;
+                        revertingBubbles = false;
+                        flyoutRef?.Hide();
+                        _ = ShowDramaUnavailableDialogAsync(DramaUnavailableFeature.Bubbles);
+                    }
+                    return;
+                }
                 _bubblesOn = bubblesSw.IsOn;
                 try { _library.Core.SetBookBubbles(_bookId, _bubblesOn); } catch { }
                 _ = ApplySectionBubblesAsync();
@@ -2822,6 +2854,11 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
     private void RightPaneTab_Click(object sender, RoutedEventArgs e)
     {
         string tab = (sender as FrameworkElement)?.Tag as string ?? "notes";
+        if (tab == "cast" && DramaSynthService.TemporarilyUnavailable)
+        {
+            _ = ShowDramaUnavailableDialogAsync(DramaUnavailableFeature.Cast);
+            return;
+        }
         if (_rightPaneOpen && _rightPaneTab == tab)
         {
             _rightPaneOpen = false;

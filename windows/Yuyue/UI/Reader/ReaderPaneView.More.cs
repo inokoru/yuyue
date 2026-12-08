@@ -350,8 +350,17 @@ public sealed partial class ReaderPaneView
             fmRow.Children.Add(fmSeg);
             root.Children.Add(fmRow);
         }
-        root.Children.Add(ToggleRow("bubble-lines", "对话气泡", null, _bubblesOn, on =>
+        root.Children.Add(ToggleRow("bubble-lines", "对话气泡", null, !DramaSynthService.TemporarilyUnavailable && _bubblesOn, on =>
         {
+            if (DramaSynthService.TemporarilyUnavailable)
+            {
+                if (on)
+                {
+                    closeFlyout();
+                    _ = ShowDramaUnavailableDialogAsync(DramaUnavailableFeature.Bubbles);
+                }
+                return;
+            }
             _bubblesOn = on;
             try { _library.Core.SetBookBubbles(_bookId, on); } catch { }
             _ = ApplySectionBubblesAsync();

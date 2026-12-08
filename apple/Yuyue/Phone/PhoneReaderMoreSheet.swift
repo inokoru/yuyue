@@ -38,6 +38,7 @@ struct PhoneReaderMoreSheet: View {
     @State private var activeRuleCount = 0
     @State private var activeColorRuleCount = 0
     @State private var measuredHeight: CGFloat = 0
+    @State private var dramaNotice: DramaUnavailableFeature?
 
     private var dark: Bool { scheme == .dark }
     private var format: BookFormat? { model.detail?.summary.format }
@@ -148,6 +149,7 @@ struct PhoneReaderMoreSheet: View {
             let colorShared = (try? model.core.colorRules(book: nil)) ?? []
             activeColorRuleCount = colorMine.filter(\.enabled).count + colorShared.filter(\.enabled).count
         }
+        .dramaUnavailableAlert($dramaNotice)
     }
 
     // MARK: 0. Folded Defaults & Customize Row
@@ -435,13 +437,18 @@ struct PhoneReaderMoreSheet: View {
                     }
                 )
                 if model.hasDialogue {
+                    let bubblesOn = !DramaSynth.temporarilyUnavailable && model.bubbles
                     switchCard(
                         icon: "bubble.left.and.bubble.right",
                         title: String(localized: "对话气泡"),
-                        subtitle: model.bubbles ? String(localized: "已开启") : String(localized: "聊天气泡"),
-                        isOn: model.bubbles,
+                        subtitle: bubblesOn ? String(localized: "已开启") : String(localized: "聊天气泡"),
+                        isOn: bubblesOn,
                         onTap: {
-                            model.bubbles.toggle()
+                            if DramaSynth.temporarilyUnavailable {
+                                dramaNotice = .bubbles
+                            } else {
+                                model.bubbles.toggle()
+                            }
                         },
                         onLongPress: nil
                     )

@@ -9,9 +9,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -40,6 +42,7 @@ fun DramaListenGroup(library: Library, bookID: String, section: UInt, language: 
     val core = library.core
     val synth = library.dramaSynth
     var dramaEnabled by remember { mutableStateOf(synth.isDramaActive(bookID)) }
+    var dramaNotice by remember { mutableStateOf<app.yuyue.speech.DramaUnavailableFeature?>(null) }
     var tagsOut by remember { mutableStateOf(false) }
     var sound by remember { mutableStateOf(uniffi.yuyue_core.DramaSound(true, true, true)) }
     var canAct by remember { mutableStateOf(false) }
@@ -102,6 +105,11 @@ fun DramaListenGroup(library: Library, bookID: String, section: UInt, language: 
                 )
             }
             Toggle(dramaEnabled) { on ->
+                if (app.yuyue.speech.DramaSynth.TEMPORARILY_UNAVAILABLE) {
+                    dramaEnabled = false
+                    if (on) dramaNotice = app.yuyue.speech.DramaUnavailableFeature.DramaMode
+                    return@Toggle
+                }
                 dramaEnabled = on
                 runCatching { core.dramaSetEnabled(bookID, on) }
                 if (!on) {
@@ -146,6 +154,11 @@ fun DramaListenGroup(library: Library, bookID: String, section: UInt, language: 
             }
             Line(t("后台预合成全书"), progress) {
                 Toggle(preparing) { on ->
+                    if (app.yuyue.speech.DramaSynth.TEMPORARILY_UNAVAILABLE) {
+                        preparing = false
+                        if (on) dramaNotice = app.yuyue.speech.DramaUnavailableFeature.DramaMode
+                        return@Toggle
+                    }
                     preparing = on
                     synth.setPreparing(bookID, on)
                     if (on && !dramaEnabled) {
@@ -177,6 +190,26 @@ fun DramaListenGroup(library: Library, bookID: String, section: UInt, language: 
             }
         }
     }
+    DramaUnavailableDialog(dramaNotice) { dramaNotice = null }
+}
+
+@Composable
+internal fun DramaUnavailableDialog(
+    feature: app.yuyue.speech.DramaUnavailableFeature?,
+    onDismiss: () -> Unit,
+) {
+    if (feature == null) return
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = YY.c.card,
+        title = { Text(feature.title(), color = YY.c.t1) },
+        text = { Text(feature.message(), color = YY.c.t2) },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(t("知道了"), color = YY.tint.accent)
+            }
+        },
+    )
 }
 
 @Composable

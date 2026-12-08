@@ -199,11 +199,25 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
     var listenShown by mutableStateOf(false)
     /** 人物: the cast page. */
     var castShown by mutableStateOf(false)
-    private var bubblesState = mutableStateOf(runCatching { core.bookBubbles(bookID) }.getOrDefault(false))
+    /** 人物 / 声剧模式 / 对话气泡被拦截时弹出的说明。 */
+    var dramaUnavailableNotice by mutableStateOf<app.yuyue.speech.DramaUnavailableFeature?>(null)
+    fun interceptDramaFeature(feature: app.yuyue.speech.DramaUnavailableFeature): Boolean {
+        if (!app.yuyue.speech.DramaSynth.TEMPORARILY_UNAVAILABLE) return false
+        dramaUnavailableNotice = feature
+        return true
+    }
+    private var bubblesState = mutableStateOf(
+        if (app.yuyue.speech.DramaSynth.TEMPORARILY_UNAVAILABLE) false
+        else runCatching { core.bookBubbles(bookID) }.getOrDefault(false),
+    )
     /** 气泡模式: the dialogue as bubbles, kept per book (synced). */
     var bubbles: Boolean
         get() = bubblesState.value
         set(v) {
+            if (app.yuyue.speech.DramaSynth.TEMPORARILY_UNAVAILABLE && v) {
+                bubblesState.value = false
+                return
+            }
             if (v == bubblesState.value) return
             bubblesState.value = v
             pager.bubbles = v
@@ -2221,6 +2235,10 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
 
     /** 谁说的: the card for that line, where the words were. */
     fun pickSpeakerFromSelection() {
+        if (interceptDramaFeature(app.yuyue.speech.DramaUnavailableFeature.Cast)) {
+            dismissCards()
+            return
+        }
         val c = contextLine ?: return
         dismissCards()
         bubble(c.line, c.section.toInt(), null, c.x, c.y)

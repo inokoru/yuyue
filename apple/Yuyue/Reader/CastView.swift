@@ -1,6 +1,23 @@
 import SwiftUI
 import YuyueCore
 
+extension View {
+    func dramaUnavailableAlert(_ notice: Binding<DramaUnavailableFeature?>) -> some View {
+        alert(
+            notice.wrappedValue?.title ?? "",
+            isPresented: Binding(
+                get: { notice.wrappedValue != nil },
+                set: { if !$0 { notice.wrappedValue = nil } }
+            ),
+            presenting: notice.wrappedValue
+        ) { _ in
+            Button(String(localized: "知道了"), role: .cancel) {}
+        } message: { feature in
+            Text(feature.message)
+        }
+    }
+}
+
 /// 人物声音: who has spoken so far in the book and
 /// the voice each reads with. Everyone reads with the narrator's until given one; the narrator's
 /// is the book's voice from the listen card. Spoilers stay out: only those up to this chapter.
@@ -647,6 +664,7 @@ struct DramaListenGroup: View {
     let language: String
     let narrator: String?
     @State private var dramaEnabled = false
+    @State private var dramaNotice: DramaUnavailableFeature?
     @State private var tagsOut = false
     @State private var sound = DramaSound(acting: true, beds: true, spots: true)
     @State private var canAct = false
@@ -668,6 +686,7 @@ struct DramaListenGroup: View {
             .onReceive(NotificationCenter.default.publisher(for: DramaSynth.settingsChanged)) { n in
                 if n.object == nil || n.object as? String == bookID { Task { await refresh() } }
             }
+            .dramaUnavailableAlert($dramaNotice)
             #if os(iOS)
             .sheet(item: Binding(get: { shared.map(DramaFile.init) }, set: { shared = $0?.url })) { ActivitySheet(items: [$0.url]) }
             #endif
@@ -718,6 +737,11 @@ struct DramaListenGroup: View {
     }
 
     private func setDramaEnabled(_ on: Bool) {
+        if DramaSynth.temporarilyUnavailable {
+            dramaEnabled = false
+            if on { dramaNotice = .dramaMode }
+            return
+        }
         dramaEnabled = on
         try? core.dramaSetEnabled(bookId: bookID, enabled: on)
         if !on {
@@ -758,6 +782,11 @@ struct DramaListenGroup: View {
     }
 
     private func setPreparing(_ on: Bool) {
+        if DramaSynth.temporarilyUnavailable {
+            preparing = false
+            if on { dramaNotice = .dramaMode }
+            return
+        }
         preparing = on
         DramaSynth.setPreparing(bookID, on)
         if on, !dramaEnabled {

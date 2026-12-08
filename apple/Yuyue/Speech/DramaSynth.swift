@@ -7,6 +7,37 @@ import YuyueCore
 import UIKit
 #endif
 
+/// 人物 / 声剧模式 / 对话气泡暂时拦截时的提示类型与解释文案。
+enum DramaUnavailableFeature: Identifiable, Hashable, Sendable {
+    case cast
+    case dramaMode
+    case bubbles
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .cast:
+            String(localized: "声剧与人物配音暂未开放")
+        case .dramaMode:
+            String(localized: "声剧模式暂未开放")
+        case .bubbles:
+            String(localized: "对话气泡暂未开放")
+        }
+    }
+
+    var message: String {
+        switch self {
+        case .cast:
+            String(localized: "角色识别、人物声音与声剧演播正在重新打磨，以带来更稳定的多人演播体验，当前版本暂不可用。普通朗读与有声书功能仍可正常使用，敬请期待后续版本。")
+        case .dramaMode:
+            String(localized: "声剧演播正在重新打磨，以提升多角色分声与场景音效的稳定性，当前版本暂不可用。普通朗读与有声书功能仍可正常使用，敬请期待后续版本。")
+        case .bubbles:
+            String(localized: "对话气泡与角色识别能力正在一同重新打磨，以提升复杂文本下的排版与认人准确度，当前版本暂不可用。敬请期待后续版本。")
+        }
+    }
+}
+
 /// 声剧's voices: the core casts the book with the voices this device has, then hands out each
 /// clip to make (a stretch in one voice); this renders it, listens back (the transcriber's text
 /// against the book's, by reading), and hands both back. A clip that doesn't pass is made again,
@@ -14,6 +45,8 @@ import UIKit
 /// book; a scene is laid out and mixed by the core's mixer when it's played or exported.
 @MainActor final class DramaSynth {
     static let shared = DramaSynth()
+    /// 暂时全平台拦截人物、声剧模式与对话气泡入口，后续重新开放时改回 `false`。
+    nonisolated static let temporarilyUnavailable = true
     /// Posted with the book's id when a section's clips are all made.
     static let sectionMade = Notification.Name("yuyue.dramaSectionMade")
     /// Posted with the book's id when 声剧开关 / 旁白提示词 / 情感 / 环境音 / 音效 / 后台预合成 changes.
@@ -95,6 +128,15 @@ import UIKit
     /// 声剧是否对该书启用：以同步存储的 `dramaEnabled` 为唯一真源；
     /// 若已在其他设备关掉声剧但本机仍残留 `drama.prepare.<book>`，自动清理停止。
     nonisolated static func isDramaActive(_ core: YuyueCore, _ book: String) -> Bool {
+        if temporarilyUnavailable {
+            if UserDefaults.standard.bool(forKey: "drama.prepare.\(book)") {
+                UserDefaults.standard.set(false, forKey: "drama.prepare.\(book)")
+                Task { @MainActor in
+                    DramaSynth.shared.stop(book)
+                }
+            }
+            return false
+        }
         let enabled = core.dramaEnabled(bookId: book)
         if !enabled, UserDefaults.standard.bool(forKey: "drama.prepare.\(book)") {
             UserDefaults.standard.set(false, forKey: "drama.prepare.\(book)")

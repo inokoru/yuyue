@@ -112,6 +112,7 @@ fun ReaderMoreSheet(
     var activeRuleCount by remember(model.bookID) { mutableIntStateOf(0) }
     var activeColorRuleCount by remember(model.bookID) { mutableIntStateOf(0) }
     var exportMenuOpen by remember { mutableStateOf(false) }
+    var dramaNotice by remember { mutableStateOf<app.yuyue.speech.DramaUnavailableFeature?>(null) }
 
     LaunchedEffect(model.bookID, isPdf) {
         if (!isPdf) {
@@ -476,6 +477,7 @@ fun ReaderMoreSheet(
                     }
 
                     if (model.hasDialogue) {
+                        val bubblesOn = !app.yuyue.speech.DramaSynth.TEMPORARILY_UNAVAILABLE && model.bubbles
                         val bubbleShape = RoundedCornerShape(16.dp)
                         Row(
                             modifier = Modifier
@@ -485,7 +487,11 @@ fun ReaderMoreSheet(
                                 .background(cardBg)
                                 .border(if (eink) 1.dp else 0.5.dp, borderColor, bubbleShape)
                                 .clickable(role = Role.Switch) {
-                                    model.bubbles = !model.bubbles
+                                    if (app.yuyue.speech.DramaSynth.TEMPORARILY_UNAVAILABLE) {
+                                        dramaNotice = app.yuyue.speech.DramaUnavailableFeature.Bubbles
+                                    } else {
+                                        model.bubbles = !model.bubbles
+                                    }
                                 }
                                 .padding(horizontal = 11.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -495,15 +501,15 @@ fun ReaderMoreSheet(
                                 Modifier
                                     .size(28.dp)
                                     .clip(RoundedCornerShape(8.dp))
-                                    .background(if (model.bubbles) iconActiveBg else insetBg),
+                                    .background(if (bubblesOn) iconActiveBg else insetBg),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Icon(Icons.bubbles, null, tint = if (model.bubbles) ink else ink2, modifier = Modifier.size(15.dp))
+                                Icon(Icons.bubbles, null, tint = if (bubblesOn) ink else ink2, modifier = Modifier.size(15.dp))
                             }
                             Column(Modifier.weight(1f)) {
                                 Text(t("对话气泡"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(
-                                    if (model.bubbles) t("已开启") else t("聊天气泡"),
+                                    if (bubblesOn) t("已开启") else t("聊天气泡"),
                                     fontSize = 10.5.sp,
                                     color = ink2,
                                     maxLines = 1,
@@ -511,7 +517,7 @@ fun ReaderMoreSheet(
                                 )
                             }
                             MoreMiniSwitch(
-                                checked = model.bubbles,
+                                checked = bubblesOn,
                                 onTrack = switchOnTrack,
                                 onKnob = switchOnKnob,
                                 offTrack = switchOffTrack,
@@ -1046,6 +1052,7 @@ fun ReaderMoreSheet(
             }
         }
     }
+    DramaUnavailableDialog(dramaNotice) { dramaNotice = null }
 }
 
 @Composable

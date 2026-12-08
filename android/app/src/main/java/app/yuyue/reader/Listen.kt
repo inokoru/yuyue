@@ -119,12 +119,15 @@ fun ListenSheet(model: ReaderModel, dismiss: () -> Unit) {
                     }
                     val detail = when {
                         dramaOn -> t("声剧开")
-                        own == 0 -> t("全部跟随旁白")
+                        app.yuyue.speech.DramaSynth.TEMPORARILY_UNAVAILABLE || own == 0 -> t("全部跟随旁白")
                         else -> t("%lld 人单独设", own)
                     }
-                    Tile(Icons.personTwo, t("人物声音"), detail, dramaOn || own > 0, Modifier.weight(1f)) {
+                    val tileOn = !app.yuyue.speech.DramaSynth.TEMPORARILY_UNAVAILABLE && (dramaOn || own > 0)
+                    Tile(Icons.personTwo, t("人物声音"), detail, tileOn, Modifier.weight(1f)) {
                         dismiss()
-                        model.castShown = true
+                        if (!model.interceptDramaFeature(app.yuyue.speech.DramaUnavailableFeature.Cast)) {
+                            model.castShown = true
+                        }
                     }
                 } else if (player.spot != null) {
                     Tile(Icons.stop, t("停止朗读"), t("回到翻页"), false, Modifier.weight(1f)) { player.stop(); dismiss() }

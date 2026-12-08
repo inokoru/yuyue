@@ -30,6 +30,25 @@ import java.nio.ByteOrder
  * length); the system voices say a text the same way every time. A scene is laid out and mixed
  * by the core's mixer.
  */
+/** 人物 / 声剧模式 / 对话气泡暂时拦截时的提示类型与解释文案。 */
+enum class DramaUnavailableFeature {
+    Cast,
+    DramaMode,
+    Bubbles;
+
+    fun title(): String = when (this) {
+        Cast -> t("声剧与人物配音暂未开放")
+        DramaMode -> t("声剧模式暂未开放")
+        Bubbles -> t("对话气泡暂未开放")
+    }
+
+    fun message(): String = when (this) {
+        Cast -> t("角色识别、人物声音与声剧演播正在重新打磨，以带来更稳定的多人演播体验，当前版本暂不可用。普通朗读与有声书功能仍可正常使用，敬请期待后续版本。")
+        DramaMode -> t("声剧演播正在重新打磨，以提升多角色分声与场景音效的稳定性，当前版本暂不可用。普通朗读与有声书功能仍可正常使用，敬请期待后续版本。")
+        Bubbles -> t("对话气泡与角色识别能力正在一同重新打磨，以提升复杂文本下的排版与认人准确度，当前版本暂不可用。敬请期待后续版本。")
+    }
+}
+
 class DramaSynth(private val context: android.content.Context, private val library: Library) {
     private val loops = mutableMapOf<String, Job>()
 
@@ -52,6 +71,13 @@ class DramaSynth(private val context: android.content.Context, private val libra
 
     /** 声剧是否对该书启用：以同步存储的 `dramaEnabled` 为唯一真源；若已关掉声剧但本机残留预合成标记，自动清理停止。 */
     fun isDramaActive(book: String): Boolean {
+        if (TEMPORARILY_UNAVAILABLE) {
+            if (preparing(book)) {
+                setPreparing(book, false)
+                stop(book)
+            }
+            return false
+        }
         val enabled = runCatching { library.core.dramaEnabled(book) }.getOrDefault(false)
         if (!enabled && preparing(book)) {
             setPreparing(book, false)
@@ -659,6 +685,8 @@ class DramaSynth(private val context: android.content.Context, private val libra
     }
 
     companion object {
+        /** 暂时全平台拦截人物、声剧模式与对话气泡入口，后续重新开放时改回 `false`。 */
+        const val TEMPORARILY_UNAVAILABLE = true
         const val LIVE_ENGINE = "live-zipvoice-1"
         const val STUDIO_ENGINE = "studio-qwen3tts-1.7b-1"
     }

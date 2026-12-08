@@ -10,6 +10,14 @@ using Yuyue.Core;
 
 namespace Yuyue.Speech;
 
+/// <summary>人物 / 声剧模式 / 对话气泡暂时拦截时的提示类型。</summary>
+public enum DramaUnavailableFeature
+{
+    Cast,
+    DramaMode,
+    Bubbles,
+}
+
 /// <summary>
 /// 1:1 Windows port of <c>apple/Yuyue/Speech/DramaSynth.swift</c> + <c>LiveCastCache</c>:
 /// <list type="bullet">
@@ -26,6 +34,25 @@ namespace Yuyue.Speech;
 /// </summary>
 public static class DramaSynthService
 {
+    /// <summary>暂时全平台拦截人物、声剧模式与对话气泡入口，后续重新开放时改回 <c>false</c>。</summary>
+    public static bool TemporarilyUnavailable => true;
+
+    public static (string Title, string Message) GetUnavailableNotice(DramaUnavailableFeature feature) => feature switch
+    {
+        DramaUnavailableFeature.Cast => (
+            "声剧与人物配音暂未开放",
+            "角色识别、人物声音与声剧演播正在重新打磨，以带来更稳定的多人演播体验，当前版本暂不可用。普通朗读与有声书功能仍可正常使用，敬请期待后续版本。"),
+        DramaUnavailableFeature.DramaMode => (
+            "声剧模式暂未开放",
+            "声剧演播正在重新打磨，以提升多角色分声与场景音效的稳定性，当前版本暂不可用。普通朗读与有声书功能仍可正常使用，敬请期待后续版本。"),
+        DramaUnavailableFeature.Bubbles => (
+            "对话气泡暂未开放",
+            "对话气泡与角色识别能力正在一同重新打磨，以提升复杂文本下的排版与认人准确度，当前版本暂不可用。敬请期待后续版本。"),
+        _ => (
+            "声剧与人物配音暂未开放",
+            "角色识别、人物声音与声剧演播正在重新打磨，以带来更稳定的多人演播体验，当前版本暂不可用。普通朗读与有声书功能仍可正常使用，敬请期待后续版本。"),
+    };
+
     public const uint MixSampleRate = 48_000;
     public const long MaxLiveCacheBytes = 500_000_000L;
 
@@ -50,6 +77,15 @@ public static class DramaSynthService
 
     public static bool IsDramaActive(LibraryService library, string bookId)
     {
+        if (TemporarilyUnavailable)
+        {
+            if (IsPreparing(library, bookId))
+            {
+                SetPreparing(library, bookId, false);
+                StopPreRender(bookId);
+            }
+            return false;
+        }
         bool enabled;
         try { enabled = library.Core.DramaEnabled(bookId); }
         catch { return false; }

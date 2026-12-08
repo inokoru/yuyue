@@ -199,7 +199,7 @@ struct MacReaderMorePopover: View {
                         icon: "bubble.left.and.bubble.right",
                         title: String(localized: "对话气泡"),
                         shortcut: nil,
-                        isOn: model.bubbles,
+                        isOn: DramaSynth.temporarilyUnavailable ? false : model.bubbles,
                         ink: ink,
                         ink2: ink2,
                         ink3: ink3,
@@ -208,7 +208,12 @@ struct MacReaderMorePopover: View {
                         onKnob: switchOnKnob,
                         offTrack: switchOffTrack
                     ) {
-                        model.bubbles.toggle()
+                        if DramaSynth.temporarilyUnavailable {
+                            dismiss()
+                            model.dramaUnavailableNotice = .bubbles
+                        } else {
+                            model.bubbles.toggle()
+                        }
                     }
                 }
             }
@@ -459,7 +464,9 @@ struct MacReaderMorePopover: View {
                     }
                 } action: {
                     dismiss()
-                    model.panel = model.panel == .cast ? nil : .cast
+                    if !model.interceptDramaFeature(.cast) {
+                        model.panel = model.panel == .cast ? nil : .cast
+                    }
                 }
             }
 

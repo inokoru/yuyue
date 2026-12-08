@@ -459,7 +459,7 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
         if (model.tocShown) TocSheet(model, initialTab = tocInitialTab) { model.tocShown = false }
         if (model.settingsShown) TypesetSheet(model) { model.settingsShown = false }
         if (model.listenShown) ListenSheet(model) { model.listenShown = false }
-        if (model.castShown) CastSheet(model) { model.castShown = false }
+        if (model.castShown && !app.yuyue.speech.DramaSynth.TEMPORARILY_UNAVAILABLE) CastSheet(model) { model.castShown = false }
         if (model.immersiveShown) ImmersiveSheet(model) { model.immersiveShown = false }
         if (model.rulesShown) ReplaceRulesSheet(library.core, bookID, changed = model::reloadBookText) { model.rulesShown = false }
         model.quickColorText?.let { pickedText ->
@@ -511,6 +511,7 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
             TimingAdjustSheet(model, sec, sen) { model.adjustingSentence = null }
         }
         model.player?.let { PlayerFailure(it) }
+        DramaUnavailableDialog(model.dramaUnavailableNotice) { model.dramaUnavailableNotice = null }
         val thermalNotice = model.player?.thermalNotice
         LaunchedEffect(thermalNotice) {
             if (!thermalNotice.isNullOrEmpty()) {
