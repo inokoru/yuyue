@@ -27,6 +27,15 @@ struct MacBooksView: View {
     }
 
     @AppStorage("books.sort") private var sort = BookSort.recent
+    @AppStorage("books.viewMode") private var viewModeRaw = BooksViewMode.grid.rawValue
+    @AppStorage(EInk.key) private var eink = false
+    @Environment(\.colorScheme) private var scheme
+
+    private enum BooksViewMode: String {
+        case grid, list
+    }
+
+    private var viewMode: BooksViewMode { BooksViewMode(rawValue: viewModeRaw) ?? .grid }
 
     private var books: [BookSummary] {
         sort.sorted(library.keptBooks.filter { $0.status == status })
@@ -71,7 +80,26 @@ struct MacBooksView: View {
                 } else {
                     ScrollView {
                         Group {
-                            if currentBooks.count == 1, let book = currentBooks.first {
+                            if viewMode == .list {
+                                LazyVStack(spacing: 0) {
+                                    ForEach(Array(currentBooks.enumerated()), id: \.element.id) { idx, book in
+                                        if idx > 0 {
+                                            Rectangle().fill(YYColor.line).frame(height: 0.5).padding(.leading, 16)
+                                        }
+                                        recordListRow(book)
+                                    }
+                                }
+                                .background(YYColor.card, in: .rect(cornerRadius: YYRadius.block))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: YYRadius.block)
+                                        .strokeBorder(scheme == .dark ? Color.white.opacity(0.06) : YYColor.line, lineWidth: 0.5)
+                                )
+                                .shadow(
+                                    color: scheme == .dark || eink ? .clear : Color(yy: YYRGBA(42, 43, 46, 0.05)),
+                                    radius: 5,
+                                    y: 2
+                                )
+                            } else if currentBooks.count == 1, let book = currentBooks.first {
                                 recordTile(book)
                                     .frame(maxWidth: 344, alignment: .leading)
                             } else {
@@ -125,6 +153,64 @@ struct MacBooksView: View {
         .overlay(RightClickCatcher { menu(book, $0) })
     }
 
+    private func recordListRow(_ book: BookSummary) -> some View {
+        let tint = YYTint.standard
+        return HStack(spacing: 12) {
+            BookCover(book: book)
+                .frame(width: 32, height: 46)
+                .opacity(book.available ? 1 : 0.65)
+            VStack(alignment: .leading, spacing: 2.5) {
+                Text(book.title)
+                    .font(.yy(size: 13, weight: .semibold))
+                    .foregroundStyle(YYColor.t1)
+                    .lineLimit(1)
+                HStack(spacing: 6) {
+                    if let author = book.author, !author.isEmpty {
+                        Text(author)
+                            .font(.yy(size: 11.5))
+                            .foregroundStyle(YYColor.t2)
+                            .lineLimit(1)
+                    }
+                    if let rating = book.rating, rating > 0 {
+                        Text(String(repeating: "★", count: min(5, Int(rating))))
+                            .font(.yy(size: 10))
+                            .foregroundStyle(tint.accent)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            ShelfStatusTag(
+                status: book.status,
+                text: library.shelfNote(book),
+                progress: book.progress,
+                tint: tint,
+                fontSize: 11
+            )
+
+            if book.available {
+                Button {
+                    open(book, nil)
+                } label: {
+                    Text(book.progress > 0 && book.status != .finished ? String(localized: "接着读") : String(localized: "翻开"))
+                        .font(.yy(size: 11.5, weight: .medium))
+                        .foregroundStyle(tint.accent)
+                        .padding(.horizontal, 10)
+                        .frame(height: 24)
+                        .background(tint.soft, in: .capsule)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .contentShape(.rect)
+        .onTapGesture {
+            withAnimation(YYMotion.standard) { shown = book.id }
+        }
+        .overlay(RightClickCatcher { menu(book, $0) })
+    }
+
     private func ask(delete book: BookSummary) {
         if book.hasRecord || book.record { deleting = book } else { library.delete(book) }
     }
@@ -137,6 +223,18 @@ struct MacBooksView: View {
                 Text("\(library.keptBooks.count) 本").font(.yy(size: 12).monospacedDigit()).foregroundStyle(YYColor.t2)
             }
             Spacer()
+            if !library.keptBooks.isEmpty {
+                MacViewModePicker(
+                    items: [
+                        (BooksViewMode.grid, "square.grid.2x2", String(localized: "卡片视图")),
+                        (.list, "list.bullet", String(localized: "列表视图")),
+                    ],
+                    selection: Binding(
+                        get: { viewMode },
+                        set: { viewModeRaw = $0.rawValue }
+                    )
+                )
+            }
             Button { statsShown = true } label: {
                 HStack(spacing: 5) {
                     Image(systemName: "chart.bar").font(.yy(size: 11, weight: .semibold))

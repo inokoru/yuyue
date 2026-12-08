@@ -818,7 +818,7 @@ fun ReadingPage(library: Library, push: (MePage) -> Unit) {
             row {
                 YYRow(
                     t("着色规则"),
-                    Icons.palette,
+                    Icons.dropHalffull,
                     if (activeColorRuleCount > 0) t("%lld 条生效", activeColorRuleCount.toLong()) else t("引号 · 词句"),
                     chevron = true,
                 ) { colorRulesShown = true }

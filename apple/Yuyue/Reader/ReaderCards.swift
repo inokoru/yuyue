@@ -208,7 +208,7 @@ struct SelectionCard: View {
             items.append(.standard(id: "translate", title: String(localized: "翻译"), symbol: "translate", accent: false, run: translate))
         }
         if current == nil, let colorRule {
-            items.append(.standard(id: "color", title: String(localized: "着色"), symbol: "paintpalette", accent: false, run: colorRule))
+            items.append(.standard(id: "color", title: String(localized: "着色"), symbol: "drop.halffull", accent: false, run: colorRule))
         }
         if let current, hasNote, let note = current.note {
             items.append(.copyMenu(current: current, note: note))

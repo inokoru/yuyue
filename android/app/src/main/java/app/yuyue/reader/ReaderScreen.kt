@@ -1752,7 +1752,7 @@ private fun Cards(model: ReaderModel, paper: YYPaper, thought: (Mark) -> Unit, t
                         translate(s)
                     })
                     if (current == null && text.isNotBlank()) {
-                        add(SelectionActionSpec.Standard("color", Icons.palette, t("着色"), YY.c.t1) {
+                        add(SelectionActionSpec.Standard("color", Icons.dropHalffull, t("着色"), YY.c.t1) {
                             val picked = text
                             model.dismissCards()
                             model.chromeShown = false

@@ -466,9 +466,19 @@ fun RemoteBrowser(library: Library, source: RemoteSource, back: () -> Unit) {
             val f = feed
             when {
                 problem != null -> Column(Modifier.fillMaxWidth().padding(30.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Icon(Icons.warning, null, tint = YY.c.t3, modifier = Modifier.size(30.dp))
-                    Text(problem ?: "", style = YY.font(11.5f), color = YY.c.t2, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                    YYButton(t("再试一次"), ButtonKind.Raised) {
+                    Box(
+                        Modifier
+                            .size(46.dp)
+                            .background(YY.c.warn.copy(alpha = if (YY.dark) 0.16f else 0.11f), CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.warning, null, tint = YY.c.warn, modifier = Modifier.size(20.dp))
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text(t("无法连接远程书库"), style = YY.font(14f, FontWeight.SemiBold), color = YY.c.t1, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        Text(problem ?: "", style = YY.font(12f), color = YY.c.t2, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                    }
+                    YYButton(t("再试一次"), ButtonKind.Main, icon = Icons.clockwise, modifier = Modifier.padding(top = 4.dp)) {
                         if (searching && query.isNotBlank()) startSearch() else reload++
                     }
                 }

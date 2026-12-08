@@ -824,7 +824,7 @@ final class MarkingPDFView: PDFView {
 
     private func styles(current: MarkStyle?, pick: @escaping (MarkStyle) -> Void) -> NSMenuItem {
         let item = NSMenuItem(title: current == nil ? String(localized: "划线样式") : String(localized: "更改样式"), action: nil, keyEquivalent: "")
-        item.image = NSImage(systemSymbolName: "paintpalette", accessibilityDescription: nil)
+        item.image = NSImage(systemSymbolName: "drop.halffull", accessibilityDescription: nil)
         let menu = NSMenu()
         for (i, style) in (MarkStyle.colours + MarkStyle.lines).enumerated() {
             let choice = MenuAction(style.name, symbol: nil) { pick(style) }

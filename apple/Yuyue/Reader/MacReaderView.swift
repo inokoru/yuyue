@@ -2618,47 +2618,62 @@ private struct NotesPanel: View {
             HStack(alignment: .center, spacing: 8) {
                 HStack(alignment: .firstTextBaseline, spacing: 7) {
                     Text("笔记").font(.yy(size: 15, weight: .bold)).foregroundStyle(YYColor.t1)
-                    if tab != .words {
+                    if selecting {
+                        let total = visibleMarks.count
+                        let allSelected = total > 0 && pickedMarks.count == total
+                        HStack(alignment: .firstTextBaseline, spacing: 7) {
+                            Text(pickedMarks.isEmpty ? String(localized: "点选") : String(localized: "已选 \(pickedMarks.count) 条"))
+                                .font(.yy(size: 11.5, weight: .semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(pickedMarks.isEmpty ? YYColor.t2 : YYColor.ok)
+                                .lineLimit(1)
+                                .contentTransition(.numericText())
+                                .animation(YYMotion.quick, value: pickedMarks.count)
+                            Button(allSelected ? String(localized: "全不选") : String(localized: "全选")) {
+                                toggleSelectAll()
+                            }
+                            .buttonStyle(.plain)
+                            .font(.yy(size: 11.5, weight: .medium))
+                            .foregroundStyle(tint.accent)
+                            .fixedSize()
+                            .disabled(total == 0)
+                        }
+                        .transition(.opacity)
+                    } else if tab != .words {
                         Text(String(localized: "按书里的顺序 · \(visibleMarks.count) 条"))
                             .font(.yy(size: 11))
                             .monospacedDigit()
                             .foregroundStyle(YYColor.t3)
                             .lineLimit(1)
+                            .transition(.opacity)
                     }
                 }
                 Spacer(minLength: 4)
-                if selecting {
-                    Button("完成") { stopSelecting() }
-                        .buttonStyle(.plain)
-                        .font(.yy(size: 12, weight: .semibold))
-                        .foregroundStyle(tint.accent)
-                        .padding(.horizontal, 10)
-                        .frame(height: 26)
-                        .background(tint.accentSoft, in: .capsule)
-                } else {
-                    if tab != .words && !visibleMarks.isEmpty {
-                        Button("选择") {
+                if tab != .words && (!visibleMarks.isEmpty || selecting) {
+                    Button {
+                        if selecting {
+                            stopSelecting()
+                        } else {
                             withAnimation(YYMotion.quick) { selecting = true }
                         }
-                        .buttonStyle(.plain)
-                        .font(.yy(size: 11.5, weight: .medium))
-                        .foregroundStyle(YYColor.t2)
-                        .padding(.horizontal, 9)
-                        .frame(height: 26)
-                        .background(YYColor.inset, in: .capsule)
+                    } label: {
+                        ShelfMenuPill(
+                            title: selecting ? "完成" : "选择",
+                            systemImage: selecting ? "checkmark" : "checkmark.circle",
+                            horizontalPadding: 10,
+                            minWidth: 64,
+                            active: selecting
+                        )
                     }
-                    NoteExportMenu(sender: model.noteSender, markdown: markdown,
-                                   name: String(localized: "\(model.detail?.summary.title ?? "") 笔记.md"),
-                                   books: { exportBook.map { [$0] } ?? [] }, book: model.detail?.summary) {
-                        Image(systemName: "square.and.arrow.up")
-                            .font(.yy(size: 12, weight: .medium))
-                            .foregroundStyle(YYColor.t1)
-                            .frame(width: 28, height: 28)
-                            .background(YYColor.inset, in: .circle)
-                    }
-                    .disabled(model.marks.isEmpty)
-                    .help("导出笔记")
+                    .buttonStyle(YYPressStyle(scale: 0.96))
                 }
+                NoteExportMenu(sender: model.noteSender, markdown: markdown,
+                               name: String(localized: "\(model.detail?.summary.title ?? "") 笔记.md"),
+                               books: { exportBook.map { [$0] } ?? [] }, book: model.detail?.summary) {
+                    ShelfIconCircle(systemImage: "square.and.arrow.up")
+                }
+                .disabled(model.marks.isEmpty)
+                .help("导出笔记")
             }
             PanelTabs(items: [
                 (Tab.marks, String(localized: "全部")),
@@ -2681,16 +2696,16 @@ private struct NotesPanel: View {
                     share: share
                 )
             }
-            if selecting && tab != .words {
-                selectionBar
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
         }
         .padding(.horizontal, 14)
         .padding(.top, 14)
-        .padding(.bottom, selecting ? 12 : 0)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(tab == .words ? Color.clear : YYColor.bg, in: .rect(cornerRadius: YYRadius.card))
+        .overlay(alignment: .bottom) {
+            if selecting && tab != .words {
+                selectionBar
+            }
+        }
+        .animation(YYMotion.quick, value: selecting)
         .onChange(of: tab) { _, _ in stopSelecting() }
         .onKeyPress(.escape) {
             guard selecting else { return .ignored }
@@ -2745,85 +2760,62 @@ private struct NotesPanel: View {
 
     private var selectionBar: some View {
         let items = pickedMarks
-        let total = visibleMarks.count
-        let allSelected = total > 0 && items.count == total
-        return VStack(spacing: 8) {
-            HStack {
-                Text(items.isEmpty ? String(localized: "点选要处理的标注") : String(localized: "已选 \(items.count) 条"))
-                    .font(.yy(size: 11.5, weight: .semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(YYColor.t1)
-                Spacer()
-                Button(allSelected ? String(localized: "取消全选") : String(localized: "全选 (\(total))")) {
-                    toggleSelectAll()
-                }
-                .buttonStyle(.plain)
-                .font(.yy(size: 11.5, weight: .medium))
-                .foregroundStyle(tint.accent)
-                .disabled(total == 0)
+        let isEmpty = items.isEmpty
+        return MacSelectionGlassCapsule(horizontalPadding: 14, bottomPadding: 12) {
+            Button {
+                showingStylePicker = true
+            } label: {
+                MacSelectionDockItem(
+                    title: String(localized: "改样式"),
+                    symbol: "drop.halffull",
+                    disabled: isEmpty,
+                    slotWidth: nil
+                )
             }
-            HStack(spacing: 6) {
-                Button {
-                    showingStylePicker = true
-                } label: {
-                    Label("改样式", systemImage: "paintpalette")
-                        .font(.yy(size: 11.5, weight: .medium))
-                        .foregroundStyle(items.isEmpty ? YYColor.t3 : YYColor.t1)
-                        .padding(.horizontal, 9)
-                        .frame(height: 28)
-                        .background(YYColor.inset, in: .rect(cornerRadius: 8))
-                }
-                .buttonStyle(.plain)
-                .disabled(items.isEmpty)
-                .popover(isPresented: $showingStylePicker, arrowEdge: .bottom) {
-                    BatchMarkStylePicker { style in
-                        showingStylePicker = false
-                        model.setStyle(style, of: items)
-                        stopSelecting()
-                    }
-                }
-
-                Button {
-                    let text = items.map { mark in
-                        if let note = mark.note, !note.isEmpty {
-                            return "\(mark.text)\n\n\(note)"
-                        }
-                        return mark.text
-                    }.joined(separator: "\n\n")
-                    model.copyText(text)
+            .buttonStyle(YYPressStyle(scale: 0.96))
+            .disabled(isEmpty)
+            .popover(isPresented: $showingStylePicker, arrowEdge: .bottom) {
+                BatchMarkStylePicker { style in
+                    showingStylePicker = false
+                    model.setStyle(style, of: items)
                     stopSelecting()
-                } label: {
-                    Label("复制", systemImage: "doc.on.doc")
-                        .font(.yy(size: 11.5, weight: .medium))
-                        .foregroundStyle(items.isEmpty ? YYColor.t3 : YYColor.t1)
-                        .padding(.horizontal, 9)
-                        .frame(height: 28)
-                        .background(YYColor.inset, in: .rect(cornerRadius: 8))
                 }
-                .buttonStyle(.plain)
-                .disabled(items.isEmpty)
-
-                Spacer(minLength: 4)
-
-                Button {
-                    confirmingDelete = true
-                } label: {
-                    Label(items.isEmpty ? String(localized: "删除") : String(localized: "删除 (\(items.count))"), systemImage: "trash")
-                        .font(.yy(size: 11.5, weight: .semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(items.isEmpty ? YYColor.t3 : Color.white)
-                        .padding(.horizontal, 11)
-                        .frame(height: 28)
-                        .background(items.isEmpty ? YYColor.inset : YYColor.danger, in: .rect(cornerRadius: 8))
-                }
-                .buttonStyle(.plain)
-                .disabled(items.isEmpty)
             }
+
+            Button {
+                let text = items.map { mark in
+                    if let note = mark.note, !note.isEmpty {
+                        return "\(mark.text)\n\n\(note)"
+                    }
+                    return mark.text
+                }.joined(separator: "\n\n")
+                model.copyText(text)
+                stopSelecting()
+            } label: {
+                MacSelectionDockItem(
+                    title: String(localized: "复制"),
+                    symbol: "doc.on.doc",
+                    disabled: isEmpty,
+                    slotWidth: nil
+                )
+            }
+            .buttonStyle(YYPressStyle(scale: 0.96))
+            .disabled(isEmpty)
+
+            Button {
+                confirmingDelete = true
+            } label: {
+                MacSelectionDockItem(
+                    title: String(localized: "删除"),
+                    symbol: "trash",
+                    danger: true,
+                    disabled: isEmpty,
+                    slotWidth: nil
+                )
+            }
+            .buttonStyle(YYPressStyle(scale: 0.96))
+            .disabled(isEmpty)
         }
-        .padding(10)
-        .background(YYColor.card, in: .rect(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(YYColor.line, lineWidth: 0.5))
-        .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
     }
 
     /// The book's notes under their chapters, for 发到 Obsidian, Notion, flomo.
@@ -2951,8 +2943,9 @@ private struct NoteList: View {
                             item(mark).id(mark.id)
                         }
                     }
+                    .padding(.horizontal, 1)
                     .padding(.vertical, 2)
-                    .padding(.bottom, 14)
+                    .padding(.bottom, selecting ? 84 : 14)
                 }
                 .scrollIndicators(.never)
                 .onAppear {
@@ -3001,17 +2994,13 @@ private struct NoteList: View {
         let dotColor = styleDotColor(for: mark.style)
         let dateText = Notes.shortDay(Notes.date(mark.at))
         let isSelected = selecting && selected.contains(mark.id)
+        let cardBase: Color = scheme == .dark ? YYColor.inset.opacity(0.42) : YYColor.card
+        let selectedWash: Color = YYColor.ok.opacity(scheme == .dark ? 0.13 : 0.055)
 
         return VStack(alignment: .leading, spacing: 0) {
             // Upper Zone: Page badge + date + serif excerpt
             VStack(alignment: .leading, spacing: 9) {
                 HStack(alignment: .center, spacing: 8) {
-                    if selecting {
-                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                            .font(.yy(size: 15, weight: .medium))
-                            .foregroundStyle(isSelected ? tint.accent : YYColor.t3.opacity(0.7))
-                            .accessibilityLabel(isSelected ? Text("已选") : Text("未选"))
-                    }
                     HStack(spacing: 5) {
                         if isLineStyle(mark.style) {
                             Capsule()
@@ -3037,6 +3026,13 @@ private struct NoteList: View {
                         .font(.yy(size: 10.5))
                         .monospacedDigit()
                         .foregroundStyle(YYColor.t3)
+                    if selecting {
+                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                            .font(.yy(size: 16, weight: .medium))
+                            .foregroundStyle(isSelected ? YYColor.ok : YYColor.t3.opacity(0.75))
+                            .accessibilityLabel(isSelected ? Text("已选") : Text("未选"))
+                            .transition(.scale(scale: 0.8).combined(with: .opacity))
+                    }
                 }
 
                 Button {
@@ -3088,10 +3084,14 @@ private struct NoteList: View {
                             color: YYColor.t1.opacity(0.92),
                             accent: tint.accent
                         )
-                        .onTapGesture(count: 2) { edit(mark) }
+                        .allowsHitTesting(!selecting)
+                        .onTapGesture(count: 2) {
+                            if !selecting { edit(mark) }
+                        }
                         if clamped {
+                            let fadeBase = isSelected ? cardBase : YYColor.bg
                             LinearGradient(
-                                colors: [YYColor.bg.opacity(0), YYColor.bg.opacity(0.88)],
+                                colors: [fadeBase.opacity(0), fadeBase.opacity(0.88)],
                                 startPoint: .top,
                                 endPoint: .bottom
                             )
@@ -3100,7 +3100,7 @@ private struct NoteList: View {
                         }
                     }
 
-                    if long {
+                    if long && !selecting {
                         Button {
                             withAnimation(YYMotion.quick) {
                                 if isExpanded { expanded.remove(mark.id) } else { expanded.insert(mark.id) }
@@ -3120,7 +3120,7 @@ private struct NoteList: View {
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
-                .background(YYColor.bg.opacity(scheme == .dark ? 0.36 : 0.55))
+                .background(isSelected ? Color.clear : YYColor.bg.opacity(scheme == .dark ? 0.36 : 0.55))
             }
 
             // Full-Width Action Footer (hidden during multi-select so clicking anywhere toggles selection)
@@ -3236,14 +3236,21 @@ private struct NoteList: View {
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 6)
-                .background(YYColor.card)
             }
         }
-        .background(isSelected ? tint.accentSoft.opacity(0.35) : YYColor.card)
+        .background {
+            ZStack {
+                cardBase
+                if isSelected { selectedWash }
+            }
+        }
         .clipShape(.rect(cornerRadius: 14))
         .overlay(
             RoundedRectangle(cornerRadius: 14)
-                .strokeBorder(isSelected ? tint.accent.opacity(0.6) : (rowHovered ? YYColor.line.opacity(1.8) : YYColor.line), lineWidth: isSelected ? 1.2 : 0.5)
+                .strokeBorder(
+                    isSelected ? YYColor.ok : (rowHovered ? YYColor.line.opacity(1.8) : YYColor.line),
+                    lineWidth: isSelected ? 1.5 : 0.75
+                )
         )
         .shadow(
             color: Color.black.opacity(scheme == .dark ? 0.24 : (rowHovered ? 0.075 : 0.045)),

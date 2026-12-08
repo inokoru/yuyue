@@ -905,7 +905,7 @@ fun ReaderMoreSheet(
                         model.rulesShown = true
                     }
                     FooterToolCard(
-                        icon = Icons.palette,
+                        icon = Icons.dropHalffull,
                         title = t("着色规则"),
                         subtitle = if (activeColorRuleCount > 0) t("%lld 条生效", activeColorRuleCount.toLong()) else t("引号 · 词句"),
                         accent = false,

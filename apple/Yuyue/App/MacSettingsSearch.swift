@@ -358,9 +358,9 @@ enum SettingsSearchIndex {
             SettingsSearchItem(
                 anchor: .appearanceShelfStyle,
                 title: String(localized: "书架样式"),
-                detail: String(localized: "切换封面或书脊排列样式"),
+                detail: String(localized: "切换封面、列表或书脊排列样式"),
                 section: nil,
-                keywords: ["shelf style", "grid", "spine", "bookshelf", "书架样式", "封面", "书脊"],
+                keywords: ["shelf style", "grid", "list", "spine", "bookshelf", "书架样式", "封面", "列表", "书脊"],
                 isPopular: false
             ),
             SettingsSearchItem(

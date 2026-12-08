@@ -1301,7 +1301,7 @@ private struct TocList: View {
                     showingNoteStylePicker = true
                 } label: {
                     VStack(spacing: 3) {
-                        Image(systemName: "paintpalette")
+                        Image(systemName: "drop.halffull")
                             .font(YYUI.font(15))
                         Text("改样式")
                             .font(YYUI.font(10))
@@ -1375,7 +1375,7 @@ private struct TocList: View {
             if selectingNotes {
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                     .font(YYUI.font(17))
-                    .foregroundStyle(isSelected ? tint.accent : YYColor.t3)
+                    .foregroundStyle(isSelected ? YYColor.ok : YYColor.t3)
                     .padding(.top, YYUI.s(5))
                     .accessibilityLabel(isSelected ? Text("已选") : Text("未选"))
             }
@@ -1462,7 +1462,7 @@ private struct TocList: View {
                     Button("复制想法", systemImage: "doc.on.doc") { model.copyText(note) }
                     Button("复制原文 + 想法", systemImage: "doc.on.doc") { model.copyQuoteAndNote(mark) }
                 }
-                Menu("更改样式", systemImage: "paintpalette") {
+                Menu("更改样式", systemImage: "drop.halffull") {
                     ForEach(MarkStyle.colours + MarkStyle.lines, id: \.self) { style in
                         Button(style.name) { model.setStyle(style, of: mark) }
                     }

@@ -583,7 +583,7 @@ private fun Marks(model: ReaderModel, edit: (Mark, Boolean) -> Unit, share: (Mar
                             Icon(
                                 if (isSelected) Icons.checkCircleFill else Icons.circle,
                                 if (isSelected) t("已选") else t("未选"),
-                                tint = if (isSelected) YY.tint.accent else YY.c.t3,
+                                tint = if (isSelected) YY.c.ok else YY.c.t3,
                                 modifier = Modifier.padding(top = 2.dp).size(20.dp),
                             )
                         }
@@ -682,7 +682,7 @@ private fun Marks(model: ReaderModel, edit: (Mark, Boolean) -> Unit, share: (Mar
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
                         ) {
-                            Icon(Icons.palette, null, tint = color, modifier = Modifier.size(18.dp))
+                            Icon(Icons.dropHalffull, null, tint = color, modifier = Modifier.size(18.dp))
                             Text(t("改样式"), fontSize = 10.5.sp, color = color)
                         }
                         DropdownMenu(styleMenu, { styleMenu = false }, containerColor = YY.c.card) {

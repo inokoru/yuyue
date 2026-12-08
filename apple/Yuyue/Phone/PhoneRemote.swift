@@ -232,6 +232,7 @@ struct PhoneRemoteBrowser: View {
     /// A page further in; the start when nil.
     var url: URL?
     var title: String?
+    @Environment(\.colorScheme) private var scheme
     @State private var feed: RemoteFeed?
     @State private var chips: [RemoteEntry] = []
     @State private var chip: RemoteEntry?
@@ -247,9 +248,35 @@ struct PhoneRemoteBrowser: View {
                 if chips.count > 1 { chipRow }
                 if let problem {
                     VStack(spacing: YYUI.s(12)) {
-                        Image(systemName: "exclamationmark.triangle").font(.yy(size: 26, weight: .light)).foregroundStyle(YYColor.t3)
-                        Text(problem).font(YYUI.font(11.5)).foregroundStyle(YYColor.t2).multilineTextAlignment(.center)
-                        Button("再试一次") { Task { await load() } }.buttonStyle(YYButtonStyle(kind: .raised))
+                        ZStack {
+                            Circle()
+                                .fill(YYColor.warn.opacity(scheme == .dark ? 0.16 : 0.11))
+                                .frame(width: YYUI.s(46), height: YYUI.s(46))
+                            Image(systemName: "exclamationmark.triangle")
+                                .font(.yy(size: 19, weight: .medium))
+                                .foregroundStyle(YYColor.warn)
+                        }
+                        VStack(spacing: YYUI.s(5)) {
+                            Text("无法连接远程书库")
+                                .font(YYUI.font(14, .semibold))
+                                .foregroundStyle(YYColor.t1)
+                            Text(problem)
+                                .font(YYUI.font(12))
+                                .foregroundStyle(YYColor.t2)
+                                .multilineTextAlignment(.center)
+                                .lineSpacing(3)
+                        }
+                        Button {
+                            Task { await load() }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.yy(size: 11.5, weight: .semibold))
+                                Text("再试一次")
+                            }
+                        }
+                        .buttonStyle(YYButtonStyle(kind: .main))
+                        .padding(.top, YYUI.s(4))
                     }
                     .padding(.horizontal, YYUI.s(30))
                     .frame(maxWidth: .infinity, minHeight: 300)

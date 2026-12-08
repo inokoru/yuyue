@@ -1,7 +1,7 @@
-#if os(iOS)
 import SwiftUI
 import YuyueCore
 
+#if os(iOS)
 /// 读过 on the phone: a row a year, a book a tall narrow strip — a slice down the middle of its
 /// cover blurred into a field of colour, the title written down it, the day it was finished on top.
 /// Touching one opens the book; holding it, the same menu as a card's.
@@ -70,8 +70,9 @@ struct PhoneFinishedStrips: View {
         .animation(YYMotion.layout, value: books.map(\.id))
     }
 }
+#endif
 
-/// One book on 读过 — and, narrower, a book on 在读 that isn't the one open.
+/// One book on 读过 — and, narrower, a book on 在读 that isn't the one open, or on 书脊排列.
 struct FinishedStrip: View {
     let book: BookSummary
     static let size = CGSize(width: 44, height: 232)
@@ -176,4 +177,3 @@ struct FinishedStrip: View {
         CoverTones.measure(image)
     }
 }
-#endif

@@ -491,7 +491,7 @@ struct TypesetCard: View {
                                     .id(mine.id)
                                     // 长按 / 右键: a menu card, 删除 in red in a group of its own.
                                     .contextMenu {
-                                        Button(String(localized: "调整颜色"), systemImage: "paintpalette") { editing = mine }
+                                        Button(String(localized: "调整颜色"), systemImage: "drop.halffull") { editing = mine }
                                         Button(String(localized: "重命名"), systemImage: "pencil") { newName = mine.name; renaming = mine }
                                         Button(String(localized: "复制纸张"), systemImage: "plus.square.on.square") { duplicate(mine) }
                                         Divider()
@@ -658,7 +658,7 @@ struct TypesetCard: View {
             .id(mine.id)
             // 长按 / 右键: a menu card, 删除 in red in a group of its own.
             .contextMenu {
-                Button(String(localized: "调整颜色"), systemImage: "paintpalette") { editing = mine }
+                Button(String(localized: "调整颜色"), systemImage: "drop.halffull") { editing = mine }
                 Button(String(localized: "重命名"), systemImage: "pencil") { newName = mine.name; renaming = mine }
                 Button(String(localized: "复制纸张"), systemImage: "plus.square.on.square") { duplicate(mine) }
                 Divider()

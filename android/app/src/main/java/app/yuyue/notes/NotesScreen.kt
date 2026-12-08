@@ -600,7 +600,7 @@ private fun SelectionBar(
                     verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
                 ) {
                     val color = if (picked.isNotEmpty()) YY.c.t1 else YY.c.t3
-                    Icon(Icons.palette, null, tint = color, modifier = Modifier.size(20.dp))
+                    Icon(Icons.dropHalffull, null, tint = color, modifier = Modifier.size(20.dp))
                     Text(t("改样式"), fontSize = 11.sp, color = color)
                 }
                 DropdownMenu(styleMenu, { styleMenu = false }, containerColor = YY.c.card) {
@@ -685,7 +685,7 @@ fun NoteRow(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (selected != null) {
-                Icon(if (selected) Icons.checkCircleFill else Icons.circle, if (selected) t("已选") else t("未选"), tint = if (selected) YY.tint.accent else YY.c.t3, modifier = Modifier.padding(top = 3.dp).size(22.dp))
+                Icon(if (selected) Icons.checkCircleFill else Icons.circle, if (selected) t("已选") else t("未选"), tint = if (selected) YY.c.ok else YY.c.t3, modifier = Modifier.padding(top = 3.dp).size(22.dp))
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 MarkText(mark, androidx.compose.ui.text.TextStyle(fontFamily = YY.serif, fontSize = 16.sp, lineHeight = 26.sp), YY.c.t1)

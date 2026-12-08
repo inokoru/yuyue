@@ -9,43 +9,93 @@ enum ShelfNotesLayout {
     static let sideTopPadding: CGFloat = 14
 }
 
-/// The pill label of a header menu (导出), matching YYPillChrome's height, type and hover lift.
+/// The pill label of a header menu (导出) or in-place toggle (选择 / 完成), matching YYPillChrome's height, type and hover lift.
 struct ShelfMenuPill: View {
     let title: LocalizedStringKey
     let systemImage: String
+    var horizontalPadding: CGFloat = 13
+    var minWidth: CGFloat? = nil
+    var active: Bool = false
     @Environment(\.isEnabled) private var enabled
     @Environment(\.colorScheme) private var scheme
     @State private var hover = false
 
     var body: some View {
         HStack(spacing: 5) {
-            Image(systemName: systemImage).font(.yy(size: 11, weight: .semibold))
+            Image(systemName: systemImage)
+                .font(.yy(size: 11, weight: .semibold))
+                .frame(width: 13)
             Text(title)
         }
-        .font(.yy(size: 12))
-        .foregroundStyle(YYColor.t1)
-        .padding(.horizontal, 13)
+        .font(.yy(size: 12, weight: active ? .semibold : .regular))
+        .foregroundStyle(active ? YYColor.ok : YYColor.t1)
+        .padding(.horizontal, horizontalPadding)
+        .frame(minWidth: minWidth)
         .frame(height: 28)
-        .background { YYCapsuleLift(lift: .secondary(scheme: scheme, onPaper: false, hover: hover)) }
+        .background {
+            if active {
+                Capsule()
+                    .fill(YYColor.ok.opacity(scheme == .dark ? (hover ? 0.24 : 0.18) : (hover ? 0.15 : 0.10)))
+                    .overlay {
+                        Capsule()
+                            .strokeBorder(YYColor.ok.opacity(scheme == .dark ? 0.48 : 0.36), lineWidth: 0.75)
+                    }
+            } else {
+                YYCapsuleLift(lift: .secondary(scheme: scheme, onPaper: false, hover: hover))
+            }
+        }
         .contentShape(.capsule)
         .opacity(enabled ? 1 : 0.4)
         .animation(.easeOut(duration: YYMotion.reduce ? 0.01 : 0.2), value: hover)
+        .animation(YYMotion.quick, value: active)
         #if os(macOS)
         .onHover { hover = $0 && enabled }
         #endif
     }
 }
 
+/// Circular icon button matching `ShelfMenuPill`'s height, hairline lift, and hover response.
+struct ShelfIconCircle: View {
+    let systemImage: String
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.colorScheme) private var scheme
+    @State private var hover = false
+
+    var body: some View {
+        Image(systemName: systemImage)
+            .font(.yy(size: 12, weight: .medium))
+            .foregroundStyle(YYColor.t1)
+            .frame(width: 28, height: 28)
+            .background { YYCapsuleLift(lift: .secondary(scheme: scheme, onPaper: false, hover: hover)) }
+            .contentShape(.circle)
+            .opacity(enabled ? 1 : 0.4)
+            .animation(.easeOut(duration: YYMotion.reduce ? 0.01 : 0.2), value: hover)
+            #if os(macOS)
+            .onHover { hover = $0 && enabled }
+            #endif
+    }
+}
+
 /// A white card of notes, lines between them.
 struct NoteCard<Content: View>: View {
+    var edgeToEdge: Bool = false
     @ViewBuilder let content: Content
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        YYDividedVStack(inset: 0) { content }
-            .padding(.horizontal, 20)
-        .background(YYColor.card, in: .rect(cornerRadius: YYRadius.card))
-        .yyShadow(scheme == .dark ? YYShadow.ringDark : YYShadow.ringLight)
+        if edgeToEdge {
+            // Use plain background + clipShape (NOT `.background(..., in: .rect(cornerRadius:))`)
+            // so SwiftUI on macOS 26+ does not propagate the 16pt corner shape onto each row subview.
+            YYDividedVStack(inset: 0) { content }
+                .background(YYColor.card)
+                .clipShape(.rect(cornerRadius: YYRadius.card))
+                .yyShadow(scheme == .dark ? YYShadow.ringDark : YYShadow.ringLight)
+        } else {
+            YYDividedVStack(inset: 0) { content }
+                .padding(.horizontal, 20)
+                .background(YYColor.card, in: .rect(cornerRadius: YYRadius.card))
+                .yyShadow(scheme == .dark ? YYShadow.ringDark : YYShadow.ringLight)
+        }
     }
 }
 
@@ -307,3 +357,85 @@ struct BatchMarkStylePicker: View {
         .background(YYColor.card)
     }
 }
+
+#if os(macOS)
+/// Shared frosted / Liquid Glass floating capsule container for macOS batch-selection bars
+/// (bookshelf and notes), mirroring PhoneShelf's bottom selectionBar.
+struct MacSelectionGlassCapsule<Content: View>: View {
+    var horizontalPadding: CGFloat = 24
+    var bottomPadding: CGFloat = 16
+    @ViewBuilder let content: Content
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        HStack(spacing: 4) {
+            content
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 4)
+        .yyGlass(
+            Capsule(),
+            fill: YYColor.glass,
+            line: YYColor.line,
+            shadow: scheme == .dark ? 0.35 : 0.08,
+            radius: 12,
+            y: 4,
+            interactive: true
+        )
+        .padding(.horizontal, horizontalPadding)
+        .padding(.bottom, bottomPadding)
+        .transition(YYMotion.reduce ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+    }
+}
+
+/// One icon-over-label action slot inside a macOS selection glass bar (`slotWidth == nil` stretches evenly).
+struct MacSelectionDockItem: View {
+    let title: String
+    let symbol: String
+    var danger: Bool = false
+    var showMenuChevron: Bool = false
+    var disabled: Bool = false
+    var slotWidth: CGFloat? = 108
+    @AppStorage(EInk.key) private var eink = false
+    @State private var hovered = false
+
+    private var foreground: Color {
+        danger ? YYColor.danger : YYColor.t1
+    }
+
+    private var hoverFill: Color {
+        guard hovered && !disabled && !eink else { return .clear }
+        return danger ? YYColor.danger.opacity(0.10) : YYColor.t1.opacity(0.06)
+    }
+
+    var body: some View {
+        VStack(spacing: 3) {
+            Image(systemName: symbol)
+                .font(.yy(size: 15.5, weight: .regular))
+                .frame(height: 18)
+            HStack(spacing: 2) {
+                Text(title)
+                    .font(.yy(size: 10.5, weight: .medium))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                if showMenuChevron {
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.yy(size: 7.5, weight: .semibold))
+                        .foregroundStyle(YYColor.t3)
+                }
+            }
+        }
+        .foregroundStyle(foreground)
+        .opacity(disabled ? 0.38 : 1)
+        .padding(.horizontal, 8)
+        .frame(width: slotWidth, height: 48)
+        .frame(maxWidth: slotWidth == nil ? .infinity : nil)
+        .background(hoverFill, in: .capsule)
+        .contentShape(.capsule)
+        .animation(YYMotion.quick, value: hovered)
+        .onHover { over in
+            if hovered != over { hovered = over }
+        }
+    }
+}
+#endif

@@ -149,6 +149,7 @@ struct WalkthroughRegressionTests {
         #expect(restoredUsage.deleted.isEmpty)
         #expect(restoredUsage.books.contains { $0.id == imported.id })
         #expect(restoredUsage.sectionCacheClearableBytes > 0)
+        #expect(restoredUsage.bookBytes + restoredUsage.sectionCacheClearableBytes <= restoredUsage.total)
 
         let cleaned = try core.pruneSectionCache(maxBooks: 0, maxBytes: 0)
         #expect(cleaned.clearedBooks == 1)
@@ -156,6 +157,8 @@ struct WalkthroughRegressionTests {
 
         let clearedUsage = await StorageUsage.measure(dir: root, active: [imported.id: imported.title], core: core)
         #expect(clearedUsage.sectionCacheClearableBytes == 0)
+        #expect(clearedUsage.bookBytes == restoredUsage.bookBytes)
+        #expect(clearedUsage.total < restoredUsage.total)
     }
 
     #if os(macOS)
@@ -1688,6 +1691,7 @@ struct WalkthroughRegressionTests {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         window.alphaValue = 0
         let host = NSHostingView(rootView: root)
         host.frame = NSRect(origin: .zero, size: windowSize)
@@ -1767,6 +1771,208 @@ struct WalkthroughRegressionTests {
         #expect(openedIntents.last == Optional<Library.OpenIntent>.none)
 
         window.close()
+    }
+
+    @MainActor @Test func macShelfSelectionHeaderDockAndReadingCardSelection() {
+        let book = BookSummary(
+            id: "bombadil",
+            title: "The Bombadil Manual",
+            authors: ["J.R.R. Tolkien"],
+            language: "en",
+            format: .epub,
+            coverPath: nil,
+            addedAt: 1,
+            openedAt: 2,
+            finishedAt: nil,
+            progress: 0.01,
+            status: .reading,
+            collections: [],
+            readMinutes: 33,
+            listenMinutes: 0,
+            available: true,
+            page: 0,
+            record: false,
+            rating: nil,
+            comment: nil,
+            tags: [],
+            startedAt: nil,
+            manual: nil
+        )
+
+        var toggledReadingCard = 0
+        var toggleAllCount = 0
+        var doneCount = 0
+        var addToCollectionCount = 0
+        var deleteCount = 0
+
+        let windowSize = NSSize(width: 780, height: 420)
+        let root = ZStack(alignment: .bottom) {
+            VStack(alignment: .leading, spacing: 0) {
+                MacShelfSelectionHeader(
+                    selectedCount: 2,
+                    allSelected: false,
+                    headerInset: 30,
+                    tint: .standard,
+                    eink: false,
+                    onToggleAll: { toggleAllCount += 1 },
+                    onDone: { doneCount += 1 }
+                )
+
+                VStack(alignment: .leading, spacing: 16) {
+                    HStack(spacing: 12) {
+                        ReadingCard(
+                            book: book,
+                            listening: false,
+                            tinted: false,
+                            selecting: true,
+                            selected: true,
+                            onToggleSelect: { toggledReadingCard += 1 },
+                            menuAt: { _ in },
+                            open: { _ in }
+                        )
+                        .frame(width: 316)
+
+                        ReadingCard(
+                            book: book,
+                            listening: false,
+                            tinted: false,
+                            selecting: true,
+                            selected: false,
+                            onToggleSelect: { toggledReadingCard += 1 },
+                            menuAt: { _ in },
+                            open: { _ in }
+                        )
+                        .frame(width: 316)
+                    }
+
+                    HStack(spacing: 20) {
+                        ForEach([true, false], id: \.self) { isSel in
+                            VStack(alignment: .leading, spacing: 6) {
+                                ZStack(alignment: .bottomTrailing) {
+                                    BookCover(book: book)
+                                        .frame(width: 96, height: 138)
+                                        .overlay {
+                                            if isSel {
+                                                RoundedRectangle(cornerRadius: 4)
+                                                    .strokeBorder(YYTint.standard.accent, lineWidth: 2)
+                                                    .padding(-4)
+                                            }
+                                        }
+                                    MacShelfCheckBadge(selected: isSel, accent: YYTint.standard.accent, eink: false)
+                                        .padding(6)
+                                }
+                                Text(book.title)
+                                    .font(.yy(size: 11.5, weight: .semibold))
+                                    .foregroundStyle(YYColor.t1)
+                                    .lineLimit(1)
+                                    .frame(width: 96, alignment: .leading)
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 28)
+                .padding(.top, 16)
+
+                Spacer()
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+
+            MacShelfSelectionDock(
+                disabled: false,
+                onAddToCollection: { addToCollectionCount += 1 },
+                onSetStatus: { _ in },
+                onDelete: { deleteCount += 1 }
+            )
+        }
+        .frame(width: windowSize.width, height: windowSize.height)
+        .background(YYColor.bg)
+
+        let window = NSWindow(
+            contentRect: NSRect(x: -10_000, y: -10_000, width: windowSize.width, height: windowSize.height),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.alphaValue = 0
+        defer { window.orderOut(nil) }
+        window.appearance = NSAppearance(named: .aqua)
+        let host = NSHostingView(rootView: root)
+        host.frame = NSRect(origin: .zero, size: windowSize)
+        window.contentView = host
+        window.orderFront(nil)
+        window.layoutIfNeeded()
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+
+        // Verify viewport-pinned exclusion blocks marquee/empty-click even after scrolling.
+        let marquee = MacMarqueeController()
+        marquee.updateExcludedViewport(id: "selection-header", frame: CGRect(x: 220, y: 8, width: 780, height: 69))
+        #expect(marquee.isPointInExcludedViewport(CGPoint(x: 400, y: 34)))
+        #expect(!marquee.isPointInExcludedViewport(CGPoint(x: 400, y: 120)))
+        marquee.removeExcludedViewport(id: "selection-header")
+        #expect(!marquee.isPointInExcludedViewport(CGPoint(x: 400, y: 34)))
+
+        // Verify the dock fits comfortably without collapsing (3 × 108pt slots + padding ≈ 392pt with outer horizontal margin).
+        let dockHost = NSHostingView(
+            rootView: MacShelfSelectionDock(
+                disabled: false,
+                onAddToCollection: {},
+                onSetStatus: { _ in },
+                onDelete: {}
+            )
+        )
+        let dockSize = dockHost.fittingSize
+        #expect(dockSize.width >= 350 && dockSize.width <= 420)
+        #expect(dockSize.height >= 64 && dockSize.height <= 90)
+
+        func click(x: CGFloat, yFromTop: CGFloat) {
+            let location = NSPoint(x: x, y: windowSize.height - yFromTop)
+            let down = NSEvent.mouseEvent(
+                with: .leftMouseDown,
+                location: location,
+                modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber,
+                context: nil,
+                eventNumber: 1,
+                clickCount: 1,
+                pressure: 1
+            )!
+            let up = NSEvent.mouseEvent(
+                with: .leftMouseUp,
+                location: location,
+                modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime + 0.01,
+                windowNumber: window.windowNumber,
+                context: nil,
+                eventNumber: 2,
+                clickCount: 1,
+                pressure: 0
+            )!
+            NSApp.postEvent(down, atStart: false)
+            NSApp.postEvent(up, atStart: false)
+            while let queued = NSApp.nextEvent(matching: .any, until: nil, inMode: .default, dequeue: true) {
+                NSApp.sendEvent(queued)
+            }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.03))
+        }
+
+        // Trailing checkmark on first ReadingCard (x ≈ 28 + 316 - 11 - 14 = 319, y ≈ 69 + 16 + 44 = 129).
+        click(x: 28 + 316 - 11 - 14, yFromTop: 69 + 16 + 44)
+        #expect(toggledReadingCard == 1)
+
+        // Done pill on top-right of header (x ≈ 780 - 28 - 26 = 726, y ≈ 34).
+        click(x: windowSize.width - 28 - 26, yFromTop: 34)
+        #expect(doneCount == 1)
+
+        // Bottom dock: left slot (加入合集) and right slot (删除) are clickable at full width.
+        let dockCenterY = windowSize.height - 16 - 28
+        click(x: windowSize.width / 2 - 112, yFromTop: dockCenterY)
+        #expect(addToCollectionCount == 1)
+        click(x: windowSize.width / 2 + 112, yFromTop: dockCenterY)
+        #expect(deleteCount == 1)
+        #expect(toggleAllCount == 0)
     }
     #endif
     @Test func `color rule multi-keyword terms and regex quick symbol cursor placement`() {

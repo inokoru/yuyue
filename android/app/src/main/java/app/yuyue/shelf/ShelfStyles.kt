@@ -53,6 +53,7 @@ import kotlin.math.abs
 /** Main bookshelf presentation style, mirrored on Apple (`shelf.viewStyle`). */
 enum class ShelfViewStyle(val key: String) {
     GRID("grid"),
+    LIST("list"),
     SPINE("spine");
 
     companion object {
@@ -251,7 +252,7 @@ internal fun SpineShelfRow(
                                 Icon(
                                     if (chosen) Icons.checkCircleFill else Icons.circle,
                                     if (chosen) t("已选") else t("未选"),
-                                    tint = if (chosen) tint.accent else Color.White,
+                                    tint = if (chosen) YY.c.ok else Color.White,
                                     modifier = Modifier.size(18.dp).clip(CircleShape).background(if (chosen) Color.White else Color.Black.copy(alpha = 0.3f)),
                                 )
                             }

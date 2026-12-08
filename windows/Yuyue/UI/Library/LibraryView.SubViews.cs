@@ -217,8 +217,8 @@ public sealed partial class LibraryView
             bool visible = _notesSelecting || _notesVisibleEntries.Count > 0;
             _notesSelectToggleBtn.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
             _notesSelectToggleBtn.Style = (Style)Application.Current.Resources[_notesSelecting ? "YYFluentAccentButtonStyle" : "YYFluentButtonStyle"];
-            _notesSelectToggleBtn.Background = ThemeHelper.Brush(_notesSelecting ? tc.Accent : p.Card);
-            _notesSelectToggleBtn.BorderBrush = ThemeHelper.Brush(_notesSelecting ? tc.Accent : p.Line);
+            _notesSelectToggleBtn.Background = ThemeHelper.Brush(_notesSelecting ? p.Ok : p.Card);
+            _notesSelectToggleBtn.BorderBrush = ThemeHelper.Brush(_notesSelecting ? p.Ok : p.Line);
             _notesSelectToggleBtn.Content = new TextBlock
             {
                 Text = L10n.T(_notesSelecting ? "完成" : "选择"),
@@ -229,7 +229,7 @@ public sealed partial class LibraryView
         }
         if (_notesExportBtn is not null)
         {
-            _notesExportBtn.Visibility = _notesSelecting ? Visibility.Collapsed : Visibility.Visible;
+            _notesExportBtn.Visibility = Visibility.Visible;
         }
 
         if (NotesSelectionDockHost is null) return;

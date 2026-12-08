@@ -981,22 +981,46 @@ struct MacRemoteCanvasView: View {
 
     private func errorState(_ message: String) -> some View {
         VStack(spacing: 12) {
-            Image(systemName: "exclamationmark.triangle")
-                .font(.yy(size: 28, weight: .light))
-                .foregroundStyle(YYColor.t3)
-            Text(message)
-                .font(.yy(size: 12.5))
-                .foregroundStyle(YYColor.t2)
-                .multilineTextAlignment(.center)
-                .lineSpacing(3)
-                .frame(maxWidth: 360)
-            HStack(spacing: 10) {
-                Button("再试一次") { Task { await reloadCurrent() } }
-                    .buttonStyle(YYButtonStyle(kind: .raised, size: .regular))
-                Button("修改书库", action: onEditSource)
-                    .buttonStyle(YYButtonStyle(kind: .ghost, size: .regular))
+            ZStack {
+                Circle()
+                    .fill(YYColor.warn.opacity(scheme == .dark ? 0.16 : 0.11))
+                    .frame(width: 48, height: 48)
+                Image(systemName: "exclamationmark.triangle")
+                    .font(.yy(size: 20, weight: .medium))
+                    .foregroundStyle(YYColor.warn)
             }
-            .padding(.top, 4)
+            VStack(spacing: 5) {
+                Text("无法连接远程书库")
+                    .font(.yy(size: 14, weight: .semibold))
+                    .foregroundStyle(YYColor.t1)
+                Text(message)
+                    .font(.yy(size: 12.5))
+                    .foregroundStyle(YYColor.t2)
+                    .multilineTextAlignment(.center)
+                    .lineSpacing(3)
+                    .frame(maxWidth: 420)
+            }
+            HStack(spacing: 10) {
+                Button {
+                    Task { await reloadCurrent() }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.yy(size: 11.5, weight: .semibold))
+                        Text("再试一次")
+                    }
+                }
+                .buttonStyle(YYButtonStyle(kind: .main, size: .regular))
+                Button(action: onEditSource) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "pencil")
+                            .font(.yy(size: 11.5, weight: .medium))
+                        Text("修改书库")
+                    }
+                }
+                .buttonStyle(YYButtonStyle(kind: .raised, size: .regular))
+            }
+            .padding(.top, 6)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(.bottom, 60)

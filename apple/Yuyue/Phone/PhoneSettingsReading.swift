@@ -126,7 +126,11 @@ struct PhoneAppearance: View {
                 .padding(.vertical, YYUI.s(10))
                 YYRow(title: String(localized: "书架样式")) {
                     YYSegments(
-                        items: [(ShelfViewStyle.grid, String(localized: "封面")), (.spine, String(localized: "书脊"))],
+                        items: [
+                            (ShelfViewStyle.grid, String(localized: "封面")),
+                            (.list, String(localized: "列表")),
+                            (.spine, String(localized: "书脊")),
+                        ],
                         selection: Binding(get: { ShelfViewStyle.of(viewStyleRaw) }, set: { viewStyleRaw = $0.rawValue }),
                         small: true
                     )
@@ -485,7 +489,7 @@ struct PhoneReading: View {
                                 choosePaper(mine)
                             }
                             .contextMenu {
-                                Button(String(localized: "调整颜色"), systemImage: "paintpalette") {
+                                Button(String(localized: "调整颜色"), systemImage: "drop.halffull") {
                                     editingPaper = PaperDraft(paper: mine)
                                 }
                                 Button(String(localized: "重命名"), systemImage: "pencil") {

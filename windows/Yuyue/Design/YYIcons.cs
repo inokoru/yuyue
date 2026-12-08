@@ -17,6 +17,8 @@ public static class YYIcons
         var brush = stroke ?? (Brush)Application.Current.Resources["YYText2Brush"];
         if (name is "panel-right" or "panel-float")
             return BuildCompanionModeGlyph(floating: name == "panel-float", size, brush);
+        if (name is "drop.halffull")
+            return BuildDropHalffullGlyph(size, brush);
 
         var (data, viewBox, isFill) = name switch
         {
@@ -27,7 +29,8 @@ public static class YYIcons
             "wave" or "waveform" => ("M2,8 H2.5 M4.5,5.5 V10.5 M7,3 V13 M9.5,5 V11 M12,6.5 V9.5 M14,8 H14.5", 16.0, false),
             // SF Symbol square.and.pencil (笔记 in shelf/1.png & MacShelfView.swift:371) — optically centered at (8,8)
             "square.and.pencil" or "notes-edit" => ("M8.55,3.35 H3.95 A1.6,1.6 0 0,0 2.35,4.95 V12.15 A1.6,1.6 0 0,0 3.95,13.75 H11.15 A1.6,1.6 0 0,0 12.75,12.15 V7.55 M11.55,2.25 L13.65,4.35 L8.05,9.95 H5.95 V7.85 Z", 16.0, false),
-            "highlighter" => ("M8.55,3.35 H3.95 A1.6,1.6 0 0,0 2.35,4.95 V12.15 A1.6,1.6 0 0,0 3.95,13.75 H11.15 A1.6,1.6 0 0,0 12.75,12.15 V7.55 M11.55,2.25 L13.65,4.35 L8.05,9.95 H5.95 V7.85 Z", 16.0, false),
+            // SF Symbol highlighter (荧光笔 + 底线, matching Apple/Android Icons.highlighter)
+            "highlighter" => ("M14.75,4.25 L19.25,8.75 L10.5,17.5 H6 L5.25,16.75 L6,13 Z M12.25,6.75 L16.75,11.25 M4.5,20.25 H14.5", 24.0, false),
             // Custom apple/Yuyue/Assets.xcassets/vocab.imageset/vocab.svg (生词本 — stacked word flashcards)
             "vocab" => ("M5.4,7.75 H18.6 A2.4,2.4 0 0,1 21,10.15 V17.85 A2.4,2.4 0 0,1 18.6,20.25 H5.4 A2.4,2.4 0 0,1 3,17.85 V10.15 A2.4,2.4 0 0,1 5.4,7.75 Z M6,7.75 V6.1 A1.85,1.85 0 0,1 7.85,4.25 H16.15 A1.85,1.85 0 0,1 18,6.1 V7.75 M6.1,16.8 L8.1,11.1 L10.1,16.8 M6.75,15 H9.45 M13.2,12.2 H18 M13.2,15.8 H16.5", 24.0, false),
             // SF Symbol translate (overlapping A / 文 tiles in shelf/1.png & MacReaderView.swift:500)
@@ -311,6 +314,42 @@ public static class YYIcons
             canvas.Children.Add(floatCard);
         }
 
+        return new Viewbox
+        {
+            Width = size,
+            Height = size,
+            Stretch = Stretch.Uniform,
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Child = canvas,
+        };
+    }
+
+    /// <summary>
+    /// 1:1 port of SF Symbol <c>drop.halffull</c> (半满墨滴: teardrop outline + solid lower semicircle fill).
+    /// </summary>
+    private static FrameworkElement BuildDropHalffullGlyph(double size, Brush brush)
+    {
+        const double vb = 24.0;
+        var canvas = new Canvas { Width = vb, Height = vb };
+        const string outlineData = "M12,3.1 C12,3.1 6.1,10.2 6.1,14.5 A5.9,5.9 0 0,0 17.9,14.5 C17.9,10.2 12,3.1 12,3.1 Z";
+        const string halfFillData = "M6.1,14.5 A5.9,5.9 0 0,0 17.9,14.5 Z";
+        canvas.Children.Add(new Microsoft.UI.Xaml.Shapes.Path
+        {
+            Data = ParseGeometry(halfFillData),
+            Stretch = Stretch.None,
+            Fill = brush,
+        });
+        canvas.Children.Add(new Microsoft.UI.Xaml.Shapes.Path
+        {
+            Data = ParseGeometry(outlineData),
+            Stretch = Stretch.None,
+            Stroke = brush,
+            StrokeThickness = 1.75,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            StrokeLineJoin = PenLineJoin.Round,
+        });
         return new Viewbox
         {
             Width = size,

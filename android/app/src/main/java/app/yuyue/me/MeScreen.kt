@@ -642,6 +642,7 @@ internal fun AppearancePage(push: (MePage) -> Unit = {}) {
                     app.yuyue.design.YYSegments(
                         listOf(
                             app.yuyue.shelf.ShelfViewStyle.GRID to t("封面"),
+                            app.yuyue.shelf.ShelfViewStyle.LIST to t("列表"),
                             app.yuyue.shelf.ShelfViewStyle.SPINE to t("书脊"),
                         ),
                         app.yuyue.shelf.ShelfViewStyle.of(viewStyleRaw),

@@ -1365,15 +1365,22 @@ public sealed class RemoteLibraryService
                 searchBox.Visibility = currentSearchTpl is not null ? Visibility.Visible : Visibility.Collapsed;
                 SetFooterStatus($"读取失败：{ex.Message}", p.Danger);
 
-                var retryBtn = YYChrome.MakeDialogButton("重试", () => _ = LoadUrlAsync(url, folderTitle), dark, _library.Prefs.Tint, "primary", height: 30, horizontalPadding: 16);
-                var editBtn = YYChrome.MakeDialogButton("编辑连接", () =>
+                var retryContent = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+                retryContent.Children.Add(YYIcons.Make("refresh", 13, ThemeHelper.Brush(Microsoft.UI.Colors.White)));
+                retryContent.Children.Add(new TextBlock { Text = L10n.T("再试一次"), FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+                var retryBtn = YYChrome.MakeDialogButton(retryContent, () => _ = LoadUrlAsync(url, folderTitle), dark, _library.Prefs.Tint, "primary", height: 30, horizontalPadding: 16);
+
+                var editContent = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+                editContent.Children.Add(YYIcons.Make("pencil", 13, ThemeHelper.Brush(p.T1)));
+                editContent.Children.Add(new TextBlock { Text = L10n.T("修改书库"), FontSize = 13, VerticalAlignment = VerticalAlignment.Center });
+                var editBtn = YYChrome.MakeDialogButton(editContent, () =>
                 {
                     editingSourceId = reqSrc.Id;
                     isFormOpen = true;
                     showAddOrEditFormAction?.Invoke();
                 }, dark, _library.Prefs.Tint, "secondary", height: 30, horizontalPadding: 14);
                 entriesPanel.Children.Clear();
-                entriesPanel.Children.Add(BuildWorkspaceStateCard("alert-triangle", p.Danger, "无法连接到该远程书库", ex.Message, retryBtn, editBtn));
+                entriesPanel.Children.Add(BuildWorkspaceStateCard("alert-triangle", p.Warn, "无法连接到该远程书库", ex.Message, retryBtn, editBtn));
                 L10n.ApplyTree(entriesPanel);
             }
         }

@@ -367,7 +367,41 @@ fun ShelfScreen(
                         onWoodLedge = { woodLedge = it },
                     )
                 }
-                if (viewStyle == ShelfViewStyle.SPINE) {
+                if (viewStyle == ShelfViewStyle.LIST) {
+                    item(key = "shelf-list-card", span = { GridItemSpan(maxLineSpan) }) {
+                        val cardShape = RoundedCornerShape(14.dp)
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(cardShape)
+                                .background(YY.c.card)
+                                .border(0.5.dp, YY.c.line, cardShape),
+                        ) {
+                            shown.forEachIndexed { idx, book ->
+                                if (idx > 0) {
+                                    HorizontalDivider(
+                                        modifier = Modifier.padding(start = 14.dp),
+                                        thickness = 0.5.dp,
+                                        color = YY.c.line,
+                                    )
+                                }
+                                ShelfListRow(
+                                    library = library,
+                                    book = book,
+                                    showProgress = showProgress,
+                                    selecting = selecting,
+                                    chosen = book.id in selected,
+                                    onTap = {
+                                        if (selecting) selected = if (book.id in selected) selected - book.id else selected + book.id
+                                        else library.open(book)
+                                    },
+                                    onEdit = { editing = book },
+                                    onPick = { picking = book },
+                                )
+                            }
+                        }
+                    }
+                } else if (viewStyle == ShelfViewStyle.SPINE) {
                     val spineRows = packSpineRows(shown, innerWidth, coverSize / 100f)
                     items(spineRows.size, key = { idx -> "spine-row-$idx-${spineRows[idx].firstOrNull()?.id}" }, span = { GridItemSpan(maxLineSpan) }) { idx ->
                         SpineShelfRow(
@@ -619,8 +653,25 @@ internal fun AllRow(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Icon(if (viewStyle == ShelfViewStyle.SPINE) Icons.books else Icons.grid, null, tint = YY.c.t2, modifier = Modifier.size(14.dp))
-                    Text(if (viewStyle == ShelfViewStyle.SPINE) t("书脊") else t("封面"), fontSize = 13.sp, color = YY.c.t2)
+                    Icon(
+                        when (viewStyle) {
+                            ShelfViewStyle.GRID -> Icons.grid
+                            ShelfViewStyle.LIST -> Icons.list
+                            ShelfViewStyle.SPINE -> Icons.books
+                        },
+                        null,
+                        tint = YY.c.t2,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        when (viewStyle) {
+                            ShelfViewStyle.GRID -> t("封面")
+                            ShelfViewStyle.LIST -> t("列表")
+                            ShelfViewStyle.SPINE -> t("书脊")
+                        },
+                        fontSize = 13.sp,
+                        color = YY.c.t2,
+                    )
                 }
                 DropdownMenu(styling, { styling = false }, containerColor = YY.c.card) {
                     DropdownMenuItem(
@@ -629,16 +680,23 @@ internal fun AllRow(
                         onClick = { onViewStyle(ShelfViewStyle.GRID); styling = false },
                     )
                     DropdownMenuItem(
+                        text = { Text(t("列表视图"), color = YY.c.t1) },
+                        trailingIcon = { if (viewStyle == ShelfViewStyle.LIST) Icon(Icons.check, null, tint = YY.tint.accent) },
+                        onClick = { onViewStyle(ShelfViewStyle.LIST); styling = false },
+                    )
+                    DropdownMenuItem(
                         text = { Text(t("书脊排列"), color = YY.c.t1) },
                         trailingIcon = { if (viewStyle == ShelfViewStyle.SPINE) Icon(Icons.check, null, tint = YY.tint.accent) },
                         onClick = { onViewStyle(ShelfViewStyle.SPINE); styling = false },
                     )
-                    HorizontalDivider(color = YY.c.line)
-                    DropdownMenuItem(
-                        text = { Text(t("浅木层板"), color = YY.c.t1) },
-                        trailingIcon = { if (woodLedge) Icon(Icons.check, null, tint = YY.tint.accent) },
-                        onClick = { onWoodLedge(!woodLedge); styling = false },
-                    )
+                    if (viewStyle != ShelfViewStyle.LIST) {
+                        HorizontalDivider(color = YY.c.line)
+                        DropdownMenuItem(
+                            text = { Text(t("浅木层板"), color = YY.c.t1) },
+                            trailingIcon = { if (woodLedge) Icon(Icons.check, null, tint = YY.tint.accent) },
+                            onClick = { onWoodLedge(!woodLedge); styling = false },
+                        )
+                    }
                 }
             }
         }
@@ -810,7 +868,7 @@ private fun Cell(
                     selecting -> Box(Modifier.align(Alignment.BottomEnd).padding(6.dp)) {
                         Icon(
                             if (chosen) Icons.checkCircleFill else Icons.circle, if (chosen) t("已选") else t("未选"),
-                            tint = if (chosen) tint.accent else Color.White,
+                            tint = if (chosen) YY.c.ok else Color.White,
                             modifier = Modifier.size(24.dp).clip(CircleShape).background(if (chosen) Color.White else Color.Black.copy(alpha = 0.25f)),
                         )
                     }
@@ -845,6 +903,127 @@ private fun Cell(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+            }
+        }
+        BookMenu(library, book, menu, { menu = false }, onEdit, onPick)
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ShelfListRow(
+    library: Library,
+    book: BookSummary,
+    showProgress: Boolean,
+    selecting: Boolean,
+    chosen: Boolean,
+    onTap: () -> Unit,
+    onEdit: () -> Unit,
+    onPick: () -> Unit,
+) {
+    val tint = YY.tint
+    val eink = LocalEInkOn.current
+    val haptics = LocalHapticFeedback.current
+    var menu by remember { mutableStateOf(false) }
+    val downloading = !book.available && book.id in library.sync.downloadingBooks
+    val coverAlpha = when {
+        !book.available -> 0.45f
+        book.status == ReadingStatus.PAUSED -> if (eink) 0.80f else 0.86f
+        book.status == ReadingStatus.DROPPED -> if (eink) 0.60f else 0.68f
+        else -> 1f
+    }
+    val coverSaturation = when {
+        !book.available -> 1f
+        book.status == ReadingStatus.PAUSED -> 0.72f
+        book.status == ReadingStatus.DROPPED -> 0.26f
+        else -> 1f
+    }
+    val formatTag = when (book.format) {
+        BookFormat.EPUB -> "EPUB"
+        BookFormat.TXT -> "TXT"
+        BookFormat.MARKDOWN -> "MD"
+        BookFormat.PDF -> "PDF"
+        BookFormat.MOBI -> "Kindle"
+        BookFormat.AUDIO -> t("有声")
+        BookFormat.PODCAST -> t("播客")
+    }
+
+    Box {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .background(if (selecting && chosen) tint.soft else Color.Transparent)
+                .combinedClickable(
+                    onClick = onTap,
+                    onLongClick = if (selecting) null else ({ haptics.performHapticFeedback(HapticFeedbackType.LongPress); menu = true }),
+                )
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BookCover(book, Modifier.width(36.dp).alpha(coverAlpha), saturation = coverSaturation)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    book.title,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = YY.c.t1,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                book.author?.takeIf { it.isNotBlank() }?.let { author ->
+                    Text(
+                        author,
+                        fontSize = 12.sp,
+                        color = YY.c.t2,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (showProgress || downloading || book.status != ReadingStatus.READING) {
+                    if (downloading) {
+                        Text(t("正在下载…"), fontSize = 11.sp, color = tint.accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    } else if (library.listening == book.id) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Icon(Icons.headphones, null, tint = tint.accent, modifier = Modifier.size(11.dp))
+                            Text(t("听中 · %@", book.percent), fontSize = 11.sp, color = tint.accent, style = YY.tnum)
+                        }
+                    } else if (book.available) {
+                        ShelfStatusTag(book.status, book.shelfNote, book.progress)
+                    } else {
+                        Text(
+                            book.shelfNote,
+                            fontSize = 11.sp,
+                            color = YY.c.t3,
+                            style = YY.tnum,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+            when {
+                selecting -> Icon(
+                    if (chosen) Icons.checkCircleFill else Icons.circle,
+                    if (chosen) t("已选") else t("未选"),
+                    tint = if (chosen) YY.c.ok else YY.c.t3,
+                    modifier = Modifier.size(22.dp),
+                )
+                !book.available -> if (downloading) {
+                    CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.8.dp, color = tint.accent)
+                } else {
+                    Icon(Icons.cloudDownload, null, tint = YY.c.t3, modifier = Modifier.size(15.dp))
+                }
+                else -> Text(
+                    formatTag,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = YY.c.t2,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(YY.c.inset)
+                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                )
             }
         }
         BookMenu(library, book, menu, { menu = false }, onEdit, onPick)

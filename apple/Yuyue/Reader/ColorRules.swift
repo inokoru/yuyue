@@ -2778,7 +2778,7 @@ struct SelectionColorRuleSheet: View {
                 NotificationCenter.default.post(name: .colorRulesChanged, object: saved.book)
                 done()
                 onApplied(Library.Toast(
-                    icon: "paintpalette",
+                    icon: "drop.halffull",
                     title: String(localized: "已从“\(saved.displayTitle)”移出"),
                     detail: String(localized: "“\(displayWord)”已恢复默认墨色")
                 ) {
@@ -2798,7 +2798,7 @@ struct SelectionColorRuleSheet: View {
                 NotificationCenter.default.post(name: .colorRulesChanged, object: saved.book)
                 done()
                 onApplied(Library.Toast(
-                    icon: "paintpalette",
+                    icon: "drop.halffull",
                     title: String(localized: "已加入“\(saved.displayTitle)”"),
                     detail: String(localized: "“\(displayWord)”全书已实时着色")
                 ) {
@@ -2819,7 +2819,7 @@ struct SelectionColorRuleSheet: View {
             done()
             let scopeLabel = forBook ? String(localized: "仅用于这本书") : String(localized: "用于全部书")
             onApplied(Library.Toast(
-                icon: "paintpalette",
+                icon: "drop.halffull",
                 title: String(localized: "已给“\(displayWord)”全书着色"),
                 detail: "\(YYHexColor.swatchLabel(for: saved.color, palette: palette)) · \(scopeLabel)"
             ) {

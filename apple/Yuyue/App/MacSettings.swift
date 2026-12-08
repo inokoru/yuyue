@@ -1193,11 +1193,15 @@ struct AppearanceSettings: View {
                 .settingsAnchor(.appearanceShowProgress)
                 SettingsRow(String(localized: "书架样式"), stackWhenNarrow: true) {
                     YYSegments(
-                        items: [(ShelfViewStyle.grid, String(localized: "封面")), (.spine, String(localized: "书脊"))],
+                        items: [
+                            (ShelfViewStyle.grid, String(localized: "封面")),
+                            (.list, String(localized: "列表")),
+                            (.spine, String(localized: "书脊")),
+                        ],
                         selection: Binding(get: { ShelfViewStyle.of(viewStyleRaw) }, set: { viewStyleRaw = $0.rawValue }),
                         small: true
                     )
-                    .frame(minWidth: 130).fixedSize()
+                    .frame(minWidth: 180).fixedSize()
                 }
                 .settingsAnchor(.appearanceShelfStyle)
                 SettingsRow(String(localized: "浅木层板"), detail: String(localized: "为书架每排加上浅木层板与柔和投影")) {
@@ -1484,7 +1488,7 @@ private struct ReadingSettings: View {
                             choosePaper(mine)
                         }
                         .contextMenu {
-                            Button(String(localized: "调整颜色"), systemImage: "paintpalette") {
+                            Button(String(localized: "调整颜色"), systemImage: "drop.halffull") {
                                 editingPaper = PaperDraft(paper: mine)
                             }
                             Button(String(localized: "重命名"), systemImage: "pencil") {

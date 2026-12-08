@@ -4,10 +4,42 @@ import YuyueCore
 /// Main bookshelf presentation style, mirrored on Android (`shelf.viewStyle`).
 nonisolated enum ShelfViewStyle: String, CaseIterable, Hashable, Sendable {
     case grid
+    case list
     case spine
 
     static func of(_ raw: String?) -> ShelfViewStyle {
         raw.flatMap(ShelfViewStyle.init(rawValue:)) ?? .grid
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .grid: String(localized: "封面")
+        case .list: String(localized: "列表")
+        case .spine: String(localized: "书脊")
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .grid: "square.grid.2x2"
+        case .list: "list.bullet"
+        case .spine: "books.vertical"
+        }
+    }
+}
+
+extension BookFormat {
+    /// Compact monospace tag used in bookshelf list rows, matching MacRemote's format badge.
+    var shelfBadgeText: String {
+        switch self {
+        case .epub: "EPUB"
+        case .txt: "TXT"
+        case .markdown: "MD"
+        case .pdf: "PDF"
+        case .mobi: "Kindle"
+        case .audio: String(localized: "有声")
+        case .podcast: String(localized: "播客")
+        }
     }
 }
 
@@ -211,7 +243,7 @@ struct PhoneSpineShelfRow<Menu: View>: View {
                 if selecting {
                     Image(systemName: chosen ? "checkmark.circle.fill" : "circle")
                         .font(.yy(size: 16, weight: .semibold))
-                        .foregroundStyle(chosen ? YYTint.standard.accent : .white)
+                        .foregroundStyle(chosen ? YYColor.ok : .white)
                         .background(Circle().fill(chosen ? Color.white : Color.black.opacity(0.3)))
                         .padding(.bottom, 6)
                 } else if !book.available && downloading.contains(book.id) {
@@ -242,6 +274,51 @@ struct PhoneSpineShelfRow<Menu: View>: View {
         }
         .buttonStyle(YYPressStyle(scale: 0.97))
         .contextMenu { if !selecting { menu(book) } } preview: { BookPreview(book: book) }
+    }
+}
+#endif
+
+#if os(macOS)
+/// Compact segmented icon capsule matching `MacRemoteCanvasView.viewModePicker`,
+/// shared across macOS bookshelf (`书` / `有声` / `合集`) and `进度`.
+struct MacViewModePicker<Mode: Hashable>: View {
+    let items: [(mode: Mode, symbol: String, help: String)]
+    @Binding var selection: Mode
+    @Namespace private var activePill
+    @Environment(\.colorScheme) private var scheme
+    @AppStorage(EInk.key) private var eink = false
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(items, id: \.mode) { item in
+                let on = selection == item.mode
+                Button {
+                    withAnimation(YYMotion.layout) { selection = item.mode }
+                } label: {
+                    Image(systemName: item.symbol)
+                        .font(.yy(size: 10.5, weight: on ? .semibold : .regular))
+                        .foregroundStyle(on ? YYColor.t1 : YYColor.t3)
+                        .frame(width: 26, height: 24)
+                        .background {
+                            if on {
+                                Capsule()
+                                    .fill(YYColor.card)
+                                    .shadow(color: .black.opacity(scheme == .dark || eink ? 0 : 0.06), radius: 1.5, y: 1)
+                                    .matchedGeometryEffect(id: "macViewMode", in: activePill)
+                            }
+                        }
+                        .contentShape(.capsule)
+                }
+                .buttonStyle(.plain)
+                .help(item.help)
+                .accessibilityLabel(item.help)
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .padding(2)
+        .frame(height: 28)
+        .background(YYColor.inset, in: .capsule)
+        .animation(YYMotion.layout, value: selection)
     }
 }
 #endif

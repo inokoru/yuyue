@@ -579,7 +579,7 @@ struct PhoneNotes: View {
                 } label: { barLabel(allSelected ? String(localized: "全不选") : String(localized: "全选"), allSelected ? "checkmark.circle.fill" : "checkmark.circle") }
                 Button {
                     showingStylePicker = true
-                } label: { barLabel(String(localized: "改样式"), "paintpalette") }
+                } label: { barLabel(String(localized: "改样式"), "drop.halffull") }
                     .disabled(items.isEmpty)
                     .popover(isPresented: $showingStylePicker, arrowEdge: .bottom) {
                         BatchMarkStylePicker { style in
@@ -931,7 +931,7 @@ struct PhoneBookNotes: View {
                 } label: { bookBarLabel(allSelected ? String(localized: "全不选") : String(localized: "全选"), allSelected ? "checkmark.circle.fill" : "checkmark.circle") }
                 Button {
                     showingStylePicker = true
-                } label: { bookBarLabel(String(localized: "改样式"), "paintpalette") }
+                } label: { bookBarLabel(String(localized: "改样式"), "drop.halffull") }
                     .disabled(items.isEmpty)
                     .popover(isPresented: $showingStylePicker, arrowEdge: .bottom) {
                         BatchMarkStylePicker { style in
@@ -1095,7 +1095,7 @@ struct NoteRow<Footer: View>: View {
             if selecting {
                 Image(systemName: selected ? "checkmark.circle.fill" : "circle")
                     .font(.yy(size: 22))
-                    .foregroundStyle(selected ? tint.accent : YYColor.t3)
+                    .foregroundStyle(selected ? YYColor.ok : YYColor.t3)
                     .contentTransition(.symbolEffect(.replace))
                     .frame(width: 28, height: 28)
                     .contentShape(.rect)

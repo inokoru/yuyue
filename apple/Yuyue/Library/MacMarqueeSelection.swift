@@ -114,6 +114,7 @@ final class MacMarqueeController {
     @ObservationIgnored let coordinateSpaceName = "yy-marquee-\(UUID().uuidString)"
     @ObservationIgnored var itemFrames: [String: CGRect] = [:]
     @ObservationIgnored var excludedFrames: [String: CGRect] = [:]
+    @ObservationIgnored var excludedViewportFrames: [String: CGRect] = [:]
     @ObservationIgnored var viewportFrameGlobal: CGRect = .zero
     @ObservationIgnored var contentOriginGlobal: CGPoint = .zero
     @ObservationIgnored var contentSize: CGSize = .zero
@@ -143,6 +144,22 @@ final class MacMarqueeController {
 
     func removeExcluded(id: String) {
         excludedFrames.removeValue(forKey: id)
+    }
+
+    func updateExcludedViewport(id: String, frame: CGRect) {
+        if frame.width > 0, frame.height > 0 {
+            excludedViewportFrames[id] = frame
+        } else {
+            excludedViewportFrames.removeValue(forKey: id)
+        }
+    }
+
+    func removeExcludedViewport(id: String) {
+        excludedViewportFrames.removeValue(forKey: id)
+    }
+
+    func isPointInExcludedViewport(_ globalPoint: CGPoint) -> Bool {
+        excludedViewportFrames.values.contains(where: { $0.contains(globalPoint) })
     }
 
     func updateContentGeometry(originGlobal: CGPoint, size: CGSize) {
@@ -341,6 +358,7 @@ private struct MacMarqueeMouseHost: NSViewRepresentable {
             guard !event.modifierFlags.contains(.control) else { return false }
             guard let pGlobal = globalPoint(for: event, in: window) else { return false }
             guard controller.viewportFrameGlobal.contains(pGlobal) else { return false }
+            guard !controller.isPointInExcludedViewport(pGlobal) else { return false }
 
             if let content = window.contentView,
                let hit = content.hitTest(event.locationInWindow),
@@ -582,6 +600,18 @@ extension View {
             }
             .onDisappear {
                 controller.removeExcluded(id: id)
+            }
+    }
+
+    /// Marks a viewport-pinned overlay (such as a floating selection header/dock) so clicking or dragging on it
+    /// never starts a marquee or triggers `onEmptyClick` even after the underlying scroll view has scrolled.
+    func marqueeExcludedViewport(id: String, in controller: MacMarqueeController) -> some View {
+        self
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { rect in
+                controller.updateExcludedViewport(id: id, frame: rect)
+            }
+            .onDisappear {
+                controller.removeExcludedViewport(id: id)
             }
     }
 

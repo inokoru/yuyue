@@ -27,7 +27,6 @@ struct MacNotesView: View {
     @State private var confirmingDelete = false
     @State private var showingStylePicker = false
     @State private var notesMarquee = MacMarqueeController()
-    @State private var marqueeNotesWasSelecting = false
 
     private struct EditingMark: Identifiable {
         let id: String
@@ -103,12 +102,19 @@ struct MacNotesView: View {
                         && !confirmingDelete
                         && !showingStylePicker,
                     currentSelection: { selected },
-                    onBegin: { beginNotesMarquee() },
                     onUpdate: { selected = $0 },
                     onFinish: { finishNotesMarquee($0) },
-                    onCancel: { cancelNotesMarquee($0) },
+                    onCancel: { selected = $0 },
+                    onEmptyClick: {
+                        if !selected.isEmpty {
+                            withAnimation(YYMotion.quick) {
+                                selected = []
+                                anchorID = nil
+                            }
+                        }
+                    },
                     onSelectAll: {
-                        if selecting && !visibleEntries.isEmpty {
+                        if !visibleEntries.isEmpty {
                             toggleSelectAll()
                         }
                     }
@@ -124,24 +130,30 @@ struct MacNotesView: View {
         .onChange(of: byBook) {
             notesMarquee.itemFrames.removeAll()
             notesMarquee.excludedFrames.removeAll()
+            notesMarquee.excludedViewportFrames.removeAll()
             stopSelecting()
         }
         .onChange(of: only) { stopSelecting() }
         .onChange(of: chosen) {
             notesMarquee.itemFrames.removeAll()
             notesMarquee.excludedFrames.removeAll()
+            notesMarquee.excludedViewportFrames.removeAll()
             stopSelecting()
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if selecting { selectionDock }
+            if isSelectionActive {
+                selectionDock
+                    .marqueeExcludedViewport(id: "notes-selection-dock", in: notesMarquee)
+            }
         }
+        .animation(YYMotion.quick, value: isSelectionActive)
         .onKeyPress(.escape) {
-            guard selecting else { return .ignored }
+            guard isSelectionActive else { return .ignored }
             stopSelecting()
             return .handled
         }
         .onKeyPress(.delete) {
-            guard selecting, !pickedEntries.isEmpty else { return .ignored }
+            guard isSelectionActive, !pickedEntries.isEmpty else { return .ignored }
             confirmingDelete = true
             return .handled
         }
@@ -257,19 +269,16 @@ struct MacNotesView: View {
         visibleEntries.filter { selected.contains(noteKey($0.0, $0.1)) }
     }
 
+    private var isSelectionActive: Bool {
+        selecting || !selected.isEmpty
+    }
+
     private func stopSelecting() {
         notesMarquee.selectionRect = nil
-        withAnimation(YYMotion.layout) {
+        withAnimation(YYMotion.quick) {
             selecting = false
             selected = []
             anchorID = nil
-        }
-    }
-
-    private func beginNotesMarquee() {
-        marqueeNotesWasSelecting = selecting
-        if !selecting {
-            selecting = true
         }
     }
 
@@ -277,17 +286,9 @@ struct MacNotesView: View {
         selected = finalSel
         if finalSel.isEmpty {
             anchorID = nil
-            if !marqueeNotesWasSelecting {
-                selecting = false
-            }
         } else if anchorID == nil || !finalSel.contains(anchorID ?? "") {
             anchorID = visibleEntries.map { noteKey($0.0, $0.1) }.first { finalSel.contains($0) }
         }
-    }
-
-    private func cancelNotesMarquee(_ restore: Set<String>) {
-        selected = restore
-        selecting = marqueeNotesWasSelecting
     }
 
     private func toggleSelection(_ key: String, extendRange: Bool = false) {
@@ -338,12 +339,36 @@ struct MacNotesView: View {
     // MARK: Header
 
     private var header: some View {
-        HStack(spacing: 12) {
+        let items = pickedEntries
+        let visibleCount = visibleEntries.count
+        let allSelected = visibleCount > 0 && items.count == visibleCount
+        return HStack(spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 Text("笔记").font(.yy(size: 22, weight: .bold)).foregroundStyle(YYColor.t1)
                     .padding(.leading, headerInset)
-                Text("\(allMarks.count) 条 · 来自 \(notes.count) 本书")
-                    .font(.yy(size: 12).monospacedDigit()).foregroundStyle(YYColor.t2)
+                if isSelectionActive {
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Text(items.isEmpty ? String(localized: "点选要处理的标注") : String(localized: "已选 \(items.count) 条"))
+                            .font(.yy(size: 13, weight: .semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(items.isEmpty ? YYColor.t2 : YYColor.ok)
+                            .contentTransition(.numericText())
+                            .animation(YYMotion.quick, value: items.count)
+                        Button(allSelected ? String(localized: "全不选") : String(localized: "全选")) {
+                            toggleSelectAll()
+                        }
+                        .buttonStyle(.plain)
+                        .font(.yy(size: 12.5, weight: .medium))
+                        .foregroundStyle(tint.accent)
+                        .fixedSize()
+                        .disabled(visibleCount == 0)
+                    }
+                    .transition(.opacity)
+                } else {
+                    Text("\(allMarks.count) 条 · 来自 \(notes.count) 本书")
+                        .font(.yy(size: 12).monospacedDigit()).foregroundStyle(YYColor.t2)
+                        .transition(.opacity)
+                }
             }
             Spacer()
             Segments(items: [(false, String(localized: "按时间")), (true, String(localized: "按书"))], selection: $byBook, small: true) { Text($1) }
@@ -351,13 +376,22 @@ struct MacNotesView: View {
                 .fixedSize()
                 .onChange(of: byBook) { only = .all }
             Button {
-                if selecting { stopSelecting() } else { withAnimation(YYMotion.layout) { selecting = true } }
+                if isSelectionActive {
+                    stopSelecting()
+                } else {
+                    withAnimation(YYMotion.quick) { selecting = true }
+                }
             } label: {
-                ShelfMenuPill(title: selecting ? "完成" : "选择",
-                              systemImage: selecting ? "checkmark" : "checkmark.circle")
+                ShelfMenuPill(
+                    title: isSelectionActive ? "完成" : "选择",
+                    systemImage: isSelectionActive ? "checkmark" : "checkmark.circle",
+                    minWidth: 72,
+                    active: isSelectionActive
+                )
             }
             .buttonStyle(.plain)
-            .disabled(notes.isEmpty)
+            .disabled(!isSelectionActive && notes.isEmpty)
+            .help(isSelectionActive ? String(localized: "退出多选 (Esc)") : String(localized: "选择笔记"))
             NoteExportMenu(sender: library.noteSender,
                            markdown: markdown, name: exportTitle + ".md",
                            books: { exportBooks.map { NoteExport.Book(id: $0.book.id, title: $0.book.title, author: $0.book.author, chapters: chapters($0)) } },
@@ -366,6 +400,7 @@ struct MacNotesView: View {
             }
             .disabled(notes.isEmpty)
         }
+        .animation(YYMotion.quick, value: isSelectionActive)
     }
 
     private func chips(for marks: [Mark]) -> some View {
@@ -446,7 +481,7 @@ struct MacNotesView: View {
                     }
                     .frame(width: ShelfNotesLayout.sideWidth, alignment: .leading)
                     .padding(.top, ShelfNotesLayout.sideTopPadding)
-                    NoteCard {
+                    NoteCard(edgeToEdge: true) {
                         ForEach(day.items, id: \.1.id) { n, mark in
                             entry(n, mark) {
                                 HStack(spacing: 6) {
@@ -520,12 +555,19 @@ struct MacNotesView: View {
                     && !confirmingDelete
                     && !showingStylePicker,
                 currentSelection: { selected },
-                onBegin: { beginNotesMarquee() },
                 onUpdate: { selected = $0 },
                 onFinish: { finishNotesMarquee($0) },
-                onCancel: { cancelNotesMarquee($0) },
+                onCancel: { selected = $0 },
+                onEmptyClick: {
+                    if !selected.isEmpty {
+                        withAnimation(YYMotion.quick) {
+                            selected = []
+                            anchorID = nil
+                        }
+                    }
+                },
                 onSelectAll: {
-                    if selecting && !visibleEntries.isEmpty {
+                    if !visibleEntries.isEmpty {
                         toggleSelectAll()
                     }
                 }
@@ -627,7 +669,7 @@ struct MacNotesView: View {
                         Text("\(marks.count) 条").font(.yy(size: 10.5)).monospacedDigit().foregroundStyle(YYColor.t3)
                     }
                     .padding(.horizontal, 4)
-                    NoteCard {
+                    NoteCard(edgeToEdge: true) {
                         ForEach(marks, id: \.id) { mark in
                             entry(n, mark) {
                                 HStack {
@@ -682,7 +724,7 @@ struct MacNotesView: View {
         return Button { toggleGroupSelection(keys) } label: {
             Image(systemName: symbol)
                 .font(.yy(size: 14))
-                .foregroundStyle(count > 0 ? tint.accent : YYColor.t3)
+                .foregroundStyle(count > 0 ? YYColor.ok : YYColor.t3)
         }
         .buttonStyle(.plain)
         .help(count == keys.count ? String(localized: "取消全选本组") : String(localized: "全选本组"))
@@ -690,30 +732,19 @@ struct MacNotesView: View {
 
     private var selectionDock: some View {
         let items = pickedEntries
-        let visibleCount = visibleEntries.count
-        let allSelected = visibleCount > 0 && items.count == visibleCount
-        return HStack(spacing: 10) {
-            Text(items.isEmpty ? String(localized: "点选要处理的标注") : String(localized: "已选 \(items.count) 条"))
-                .font(.yy(size: 12, weight: .semibold))
-                .monospacedDigit()
-                .foregroundStyle(YYColor.t1)
-            Rectangle().fill(YYColor.line).frame(width: 0.5, height: 16)
-            Button(allSelected ? String(localized: "取消全选") : String(localized: "全选 (\(visibleCount))")) {
-                toggleSelectAll()
-            }
-            .buttonStyle(.plain)
-            .font(.yy(size: 12))
-            .foregroundStyle(tint.accent)
-
+        let isEmpty = items.isEmpty
+        return MacSelectionGlassCapsule {
             Button {
                 showingStylePicker = true
             } label: {
-                Label("改样式", systemImage: "paintpalette")
-                    .font(.yy(size: 12))
-                    .foregroundStyle(items.isEmpty ? YYColor.t3 : YYColor.t1)
+                MacSelectionDockItem(
+                    title: String(localized: "改样式"),
+                    symbol: "drop.halffull",
+                    disabled: isEmpty
+                )
             }
-            .buttonStyle(.plain)
-            .disabled(items.isEmpty)
+            .buttonStyle(YYPressStyle(scale: 0.96))
+            .disabled(isEmpty)
             .popover(isPresented: $showingStylePicker, arrowEdge: .bottom) {
                 BatchMarkStylePicker { style in
                     showingStylePicker = false
@@ -728,54 +759,43 @@ struct MacNotesView: View {
                 }.joined(separator: "\n\n")
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(text, forType: .string)
+                stopSelecting()
             } label: {
-                Label("复制", systemImage: "doc.on.doc")
-                    .font(.yy(size: 12))
-                    .foregroundStyle(items.isEmpty ? YYColor.t3 : YYColor.t1)
+                MacSelectionDockItem(
+                    title: String(localized: "复制"),
+                    symbol: "doc.on.doc",
+                    disabled: isEmpty
+                )
             }
-            .buttonStyle(.plain)
-            .disabled(items.isEmpty)
+            .buttonStyle(YYPressStyle(scale: 0.96))
+            .disabled(isEmpty)
 
             Button {
                 confirmingDelete = true
             } label: {
-                Text(items.isEmpty ? String(localized: "删除") : String(localized: "删除 (\(items.count))"))
-                    .font(.yy(size: 12, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 12).frame(height: 28)
-                    .background(items.isEmpty ? YYColor.danger.opacity(0.35) : YYColor.danger, in: .capsule)
+                MacSelectionDockItem(
+                    title: String(localized: "删除"),
+                    symbol: "trash",
+                    danger: true,
+                    disabled: isEmpty
+                )
             }
-            .buttonStyle(.plain)
-            .disabled(items.isEmpty)
-
-            Button { stopSelecting() } label: {
-                Image(systemName: "xmark")
-                    .font(.yy(size: 11, weight: .semibold))
-                    .foregroundStyle(YYColor.t3)
-                    .frame(width: 24, height: 24)
-            }
-            .buttonStyle(.plain)
-            .help("退出多选 (Esc)")
+            .buttonStyle(YYPressStyle(scale: 0.96))
+            .disabled(isEmpty)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .background(YYColor.card, in: .capsule)
-        .overlay(Capsule().strokeBorder(YYColor.line, lineWidth: 0.5))
-        .yyShadow(scheme == .dark ? YYShadow.ringDark : YYShadow.ringLight)
-        .padding(.bottom, 16)
-        .transition(YYMotion.reduce ? .opacity : .move(edge: .bottom).combined(with: .opacity))
     }
 
     // MARK: One note
 
     private func entry(_ n: BookNotes, _ mark: Mark, @ViewBuilder footer: () -> some View) -> some View {
         let key = noteKey(n, mark)
-        let isPicked = selecting && selected.contains(key)
+        let isPicked = selected.contains(key)
+        let rowWash = YYColor.ok.opacity(scheme == .dark ? 0.11 : 0.055)
         return HStack(alignment: .top, spacing: 10) {
             if selecting {
                 Image(systemName: isPicked ? "checkmark.circle.fill" : "circle")
                     .font(.yy(size: 16))
-                    .foregroundStyle(isPicked ? tint.accent : YYColor.t3)
+                    .foregroundStyle(isPicked ? YYColor.ok : YYColor.t3)
                     .padding(.top, 2)
                     .transition(YYMotion.reduce ? .opacity : .move(edge: .leading).combined(with: .opacity))
             }
@@ -791,24 +811,36 @@ struct MacNotesView: View {
                         .overlay(alignment: .leading) { Rectangle().fill(tint.accent).frame(width: 1.5) }
                         .padding(.top, 6)
                 }
-                footer().padding(.top, 9)
+                HStack(spacing: 6) {
+                    footer()
+                    if !selecting && isPicked {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.yy(size: 13))
+                            .foregroundStyle(YYColor.ok)
+                            .transition(.scale(scale: 0.7).combined(with: .opacity))
+                    }
+                }
+                .padding(.top, 9)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.top, 14).padding(.bottom, 12)
-        .padding(.horizontal, isPicked ? 8 : 0)
-        .background(isPicked ? tint.soft : Color.clear, in: .rect(cornerRadius: 8))
+        .padding(.top, 14)
+        .padding(.bottom, 12)
+        .padding(.horizontal, 20)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .background(isPicked ? rowWash : Color.clear)
         .contentShape(.rect)
         .marqueeItem(id: key, in: notesMarquee)
         .onTapGesture {
+            guard selecting else { return }
             let flags = NSEvent.modifierFlags
-            if selecting || flags.contains(.command) || flags.contains(.shift) {
-                toggleSelection(key, extendRange: flags.contains(.shift))
-            }
+            toggleSelection(key, extendRange: flags.contains(.shift))
         }
         .onTapGesture(count: 2) {
-            if !selecting { open(n, mark) }
+            if !selecting {
+                if !selected.isEmpty { stopSelecting() }
+                open(n, mark)
+            }
         }
         .contextMenu {
             Button("跳转至原书页面") { open(n, mark) }

@@ -395,10 +395,27 @@ struct PhoneShelf: View {
         }
     }
 
-    /// The covers (or spine rows when 书脊排列 is active, with optional 浅木层板).
+    /// The covers (or list rows / spine rows when 列表视图 / 书脊排列 is active, with optional 浅木层板).
     @ViewBuilder private var grid: some View {
         let books = shown
-        if viewStyle == .spine {
+        if viewStyle == .list {
+            LazyVStack(spacing: 0) {
+                ForEach(Array(books.enumerated()), id: \.element.id) { idx, book in
+                    if idx > 0 {
+                        Rectangle().fill(YYColor.line).frame(height: 0.5).padding(.leading, 14)
+                    }
+                    listRow(book)
+                }
+            }
+            .background(YYColor.card, in: .rect(cornerRadius: YYRadius.block))
+            .overlay(
+                RoundedRectangle(cornerRadius: YYRadius.block)
+                    .strokeBorder(YYColor.line, lineWidth: 0.5)
+            )
+            .animation(YYMotion.layout, value: books.map(\.id))
+            .padding(.horizontal, inset)
+            .measuringGridSpan($gridSpan)
+        } else if viewStyle == .spine {
             let innerW = max(160, (width > 0 ? width : 360) - inset * 2)
             let scale = CGFloat(coverSize / 100.0)
             let rows = SpineMetrics.packRows(books, maxWidth: innerW, scale: scale)
@@ -693,17 +710,20 @@ struct PhoneShelf: View {
         Menu {
             Picker("书架样式", selection: $viewStyleRaw) {
                 Label("封面网格", systemImage: "square.grid.2x2").tag(ShelfViewStyle.grid.rawValue)
+                Label("列表视图", systemImage: "list.bullet").tag(ShelfViewStyle.list.rawValue)
                 Label("书脊排列", systemImage: "books.vertical").tag(ShelfViewStyle.spine.rawValue)
             }
-            Divider()
-            Toggle(isOn: $woodLedge) {
-                Label("浅木层板", systemImage: "rectangle.bottomthird.inset.filled")
+            if viewStyle != .list {
+                Divider()
+                Toggle(isOn: $woodLedge) {
+                    Label("浅木层板", systemImage: "rectangle.bottomthird.inset.filled")
+                }
             }
         } label: {
             HStack(spacing: 4) {
-                Image(systemName: viewStyle == .spine ? "books.vertical" : "square.grid.2x2")
+                Image(systemName: viewStyle.symbol)
                     .font(.yy(size: 12, weight: .medium))
-                Text(viewStyle == .spine ? "书脊" : "封面")
+                Text(viewStyle.shortLabel)
                     .font(.footnote)
             }
             .foregroundStyle(YYColor.t2)
@@ -1089,7 +1109,7 @@ struct PhoneShelf: View {
                         if selecting {
                             Image(systemName: selected.contains(book.id) ? "checkmark.circle.fill" : "circle")
                                 .font(.yy(size: 22))
-                                .foregroundStyle(selected.contains(book.id) ? tint.accent : .white)
+                                .foregroundStyle(selected.contains(book.id) ? YYColor.ok : .white)
                                 .contentTransition(.symbolEffect(.replace))
                                 .background(Circle().fill(selected.contains(book.id) ? .white : .black.opacity(0.25)).padding(2))
                                 .padding(6)
@@ -1126,6 +1146,75 @@ struct PhoneShelf: View {
             .contentShape(.rect)
         }
         .buttonStyle(YYPressStyle())
+        .contextMenu {
+            if !selecting { actions(for: book) }
+        } preview: {
+            BookPreview(book: book)
+        }
+        .accessibilityLabel("《\(book.title)》\(book.author.map { "，\($0)" } ?? "")，\(book.shelfNote)")
+    }
+
+    private func listRow(_ book: BookSummary) -> some View {
+        let chosen = selected.contains(book.id)
+        let downloading = !book.available && library.sync.downloadingBooks.contains(book.id)
+        return Button {
+            if selecting {
+                if chosen { selected.remove(book.id) } else { selected.insert(book.id) }
+            } else {
+                open(book, nil)
+            }
+        } label: {
+            HStack(spacing: 12) {
+                BookCover(book: book)
+                    .saturation(book.available ? book.status.shelfCoverSaturation : 1)
+                    .opacity(book.available ? book.status.shelfCoverOpacity(eink: eink) : 0.45)
+                    .frame(width: 36, height: 52)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(book.title)
+                        .font(regular ? SwiftUI.Font.yy(size: 15, weight: .semibold) : SwiftUI.Font.subheadline.weight(.semibold))
+                        .foregroundStyle(YYColor.t1)
+                        .lineLimit(1)
+                    if let author = book.author, !author.isEmpty {
+                        Text(author)
+                            .font(regular ? SwiftUI.Font.yy(size: 13) : SwiftUI.Font.caption)
+                            .foregroundStyle(YYColor.t2)
+                            .lineLimit(1)
+                    }
+                    if showProgress || book.status != .reading || !book.available {
+                        note(book)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                if selecting {
+                    Image(systemName: chosen ? "checkmark.circle.fill" : "circle")
+                        .font(.yy(size: 20))
+                        .foregroundStyle(chosen ? YYColor.ok : YYColor.t3)
+                        .contentTransition(.symbolEffect(.replace))
+                        .animation(YYMotion.quick, value: chosen)
+                } else if !book.available {
+                    if downloading {
+                        ProgressView().controlSize(.mini).tint(tint.accent)
+                    } else {
+                        Image(systemName: "icloud.and.arrow.down")
+                            .font(.yy(size: 13, weight: .medium))
+                            .foregroundStyle(YYColor.t3)
+                    }
+                } else {
+                    Text(book.format.shelfBadgeText)
+                        .font(.yy(size: 10, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(YYColor.t2)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(YYColor.inset, in: .capsule)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(selecting && chosen ? tint.soft : Color.clear)
+            .contentShape(.rect)
+        }
+        .buttonStyle(YYPressStyle(scale: 0.99))
         .contextMenu {
             if !selecting { actions(for: book) }
         } preview: {

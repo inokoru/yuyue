@@ -1360,6 +1360,7 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
         var hoverBrush = ThemeHelper.Brush(dark ? Color.FromArgb(14, 255, 255, 255) : Color.FromArgb(10, 42, 43, 46));
         var selectedBgBrush = ThemeHelper.Brush(tc.Soft);
         var accentBrush = ThemeHelper.Brush(tc.Accent);
+        var okBrush = ThemeHelper.Brush(p.Ok);
         var ringIdleBgBrush = ThemeHelper.Brush(Color.FromArgb(200, p.Card.R, p.Card.G, p.Card.B));
         var ringIdleBorderBrush = ThemeHelper.Brush(p.T3);
 
@@ -1371,8 +1372,8 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Top,
             Margin = new Thickness(5, 5, 0, 0),
-            Background = selected ? accentBrush : ringIdleBgBrush,
-            BorderBrush = selected ? accentBrush : ringIdleBorderBrush,
+            Background = selected ? okBrush : ringIdleBgBrush,
+            BorderBrush = selected ? okBrush : ringIdleBorderBrush,
             BorderThickness = new Thickness(1),
             Opacity = selected ? 1.0 : 0.0,
             Child = selected ? YYIcons.Make("checkmark", 11, ThemeHelper.Brush(Colors.White)) : null,
@@ -1485,9 +1486,9 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
         {
             bool sel = _selectedBookIds.Contains(book.Id);
             tile.Background = sel ? selectedBgBrush : (isPointerOver ? hoverBrush : transparentBrush);
-            tile.BorderBrush = sel ? accentBrush : transparentBrush;
-            checkRing.Background = sel ? accentBrush : ringIdleBgBrush;
-            checkRing.BorderBrush = sel ? accentBrush : ringIdleBorderBrush;
+            tile.BorderBrush = sel ? okBrush : transparentBrush;
+            checkRing.Background = sel ? okBrush : ringIdleBgBrush;
+            checkRing.BorderBrush = sel ? okBrush : ringIdleBorderBrush;
             checkRing.Opacity = (sel || isPointerOver) ? 1.0 : 0.0;
             if (sel)
             {

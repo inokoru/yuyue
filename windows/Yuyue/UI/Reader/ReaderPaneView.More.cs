@@ -380,7 +380,7 @@ public sealed partial class ReaderPaneView
             if (RootGrid.XamlRoot is { } xr && await BookToolsDialogs.ShowReplaceRulesDialogAsync(xr, _library, _bookId, _detail.Summary.Title))
                 LoadSection(_currentSection, forceReload: true);
         }));
-        root.Children.Add(ActionRow("highlighter", "着色规则…", activeColorRules > 0 ? L10n.T($"{activeColorRules} 条生效") : null, async () =>
+        root.Children.Add(ActionRow("drop.halffull", "着色规则…", activeColorRules > 0 ? L10n.T($"{activeColorRules} 条生效") : null, async () =>
         {
             if (RootGrid.XamlRoot is { } xr)
                 await ColorRulesDialog.ShowColorRulesDialogAsync(xr, _library, _bookId, _detail.Summary.Title, () => _ = RefreshColorLayersAsync());
