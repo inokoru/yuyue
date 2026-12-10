@@ -721,47 +721,6 @@ public sealed partial class LibraryView
         }
     }
 
-    public async Task PromptAddRecordBookAsync(ReadingStatus defaultStatus)
-    {
-        if (RootGrid.XamlRoot is not { } xr) return;
-        var titleBox = new TextBox { Header = L10n.T("书名"), PlaceholderText = L10n.T("书名") };
-        var authorBox = new TextBox { Header = L10n.T("作者（可选）"), PlaceholderText = L10n.T("几位作者用顿号隔开") };
-        var hint = new TextBlock
-        {
-            Text = L10n.T("作者、页数、封面以后在书的页面里补，不补也行。"),
-            FontSize = 11.5,
-            Opacity = 0.72,
-            TextWrapping = TextWrapping.Wrap,
-        };
-
-        var dlg = new ContentDialog
-        {
-            XamlRoot = xr,
-            Title = L10n.T("添加书籍"),
-            PrimaryButtonText = L10n.T("加入"),
-            CloseButtonText = L10n.T("取消"),
-            DefaultButton = ContentDialogButton.Primary,
-            Content = new StackPanel { Spacing = 12, MinWidth = 340, Children = { titleBox, authorBox, hint } },
-        };
-        ConfigureDialogTheme(dlg);
-        if (await dlg.ShowSafeAsync(_library.Prefs.Tint) != ContentDialogResult.Primary) return;
-        string title = (titleBox.Text ?? "").Trim();
-        if (string.IsNullOrEmpty(title)) return;
-        string[] authors = (authorBox.Text ?? "")
-            .Split(['、', ',', '，', ';', '；'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-
-        try
-        {
-            var added = _library.Core.AddRecordBook(title, authors, defaultStatus);
-            RefreshBooks();
-            ShowToast($"已加入《{added.Title}》");
-        }
-        catch (Exception ex)
-        {
-            ShowToast($"记录失败：{ex.Message}");
-        }
-    }
-
     private async Task ShowEditBookDialogAsync(BookSummary book)
     {
         if (RootGrid.XamlRoot is not { } xr) return;

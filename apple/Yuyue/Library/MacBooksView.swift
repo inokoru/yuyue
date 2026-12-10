@@ -16,11 +16,8 @@ struct MacBooksView: View {
     @Environment(\.shelfHeaderInset) private var headerInset
     @State private var status = ReadingStatus.reading
     @State private var shown: String?
-    @State private var adding = false
     @State private var statsShown = false
-    @State private var newTitle = ""
     @State private var deleting: BookSummary?
-    @FocusState private var titleFocused: Bool
 
     private var counts: [ReadingStatus: Int] {
         Dictionary(grouping: library.keptBooks, by: \.status).mapValues(\.count)
@@ -131,7 +128,6 @@ struct MacBooksView: View {
             if let part = UserDefaults.standard.string(forKey: "debugBook") { shown = library.keptBooks.first { $0.title.contains(part) }?.id }
             #endif
         }
-        .sheet(isPresented: $adding) { addSheet }
         .sheet(isPresented: $statsShown) { MacStatsSheet(library: library) { statsShown = false } }
         .deletingRecord($deleting, library: library)
     }
@@ -247,29 +243,12 @@ struct MacBooksView: View {
             }
             .buttonStyle(YYPillChrome())
             .help(String(localized: "按周、月、年查看阅读与听书时长及年度热力图"))
-            Button { newTitle = ""; adding = true } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "plus").font(.yy(size: 11, weight: .semibold))
-                    Text("添加书籍")
-                }
-                .font(.yy(size: 12))
-                .foregroundStyle(YYColor.t1)
-                .padding(.horizontal, 13)
-                .frame(height: 28)
-            }
-            .buttonStyle(YYPillChrome())
-            .help(String(localized: "添加纸书或外部阅读记录，输入书名即可"))
         }
     }
 
     private var empty: some View {
         VStack(spacing: 6) {
             Text(emptyLine).font(.yy(size: 13)).foregroundStyle(YYColor.t2)
-            if status == .want || status == .reading {
-                Button(String(localized: "添加书籍")) { newTitle = ""; adding = true }
-                    .buttonStyle(RecordButton(main: true))
-                    .padding(.top, 8)
-            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(.bottom, 60)
@@ -283,47 +262,6 @@ struct MacBooksView: View {
         case .paused: String(localized: "没有搁置的书")
         case .dropped: String(localized: "没有弃读的书")
         }
-    }
-
-    // MARK: 加一本书
-
-    private var addSheet: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("添加书籍").font(.yy(size: 15, weight: .semibold))
-            TextField(String(localized: "书名"), text: $newTitle)
-                .font(YYUI.serif(17, .bold))
-                .textFieldStyle(.plain)
-                .focused($titleFocused)
-                .padding(.horizontal, 12)
-                .frame(height: 40)
-                .background(YYColor.card, in: .rect(cornerRadius: 10))
-                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(YYColor.line, lineWidth: 0.5))
-                .onSubmit(add)
-            HStack {
-                Text("放进 \(status.name)").font(.yy(size: 12)).foregroundStyle(YYColor.t3)
-                Spacer()
-                Button(String(localized: "取消")) { adding = false }
-                    .buttonStyle(RecordButton(main: false))
-                    .keyboardShortcut(.cancelAction)
-                Button(String(localized: "加入"), action: add)
-                    .buttonStyle(RecordButton(main: true))
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(newTitle.trimmingCharacters(in: .whitespaces).isEmpty)
-            }
-            Text("作者、页数、封面以后在书的页面里补，不补也行。")
-                .font(.yy(size: 11)).foregroundStyle(YYColor.t3)
-        }
-        .padding(20)
-        .frame(width: 380)
-        .background(YYColor.bg)
-        .onAppear { titleFocused = true }
-    }
-
-    private func add() {
-        let title = newTitle.trimmingCharacters(in: .whitespaces)
-        guard !title.isEmpty else { return }
-        library.addRecordBook(title, status: status)
-        adding = false
     }
 }
 

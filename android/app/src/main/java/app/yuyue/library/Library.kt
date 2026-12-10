@@ -242,8 +242,6 @@ class Library(private val context: Context) {
     fun setRating(book: BookSummary, rating: Int?) = run { core.setRating(book.id, rating?.toUByte()) }
     fun setComment(book: BookSummary, comment: String) = run { core.setComment(book.id, comment.ifEmpty { null }) }
     fun setTag(book: BookSummary, tag: String, on: Boolean) = run { core.setTag(book.id, tag, on) }
-    /** 加一本书: only the title is needed. */
-    fun addRecordBook(title: String, status: uniffi.yuyue_core.ReadingStatus) = run { core.addRecordBook(title, emptyList(), status) }
     /** 只删文件，留下记录. */
     fun keepRecordOnly(book: BookSummary) = run { core.keepRecordOnly(book.id) }
 

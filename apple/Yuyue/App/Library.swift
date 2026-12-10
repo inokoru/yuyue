@@ -478,7 +478,8 @@ final class Library {
 
     var allTags: [String] { (try? core.allTags()) ?? [] }
 
-    /// 加一本书: only the title is needed. Returns the new book.
+    #if DEBUG
+    /// Debug/snapshot test fixture helper: creates a record-only book entry without an imported file.
     @discardableResult
     func addRecordBook(_ title: String, status: ReadingStatus) -> BookSummary? {
         var made: BookSummary?
@@ -486,6 +487,7 @@ final class Library {
         return made
     }
 
+    #endif
     /// 只删文件，留下记录.
     func keepRecordOnly(_ book: BookSummary) {
         closeOpenBook(book.id)

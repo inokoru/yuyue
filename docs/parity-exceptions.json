@@ -8,6 +8,11 @@
     "tracked_gap": "Real cross-platform parity debt to be closed (or explicitly retired)."
   },
   "core_methods": {
+    "add_record_book": {
+      "category": "cli_or_internal",
+      "missing": ["android", "windows"],
+      "reason": "Manual record-only book creation UI was removed on all four platforms (macOS, iOS, Android, Windows); add_record_book stays exported only for debug seed and automated test fixtures (Apple DebugSeed.swift / #if DEBUG Library.swift, ScreenCatalogTests, Windows ReleaseReadinessTests, and core tracking.rs tests)."
+    },
     "all_tags": {
       "category": "tracked_gap",
       "missing": ["android", "windows"],

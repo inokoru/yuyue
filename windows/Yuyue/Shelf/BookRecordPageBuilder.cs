@@ -199,13 +199,6 @@ public sealed class BookRecordPageBuilder
                 Foreground = ThemeHelper.Brush(p.T3),
                 HorizontalAlignment = HorizontalAlignment.Center,
             });
-            if (ActiveStatus is ReadingStatus.Reading or ReadingStatus.Want)
-            {
-                var addBtn = MakeRecordButton("添加书籍", main: true, p, tint);
-                addBtn.HorizontalAlignment = HorizontalAlignment.Center;
-                addBtn.Click += async (_, _) => await _shelf.PromptAddRecordBookAsync(ActiveStatus);
-                empty.Children.Add(addBtn);
-            }
             host.Children.Add(empty);
             return;
         }

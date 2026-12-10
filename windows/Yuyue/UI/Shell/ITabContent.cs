@@ -118,6 +118,5 @@ public interface ILibraryHost
     void OpenDeleteForBook(BookSummary book);
     void OpenPodcastInline(string issueId, double? seekSec = null, bool autoPlay = false);
     Task OpenStudioSheetForBookAsync(string bookId, StudioKind kind = StudioKind.BookGuide);
-    Task PromptAddRecordBookAsync(ReadingStatus defaultStatus);
     void SyncShelfSortFromPrefs();
 }

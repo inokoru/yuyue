@@ -40,10 +40,9 @@ struct PhoneShelf: View {
     /// 进度's order, the one its cards keep.
     @AppStorage("books.sort") private var bookSort = BookSort.recent
     @State private var editing: BookSummary?
-    /// 书: which of 在读 · 想读 · 读过 · 搁置 · 弃读, the book whose page is open, and 加一本书.
+    /// 书: which of 在读 · 想读 · 读过 · 搁置 · 弃读, and the book whose page is open.
     @State private var bookStatus = ReadingStatus.reading
     @State private var showing: String?
-    @State private var addingBook = false
     @State private var deletingRecord: BookSummary?
     private struct BatchCollectionPick: Identifiable {
         let id = UUID()
@@ -199,11 +198,6 @@ struct PhoneShelf: View {
                     .navigationDestination(item: $showing) { id in
                         BookRecordPage(library: library, bookID: id) { book, intent in open(book, intent) } pickCollection: { picking = $0 }
                             .toolbar(.hidden, for: .tabBar)
-                    }
-                    .sheet(isPresented: $addingBook) {
-                        PhoneAddBook(library: library, status: bookStatus) { addingBook = false }
-                            .presentationDetents([.height(200)])
-                            .presentationBackground(YYColor.bg)
                     }
                     .deletingRecord($deletingRecord, library: library)
                 }
@@ -828,18 +822,18 @@ struct PhoneShelf: View {
         kind != .notes && !selecting && showing == nil && !wifiShown && !remoteShown && !watchShown
     }
 
-    /// 反馈, 导入 (加书 in 进度) and 选择, at the top right, staying there as the shelf scrolls.
+    /// 反馈, 导入 (omitted in 进度) and 选择, at the top right, staying there as the shelf scrolls.
     /// In 播客, only 反馈 stays in the top pill; podcast creation/subscription/refresh live in
     /// PhonePodcasts' accent `+` menu beside the search bar.
     private var topButtons: some View {
         TopButtons {
             TopButton(title: "反馈", symbol: "exclamationmark.bubble") { feedbackShown = true }
             if kind != .podcasts {
-                if library.importing > 0 {
-                    ProgressView().frame(width: 40, height: 40)
-                } else {
-                    TopButton(title: kind == .books ? "添加书籍" : "导入", symbol: "plus") {
-                        if kind == .books { addingBook = true } else { importShown = true }
+                if kind != .books {
+                    if library.importing > 0 {
+                        ProgressView().frame(width: 40, height: 40)
+                    } else {
+                        TopButton(title: "导入", symbol: "plus") { importShown = true }
                     }
                 }
                 TopButton(title: "选择", symbol: "checkmark.circle") { withAnimation(YYMotion.layout) { selecting = true } }

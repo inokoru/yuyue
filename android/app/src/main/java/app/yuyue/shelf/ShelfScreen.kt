@@ -161,7 +161,6 @@ fun ShelfScreen(
     var editing by remember { mutableStateOf<BookSummary?>(null) }
     var picking by remember { mutableStateOf<BookSummary?>(null) }
     var batchPicking by remember { mutableStateOf<List<String>?>(null) }
-    var addingBook by remember { mutableStateOf(false) }
     var progressStatus by rememberSaveable { mutableStateOf(ReadingStatus.READING) }
     val sort = ShelfSort.of(sortKey)
     val collection = (place as? ShelfPlace.Collection)?.id
@@ -479,13 +478,12 @@ fun ShelfScreen(
                 TopButtons {
                     TopButton(Icons.feedback, t("反馈"), action = openFeedback)
                     if (place != ShelfPlace.Podcasts) {
-                        if (library.importing > 0) Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = YY.c.t2)
-                        } else TopButton(
-                            Icons.add,
-                            if (place == ShelfPlace.Progress) t("添加书籍") else t("导入"),
-                        ) {
-                            if (place == ShelfPlace.Progress) addingBook = true else importShown = true
+                        if (place != ShelfPlace.Progress) {
+                            if (library.importing > 0) Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = YY.c.t2)
+                            } else TopButton(Icons.add, t("导入")) {
+                                importShown = true
+                            }
                         }
                         TopButton(Icons.checkCircle, t("选择"), enabled = shown.isNotEmpty()) { selecting = true }
                     }
@@ -624,7 +622,6 @@ fun ShelfScreen(
             if (shown.isEmpty()) selecting = false
         }
     }
-    if (addingBook) AddBookSheet(library, progressStatus) { addingBook = false }
 }
 
 private enum class PanelFrom { Title, Chip }

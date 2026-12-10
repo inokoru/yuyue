@@ -90,54 +90,11 @@ struct PhoneBooks: View {
     private var emptyLine: String {
         switch status {
         case .reading: String(localized: "没有在读的书")
-        case .want: String(localized: "还没有想读的书，右上角 ＋ 加一本")
+        case .want: String(localized: "还没有想读的书")
         case .finished: String(localized: "读完的书会在这里")
         case .paused: String(localized: "没有搁置的书")
         case .dropped: String(localized: "没有弃读的书")
         }
-    }
-}
-
-/// 加一本书: a title, and it's in.
-struct PhoneAddBook: View {
-    let library: Library
-    let status: ReadingStatus
-    let done: () -> Void
-    @State private var title = ""
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 12) {
-                Text("书")
-                    .font(YYUI.serif(15))
-                    .foregroundStyle(YYColor.t3)
-                    .frame(width: 36, height: 52)
-                    .background(YYColor.card, in: .rect(cornerRadius: 3))
-                    .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(YYColor.line, lineWidth: 0.5))
-                TextField(String(localized: "书名"), text: $title)
-                    .font(YYUI.serif(19, .bold))
-                    .focused($focused)
-                    .submitLabel(.done)
-                    .onSubmit(add)
-            }
-            HStack {
-                Text("放进 \(status.name)").font(.yy(size: 12)).foregroundStyle(YYColor.t3)
-                Spacer()
-                Button(String(localized: "加入"), action: add)
-                    .buttonStyle(RecordButton(main: true))
-                    .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty)
-            }
-        }
-        .padding(20)
-        .onAppear { focused = true }
-    }
-
-    private func add() {
-        let t = title.trimmingCharacters(in: .whitespaces)
-        guard !t.isEmpty else { return }
-        library.addRecordBook(t, status: status)
-        done()
     }
 }
 #endif

@@ -162,7 +162,7 @@ fun LazyGridScope.progressItems(
                 books.isEmpty() -> Text(
                     when (status) {
                         ReadingStatus.READING -> t("没有在读的书")
-                        ReadingStatus.WANT -> t("还没有想读的书，右上角 ＋ 加一本")
+                        ReadingStatus.WANT -> t("还没有想读的书")
                         ReadingStatus.FINISHED -> t("读完的书会在这里")
                         ReadingStatus.PAUSED -> t("没有搁置的书")
                         ReadingStatus.DROPPED -> t("没有弃读的书")
@@ -547,42 +547,4 @@ private fun FinishedStrips(books: List<BookSummary>, library: Library, show: (St
             }
         }
     }
-}
-
-/** 加一本书: a title, and it's in. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun AddBookSheet(library: Library, status: ReadingStatus, done: () -> Unit) {
-    var title by remember { mutableStateOf("") }
-    val focus = remember { FocusRequester() }
-    fun add() {
-        val name = title.trim()
-        if (name.isEmpty()) return
-        library.addRecordBook(name, status)
-        done()
-    }
-    ModalBottomSheet(done, containerColor = YY.c.bg, dragHandle = { YYSheetDragHandle() }) {
-        Column(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Box(Modifier.size(36.dp, 52.dp).clip(RoundedCornerShape(3.dp)).background(YY.c.card).border(0.5.dp, YY.c.line, RoundedCornerShape(3.dp)), contentAlignment = Alignment.Center) {
-                    Text(t("书"), fontFamily = YY.serif, fontSize = 15.sp, color = YY.c.t3)
-                }
-                Box(Modifier.weight(1f)) {
-                    if (title.isEmpty()) Text(t("书名"), fontFamily = YY.serif, fontWeight = FontWeight.Bold, fontSize = 19.sp, color = YY.c.t3)
-                    BasicTextField(
-                        title, { title = it }, singleLine = true,
-                        textStyle = TextStyle(fontFamily = YY.serif, fontWeight = FontWeight.Bold, fontSize = 19.sp, color = YY.c.t1),
-                        cursorBrush = SolidColor(YY.c.t1),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { add() }),
-                        modifier = Modifier.fillMaxWidth().focusRequester(focus),
-                    )
-                }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(t("放进 %@", status.title), fontSize = 12.sp, color = YY.c.t3, modifier = Modifier.weight(1f))
-                RecordButton(t("加入"), true) { add() }
-            }
-        }
-    }
-    LaunchedEffect(Unit) { focus.requestFocus() }
 }
