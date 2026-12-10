@@ -347,6 +347,8 @@ private struct ReaderContent: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var thought: Mark?
     @State private var translating: String?
+    @State private var bobTranslate: BobTranslateRequest?
+    @State private var webSearchSheet: WebSearchRequest?
     #if os(iOS)
     private struct TapHintTrigger: Equatable {
         let shown: Bool
@@ -456,6 +458,41 @@ private struct ReaderContent: View {
                     thought = nil
                 }
             }
+            .sheet(item: $bobTranslate) { req in
+                BobTranslateView(
+                    core: model.core,
+                    initialText: req.text,
+                    bookLanguage: req.bookLanguage,
+                    isPhone: true,
+                    onSpeak: { model.say($0) },
+                    onSaveThought: { translated in
+                        TranslatePrefs.copyToClipboard(translated)
+                        model.show(Library.Toast(icon: "square.and.pencil", title: String(localized: "译文已复制"), detail: ""))
+                    },
+                    onSaveVocab: { word, meaning in
+                        let sec = model.section ?? 0
+                        _ = try? model.core.addWord(word: word, phonetic: nil, meaning: meaning, book: model.bookID, section: sec, sentence: 0, context: req.text)
+                        NotificationCenter.default.post(name: .vocabChanged, object: nil)
+                    },
+                    onOpenSettings: nil,
+                    onClose: { bobTranslate = nil },
+                    pinned: .constant(false)
+                )
+                .presentationDetents([.medium, .large])
+                .presentationBackground(YYColor.card)
+            }
+            .sheet(item: $webSearchSheet) { req in
+                WebSearchSheetView(
+                    core: model.core,
+                    request: req,
+                    onClipToNote: { snippet in
+                        TranslatePrefs.copyToClipboard(snippet)
+                        model.show(Library.Toast(icon: "square.and.pencil", title: String(localized: "已复制查词链接"), detail: req.query))
+                    },
+                    onClose: { webSearchSheet = nil }
+                )
+                .presentationDetents([.medium, .large])
+            }
             .yySystemTranslation(presented: $translating, translator: model.translator)
             .statusBarHidden(model.immersive ? hidesStatusBar : !model.chromeShown)
             .persistentSystemOverlays(model.immersive && !model.chromeShown ? .hidden : .automatic)
@@ -500,7 +537,7 @@ private struct ReaderContent: View {
         chromeBusy || model.listenOnly || model.selection != nil || model.openMark != nil
             || model.lookup != nil || model.sentenceTranslation != nil
             || model.quickColorSelection != nil
-            || thought != nil || translating != nil || sharing != nil
+            || thought != nil || translating != nil || bobTranslate != nil || webSearchSheet != nil || sharing != nil
     }
 
     private var tapHintTrigger: TapHintTrigger {
@@ -541,12 +578,13 @@ private struct ReaderContent: View {
                     thought: {
                         if let mark = model.mark() { thought = mark }
                     },
-                    translate: Translator.supportsSystemPresentation ? { translate(selection.text) } : nil,
+                    translate: { translate(selection.text) },
                     ask: { askCompanion(selection.text) },
                     colorRule: selection.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                         ? nil
                         : { model.openQuickColor(for: selection.text) },
-                    share: { share(selection.text, note: nil, section: selection.section) }
+                    share: { share(selection.text, note: nil, section: selection.section) },
+                    webSearch: { engine, query in openWebSearch(engine, query: query) }
                 )
                 .fixedSize()
                 .modifier(Above(rect: selection.rect, in: g.size, insets: cardInsets))
@@ -558,8 +596,10 @@ private struct ReaderContent: View {
                 SelectionCard(model: model, current: open.mark, thought: {
                     thought = open.mark
                     model.dismissCards()
-                }, translate: Translator.supportsSystemPresentation ? { translate(open.mark.text) } : nil, ask: { askCompanion(open.mark.text) },
-                share: { share(open.mark.text, note: open.mark.note, section: open.mark.section) })
+                },
+                translate: { translate(open.mark.text) }, ask: { askCompanion(open.mark.text) },
+                share: { share(open.mark.text, note: open.mark.note, section: open.mark.section) },
+                webSearch: { engine, query in openWebSearch(engine, query: query) })
                 .fixedSize()
                 .modifier(Above(rect: anchor, in: g.size, insets: cardInsets))
                 .opacity(model.markDragging ? 0 : 1)
@@ -582,7 +622,14 @@ private struct ReaderContent: View {
 
     private func translate(_ text: String) {
         model.dismissCards()
-        translating = text
+        bobTranslate = BobTranslateRequest(text: text, bookLanguage: model.detail?.summary.language)
+    }
+
+    private func openWebSearch(_ engine: WebSearchEngine, query: String) {
+        model.dismissCards()
+        performWebSearch(engine: engine, query: query) { req in
+            webSearchSheet = req
+        }
     }
 
     /// 问: the words chosen go along to 书伴.

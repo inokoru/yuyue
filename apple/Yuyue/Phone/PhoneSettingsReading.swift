@@ -984,37 +984,12 @@ struct PhoneForeign: View {
             }
             YYNote(String(localized: "「在学」生词在所有书中以虚线标出，标为「已掌握」后不再标记。"))
                 .padding(.bottom, YYUI.s(14))
-            groupLabel(String(localized: "翻译"))
-            YYGroup {
-                HStack(spacing: YYUI.s(10)) {
-                    VStack(alignment: .leading, spacing: YYUI.s(1)) {
-                        Text("优先用书伴模型翻译").font(YYUI.font(11.5)).foregroundStyle(YYColor.t1)
-                        Text("已配置书伴时，用模型生成逐段译文对照（含文言译白话）并按章缓存；未配置时回退系统翻译").font(YYUI.font(10)).foregroundStyle(YYColor.t3)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer(minLength: 0)
-                    YYSwitch(isOn: $aiTranslate, label: String(localized: "优先用书伴模型翻译"))
-                }
-                .padding(.vertical, YYUI.s(8))
-            }
-            .padding(.bottom, YYUI.s(10))
-            if #available(iOS 18.0, *) {
-                PhoneTranslationSettingsSection()
-            } else {
-                YYGroup {
-                    HStack(spacing: YYUI.s(10)) {
-                        VStack(alignment: .leading, spacing: YYUI.s(1)) {
-                            Text("系统离线翻译").font(YYUI.font(11.5, .semibold)).foregroundStyle(YYColor.t1)
-                            Text("本地离线运行，原文不上传；供整页译文与双击整句翻译使用").font(YYUI.font(10)).foregroundStyle(YYColor.t3)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        Spacer(minLength: 0)
-                        Text("当前系统不支持").font(YYUI.font(10.5)).foregroundStyle(YYColor.t3)
-                    }
-                    .padding(.vertical, YYUI.s(8))
-                }
-            }
-            YYNote(String(localized: "原文不出这台设备。"))
+            groupLabel(String(localized: "搜索引擎查词"))
+            WebSearchSettingsSection(core: library.core, isPhone: true)
+                .padding(.bottom, YYUI.s(14))
+            groupLabel(String(localized: "多引擎翻译"))
+            TranslateSettingsSection(core: library.core, isPhone: true)
+            YYNote(String(localized: "默认启用免费多引擎翻译；API 密钥仅保存在本机，不会同步到云端。"))
         }
         .navigationTitle("外文")
         .navigationBarTitleDisplayMode(.inline)
@@ -1047,68 +1022,6 @@ struct PhoneForeign: View {
             .padding(.bottom, YYUI.s(6))
         }
         .animation(YYMotion.standard, value: "\(gloss)\(level)\(glossVocab)")
-    }
-}
-
-@available(iOS 18.0, *)
-private struct PhoneTranslationSettingsSection: View {
-    @State private var status: LanguageAvailability.Status?
-    @State private var download: TranslationSession.Configuration?
-    @State private var failed: String?
-
-    var body: some View {
-        YYGroup {
-            HStack(spacing: YYUI.s(10)) {
-                VStack(alignment: .leading, spacing: YYUI.s(1)) {
-                    Text("系统离线翻译").font(YYUI.font(11.5, .semibold)).foregroundStyle(YYColor.t1)
-                    Text("本地离线运行，原文不上传；供整页译文与双击整句翻译使用").font(YYUI.font(10)).foregroundStyle(YYColor.t3)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 0)
-                translationState
-            }
-            .padding(.vertical, YYUI.s(8))
-            if let failed {
-                Label(failed, systemImage: "exclamationmark.circle").font(YYUI.font(10.5)).foregroundStyle(YYColor.danger)
-                    .frame(minHeight: YYUI.s(34))
-                    .transition(.opacity)
-            }
-        }
-        .animation(YYMotion.standard, value: failed)
-        .task { await check() }
-        .translationTask(download) { session in
-            do {
-                try await session.prepareTranslation()
-                failed = nil
-            } catch {
-                failed = Translator.message(for: error)
-            }
-            download = nil
-            await check()
-        }
-    }
-
-    @ViewBuilder private var translationState: some View {
-        switch status {
-        case .installed?:
-            Image(systemName: "checkmark").font(YYUI.font(11, .bold)).foregroundStyle(YYTint.standard.accent)
-                .accessibilityLabel("英文 → 中文 已下载")
-        case .supported?:
-            Button("下载英文 → 中文") {
-                download = .init(source: Locale.Language(identifier: "en"), target: Translator.target)
-            }
-            .buttonStyle(YYButtonStyle(kind: .soft, size: .small))
-            .disabled(download != nil)
-        case .unsupported?:
-            Text("当前系统不支持").font(YYUI.font(10.5)).foregroundStyle(YYColor.t3)
-        default:
-            ProgressView().controlSize(.small)
-        }
-    }
-
-    private func check() async {
-        let s = await LanguageAvailability().status(from: Locale.Language(identifier: "en"), to: Translator.target)
-        withAnimation(YYMotion.standard) { status = s }
     }
 }
 

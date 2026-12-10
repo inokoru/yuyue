@@ -851,7 +851,7 @@ fn derive_signing_key(secret: &str, date_stamp: &str, region: &str, service: &st
 }
 
 /// RFC 2104 HMAC-SHA256 over `sha2::Sha256`.
-fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
+pub(crate) fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
     let mut key_block = [0u8; 64];
     if key.len() > 64 {
         let digest = Sha256::digest(key);
@@ -881,11 +881,11 @@ fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
     arr
 }
 
-fn sha256_hex_slice(data: &[u8]) -> String {
+pub(crate) fn sha256_hex_slice(data: &[u8]) -> String {
     hex_lower(&Sha256::digest(data))
 }
 
-fn hex_lower(bytes: &[u8]) -> String {
+pub(crate) fn hex_lower(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(bytes.len() * 2);
     for &b in bytes {
@@ -896,7 +896,7 @@ fn hex_lower(bytes: &[u8]) -> String {
 }
 
 /// RFC 3986 URI encoding required by AWS SigV4 (unreserved: `A-Z a-z 0-9 - _ . ~`).
-fn uri_encode(input: &str, encode_slash: bool) -> String {
+pub(crate) fn uri_encode(input: &str, encode_slash: bool) -> String {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let mut out = String::with_capacity(input.len());
     for b in input.bytes() {
@@ -924,6 +924,12 @@ fn strip_prefix_ascii_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
     s.get(..prefix.len())
         .filter(|head| head.eq_ignore_ascii_case(prefix))
         .map(|_| &s[prefix.len()..])
+}
+
+/// Converts a Unix UTC timestamp into `YYYY-MM-DD` (used by Tencent Cloud TC3 signing).
+pub(crate) fn format_utc_date_ymd(unix_secs: i64) -> String {
+    let (ymd, _) = format_amz_timestamps(unix_secs);
+    format!("{}-{}-{}", &ymd[0..4], &ymd[4..6], &ymd[6..8])
 }
 
 /// Converts a Unix UTC timestamp into `(YYYYMMDD, YYYYMMDDTHHMMSSZ)`.

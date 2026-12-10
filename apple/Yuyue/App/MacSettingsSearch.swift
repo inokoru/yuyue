@@ -61,8 +61,8 @@ enum SettingsAnchor: String, CaseIterable, Hashable, Identifiable, Sendable {
     case foreignLevel
     case foreignGlossVocabOnly
     case foreignMarkVocab
+    case foreignWebSearch
     case foreignAITranslate
-    case foreignSystemTranslate
 
     // 朗读
     case listeningSources
@@ -131,7 +131,7 @@ enum SettingsAnchor: String, CaseIterable, Hashable, Identifiable, Sendable {
              .readingFocusMode:
             .reading
         case .foreignSystemDict, .foreignAutoSpeak, .foreignAccent, .foreignMDict, .foreignGloss,
-             .foreignLevel, .foreignGlossVocabOnly, .foreignMarkVocab, .foreignAITranslate, .foreignSystemTranslate:
+             .foreignLevel, .foreignGlossVocabOnly, .foreignMarkVocab, .foreignWebSearch, .foreignAITranslate:
             .foreign
         case .listeningSources, .listeningAddSource, .listeningCloneVoice, .listeningRate, .listeningHighlight:
             .listening
@@ -630,20 +630,20 @@ enum SettingsSearchIndex {
                 isPopular: false
             ),
             SettingsSearchItem(
-                anchor: .foreignAITranslate,
-                title: String(localized: "优先用书伴模型翻译"),
-                detail: String(localized: "已配置书伴时，用模型生成逐段译文对照（含文言译白话）并按章缓存"),
-                section: String(localized: "翻译"),
-                keywords: ["ai translate", "llm translation", "classical chinese", "翻译", "书伴翻译", "大模型翻译", "译文对照", "文言文"],
-                isPopular: false
+                anchor: .foreignWebSearch,
+                title: String(localized: "搜索引擎查词"),
+                detail: String(localized: "选词栏品牌圆点快捷查词，支持 {q}、%s 与 Via 风格 @ 占位符，引擎列表跨设备同步"),
+                section: String(localized: "搜索引擎查词"),
+                keywords: ["web search", "search engine", "bing", "google", "wikipedia", "zhihu", "cambridge", "eudic", "via", "搜索引擎", "查词", "选词", "必应", "谷歌", "维基", "知乎", "剑桥", "欧路"],
+                isPopular: true
             ),
             SettingsSearchItem(
-                anchor: .foreignSystemTranslate,
-                title: String(localized: "系统离线翻译"),
-                detail: String(localized: "本地离线运行，原文不上传；供整页译文与双击整句翻译使用"),
-                section: String(localized: "翻译"),
-                keywords: ["offline translation", "apple translate", "language pack", "离线翻译", "系统翻译", "整页译文", "翻译包", "下载"],
-                isPopular: false
+                anchor: .foreignAITranslate,
+                title: String(localized: "多引擎翻译与书伴 AI 精翻"),
+                detail: String(localized: "免费并发多引擎翻译（微软 Edge / Google / Lingva / 腾讯云 TMT / DeepL / 自定义 HTTP）及书伴 AI 触发策略"),
+                section: String(localized: "多引擎翻译"),
+                keywords: ["bob", "multi translate", "microsoft edge", "google translate", "lingva", "tencent", "deepl", "deeplx", "libretranslate", "custom http", "ai translate", "翻译", "多引擎", "免费翻译", "书伴翻译", "腾讯云", "译文对照"],
+                isPopular: true
             ),
 
             // MARK: 朗读

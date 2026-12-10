@@ -539,7 +539,10 @@
                                 <Button Grid.Column="0" HorizontalAlignment="Stretch" Style="{StaticResource YYTextActionButtonStyle}" Padding="7,4" MinHeight="28" Content="复制" FontSize="11.5" Click="CopySelection_Click" />
                                 <Button Grid.Column="1" HorizontalAlignment="Stretch" Style="{StaticResource YYTextActionButtonStyle}" Padding="7,4" MinHeight="28" Content="分享" FontSize="11.5" Click="ShareSelection_Click" />
                             </Grid>
+                            <ContentPresenter x:Name="SelectionWebSearchDrawer" Visibility="Collapsed" />
                         </StackPanel>
+
+                        <ContentPresenter x:Name="SelectionWebSearchRail" Visibility="Collapsed" />
                     </StackPanel>
                 </Border>
 

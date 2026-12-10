@@ -1,0 +1,2304 @@
+import SwiftUI
+@preconcurrency import Translation
+import YuyueCore
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
+
+/// 多引擎翻译本地偏好与凭据存储（引擎列表与自定义规则通过 Rust Core CRDT 同步；密钥仅保留在本机）。
+enum TranslatePrefs {
+    static let aiModeKey = "translate.aiMode"
+    static let bilingualEngineKey = "translate.bilingualEngine"
+
+    enum AiMode: String, CaseIterable, Hashable {
+        case onDemand
+        case auto
+        case off
+
+        var title: String {
+            switch self {
+            case .onDemand: String(localized: "按需点击")
+            case .auto: String(localized: "自动并发")
+            case .off: String(localized: "关闭")
+            }
+        }
+    }
+
+    static var aiMode: AiMode {
+        UserDefaults.standard.string(forKey: aiModeKey).flatMap(AiMode.init(rawValue:)) ?? .onDemand
+    }
+
+    static var bilingualEngine: String {
+        get { UserDefaults.standard.string(forKey: bilingualEngineKey) ?? "auto" }
+        set {
+            UserDefaults.standard.set(newValue, forKey: bilingualEngineKey)
+            NotificationCenter.default.post(name: .translateSettingsChanged, object: nil)
+        }
+    }
+
+    static func apiKey(for providerID: String) -> String {
+        UserDefaults.standard.string(forKey: "translate.cred.\(providerID).key") ?? ""
+    }
+
+    static func setApiKey(_ value: String, for providerID: String) {
+        UserDefaults.standard.set(value.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "translate.cred.\(providerID).key")
+    }
+
+    static func apiSecret(for providerID: String) -> String {
+        UserDefaults.standard.string(forKey: "translate.cred.\(providerID).secret") ?? ""
+    }
+
+    static func setApiSecret(_ value: String, for providerID: String) {
+        UserDefaults.standard.set(value.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "translate.cred.\(providerID).secret")
+    }
+
+    static func credentials(for providerID: String, bearerToken: String = "") -> TranslateCredentials {
+        TranslateCredentials(
+            apiKey: apiKey(for: providerID),
+            apiSecret: apiSecret(for: providerID),
+            bearerToken: bearerToken
+        )
+    }
+
+    static func copyToClipboard(_ text: String) {
+        #if os(macOS)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        #else
+        UIPasteboard.general.string = text
+        #endif
+    }
+}
+
+extension Notification.Name {
+    static let translateSettingsChanged = Notification.Name("yuyue.translateSettingsChanged")
+}
+
+/// 翻译引擎品牌圆点样式（方向 ①：清透浅底品牌色标）。
+struct TranslateBrandOrb: View {
+    enum Source: Equatable {
+        case provider(TranslateProviderKind)
+        case companionAI
+    }
+
+    let source: Source
+    var size: CGFloat = 20
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let dark = scheme == .dark
+        let (glyph, sfSymbol, tint): (String?, String?, Color) = switch source {
+        case .provider(.microsoftEdge): ("M", nil, Color(hex: "#008373"))
+        case .provider(.googleFree): ("G", nil, Color(hex: "#4285F4"))
+        case .provider(.lingva): ("L", nil, Color(hex: "#6366F1"))
+        case .provider(.tencentTmt): ("腾", nil, Color(hex: "#006EFF"))
+        case .provider(.deepLFree): ("D", nil, dark ? Color(hex: "#60A5FA") : Color(hex: "#0F2B46"))
+        case .provider(.customHttp): ("{}", nil, Color(hex: "#059669"))
+        case .companionAI: (nil, "sparkle", Color(hex: "#7C3AED"))
+        }
+
+        ZStack {
+            Circle()
+                .fill(tint.opacity(dark ? 0.22 : 0.12))
+            Circle()
+                .strokeBorder(tint.opacity(dark ? 0.36 : 0.22), lineWidth: 0.6)
+            if let sfSymbol {
+                Image(systemName: sfSymbol)
+                    .font(.system(size: size * 0.46, weight: .semibold))
+                    .foregroundStyle(tint)
+            } else if let glyph {
+                Text(glyph)
+                    .font(.system(size: glyph.count > 1 ? size * 0.40 : size * 0.48, weight: .semibold, design: .rounded))
+                    .foregroundStyle(tint)
+                    .lineLimit(1)
+            }
+        }
+        .frame(width: size, height: size)
+    }
+}
+
+/// 单引擎翻译返回结构。
+struct TranslateSingleOutcome: Sendable {
+    let ok: Bool
+    let translations: [String]
+    let detectedLang: String?
+    let phonetic: String?
+    let dict: [TranslateDictSense]
+    let latencyMs: Int
+    let errorMessage: String?
+}
+
+/// 跨引擎 HTTP 执行器（缓存 Microsoft Edge JWT，不阻塞主线程）。
+actor TranslateHttpClient {
+    static let shared = TranslateHttpClient()
+
+    private var edgeToken: String?
+    private var edgeTokenExpiry: Date?
+
+    private static let session: URLSession = {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 12
+        cfg.timeoutIntervalForResource = 18
+        return URLSession(configuration: cfg)
+    }()
+
+    func invalidateEdgeToken() {
+        edgeToken = nil
+        edgeTokenExpiry = nil
+    }
+
+    private func fetchEdgeToken(forceRefresh: Bool = false) async throws -> String {
+        if !forceRefresh, let token = edgeToken, let exp = edgeTokenExpiry, exp > Date() {
+            return token
+        }
+        let spec = translateEdgeAuthRequest()
+        guard let url = URL(string: spec.url) else {
+            throw URLError(.badURL)
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = spec.method
+        for h in spec.headers { req.setValue(h.value, forHTTPHeaderField: h.name) }
+        let (data, resp) = try await Self.session.data(for: req)
+        let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        let raw = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (200 ..< 300).contains(status), !raw.isEmpty else {
+            throw NSError(domain: "TranslateEdgeAuth", code: status, userInfo: [NSLocalizedDescriptionKey: "HTTP \(status)"])
+        }
+        edgeToken = raw
+        edgeTokenExpiry = Date().addingTimeInterval(480)
+        return raw
+    }
+
+    func execute(
+        provider: TranslateProviderConfig,
+        credentials: TranslateCredentials,
+        texts: [String],
+        sourceLang: String,
+        targetLang: String
+    ) async -> TranslateSingleOutcome {
+        let start = ContinuousClock.now
+        let result = await executeOnce(
+            provider: provider,
+            credentials: credentials,
+            texts: texts,
+            sourceLang: sourceLang,
+            targetLang: targetLang,
+            forceRefreshToken: false
+        )
+        if !result.ok, provider.kind == .microsoftEdge, result.retriableAuth {
+            let retried = await executeOnce(
+                provider: provider,
+                credentials: credentials,
+                texts: texts,
+                sourceLang: sourceLang,
+                targetLang: targetLang,
+                forceRefreshToken: true
+            )
+            return retried.outcome(since: start)
+        }
+        return result.outcome(since: start)
+    }
+
+    private struct RawAttempt {
+        let ok: Bool
+        let parsed: TranslateParseResult?
+        let errorMessage: String?
+        let retriableAuth: Bool
+
+        func outcome(since start: ContinuousClock.Instant) -> TranslateSingleOutcome {
+            let dur = start.duration(to: ContinuousClock.now)
+            let ms = Int(dur.components.seconds * 1000) + Int(dur.components.attoseconds / 1_000_000_000_000_000)
+            return TranslateSingleOutcome(
+                ok: ok,
+                translations: parsed?.translations ?? [],
+                detectedLang: parsed?.detectedLang,
+                phonetic: parsed?.phonetic,
+                dict: parsed?.dict ?? [],
+                latencyMs: max(1, ms),
+                errorMessage: errorMessage
+            )
+        }
+    }
+
+    private func executeOnce(
+        provider: TranslateProviderConfig,
+        credentials: TranslateCredentials,
+        texts: [String],
+        sourceLang: String,
+        targetLang: String,
+        forceRefreshToken: Bool
+    ) async -> RawAttempt {
+        var creds = credentials
+        if provider.kind == .microsoftEdge {
+            do {
+                let token = try await fetchEdgeToken(forceRefresh: forceRefreshToken)
+                creds = TranslateCredentials(apiKey: creds.apiKey, apiSecret: creds.apiSecret, bearerToken: token)
+            } catch {
+                return RawAttempt(ok: false, parsed: nil, errorMessage: String(localized: "获取微软翻译令牌失败：\(error.localizedDescription)"), retriableAuth: false)
+            }
+        }
+
+        let spec: TranslateHttpRequest
+        do {
+            spec = try translateBuildRequest(
+                provider: provider,
+                credentials: creds,
+                texts: texts,
+                sourceLang: sourceLang,
+                targetLang: targetLang,
+                timestampSecs: Int64(Date().timeIntervalSince1970)
+            )
+        } catch {
+            return RawAttempt(ok: false, parsed: nil, errorMessage: await Library.message(for: error), retriableAuth: false)
+        }
+
+        guard let url = URL(string: spec.url) else {
+            return RawAttempt(ok: false, parsed: nil, errorMessage: String(localized: "无效的服务地址"), retriableAuth: false)
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = spec.method
+        for h in spec.headers {
+            // URLSession sets Host automatically; skip explicit Host header unless needed.
+            if h.name.caseInsensitiveCompare("Host") == .orderedSame { continue }
+            req.setValue(h.value, forHTTPHeaderField: h.name)
+        }
+        if !spec.body.isEmpty {
+            req.httpBody = Data(spec.body.utf8)
+        }
+
+        do {
+            let (data, resp) = try await Self.session.data(for: req)
+            let status = UInt16(clamping: (resp as? HTTPURLResponse)?.statusCode ?? 0)
+            let body = String(decoding: data, as: UTF8.self)
+            let parsed = translateParseResponse(
+                kind: provider.kind,
+                resultJsonPath: provider.resultJsonPath,
+                statusCode: status,
+                body: body,
+                expectedCount: UInt32(texts.count)
+            )
+            if parsed.ok {
+                return RawAttempt(ok: true, parsed: parsed, errorMessage: nil, retriableAuth: false)
+            }
+            let retriable = parsed.errorKind == .authFailed
+            return RawAttempt(ok: false, parsed: parsed, errorMessage: Self.formatError(parsed, status: status), retriableAuth: retriable)
+        } catch is CancellationError {
+            return RawAttempt(ok: false, parsed: nil, errorMessage: nil, retriableAuth: false)
+        } catch {
+            return RawAttempt(ok: false, parsed: nil, errorMessage: error.localizedDescription, retriableAuth: false)
+        }
+    }
+
+    nonisolated static func formatError(_ parsed: TranslateParseResult, status: UInt16) -> String {
+        let base: String = switch parsed.errorKind {
+        case .authFailed: String(localized: "鉴权失败，请检查密钥配置")
+        case .rateLimited: String(localized: "请求过于频繁，请稍后重试")
+        case .quotaExceeded: String(localized: "免费额度或账户配额已用尽")
+        case .unsupportedLanguage: String(localized: "当前引擎不支持此语言方向")
+        case .badRequest: String(localized: "请求参数或规则模板有误")
+        case .serverError: String(localized: "翻译服务端暂时不可用")
+        case .invalidResponse: String(localized: "返回格式解析失败")
+        case .httpStatus, nil: String(localized: "请求失败（HTTP \(status)）")
+        }
+        if let raw = parsed.errorMessage?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            return "\(base)：\(raw)"
+        }
+        return base
+    }
+
+    nonisolated static func supportsNativeBatch(_ kind: TranslateProviderKind) -> Bool {
+        switch kind {
+        case .microsoftEdge, .tencentTmt, .deepLFree: true
+        case .googleFree, .lingva, .customHttp: false
+        }
+    }
+}
+
+/// 整页双语对照 / 整句翻译的免费多引擎调度与自动回退链。
+@MainActor
+enum MultiEngineTranslator {
+    static func translateBatch(
+        provider: TranslateProviderConfig,
+        texts: [String],
+        targetLang: String
+    ) async -> (texts: [String?], error: String?) {
+        guard !texts.isEmpty else { return ([], nil) }
+        let creds = TranslatePrefs.credentials(for: provider.id)
+        if TranslateHttpClient.supportsNativeBatch(provider.kind) {
+            var out = [String?](repeating: nil, count: texts.count)
+            var lastErr: String?
+            let batchSize = 12
+            var offset = 0
+            while offset < texts.count {
+                if Task.isCancelled { break }
+                let end = min(offset + batchSize, texts.count)
+                let slice = Array(texts[offset ..< end])
+                let res = await TranslateHttpClient.shared.execute(
+                    provider: provider,
+                    credentials: creds,
+                    texts: slice,
+                    sourceLang: "auto",
+                    targetLang: targetLang
+                )
+                if res.ok {
+                    for (i, tr) in res.translations.enumerated() where offset + i < out.count {
+                        out[offset + i] = tr
+                    }
+                } else {
+                    lastErr = res.errorMessage
+                    break
+                }
+                offset = end
+            }
+            return (out, lastErr)
+        } else {
+            var out = [String?](repeating: nil, count: texts.count)
+            var lastErr: String?
+            let concurrency = 4
+            var offset = 0
+            while offset < texts.count {
+                if Task.isCancelled { break }
+                let end = min(offset + concurrency, texts.count)
+                let range = offset ..< end
+                let slice = Array(texts[range])
+                let results = await withTaskGroup(of: (Int, TranslateSingleOutcome).self) { group in
+                    for (localIdx, text) in slice.enumerated() {
+                        group.addTask {
+                            let res = await TranslateHttpClient.shared.execute(
+                                provider: provider,
+                                credentials: creds,
+                                texts: [text],
+                                sourceLang: "auto",
+                                targetLang: targetLang
+                            )
+                            return (localIdx, res)
+                        }
+                    }
+                    var collected: [(Int, TranslateSingleOutcome)] = []
+                    for await pair in group { collected.append(pair) }
+                    return collected
+                }
+                var anyOk = false
+                for (localIdx, res) in results {
+                    if res.ok, let first = res.translations.first {
+                        out[offset + localIdx] = first
+                        anyOk = true
+                    } else if lastErr == nil {
+                        lastErr = res.errorMessage
+                    }
+                }
+                if !anyOk { break }
+                offset = end
+            }
+            return (out, lastErr)
+        }
+    }
+
+    static func enabledProviders(core: YuyueCore) -> [TranslateProviderConfig] {
+        ((try? core.translateProviders()) ?? []).filter(\.enabled)
+    }
+
+    static func bilingualEngineOptions(core: YuyueCore) -> [(id: String, name: String, orb: TranslateBrandOrb.Source?)] {
+        var list: [(String, String, TranslateBrandOrb.Source?)] = [
+            ("auto", String(localized: "自动选择（免费优先）"), nil),
+        ]
+        for p in enabledProviders(core: core) {
+            list.append((p.id, p.name, .provider(p.kind)))
+        }
+        if CompanionConfig.current.isReady {
+            list.append(("companion_ai", String(localized: "书伴 AI（\(CompanionConfig.current.provider.title)）"), .companionAI))
+        }
+        return list
+    }
+
+    static func cacheSuffix(for engineID: String) -> String {
+        let cleaned = engineID.filter { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }
+        return cleaned.isEmpty || cleaned == "auto" ? "" : "-\(cleaned)"
+    }
+}
+
+// MARK: - Bob-Style Multi-Engine Floating Card (macOS) & Sheet (iOS)
+
+struct BobTranslateRequest: Identifiable, Equatable {
+    let id = UUID()
+    let text: String
+    let bookLanguage: String?
+    var anchorRect: CGRect = .zero
+}
+
+struct BobEngineItem: Identifiable {
+    enum State {
+        case loading
+        case done(text: String, phonetic: String?, dict: [TranslateDictSense], latencyMs: Int)
+        case failed(String)
+        case idleAI
+    }
+
+    let id: String
+    let name: String
+    let orb: TranslateBrandOrb.Source
+    let provider: TranslateProviderConfig?
+    var state: State
+    var collapsed: Bool = false
+}
+
+struct BobTranslateView: View {
+    let core: YuyueCore
+    let initialText: String
+    let bookLanguage: String?
+    let isPhone: Bool
+    var onSpeak: ((String) -> Void)? = nil
+    var onSaveThought: ((String) -> Void)? = nil
+    var onSaveVocab: ((String, String) -> Void)? = nil
+    var onOpenSettings: (() -> Void)? = nil
+    let onClose: () -> Void
+    @Binding var pinned: Bool
+
+    @State private var sourceText: String = ""
+    @State private var targetLang: String = "zh-Hans"
+    @State private var items: [BobEngineItem] = []
+    @State private var dictEntry: DictEntry?
+    @State private var dictKept: Bool = false
+    @State private var copiedFeedback: String?
+    @State private var runGeneration = 0
+
+    private static let targets: [(code: String, label: String)] = [
+        ("zh-Hans", "简体中文"),
+        ("zh-Hant", "繁體中文"),
+        ("en", "English"),
+        ("ja", "日本語"),
+        ("ko", "한국어"),
+        ("fr", "Français"),
+        ("de", "Deutsch"),
+        ("es", "Español"),
+    ]
+
+    private var primaryTranslation: String? {
+        for item in items {
+            if case .done(let text, _, _, _) = item.state, !text.isEmpty {
+                return text
+            }
+        }
+        return nil
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            headerBar
+            Rectangle().fill(YYColor.line).frame(height: 0.5)
+            sourceEditorBar
+            Rectangle().fill(YYColor.line).frame(height: 0.5)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    if let dictEntry {
+                        localDictBanner(dictEntry)
+                        Rectangle().fill(YYColor.line).frame(height: 0.5)
+                    }
+                    if items.isEmpty {
+                        VStack(spacing: 8) {
+                            Text("未启用任何翻译引擎")
+                                .font(.yy(size: 13))
+                                .foregroundStyle(YYColor.t2)
+                            if let onOpenSettings {
+                                Button("前往设置开启") { onOpenSettings() }
+                                    .font(.yy(size: 12, weight: .medium))
+                                    .foregroundStyle(YYColor.t1)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 6)
+                                    .background(YYColor.inset, in: Capsule())
+                                    .buttonStyle(.plain)
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 28)
+                    } else {
+                        ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
+                            if idx > 0 {
+                                Rectangle().fill(YYColor.line).frame(height: 0.5)
+                            }
+                            engineSection(item, index: idx)
+                        }
+                    }
+                }
+            }
+            .frame(maxHeight: isPhone ? 420 : 380)
+            Rectangle().fill(YYColor.line).frame(height: 0.5)
+            footerToolbar
+        }
+        .background(YYColor.card)
+        .onAppear {
+            sourceText = initialText.trimmingCharacters(in: .whitespacesAndNewlines)
+            let uiChinese = (Bundle.main.preferredLocalizations.first ?? "zh").hasPrefix("zh")
+            let uiTraditional = AppLanguage.running == .zhHant
+            targetLang = translateDetectTargetLang(
+                text: sourceText,
+                bookLang: bookLanguage,
+                uiChinese: uiChinese,
+                uiTraditional: uiTraditional
+            )
+            triggerTranslate()
+        }
+        .onChange(of: initialText) { _, newVal in
+            let next = newVal.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !next.isEmpty, next != sourceText else { return }
+            sourceText = next
+            let uiChinese = (Bundle.main.preferredLocalizations.first ?? "zh").hasPrefix("zh")
+            let uiTraditional = AppLanguage.running == .zhHant
+            targetLang = translateDetectTargetLang(
+                text: next,
+                bookLang: bookLanguage,
+                uiChinese: uiChinese,
+                uiTraditional: uiTraditional
+            )
+            triggerTranslate()
+        }
+    }
+
+    private var headerBar: some View {
+        HStack(spacing: 8) {
+            Menu {
+                ForEach(Self.targets, id: \.code) { t in
+                    Button {
+                        targetLang = t.code
+                        triggerTranslate()
+                    } label: {
+                        if targetLang == t.code {
+                            Label(t.label, systemImage: "checkmark")
+                        } else {
+                            Text(t.label)
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Text("自动检测")
+                        .font(.yy(size: 11.5))
+                        .foregroundStyle(YYColor.t2)
+                    Image(systemName: "arrow.right")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(YYColor.t3)
+                    Text(Self.targets.first(where: { $0.code == targetLang })?.label ?? targetLang)
+                        .font(.yy(size: 12, weight: .semibold))
+                        .foregroundStyle(YYColor.t1)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(YYColor.t3)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(YYColor.inset, in: .capsule)
+            }
+            #if os(macOS)
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            #endif
+
+            Spacer(minLength: 4)
+
+            if let copiedFeedback {
+                Text(copiedFeedback)
+                    .font(.yy(size: 10.5))
+                    .foregroundStyle(YYColor.t2)
+                    .transition(.opacity)
+            }
+
+            if !isPhone {
+                Button { pinned.toggle() } label: {
+                    Image(systemName: pinned ? "pin.fill" : "pin")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(pinned ? YYColor.t1 : YYColor.t2)
+                        .frame(width: 26, height: 26)
+                        .background(pinned ? YYColor.inset : .clear, in: .circle)
+                }
+                .buttonStyle(.plain)
+                .help(pinned ? String(localized: "取消固定") : String(localized: "固定窗口"))
+            }
+
+            Button(action: onClose) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(YYColor.t2)
+                    .frame(width: 26, height: 26)
+                    .background(YYColor.inset, in: .circle)
+            }
+            .buttonStyle(YYPressStyle(scale: 0.94))
+            .help(String(localized: "关闭"))
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 9)
+    }
+
+    private var sourceEditorBar: some View {
+        HStack(alignment: .top, spacing: 8) {
+            TextField("输入或编辑要翻译的内容…", text: $sourceText, axis: .vertical)
+                .font(.yy(size: 13))
+                .foregroundStyle(YYColor.t2)
+                .lineLimit(1 ... 4)
+                .textFieldStyle(.plain)
+                .onSubmit { triggerTranslate() }
+
+            VStack(spacing: 6) {
+                if let onSpeak, !sourceText.isEmpty, sourceText.count <= 160 {
+                    Button { onSpeak(sourceText) } label: {
+                        Image(systemName: "speaker.wave.2")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(YYColor.t2)
+                            .frame(width: 24, height: 24)
+                            .background(YYColor.inset, in: .circle)
+                    }
+                    .buttonStyle(.plain)
+                    .help(String(localized: "朗读原文"))
+                }
+                Button { triggerTranslate() } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(YYColor.t2)
+                        .frame(width: 24, height: 24)
+                        .background(YYColor.inset, in: .circle)
+                }
+                .buttonStyle(.plain)
+                .help(String(localized: "重新翻译"))
+            }
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 9)
+    }
+
+    private func localDictBanner(_ entry: DictEntry) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Image(systemName: "book.closed")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(YYTint.standard.accent)
+                Text(entry.headword)
+                    .font(.yy(size: 13.5, weight: .semibold))
+                    .foregroundStyle(YYColor.t1)
+                Text(entry.dictionary)
+                    .font(.yy(size: 10.5))
+                    .foregroundStyle(YYColor.t3)
+                Spacer()
+                if let onSaveVocab {
+                    Button {
+                        onSaveVocab(entry.headword, entry.summary)
+                        dictKept = true
+                        flashFeedback(String(localized: "已加入生词本"))
+                    } label: {
+                        Image(systemName: dictKept ? "star.fill" : "star")
+                            .font(.system(size: 12))
+                            .foregroundStyle(dictKept ? Color(hex: "#F59E0B") : YYColor.t2)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            Text(entry.summary)
+                .font(.yy(size: 12.5))
+                .foregroundStyle(YYColor.t1)
+                .lineLimit(3)
+                .textSelection(.enabled)
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 9)
+        .background(YYColor.inset.opacity(0.45))
+    }
+
+    private func engineSection(_ item: BobEngineItem, index: Int) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 7) {
+                TranslateBrandOrb(source: item.orb, size: 20)
+                Text(item.name)
+                    .font(.yy(size: 12, weight: .semibold))
+                    .foregroundStyle(YYColor.t1)
+                if case .done(_, _, _, let ms) = item.state {
+                    Text("\(ms) ms")
+                        .font(.yy(size: 10).monospacedDigit())
+                        .foregroundStyle(YYColor.t3)
+                }
+                Spacer(minLength: 4)
+                if case .done(let tr, _, _, _) = item.state {
+                    Button {
+                        TranslatePrefs.copyToClipboard(tr)
+                        flashFeedback(String(localized: "已复制"))
+                    } label: {
+                        Image(systemName: "doc.on.doc")
+                            .font(.system(size: 11))
+                            .foregroundStyle(YYColor.t2)
+                            .frame(width: 24, height: 24)
+                    }
+                    .buttonStyle(.plain)
+                    .help(String(localized: "复制此条译文"))
+                }
+                Button {
+                    withAnimation(YYMotion.quick) {
+                        if items.indices.contains(index) { items[index].collapsed.toggle() }
+                    }
+                } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(YYColor.t3)
+                        .rotationEffect(.degrees(item.collapsed ? -90 : 0))
+                        .frame(width: 22, height: 22)
+                }
+                .buttonStyle(.plain)
+            }
+
+            if !item.collapsed {
+                switch item.state {
+                case .loading:
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        Text("翻译中…").font(.yy(size: 12)).foregroundStyle(YYColor.t3)
+                    }
+                case .done(let text, let phonetic, let dict, _):
+                    VStack(alignment: .leading, spacing: 5) {
+                        if let phonetic, !phonetic.isEmpty {
+                            Text("/\(phonetic)/")
+                                .font(.yy(size: 11))
+                                .foregroundStyle(YYColor.t3)
+                        }
+                        Text(text)
+                            .font(.yy(size: 13.5))
+                            .foregroundStyle(YYColor.t1)
+                            .lineSpacing(4)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if !dict.isEmpty {
+                            VStack(alignment: .leading, spacing: 3) {
+                                ForEach(Array(dict.prefix(3).enumerated()), id: \.offset) { _, sense in
+                                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                        if !sense.pos.isEmpty {
+                                            Text(sense.pos)
+                                                .font(.yy(size: 10.5, weight: .medium))
+                                                .foregroundStyle(YYColor.t3)
+                                        }
+                                        Text(sense.terms.joined(separator: "；"))
+                                            .font(.yy(size: 11.5))
+                                            .foregroundStyle(YYColor.t2)
+                                            .lineLimit(2)
+                                    }
+                                }
+                            }
+                            .padding(.top, 2)
+                        }
+                    }
+                case .failed(let msg):
+                    HStack(spacing: 8) {
+                        Text(msg)
+                            .font(.yy(size: 11.5))
+                            .foregroundStyle(YYColor.danger)
+                            .lineLimit(2)
+                        Spacer()
+                        Button { retryItem(at: index) } label: {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(YYColor.t2)
+                                .frame(width: 24, height: 24)
+                                .background(YYColor.inset, in: .circle)
+                        }
+                        .buttonStyle(.plain)
+                        .help(String(localized: "重试"))
+                    }
+                case .idleAI:
+                    Button { runCompanionAI(at: index) } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "sparkle")
+                                .font(.system(size: 11))
+                                .foregroundStyle(Color(hex: "#7C3AED"))
+                            Text("点击调用书伴 AI 精翻")
+                                .font(.yy(size: 12, weight: .medium))
+                                .foregroundStyle(YYColor.t2)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(YYColor.inset, in: .capsule)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 10)
+    }
+
+    /// 底部极简纯图标操作栏（方向 ①：不使用重黑胶囊按钮）。
+    private var footerToolbar: some View {
+        HStack(spacing: 14) {
+            Button {
+                if let tr = primaryTranslation {
+                    TranslatePrefs.copyToClipboard(tr)
+                    flashFeedback(String(localized: "已复制主译文"))
+                }
+            } label: {
+                Image(systemName: "doc.on.doc")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(primaryTranslation == nil ? YYColor.t3 : YYColor.t1)
+                    .frame(width: 30, height: 28)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .disabled(primaryTranslation == nil)
+            .help(String(localized: "复制主译文"))
+
+            if let onSaveThought {
+                Button {
+                    if let tr = primaryTranslation {
+                        onSaveThought(tr)
+                        flashFeedback(String(localized: "已记入想法"))
+                    }
+                } label: {
+                    Image(systemName: "square.and.pencil")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(primaryTranslation == nil ? YYColor.t3 : YYColor.t1)
+                        .frame(width: 30, height: 28)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .disabled(primaryTranslation == nil)
+                .help(String(localized: "存为想法"))
+            }
+
+            if let onSaveVocab {
+                Button {
+                    let word = sourceText.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let meaning = primaryTranslation ?? dictEntry?.summary ?? ""
+                    guard !word.isEmpty else { return }
+                    onSaveVocab(word, meaning)
+                    dictKept = true
+                    flashFeedback(String(localized: "已加入生词本"))
+                } label: {
+                    Image(systemName: dictKept ? "star.fill" : "star")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(dictKept ? Color(hex: "#F59E0B") : YYColor.t1)
+                        .frame(width: 30, height: 28)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .help(String(localized: "加入生词本"))
+            }
+
+            Spacer()
+
+            if let onOpenSettings {
+                Button(action: onOpenSettings) {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(YYColor.t2)
+                        .frame(width: 28, height: 28)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .help(String(localized: "翻译引擎设置"))
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+    }
+
+    private func flashFeedback(_ text: String) {
+        withAnimation(YYMotion.quick) { copiedFeedback = text }
+        Task {
+            try? await Task.sleep(for: .seconds(1.6))
+            withAnimation(YYMotion.quick) { if copiedFeedback == text { copiedFeedback = nil } }
+        }
+    }
+
+    private func triggerTranslate() {
+        let trimmed = sourceText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        runGeneration += 1
+        let gen = runGeneration
+
+        // 1. Local MDict hit for short words/phrases.
+        if trimmed.count <= 48 && trimmed.split(whereSeparator: \.isWhitespace).count <= 2 {
+            let cleaned = trimmed.trimmingCharacters(in: CharacterSet(charactersIn: "“”\"'‘’,.;:!?()"))
+            dictEntry = (try? core.lookUp(word: cleaned)) ?? nil
+            if let hw = dictEntry?.headword {
+                let words = (try? core.words()) ?? []
+                dictKept = words.contains { $0.word.caseInsensitiveCompare(hw) == .orderedSame && !$0.known }
+            }
+        } else {
+            dictEntry = nil
+        }
+
+        // 2. Build concurrent engine rows.
+        let enabled = MultiEngineTranslator.enabledProviders(core: core)
+        var nextItems: [BobEngineItem] = enabled.map { p in
+            BobEngineItem(id: p.id, name: p.name, orb: .provider(p.kind), provider: p, state: .loading)
+        }
+        let aiMode = TranslatePrefs.aiMode
+        let companionReady = CompanionConfig.current.isReady
+        if companionReady && aiMode != .off {
+            nextItems.append(BobEngineItem(
+                id: "__companion_ai",
+                name: String(localized: "书伴 AI · \(CompanionConfig.current.provider.title)"),
+                orb: .companionAI,
+                provider: nil,
+                state: aiMode == .auto ? .loading : .idleAI
+            ))
+        }
+        items = nextItems
+
+        // 3. Fire every enabled HTTP engine concurrently.
+        let target = targetLang
+        for provider in enabled {
+            let creds = TranslatePrefs.credentials(for: provider.id)
+            Task {
+                let res = await TranslateHttpClient.shared.execute(
+                    provider: provider,
+                    credentials: creds,
+                    texts: [trimmed],
+                    sourceLang: "auto",
+                    targetLang: target
+                )
+                guard gen == runGeneration else { return }
+                if let idx = items.firstIndex(where: { $0.id == provider.id }) {
+                    if res.ok, let tr = res.translations.first {
+                        items[idx].state = .done(text: tr, phonetic: res.phonetic, dict: res.dict, latencyMs: res.latencyMs)
+                    } else {
+                        items[idx].state = .failed(res.errorMessage ?? String(localized: "翻译失败"))
+                    }
+                }
+            }
+        }
+
+        // 4. Auto-fire Companion AI if configured to `.auto`.
+        if companionReady && aiMode == .auto,
+           let aiIdx = items.firstIndex(where: { $0.id == "__companion_ai" })
+        {
+            runCompanionAI(at: aiIdx)
+        }
+    }
+
+    private func retryItem(at index: Int) {
+        guard items.indices.contains(index) else { return }
+        let item = items[index]
+        if item.id == "__companion_ai" {
+            runCompanionAI(at: index)
+            return
+        }
+        guard let provider = item.provider else { return }
+        let trimmed = sourceText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let gen = runGeneration
+        let target = targetLang
+        items[index].state = .loading
+        let creds = TranslatePrefs.credentials(for: provider.id)
+        Task {
+            let res = await TranslateHttpClient.shared.execute(
+                provider: provider,
+                credentials: creds,
+                texts: [trimmed],
+                sourceLang: "auto",
+                targetLang: target
+            )
+            guard gen == runGeneration, let idx = items.firstIndex(where: { $0.id == provider.id }) else { return }
+            if res.ok, let tr = res.translations.first {
+                items[idx].state = .done(text: tr, phonetic: res.phonetic, dict: res.dict, latencyMs: res.latencyMs)
+            } else {
+                items[idx].state = .failed(res.errorMessage ?? String(localized: "翻译失败"))
+            }
+        }
+    }
+
+    private func runCompanionAI(at index: Int) {
+        guard items.indices.contains(index) else { return }
+        let trimmed = sourceText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let cfg = CompanionConfig.current
+        guard cfg.isReady else { return }
+        let gen = runGeneration
+        let targetName = Self.targets.first(where: { $0.code == targetLang })?.label ?? targetLang
+        items[index].state = .loading
+        let start = ContinuousClock.now
+        Task {
+            do {
+                let sys = "Translate the following excerpt naturally and accurately into \(targetName). Output only the translation."
+                let raw = try await Companion.answer(cfg, system: sys, prompt: trimmed, maxTokens: 1024, fast: true, source: .companion)
+                let cleaned = BookCompanion.stripThinking(raw).visible.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard gen == runGeneration, let idx = items.firstIndex(where: { $0.id == "__companion_ai" }) else { return }
+                let dur = start.duration(to: ContinuousClock.now)
+                let ms = Int(dur.components.seconds * 1000) + Int(dur.components.attoseconds / 1_000_000_000_000_000)
+                items[idx].state = .done(text: cleaned, phonetic: nil, dict: [], latencyMs: max(1, ms))
+            } catch {
+                guard gen == runGeneration, let idx = items.firstIndex(where: { $0.id == "__companion_ai" }) else { return }
+                items[idx].state = .failed(Companion.message(for: error))
+            }
+        }
+    }
+}
+
+// MARK: - Settings UI (macOS + iOS)
+
+/// Typed connectivity check state for translation providers (never parsed back from UI strings).
+enum TranslatePingState: Equatable {
+    case idle
+    case busy
+    case ok(Int)
+    case failed(String)
+}
+
+extension TranslateProviderConfig: @retroactive Identifiable {}
+
+private func translateProviderSubtitle(_ p: TranslateProviderConfig) -> String {
+    switch p.kind {
+    case .microsoftEdge: String(localized: "免配置免费 · 支持整页批量翻译")
+    case .googleFree: p.endpoint.isEmpty ? String(localized: "免配置免费 · 可填写镜像地址") : p.endpoint
+    case .lingva: p.endpoint.isEmpty ? "https://lingva.ml" : p.endpoint
+    case .tencentTmt: TranslatePrefs.apiKey(for: p.id).isEmpty ? String(localized: "500 万字/月免费 · 未填密钥") : String(localized: "已填 SecretId · \(p.endpoint.isEmpty ? "ap-guangzhou" : p.endpoint)")
+    case .deepLFree: TranslatePrefs.apiKey(for: p.id).isEmpty ? String(localized: "50 万字/月免费 · 未填密钥") : String(localized: "已保存本机 API Key")
+    case .customHttp: p.endpoint.isEmpty ? String(localized: "自定义 HTTP / JSON") : p.endpoint
+    }
+}
+
+private func translateKindShortTag(_ kind: TranslateProviderKind) -> String {
+    switch kind {
+    case .microsoftEdge: String(localized: "直连 · 支持批量")
+    case .googleFree: String(localized: "可填反代地址")
+    case .lingva: String(localized: "开源免 Key 代理")
+    case .tencentTmt: String(localized: "500 万字 / 月")
+    case .deepLFree: String(localized: "50 万字 / 月")
+    case .customHttp: "HTTP / JSON"
+    }
+}
+
+private func translateKindTitle(_ kind: TranslateProviderKind) -> String {
+    switch kind {
+    case .microsoftEdge: String(localized: "微软翻译")
+    case .googleFree: String(localized: "Google 镜像")
+    case .lingva: "Lingva"
+    case .tencentTmt: String(localized: "腾讯云翻译")
+    case .deepLFree: "DeepL"
+    case .customHttp: String(localized: "自定义添加")
+    }
+}
+
+private func translateKindHint(_ kind: TranslateProviderKind) -> String {
+    switch kind {
+    case .microsoftEdge: String(localized: "开箱免配置使用，仅在网络受限时填写自建镜像地址。")
+    case .googleFree: String(localized: "默认直连 Google 翻译，也可填入自建反代镜像地址。")
+    case .lingva: String(localized: "开源 Google 翻译前端代理，可替换为你自己的实例地址。")
+    case .tencentTmt: String(localized: "SecretId 与 SecretKey 仅保存在当前设备，不同步、不上传。")
+    case .deepLFree: String(localized: "以 :fx 结尾的密钥会自动走 DeepL Free 接口；密钥仅存本机。")
+    case .customHttp: String(localized: "支持 Via 风格变量 {{text}}、{{from}}、{{to_upper}}、{{key}}，兼容 DeepLX 与 LibreTranslate。")
+    }
+}
+
+private func translateKindNeedsKey(_ kind: TranslateProviderKind) -> Bool {
+    kind == .tencentTmt || kind == .deepLFree
+}
+
+private func translateDefaultName(_ kind: TranslateProviderKind) -> String {
+    switch kind {
+    case .tencentTmt: String(localized: "腾讯云翻译")
+    case .deepLFree: "DeepL"
+    case .lingva: "Lingva"
+    case .googleFree: String(localized: "Google 镜像")
+    case .microsoftEdge: String(localized: "微软翻译")
+    case .customHttp: "DeepLX"
+    }
+}
+
+private func translateDefaultEndpoint(_ kind: TranslateProviderKind) -> String {
+    switch kind {
+    case .tencentTmt: "ap-guangzhou"
+    case .lingva: "https://lingva.ml"
+    default: ""
+    }
+}
+
+struct TranslateSettingsSection: View {
+    let core: YuyueCore
+    let isPhone: Bool
+
+    @AppStorage(TranslatePrefs.aiModeKey) private var aiModeRaw = TranslatePrefs.AiMode.onDemand.rawValue
+
+    @State private var providers: [TranslateProviderConfig] = []
+    #if !os(macOS)
+    @State private var editing: TranslateProviderConfig?
+    @State private var pingStates: [String: TranslatePingState] = [:]
+    #endif
+    @State private var addingNew = false
+    @State private var dropTargetID: String?
+    @State private var errorMsg: String?
+
+    private var aiModeBinding: Binding<TranslatePrefs.AiMode> {
+        Binding(
+            get: { TranslatePrefs.AiMode(rawValue: aiModeRaw) ?? .onDemand },
+            set: {
+                aiModeRaw = $0.rawValue
+                #if os(macOS)
+                ForeignFocus.shared.flash(String(localized: "书伴 AI 精翻"), $0.title)
+                #endif
+                NotificationCenter.default.post(name: .translateSettingsChanged, object: nil)
+            }
+        )
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            #if os(macOS)
+            let focus = ForeignFocus.shared
+            let _ = focus.tick
+            SettingsCard {
+                ForEach(Array(providers.enumerated()), id: \.element.id) { idx, provider in
+                    TranslateProviderRowMac(
+                        provider: provider,
+                        baseSubtitle: translateProviderSubtitle(provider),
+                        pingState: focus.pingStates[provider.id] ?? .idle,
+                        selected: focus.selected == .translate(provider.id),
+                        canMoveUp: idx > 0,
+                        canMoveDown: idx < providers.count - 1,
+                        showReorder: providers.count > 1,
+                        isDropTarget: dropTargetID == provider.id,
+                        onMoveUp: { move(at: idx, by: -1) },
+                        onMoveDown: { move(at: idx, by: 1) },
+                        onTest: { focus.ping(provider) },
+                        onSelect: { focus.selected = .translate(provider.id) },
+                        onToggle: { on in toggle(provider, enabled: on) },
+                        onRemove: { remove(provider) }
+                    )
+                    .draggable(provider.id) {
+                        HStack(spacing: 7) {
+                            TranslateBrandOrb(source: .provider(provider.kind), size: 18)
+                            Text(provider.name)
+                                .font(.yy(size: 12, weight: .medium))
+                                .foregroundStyle(YYColor.t1)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(YYColor.card, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(YYColor.line, lineWidth: 0.75))
+                    }
+                    .dropDestination(for: String.self) { ids, _ in
+                        dropTargetID = nil
+                        guard let draggedID = ids.first else { return false }
+                        return reorder(draggedID: draggedID, ontoID: provider.id)
+                    } isTargeted: { targeted in
+                        dropTargetID = targeted ? provider.id : (dropTargetID == provider.id ? nil : dropTargetID)
+                    }
+                }
+                ForeignAddServiceRow(
+                    title: String(localized: "添加翻译引擎"),
+                    detail: String(localized: "腾讯云翻译、DeepL、Lingva 代理、自定义 HTTP 接口…")
+                ) {
+                    addingNew = true
+                }
+            }
+            SettingsCard {
+                SettingsRow(String(localized: "书伴 AI 精翻"), detail: String(localized: "查词 / 划句翻译卡片中如何调用书伴大模型"), stackWhenNarrow: true) {
+                    YYSegments(
+                        items: TranslatePrefs.AiMode.allCases.map { ($0, $0.title) },
+                        selection: aiModeBinding,
+                        small: true
+                    )
+                    .frame(width: 210)
+                }
+            }
+            #else
+            YYGroup {
+                ForEach(Array(providers.enumerated()), id: \.element.id) { idx, provider in
+                    providerRowPhone(provider, index: idx)
+                        .draggable(provider.id)
+                        .dropDestination(for: String.self) { ids, _ in
+                            dropTargetID = nil
+                            guard let draggedID = ids.first else { return false }
+                            return reorder(draggedID: draggedID, ontoID: provider.id)
+                        } isTargeted: { targeted in
+                            dropTargetID = targeted ? provider.id : (dropTargetID == provider.id ? nil : dropTargetID)
+                        }
+                }
+                Button { addingNew = true } label: {
+                    HStack(spacing: YYUI.s(10)) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(YYColor.t2)
+                            .frame(width: YYUI.s(24), height: YYUI.s(24))
+                            .background(YYColor.inset, in: .circle)
+                        Text("添加翻译引擎")
+                            .font(YYUI.font(11.5))
+                            .foregroundStyle(YYColor.t2)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(YYUI.font(9.5, .semibold))
+                            .foregroundStyle(YYColor.t3)
+                    }
+                    .padding(.vertical, YYUI.s(8))
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+            }
+            if providers.count > 1 {
+                HStack {
+                    Spacer()
+                    Button("全部检查") {
+                        for p in providers { pingPhone(p) }
+                    }
+                    .font(YYUI.font(10.5, .medium))
+                    .foregroundStyle(YYColor.t2)
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 4)
+            }
+            YYGroup {
+                VStack(alignment: .leading, spacing: YYUI.s(6)) {
+                    Text("书伴 AI 精翻").font(YYUI.font(11.5)).foregroundStyle(YYColor.t1)
+                    YYSegments(
+                        items: TranslatePrefs.AiMode.allCases.map { ($0, $0.title) },
+                        selection: aiModeBinding,
+                        small: true
+                    )
+                }
+                .padding(.vertical, YYUI.s(8))
+            }
+            #endif
+            if let errorMsg {
+                Label(errorMsg, systemImage: "exclamationmark.circle")
+                    .font(.yy(size: 11))
+                    .foregroundStyle(YYColor.danger)
+            }
+        }
+        .onAppear(perform: reload)
+        .onReceive(NotificationCenter.default.publisher(for: .translateSettingsChanged)) { _ in reload() }
+        .sheet(isPresented: $addingNew) {
+            TranslateProviderAddSheet(core: core) { saved, latencyMs in
+                addingNew = false
+                reload()
+                #if os(macOS)
+                if let latencyMs {
+                    ForeignFocus.shared.pingStates[saved.id] = .ok(latencyMs)
+                }
+                ForeignFocus.shared.selected = .translate(saved.id)
+                ForeignFocus.shared.tick &+= 1
+                ForeignFocus.shared.flash(saved.name, String(localized: "已添加"))
+                #else
+                if let latencyMs {
+                    pingStates[saved.id] = .ok(latencyMs)
+                }
+                #endif
+                NotificationCenter.default.post(name: .translateSettingsChanged, object: nil)
+            } onClose: {
+                addingNew = false
+            }
+            .yySettingsSheetWindow()
+        }
+        #if !os(macOS)
+        .sheet(item: $editing) { prov in
+            TranslateProviderEditSheet(core: core, existing: prov) {
+                editing = nil
+                reload()
+                NotificationCenter.default.post(name: .translateSettingsChanged, object: nil)
+            } onClose: {
+                editing = nil
+            }
+            .yySettingsSheetWindow()
+        }
+        #endif
+    }
+
+    #if !os(macOS)
+    private func providerRowPhone(_ p: TranslateProviderConfig, index: Int) -> some View {
+        let ping = pingStates[p.id] ?? .idle
+        let detail: String = switch ping {
+        case .busy: String(localized: "正在检查连接…")
+        case .failed(let msg): msg
+        case .idle, .ok: translateProviderSubtitle(p)
+        }
+        let isError: Bool = if case .failed = ping { true } else { false }
+        return HStack(spacing: YYUI.s(8)) {
+            Button { editing = p } label: {
+                HStack(spacing: YYUI.s(8)) {
+                    TranslateBrandOrb(source: .provider(p.kind), size: YYUI.s(24))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(p.name).font(YYUI.font(11.5, .medium)).foregroundStyle(YYColor.t1)
+                        Text(detail)
+                            .font(YYUI.font(10))
+                            .foregroundStyle(isError ? YYColor.danger : YYColor.t3)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    if case .busy = ping {
+                        ProgressView().controlSize(.mini)
+                    } else if case .ok(let ms) = ping {
+                        SettingsPill("\(ms) ms", tone: .ok)
+                    }
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            if providers.count > 1 {
+                HStack(spacing: 1) {
+                    YYRowIconButton(
+                        systemName: "chevron.up",
+                        helpText: String(localized: "上移"),
+                        size: 24,
+                        iconSize: 10,
+                        disabled: index == 0
+                    ) { move(at: index, by: -1) }
+                    YYRowIconButton(
+                        systemName: "chevron.down",
+                        helpText: String(localized: "下移"),
+                        size: 24,
+                        iconSize: 10,
+                        disabled: index == providers.count - 1
+                    ) { move(at: index, by: 1) }
+                }
+            }
+            YYSwitch(isOn: Binding(
+                get: { p.enabled },
+                set: { on in toggle(p, enabled: on) }
+            ), label: p.name)
+        }
+        .padding(.vertical, YYUI.s(6))
+        .overlay(alignment: .top) {
+            if dropTargetID == p.id {
+                Capsule().fill(YYColor.t2).frame(height: 1.5)
+            }
+        }
+        .contextMenu {
+            if providers.count > 1 {
+                Button("上移") { move(at: index, by: -1) }.disabled(index == 0)
+                Button("下移") { move(at: index, by: 1) }.disabled(index == providers.count - 1)
+                Divider()
+            }
+            Button("配置") { editing = p }
+            Button("检查连接") { pingPhone(p) }
+            Button("移除", role: .destructive) { remove(p) }
+        }
+    }
+
+    private func pingPhone(_ p: TranslateProviderConfig) {
+        let id = p.id
+        pingStates[id] = .busy
+        let creds = TranslatePrefs.credentials(for: id)
+        Task {
+            let res = await TranslateHttpClient.shared.execute(
+                provider: p,
+                credentials: creds,
+                texts: ["Hello world"],
+                sourceLang: "en",
+                targetLang: "zh-Hans"
+            )
+            if res.ok, !res.translations.isEmpty {
+                pingStates[id] = .ok(res.latencyMs)
+            } else {
+                pingStates[id] = .failed(res.errorMessage ?? String(localized: "连接失败"))
+            }
+        }
+    }
+    #endif
+
+    private func reload() {
+        providers = (try? core.translateProviders()) ?? []
+    }
+
+    private func toggle(_ p: TranslateProviderConfig, enabled: Bool) {
+        var next = p
+        next.enabled = enabled
+        do {
+            _ = try core.saveTranslateProvider(provider: next)
+            errorMsg = nil
+            reload()
+            #if os(macOS)
+            ForeignFocus.shared.tick &+= 1
+            ForeignFocus.shared.flash(p.name, enabled ? String(localized: "已开启") : String(localized: "已停用"))
+            #endif
+            NotificationCenter.default.post(name: .translateSettingsChanged, object: nil)
+        } catch {
+            errorMsg = Library.message(for: error)
+        }
+    }
+
+    private func move(at index: Int, by delta: Int) {
+        let target = index + delta
+        guard providers.indices.contains(index), providers.indices.contains(target) else { return }
+        let movedName = providers[index].name
+        var ids = providers.map(\.id)
+        ids.swapAt(index, target)
+        withAnimation(YYMotion.quick) {
+            try? core.orderTranslateProviders(ids: ids)
+            reload()
+        }
+        #if os(macOS)
+        ForeignFocus.shared.tick &+= 1
+        ForeignFocus.shared.flash(movedName, String(localized: "顺序已更新"))
+        #endif
+        NotificationCenter.default.post(name: .translateSettingsChanged, object: nil)
+    }
+
+    private func reorder(draggedID: String, ontoID: String) -> Bool {
+        guard draggedID != ontoID,
+              let from = providers.firstIndex(where: { $0.id == draggedID }),
+              let to = providers.firstIndex(where: { $0.id == ontoID })
+        else { return false }
+        let movedName = providers[from].name
+        var ids = providers.map(\.id)
+        let moved = ids.remove(at: from)
+        ids.insert(moved, at: to)
+        withAnimation(YYMotion.quick) {
+            try? core.orderTranslateProviders(ids: ids)
+            reload()
+        }
+        #if os(macOS)
+        ForeignFocus.shared.tick &+= 1
+        ForeignFocus.shared.flash(movedName, String(localized: "顺序已更新"))
+        #endif
+        NotificationCenter.default.post(name: .translateSettingsChanged, object: nil)
+        return true
+    }
+
+    private func remove(_ p: TranslateProviderConfig) {
+        withAnimation(YYMotion.quick) {
+            try? core.removeTranslateProvider(id: p.id)
+            reload()
+        }
+        #if os(macOS)
+        if ForeignFocus.shared.selected == .translate(p.id) {
+            ForeignFocus.shared.selected = nil
+        }
+        ForeignFocus.shared.pingStates.removeValue(forKey: p.id)
+        ForeignFocus.shared.tick &+= 1
+        ForeignFocus.shared.flash(p.name, String(localized: "已移除"))
+        #endif
+        NotificationCenter.default.post(name: .translateSettingsChanged, object: nil)
+    }
+}
+
+#if os(macOS)
+private struct TranslateProviderRowMac: View {
+    let provider: TranslateProviderConfig
+    let baseSubtitle: String
+    let pingState: TranslatePingState
+    let selected: Bool
+    let canMoveUp: Bool
+    let canMoveDown: Bool
+    let showReorder: Bool
+    let isDropTarget: Bool
+    let onMoveUp: () -> Void
+    let onMoveDown: () -> Void
+    let onTest: () -> Void
+    let onSelect: () -> Void
+    let onToggle: (Bool) -> Void
+    let onRemove: () -> Void
+
+    @State private var hovered = false
+
+    private var showControls: Bool { hovered || selected }
+
+    private var detailText: String {
+        switch pingState {
+        case .busy: String(localized: "正在检查连接…")
+        case .failed(let msg): msg
+        case .idle, .ok: baseSubtitle
+        }
+    }
+
+    private var isFailed: Bool {
+        if case .failed = pingState { return true }
+        return false
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 6) {
+            Button(action: onSelect) {
+                HStack(alignment: .center, spacing: 10) {
+                    Image(systemName: "line.3.horizontal")
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(YYColor.t3)
+                        .opacity(showControls ? 0.55 : 0)
+                        .frame(width: 12)
+                        .help(String(localized: "拖拽调整顺序"))
+
+                    TranslateBrandOrb(source: .provider(provider.kind), size: 26)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(provider.name)
+                            .font(.yy(size: 12.5, weight: .medium))
+                            .foregroundStyle(YYColor.t1)
+                            .lineLimit(1)
+                        Text(detailText)
+                            .font(.yy(size: 10.5))
+                            .foregroundStyle(isFailed ? YYColor.danger : YYColor.t3)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+
+                    Spacer(minLength: 8)
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .focusable(false)
+
+            if showReorder {
+                HStack(spacing: 1) {
+                    YYRowIconButton(
+                        systemName: "chevron.up",
+                        helpText: String(localized: "上移顺序"),
+                        disabled: !canMoveUp,
+                        action: onMoveUp
+                    )
+                    YYRowIconButton(
+                        systemName: "chevron.down",
+                        helpText: String(localized: "下移顺序"),
+                        disabled: !canMoveDown,
+                        action: onMoveDown
+                    )
+                }
+                .opacity(showControls ? 1 : 0)
+                .allowsHitTesting(showControls)
+            }
+
+            if case .busy = pingState {
+                ProgressView()
+                    .controlSize(.mini)
+            } else if case .ok(let ms) = pingState {
+                SettingsPill("\(ms) ms", tone: .ok)
+                    .monospacedDigit()
+            }
+
+            SettingsSwitch(isOn: Binding(
+                get: { provider.enabled },
+                set: onToggle
+            ))
+            .padding(.leading, 4)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(minHeight: 48)
+        .background(
+            selected ? YYColor.t1.opacity(0.06) : hovered ? YYColor.t1.opacity(0.04) : .clear,
+            in: .rect(cornerRadius: 9)
+        )
+        .padding(4)
+        .overlay(alignment: .top) {
+            if isDropTarget {
+                Capsule()
+                    .fill(YYColor.t2)
+                    .frame(height: 1.5)
+                    .padding(.horizontal, 14)
+            }
+        }
+        .onHover { hovered = $0 }
+        .contextMenu {
+            if showReorder {
+                Button("上移", action: onMoveUp).disabled(!canMoveUp)
+                Button("下移", action: onMoveDown).disabled(!canMoveDown)
+                Divider()
+            }
+            Button("在右侧配置", action: onSelect)
+            Button("检查连接", action: onTest)
+            Button("移除", role: .destructive, action: onRemove)
+        }
+    }
+}
+
+/// Live-editing right-inspector panel matching `ServicePanel` in 设置 · 书伴.
+struct TranslateProviderInspectorPanel: View {
+    let core: YuyueCore
+    let providerID: String
+    let onBack: () -> Void
+
+    @State private var kind: TranslateProviderKind
+    @State private var name: String
+    @State private var endpoint: String
+    @State private var httpMethod: String
+    @State private var headersJson: String
+    @State private var bodyTemplate: String
+    @State private var resultJsonPath: String
+    @State private var apiKey: String
+    @State private var apiSecret: String
+    @State private var enabled: Bool
+    @State private var exists: Bool
+
+    init(core: YuyueCore, providerID: String, onBack: @escaping () -> Void) {
+        self.core = core
+        self.providerID = providerID
+        self.onBack = onBack
+        let found = (try? core.translateProviders())?.first(where: { $0.id == providerID })
+        _kind = State(initialValue: found?.kind ?? .microsoftEdge)
+        _name = State(initialValue: found?.name ?? "")
+        _endpoint = State(initialValue: found?.endpoint ?? "")
+        _httpMethod = State(initialValue: (found?.httpMethod.isEmpty == false ? found!.httpMethod : "POST"))
+        _headersJson = State(initialValue: found?.headersJson ?? "")
+        _bodyTemplate = State(initialValue: found?.bodyTemplate ?? "")
+        _resultJsonPath = State(initialValue: found?.resultJsonPath ?? "")
+        _apiKey = State(initialValue: found.map { TranslatePrefs.apiKey(for: $0.id) } ?? "")
+        _apiSecret = State(initialValue: found.map { TranslatePrefs.apiSecret(for: $0.id) } ?? "")
+        _enabled = State(initialValue: found?.enabled ?? true)
+        _exists = State(initialValue: found != nil)
+    }
+
+    private var currentConfig: TranslateProviderConfig {
+        TranslateProviderConfig(
+            id: providerID,
+            name: name.trimmingCharacters(in: .whitespacesAndNewlines),
+            kind: kind,
+            enabled: enabled,
+            endpoint: endpoint,
+            httpMethod: kind == .customHttp ? httpMethod : "",
+            headersJson: kind == .customHttp ? headersJson : "",
+            bodyTemplate: kind == .customHttp ? bodyTemplate : "",
+            resultJsonPath: kind == .customHttp ? resultJsonPath : ""
+        )
+    }
+
+    var body: some View {
+        let focus = ForeignFocus.shared
+        let ping = focus.pingStates[providerID] ?? .idle
+        let displayName = name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? String(localized: "未命名")
+            : name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if exists {
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForeignInspectorBackButton(action: onBack)
+                    PanelHeader(
+                        title: displayName,
+                        detail: "\(enabled ? String(localized: "已开启") : String(localized: "已停用")) · \(translateKindShortTag(kind))"
+                    ) {
+                        TranslateBrandOrb(source: .provider(kind), size: 28)
+                    }
+                    TranslateProviderFormCard(
+                        kind: kind,
+                        name: $name,
+                        endpoint: $endpoint,
+                        httpMethod: $httpMethod,
+                        headersJson: $headersJson,
+                        bodyTemplate: $bodyTemplate,
+                        resultJsonPath: $resultJsonPath,
+                        apiKey: $apiKey,
+                        apiSecret: $apiSecret,
+                        onSubmit: { persist(resetPing: false, announce: true) }
+                    ) {
+                        EmptyView()
+                    }
+                    PanelCard {
+                        PanelButton(systemImage: "waveform.path.ecg", tint: YYColor.ok) {
+                            Text("检查连接").foregroundStyle(YYColor.ok)
+                            Spacer(minLength: 8)
+                            switch ping {
+                            case .busy:
+                                ProgressView().controlSize(.mini)
+                            case .ok(let ms):
+                                SettingsPill(String(localized: "正常 · \(ms) ms"), tone: .ok)
+                                    .monospacedDigit()
+                            case .failed(let msg):
+                                Text(msg)
+                                    .font(.yy(size: PanelScale.k * 10.5))
+                                    .foregroundStyle(YYColor.danger)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.trailing)
+                            case .idle:
+                                EmptyView()
+                            }
+                        } action: {
+                            persist(resetPing: false, announce: false)
+                            focus.ping(currentConfig)
+                        }
+                    }
+                    PanelDestructive(String(localized: "移除 \(displayName)")) {
+                        try? core.removeTranslateProvider(id: providerID)
+                        exists = false
+                        focus.pingStates.removeValue(forKey: providerID)
+                        focus.tick &+= 1
+                        focus.flash(displayName, String(localized: "已移除"))
+                        NotificationCenter.default.post(name: .translateSettingsChanged, object: nil)
+                        onBack()
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 14)
+
+                Rectangle().fill(YYColor.line).frame(height: 0.5)
+            }
+            .onChange(of: name) { persist(resetPing: false, announce: false) }
+            .onChange(of: endpoint) { persist(resetPing: true, announce: false) }
+            .onChange(of: httpMethod) { persist(resetPing: true, announce: true) }
+            .onChange(of: headersJson) { persist(resetPing: true, announce: false) }
+            .onChange(of: bodyTemplate) { persist(resetPing: true, announce: false) }
+            .onChange(of: resultJsonPath) { persist(resetPing: true, announce: false) }
+            .onChange(of: apiKey) { persist(resetPing: true, announce: false) }
+            .onChange(of: apiSecret) { persist(resetPing: true, announce: false) }
+            .onChange(of: focus.tick) {
+                if let current = (try? core.translateProviders())?.first(where: { $0.id == providerID }) {
+                    enabled = current.enabled
+                } else {
+                    exists = false
+                    onBack()
+                }
+            }
+        } else {
+            Color.clear.onAppear(perform: onBack)
+        }
+    }
+
+    private func persist(resetPing: Bool, announce: Bool) {
+        let cfg = currentConfig
+        guard !cfg.name.isEmpty else { return }
+        guard (try? core.saveTranslateProvider(provider: cfg)) != nil else { return }
+        TranslatePrefs.setApiKey(apiKey, for: providerID)
+        TranslatePrefs.setApiSecret(apiSecret, for: providerID)
+        if resetPing {
+            ForeignFocus.shared.pingStates[providerID] = .idle
+        }
+        ForeignFocus.shared.tick &+= 1
+        if announce {
+            ForeignFocus.shared.flash(cfg.name)
+        }
+        NotificationCenter.default.post(name: .translateSettingsChanged, object: nil)
+    }
+}
+#endif
+
+/// Two-line `PickCard` variant matching `CompanionProviders.swift` (`PickCard` itself caps height for single-line items).
+private struct TallPickCardStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { Card(configuration: configuration) }
+
+    private struct Card: View {
+        let configuration: Configuration
+        @State private var hovering = false
+        @Environment(\.colorScheme) private var scheme
+
+        var body: some View {
+            let radius = YYUI.s(10)
+            let border = scheme == .dark ? Color.white.opacity(0.06) : YYColor.line
+            configuration.label
+                .padding(.horizontal, YYUI.s(10))
+                .padding(.vertical, YYUI.s(8))
+                .frame(maxWidth: .infinity, minHeight: YYUI.s(46), alignment: .leading)
+                .background(
+                    hovering || configuration.isPressed ? YYColor.inset : YYColor.card,
+                    in: .rect(cornerRadius: radius)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: radius)
+                        .strokeBorder(hovering ? YYColor.t3.opacity(0.35) : border, lineWidth: 0.5)
+                )
+                .scaleEffect(configuration.isPressed ? 0.985 : 1.0)
+                .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+                .contentShape(.rect)
+                .onHover { hovering = $0 }
+        }
+    }
+}
+
+/// Shared `PanelCard` key-value form for translation providers (inspector, add form step, and iOS edit sheet).
+private struct TranslateProviderFormCard<Footer: View>: View {
+    let kind: TranslateProviderKind
+    @Binding var name: String
+    @Binding var endpoint: String
+    @Binding var httpMethod: String
+    @Binding var headersJson: String
+    @Binding var bodyTemplate: String
+    @Binding var resultJsonPath: String
+    @Binding var apiKey: String
+    @Binding var apiSecret: String
+    var onSubmit: () -> Void = {}
+    @ViewBuilder var footer: () -> Footer
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            PanelCard {
+                PanelField(
+                    label: String(localized: "名称"),
+                    text: $name,
+                    prompt: String(localized: "显示名称"),
+                    mono: false,
+                    submit: onSubmit
+                )
+                if kind == .tencentTmt {
+                    PanelField(label: "SecretId", text: $apiKey, prompt: "AKID…", submit: onSubmit)
+                    PanelField(label: "SecretKey", text: $apiSecret, prompt: String(localized: "粘贴密钥"), secure: true, revealable: true, submit: onSubmit)
+                    PanelField(label: String(localized: "地域"), text: $endpoint, prompt: "ap-guangzhou", submit: onSubmit)
+                } else if kind == .deepLFree {
+                    PanelField(label: "API Key", text: $apiKey, prompt: "xxxx…:fx", secure: true, revealable: true, submit: onSubmit)
+                    PanelField(label: String(localized: "代理地址"), text: $endpoint, prompt: String(localized: "可不填"), submit: onSubmit)
+                } else if kind == .customHttp {
+                    PanelStackedField(
+                        label: String(localized: "接口地址"),
+                        text: $endpoint,
+                        placeholder: "https://example.com/translate",
+                        chips: [
+                            ("DeepLX", {
+                                name = "DeepLX"
+                                endpoint = "https://your-host/translate"
+                                httpMethod = "POST"
+                                headersJson = "{\"Authorization\":\"Bearer {{key}}\"}"
+                                bodyTemplate = "{\"text\":\"{{text}}\",\"source_lang\":\"{{from_upper}}\",\"target_lang\":\"{{to_upper}}\"}"
+                                resultJsonPath = "$.data"
+                            }),
+                            ("LibreTranslate", {
+                                name = "LibreTranslate"
+                                endpoint = "https://libretranslate.com/translate"
+                                httpMethod = "POST"
+                                headersJson = ""
+                                bodyTemplate = "{\"q\":\"{{text}}\",\"source\":\"{{from_short}}\",\"target\":\"{{to_short}}\",\"api_key\":\"{{key}}\"}"
+                                resultJsonPath = "$.translatedText"
+                            }),
+                        ],
+                        onSubmit: onSubmit
+                    )
+                    PanelRow {
+                        Text("方式")
+                    } trailing: {
+                        YYSegments(items: [("POST", "POST"), ("GET", "GET")], selection: $httpMethod, small: true)
+                            .frame(width: 112)
+                    }
+                    PanelField(label: "Key", text: $apiKey, prompt: String(localized: "可不填（{{key}}）"), secure: true, revealable: true, submit: onSubmit)
+                    PanelField(label: String(localized: "请求头"), text: $headersJson, prompt: String(localized: "选填 JSON"), submit: onSubmit)
+                    if httpMethod == "POST" {
+                        PanelStackedField(
+                            label: String(localized: "请求体"),
+                            text: $bodyTemplate,
+                            placeholder: "{\"text\":\"{{text}}\",\"target_lang\":\"{{to_upper}}\"}",
+                            caption: "{{text}} {{from}} {{to_upper}}",
+                            multiline: true,
+                            onSubmit: onSubmit
+                        )
+                    }
+                    PanelField(label: String(localized: "译文路径"), text: $resultJsonPath, prompt: "$.data", submit: onSubmit)
+                } else {
+                    PanelField(
+                        label: kind == .lingva ? String(localized: "实例地址") : String(localized: "镜像地址"),
+                        text: $endpoint,
+                        prompt: kind == .lingva ? "https://lingva.ml" : String(localized: "可不填，留空直连"),
+                        submit: onSubmit
+                    )
+                }
+                footer()
+            }
+            PanelHint(translateKindHint(kind))
+        }
+    }
+}
+
+/// Companion-style grouped service grid + custom footer card modal for adding a translation provider.
+private struct TranslateProviderAddSheet: View {
+    private enum Step: Equatable {
+        case pick
+        case form(TranslateProviderKind)
+    }
+
+    private struct GroupDef: Identifiable {
+        let id: String
+        let title: String
+        let kinds: [TranslateProviderKind]
+    }
+
+    private static let groups: [GroupDef] = [
+        GroupDef(id: "free", title: String(localized: "免配置免费"), kinds: [.microsoftEdge, .googleFree, .lingva]),
+        GroupDef(id: "quota", title: String(localized: "官方免费额度"), kinds: [.tencentTmt, .deepLFree]),
+    ]
+
+    let core: YuyueCore
+    let onAdded: (TranslateProviderConfig, Int?) -> Void
+    let onClose: () -> Void
+
+    @State private var step: Step = .pick
+    @State private var name = ""
+    @State private var endpoint = ""
+    @State private var httpMethod = "POST"
+    @State private var headersJson = ""
+    @State private var bodyTemplate = "{\"text\":\"{{text}}\",\"source_lang\":\"{{from_upper}}\",\"target_lang\":\"{{to_upper}}\"}"
+    @State private var resultJsonPath = "$.data"
+    @State private var apiKey = ""
+    @State private var apiSecret = ""
+    @State private var checking = false
+    @State private var errorMsg: String?
+
+    var body: some View {
+        Group {
+            switch step {
+            case .pick:
+                pickerView.transition(YYMotion.swap)
+            case .form(let kind):
+                formView(kind).transition(YYMotion.swap)
+            }
+        }
+        .animation(YYMotion.standard, value: step)
+        .padding(.horizontal, YYUI.s(16))
+        .padding(.bottom, YYUI.s(14))
+        .padding(.top, YYUI.sheetGrabberTop)
+        #if os(macOS)
+        .frame(width: 480, height: 438, alignment: .top)
+        #else
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        #endif
+        .background(yySettingsSheetBackground)
+    }
+
+    private var pickerView: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            YYSheetHeader(title: String(localized: "添加翻译引擎"), subtitle: String(localized: "外文"), close: onClose)
+            ScrollView {
+                VStack(alignment: .leading, spacing: YYUI.s(13)) {
+                    ForEach(Self.groups) { group in
+                        VStack(alignment: .leading, spacing: YYUI.s(5)) {
+                            Text(group.title)
+                                .font(YYUI.font(10, .semibold))
+                                .foregroundStyle(YYColor.t3)
+                                .padding(.leading, YYUI.s(4))
+                            LazyVGrid(
+                                columns: [GridItem(.flexible(), spacing: YYUI.s(6)), GridItem(.flexible(), spacing: YYUI.s(6))],
+                                spacing: YYUI.s(6)
+                            ) {
+                                ForEach(group.kinds, id: \.self) { kind in
+                                    Button { openForm(kind) } label: {
+                                        HStack(spacing: YYUI.s(8)) {
+                                            TranslateBrandOrb(source: .provider(kind), size: 24)
+                                            VStack(alignment: .leading, spacing: 1.5) {
+                                                Text(translateKindTitle(kind))
+                                                    .font(YYUI.font(11.5))
+                                                    .foregroundStyle(YYColor.t1)
+                                                    .lineLimit(1)
+                                                Text(translateKindShortTag(kind))
+                                                    .font(YYUI.font(9.5))
+                                                    .foregroundStyle(YYColor.t3)
+                                                    .lineLimit(1)
+                                            }
+                                            Spacer(minLength: 0)
+                                            Image(systemName: "chevron.right")
+                                                .font(YYUI.font(9, .semibold))
+                                                .foregroundStyle(YYColor.t3)
+                                        }
+                                    }
+                                    .buttonStyle(TallPickCardStyle())
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(.vertical, YYUI.s(13))
+            }
+            .scrollBounceBehavior(.basedOnSize)
+
+            Button { openForm(.customHttp) } label: {
+                HStack(spacing: YYUI.s(10)) {
+                    Image(systemName: "plus")
+                        .font(YYUI.font(12, .medium))
+                        .foregroundStyle(YYColor.t2)
+                        .frame(width: YYUI.s(22), height: YYUI.s(22))
+                    VStack(alignment: .leading, spacing: YYUI.s(1)) {
+                        Text("自定义添加")
+                            .font(YYUI.font(11.5))
+                            .foregroundStyle(YYColor.t1)
+                        Text("任何返回 JSON 的 HTTP 接口（DeepLX、LibreTranslate）")
+                            .font(YYUI.font(10))
+                            .foregroundStyle(YYColor.t3)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right")
+                        .font(YYUI.font(9.5, .semibold))
+                        .foregroundStyle(YYColor.t3)
+                }
+            }
+            .buttonStyle(PickFooterCard())
+            .padding(.top, YYUI.s(4))
+        }
+    }
+
+    private func isFilled(_ kind: TranslateProviderKind) -> Bool {
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty else { return false }
+        if translateKindNeedsKey(kind) && apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return false
+        }
+        if kind == .tencentTmt && apiSecret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return false
+        }
+        if kind == .customHttp && endpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return false
+        }
+        return true
+    }
+
+    private func formView(_ kind: TranslateProviderKind) -> some View {
+        let filled = isFilled(kind)
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: YYUI.s(6)) {
+                Button {
+                    checking = false
+                    errorMsg = nil
+                    step = .pick
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(YYUI.font(11, .semibold))
+                        .foregroundStyle(YYColor.t2)
+                        .frame(width: YYUI.s(20), height: YYUI.s(26))
+                        .contentShape(Rectangle().inset(by: -8))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "返回"))
+                if kind != .customHttp {
+                    TranslateBrandOrb(source: .provider(kind), size: 19)
+                }
+                YYSheetHeader(title: translateKindTitle(kind), subtitle: String(localized: "外文"), close: onClose)
+            }
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    TranslateProviderFormCard(
+                        kind: kind,
+                        name: $name,
+                        endpoint: $endpoint,
+                        httpMethod: $httpMethod,
+                        headersJson: $headersJson,
+                        bodyTemplate: $bodyTemplate,
+                        resultJsonPath: $resultJsonPath,
+                        apiKey: $apiKey,
+                        apiSecret: $apiSecret,
+                        onSubmit: { if filled && !checking { checkAndAdd(kind) } }
+                    ) {
+                        PanelButton(systemImage: "waveform.path.ecg", tint: YYColor.ok) {
+                            Text("检查并添加").foregroundStyle(YYColor.ok)
+                            Spacer(minLength: 8)
+                            if checking {
+                                ProgressView().controlSize(.mini)
+                            } else if !filled {
+                                Text(translateKindNeedsKey(kind) ? String(localized: "先填密钥") : (kind == .customHttp ? String(localized: "先填地址") : String(localized: "先填名称")))
+                                    .font(.yy(size: PanelScale.k * 10.5))
+                                    .foregroundStyle(YYColor.t3)
+                            }
+                        } action: {
+                            guard filled && !checking else { return }
+                            checkAndAdd(kind)
+                        }
+                        .opacity(filled || checking ? 1 : 0.55)
+                    }
+
+                    if let errorMsg {
+                        Text(errorMsg)
+                            .font(.yy(size: 11))
+                            .lineSpacing(2)
+                            .foregroundStyle(YYColor.danger)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, 6)
+                    }
+
+                    if !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !checking {
+                        Button("跳过检查，直接添加") {
+                            saveProvider(kind, latencyMs: nil)
+                        }
+                        .font(.yy(size: 11.5))
+                        .foregroundStyle(YYColor.t2)
+                        .buttonStyle(.plain)
+                        .padding(.horizontal, 6)
+                    }
+                }
+                .padding(.top, 2)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+    }
+
+    private func openForm(_ kind: TranslateProviderKind) {
+        name = translateDefaultName(kind)
+        endpoint = translateDefaultEndpoint(kind)
+        httpMethod = "POST"
+        headersJson = kind == .customHttp ? "{\"Authorization\":\"Bearer {{key}}\"}" : ""
+        bodyTemplate = "{\"text\":\"{{text}}\",\"source_lang\":\"{{from_upper}}\",\"target_lang\":\"{{to_upper}}\"}"
+        resultJsonPath = "$.data"
+        apiKey = ""
+        apiSecret = ""
+        checking = false
+        errorMsg = nil
+        step = .form(kind)
+    }
+
+    private func draftConfig(_ kind: TranslateProviderKind) -> TranslateProviderConfig {
+        TranslateProviderConfig(
+            id: "",
+            name: name.trimmingCharacters(in: .whitespacesAndNewlines),
+            kind: kind,
+            enabled: true,
+            endpoint: endpoint,
+            httpMethod: kind == .customHttp ? httpMethod : "",
+            headersJson: kind == .customHttp ? headersJson : "",
+            bodyTemplate: kind == .customHttp ? bodyTemplate : "",
+            resultJsonPath: kind == .customHttp ? resultJsonPath : ""
+        )
+    }
+
+    private func checkAndAdd(_ kind: TranslateProviderKind) {
+        let draft = draftConfig(kind)
+        let creds = TranslateCredentials(apiKey: apiKey.trimmingCharacters(in: .whitespacesAndNewlines), apiSecret: apiSecret.trimmingCharacters(in: .whitespacesAndNewlines), bearerToken: "")
+        checking = true
+        errorMsg = nil
+        Task {
+            let res = await TranslateHttpClient.shared.execute(
+                provider: draft,
+                credentials: creds,
+                texts: ["Hello world"],
+                sourceLang: "en",
+                targetLang: "zh-Hans"
+            )
+            checking = false
+            if res.ok, !res.translations.isEmpty {
+                saveProvider(kind, latencyMs: res.latencyMs)
+            } else {
+                errorMsg = res.errorMessage ?? String(localized: "连接失败")
+            }
+        }
+    }
+
+    private func saveProvider(_ kind: TranslateProviderKind, latencyMs: Int?) {
+        do {
+            let saved = try core.saveTranslateProvider(provider: draftConfig(kind))
+            TranslatePrefs.setApiKey(apiKey, for: saved.id)
+            TranslatePrefs.setApiSecret(apiSecret, for: saved.id)
+            onAdded(saved, latencyMs)
+        } catch {
+            errorMsg = Library.message(for: error)
+        }
+    }
+}
+
+#if !os(macOS)
+private struct TranslateProviderEditSheet: View {
+    let core: YuyueCore
+    let existing: TranslateProviderConfig
+    let onSaved: () -> Void
+    let onClose: () -> Void
+
+    @State private var name: String
+    @State private var endpoint: String
+    @State private var httpMethod: String
+    @State private var headersJson: String
+    @State private var bodyTemplate: String
+    @State private var resultJsonPath: String
+    @State private var apiKey: String
+    @State private var apiSecret: String
+    @State private var ping: TranslatePingState = .idle
+    @State private var errorMsg: String?
+
+    init(
+        core: YuyueCore,
+        existing: TranslateProviderConfig,
+        onSaved: @escaping () -> Void,
+        onClose: @escaping () -> Void
+    ) {
+        self.core = core
+        self.existing = existing
+        self.onSaved = onSaved
+        self.onClose = onClose
+        _name = State(initialValue: existing.name)
+        _endpoint = State(initialValue: existing.endpoint)
+        _httpMethod = State(initialValue: existing.httpMethod.isEmpty ? "POST" : existing.httpMethod)
+        _headersJson = State(initialValue: existing.headersJson)
+        _bodyTemplate = State(initialValue: existing.bodyTemplate)
+        _resultJsonPath = State(initialValue: existing.resultJsonPath)
+        _apiKey = State(initialValue: TranslatePrefs.apiKey(for: existing.id))
+        _apiSecret = State(initialValue: TranslatePrefs.apiSecret(for: existing.id))
+    }
+
+    private var currentConfig: TranslateProviderConfig {
+        TranslateProviderConfig(
+            id: existing.id,
+            name: name.trimmingCharacters(in: .whitespacesAndNewlines),
+            kind: existing.kind,
+            enabled: existing.enabled,
+            endpoint: endpoint,
+            httpMethod: existing.kind == .customHttp ? httpMethod : "",
+            headersJson: existing.kind == .customHttp ? headersJson : "",
+            bodyTemplate: existing.kind == .customHttp ? bodyTemplate : "",
+            resultJsonPath: existing.kind == .customHttp ? resultJsonPath : ""
+        )
+    }
+
+    var body: some View {
+        let canSave = !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        VStack(alignment: .leading, spacing: 12) {
+            YYSheetHeader(title: existing.name, subtitle: translateKindShortTag(existing.kind), close: onClose)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    TranslateProviderFormCard(
+                        kind: existing.kind,
+                        name: $name,
+                        endpoint: $endpoint,
+                        httpMethod: $httpMethod,
+                        headersJson: $headersJson,
+                        bodyTemplate: $bodyTemplate,
+                        resultJsonPath: $resultJsonPath,
+                        apiKey: $apiKey,
+                        apiSecret: $apiSecret,
+                        onSubmit: { if canSave { save() } }
+                    ) {
+                        PanelButton(systemImage: "waveform.path.ecg", tint: YYColor.ok) {
+                            Text("检查连接").foregroundStyle(YYColor.ok)
+                            Spacer(minLength: 8)
+                            switch ping {
+                            case .busy:
+                                ProgressView().controlSize(.mini)
+                            case .ok(let ms):
+                                SettingsPill(String(localized: "正常 · \(ms) ms"), tone: .ok)
+                            case .failed(let msg):
+                                Text(msg).font(.yy(size: PanelScale.k * 10.5)).foregroundStyle(YYColor.danger).lineLimit(2)
+                            case .idle:
+                                EmptyView()
+                            }
+                        } action: {
+                            testConnection()
+                        }
+                    }
+                    PanelCard {
+                        PanelButton(systemImage: "checkmark", tint: YYColor.ok) {
+                            Text("保存更改").foregroundStyle(YYColor.ok)
+                        } action: {
+                            guard canSave else { return }
+                            save()
+                        }
+                        .opacity(canSave ? 1 : 0.55)
+                    }
+                    if let errorMsg {
+                        Text(errorMsg).font(.yy(size: 11)).foregroundStyle(YYColor.danger).padding(.horizontal, 6)
+                    }
+                    PanelDestructive(String(localized: "移除 \(existing.name)")) {
+                        try? core.removeTranslateProvider(id: existing.id)
+                        onSaved()
+                    }
+                }
+                .padding(.top, 2)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+        .padding(.horizontal, YYUI.s(16))
+        .padding(.bottom, YYUI.s(16))
+        .padding(.top, YYUI.sheetGrabberTop)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(YYColor.bg)
+    }
+
+    private func testConnection() {
+        let cfg = currentConfig
+        let creds = TranslateCredentials(apiKey: apiKey.trimmingCharacters(in: .whitespacesAndNewlines), apiSecret: apiSecret.trimmingCharacters(in: .whitespacesAndNewlines), bearerToken: "")
+        ping = .busy
+        Task {
+            let res = await TranslateHttpClient.shared.execute(
+                provider: cfg,
+                credentials: creds,
+                texts: ["Hello world"],
+                sourceLang: "en",
+                targetLang: "zh-Hans"
+            )
+            if res.ok, !res.translations.isEmpty {
+                ping = .ok(res.latencyMs)
+            } else {
+                ping = .failed(res.errorMessage ?? String(localized: "连接失败"))
+            }
+        }
+    }
+
+    private func save() {
+        do {
+            let saved = try core.saveTranslateProvider(provider: currentConfig)
+            TranslatePrefs.setApiKey(apiKey, for: saved.id)
+            TranslatePrefs.setApiSecret(apiSecret, for: saved.id)
+            onSaved()
+        } catch {
+            errorMsg = Library.message(for: error)
+        }
+    }
+}
+#endif

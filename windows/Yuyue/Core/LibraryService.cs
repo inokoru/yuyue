@@ -53,6 +53,17 @@ public sealed class DevicePrefs
     public bool GlossVocabOnly { get; set; } = false;
     public Dictionary<string, string> BookTranslateModes { get; set; } = new(); // off | bilingual | only（对齐 macOS TranslateMode）
 
+    // 自定义搜索引擎查词偏好（引擎列表存储在 Rust Core CRDT 跨端同步）
+    public string WebSearchPlacement { get; set; } = "rail"; // rail | drawer | off
+    public string WebSearchOpenMode { get; set; } = "inApp"; // inApp | external
+    public bool WebSearchSmartLang { get; set; } = true;
+
+    // 多引擎翻译本机偏好与凭据（密钥绝不写入同步日志）
+    public string TranslateAiMode { get; set; } = "onDemand"; // onDemand | auto | off
+    public string TranslateBilingualEngine { get; set; } = "auto";
+    public Dictionary<string, string> TranslateApiKeys { get; set; } = new();
+    public Dictionary<string, string> TranslateApiSecrets { get; set; } = new();
+
     // 阅读窗口亮度与护眼柔光（对齐 MacReaderBrightness）
     public bool ReaderBrightnessFollow { get; set; } = true;
     public double ReaderBrightness { get; set; } = 0.72;
@@ -949,6 +960,24 @@ public sealed class LibraryService : IDisposable
     public void SetDictionaryEnabled(string id, bool enabled) => Core.SetDictionary(id, enabled);
     public void OrderDictionaries(string[] ids) => Core.OrderDictionaries(ids);
     public void RemoveDictionary(string id) => Core.RemoveDictionary(id);
+
+    // 自定义搜索引擎查词
+    public WebSearchEngine[] GetWebSearchEngines() => Core.WebSearchEngines();
+    public WebSearchEngine SaveWebSearchEngine(WebSearchEngine engine) => Core.SaveWebSearchEngine(engine);
+    public void RemoveWebSearchEngine(string id) => Core.RemoveWebSearchEngine(id);
+    public void OrderWebSearchEngines(string[] ids) => Core.OrderWebSearchEngines(ids);
+
+    // 多引擎翻译
+    public TranslateProviderConfig[] GetTranslateProviders() => Core.TranslateProviders();
+    public TranslateProviderConfig SaveTranslateProvider(TranslateProviderConfig provider) => Core.SaveTranslateProvider(provider);
+    public void RemoveTranslateProvider(string id) => Core.RemoveTranslateProvider(id);
+    public void OrderTranslateProviders(string[] ids) => Core.OrderTranslateProviders(ids);
+
+    public TranslateCredentials GetTranslateCredentials(string providerId, string bearerToken = "") =>
+        new(
+            Prefs.TranslateApiKeys.TryGetValue(providerId, out var k) ? k : "",
+            Prefs.TranslateApiSecrets.TryGetValue(providerId, out var s) ? s : "",
+            bearerToken);
 
     public WordLookupResult? LookUpWordRich(string word)
     {

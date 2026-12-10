@@ -723,6 +723,70 @@ features:
         tests:
           - manual:testing.md#一.9a
 
+  - id: reader.web_search
+    title: 自定义搜索引擎查词（品牌圆点底栏/抽屉、{q}/%s/@ 模板、语言智能排序、应用内浮窗与跨端同步）
+    owner_layer: core+native
+    testing_ref: 一.9b
+    platforms:
+      mac:
+        status: done
+        tests:
+          - rust:yuyue-core/src/web_search.rs::resolves_curly_percent_and_via_placeholders
+          - rust:yuyue-core/src/web_search.rs::ranks_engines_by_text_script
+          - apple:YuyueSnapshotTests/WebSearchAndTranslateTests.swift::WebSearchAndTranslateTests
+      ios:
+        status: done
+        tests:
+          - rust:yuyue-core/src/web_search.rs::resolves_curly_percent_and_via_placeholders
+          - rust:yuyue-core/src/web_search.rs::ranks_engines_by_text_script
+          - apple:YuyueSnapshotTests/WebSearchAndTranslateTests.swift::WebSearchAndTranslateTests
+      android:
+        status: done
+        tests:
+          - rust:yuyue-core/src/web_search.rs::resolves_curly_percent_and_via_placeholders
+          - rust:yuyue-core/src/web_search.rs::ranks_engines_by_text_script
+          - android:app/src/test/java/app/yuyue/reader/WebSearchAndTranslateTest.kt::WebSearchAndTranslateTest
+      windows:
+        status: done
+        tests:
+          - rust:yuyue-core/src/web_search.rs::resolves_curly_percent_and_via_placeholders
+          - rust:yuyue-core/src/web_search.rs::ranks_engines_by_text_script
+          - windows:Yuyue.Tests/WebSearchAndTranslateTests.cs::WebSearchBrandHashAndHostExtractionAreDeterministic
+
+  - id: foreign.multi_translate
+    title: Bob 风格免费多引擎并发翻译（微软 Edge/Google/Lingva/腾讯云 TMT/DeepL/自定义 HTTP/AI 精翻与整页双语引擎切换）
+    owner_layer: core+native
+    testing_ref: 一.9c
+    platforms:
+      mac:
+        status: done
+        tests:
+          - rust:yuyue-core/src/translate.rs::edge_auth_and_batch_request_and_response
+          - rust:yuyue-core/src/translate.rs::tencent_tmt_tc3_signing_and_error_code_classification
+          - rust:yuyue-core/src/translate.rs::custom_http_json_escaping_and_jsonpath
+          - apple:YuyueSnapshotTests/WebSearchAndTranslateTests.swift::WebSearchAndTranslateTests
+      ios:
+        status: done
+        tests:
+          - rust:yuyue-core/src/translate.rs::edge_auth_and_batch_request_and_response
+          - rust:yuyue-core/src/translate.rs::tencent_tmt_tc3_signing_and_error_code_classification
+          - rust:yuyue-core/src/translate.rs::custom_http_json_escaping_and_jsonpath
+          - apple:YuyueSnapshotTests/WebSearchAndTranslateTests.swift::WebSearchAndTranslateTests
+      android:
+        status: done
+        tests:
+          - rust:yuyue-core/src/translate.rs::edge_auth_and_batch_request_and_response
+          - rust:yuyue-core/src/translate.rs::tencent_tmt_tc3_signing_and_error_code_classification
+          - rust:yuyue-core/src/translate.rs::custom_http_json_escaping_and_jsonpath
+          - android:app/src/test/java/app/yuyue/reader/WebSearchAndTranslateTest.kt::WebSearchAndTranslateTest
+      windows:
+        status: done
+        tests:
+          - rust:yuyue-core/src/translate.rs::edge_auth_and_batch_request_and_response
+          - rust:yuyue-core/src/translate.rs::tencent_tmt_tc3_signing_and_error_code_classification
+          - rust:yuyue-core/src/translate.rs::custom_http_json_escaping_and_jsonpath
+          - windows:Yuyue.Tests/WebSearchAndTranslateTests.cs::MultiTranslateBatchCapabilitiesAndErrorFormatting
+
   - id: companion.qa_and_commands
     title: 书伴保守已读范围（含停留确认与多端冲突合并）、流式核验回跳与多书对照阅读
     owner_layer: core+reader+native

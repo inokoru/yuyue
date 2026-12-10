@@ -527,34 +527,68 @@ struct PhoneReaderMoreSheet: View {
             (.bilingual, String(localized: "对照")),
             (.only, String(localized: "仅译文")),
         ]
-        return HStack(spacing: 8) {
-            Text("译文")
-                .font(.yy(size: 12, weight: .medium))
-                .foregroundStyle(ink2)
-                .padding(.leading, 4)
-            HStack(spacing: 3) {
-                ForEach(modes, id: \.0.rawValue) { mode, label in
-                    let on = model.translateMode == mode
-                    Button {
-                        model.setTranslateMode(mode)
-                    } label: {
-                        Text(label)
-                            .font(.yy(size: 12, weight: on ? .semibold : .medium))
-                            .foregroundStyle(on ? ink : ink2)
-                            .lineLimit(1)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 28)
-                            .background(on ? cardBg : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                            .shadow(color: on ? .black.opacity(0.07) : .clear, radius: 1.5, y: 1)
+        let engines = MultiEngineTranslator.bilingualEngineOptions(core: model.core)
+        let currentEngine = TranslatePrefs.bilingualEngine
+        return VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Text("译文")
+                    .font(.yy(size: 12, weight: .medium))
+                    .foregroundStyle(ink2)
+                    .padding(.leading, 4)
+                HStack(spacing: 3) {
+                    ForEach(modes, id: \.0.rawValue) { mode, label in
+                        let on = model.translateMode == mode
+                        Button {
+                            model.setTranslateMode(mode)
+                        } label: {
+                            Text(label)
+                                .font(.yy(size: 12, weight: on ? .semibold : .medium))
+                                .foregroundStyle(on ? ink : ink2)
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 28)
+                                .background(on ? cardBg : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .shadow(color: on ? .black.opacity(0.07) : .clear, radius: 1.5, y: 1)
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
+                }
+                .padding(3)
+                .background(insetBg, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 44)
+
+            if engines.count > 1 {
+                Rectangle().fill(borderColor).frame(height: 0.5)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(engines, id: \.id) { eng in
+                            let on = currentEngine == eng.id
+                            Button {
+                                model.selectBilingualEngine(eng.id)
+                            } label: {
+                                HStack(spacing: 5) {
+                                    if let orb = eng.orb {
+                                        TranslateBrandOrb(source: orb, size: 15)
+                                    }
+                                    Text(eng.name)
+                                        .font(.yy(size: 11, weight: on ? .semibold : .regular))
+                                        .foregroundStyle(on ? ink : ink2)
+                                        .lineLimit(1)
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(on ? insetBg : .clear, in: .capsule)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
                 }
             }
-            .padding(3)
-            .background(insetBg, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
         }
-        .padding(.horizontal, 8)
-        .frame(height: 44)
         .background(cardBg, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).strokeBorder(borderColor, lineWidth: strokeWidth))
     }

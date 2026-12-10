@@ -795,22 +795,33 @@ struct MacReaderTranslatePopover: View {
 
     var body: some View {
         let uiChinese = (Bundle.main.preferredLocalizations.first ?? "zh").hasPrefix("zh")
+        let engines = MultiEngineTranslator.bilingualEngineOptions(core: model.core)
         MacReaderTranslateMenuContent(
             header: Self.headerTitle(bookLanguage: model.detail?.summary.language, uiChinese: uiChinese),
             selectedMode: model.translateMode,
-            width: width
-        ) { mode in
-            model.setTranslateMode(mode)
-            dismiss()
-        }
+            engines: engines,
+            selectedEngine: TranslatePrefs.bilingualEngine,
+            width: max(width, 228),
+            onSelect: { mode in
+                model.setTranslateMode(mode)
+                dismiss()
+            },
+            onSelectEngine: { engineID in
+                model.selectBilingualEngine(engineID)
+                dismiss()
+            }
+        )
     }
 }
 
 struct MacReaderTranslateMenuContent: View {
     let header: String
     let selectedMode: TranslateMode
+    var engines: [(id: String, name: String, orb: TranslateBrandOrb.Source?)] = []
+    var selectedEngine: String = "auto"
     var width: CGFloat = 212
     let onSelect: (TranslateMode) -> Void
+    var onSelectEngine: ((String) -> Void)? = nil
 
     @Environment(\.colorScheme) private var scheme
     @AppStorage("appearance.tint") private var tintID = YYTint.byDefault.id
@@ -840,6 +851,46 @@ struct MacReaderTranslateMenuContent: View {
                     hoverBg: rowHover
                 ) {
                     onSelect(item.mode)
+                }
+            }
+
+            if !engines.isEmpty, let onSelectEngine {
+                Rectangle().fill(YYColor.line).frame(height: 0.5)
+                    .padding(.vertical, 4)
+                Text("翻译引擎")
+                    .font(.yy(size: 10.5, weight: .medium))
+                    .foregroundStyle(YYColor.t3)
+                    .lineLimit(1)
+                    .padding(.horizontal, 9)
+                    .padding(.bottom, 2)
+                ForEach(engines, id: \.id) { eng in
+                    Button {
+                        onSelectEngine(eng.id)
+                    } label: {
+                        HStack(spacing: 8) {
+                            if let orb = eng.orb {
+                                TranslateBrandOrb(source: orb, size: 16)
+                            } else {
+                                Image(systemName: "sparkles")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(selectedEngine == eng.id ? accent : YYColor.t2)
+                                    .frame(width: 16, height: 16)
+                            }
+                            Text(eng.name)
+                                .font(.yy(size: 12, weight: selectedEngine == eng.id ? .semibold : .regular))
+                                .foregroundStyle(YYColor.t1)
+                                .lineLimit(1)
+                            Spacer(minLength: 6)
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 10.5, weight: .bold))
+                                .foregroundStyle(accent)
+                                .opacity(selectedEngine == eng.id ? 1 : 0)
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5.5)
+                        .contentShape(.rect(cornerRadius: 7))
+                    }
+                    .buttonStyle(.plain)
                 }
             }
         }

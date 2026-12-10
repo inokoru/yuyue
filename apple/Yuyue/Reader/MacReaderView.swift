@@ -40,6 +40,9 @@ struct MacReaderView: View {
     @State private var pickedReadyVoiceID: String?
     @State private var thought: Mark?
     @State private var translating: String?
+    @State private var bobTranslate: BobTranslateRequest?
+    @State private var bobPinned = false
+    @State private var webSearchSheet: WebSearchRequest?
     @State private var sharing: QuoteShare?
     /// Bottom reading capsule auto-hide & lock state:
     /// hidden while pointer is away from the bottom edge unless locked (`capsulePinned`),
@@ -360,6 +363,24 @@ struct MacReaderView: View {
             }
             .sheet(item: $listenSheet) { sheet in
                 listenSheetContent(sheet)
+            }
+            .sheet(item: $webSearchSheet) { req in
+                WebSearchSheetView(
+                    core: model.core,
+                    request: req,
+                    onClipToNote: { snippet in
+                        if let mark = model.openMark?.mark {
+                            let merged = [mark.note, snippet].compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: "\n")
+                            model.setNote(merged, of: mark)
+                        } else {
+                            TranslatePrefs.copyToClipboard(snippet)
+                        }
+                        model.show(Library.Toast(icon: "square.and.pencil", title: String(localized: "已摘录查词记录"), detail: req.query))
+                    },
+                    onClose: { webSearchSheet = nil }
+                )
+                .frame(minWidth: 540, idealWidth: 640, minHeight: 520, idealHeight: 620)
+                .yySettingsSheetWindow()
             }
             .yySystemTranslation(presented: $translating, translator: model.translator)
             .dramaUnavailableAlert(Binding(get: { model.dramaUnavailableNotice }, set: { model.dramaUnavailableNotice = $0 }))
@@ -1432,11 +1453,13 @@ struct MacReaderView: View {
                     model: model,
                     current: nil,
                     thought: { startThought() },
-                    translate: Translator.supportsSystemPresentation ? { translate(selection.text) } : nil,
+                    translate: { translate(selection.text, rect: selection.rect) },
                     ask: { ask(selection.text) },
                     colorRule: selection.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                         ? nil
-                        : { model.openQuickColor(for: selection.text) }
+                        : { model.openQuickColor(for: selection.text) },
+                    share: { share(selection.text, note: nil, section: selection.section) },
+                    webSearch: { engine, query in openWebSearch(engine, query: query) }
                 )
                     .fixedSize()
                     .modifier(Above(rect: selection.rect, in: g.size, insets: cardInsets))
@@ -1445,12 +1468,57 @@ struct MacReaderView: View {
         } else if let open = model.openMark {
             GeometryReader { g in
                 let anchor = open.rect ?? CGRect(x: open.at.x - 1, y: open.at.y - 12, width: 2, height: 24)
-                SelectionCard(model: model, current: open.mark, thought: { openThought(open.mark); model.dismissCards() }, translate: Translator.supportsSystemPresentation ? { translate(open.mark.text) } : nil, ask: { ask(open.mark.text) }, share: { share(open.mark.text, note: open.mark.note, section: open.mark.section) })
+                SelectionCard(
+                    model: model,
+                    current: open.mark,
+                    thought: { openThought(open.mark); model.dismissCards() },
+                    translate: { translate(open.mark.text, rect: anchor) },
+                    ask: { ask(open.mark.text) },
+                    share: { share(open.mark.text, note: open.mark.note, section: open.mark.section) },
+                    webSearch: { engine, query in openWebSearch(engine, query: query) }
+                )
                     .fixedSize()
                     .modifier(Above(rect: anchor, in: g.size, insets: cardInsets))
                     .opacity(model.markDragging ? 0 : 1)
                     .allowsHitTesting(!model.markDragging)
                     .animation(YYMotion.quick, value: model.markDragging)
+            }
+            .transition(.opacity)
+        } else if let bob = bobTranslate {
+            GeometryReader { g in
+                ZStack(alignment: .topTrailing) {
+                    if !bobPinned {
+                        Color.clear.contentShape(.rect).onTapGesture { bobTranslate = nil }
+                    }
+                    BobTranslateView(
+                        core: model.core,
+                        initialText: bob.text,
+                        bookLanguage: bob.bookLanguage,
+                        isPhone: false,
+                        onSpeak: { model.say($0) },
+                        onSaveThought: { translated in
+                            TranslatePrefs.copyToClipboard(translated)
+                            model.show(Library.Toast(icon: "square.and.pencil", title: String(localized: "译文已复制到剪贴板"), detail: String(localized: "可直接粘贴至想法")))
+                        },
+                        onSaveVocab: { word, meaning in
+                            let sec = model.section ?? 0
+                            _ = try? model.core.addWord(word: word, phonetic: nil, meaning: meaning, book: model.bookID, section: sec, sentence: 0, context: bob.text)
+                            NotificationCenter.default.post(name: .vocabChanged, object: nil)
+                        },
+                        onOpenSettings: {
+                            bobTranslate = nil
+                            openSettings()
+                        },
+                        onClose: { bobTranslate = nil },
+                        pinned: $bobPinned
+                    )
+                    .frame(width: 392)
+                    .clipShape(.rect(cornerRadius: 14))
+                    .yyFloatCard(.rect(cornerRadius: 14), shadow: ForeignCardShadow.layers)
+                    .padding(.top, 56)
+                    .padding(.trailing, 20)
+                }
+                .frame(width: g.size.width, height: g.size.height)
             }
             .transition(.opacity)
         } else if let pick = model.speakerPick {
@@ -1494,6 +1562,7 @@ struct MacReaderView: View {
         if model.speakerPick != nil { return 3 }
         if model.lookup != nil { return 4 }
         if model.sentenceTranslation != nil { return 5 }
+        if bobTranslate != nil { return 6 }
         return 0
     }
 
@@ -1513,9 +1582,20 @@ struct MacReaderView: View {
         return model.detail?.summary.title ?? ""
     }
 
-    private func translate(_ text: String) {
+    private func translate(_ text: String, rect: CGRect = .zero) {
         model.dismissCards()
-        translating = text
+        bobTranslate = BobTranslateRequest(
+            text: text,
+            bookLanguage: model.detail?.summary.language,
+            anchorRect: rect
+        )
+    }
+
+    private func openWebSearch(_ engine: WebSearchEngine, query: String) {
+        model.dismissCards()
+        performWebSearch(engine: engine, query: query) { req in
+            webSearchSheet = req
+        }
     }
 
     private func ask(_ text: String) {
@@ -1552,9 +1632,7 @@ struct MacReaderView: View {
                 items.append(ActionMenuItem(String(localized: "从这里对准"), symbol: "scope") { model.pinHere(section: selection.section, sentence: selection.start.s) })
             }
             items.append(ActionMenuItem(String(localized: "问书伴"), symbol: "sparkle") { ask(selection.text) })
-            if Translator.supportsSystemPresentation {
-                items.append(ActionMenuItem(String(localized: "翻译"), symbol: "translate") { translate(selection.text) })
-            }
+            items.append(ActionMenuItem(String(localized: "翻译"), symbol: "translate") { translate(selection.text, rect: selection.rect) })
             items.append(ActionMenuItem(String(localized: "复制"), symbol: "doc.on.doc", key: "c", modifiers: .command) { model.copySelection() })
             // Not on the card (it has five); here instead.
             items.append(ActionMenuItem(String(localized: "分享…"), symbol: "square.and.arrow.up") { share(selection.text, note: nil, section: selection.section) })

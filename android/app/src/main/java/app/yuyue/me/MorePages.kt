@@ -55,6 +55,8 @@ import app.yuyue.design.YYSegments
 import app.yuyue.design.rememberPref
 import app.yuyue.library.Library
 import app.yuyue.reader.ForeignPrefs
+import app.yuyue.reader.TranslateSettingsSection
+import app.yuyue.reader.WebSearchSettingsSection
 import app.yuyue.shelf.BookCover
 import app.yuyue.t
 import kotlinx.coroutines.Dispatchers
@@ -153,19 +155,12 @@ fun ForeignPage(core: uniffi.yuyue_core.YuyueCore) {
             }
         }
         YYNote(t("「在学」生词在所有书中以虚线标出，标为「已掌握」后不再标记。"))
-        YYLabel(t("翻译"))
-        YYGroup {
-            val companion = CompanionConfig.current?.takeIf { it.isReady }
-            row {
-                DetailSwitch(
-                    t("优先用书伴模型翻译"),
-                    t("已配置书伴时，用模型生成逐段译文对照（含文言译白话）并按章缓存；未配置时回退系统翻译"),
-                    aiTranslate,
-                ) { aiTranslate = it }
-            }
-            row { YYRow(t("翻译"), value = companion?.provider?.title ?: t("书伴或翻译 App")) }
-        }
-        YYNote(t("阅读页右上角「更多 › 译文对照」可开启逐段双语对照；选中一句点“翻译”或在外文书双击一句可单句翻译。"))
+        YYLabel(t("搜索引擎查词"))
+        WebSearchSettingsSection(core)
+        YYNote(t("支持 {q}、%s 或 Via 风格 @ 占位符，自定义引擎列表跨设备同步。"))
+        YYLabel(t("多引擎翻译"))
+        TranslateSettingsSection(core)
+        YYNote(t("默认内置免费多引擎翻译；API 密钥仅保存在本机，不会同步到云端。"))
     }
 }
 

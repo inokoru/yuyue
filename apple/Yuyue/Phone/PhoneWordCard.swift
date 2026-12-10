@@ -183,13 +183,20 @@ struct PhoneSentenceCard: View {
             }
             Rectangle().fill(YYColor.line).frame(height: 0.5).padding(.top, 2)
             HStack {
-                Text("系统翻译 · 在这台设备上").font(YYUI.font(10.5)).foregroundStyle(YYColor.t3)
+                Text(item.engineName ?? String(localized: "多引擎翻译")).font(YYUI.font(10.5)).foregroundStyle(YYColor.t3)
                 Spacer()
                 if let t = item.translated {
-                    Button(String(localized: "复制")) {
+                    Button {
                         UIPasteboard.general.string = t
+                    } label: {
+                        Image(systemName: "doc.on.doc")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(YYColor.t2)
+                            .frame(width: 30, height: 28)
+                            .contentShape(.rect)
                     }
-                    .buttonStyle(YYButtonStyle(kind: .raised, size: .small))
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(String(localized: "复制译文"))
                 }
             }
         }

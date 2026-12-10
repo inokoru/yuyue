@@ -5,8 +5,99 @@ import Translation
 import UniformTypeIdentifiers
 import YuyueCore
 
-/// 设置 · 外文: looking a word up, the 生词 marks, and the system's
-/// offline translation, which can be downloaded from here before the first 译.
+/// Which search engine or translation provider the right inspector column of 设置 · 外文 shows.
+@MainActor @Observable
+final class ForeignFocus {
+    enum Target: Equatable, Hashable {
+        case search(String)
+        case translate(String)
+    }
+
+    static let shared = ForeignFocus()
+    var selected: Target?
+    var tick = 0
+    var pingStates: [String: TranslatePingState] = [:]
+
+    func ping(_ provider: TranslateProviderConfig) {
+        let id = provider.id
+        pingStates[id] = .busy
+        let creds = TranslatePrefs.credentials(for: id)
+        Task {
+            let res = await TranslateHttpClient.shared.execute(
+                provider: provider,
+                credentials: creds,
+                texts: ["Hello world"],
+                sourceLang: "en",
+                targetLang: "zh-Hans"
+            )
+            if res.ok, !res.translations.isEmpty {
+                pingStates[id] = .ok(res.latencyMs)
+            } else {
+                pingStates[id] = .failed(res.errorMessage ?? String(localized: "连接失败"))
+            }
+        }
+    }
+
+    func pingAll(_ providers: [TranslateProviderConfig]) {
+        for provider in providers {
+            ping(provider)
+        }
+    }
+
+    func flash(_ title: String, _ to: String = "") {
+        SettingsLog.shared.flash = .init(date: .now, title: title, to: to, from: "")
+    }
+}
+
+/// Right inspector column for 设置 · 外文: shows the clicked engine's `PanelCard` editor (with
+/// `‹ 样张` to jump back), or the default difficult-word sample + selection-bar preview.
+struct ForeignInspector: View {
+    let core: YuyueCore
+    let paper: YYPaper
+    private var focus: ForeignFocus { .shared }
+
+    var body: some View {
+        let _ = focus.tick
+        Group {
+            switch focus.selected {
+            case .search(let id):
+                WebSearchInspectorPanel(core: core, engineID: id) {
+                    focus.selected = nil
+                }
+                .id("search-\(id)")
+            case .translate(let id):
+                TranslateProviderInspectorPanel(core: core, providerID: id) {
+                    focus.selected = nil
+                }
+                .id("translate-\(id)")
+            case nil:
+                defaultSample
+            }
+        }
+        .transition(.opacity.combined(with: .offset(y: 3)))
+    }
+
+    private var defaultSample: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("样张").font(.yy(size: 12.5, weight: .semibold)).foregroundStyle(YYColor.t1)
+                    Spacer(minLength: 8)
+                    Text(ForeignSample.summary).font(.yy(size: 11)).foregroundStyle(YYColor.t3).lineLimit(1)
+                }
+                ForeignSample(paper: paper)
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 14)
+
+            Rectangle().fill(YYColor.line).frame(height: 0.5)
+
+            ForeignSelectionPreviewSection(core: core)
+        }
+    }
+}
+
+/// 设置 · 外文: looking a word up, difficult-word glosses, custom search engines, and multi-engine translation.
 struct ForeignSettings: View {
     let library: Library
     @AppStorage(ForeignPrefs.speakKey) private var speak = true
@@ -15,7 +106,6 @@ struct ForeignSettings: View {
     @AppStorage(ForeignPrefs.glossKey) private var gloss = true
     @AppStorage(ForeignPrefs.levelKey) private var level = 3
     @AppStorage(ForeignPrefs.glossVocabKey) private var glossVocab = false
-    @AppStorage(ForeignPrefs.aiTranslateKey) private var aiTranslate = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -62,24 +152,28 @@ struct ForeignSettings: View {
                 .settingsAnchor(.foreignMarkVocab)
             }
             .onChange(of: mark) { NotificationCenter.default.post(name: .vocabChanged, object: nil) }
-            SettingsHeading(String(localized: "翻译"))
-            SettingsCard {
-                SettingsRow(String(localized: "优先用书伴模型翻译"), detail: String(localized: "已配置书伴时，用模型生成逐段译文对照（含文言译白话）并按章缓存；未配置或离线时回退系统翻译")) {
-                    SettingsSwitch(isOn: $aiTranslate)
+            SettingsHeading(String(localized: "搜索引擎查词"), note: String(localized: "悬停可拖拽排序"))
+            WebSearchSettingsSection(core: library.core, isPhone: false)
+                .settingsAnchor(.foreignWebSearch, card: true)
+            SettingsNote(String(localized: "搜索引擎列表与顺序会跨设备同步；点击行可在右侧编辑。"))
+            HStack(alignment: .firstTextBaseline) {
+                Text("多引擎翻译")
+                    .font(.yy(size: 11.5, weight: .semibold))
+                    .foregroundStyle(YYColor.t2)
+                Spacer(minLength: 8)
+                Button("全部检查") {
+                    let list = (try? library.core.translateProviders()) ?? []
+                    ForeignFocus.shared.pingAll(list)
                 }
-                .settingsAnchor(.foreignAITranslate)
+                .font(.yy(size: 11.5, weight: .medium))
             }
-            if #available(macOS 15.0, *) {
-                MacTranslationSettingsSection()
-            } else {
-                SettingsCard {
-                    SettingsRow(String(localized: "系统离线翻译"), detail: String(localized: "本地离线运行，原文不上传；供整页译文与双击整句翻译使用")) {
-                        Text("当前系统不支持").font(.yy(size: 12)).foregroundStyle(YYColor.t3)
-                            .lineLimit(1).fixedSize()
-                    }
-                    .settingsAnchor(.foreignSystemTranslate)
-                }
-            }
+            .padding(.leading, 16)
+            .padding(.trailing, 12)
+            .padding(.top, 6)
+            .padding(.bottom, -6)
+            TranslateSettingsSection(core: library.core, isPhone: false)
+                .settingsAnchor(.foreignAITranslate, card: true)
+            SettingsNote(String(localized: "API 密钥仅保存在这台 Mac 上，不同步、不上传。"))
             Spacer(minLength: 0)
         }
     }
@@ -91,63 +185,6 @@ struct ForeignSettings: View {
     }
 }
 
-@available(macOS 15.0, *)
-private struct MacTranslationSettingsSection: View {
-    @State private var status: LanguageAvailability.Status?
-    @State private var download: TranslationSession.Configuration?
-    @State private var failed: String?
-
-    var body: some View {
-        SettingsCard {
-            SettingsRow(String(localized: "系统离线翻译"), detail: String(localized: "本地离线运行，原文不上传；供整页译文与双击整句翻译使用")) {
-                translationState
-            }
-            .settingsAnchor(.foreignSystemTranslate)
-        }
-        .task { await check() }
-        .translationTask(download) { session in
-            // Only ever used from here.
-            nonisolated(unsafe) let session = session
-            do {
-                try await session.prepareTranslation()
-                failed = nil
-            } catch {
-                failed = Translator.message(for: error)
-            }
-            download = nil
-            await check()
-        }
-        if let failed {
-            Label(failed, systemImage: "exclamationmark.circle")
-                .font(.yy(size: 11)).foregroundStyle(YYColor.danger)
-                .padding(.leading, 16)
-        }
-    }
-
-    @ViewBuilder private var translationState: some View {
-        switch status {
-        case .installed?:
-            Label("英文 → 中文 已下载", systemImage: "checkmark")
-                .font(.yy(size: 12)).foregroundStyle(YYColor.t2)
-                .lineLimit(1).fixedSize()
-        case .supported?:
-            Button("下载英文 → 中文") {
-                download = .init(source: Locale.Language(identifier: "en"), target: Translator.target)
-            }
-            .lineLimit(1).fixedSize()
-            .disabled(download != nil)
-        case .unsupported?:
-            Text("当前系统不支持").font(.yy(size: 12)).foregroundStyle(YYColor.t3)
-                .lineLimit(1).fixedSize()
-        default:
-            ProgressView().controlSize(.small)
-        }
-    }
-
-    private func check() async {
-        status = await LanguageAvailability().status(from: Locale.Language(identifier: "en"), to: Translator.target)
-    }
-}
 /// 导入 MDict 词典: the ones imported, looked up first and in this order; 导入 reads a `.mdx`
 /// once into the library (a big one takes a minute).
 private struct MDictList: View {

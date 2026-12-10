@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import NaturalLanguage
 import SwiftUI
 @preconcurrency import Translation
 import YuyueCore
@@ -172,6 +173,7 @@ struct SentenceTranslation: Equatable {
     let text: String
     let at: CGPoint
     var translated: String?
+    var engineName: String?
     var failed: String?
 }
 
@@ -293,6 +295,12 @@ final class Translator {
         if #available(macOS 14.4, iOS 17.4, *) { true } else { false }
     }
 
+    enum PairStatus: Equatable, Sendable {
+        case installed
+        case needsDownload
+        case unsupported
+    }
+
     init() {
         if #available(macOS 15.0, iOS 18.0, *) {
             system = SystemTranslator()
@@ -301,26 +309,61 @@ final class Translator {
         }
     }
 
-    /// The language pair is downloaded, so a request won't ask for anything.
-    func installed() async -> Bool {
-        if #available(macOS 15.0, iOS 18.0, *) {
-            return await LanguageAvailability().status(from: source, to: Self.target) == .installed
+    /// Detects the best Apple `Locale.Language` for source text given optional book language and target code.
+    static func detectSourceLanguage(for text: String, bookLanguage: String?, targetLang: String) -> Locale.Language {
+        let recognizer = NLLanguageRecognizer()
+        recognizer.processString(text)
+        if let dominant = recognizer.dominantLanguage, dominant != .undetermined {
+            let raw = dominant.rawValue
+            if raw.lowercased().hasPrefix("zh") {
+                return Locale.Language(identifier: raw.contains("Hant") ? "zh-Hant" : "zh-Hans")
+            }
+            return Locale.Language(identifier: raw)
         }
-        return false
+        if let book = bookLanguage?.trimmingCharacters(in: .whitespacesAndNewlines), !book.isEmpty {
+            return Locale.Language(identifier: book)
+        }
+        return targetLang.lowercased().hasPrefix("zh")
+            ? Locale.Language(identifier: "en")
+            : Locale.Language(identifier: "zh-Hans")
+    }
+
+    /// Checks whether a specific language pair is installed on-device without popping any system UI.
+    static func pairStatus(from src: Locale.Language, to dst: Locale.Language) async -> PairStatus {
+        if #available(macOS 15.0, iOS 18.0, *) {
+            switch await LanguageAvailability().status(from: src, to: dst) {
+            case .installed: return .installed
+            case .supported: return .needsDownload
+            case .unsupported: return .unsupported
+            @unknown default: return .unsupported
+            }
+        }
+        return .unsupported
+    }
+
+    /// The book's language pair is downloaded, so a request won't ask for anything.
+    func installed() async -> Bool {
+        await Self.pairStatus(from: source, to: Self.target) == .installed
     }
 
     func noteFailure(_ message: String?) {
         failure = message
     }
 
-    func translate(_ texts: [String]) async -> [String?] {
+    func translate(
+        _ texts: [String],
+        source srcOverride: Locale.Language? = nil,
+        target dstOverride: Locale.Language? = nil
+    ) async -> [String?] {
         guard !texts.isEmpty else { return [] }
+        let src = srcOverride ?? source
+        let dst = dstOverride ?? Self.target
         if #available(macOS 15.0, iOS 18.0, *), let impl = system as? SystemTranslator {
-            let (out, err) = await impl.translate(texts, source: source)
+            let (out, err) = await impl.translate(texts, source: src, target: dst)
             failure = err
             return out
         }
-        failure = String(localized: "当前系统不支持")
+        failure = String(localized: "当前系统版本不支持 Apple 系统翻译")
         return [String?](repeating: nil, count: texts.count)
     }
 
@@ -343,62 +386,88 @@ final class Translator {
 @available(macOS 15.0, iOS 18.0, *)
 @Observable
 fileprivate final class SystemTranslator {
+    struct Entry {
+        let texts: [String]
+        let source: Locale.Language
+        let target: Locale.Language
+        let done: CheckedContinuation<([String?], String?), Never>
+    }
+
     var configuration: TranslationSession.Configuration?
-    @ObservationIgnored private var queue: [(texts: [String], done: CheckedContinuation<([String?], String?), Never>)] = []
+    @ObservationIgnored private var queue: [Entry] = []
     @ObservationIgnored private var running = false
     @ObservationIgnored private var activeSource: Locale.Language?
+    @ObservationIgnored private var activeTarget: Locale.Language?
 
-    func translate(_ texts: [String], source: Locale.Language) async -> ([String?], String?) {
-        await withCheckedContinuation { done in
-            queue.append((texts, done))
+    func translate(_ texts: [String], source: Locale.Language, target: Locale.Language) async -> ([String?], String?) {
+        // Strictly verify pack is installed BEFORE configuring TranslationSession so macOS never auto-pops a download sheet.
+        let avail = await LanguageAvailability().status(from: source, to: target)
+        guard avail == .installed else {
+            let msg: String
+            switch avail {
+            case .supported:
+                #if os(macOS)
+                msg = String(localized: "未安装该语言离线包，可在「系统设置 › 语言与地区 › 翻译语言」下载")
+                #else
+                msg = String(localized: "未安装该语言离线包，可在「系统翻译」设置中下载")
+                #endif
+            case .unsupported:
+                msg = String(localized: "系统翻译暂不支持该语言组合")
+            @unknown default:
+                msg = String(localized: "系统离线语言包未就绪")
+            }
+            return ([String?](repeating: nil, count: texts.count), msg)
+        }
+        return await withCheckedContinuation { done in
+            queue.append(Entry(texts: texts, source: source, target: target, done: done))
             guard !running else { return }
             activeSource = source
-            configuration = .init(source: source, target: Translator.target)
+            activeTarget = target
+            configuration = .init(source: source, target: target)
         }
     }
 
     func run(_ session: TranslationSession) async {
         guard !running else { return }
         running = true
-        let source = activeSource ?? Locale.Language(identifier: "en")
+        let src = activeSource ?? Locale.Language(identifier: "en")
+        let dst = activeTarget ?? Translator.target
         defer {
             running = false
             configuration = nil
-        }
-        if await LanguageAvailability().status(from: source, to: Translator.target) != .installed {
-            do {
-                try await session.prepareTranslation()
-            } catch {
-                failAll(Translator.message(for: error))
-                return
-            }
-            guard await LanguageAvailability().status(from: source, to: Translator.target) == .installed else {
-                failAll(String(localized: "翻译失败：请先在系统设置中下载该语言包"))
-                return
+            if let next = queue.first {
+                activeSource = next.source
+                activeTarget = next.target
+                configuration = .init(source: next.source, target: next.target)
             }
         }
-        while !queue.isEmpty {
-            let (texts, done) = queue.removeFirst()
+        while let first = queue.first, first.source == src, first.target == dst {
+            let item = queue.removeFirst()
             do {
-                var out = [String?](repeating: nil, count: texts.count)
-                for r in try await session.translations(from: Self.makeRequests(texts)) {
+                var out = [String?](repeating: nil, count: item.texts.count)
+                for r in try await session.translations(from: Self.makeRequests(item.texts)) {
                     if let i = r.clientIdentifier.flatMap(Int.init), out.indices.contains(i) { out[i] = r.targetText }
                 }
-                done.resume(returning: (out, nil))
+                item.done.resume(returning: (out, nil))
             } catch {
                 let msg = Translator.message(for: error)
-                done.resume(returning: ([String?](repeating: nil, count: texts.count), msg))
-                failAll(msg)
+                item.done.resume(returning: ([String?](repeating: nil, count: item.texts.count), msg))
+                failMatching(source: src, target: dst, message: msg)
                 return
             }
         }
     }
 
-    private func failAll(_ message: String) {
-        while !queue.isEmpty {
-            let (texts, done) = queue.removeFirst()
-            done.resume(returning: ([String?](repeating: nil, count: texts.count), message))
+    private func failMatching(source: Locale.Language, target: Locale.Language, message: String) {
+        var remaining: [Entry] = []
+        for item in queue {
+            if item.source == source && item.target == target {
+                item.done.resume(returning: ([String?](repeating: nil, count: item.texts.count), message))
+            } else {
+                remaining.append(item)
+            }
         }
+        queue = remaining
     }
 
     nonisolated private static func makeRequests(_ texts: [String]) -> sending [TranslationSession.Request] {
@@ -408,22 +477,17 @@ fileprivate final class SystemTranslator {
 
 extension View {
     @ViewBuilder func yySystemTranslation(presented text: Binding<String?>, translator: Translator) -> some View {
-        let base = Group {
-            if #available(macOS 14.4, iOS 17.4, *) {
-                self.translationPresentation(
-                    isPresented: Binding(get: { text.wrappedValue != nil }, set: { if !$0 { text.wrappedValue = nil } }),
-                    text: text.wrappedValue ?? ""
-                )
-            } else {
-                self.onChange(of: text.wrappedValue, initial: true) { _, newValue in
-                    if newValue != nil { text.wrappedValue = nil }
-                }
-            }
+        let base = self.onChange(of: text.wrappedValue, initial: true) { _, newValue in
+            if newValue != nil { text.wrappedValue = nil }
         }
+        base.yySystemTranslationRunner(translator)
+    }
+
+    @ViewBuilder func yySystemTranslationRunner(_ translator: Translator) -> some View {
         if #available(macOS 15.0, iOS 18.0, *), let impl = translator.system as? SystemTranslator {
-            base.translationTask(impl.configuration) { session in await impl.run(session) }
+            self.translationTask(impl.configuration) { session in await impl.run(session) }
         } else {
-            base
+            self
         }
     }
 }
@@ -560,11 +624,11 @@ nonisolated enum ParagraphTranslation {
         return text
     }
 
-    static func cacheFile(dataDir: URL?, bookID: String, section: UInt32, target: Target) -> URL? {
+    static func cacheFile(dataDir: URL?, bookID: String, section: UInt32, target: Target, engineSuffix: String = "") -> URL? {
         dataDir?
             .appending(path: "translations", directoryHint: .isDirectory)
             .appending(path: bookID, directoryHint: .isDirectory)
-            .appending(path: "s\(section)-\(target.cacheTag).json")
+            .appending(path: "s\(section)-\(target.cacheTag)\(engineSuffix).json")
     }
 
     @concurrent static func loadCache(at url: URL?) async -> [String: String] {
@@ -625,22 +689,20 @@ extension ReaderModel {
             guard let self else { return }
             self.setTranslateShown(false)
             let fallback = self.isForeign
-                ? String(localized: "翻译失败：请先在系统设置中下载该语言包，或在「设置 · 书伴」中配置模型")
-                : String(localized: "先在「设置 · 书伴」里配好模型，才能译文对照")
+                ? String(localized: "翻译失败，请检查网络连接或在「设置 · 外文」中切换翻译引擎")
+                : String(localized: "请先在「设置 · 书伴」中配置模型，或在「译」菜单切换翻译引擎")
             let msg = self.translator.failure ?? fallback
             self.show(Library.Toast(icon: "exclamationmark.circle", title: msg, detail: ""))
         }
-        // 译 left on last time comes back only when it can run as it is: a book opening (or the app
-        // restoring its windows) never puts the system's download sheet up unasked.
+        // 译 left on last time comes back whenever a free provider, Companion AI, or installed offline pack is ready.
         let savedMode: TranslateMode? = UserDefaults.standard.string(forKey: translateModeKey)
             .flatMap(TranslateMode.init(rawValue:))
             .flatMap { $0 == .off ? nil : $0 }
         if let savedMode {
-            let aiReady = (ForeignPrefs.aiTranslate || !isForeign) && CompanionConfig.current.isReady
-            if aiReady {
+            let hasFreeProvider = !MultiEngineTranslator.enabledProviders(core: core).isEmpty
+            let aiReady = CompanionConfig.current.isReady
+            if (isForeign && hasFreeProvider) || aiReady {
                 setTranslateMode(savedMode)
-            } else if isForeign {
-                Task { if await translator.installed() { setTranslateMode(savedMode) } }
             }
         }
         guard isForeign else { return }
@@ -661,15 +723,26 @@ extension ReaderModel {
         guard !texts.isEmpty else { return ([], "zh-Hans") }
         let uiChinese = (Bundle.main.preferredLocalizations.first ?? "zh").hasPrefix("zh")
         let target = ParagraphTranslation.target(texts: texts, bookLanguage: detail?.summary.language, uiChinese: uiChinese)
+        let preferred = TranslatePrefs.bilingualEngine
+        let suffix = MultiEngineTranslator.cacheSuffix(for: preferred)
+        let cacheURL = ParagraphTranslation.cacheFile(dataDir: library?.dataDir, bookID: bookID, section: section, target: target, engineSuffix: suffix)
+        var cache = await ParagraphTranslation.loadCache(at: cacheURL)
+        var seen = Set<String>()
+        let missing = texts.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && cache[$0] == nil && seen.insert($0).inserted }
+
+        if missing.isEmpty {
+            translator.noteFailure(nil)
+            return (texts.map { cache[$0.trimmingCharacters(in: .whitespacesAndNewlines)] }, target.htmlLang)
+        }
+
+        let providers = MultiEngineTranslator.enabledProviders(core: core)
         let config = CompanionConfig.current
-        let useAI = (ForeignPrefs.aiTranslate || !isForeign) && config.isReady
-        if useAI {
-            let cacheURL = ParagraphTranslation.cacheFile(dataDir: library?.dataDir, bookID: bookID, section: section, target: target)
-            var cache = await ParagraphTranslation.loadCache(at: cacheURL)
-            var seen = Set<String>()
-            let missing = texts.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                .filter { !$0.isEmpty && cache[$0] == nil && seen.insert($0).inserted }
-            var aiError: String?
+        var lastError: String?
+
+        func runCompanionAI() async -> Bool {
+            guard config.isReady else { return false }
+            var wroteAny = false
             for batch in ParagraphTranslation.batches(of: missing) {
                 if Task.isCancelled { break }
                 let prompt = batch.enumerated().map { "[\($0.offset + 1)] \($0.element)" }.joined(separator: "\n\n")
@@ -681,30 +754,65 @@ extension ReaderModel {
                         if let dst, !dst.isEmpty {
                             cache[src] = dst
                             wrote = true
+                            wroteAny = true
                         }
                     }
                     if wrote { await ParagraphTranslation.saveCache(cache, to: cacheURL) }
                 } catch {
-                    aiError = Companion.message(for: error)
+                    lastError = Companion.message(for: error)
                     break
                 }
             }
-            let mapped = texts.map { cache[$0.trimmingCharacters(in: .whitespacesAndNewlines)] }
-            if mapped.contains(where: { $0 != nil }) {
-                translator.noteFailure(nil)
-                return (mapped, target.htmlLang)
-            }
-            translator.noteFailure(aiError)
-            if isForeign, await translator.installed() {
-                return (await translator.translate(texts), "zh-Hans")
-            }
-            return ([String?](repeating: nil, count: texts.count), target.htmlLang)
+            return wroteAny
         }
-        guard isForeign else {
-            translator.noteFailure(String(localized: "先在「设置 · 书伴」里配好模型，才能译文对照"))
-            return ([String?](repeating: nil, count: texts.count), target.htmlLang)
+
+        func runProviders(_ list: [TranslateProviderConfig]) async -> Bool {
+            for provider in list {
+                if Task.isCancelled { return false }
+                let (results, err) = await MultiEngineTranslator.translateBatch(provider: provider, texts: missing, targetLang: target.htmlLang)
+                var wrote = false
+                for (src, dst) in zip(missing, results) {
+                    if let dst, !dst.isEmpty {
+                        cache[src] = dst
+                        wrote = true
+                    }
+                }
+                if wrote {
+                    await ParagraphTranslation.saveCache(cache, to: cacheURL)
+                    return true
+                }
+                if let err { lastError = "\(provider.name)：\(err)" }
+            }
+            return false
         }
-        return (await translator.translate(texts), "zh-Hans")
+
+        var succeeded = false
+        if preferred == "companion_ai" {
+            succeeded = await runCompanionAI()
+        } else if let chosen = providers.first(where: { $0.id == preferred }) {
+            succeeded = await runProviders([chosen])
+        } else {
+            // Auto mode: Chinese literary (文言译白话) uses Companion AI first; foreign books use enabled providers in exact user order, then Companion AI.
+            if target == .zhModern {
+                succeeded = await runCompanionAI()
+                if !succeeded && !config.isReady {
+                    lastError = String(localized: "文言译白话需要先在「设置 · 书伴」中配置模型")
+                }
+            } else {
+                succeeded = await runProviders(providers)
+                if !succeeded && config.isReady {
+                    succeeded = await runCompanionAI()
+                }
+            }
+        }
+
+        let mapped = texts.map { cache[$0.trimmingCharacters(in: .whitespacesAndNewlines)] }
+        if mapped.contains(where: { $0 != nil }) {
+            translator.noteFailure(nil)
+            return (mapped, target.htmlLang)
+        }
+        translator.noteFailure(lastError ?? translator.failure)
+        return ([String?](repeating: nil, count: texts.count), target.htmlLang)
     }
 
     private var translateModeKey: String { "translateMode.\(bookID)" }
@@ -721,14 +829,22 @@ extension ReaderModel {
 
     /// 译: switches between 原文 (.off), 译文对照 (.bilingual), and 仅译文 (.only).
     func setTranslateMode(_ mode: TranslateMode) {
-        if mode != .off, !isForeign, !CompanionConfig.current.isReady {
-            show(Library.Toast(icon: "exclamationmark.circle", title: String(localized: "先在「设置 · 书伴」里配好模型，才能译文对照"), detail: ""))
+        if mode != .off, !isForeign, !CompanionConfig.current.isReady, MultiEngineTranslator.enabledProviders(core: core).isEmpty {
+            show(Library.Toast(icon: "exclamationmark.circle", title: String(localized: "先在「设置 · 外文」中启用翻译引擎，或配置书伴模型"), detail: ""))
             return
         }
         translateMode = mode
         if mode != .off { lastActiveTranslateMode = mode }
         UserDefaults.standard.set(mode.rawValue, forKey: translateModeKey)
         pager.setTranslating(mode != .off, only: mode == .only)
+    }
+
+    /// 切换整页双语翻译引擎后立即刷新当前章节译文。
+    func selectBilingualEngine(_ engineID: String) {
+        TranslatePrefs.bilingualEngine = engineID
+        guard translateMode != .off else { return }
+        pager.setTranslating(false, only: false)
+        pager.setTranslating(true, only: translateMode == .only)
     }
 
     /// 译 in the tools: toggles between 原文 and the last active translation mode.
@@ -841,25 +957,53 @@ extension ReaderModel {
         sentenceTranslation = SentenceTranslation(section: section, sentence: s, text: text, at: CGPoint(x: m.x ?? 0, y: m.y ?? 0))
         Task {
             var out: String?
+            var engineName: String?
             var errMsg: String?
+            let uiChinese = (Bundle.main.preferredLocalizations.first ?? "zh").hasPrefix("zh")
+            let uiTraditional = AppLanguage.running == .zhHant
+            let targetLang = translateDetectTargetLang(
+                text: text,
+                bookLang: detail?.summary.language,
+                uiChinese: uiChinese,
+                uiTraditional: uiTraditional
+            )
+            // 1. Enabled providers in exact user-sorted order.
+            for provider in MultiEngineTranslator.enabledProviders(core: core) {
+                let creds = TranslatePrefs.credentials(for: provider.id)
+                let res = await TranslateHttpClient.shared.execute(
+                    provider: provider,
+                    credentials: creds,
+                    texts: [text],
+                    sourceLang: "auto",
+                    targetLang: targetLang
+                )
+                if res.ok, let tr = res.translations.first, !tr.isEmpty {
+                    out = tr
+                    engineName = "\(provider.name) · \(res.latencyMs) ms"
+                    break
+                } else if errMsg == nil {
+                    errMsg = res.errorMessage
+                }
+            }
+            // 2. Fallback to Companion AI if configured and not turned off.
             let cfg = CompanionConfig.current
-            if ForeignPrefs.aiTranslate, cfg.isReady {
-                let uiChinese = (Bundle.main.preferredLocalizations.first ?? "zh").hasPrefix("zh")
+            if out == nil, TranslatePrefs.aiMode != .off, cfg.isReady {
                 let target = ParagraphTranslation.target(texts: [text], bookLanguage: detail?.summary.language, uiChinese: uiChinese)
                 do {
                     let raw = try await Companion.answer(cfg, system: target.sentencePrompt, prompt: text, maxTokens: 512, fast: true, source: .companion)
-                    out = BookCompanion.stripThinking(raw).visible.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if out?.isEmpty == true { out = nil }
+                    let cleaned = BookCompanion.stripThinking(raw).visible.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !cleaned.isEmpty {
+                        out = cleaned
+                        engineName = cfg.provider.title
+                    }
                 } catch {
                     errMsg = Companion.message(for: error)
                 }
             }
-            if out == nil {
-                out = await translator.translate([text]).first ?? nil
-            }
             guard sentenceTranslation?.sentence == s, sentenceTranslation?.section == section else { return }
             if let out {
                 sentenceTranslation?.translated = out
+                sentenceTranslation?.engineName = engineName
             } else {
                 sentenceTranslation?.failed = errMsg ?? translator.failure ?? String(localized: "翻译失败")
             }

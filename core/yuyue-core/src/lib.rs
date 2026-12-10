@@ -52,8 +52,10 @@ pub mod snapshot;
 pub mod store;
 pub mod text;
 pub mod tracking;
+pub mod translate;
 pub mod txt;
 pub mod txtlayout;
+pub mod web_search;
 pub mod words;
 
 pub use api::*;
@@ -73,6 +75,8 @@ pub use footnote::*;
 pub use txtlayout::*;
 pub use podcast_hub::*;
 pub use s3::*;
+pub use translate::*;
+pub use web_search::*;
 pub use error::CoreError;
 
 uniffi::setup_scaffolding!();

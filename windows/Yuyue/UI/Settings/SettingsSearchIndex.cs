@@ -48,6 +48,8 @@ public static class SettingsSearchIndex
         new("foreign", "外文", "点词查词与自动发音", "内置简明英汉词典，支持查词自动发音与英音/美音口音切换", "lookup dictionary english ecdict speak accent uk us 查词 外文 词典 发音 口音 英音 美音"),
         new("foreign", "外文", "难词行间释义与生词标记", "按四级/六级/考研/雅思/GRE 自动显示词义提示", "gloss vocab cet4 cet6 gre 生词 释义 行间"),
         new("foreign", "外文", "MDict 词典", "导入、启用或排序离线 .mdx 词典", "mdict mdx 离线词典"),
+        new("foreign", "外文", "搜索引擎查词", "自定义选词品牌圆点搜索引擎，支持 {q}、%s 与 Via 风格 @ 占位符", "web search engine bing google wiki zhihu cambridge eudic via 搜索引擎 查词 选词 必应 谷歌 维基 知乎 剑桥 欧路"),
+        new("foreign", "外文", "多引擎翻译", "免费并发多引擎翻译（微软 Edge / Google / Lingva / 腾讯云 TMT / DeepL / 自定义 HTTP / 书伴 AI）", "translate bob edge google lingva tencent deepl deeplx libretranslate custom http 翻译 多引擎 双语对照 腾讯云"),
 
         // 朗读
         new("listening", "朗读", "中文书与英文书声音、语速", "选择离线语音、克隆声音、云端声音或系统自带声音", "voice tts kokoro edge speech rate 朗读 音色 语速 倍速 听书"),

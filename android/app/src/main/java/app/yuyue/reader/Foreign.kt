@@ -710,7 +710,7 @@ val ReaderModel.isForeign: Boolean
 private fun isForeignLanguage(language: String?): Boolean =
     !language.isNullOrEmpty() && listOf("zh", "ja", "ko", "und").none { language.startsWith(it, ignoreCase = true) }
 
-private fun ReaderModel.languageAt(section: Int): String? =
+internal fun ReaderModel.languageAt(section: Int): String? =
     detail?.sections?.getOrNull(section)?.lang?.takeUnless { it.isBlank() || it.startsWith("und") } ?: detail?.summary?.language
 
 fun ReaderModel.isForeignSection(section: Int): Boolean = isForeignLanguage(languageAt(section))
@@ -788,8 +788,8 @@ enum class TranslateMode(val key: String) {
 }
 
 fun ReaderModel.setTranslateMode(mode: TranslateMode) {
-    if (mode != TranslateMode.OFF && !isForeign && CompanionConfig.current?.isReady != true) {
-        show(Library.Toast(Library.Toast.Icon.Error, t("先在「设置 · 书伴」里配好模型，才能译文对照"), ""))
+    if (mode != TranslateMode.OFF && !isForeign && CompanionConfig.current?.isReady != true && enabledTranslateProviders(core).isEmpty()) {
+        show(Library.Toast(Library.Toast.Icon.Error, t("先在「设置 · 外文」里启用翻译引擎，或配置书伴模型"), ""))
         return
     }
     translateMode = mode
@@ -805,12 +805,23 @@ fun ReaderModel.setTranslateShown(on: Boolean) {
 private suspend fun ReaderModel.translateParagraphs(section: Int, texts: List<String>): Pair<List<String?>, String> {
     if (texts.isEmpty()) return emptyList<String?>() to "zh-Hans"
     val target = ParagraphTranslation.target(texts, detail?.summary?.language, app.yuyue.L10n.chinese)
+    val preferred = TranslatePrefs.bilingualEngine
+    val safeSuffix = preferred.filter { it.isLetterOrDigit() || it == '_' || it == '-' }.let { if (it.isEmpty() || it == "auto") "" else "-$it" }
+    val cacheFile = java.io.File(library.dataDir, "translations/$bookID/s$section-${target.cacheTag}$safeSuffix.json")
+    val cache = ParagraphTranslation.loadCache(cacheFile)
+    val missing = texts.map { it.trim() }.filter { it.isNotEmpty() && cache[it] == null }.distinct()
+    if (missing.isEmpty()) {
+        translateFailure = null
+        return texts.map { cache[it.trim()] } to target.htmlLang
+    }
+
+    val providers = withContext(Dispatchers.IO) { enabledTranslateProviders(core) }
     val cfg = CompanionConfig.current
-    if ((ForeignPrefs.aiTranslate || !isForeign) && cfg != null && cfg.isReady) {
-        val cacheFile = java.io.File(library.dataDir, "translations/$bookID/s$section-${target.cacheTag}.json")
-        val cache = ParagraphTranslation.loadCache(cacheFile)
-        val missing = texts.map { it.trim() }.filter { it.isNotEmpty() && cache[it] == null }.distinct()
-        var aiError: String? = null
+    var lastError: String? = null
+
+    suspend fun runCompanion(): Boolean {
+        if (cfg == null || !cfg.isReady) return false
+        var wroteAny = false
         for (batch in ParagraphTranslation.batches(missing)) {
             val prompt = batch.mapIndexed { idx, line -> "[${idx + 1}] $line" }.joinToString("\n\n")
             try {
@@ -821,35 +832,65 @@ private suspend fun ReaderModel.translateParagraphs(section: Int, texts: List<St
                     if (!dst.isNullOrEmpty()) {
                         cache[src] = dst
                         wrote = true
+                        wroteAny = true
                     }
                 }
                 if (wrote) ParagraphTranslation.saveCache(cacheFile, cache)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                aiError = Companion.message(e)
+                lastError = Companion.message(e)
                 break
             }
         }
-        val mapped = texts.map { cache[it.trim()] }
-        if (mapped.any { it != null }) {
-            translateFailure = null
-            return mapped to target.htmlLang
-        }
-        translateFailure = aiError
+        return wroteAny
     }
-    if (isForeign && android.os.Build.VERSION.SDK_INT >= 31) {
-        val local = texts.map { src ->
-            if (src.isBlank()) null else SystemTranslator.translate(context, src, detail?.summary?.language)
+
+    suspend fun runProviders(list: List<uniffi.yuyue_core.TranslateProviderConfig>): Boolean {
+        for (provider in list) {
+            val (results, err) = TranslateHttpClient.translateBatch(provider, missing, target.htmlLang)
+            var wrote = false
+            for ((src, dst) in missing.zip(results)) {
+                if (!dst.isNullOrEmpty()) {
+                    cache[src] = dst
+                    wrote = true
+                }
+            }
+            if (wrote) {
+                ParagraphTranslation.saveCache(cacheFile, cache)
+                return true
+            }
+            if (err != null) lastError = "${provider.name}：$err"
         }
-        if (local.any { it != null }) {
-            translateFailure = null
-            return local to target.htmlLang
+        return false
+    }
+
+    var succeeded = false
+    when {
+        preferred == "companion_ai" -> succeeded = runCompanion()
+        providers.any { it.id == preferred } -> {
+            val chosen = providers.first { it.id == preferred }
+            succeeded = runProviders(listOf(chosen))
+        }
+        else -> {
+            if (target == ParagraphTranslation.Target.ZhModern) {
+                succeeded = runCompanion()
+                if (!succeeded && cfg?.isReady != true) {
+                    lastError = t("文言译白话需要先在「设置 · 书伴」中配置模型")
+                }
+            } else {
+                succeeded = runProviders(providers)
+                if (!succeeded && cfg?.isReady == true) succeeded = runCompanion()
+            }
         }
     }
-    if (translateFailure == null) {
-        translateFailure = t("先在「设置 · 书伴」里配好模型，才能译文对照")
+
+    val mapped = texts.map { cache[it.trim()] }
+    if (mapped.any { it != null }) {
+        translateFailure = null
+        return mapped to target.htmlLang
     }
+    translateFailure = lastError ?: t("翻译失败，请检查网络或在「设置 · 外文」中切换引擎")
     return List(texts.size) { null } to target.htmlLang
 }
 
@@ -859,14 +900,15 @@ fun ReaderModel.setUpForeign() {
     pager.translator = { section, texts -> translateParagraphs(section, texts) }
     pager.onTranslateFailed = {
         setTranslateShown(false)
-        val msg = translateFailure ?: t("先在「设置 · 书伴」里配好模型，才能译文对照")
+        val msg = translateFailure ?: t("翻译失败，请检查网络或在「设置 · 外文」中切换引擎")
         show(Library.Toast(Library.Toast.Icon.Error, msg, ""))
     }
     val savedRaw = Prefs.string("translateMode.$bookID", "")
     val savedMode = savedRaw.takeIf { it.isNotEmpty() }?.let { TranslateMode.of(it) }?.takeIf { it != TranslateMode.OFF }
     if (savedMode != null) {
-        val aiReady = (ForeignPrefs.aiTranslate || !isForeign) && CompanionConfig.current?.isReady == true
-        if (aiReady) setTranslateMode(savedMode)
+        val hasFree = enabledTranslateProviders(core).isNotEmpty()
+        val aiReady = CompanionConfig.current?.isReady == true
+        if ((isForeign && hasFree) || aiReady) setTranslateMode(savedMode)
     }
     pager.foreignSection = this::isForeignSection
     if (!isForeign) return
@@ -1042,216 +1084,10 @@ private class DictEntryWebView(
     }
 }
 
-private data class WordMatch(
-    val headword: String,
-    val definition: WordDefinition,
-    val dictionary: String?,
-    val kept: Boolean,
-)
-
-private sealed interface TranslationResult {
-    data object Idle : TranslationResult
-    data object Loading : TranslationResult
-    data class Done(val text: String, val source: String) : TranslationResult
-    data class Failed(val message: String) : TranslationResult
-    data object Unconfigured : TranslationResult
-}
-
-/** 翻译: translates selected words or passages inside the reader using the built-in dictionary,
- *  Companion AI, or Android's on-device translation engine, with clear guidance to Companion
- *  settings when neither is configured. */
-@OptIn(ExperimentalMaterial3Api::class)
+/** 翻译: routes into Bob-style concurrent multi-engine translation sheet (`BobTranslateSheet`). */
 @Composable
 fun TranslateSheet(model: ReaderModel, text: String, recheck: Int, openSettings: () -> Unit, dismiss: () -> Unit) {
-    val context = LocalContext.current
-    val trimmed = remember(text) { text.trim() }
-    val shortPhrase = remember(trimmed) { trimmed.isNotEmpty() && trimmed.length <= 48 && trimmed.split(Regex("""\s+""")).size <= 2 }
-    var wordMatch by remember(trimmed) { mutableStateOf<WordMatch?>(null) }
-    var result by remember(trimmed) { mutableStateOf<TranslationResult>(TranslationResult.Idle) }
-    var attempt by remember(trimmed) { mutableIntStateOf(0) }
-    val external = remember(context) { externalTranslationHandlers(context) }
-
-    LaunchedEffect(trimmed) {
-        if (!shortPhrase) return@LaunchedEffect
-        val cleaned = trimmed.trim('“', '”', '"', '\'', '‘', '’', ',', '.', ';', ':', '!', '?', '(', ')')
-        if (cleaned.isEmpty()) return@LaunchedEffect
-        val mdict = withContext(Dispatchers.IO) { runCatching { model.core.lookUp(cleaned) }.getOrNull() }
-        val def = mdict?.let { WordDefinition(it.headword, null, listOf(it.summary)) } ?: Dictionary.define(context, cleaned)
-        if (def != null) {
-            val head = def.headword.ifEmpty { cleaned }
-            val kept = withContext(Dispatchers.IO) {
-                runCatching { model.core.words().any { it.word.equals(head, true) && !it.known } }.getOrDefault(false)
-            }
-            wordMatch = WordMatch(head, def, mdict?.dictionary, kept)
-        }
-    }
-
-    LaunchedEffect(trimmed, recheck, attempt) {
-        val sectionLang = model.languageAt(model.section)
-        val cfg = CompanionConfig.current
-        if (cfg?.isReady == true) {
-            result = TranslationResult.Loading
-            result = try {
-                val plan = selectionTranslationPlan(
-                    text = trimmed,
-                    bookLanguage = sectionLang,
-                    uiChinese = app.yuyue.L10n.chinese,
-                    uiTraditional = app.yuyue.L10n.traditional,
-                )
-                val sys = "Translate the following excerpt naturally and accurately into ${plan.targetLabel}. Output only the translation."
-                TranslationResult.Done(Companion.answer(cfg, sys, trimmed), cfg.provider.title)
-            } catch (e: Exception) {
-                TranslationResult.Failed(Companion.message(e))
-            }
-            return@LaunchedEffect
-        }
-        if (android.os.Build.VERSION.SDK_INT >= 31) {
-            result = TranslationResult.Loading
-            val local = SystemTranslator.translate(context, trimmed, sectionLang)
-            if (local != null) {
-                result = TranslationResult.Done(local, t("系统翻译"))
-                return@LaunchedEffect
-            }
-        }
-        result = TranslationResult.Unconfigured
-    }
-
-    fun toggleKeepWord(m: WordMatch) {
-        val next = !m.kept
-        runCatching {
-            if (next) {
-                val pos = model.pager.here()
-                model.core.addWord(m.headword, m.definition.phonetic, m.definition.line, model.bookID, pos?.section ?: 0u, pos?.sentence ?: 0u, trimmed)
-                model.show(Library.Toast(Library.Toast.Icon.Check, t("加入了生词本"), m.headword))
-            } else {
-                model.core.deleteWord(m.headword)
-            }
-            wordMatch = m.copy(kept = next)
-            model.loadVocab()
-            model.library.notesChanged()
-        }.onFailure { model.failure = Library.message(it) }
-    }
-
-    ModalBottomSheet(dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = YY.c.bg, dragHandle = { YYSheetDragHandle(bottom = 2.dp) }) {
-        Column(
-            Modifier.fillMaxWidth().animateContentSize(app.yuyue.design.YYMotion.layout()).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            YYSheetHeader(t("翻译")) { dismiss() }
-            Row(
-                Modifier.fillMaxWidth().background(YY.c.card, RoundedCornerShape(14.dp)).border(0.5.dp, YY.c.line, RoundedCornerShape(14.dp)).padding(14.dp),
-                verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text(trimmed, fontFamily = YY.serif, fontSize = 13.5.sp, lineHeight = 21.sp, color = YY.c.t2, maxLines = 5, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                if (model.isForeign && trimmed.length <= 120) {
-                    Box(Modifier.size(34.dp).clip(CircleShape).background(YY.c.inset).clickable(onClickLabel = t("再读一遍")) { model.say(trimmed) }, contentAlignment = Alignment.Center) {
-                        Icon(Icons.speakerWave, t("再读一遍"), tint = YY.c.t1, modifier = Modifier.size(16.dp))
-                    }
-                }
-            }
-
-            wordMatch?.let { m ->
-                Column(
-                    Modifier.fillMaxWidth().background(YY.c.card, RoundedCornerShape(14.dp)).border(0.5.dp, YY.c.line, RoundedCornerShape(14.dp)).padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(m.headword, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 18.sp, color = YY.c.t1, modifier = Modifier.alignByBaseline())
-                        m.definition.phonetic?.let { Text(it, fontSize = 12.sp, color = YY.c.t2, modifier = Modifier.alignByBaseline()) }
-                        Spacer(Modifier.weight(1f))
-                        YYButton(if (m.kept) t("在生词本里") else t("加入生词本"), if (m.kept) ButtonKind.Soft else ButtonKind.Main, ButtonSize.Small) { toggleKeepWord(m) }
-                    }
-                    for (line in m.definition.lines) {
-                        Text(line, fontSize = 13.5.sp, lineHeight = 20.sp, color = YY.c.t1)
-                    }
-                    Text(m.dictionary ?: t("英汉词典（内置）"), fontSize = 11.sp, color = YY.c.t3)
-                }
-            }
-
-            // 正在翻译… gives way to the translation (or why not) with a fade, the sheet growing to it.
-            val reduce = app.yuyue.design.YYMotion.isReduceMotion()
-            androidx.compose.animation.AnimatedContent(result, transitionSpec = { app.yuyue.design.YYMotion.swap(reduce) }, contentKey = { if (it == TranslationResult.Idle) TranslationResult.Loading::class else it::class }, label = "translation") { r ->
-            when (r) {
-                TranslationResult.Idle, TranslationResult.Loading -> {
-                    Row(
-                        Modifier.fillMaxWidth().background(YY.c.card, RoundedCornerShape(14.dp)).border(0.5.dp, YY.c.line, RoundedCornerShape(14.dp)).padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = YY.c.t3)
-                        Text(t("正在翻译…"), fontSize = 13.sp, color = YY.c.t3)
-                    }
-                }
-                is TranslationResult.Done -> {
-                    Column(
-                        Modifier.fillMaxWidth().background(YY.c.card, RoundedCornerShape(14.dp)).border(0.5.dp, YY.c.line, RoundedCornerShape(14.dp)).padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        SelectionContainer { Text(r.text, fontSize = 15.sp, lineHeight = 23.sp, color = YY.c.t1) }
-                        Box(Modifier.fillMaxWidth().height(0.5.dp).background(YY.c.line))
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text(r.source, fontSize = 11.sp, color = YY.c.t3, modifier = Modifier.weight(1f))
-                            YYButton(t("复制"), ButtonKind.Raised, ButtonSize.Small) {
-                                (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("", r.text))
-                                model.show(Library.Toast(Library.Toast.Icon.Check, t("已复制"), ""))
-                            }
-                        }
-                    }
-                }
-                is TranslationResult.Failed -> {
-                    Column(
-                        Modifier.fillMaxWidth().background(YY.c.card, RoundedCornerShape(14.dp)).border(0.5.dp, YY.c.line, RoundedCornerShape(14.dp)).padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Text(r.message, fontSize = 13.sp, color = YY.c.danger)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            YYButton(t("重试"), ButtonKind.Raised, ButtonSize.Small) { attempt++ }
-                            YYButton(t("去设置 · 书伴"), ButtonKind.Plain, ButtonSize.Small, onClick = openSettings)
-                        }
-                    }
-                }
-                TranslationResult.Unconfigured -> {
-                    val cfg = CompanionConfig.current
-                    Column(
-                        Modifier.fillMaxWidth().background(YY.c.inset, RoundedCornerShape(14.dp)).padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            if (cfg == null) t("尚未配置翻译模型") else t("尚未填写 %@ 的密钥", cfg.provider.title),
-                            fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = YY.c.t1,
-                        )
-                        Text(t("在“书伴”里填好模型就能直接翻译整句和段落。"), fontSize = 13.sp, lineHeight = 19.sp, color = YY.c.t2)
-                        YYButton(t("去设置 · 书伴"), ButtonKind.Raised, ButtonSize.Small, onClick = openSettings)
-                    }
-                }
-            }
-            }
-
-            if (external.isNotEmpty()) {
-                YYButton(t("用翻译 App 打开"), ButtonKind.Plain, ButtonSize.Small) {
-                    val info = external.first()
-                    val intent = Intent(Intent.ACTION_PROCESS_TEXT)
-                        .setType("text/plain")
-                        .putExtra(Intent.EXTRA_PROCESS_TEXT, trimmed)
-                        .putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true)
-                        .setClassName(info.activityInfo.packageName, info.activityInfo.name)
-                    runCatching { context.startActivity(intent) }
-                        .onFailure { model.show(Library.Toast(Library.Toast.Icon.Error, t("翻译失败"), "", danger = true)) }
-                }
-            }
-        }
-    }
-}
-
-private fun externalTranslationHandlers(context: Context): List<ResolveInfo> {
-    val intent = Intent(Intent.ACTION_PROCESS_TEXT).setType("text/plain")
-    return context.packageManager.queryIntentActivities(intent, 0).filter { info ->
-        val pkg = info.activityInfo.packageName.lowercase()
-        val cls = info.activityInfo.name.lowercase()
-        pkg != context.packageName.lowercase() && !pkg.contains("tts") && !pkg.contains("speech") && !cls.contains("tts") && !cls.contains("readaloud")
-    }.sortedByDescending { info ->
-        val pkg = info.activityInfo.packageName.lowercase()
-        if (pkg.contains("translate") || pkg.contains("dict") || pkg.contains("deepl")) 1 else 0
-    }
+    BobTranslateSheet(model = model, initialText = text, recheck = recheck, openSettings = openSettings, dismiss = dismiss)
 }
 
 internal data class SelectionTranslationPlan(
@@ -1300,8 +1136,8 @@ internal fun selectionTranslationPlan(
 }
 
 @androidx.annotation.RequiresApi(31)
-private object SystemTranslator {
-    suspend fun translate(context: Context, text: String, bookLanguage: String?): String? = withContext(Dispatchers.IO) {
+internal object SystemTranslator {
+    suspend fun translate(context: Context, text: String, bookLanguage: String?, targetLangOverride: String? = null): String? = withContext(Dispatchers.IO) {
         val manager = context.getSystemService(android.view.translation.TranslationManager::class.java) ?: return@withContext null
         val plan = selectionTranslationPlan(
             text = text,
@@ -1310,7 +1146,12 @@ private object SystemTranslator {
             uiTraditional = app.yuyue.L10n.traditional,
         )
         val srcLang = plan.sourceLang
-        val dstLang = plan.targetLang
+        val dstLang = targetLangOverride
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?.substringBefore('-')
+            ?.lowercase()
+            ?: plan.targetLang
         val cap = runCatching {
             manager.getOnDeviceTranslationCapabilities(
                 android.view.translation.TranslationSpec.DATA_FORMAT_TEXT,

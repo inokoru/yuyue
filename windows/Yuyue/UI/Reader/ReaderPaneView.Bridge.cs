@@ -2332,15 +2332,34 @@ public sealed partial class ReaderPaneView
             SelectionNoteSection.Visibility = Visibility.Collapsed;
         }
 
+        string selectedText = (existingMark?.Text ?? _activeSelection?.Text ?? "").Trim();
+        string webPlacement = _library.Prefs.WebSearchPlacement;
+        UIElement? webStrip = !string.IsNullOrEmpty(selectedText) && !string.Equals(webPlacement, "off", StringComparison.OrdinalIgnoreCase)
+            ? WebSearchUI.BuildSelectionOrbsStrip(_library, selectedText, dark, eng =>
+            {
+                DismissOverlays();
+                if (RootGrid.XamlRoot is { } xr)
+                    _ = WebSearchUI.OpenAsync(xr, _library, eng, selectedText, dark, msg => ShowReaderAlert(msg));
+            })
+            : null;
+        bool webInDrawer = webStrip is not null && string.Equals(webPlacement, "drawer", StringComparison.OrdinalIgnoreCase);
+        bool webInRail = webStrip is not null && !webInDrawer;
+
+        SelectionWebSearchRail.Content = webInRail ? webStrip : null;
+        SelectionWebSearchRail.Visibility = webInRail ? Visibility.Visible : Visibility.Collapsed;
+        SelectionWebSearchDrawer.Content = webInDrawer ? webStrip : null;
+        SelectionWebSearchDrawer.Visibility = webInDrawer ? Visibility.Visible : Visibility.Collapsed;
+
         SelectionColorBtn.Visibility = canQuickColor ? Visibility.Visible : Visibility.Collapsed;
         SelectionCopyBtn.Visibility = canQuickColor ? Visibility.Collapsed : Visibility.Visible;
-        SelectionExpandBtn.Visibility = canQuickColor ? Visibility.Visible : Visibility.Collapsed;
+        SelectionExpandBtn.Visibility = (canQuickColor || webInDrawer) ? Visibility.Visible : Visibility.Collapsed;
         RefreshSelectionExpandVisual();
 
         SelectionCard.Opacity = 1;
         SelectionCard.IsHitTestVisible = true;
         UiTypography.ApplyTree(SelectionCard);
-        PositionOverlayCard(SelectionCard, rect, 336, hasNote ? 140 : 96);
+        double baseH = (hasNote ? 140 : 96) + (webInRail ? 38 : 0);
+        PositionOverlayCard(SelectionCard, rect, 336, baseH);
         SelectionCard.Visibility = Visibility.Visible;
     }
 
@@ -3059,24 +3078,19 @@ public sealed partial class ReaderPaneView
     private async void TranslateSelection_Click(object sender, RoutedEventArgs e)
     {
         string text = _editingMark?.Text ?? _activeSelection?.Text ?? "";
-        var rect = _activeSelection?.Rect ?? new ReaderRect { X = 260, Y = 180, Width = 80, Height = 24 };
         DismissOverlays();
-        if (string.IsNullOrWhiteSpace(text)) return;
-
-        ShowInfoPopup("翻译", L10n.T("正在翻译…"), rect);
-        try
-        {
-            string res = await _library.Companion.ChatAsync(
-                text,
-                "你是一位信达雅的文学翻译。直接给出自然流畅的中文译文，不要额外寒暄。");
-            if (_disposed) return;
-            InfoPopupBody.Text = res.Trim();
-        }
-        catch (Exception ex)
-        {
-            if (_disposed) return;
-            InfoPopupBody.Text = $"翻译失败：{CompanionClient.FormatErrorMessage(ex)}";
-        }
+        if (string.IsNullOrWhiteSpace(text) || RootGrid.XamlRoot is not { } xr) return;
+        bool dark = CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
+        await TranslateUI.ShowBobTranslateDialogAsync(
+            xr,
+            _library,
+            text,
+            _detail?.Summary.Language,
+            _bookId,
+            _currentSection,
+            dark,
+            showFeedback: msg => ShowReaderAlert(msg),
+            openSettings: () => _ownerWindow.ShowSettings("foreign"));
     }
 
     private void SelectionExpand_Click(object sender, RoutedEventArgs e)
@@ -3234,10 +3248,11 @@ public sealed partial class ReaderPaneView
         SentenceOrigText.Text = orig;
         _lastSentenceTranslation = null;
         CopySentenceTransBtn.Content = L10n.T("复制");
-        if (!_library.Companion.IsConfigured)
+        var enabledProviders = _library.GetTranslateProviders().Where(x => x.Enabled).ToArray();
+        if (enabledProviders.Length == 0 && !_library.Companion.IsConfigured)
         {
             SentenceLoadingRow.Visibility = Visibility.Collapsed;
-            SentenceTransText.Text = L10n.T("尚未配置书伴翻译服务。可在「设置 → 书伴」配置后即时翻译。");
+            SentenceTransText.Text = L10n.T("未启用翻译引擎。可在「设置 → 外文」中开启免费翻译或配置书伴。");
             SentenceTransText.Visibility = Visibility.Visible;
             PositionOverlayCard(SentenceCard, rect, 360, 195);
             SentenceCard.Visibility = Visibility.Visible;
@@ -3250,25 +3265,51 @@ public sealed partial class ReaderPaneView
         PositionOverlayCard(SentenceCard, rect, 360, 185);
         SentenceCard.Visibility = Visibility.Visible;
 
-        try
+        string targetLang = YuyueCoreMethods.TranslateDetectTargetLang(orig, _detail?.Summary.Language, !L10n.IsEnglish, L10n.IsTraditional);
+        string? translated = null;
+        string? lastErr = null;
+        foreach (var prov in enabledProviders)
         {
-            string tr = await _library.Companion.ChatAsync(
-                $"请把下面这句准确自然地译为{(L10n.IsTraditional ? "繁體中文" : "简体中文")}（若是中文则译为英文），只输出译文：\n\n{orig}",
-                "你是专业的文学翻译家，只输出译文正文。");
+            var res = await MultiTranslateClient.Shared.ExecuteAsync(prov, _library.GetTranslateCredentials(prov.Id), [orig], "auto", targetLang, ct);
             if (_disposed || ct.IsCancellationRequested || SentenceCard.Visibility != Visibility.Visible) return;
-            SentenceLoadingRow.Visibility = Visibility.Collapsed;
-            string trimmed = tr.Trim();
-            _lastSentenceTranslation = string.IsNullOrEmpty(trimmed) ? null : trimmed;
-            SentenceTransText.Text = trimmed;
+            if (res.Ok && res.Translations.Length > 0 && !string.IsNullOrWhiteSpace(res.Translations[0]))
+            {
+                translated = res.Translations[0].Trim();
+                break;
+            }
+            lastErr ??= res.ErrorMessage;
+        }
+
+        if (translated is null && _library.Companion.IsConfigured)
+        {
+            try
+            {
+                string tr = await _library.Companion.ChatAsync(
+                    $"请把下面这句准确自然地译为{(L10n.IsTraditional ? "繁體中文" : "简体中文")}（若是中文则译为英文），只输出译文：\n\n{orig}",
+                    "你是专业的文学翻译家，只输出译文正文。");
+                if (_disposed || ct.IsCancellationRequested || SentenceCard.Visibility != Visibility.Visible) return;
+                string clean = tr.Trim();
+                if (!string.IsNullOrEmpty(clean)) translated = clean;
+            }
+            catch (Exception ex)
+            {
+                lastErr = CompanionClient.FormatErrorMessage(ex);
+            }
+        }
+
+        if (_disposed || ct.IsCancellationRequested || SentenceCard.Visibility != Visibility.Visible) return;
+        SentenceLoadingRow.Visibility = Visibility.Collapsed;
+        if (translated is not null)
+        {
+            _lastSentenceTranslation = translated;
+            SentenceTransText.Text = translated;
             SentenceTransText.Visibility = Visibility.Visible;
             PositionOverlayCard(SentenceCard, rect, 360, 220);
         }
-        catch (Exception ex)
+        else
         {
-            if (_disposed || ct.IsCancellationRequested || SentenceCard.Visibility != Visibility.Visible) return;
             _lastSentenceTranslation = null;
-            SentenceLoadingRow.Visibility = Visibility.Collapsed;
-            SentenceTransText.Text = $"{L10n.T("翻译失败：")}{CompanionClient.FormatErrorMessage(ex)}";
+            SentenceTransText.Text = $"{L10n.T("翻译失败：")}{lastErr ?? L10n.T("请检查网络连接")}";
             SentenceTransText.Visibility = Visibility.Visible;
             PositionOverlayCard(SentenceCard, rect, 360, 210);
         }
@@ -3300,12 +3341,16 @@ public sealed partial class ReaderPaneView
     }
 
     /// <summary>Foreign books translate to Chinese; Chinese books (e.g. 文言) translate to modern 白话 under a separate key.</summary>
-    private string TranslationCacheKey(uint section, int last, string text) =>
-        IsForeignBook()
+    private string TranslationCacheKey(uint section, int last, string text)
+    {
+        string eng = _library.Prefs.TranslateBilingualEngine;
+        string engPrefix = string.IsNullOrWhiteSpace(eng) || eng == "auto" ? "" : $"eng:{eng}|";
+        return IsForeignBook()
             ? (L10n.IsTraditional
-                ? $"zh-Hant|{section}|{last}|{HashText32(text):X8}"
-                : $"{section}|{last}|{HashText32(text):X8}")
-            : $"zh-baihua|{section}|{last}|{HashText32(text):X8}";
+                ? $"{engPrefix}zh-Hant|{section}|{last}|{HashText32(text):X8}"
+                : $"{engPrefix}{section}|{last}|{HashText32(text):X8}")
+            : $"{engPrefix}zh-baihua|{section}|{last}|{HashText32(text):X8}";
+    }
 
     private Dictionary<string, string> LoadTranslationCache()
     {
@@ -3358,10 +3403,64 @@ public sealed partial class ReaderPaneView
         }
 
         if (uncached.Count == 0) return;
+
+        string preferred = _library.Prefs.TranslateBilingualEngine;
+        var providers = _library.GetTranslateProviders().Where(x => x.Enabled).ToArray();
+        string targetLang = IsForeignBook()
+            ? (L10n.IsTraditional ? "zh-Hant" : "zh-Hans")
+            : "en";
+
+        // Use free/configured HTTP providers first for foreign books (or when explicitly selected).
+        var chosenProvider = providers.FirstOrDefault(x => x.Id == preferred);
+        bool useHttpFirst = chosenProvider is not null
+            || (string.Equals(preferred, "auto", StringComparison.OrdinalIgnoreCase) && !toBaihua && providers.Length > 0);
+        if (useHttpFirst && !string.Equals(preferred, "companion_ai", StringComparison.OrdinalIgnoreCase))
+        {
+            var chain = chosenProvider is not null ? [chosenProvider] : providers;
+            string? lastErr = null;
+            bool anyHttpOk = false;
+            foreach (var prov in chain)
+            {
+                if (cts.IsCancellationRequested || _disposed || !_translationsActive || _currentSection != targetSec) return;
+                var (batchOut, err) = await MultiTranslateClient.Shared.TranslateBatchAsync(
+                    prov,
+                    _library.GetTranslateCredentials(prov.Id),
+                    uncached.Select(u => u.Text).ToArray(),
+                    targetLang,
+                    cts.Token);
+                for (int i = 0; i < uncached.Count; i++)
+                {
+                    if (!string.IsNullOrWhiteSpace(batchOut[i]))
+                    {
+                        cache[uncached[i].Key] = batchOut[i]!;
+                        results.Add((uncached[i].Last, batchOut[i]!));
+                        anyHttpOk = true;
+                    }
+                }
+                if (anyHttpOk)
+                {
+                    SaveTranslationCache(cache);
+                    if (!cts.IsCancellationRequested && !_disposed && _translationsActive && _currentSection == targetSec)
+                    {
+                        _pageTurnOverlay.InvalidateSnapshots();
+                        await _pager.Current.SetTranslationsAsync(results.OrderBy(x => x.Last), _translateOnly);
+                    }
+                    return;
+                }
+                lastErr = err;
+            }
+            if (chosenProvider is not null || !_library.Companion.IsConfigured)
+            {
+                await SetTranslateModeAsync("off", persist: true);
+                ShowReaderAlert(string.IsNullOrEmpty(lastErr) ? "翻译暂不可用，请检查网络连接" : $"翻译失败：{lastErr}", "去设置", () => _ownerWindow.ShowSettings("foreign"), seconds: 6);
+                return;
+            }
+        }
+
         if (!_library.Companion.IsConfigured)
         {
             await SetTranslateModeAsync("off", persist: true);
-            ShowReaderAlert("整章翻译需要先在「设置 → 书伴」配置模型服务", "去配置", () => _ownerWindow.ShowSettings("companion"), seconds: 6);
+            ShowReaderAlert(toBaihua ? "文言译白话需要先在「设置 → 书伴」配置模型服务" : "请先在「设置 → 外文」启用翻译引擎或配置书伴", "去配置", () => _ownerWindow.ShowSettings(toBaihua ? "companion" : "foreign"), seconds: 6);
             return;
         }
 

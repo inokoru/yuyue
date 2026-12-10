@@ -315,6 +315,7 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
 
     var thought by remember { mutableStateOf<Mark?>(null) }
     var translating by remember { mutableStateOf<String?>(null) }
+    var webSearchRequest by remember { mutableStateOf<WebSearchRequest?>(null) }
     var readyVoicePickerShown by remember { mutableStateOf(false) }
     var pickedReadyVoiceId by remember { mutableStateOf<String?>(null) }
     var moreShown by remember { mutableStateOf(false) }
@@ -326,7 +327,7 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
         || model.progressJumpShown
         || model.castShown || model.immersiveShown || model.rulesShown || model.colorRulesShown || model.quickColorText != null || model.txtShown
         || model.infoShown || model.companionShown || readyVoicePickerShown
-        || model.searchShown || thought != null || translating != null || model.translatingSentence != null
+        || model.searchShown || thought != null || translating != null || webSearchRequest != null || model.translatingSentence != null
 
     // 读书时通知不打扰, while 沉浸阅读 is on.
     LaunchedEffect(model.immersive) { if (ImmersivePrefs.quiet) DoNotDisturb.set(context, model.immersive) }
@@ -421,7 +422,16 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
                     onDismissGuide = { stepGuideSeen = true },
                 )
             }
-            Cards(model, paper, thought = { thought = it }, translate = { translating = it })
+            Cards(
+                model = model,
+                paper = paper,
+                thought = { thought = it },
+                translate = { translating = it },
+                webSearch = { engine, q ->
+                    model.dismissCards()
+                    openWebSearch(context, engine, q) { req -> webSearchRequest = req }
+                },
+            )
             SpeakerLayer(model)
             WordCardHost(model)
             model.toast?.let {
@@ -504,6 +514,11 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
             TranslateSheet(model, text, companionVersion, openSettings = { companionSettings = true }) {
                 translating = null
                 model.translatingSentence = null
+            }
+        }
+        webSearchRequest?.let { req ->
+            WebSearchSheet(model = model, initial = req) {
+                webSearchRequest = null
             }
         }
         if (companionSettings) app.yuyue.companion.CompanionSettingsSheet { companionSettings = false }
@@ -1602,7 +1617,13 @@ private data class CardSnapshot(
 /** 选中文字, or a highlight tapped: the same card as on iPhone, over the words — three colours
  *  and the wave, the two underlines (and 删除 for a highlight), then 想法 · 从这听 · 翻译 · 复制 · 分享. */
 @Composable
-private fun Cards(model: ReaderModel, paper: YYPaper, thought: (Mark) -> Unit, translate: (String) -> Unit) {
+private fun Cards(
+    model: ReaderModel,
+    paper: YYPaper,
+    thought: (Mark) -> Unit,
+    translate: (String) -> Unit,
+    webSearch: (uniffi.yuyue_core.WebSearchEngine, String) -> Unit,
+) {
     val context = LocalContext.current
     val density = LocalDensity.current
     val reduce = YYMotion.isReduceMotion()
@@ -1780,9 +1801,11 @@ private fun Cards(model: ReaderModel, paper: YYPaper, thought: (Mark) -> Unit, t
                         }
                     }
                 }
-                val showsExpand = allActions.size > 5
-                val primaryActions = if (showsExpand) allActions.take(5) else allActions
-                val extraActions = if (showsExpand) allActions.drop(5) else emptyList()
+                val webPlacement by rememberPref(WebSearchPrefs.PLACEMENT, "rail")
+                val hasWebSearch = text.isNotBlank() && webPlacement != "off"
+                val showsExpand = allActions.size > 5 || (hasWebSearch && webPlacement == "drawer")
+                val primaryActions = if (allActions.size > 5) allActions.take(5) else allActions
+                val extraActions = if (allActions.size > 5) allActions.drop(5) else emptyList()
 
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 5.dp),
@@ -1820,20 +1843,39 @@ private fun Cards(model: ReaderModel, paper: YYPaper, thought: (Mark) -> Unit, t
                 }
 
                 AnimatedVisibility(
-                    visible = showsExpand && expanded && extraActions.isNotEmpty(),
+                    visible = showsExpand && expanded && (extraActions.isNotEmpty() || (hasWebSearch && webPlacement == "drawer")),
                     enter = if (reduce) fadeIn(tween(0)) else fadeIn(tween(180)) + expandVertically(spring(dampingRatio = 0.84f, stiffness = 420f)),
                     exit = if (reduce) fadeOut(tween(0)) else fadeOut(tween(130)) + shrinkVertically(spring(dampingRatio = 0.88f, stiffness = 460f)),
                 ) {
                     Column(Modifier.fillMaxWidth()) {
-                        Box(Modifier.fillMaxWidth().height(0.5.dp).background(YY.c.line))
-                        Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            for (act in extraActions) {
-                                RenderSelectionAction(act, model, Modifier.weight(1f))
+                        if (extraActions.isNotEmpty()) {
+                            Box(Modifier.fillMaxWidth().height(0.5.dp).background(YY.c.line))
+                            val colCount = primaryActions.size.coerceAtLeast(1)
+                            Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 5.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                for (row in extraActions.chunked(colCount)) {
+                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                        for (i in 0 until colCount) {
+                                            if (i < row.size) {
+                                                RenderSelectionAction(row[i], model, Modifier.weight(1f))
+                                            } else {
+                                                Spacer(Modifier.weight(1f))
+                                            }
+                                        }
+                                        Spacer(Modifier.width(36.dp))
+                                    }
+                                }
                             }
                         }
+                        if (hasWebSearch && webPlacement == "drawer") {
+                            WebSearchOrbsStrip(core = model.core, query = text.trim()) { engine ->
+                                webSearch(engine, text.trim())
+                            }
+                        }
+                    }
+                }
+                if (hasWebSearch && webPlacement == "rail") {
+                    WebSearchOrbsStrip(core = model.core, query = text.trim()) { engine ->
+                        webSearch(engine, text.trim())
                     }
                 }
             }

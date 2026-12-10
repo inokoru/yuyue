@@ -534,6 +534,79 @@ public sealed partial class ReaderPaneView
             root.Children.Add(b);
         }
 
+        var providers = _library.GetTranslateProviders().Where(x => x.Enabled).ToArray();
+        var engineChoices = new List<(string Id, string Label, TranslateProviderKind? Kind, bool IsAi)>
+        {
+            ("auto", L10n.T("自动选择（免费优先）"), null, false),
+        };
+        foreach (var prov in providers)
+            engineChoices.Add((prov.Id, prov.Name, prov.Kind, false));
+        if (_library.Companion.IsConfigured)
+            engineChoices.Add(("companion_ai", L10n.T("书伴 AI 翻译"), null, true));
+
+        if (engineChoices.Count > 1)
+        {
+            root.Children.Add(new Border { Height = 1, Background = ThemeHelper.Brush(p.Line), Margin = new Thickness(4, 4, 4, 4) });
+            root.Children.Add(new TextBlock
+            {
+                Text = L10n.T("翻译引擎"),
+                FontSize = 11,
+                Foreground = ThemeHelper.Brush(p.T3),
+                Margin = new Thickness(8, 0, 8, 2),
+            });
+            string curEngine = _library.Prefs.TranslateBilingualEngine;
+            foreach (var (eid, elbl, ekind, isAi) in engineChoices)
+            {
+                bool on = string.Equals(curEngine, eid, StringComparison.OrdinalIgnoreCase);
+                var eg = new Grid { ColumnSpacing = 8 };
+                eg.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
+                eg.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                eg.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                UIElement badge = (ekind is not null || isAi)
+                    ? TranslateUI.CreateProviderOrb(ekind, dark, size: 16, companionAi: isAi)
+                    : YYIcons.Make("translate", 12, ThemeHelper.Brush(on ? tc.Accent : p.T2));
+                eg.Children.Add(badge);
+                var etb = new TextBlock
+                {
+                    Text = elbl,
+                    FontSize = 12,
+                    FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal,
+                    Foreground = ThemeHelper.Brush(on ? tc.Accent : p.T1),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                };
+                Grid.SetColumn(etb, 1);
+                eg.Children.Add(etb);
+                if (on)
+                {
+                    var echk = new TextBlock { Text = "✓", FontSize = 11.5, FontWeight = FontWeights.Bold, Foreground = ThemeHelper.Brush(tc.Accent), VerticalAlignment = VerticalAlignment.Center };
+                    Grid.SetColumn(echk, 2);
+                    eg.Children.Add(echk);
+                }
+                var eb = new Button
+                {
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                    Padding = new Thickness(8, 5, 8, 5),
+                    CornerRadius = new CornerRadius(6),
+                    BorderThickness = new Thickness(0),
+                    Background = on ? ThemeHelper.Brush(tc.Soft) : new SolidColorBrush(Colors.Transparent),
+                    UseSystemFocusVisuals = false,
+                    Content = eg,
+                };
+                string eidCap = eid;
+                eb.Click += async (_, _) =>
+                {
+                    _library.Prefs.TranslateBilingualEngine = eidCap;
+                    _library.SavePrefs();
+                    closeFlyout();
+                    if (_translationsActive)
+                        await ApplyCurrentSectionTranslationsAsync();
+                };
+                root.Children.Add(eb);
+            }
+        }
+
         return root;
     }
 
@@ -544,9 +617,14 @@ public sealed partial class ReaderPaneView
         bool wantActive = mode is "bilingual" or "only";
         bool wantOnly = mode == "only";
 
-        if (wantActive && !_library.Companion.IsConfigured)
+        bool hasFreeProvider = _library.GetTranslateProviders().Any(x => x.Enabled);
+        if (wantActive && !_library.Companion.IsConfigured && (!IsForeignBook() || !hasFreeProvider))
         {
-            ShowReaderAlert("整章翻译需要先在「设置 → 书伴」配置模型服务", "去配置", () => _ownerWindow.ShowSettings("companion"), seconds: 6);
+            ShowReaderAlert(
+                IsForeignBook() ? "请先在「设置 → 外文」启用免费翻译引擎或配置书伴" : "文言译白话需要先在「设置 → 书伴」配置模型服务",
+                "去配置",
+                () => _ownerWindow.ShowSettings(IsForeignBook() ? "foreign" : "companion"),
+                seconds: 6);
             return;
         }
 

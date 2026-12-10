@@ -722,6 +722,216 @@ public sealed partial class SettingsView
             dActs.Children.Add(delBtn);
             PageBodyStack.Children.Add(new FluentSettingsCard(d.Title, d.Enabled ? "已启用" : "已停用", "book", dActs, dark: dark));
         }
+
+        // --- 搜索引擎查词 ---
+        PageBodyStack.Children.Add(MakeSectionHeader("搜索引擎查词", dark));
+
+        var wsPlaceSeg = YYChrome.MakeSegmentedBar(
+            [("rail", "底栏"), ("drawer", "抽屉"), ("off", "关闭")],
+            _library.Prefs.WebSearchPlacement,
+            val => { _library.Prefs.WebSearchPlacement = val; _library.SavePrefs(); },
+            dark,
+            fontSize: 12,
+            height: 30);
+        PageBodyStack.Children.Add(new FluentSettingsCard("选词栏入口", "选中文字时显示品牌圆点快捷查词，保持原有 5 个主按钮不变", "search", wsPlaceSeg, dark: dark));
+
+        var wsOpenSeg = YYChrome.MakeSegmentedBar(
+            [("inApp", "应用内浮窗"), ("external", "外部浏览器")],
+            _library.Prefs.WebSearchOpenMode,
+            val => { _library.Prefs.WebSearchOpenMode = val; _library.SavePrefs(); },
+            dark,
+            fontSize: 12,
+            height: 30);
+        PageBodyStack.Children.Add(new FluentSettingsCard("打开方式", "应用内浮窗支持顶部品牌圆点一键切换搜索引擎并摘录链接", "globe", wsOpenSeg, dark: dark));
+
+        var wsSmartSw = new ToggleSwitch { IsOn = _library.Prefs.WebSearchSmartLang };
+        wsSmartSw.Toggled += (_, _) => { _library.Prefs.WebSearchSmartLang = wsSmartSw.IsOn; _library.SavePrefs(); };
+        PageBodyStack.Children.Add(new FluentSettingsCard("按选词语言智能排序", "选英文优先显示词典，选中文优先显示百科与社区", "sliders", wsSmartSw, dark: dark));
+
+        var wsEngines = _library.GetWebSearchEngines();
+        for (int wi = 0; wi < wsEngines.Length; wi++)
+        {
+            var eng = wsEngines[wi];
+            int idxCap = wi;
+            var acts = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+            if (wsEngines.Length > 1)
+            {
+                var upBtn = new Button { Style = (Style)Application.Current.Resources["YYToolbarIconButtonStyle"], Content = "↑", IsEnabled = wi > 0 };
+                ToolTipService.SetToolTip(upBtn, L10n.T("上移顺序"));
+                upBtn.Click += (_, _) =>
+                {
+                    if (idxCap <= 0) return;
+                    var ids = wsEngines.Select(x => x.Id).ToList();
+                    (ids[idxCap - 1], ids[idxCap]) = (ids[idxCap], ids[idxCap - 1]);
+                    _library.OrderWebSearchEngines([.. ids]);
+                    RenderActivePage();
+                };
+                var downBtn = new Button { Style = (Style)Application.Current.Resources["YYToolbarIconButtonStyle"], Content = "↓", IsEnabled = wi < wsEngines.Length - 1 };
+                ToolTipService.SetToolTip(downBtn, L10n.T("下移顺序"));
+                downBtn.Click += (_, _) =>
+                {
+                    if (idxCap >= wsEngines.Length - 1) return;
+                    var ids = wsEngines.Select(x => x.Id).ToList();
+                    (ids[idxCap], ids[idxCap + 1]) = (ids[idxCap + 1], ids[idxCap]);
+                    _library.OrderWebSearchEngines([.. ids]);
+                    RenderActivePage();
+                };
+                acts.Children.Add(upBtn);
+                acts.Children.Add(downBtn);
+            }
+            var editBtn = new Button { Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"], Height = 28, MinHeight = 28, Content = L10n.T("编辑") };
+            editBtn.Click += async (_, _) =>
+            {
+                if (XamlRoot is { } xr && await WebSearchUI.ShowEditorDialogAsync(xr, _library, eng, dark))
+                    RenderActivePage();
+            };
+            var enSw = new ToggleSwitch { IsOn = eng.Enabled };
+            enSw.Toggled += (_, _) => _library.SaveWebSearchEngine(eng with { Enabled = enSw.IsOn });
+            acts.Children.Add(editBtn);
+            acts.Children.Add(enSw);
+            PageBodyStack.Children.Add(new FluentSettingsCard(
+                eng.Name,
+                $"{WebSearchUI.ScopeLabel(eng.Scope)} · {WebSearchUI.TryGetHost(eng.UrlTemplate)}",
+                "search",
+                acts,
+                dark: dark,
+                customIcon: WebSearchUI.CreateBrandOrb(eng, dark, size: 22)));
+        }
+
+        var addWsBtn = new Button { Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"], Height = 28, MinHeight = 28, Content = L10n.T("添加") };
+        addWsBtn.Click += async (_, _) =>
+        {
+            if (XamlRoot is { } xr && await WebSearchUI.ShowEditorDialogAsync(xr, _library, null, dark))
+                RenderActivePage();
+        };
+        PageBodyStack.Children.Add(new FluentSettingsCard("添加搜索引擎", "汉典、豆瓣、韦氏词典，或自定义链接…", "plus", addWsBtn, dark: dark));
+
+        // --- 多引擎翻译 ---
+        var trProviders = _library.GetTranslateProviders();
+        var trHeaderRow = new Grid();
+        trHeaderRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        trHeaderRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        trHeaderRow.Children.Add(MakeSectionHeader("多引擎翻译", dark));
+        var statusBadges = new Dictionary<string, TextBlock>();
+        var testAllBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+            Height = 26,
+            MinHeight = 26,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Content = L10n.T("全部检查"),
+        };
+        var okBrushWin = ThemeHelper.Brush(ThemeHelper.Palette(dark).Ok);
+        var dangerBrushWin = ThemeHelper.Brush(ThemeHelper.Palette(dark).Danger);
+        var t3BrushWin = ThemeHelper.Brush(ThemeHelper.Palette(dark).T3);
+        testAllBtn.Click += async (_, _) =>
+        {
+            testAllBtn.IsEnabled = false;
+            var tasks = trProviders.Select(async prov =>
+            {
+                if (statusBadges.TryGetValue(prov.Id, out var tb))
+                {
+                    tb.Foreground = t3BrushWin;
+                    tb.Text = L10n.T("测试中…");
+                }
+                var res = await MultiTranslateClient.Shared.ExecuteAsync(prov, _library.GetTranslateCredentials(prov.Id), ["Hello world"], "en", "zh-Hans");
+                if (statusBadges.TryGetValue(prov.Id, out var tbDone))
+                {
+                    if (res.Ok && res.Translations.Length > 0)
+                    {
+                        tbDone.Foreground = okBrushWin;
+                        tbDone.Text = $"{res.LatencyMs} ms";
+                    }
+                    else
+                    {
+                        tbDone.Foreground = dangerBrushWin;
+                        tbDone.Text = res.ErrorMessage ?? L10n.T("连接失败");
+                    }
+                }
+            });
+            await Task.WhenAll(tasks);
+            testAllBtn.IsEnabled = true;
+        };
+        Grid.SetColumn(testAllBtn, 1);
+        trHeaderRow.Children.Add(testAllBtn);
+        PageBodyStack.Children.Add(trHeaderRow);
+
+        for (int ti = 0; ti < trProviders.Length; ti++)
+        {
+            var prov = trProviders[ti];
+            int idxCap = ti;
+            var acts = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+            var latencyLabel = new TextBlock
+            {
+                FontSize = 11,
+                Foreground = t3BrushWin,
+                VerticalAlignment = VerticalAlignment.Center,
+                MaxWidth = 140,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Margin = new Thickness(0, 0, 4, 0),
+            };
+            statusBadges[prov.Id] = latencyLabel;
+            acts.Children.Add(latencyLabel);
+            if (trProviders.Length > 1)
+            {
+                var upBtn = new Button { Style = (Style)Application.Current.Resources["YYToolbarIconButtonStyle"], Content = "↑", IsEnabled = ti > 0 };
+                ToolTipService.SetToolTip(upBtn, L10n.T("上移优先级"));
+                upBtn.Click += (_, _) =>
+                {
+                    if (idxCap <= 0) return;
+                    var ids = trProviders.Select(x => x.Id).ToList();
+                    (ids[idxCap - 1], ids[idxCap]) = (ids[idxCap], ids[idxCap - 1]);
+                    _library.OrderTranslateProviders([.. ids]);
+                    RenderActivePage();
+                };
+                var downBtn = new Button { Style = (Style)Application.Current.Resources["YYToolbarIconButtonStyle"], Content = "↓", IsEnabled = ti < trProviders.Length - 1 };
+                ToolTipService.SetToolTip(downBtn, L10n.T("下移优先级"));
+                downBtn.Click += (_, _) =>
+                {
+                    if (idxCap >= trProviders.Length - 1) return;
+                    var ids = trProviders.Select(x => x.Id).ToList();
+                    (ids[idxCap], ids[idxCap + 1]) = (ids[idxCap + 1], ids[idxCap]);
+                    _library.OrderTranslateProviders([.. ids]);
+                    RenderActivePage();
+                };
+                acts.Children.Add(upBtn);
+                acts.Children.Add(downBtn);
+            }
+            var cfgBtn = new Button { Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"], Height = 28, MinHeight = 28, Content = L10n.T("配置") };
+            cfgBtn.Click += async (_, _) =>
+            {
+                if (XamlRoot is { } xr && await TranslateUI.ShowProviderEditorDialogAsync(xr, _library, prov, dark))
+                    RenderActivePage();
+            };
+            var enSw = new ToggleSwitch { IsOn = prov.Enabled };
+            enSw.Toggled += (_, _) => _library.SaveTranslateProvider(prov with { Enabled = enSw.IsOn });
+            acts.Children.Add(cfgBtn);
+            acts.Children.Add(enSw);
+            PageBodyStack.Children.Add(new FluentSettingsCard(
+                prov.Name,
+                TranslateUI.ProviderSubtitle(_library, prov),
+                "translate",
+                acts,
+                dark: dark,
+                customIcon: TranslateUI.CreateProviderOrb(prov.Kind, dark, size: 22)));
+        }
+
+        var addTrBtn = new Button { Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"], Height = 28, MinHeight = 28, Content = L10n.T("添加") };
+        addTrBtn.Click += async (_, _) =>
+        {
+            if (XamlRoot is { } xr && await TranslateUI.ShowProviderEditorDialogAsync(xr, _library, null, dark))
+                RenderActivePage();
+        };
+        PageBodyStack.Children.Add(new FluentSettingsCard("添加翻译引擎", "腾讯云翻译、DeepL、Lingva 代理、自定义 HTTP 接口…", "plus", addTrBtn, dark: dark));
+
+        var aiModeSeg = YYChrome.MakeSegmentedBar(
+            [("onDemand", "按需点击"), ("auto", "自动并发"), ("off", "关闭")],
+            _library.Prefs.TranslateAiMode,
+            val => { _library.Prefs.TranslateAiMode = val; _library.SavePrefs(); },
+            dark,
+            fontSize: 12,
+            height: 30);
+        PageBodyStack.Children.Add(new FluentSettingsCard("书伴 AI 精翻", "查词 / 划句翻译卡片中如何调用书伴大模型", "translate", aiModeSeg, dark: dark));
     }
 
     private void UpdateVoiceModelCards()

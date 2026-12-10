@@ -215,6 +215,11 @@ struct MacSettings: View {
                   let window = windowBox.window ?? NSApp.keyWindow ?? NSApp.mainWindow else { return }
             AppLanguage.handOverWhenClear(window, to: to)
         }
+        .onChange(of: page) { old, next in
+            if old == .foreign, next != .foreign {
+                ForeignFocus.shared.selected = nil
+            }
+        }
     }
 
     @ViewBuilder private func content(_ p: SettingsPage) -> some View {

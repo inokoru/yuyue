@@ -149,14 +149,21 @@ struct SentenceCard: View {
             }
             Divider().overlay(YYColor.line).padding(.top, 2)
             HStack {
-                Text("系统翻译 · 在这台 Mac 上").font(.yy(size: 10.5)).foregroundStyle(YYColor.t3)
+                Text(item.engineName ?? String(localized: "多引擎翻译")).font(.yy(size: 10.5)).foregroundStyle(YYColor.t3)
                 Spacer()
                 if let t = item.translated {
-                    Button("复制") {
+                    Button {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(t, forType: .string)
+                    } label: {
+                        Image(systemName: "doc.on.doc")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(YYColor.t2)
+                            .frame(width: 26, height: 24)
+                            .contentShape(.rect)
                     }
-                    .buttonStyle(CardButton(filled: false))
+                    .buttonStyle(.plain)
+                    .help(String(localized: "复制译文"))
                 }
             }
         }

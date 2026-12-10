@@ -144,11 +144,13 @@ struct SelectionCard: View {
     let current: Mark?
     let thought: () -> Void
     var translate: (() -> Void)? = nil
-    /// 问, 着色 and 分享, where the surface supports them.
+    /// 问, 着色, 分享 and 自定义搜索引擎查词, where the surface supports them.
     var ask: (() -> Void)?
     var colorRule: (() -> Void)? = nil
     var share: (() -> Void)?
+    var webSearch: ((WebSearchEngine, String) -> Void)? = nil
     @Environment(\.colorScheme) private var scheme
+    @AppStorage(WebSearchPrefs.placementKey) private var webSearchPlacementRaw = WebSearchPrefs.Placement.rail.rawValue
     @State private var expanded = false
     private let tint = YYTint.standard
     #if os(iOS)
@@ -230,9 +232,12 @@ struct SelectionCard: View {
     var body: some View {
         let hasNote = current?.note?.isEmpty == false
         let allActions = buildActions(hasNote: hasNote)
-        let showsExpand = allActions.count > 5
-        let primaryActions = showsExpand ? Array(allActions.prefix(5)) : allActions
-        let extraActions = showsExpand ? Array(allActions.dropFirst(5)) : []
+        let selectedQuery = (current?.text ?? model.selection?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let webPlacement = WebSearchPrefs.Placement(rawValue: webSearchPlacementRaw) ?? .rail
+        let hasWebSearch = webSearch != nil && !selectedQuery.isEmpty && webPlacement != .off
+        let showsExpand = allActions.count > 5 || (hasWebSearch && webPlacement == .drawer)
+        let primaryActions = allActions.count > 5 ? Array(allActions.prefix(5)) : allActions
+        let extraActions = allActions.count > 5 ? Array(allActions.dropFirst(5)) : []
 
         VStack(spacing: 0) {
             if let note = current?.note, !note.isEmpty {
@@ -344,22 +349,45 @@ struct SelectionCard: View {
             .padding(.horizontal, Self.touch ? 5 : 6)
             .padding(.vertical, Self.touch ? 5 : 7)
 
-            if showsExpand, expanded, !extraActions.isEmpty {
+            if showsExpand, expanded, (!extraActions.isEmpty || (hasWebSearch && webPlacement == .drawer)) {
                 VStack(spacing: 0) {
-                    Rectangle().fill(YYColor.line).frame(height: 0.5)
-                    let cols = Array(
-                        repeating: GridItem(.flexible(), spacing: 0),
-                        count: min(4, max(2, extraActions.count))
-                    )
-                    LazyVGrid(columns: cols, spacing: 2) {
-                        ForEach(extraActions) { item in
-                            actionView(item)
+                    if !extraActions.isEmpty {
+                        Rectangle().fill(YYColor.line).frame(height: 0.5)
+                        let colCount = max(1, primaryActions.count)
+                        let rows = stride(from: 0, to: extraActions.count, by: colCount).map {
+                            Array(extraActions[$0 ..< min($0 + colCount, extraActions.count)])
+                        }
+                        VStack(spacing: 2) {
+                            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                                HStack(spacing: 0) {
+                                    ForEach(0 ..< colCount, id: \.self) { idx in
+                                        if idx < row.count {
+                                            actionView(row[idx])
+                                        } else {
+                                            Color.clear
+                                                .frame(maxWidth: .infinity)
+                                                .frame(height: 1)
+                                        }
+                                    }
+                                    Color.clear.frame(width: Self.touch ? 36 : 32, height: 1)
+                                }
+                            }
+                        }
+                        .padding(.horizontal, Self.touch ? 5 : 6)
+                        .padding(.vertical, Self.touch ? 5 : 6)
+                    }
+                    if hasWebSearch, webPlacement == .drawer, let webSearch {
+                        WebSearchOrbsStrip(core: model.core, query: selectedQuery, touch: Self.touch) { engine in
+                            webSearch(engine, selectedQuery)
                         }
                     }
-                    .padding(.horizontal, Self.touch ? 5 : 6)
-                    .padding(.vertical, Self.touch ? 5 : 6)
                 }
                 .transition(YYMotion.reduce ? .opacity : .opacity.combined(with: .move(edge: .top)))
+            }
+            if hasWebSearch, webPlacement == .rail, let webSearch {
+                WebSearchOrbsStrip(core: model.core, query: selectedQuery, touch: Self.touch) { engine in
+                    webSearch(engine, selectedQuery)
+                }
             }
         }
         .frame(width: Self.touch ? 340 : 332)

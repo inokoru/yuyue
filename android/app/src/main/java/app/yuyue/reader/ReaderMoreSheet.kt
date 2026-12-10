@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -597,62 +598,105 @@ fun ReaderMoreSheet(
                 }
             }
 
-            // 3. Translation 3-Mode Strip (原文 / 对照 / 仅译文)
+            // 3. Translation 3-Mode Strip (原文 / 对照 / 仅译文) + Engine Switcher
             if (!isPdf && format != BookFormat.PODCAST) {
                 val trStripShape = RoundedCornerShape(15.dp)
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(44.dp)
                         .clip(trStripShape)
                         .background(cardBg)
-                        .border(if (eink) 1.dp else 0.5.dp, borderColor, trStripShape)
-                        .padding(horizontal = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        .border(if (eink) 1.dp else 0.5.dp, borderColor, trStripShape),
                 ) {
-                    Text(
-                        t("译文"),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = ink2,
-                        modifier = Modifier.padding(start = 4.dp),
-                    )
                     Row(
                         modifier = Modifier
-                            .weight(1f)
-                            .height(34.dp)
-                            .clip(RoundedCornerShape(11.dp))
-                            .background(insetBg)
-                            .padding(3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            .fillMaxWidth()
+                            .height(44.dp)
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        val modes = listOf(
-                            TranslateMode.OFF to t("原文"),
-                            TranslateMode.BILINGUAL to t("对照"),
-                            TranslateMode.ONLY to t("仅译文"),
+                        Text(
+                            t("译文"),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = ink2,
+                            modifier = Modifier.padding(start = 4.dp),
                         )
-                        for ((mode, label) in modes) {
-                            val on = model.translateMode == mode
-                            val segShape = RoundedCornerShape(8.dp)
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
-                                    .then(if (on && !eink) Modifier.shadow(1.5.dp, segShape) else Modifier)
-                                    .clip(segShape)
-                                    .background(if (on) cardBg else Color.Transparent)
-                                    .clickable { model.setTranslateMode(mode) },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    label,
-                                    fontSize = 12.sp,
-                                    fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (on) ink else ink2,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(34.dp)
+                                .clip(RoundedCornerShape(11.dp))
+                                .background(insetBg)
+                                .padding(3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            val modes = listOf(
+                                TranslateMode.OFF to t("原文"),
+                                TranslateMode.BILINGUAL to t("对照"),
+                                TranslateMode.ONLY to t("仅译文"),
+                            )
+                            for ((mode, label) in modes) {
+                                val on = model.translateMode == mode
+                                val segShape = RoundedCornerShape(8.dp)
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .then(if (on && !eink) Modifier.shadow(1.5.dp, segShape) else Modifier)
+                                        .clip(segShape)
+                                        .background(if (on) cardBg else Color.Transparent)
+                                        .clickable { model.setTranslateMode(mode) },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        label,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = if (on) ink else ink2,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    val engineOptions = remember(model.core) { bilingualEngineOptions(model.core) }
+                    var selectedEngine by rememberPref(TranslatePrefs.BILINGUAL_ENGINE, "auto")
+                    if (engineOptions.size > 1) {
+                        Box(Modifier.fillMaxWidth().height(0.5.dp).background(borderColor))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            for (opt in engineOptions) {
+                                val on = selectedEngine == opt.id
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(if (on) insetBg else Color.Transparent)
+                                        .clickable {
+                                            selectedEngine = opt.id
+                                            model.selectBilingualEngine(opt.id)
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    opt.orb?.let { TranslateBrandOrb(it, size = 15.dp) }
+                                    Text(
+                                        opt.name,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (on) ink else ink2,
+                                        maxLines = 1,
+                                    )
+                                }
                             }
                         }
                     }

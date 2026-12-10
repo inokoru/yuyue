@@ -191,10 +191,8 @@ struct SettingsInspector: View {
                             }
                             divider
                         } else if page == .foreign {
-                            section(String(localized: "样张"), trailing: ForeignSample.summary) {
-                                ForeignSample(paper: ReadingSample.paper(reader))
-                            }
-                            divider
+                            ForeignInspector(core: library.core, paper: ReadingSample.paper(reader))
+                                .animation(.easeOut(duration: 0.18), value: ForeignFocus.shared.selected)
                         } else if page == .listening {
                             if ListeningFocus.shared.macPanel {
                                 MacVoicePanel()

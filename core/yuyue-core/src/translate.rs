@@ -1,0 +1,1794 @@
+//! 多引擎翻译: Bob-style multi-engine translation request building, signing, response parsing,
+//! target language detection, and synced provider configuration.
+//!
+//! Pure logic lives here (no HTTP/TLS crate in `yuyue-core`, matching `s3.rs`). Native shells
+//! execute the returned `TranslateHttpRequest` with their platform HTTP stack and pass the raw
+//! status code + response body back to `translate_parse_response`.
+//!
+//! Persisted under `settings/translate_provider/<id>` so provider lists, mirror URLs, custom HTTP
+//! templates, and display order sync across macOS, iOS, Android, and Windows with
+//! `SyncPart::Settings`. API keys and secrets are NEVER stored in synced registers — platforms
+//! keep credentials locally and supply `TranslateCredentials` at request time.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::api::{YuyueCore, lock, new_hex_id, now_ms};
+use crate::error::{CoreError, Result};
+use crate::s3::{format_utc_date_ymd, hex_lower, hmac_sha256, sha256_hex_slice, uri_encode};
+use crate::store::Store;
+use crate::web_search::check_slug_id;
+
+const ENTITY_PREFIX: &str = "settings/translate_provider/";
+const EDGE_USER_AGENT: &str =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0";
+const DEFAULT_GOOGLE_BASE: &str = "https://translate.googleapis.com";
+const DEFAULT_LINGVA_BASE: &str = "https://lingva.ml";
+const DEFAULT_TENCENT_REGION: &str = "ap-guangzhou";
+const TENCENT_TMT_HOST: &str = "tmt.tencentcloudapi.com";
+const TENCENT_TMT_VERSION: &str = "2018-03-21";
+
+/// Built-in and extensible HTTP translation backends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum TranslateProviderKind {
+    /// Free Microsoft Edge translator (`edge.microsoft.com/translate/auth` + Cognitive API).
+    MicrosoftEdge,
+    /// Free Google Translate `gtx` endpoint (supports custom mirror base URL in `endpoint`).
+    GoogleFree,
+    /// Open-source Lingva Translate proxy (supports custom instance URL in `endpoint`).
+    Lingva,
+    /// Official Tencent Cloud TMT v3 API (`TC3-HMAC-SHA256`, 5M chars/month free tier).
+    TencentTmt,
+    /// Official DeepL API (auto-selects `api-free.deepl.com` for `:fx` keys, 500k chars/month free).
+    DeepLFree,
+    /// Via-style user-defined HTTP/JSON translation rule (DeepLX, LibreTranslate, proxies, etc.).
+    CustomHttp,
+}
+
+/// Structured translation failure classification derived strictly from HTTP status codes and
+/// documented provider error codes (never by guessing prose error messages).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum TranslateErrorKind {
+    AuthFailed,
+    RateLimited,
+    QuotaExceeded,
+    UnsupportedLanguage,
+    BadRequest,
+    ServerError,
+    InvalidResponse,
+    HttpStatus,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct TranslateHeader {
+    pub name: String,
+    pub value: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct TranslateHttpRequest {
+    pub method: String,
+    pub url: String,
+    pub headers: Vec<TranslateHeader>,
+    pub body: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct TranslateDictSense {
+    pub pos: String,
+    pub terms: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct TranslateParseResult {
+    pub ok: bool,
+    pub translations: Vec<String>,
+    pub detected_lang: Option<String>,
+    pub phonetic: Option<String>,
+    pub dict: Vec<TranslateDictSense>,
+    pub error_kind: Option<TranslateErrorKind>,
+    pub error_code: Option<String>,
+    pub error_message: Option<String>,
+}
+
+/// Synced translation provider definition (credentials stay local on each device).
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct TranslateProviderConfig {
+    /// Empty when creating a new provider; built-ins use stable slug IDs.
+    pub id: String,
+    pub name: String,
+    pub kind: TranslateProviderKind,
+    pub enabled: bool,
+    /// Optional custom base URL / mirror / Tencent region (empty uses official default).
+    pub endpoint: String,
+    /// `CustomHttp`: `"POST"` (default) or `"GET"`.
+    pub http_method: String,
+    /// `CustomHttp`: optional JSON object of extra headers (supports `{{key}}` / `{{secret}}`).
+    pub headers_json: String,
+    /// `CustomHttp`: body template with `{{text}}`, `{{from}}`, `{{to}}`, `{{from_short}}`, `{{to_short}}`, `{{from_upper}}`, `{{to_upper}}`, `{{key}}`.
+    pub body_template: String,
+    /// `CustomHttp`: dot/bracket JSONPath to extract result string(s), e.g. `$.data`, `$.translatedText`, `$.translations[0].text`.
+    pub result_json_path: String,
+}
+
+/// Device-local credentials passed at request build time (never written to synced registers).
+#[derive(Clone, Debug, Default, PartialEq, Eq, uniffi::Record)]
+pub struct TranslateCredentials {
+    pub api_key: String,
+    pub api_secret: String,
+    pub bearer_token: String,
+}
+
+fn default_providers() -> Vec<TranslateProviderConfig> {
+    vec![
+        TranslateProviderConfig {
+            id: "microsoft_edge".to_string(),
+            name: crate::i18n::tr("微软翻译", "Microsoft Translate"),
+            kind: TranslateProviderKind::MicrosoftEdge,
+            enabled: true,
+            endpoint: String::new(),
+            http_method: String::new(),
+            headers_json: String::new(),
+            body_template: String::new(),
+            result_json_path: String::new(),
+        },
+        TranslateProviderConfig {
+            id: "google_free".to_string(),
+            name: crate::i18n::tr("Google 翻译", "Google Translate"),
+            kind: TranslateProviderKind::GoogleFree,
+            enabled: true,
+            endpoint: String::new(),
+            http_method: String::new(),
+            headers_json: String::new(),
+            body_template: String::new(),
+            result_json_path: String::new(),
+        },
+        TranslateProviderConfig {
+            id: "lingva".to_string(),
+            name: "Lingva".to_string(),
+            kind: TranslateProviderKind::Lingva,
+            enabled: false,
+            endpoint: DEFAULT_LINGVA_BASE.to_string(),
+            http_method: String::new(),
+            headers_json: String::new(),
+            body_template: String::new(),
+            result_json_path: String::new(),
+        },
+    ]
+}
+
+/// Builds the token fetch request for free Microsoft Edge translation.
+/// The response body is a plain-text JWT valid for ~10 minutes.
+#[uniffi::export]
+pub fn translate_edge_auth_request() -> TranslateHttpRequest {
+    TranslateHttpRequest {
+        method: "GET".to_string(),
+        url: "https://edge.microsoft.com/translate/auth".to_string(),
+        headers: vec![TranslateHeader {
+            name: "User-Agent".to_string(),
+            value: EDGE_USER_AGENT.to_string(),
+        }],
+        body: String::new(),
+    }
+}
+
+/// Chooses the default target language for a selected passage based on Unicode script composition
+/// and the reader's interface language.
+#[uniffi::export]
+pub fn translate_detect_target_lang(
+    text: String,
+    book_lang: Option<String>,
+    ui_chinese: bool,
+    ui_traditional: bool,
+) -> String {
+    let mut han = 0usize;
+    let mut kana = 0usize;
+    let mut hangul = 0usize;
+    let mut other_alpha = 0usize;
+
+    for ch in text.chars() {
+        match ch {
+            '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}' => han += 1,
+            '\u{3040}'..='\u{30FF}' | '\u{31F0}'..='\u{31FF}' => kana += 1,
+            '\u{AC00}'..='\u{D7AF}' | '\u{1100}'..='\u{11FF}' => hangul += 1,
+            c if c.is_alphabetic() => other_alpha += 1,
+            _ => {}
+        }
+    }
+
+    let zh_target = if ui_traditional { "zh-Hant" } else { "zh-Hans" };
+
+    if kana > 0 || hangul > 0 {
+        return if ui_chinese { zh_target } else { "en" }.to_string();
+    }
+    if han > 0 && han * 2 >= other_alpha {
+        return "en".to_string();
+    }
+    if other_alpha > 0 {
+        if ui_chinese {
+            return zh_target.to_string();
+        }
+        if let Some(bl) = book_lang.as_deref() {
+            let norm = normalize_lang(bl);
+            if norm == "en" {
+                return zh_target.to_string();
+            }
+        }
+        return "en".to_string();
+    }
+
+    if let Some(bl) = book_lang.as_deref() {
+        let norm = normalize_lang(bl);
+        if norm.starts_with("zh") {
+            return "en".to_string();
+        }
+    }
+    if ui_chinese { zh_target } else { "en" }.to_string()
+}
+
+fn normalize_lang(raw: &str) -> String {
+    let t = raw.trim().replace('_', "-").to_ascii_lowercase();
+    if t.is_empty() || t == "auto" {
+        return "auto".to_string();
+    }
+    if t == "zh" || t == "zh-cn" || t == "zh-sg" || t == "zh-hans" || t.starts_with("zh-hans-") {
+        return "zh-Hans".to_string();
+    }
+    if t == "zh-tw" || t == "zh-hk" || t == "zh-mo" || t == "zh-hant" || t.starts_with("zh-hant-") {
+        return "zh-Hant".to_string();
+    }
+    // Keep primary ISO subtag for other languages (e.g. en-us -> en, ja-jp -> ja).
+    t.split('-').next().unwrap_or("auto").to_string()
+}
+
+fn short_lang(canonical: &str) -> &str {
+    match canonical {
+        "zh-Hans" | "zh-Hant" => "zh",
+        other => other,
+    }
+}
+
+fn google_lang(canonical: &str) -> &str {
+    match canonical {
+        "zh-Hans" => "zh-CN",
+        "zh-Hant" => "zh-TW",
+        other => other,
+    }
+}
+
+fn lingva_lang(canonical: &str) -> &str {
+    match canonical {
+        "zh-Hans" => "zh",
+        "zh-Hant" => "zh_HANT",
+        other => other,
+    }
+}
+
+fn tencent_lang(canonical: &str) -> &str {
+    match canonical {
+        "zh-Hans" => "zh",
+        "zh-Hant" => "zh-TW",
+        other => other,
+    }
+}
+
+fn deepl_source_lang(canonical: &str) -> Option<String> {
+    if canonical == "auto" {
+        return None;
+    }
+    Some(match canonical {
+        "zh-Hans" | "zh-Hant" => "ZH".to_string(),
+        other => other.to_ascii_uppercase(),
+    })
+}
+
+fn deepl_target_lang(canonical: &str) -> String {
+    match canonical {
+        "zh-Hans" => "ZH-HANS".to_string(),
+        "zh-Hant" => "ZH-HANT".to_string(),
+        "en" => "EN-US".to_string(),
+        "pt" => "PT-PT".to_string(),
+        other => other.to_ascii_uppercase(),
+    }
+}
+
+fn validate_http_url(raw: &str, label: &str) -> Result<String> {
+    let trimmed = raw.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if trimmed.is_empty() || (!lower.starts_with("https://") && !lower.starts_with("http://")) {
+        return Err(CoreError::Invalid {
+            detail: format!("{label} must start with https:// or http://"),
+        });
+    }
+    if trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err(CoreError::Invalid {
+            detail: format!("{label} contains invalid whitespace or control characters"),
+        });
+    }
+    Ok(trimmed.to_string())
+}
+
+fn json_escape_inner(s: &str) -> String {
+    let encoded = serde_json::to_string(s).unwrap_or_else(|_| "\"\"".to_string());
+    if encoded.len() >= 2 && encoded.starts_with('"') && encoded.ends_with('"') {
+        encoded[1..encoded.len() - 1].to_string()
+    } else {
+        encoded
+    }
+}
+
+fn apply_placeholders(
+    template: &str,
+    text: &str,
+    from: &str,
+    to: &str,
+    creds: &TranslateCredentials,
+    url_encode_values: bool,
+) -> String {
+    let encode = |v: &str| {
+        if url_encode_values {
+            uri_encode(v, true)
+        } else {
+            json_escape_inner(v)
+        }
+    };
+    let from_short = short_lang(from);
+    let to_short = short_lang(to);
+    let from_upper = if from == "auto" {
+        "auto".to_string()
+    } else {
+        from_short.to_ascii_uppercase()
+    };
+    let to_upper = to_short.to_ascii_uppercase();
+
+    template
+        .replace("{{text}}", &encode(text))
+        .replace("{{from}}", &encode(from))
+        .replace("{{to}}", &encode(to))
+        .replace("{{from_short}}", &encode(from_short))
+        .replace("{{to_short}}", &encode(to_short))
+        .replace("{{from_upper}}", &encode(&from_upper))
+        .replace("{{to_upper}}", &encode(&to_upper))
+        .replace("{{key}}", &encode(creds.api_key.trim()))
+        .replace("{{secret}}", &encode(creds.api_secret.trim()))
+}
+
+fn resolve_timestamp(timestamp_secs: i64) -> Result<i64> {
+    if timestamp_secs > 0 {
+        return Ok(timestamp_secs);
+    }
+    Ok(SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|e| CoreError::Invalid {
+            detail: format!("system clock before Unix epoch: {e}"),
+        })?
+        .as_secs() as i64)
+}
+
+/// Builds a signed/formatted HTTP request for any supported translation provider.
+#[uniffi::export]
+pub fn translate_build_request(
+    provider: TranslateProviderConfig,
+    credentials: TranslateCredentials,
+    texts: Vec<String>,
+    source_lang: String,
+    target_lang: String,
+    timestamp_secs: i64,
+) -> Result<TranslateHttpRequest> {
+    if texts.is_empty() || texts.iter().all(|t| t.trim().is_empty()) {
+        return Err(CoreError::Invalid {
+            detail: crate::i18n::tr("待翻译文本不能为空", "Text to translate cannot be empty"),
+        });
+    }
+    let from = normalize_lang(&source_lang);
+    let to = normalize_lang(&target_lang);
+    let to = if to == "auto" { "zh-Hans".to_string() } else { to };
+
+    match provider.kind {
+        TranslateProviderKind::MicrosoftEdge => {
+            let token = credentials.bearer_token.trim();
+            if token.is_empty() {
+                return Err(CoreError::Invalid {
+                    detail: "Microsoft Edge bearer token is required".to_string(),
+                });
+            }
+            let base = if provider.endpoint.trim().is_empty() {
+                "https://api-edge.cognitive.microsofttranslator.com".to_string()
+            } else {
+                validate_http_url(&provider.endpoint, "Microsoft Edge endpoint")?
+                    .trim_end_matches('/')
+                    .to_string()
+            };
+            let mut url = format!("{base}/translate?api-version=3.0&to={}", uri_encode(&to, true));
+            if from != "auto" {
+                url.push_str("&from=");
+                url.push_str(&uri_encode(&from, true));
+            }
+            let payload: Vec<Value> = texts.iter().map(|t| json!({ "Text": t })).collect();
+            let body = serde_json::to_string(&payload)?;
+            Ok(TranslateHttpRequest {
+                method: "POST".to_string(),
+                url,
+                headers: vec![
+                    TranslateHeader {
+                        name: "Authorization".to_string(),
+                        value: format!("Bearer {token}"),
+                    },
+                    TranslateHeader {
+                        name: "Content-Type".to_string(),
+                        value: "application/json; charset=utf-8".to_string(),
+                    },
+                    TranslateHeader {
+                        name: "User-Agent".to_string(),
+                        value: EDGE_USER_AGENT.to_string(),
+                    },
+                ],
+                body,
+            })
+        }
+
+        TranslateProviderKind::GoogleFree => {
+            let base = if provider.endpoint.trim().is_empty() {
+                DEFAULT_GOOGLE_BASE.to_string()
+            } else {
+                validate_http_url(&provider.endpoint, "Google Translate endpoint")?
+                    .trim_end_matches('/')
+                    .to_string()
+            };
+            let joined = texts.join("\n");
+            let sl = google_lang(&from);
+            let tl = google_lang(&to);
+            let url = format!(
+                "{base}/translate_a/single?client=gtx&sl={}&tl={}&dt=t&dt=bd&dt=rm&dj=1",
+                uri_encode(sl, true),
+                uri_encode(tl, true)
+            );
+            let body = format!("q={}", uri_encode(&joined, true));
+            Ok(TranslateHttpRequest {
+                method: "POST".to_string(),
+                url,
+                headers: vec![
+                    TranslateHeader {
+                        name: "Content-Type".to_string(),
+                        value: "application/x-www-form-urlencoded; charset=utf-8".to_string(),
+                    },
+                    TranslateHeader {
+                        name: "User-Agent".to_string(),
+                        value: EDGE_USER_AGENT.to_string(),
+                    },
+                ],
+                body,
+            })
+        }
+
+        TranslateProviderKind::Lingva => {
+            let base = if provider.endpoint.trim().is_empty() {
+                DEFAULT_LINGVA_BASE.to_string()
+            } else {
+                validate_http_url(&provider.endpoint, "Lingva endpoint")?
+                    .trim_end_matches('/')
+                    .to_string()
+            };
+            let joined = texts.join("\n");
+            let sl = lingva_lang(&from);
+            let tl = lingva_lang(&to);
+            let url = format!(
+                "{base}/api/v1/{}/{}/{}",
+                uri_encode(sl, true),
+                uri_encode(tl, true),
+                uri_encode(&joined, true)
+            );
+            Ok(TranslateHttpRequest {
+                method: "GET".to_string(),
+                url,
+                headers: vec![TranslateHeader {
+                    name: "Accept".to_string(),
+                    value: "application/json".to_string(),
+                }],
+                body: String::new(),
+            })
+        }
+
+        TranslateProviderKind::TencentTmt => {
+            let secret_id = credentials.api_key.trim();
+            let secret_key = credentials.api_secret.trim();
+            if secret_id.is_empty() || secret_key.is_empty() {
+                return Err(CoreError::Invalid {
+                    detail: crate::i18n::tr(
+                        "请先填写腾讯云 SecretId 与 SecretKey",
+                        "Tencent Cloud SecretId and SecretKey are required",
+                    ),
+                });
+            }
+            let region = {
+                let ep = provider.endpoint.trim();
+                if ep.is_empty() || ep.contains("://") {
+                    DEFAULT_TENCENT_REGION.to_string()
+                } else {
+                    ep.to_string()
+                }
+            };
+            let is_batch = texts.len() > 1;
+            let action = if is_batch { "TextTranslateBatch" } else { "TextTranslate" };
+            let sl = tencent_lang(&from);
+            let tl = tencent_lang(&to);
+            let payload_val = if is_batch {
+                json!({
+                    "SourceTextList": texts,
+                    "Source": sl,
+                    "Target": tl,
+                    "ProjectId": 0
+                })
+            } else {
+                json!({
+                    "SourceText": texts[0],
+                    "Source": sl,
+                    "Target": tl,
+                    "ProjectId": 0
+                })
+            };
+            let payload = serde_json::to_string(&payload_val)?;
+            let ts = resolve_timestamp(timestamp_secs)?;
+            let date = format_utc_date_ymd(ts);
+            let content_type = "application/json; charset=utf-8";
+            let action_lower = action.to_ascii_lowercase();
+            let canonical_headers = format!(
+                "content-type:{content_type}\nhost:{TENCENT_TMT_HOST}\nx-tc-action:{action_lower}\n"
+            );
+            let signed_headers = "content-type;host;x-tc-action";
+            let hashed_payload = sha256_hex_slice(payload.as_bytes());
+            let canonical_request =
+                format!("POST\n/\n\n{canonical_headers}\n{signed_headers}\n{hashed_payload}");
+            let credential_scope = format!("{date}/tmt/tc3_request");
+            let hashed_canonical = sha256_hex_slice(canonical_request.as_bytes());
+            let string_to_sign =
+                format!("TC3-HMAC-SHA256\n{ts}\n{credential_scope}\n{hashed_canonical}");
+
+            let mut k_secret = Vec::with_capacity(3 + secret_key.len());
+            k_secret.extend_from_slice(b"TC3");
+            k_secret.extend_from_slice(secret_key.as_bytes());
+            let secret_date = hmac_sha256(&k_secret, date.as_bytes());
+            let secret_service = hmac_sha256(&secret_date, b"tmt");
+            let secret_signing = hmac_sha256(&secret_service, b"tc3_request");
+            let signature = hex_lower(&hmac_sha256(&secret_signing, string_to_sign.as_bytes()));
+            let authorization = format!(
+                "TC3-HMAC-SHA256 Credential={secret_id}/{credential_scope}, SignedHeaders={signed_headers}, Signature={signature}"
+            );
+
+            Ok(TranslateHttpRequest {
+                method: "POST".to_string(),
+                url: format!("https://{TENCENT_TMT_HOST}/"),
+                headers: vec![
+                    TranslateHeader {
+                        name: "Authorization".to_string(),
+                        value: authorization,
+                    },
+                    TranslateHeader {
+                        name: "Content-Type".to_string(),
+                        value: content_type.to_string(),
+                    },
+                    TranslateHeader {
+                        name: "Host".to_string(),
+                        value: TENCENT_TMT_HOST.to_string(),
+                    },
+                    TranslateHeader {
+                        name: "X-TC-Action".to_string(),
+                        value: action.to_string(),
+                    },
+                    TranslateHeader {
+                        name: "X-TC-Timestamp".to_string(),
+                        value: ts.to_string(),
+                    },
+                    TranslateHeader {
+                        name: "X-TC-Version".to_string(),
+                        value: TENCENT_TMT_VERSION.to_string(),
+                    },
+                    TranslateHeader {
+                        name: "X-TC-Region".to_string(),
+                        value: region,
+                    },
+                ],
+                body: payload,
+            })
+        }
+
+        TranslateProviderKind::DeepLFree => {
+            let api_key = credentials.api_key.trim();
+            if api_key.is_empty() {
+                return Err(CoreError::Invalid {
+                    detail: crate::i18n::tr("请先填写 DeepL API Key", "DeepL API Key is required"),
+                });
+            }
+            let url = if provider.endpoint.trim().is_empty() {
+                if api_key.ends_with(":fx") {
+                    "https://api-free.deepl.com/v2/translate".to_string()
+                } else {
+                    "https://api.deepl.com/v2/translate".to_string()
+                }
+            } else {
+                let u = validate_http_url(&provider.endpoint, "DeepL endpoint")?;
+                if u.ends_with("/v2/translate") {
+                    u
+                } else {
+                    format!("{}/v2/translate", u.trim_end_matches('/'))
+                }
+            };
+            let mut obj = serde_json::Map::new();
+            obj.insert("text".to_string(), json!(texts));
+            obj.insert("target_lang".to_string(), json!(deepl_target_lang(&to)));
+            if let Some(src) = deepl_source_lang(&from) {
+                obj.insert("source_lang".to_string(), json!(src));
+            }
+            let body = serde_json::to_string(&Value::Object(obj))?;
+            Ok(TranslateHttpRequest {
+                method: "POST".to_string(),
+                url,
+                headers: vec![
+                    TranslateHeader {
+                        name: "Authorization".to_string(),
+                        value: format!("DeepL-Auth-Key {api_key}"),
+                    },
+                    TranslateHeader {
+                        name: "Content-Type".to_string(),
+                        value: "application/json; charset=utf-8".to_string(),
+                    },
+                ],
+                body,
+            })
+        }
+
+        TranslateProviderKind::CustomHttp => {
+            let raw_endpoint = validate_http_url(&provider.endpoint, "Custom translation endpoint")?;
+            let method = {
+                let m = provider.http_method.trim().to_ascii_uppercase();
+                if m.is_empty() {
+                    "POST".to_string()
+                } else if m == "GET" || m == "POST" {
+                    m
+                } else {
+                    return Err(CoreError::Invalid {
+                        detail: format!("unsupported HTTP method: {m}"),
+                    });
+                }
+            };
+            let joined = texts.join("\n");
+            let url = apply_placeholders(&raw_endpoint, &joined, &from, &to, &credentials, true);
+
+            let mut headers = Vec::new();
+            let mut has_content_type = false;
+            let mut is_form_encoded = false;
+            let hj = provider.headers_json.trim();
+            if !hj.is_empty() {
+                let map: BTreeMap<String, String> = serde_json::from_str(hj).map_err(|e| {
+                    CoreError::Invalid {
+                        detail: format!("invalid headers_json: {e}"),
+                    }
+                })?;
+                for (k, v) in map {
+                    let rendered = v
+                        .replace("{{key}}", credentials.api_key.trim())
+                        .replace("{{secret}}", credentials.api_secret.trim());
+                    if k.eq_ignore_ascii_case("content-type") {
+                        has_content_type = true;
+                        if rendered.to_ascii_lowercase().contains("x-www-form-urlencoded") {
+                            is_form_encoded = true;
+                        }
+                    }
+                    headers.push(TranslateHeader {
+                        name: k,
+                        value: rendered,
+                    });
+                }
+            }
+            if method == "POST" && !has_content_type {
+                headers.push(TranslateHeader {
+                    name: "Content-Type".to_string(),
+                    value: "application/json; charset=utf-8".to_string(),
+                });
+            }
+            let body = if method == "GET" {
+                String::new()
+            } else {
+                let tpl = provider.body_template.trim();
+                if tpl.is_empty() {
+                    serde_json::to_string(&json!({
+                        "text": joined,
+                        "source_lang": from,
+                        "target_lang": to,
+                    }))?
+                } else {
+                    apply_placeholders(tpl, &joined, &from, &to, &credentials, is_form_encoded)
+                }
+            };
+            Ok(TranslateHttpRequest {
+                method,
+                url,
+                headers,
+                body,
+            })
+        }
+    }
+}
+
+fn error_result(
+    kind: TranslateErrorKind,
+    code: Option<String>,
+    message: Option<String>,
+) -> TranslateParseResult {
+    TranslateParseResult {
+        ok: false,
+        translations: Vec::new(),
+        detected_lang: None,
+        phonetic: None,
+        dict: Vec::new(),
+        error_kind: Some(kind),
+        error_code: code,
+        error_message: message,
+    }
+}
+
+fn classify_http_status(status: u16) -> TranslateErrorKind {
+    match status {
+        401 | 403 => TranslateErrorKind::AuthFailed,
+        402 | 456 => TranslateErrorKind::QuotaExceeded,
+        429 => TranslateErrorKind::RateLimited,
+        400 | 404 | 422 => TranslateErrorKind::BadRequest,
+        500..=599 => TranslateErrorKind::ServerError,
+        _ => TranslateErrorKind::HttpStatus,
+    }
+}
+
+fn extract_raw_error_message(body: &str) -> (Option<String>, Option<String>) {
+    let trimmed = body.trim();
+    if trimmed.is_empty() {
+        return (None, None);
+    }
+    if let Ok(v) = serde_json::from_str::<Value>(trimmed) {
+        // Microsoft: {"error": {"code": 401000, "message": "..."}}
+        if let Some(err) = v.get("error").and_then(Value::as_object) {
+            let code = err.get("code").map(|c| match c {
+                Value::String(s) => s.clone(),
+                other => other.to_string(),
+            });
+            let msg = err.get("message").and_then(Value::as_str).map(str::to_string);
+            return (code, msg);
+        }
+        // Lingva / generic: {"error": "..."}
+        if let Some(msg) = v.get("error").and_then(Value::as_str) {
+            return (None, Some(msg.to_string()));
+        }
+        // DeepL / generic: {"message": "..."}
+        if let Some(msg) = v.get("message").and_then(Value::as_str) {
+            let code = v.get("code").map(|c| match c {
+                Value::String(s) => s.clone(),
+                other => other.to_string(),
+            });
+            return (code, Some(msg.to_string()));
+        }
+        // Tencent TMT: {"Response": {"Error": {"Code": "...", "Message": "..."}}}
+        if let Some(err) = v
+            .get("Response")
+            .and_then(|r| r.get("Error"))
+            .and_then(Value::as_object)
+        {
+            let code = err.get("Code").and_then(Value::as_str).map(str::to_string);
+            let msg = err.get("Message").and_then(Value::as_str).map(str::to_string);
+            return (code, msg);
+        }
+    }
+    let snippet: String = trimmed.chars().take(240).collect();
+    (None, Some(snippet))
+}
+
+fn classify_tencent_code(code: &str) -> TranslateErrorKind {
+    if code.starts_with("AuthFailure") {
+        TranslateErrorKind::AuthFailed
+    } else if code.starts_with("RequestLimitExceeded") {
+        TranslateErrorKind::RateLimited
+    } else if code.starts_with("LimitExceeded")
+        || matches!(
+            code,
+            "FailedOperation.NoFreeAmount"
+                | "FailedOperation.ServiceIsolate"
+                | "FailedOperation.UserNotRegistered"
+        )
+    {
+        TranslateErrorKind::QuotaExceeded
+    } else if matches!(
+        code,
+        "UnsupportedOperation.UnsupportedSourceLanguage"
+            | "UnsupportedOperation.UnsupportedTargetLanguage"
+            | "UnsupportedOperation.UnSupportedTargetLanguage"
+            | "UnsupportedOperation.UnsupportedLanguage"
+    ) {
+        TranslateErrorKind::UnsupportedLanguage
+    } else if code.starts_with("InvalidParameter") || code == "MissingParameter" {
+        TranslateErrorKind::BadRequest
+    } else if code.starts_with("InternalError") {
+        TranslateErrorKind::ServerError
+    } else {
+        TranslateErrorKind::HttpStatus
+    }
+}
+
+fn classify_ms_code(code_num: i64, status: u16) -> TranslateErrorKind {
+    match code_num {
+        401000..=401999 | 403000..=403999 => TranslateErrorKind::AuthFailed,
+        400035 | 400036 => TranslateErrorKind::UnsupportedLanguage,
+        429000..=429999 => TranslateErrorKind::RateLimited,
+        400000..=400999 => TranslateErrorKind::BadRequest,
+        500000..=599999 => TranslateErrorKind::ServerError,
+        _ => classify_http_status(status),
+    }
+}
+
+#[derive(Debug)]
+enum PathStep<'a> {
+    Field(&'a str),
+    Index(usize),
+    Wildcard,
+}
+
+fn parse_json_path(path: &str) -> Vec<PathStep<'_>> {
+    let mut s = path.trim();
+    if let Some(rest) = s.strip_prefix('$') {
+        s = rest;
+    }
+    if let Some(rest) = s.strip_prefix('.') {
+        s = rest;
+    }
+    let mut steps = Vec::new();
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'.' {
+            i += 1;
+            continue;
+        }
+        if bytes[i] == b'[' {
+            if let Some(end_rel) = s[i + 1..].find(']') {
+                let inner = s[i + 1..i + 1 + end_rel].trim();
+                if inner == "*" {
+                    steps.push(PathStep::Wildcard);
+                } else if let Ok(idx) = inner.parse::<usize>() {
+                    steps.push(PathStep::Index(idx));
+                } else {
+                    let unquoted = inner.trim_matches(|c| c == '\'' || c == '"');
+                    if !unquoted.is_empty() {
+                        steps.push(PathStep::Field(unquoted));
+                    }
+                }
+                i = i + 1 + end_rel + 1;
+                continue;
+            }
+            break;
+        }
+        let start = i;
+        while i < bytes.len() && bytes[i] != b'.' && bytes[i] != b'[' {
+            i += 1;
+        }
+        let seg = &s[start..i];
+        if !seg.is_empty() {
+            steps.push(PathStep::Field(seg));
+        }
+    }
+    steps
+}
+
+fn eval_json_path<'a>(root: &'a Value, steps: &[PathStep<'_>]) -> Vec<&'a Value> {
+    let mut current = vec![root];
+    for step in steps {
+        let mut next = Vec::new();
+        for val in current {
+            match step {
+                PathStep::Field(k) => {
+                    if let Some(child) = val.get(*k) {
+                        next.push(child);
+                    }
+                }
+                PathStep::Index(idx) => {
+                    if let Some(arr) = val.as_array()
+                        && let Some(child) = arr.get(*idx)
+                    {
+                        next.push(child);
+                    }
+                }
+                PathStep::Wildcard => {
+                    if let Some(arr) = val.as_array() {
+                        next.extend(arr.iter());
+                    }
+                }
+            }
+        }
+        current = next;
+        if current.is_empty() {
+            break;
+        }
+    }
+    current
+}
+
+fn split_if_needed(text: String, expected_count: u32) -> Vec<String> {
+    if expected_count <= 1 {
+        return vec![text];
+    }
+    let lines: Vec<String> = text.split('\n').map(str::to_string).collect();
+    if lines.len() == expected_count as usize {
+        lines
+    } else {
+        vec![text]
+    }
+}
+
+/// Parses a translation HTTP response into structured translated text, optional dictionary/phonetic
+/// metadata, or a structured `TranslateErrorKind` (derived only from HTTP status and documented error codes).
+#[uniffi::export]
+pub fn translate_parse_response(
+    kind: TranslateProviderKind,
+    result_json_path: String,
+    status_code: u16,
+    body: String,
+    expected_count: u32,
+) -> TranslateParseResult {
+    let expected = expected_count.max(1) as usize;
+
+    // Non-2xx handling with structured provider error code support.
+    if !(200..300).contains(&status_code) {
+        let (code, msg) = extract_raw_error_message(&body);
+        let err_kind = match kind {
+            TranslateProviderKind::MicrosoftEdge => code
+                .as_deref()
+                .and_then(|c| c.parse::<i64>().ok())
+                .map(|n| classify_ms_code(n, status_code))
+                .unwrap_or_else(|| classify_http_status(status_code)),
+            TranslateProviderKind::TencentTmt => code
+                .as_deref()
+                .map(classify_tencent_code)
+                .unwrap_or_else(|| classify_http_status(status_code)),
+            _ => classify_http_status(status_code),
+        };
+        return error_result(err_kind, code, msg);
+    }
+
+    match kind {
+        TranslateProviderKind::MicrosoftEdge => {
+            let Ok(v) = serde_json::from_str::<Value>(&body) else {
+                return error_result(TranslateErrorKind::InvalidResponse, None, Some("Invalid JSON".into()));
+            };
+            if let Some(err) = v.get("error").and_then(Value::as_object) {
+                let code_num = err.get("code").and_then(Value::as_i64);
+                let code = err.get("code").map(|c| c.to_string());
+                let msg = err.get("message").and_then(Value::as_str).map(str::to_string);
+                let err_kind = code_num
+                    .map(|n| classify_ms_code(n, status_code))
+                    .unwrap_or(TranslateErrorKind::HttpStatus);
+                return error_result(err_kind, code, msg);
+            }
+            let Some(arr) = v.as_array() else {
+                return error_result(TranslateErrorKind::InvalidResponse, None, None);
+            };
+            let mut translations = Vec::with_capacity(arr.len());
+            let mut detected_lang = None;
+            for item in arr {
+                if detected_lang.is_none() {
+                    detected_lang = item
+                        .get("detectedLanguage")
+                        .and_then(|d| d.get("language"))
+                        .and_then(Value::as_str)
+                        .map(str::to_string);
+                }
+                if let Some(t) = item
+                    .get("translations")
+                    .and_then(Value::as_array)
+                    .and_then(|a| a.first())
+                    .and_then(|x| x.get("text"))
+                    .and_then(Value::as_str)
+                {
+                    translations.push(t.to_string());
+                }
+            }
+            if translations.len() < expected {
+                return error_result(TranslateErrorKind::InvalidResponse, None, None);
+            }
+            TranslateParseResult {
+                ok: true,
+                translations,
+                detected_lang,
+                phonetic: None,
+                dict: Vec::new(),
+                error_kind: None,
+                error_code: None,
+                error_message: None,
+            }
+        }
+
+        TranslateProviderKind::GoogleFree => {
+            let Ok(v) = serde_json::from_str::<Value>(&body) else {
+                return error_result(TranslateErrorKind::InvalidResponse, None, Some("Invalid JSON".into()));
+            };
+            let mut out = String::new();
+            let mut detected_lang = None;
+            let mut phonetic = None;
+            let mut dict = Vec::new();
+
+            if let Some(obj) = v.as_object() {
+                // `dj=1` JSON object format
+                if let Some(sentences) = obj.get("sentences").and_then(Value::as_array) {
+                    for s in sentences {
+                        if let Some(tr) = s.get("trans").and_then(Value::as_str) {
+                            out.push_str(tr);
+                        }
+                        if phonetic.is_none() {
+                            phonetic = s
+                                .get("src_translit")
+                                .and_then(Value::as_str)
+                                .filter(|p| !p.trim().is_empty())
+                                .map(str::to_string);
+                        }
+                    }
+                }
+                detected_lang = obj.get("src").and_then(Value::as_str).map(str::to_string);
+                if let Some(d_arr) = obj.get("dict").and_then(Value::as_array) {
+                    for entry in d_arr {
+                        let pos = entry.get("pos").and_then(Value::as_str).unwrap_or_default().to_string();
+                        let terms: Vec<String> = entry
+                            .get("terms")
+                            .and_then(Value::as_array)
+                            .map(|a| {
+                                a.iter()
+                                    .filter_map(Value::as_str)
+                                    .take(8)
+                                    .map(str::to_string)
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        if !terms.is_empty() {
+                            dict.push(TranslateDictSense { pos, terms });
+                        }
+                    }
+                }
+            } else if let Some(arr) = v.as_array() {
+                // Classic nested array format (custom mirror without dj=1)
+                if let Some(segs) = arr.first().and_then(Value::as_array) {
+                    for seg in segs {
+                        if let Some(tr) = seg.as_array().and_then(|a| a.first()).and_then(Value::as_str) {
+                            out.push_str(tr);
+                        }
+                    }
+                }
+                detected_lang = arr.get(2).and_then(Value::as_str).map(str::to_string);
+                if let Some(d_arr) = arr.get(1).and_then(Value::as_array) {
+                    for entry in d_arr {
+                        if let Some(ea) = entry.as_array() {
+                            let pos = ea.first().and_then(Value::as_str).unwrap_or_default().to_string();
+                            let terms: Vec<String> = ea
+                                .get(1)
+                                .and_then(Value::as_array)
+                                .map(|a| {
+                                    a.iter()
+                                        .filter_map(Value::as_str)
+                                        .take(8)
+                                        .map(str::to_string)
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+                            if !terms.is_empty() {
+                                dict.push(TranslateDictSense { pos, terms });
+                            }
+                        }
+                    }
+                }
+            }
+
+            if out.trim().is_empty() {
+                return error_result(TranslateErrorKind::InvalidResponse, None, None);
+            }
+            let translations = split_if_needed(out, expected_count);
+            if translations.len() < expected {
+                return error_result(TranslateErrorKind::InvalidResponse, None, None);
+            }
+            TranslateParseResult {
+                ok: true,
+                translations,
+                detected_lang,
+                phonetic,
+                dict,
+                error_kind: None,
+                error_code: None,
+                error_message: None,
+            }
+        }
+
+        TranslateProviderKind::Lingva => {
+            let Ok(v) = serde_json::from_str::<Value>(&body) else {
+                return error_result(TranslateErrorKind::InvalidResponse, None, Some("Invalid JSON".into()));
+            };
+            if let Some(err) = v.get("error").and_then(Value::as_str) {
+                return error_result(TranslateErrorKind::BadRequest, None, Some(err.to_string()));
+            }
+            let Some(tr) = v.get("translation").and_then(Value::as_str) else {
+                return error_result(TranslateErrorKind::InvalidResponse, None, None);
+            };
+            let detected_lang = v
+                .get("info")
+                .and_then(|i| i.get("detectedSource"))
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let phonetic = v
+                .get("info")
+                .and_then(|i| i.get("pronunciation"))
+                .and_then(|p| p.get("query"))
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .map(str::to_string);
+            let mut dict = Vec::new();
+            if let Some(extras) = v
+                .get("info")
+                .and_then(|i| i.get("extraTranslations"))
+                .and_then(Value::as_array)
+            {
+                for entry in extras {
+                    let pos = entry.get("type").and_then(Value::as_str).unwrap_or_default().to_string();
+                    let terms: Vec<String> = entry
+                        .get("list")
+                        .and_then(Value::as_array)
+                        .map(|list| {
+                            list.iter()
+                                .filter_map(|item| item.get("word").and_then(Value::as_str))
+                                .take(8)
+                                .map(str::to_string)
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    if !terms.is_empty() {
+                        dict.push(TranslateDictSense { pos, terms });
+                    }
+                }
+            }
+            let translations = split_if_needed(tr.to_string(), expected_count);
+            if translations.len() < expected {
+                return error_result(TranslateErrorKind::InvalidResponse, None, None);
+            }
+            TranslateParseResult {
+                ok: true,
+                translations,
+                detected_lang,
+                phonetic,
+                dict,
+                error_kind: None,
+                error_code: None,
+                error_message: None,
+            }
+        }
+
+        TranslateProviderKind::TencentTmt => {
+            let Ok(v) = serde_json::from_str::<Value>(&body) else {
+                return error_result(TranslateErrorKind::InvalidResponse, None, Some("Invalid JSON".into()));
+            };
+            let Some(resp) = v.get("Response") else {
+                return error_result(TranslateErrorKind::InvalidResponse, None, None);
+            };
+            if let Some(err) = resp.get("Error").and_then(Value::as_object) {
+                let code = err.get("Code").and_then(Value::as_str).map(str::to_string);
+                let msg = err.get("Message").and_then(Value::as_str).map(str::to_string);
+                let err_kind = code
+                    .as_deref()
+                    .map(classify_tencent_code)
+                    .unwrap_or(TranslateErrorKind::HttpStatus);
+                return error_result(err_kind, code, msg);
+            }
+            let detected_lang = resp.get("Source").and_then(Value::as_str).map(str::to_string);
+            let translations: Vec<String> = if let Some(list) = resp.get("TargetTextList").and_then(Value::as_array) {
+                list.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            } else if let Some(single) = resp.get("TargetText").and_then(Value::as_str) {
+                vec![single.to_string()]
+            } else {
+                Vec::new()
+            };
+            if translations.len() < expected {
+                return error_result(TranslateErrorKind::InvalidResponse, None, None);
+            }
+            TranslateParseResult {
+                ok: true,
+                translations,
+                detected_lang,
+                phonetic: None,
+                dict: Vec::new(),
+                error_kind: None,
+                error_code: None,
+                error_message: None,
+            }
+        }
+
+        TranslateProviderKind::DeepLFree => {
+            let Ok(v) = serde_json::from_str::<Value>(&body) else {
+                return error_result(TranslateErrorKind::InvalidResponse, None, Some("Invalid JSON".into()));
+            };
+            let Some(arr) = v.get("translations").and_then(Value::as_array) else {
+                let (code, msg) = extract_raw_error_message(&body);
+                return error_result(TranslateErrorKind::InvalidResponse, code, msg);
+            };
+            let mut translations = Vec::with_capacity(arr.len());
+            let mut detected_lang = None;
+            for item in arr {
+                if detected_lang.is_none() {
+                    detected_lang = item
+                        .get("detected_source_language")
+                        .and_then(Value::as_str)
+                        .map(|s| s.to_ascii_lowercase());
+                }
+                if let Some(t) = item.get("text").and_then(Value::as_str) {
+                    translations.push(t.to_string());
+                }
+            }
+            if translations.len() < expected {
+                return error_result(TranslateErrorKind::InvalidResponse, None, None);
+            }
+            TranslateParseResult {
+                ok: true,
+                translations,
+                detected_lang,
+                phonetic: None,
+                dict: Vec::new(),
+                error_kind: None,
+                error_code: None,
+                error_message: None,
+            }
+        }
+
+        TranslateProviderKind::CustomHttp => {
+            let path = result_json_path.trim();
+            if path.is_empty() {
+                let trimmed = body.trim();
+                if let Ok(Value::String(s)) = serde_json::from_str::<Value>(trimmed) {
+                    let translations = split_if_needed(s, expected_count);
+                    return TranslateParseResult {
+                        ok: !translations.is_empty(),
+                        translations,
+                        detected_lang: None,
+                        phonetic: None,
+                        dict: Vec::new(),
+                        error_kind: None,
+                        error_code: None,
+                        error_message: None,
+                    };
+                }
+                if !trimmed.is_empty() {
+                    let translations = split_if_needed(trimmed.to_string(), expected_count);
+                    return TranslateParseResult {
+                        ok: true,
+                        translations,
+                        detected_lang: None,
+                        phonetic: None,
+                        dict: Vec::new(),
+                        error_kind: None,
+                        error_code: None,
+                        error_message: None,
+                    };
+                }
+                return error_result(TranslateErrorKind::InvalidResponse, None, None);
+            }
+
+            let Ok(v) = serde_json::from_str::<Value>(&body) else {
+                return error_result(TranslateErrorKind::InvalidResponse, None, Some("Invalid JSON".into()));
+            };
+            let steps = parse_json_path(path);
+            let matches = eval_json_path(&v, &steps);
+            let mut translations = Vec::new();
+            for m in matches {
+                match m {
+                    Value::String(s) => translations.push(s.clone()),
+                    Value::Array(arr) => {
+                        for item in arr {
+                            if let Some(s) = item.as_str() {
+                                translations.push(s.to_string());
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if translations.len() == 1 && expected > 1 {
+                translations = split_if_needed(translations.remove(0), expected_count);
+            }
+            if translations.len() < expected {
+                let (code, msg) = extract_raw_error_message(&body);
+                return error_result(TranslateErrorKind::InvalidResponse, code, msg);
+            }
+            TranslateParseResult {
+                ok: true,
+                translations,
+                detected_lang: None,
+                phonetic: None,
+                dict: Vec::new(),
+                error_kind: None,
+                error_code: None,
+                error_message: None,
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// CRDT register persistence (`settings/translate_provider/<id>`)
+// ---------------------------------------------------------------------------
+
+fn read_provider(id: &str, f: &BTreeMap<String, Value>) -> Option<(f64, TranslateProviderConfig)> {
+    if f.get("deleted") == Some(&json!(true)) {
+        return None;
+    }
+    let name = f
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    if name.is_empty() {
+        return None;
+    }
+    let kind = f
+        .get("kind")
+        .cloned()
+        .and_then(|v| serde_json::from_value::<TranslateProviderKind>(v).ok())?;
+    let enabled = f.get("enabled").and_then(Value::as_bool).unwrap_or(true);
+    let endpoint = f
+        .get("endpoint")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let http_method = f
+        .get("httpMethod")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let headers_json = f
+        .get("headersJson")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let body_template = f
+        .get("bodyTemplate")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let result_json_path = f
+        .get("resultJsonPath")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let order = f.get("order").and_then(Value::as_f64).unwrap_or(0.0);
+
+    Some((
+        order,
+        TranslateProviderConfig {
+            id: id.to_string(),
+            name,
+            kind,
+            enabled,
+            endpoint,
+            http_method,
+            headers_json,
+            body_template,
+            result_json_path,
+        },
+    ))
+}
+
+fn ensure_seeded(store: &mut Store) -> Result<()> {
+    if !store.entities(ENTITY_PREFIX)?.is_empty() {
+        return Ok(());
+    }
+    for (idx, p) in default_providers().into_iter().enumerate() {
+        store.set_fields(
+            &format!("{ENTITY_PREFIX}{}", p.id),
+            &[
+                ("name", json!(p.name)),
+                ("kind", json!(p.kind)),
+                ("enabled", json!(p.enabled)),
+                ("endpoint", json!(p.endpoint)),
+                ("httpMethod", json!(p.http_method)),
+                ("headersJson", json!(p.headers_json)),
+                ("bodyTemplate", json!(p.body_template)),
+                ("resultJsonPath", json!(p.result_json_path)),
+                ("order", json!((idx + 1) as f64)),
+                ("deleted", json!(false)),
+            ],
+        )?;
+    }
+    Ok(())
+}
+
+fn live_providers(store: &Store) -> Result<Vec<TranslateProviderConfig>> {
+    let entities = store.entities(ENTITY_PREFIX)?;
+    if entities.is_empty() {
+        return Ok(default_providers());
+    }
+    let mut out: Vec<(f64, TranslateProviderConfig)> = entities
+        .into_iter()
+        .filter_map(|(entity, fields)| {
+            let id = entity.strip_prefix(ENTITY_PREFIX)?;
+            read_provider(id, &fields)
+        })
+        .collect();
+    out.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.id.cmp(&b.1.id)));
+    Ok(out.into_iter().map(|(_, p)| p).collect())
+}
+
+#[uniffi::export]
+impl YuyueCore {
+    /// Configured translation providers in user-defined priority order.
+    pub fn translate_providers(&self) -> Result<Vec<TranslateProviderConfig>> {
+        live_providers(&lock(&self.store))
+    }
+
+    /// Creates (empty `id`) or updates a translation provider configuration (without secrets).
+    pub fn save_translate_provider(
+        &self,
+        provider: TranslateProviderConfig,
+    ) -> Result<TranslateProviderConfig> {
+        let name: String = provider
+            .name
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .chars()
+            .take(32)
+            .collect();
+        if name.is_empty() {
+            return Err(CoreError::Invalid {
+                detail: crate::i18n::tr("翻译引擎名称不能为空", "Translation provider name cannot be empty"),
+            });
+        }
+        let endpoint = provider.endpoint.trim().to_string();
+        if provider.kind == TranslateProviderKind::CustomHttp {
+            validate_http_url(&endpoint, "Custom translation endpoint")?;
+            let hj = provider.headers_json.trim();
+            if !hj.is_empty() {
+                let _: BTreeMap<String, String> = serde_json::from_str(hj).map_err(|e| {
+                    CoreError::Invalid {
+                        detail: format!("invalid headers_json: {e}"),
+                    }
+                })?;
+            }
+        } else if !endpoint.is_empty() && provider.kind != TranslateProviderKind::TencentTmt {
+            validate_http_url(&endpoint, "Translation endpoint")?;
+        }
+
+        let http_method = provider.http_method.trim().to_ascii_uppercase();
+        if !http_method.is_empty() && http_method != "GET" && http_method != "POST" {
+            return Err(CoreError::Invalid {
+                detail: format!("unsupported HTTP method: {http_method}"),
+            });
+        }
+
+        let mut store = lock(&self.store);
+        ensure_seeded(&mut store)?;
+
+        let existing_id = provider.id.trim();
+        let (id, is_new) = if existing_id.is_empty() {
+            (new_hex_id(), true)
+        } else {
+            check_slug_id(existing_id, "translate_provider")?;
+            let existing = store.fields(&format!("{ENTITY_PREFIX}{existing_id}"))?;
+            let is_live = read_provider(existing_id, &existing).is_some();
+            (existing_id.to_string(), !is_live)
+        };
+
+        let mut fields = vec![
+            ("name", json!(name)),
+            ("kind", json!(provider.kind)),
+            ("enabled", json!(provider.enabled)),
+            ("endpoint", json!(endpoint)),
+            ("httpMethod", json!(http_method)),
+            ("headersJson", json!(provider.headers_json.trim())),
+            ("bodyTemplate", json!(provider.body_template.trim())),
+            ("resultJsonPath", json!(provider.result_json_path.trim())),
+            ("deleted", json!(false)),
+        ];
+        if is_new {
+            let next_order = live_providers(&store)?.len() as f64 + 1.0 + (now_ms() as f64 * 1e-9);
+            fields.push(("order", json!(next_order)));
+        }
+        store.set_fields(&format!("{ENTITY_PREFIX}{id}"), &fields)?;
+
+        let stored = store.fields(&format!("{ENTITY_PREFIX}{id}"))?;
+        read_provider(&id, &stored)
+            .map(|(_, p)| p)
+            .ok_or_else(|| CoreError::not_found("translate_provider"))
+    }
+
+    /// Deletes a translation provider (tombstoned so removal syncs across devices).
+    pub fn remove_translate_provider(&self, id: String) -> Result<()> {
+        check_slug_id(&id, "translate_provider")?;
+        let mut store = lock(&self.store);
+        ensure_seeded(&mut store)?;
+        store.set(&format!("{ENTITY_PREFIX}{id}"), "deleted", json!(true))
+    }
+
+    /// Persists the priority/display order of translation providers by ID list.
+    pub fn order_translate_providers(&self, ids: Vec<String>) -> Result<()> {
+        let mut store = lock(&self.store);
+        ensure_seeded(&mut store)?;
+        let current = live_providers(&store)?;
+        let mut rank = 1.0f64;
+        let mut placed = BTreeSet::new();
+        for id in ids {
+            if check_slug_id(&id, "translate_provider").is_ok()
+                && current.iter().any(|p| p.id == id)
+                && placed.insert(id.clone())
+            {
+                store.set(&format!("{ENTITY_PREFIX}{id}"), "order", json!(rank))?;
+                rank += 1.0;
+            }
+        }
+        for p in current {
+            if placed.insert(p.id.clone()) {
+                store.set(&format!("{ENTITY_PREFIX}{}", p.id), "order", json!(rank))?;
+                rank += 1.0;
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn empty_provider(kind: TranslateProviderKind) -> TranslateProviderConfig {
+        TranslateProviderConfig {
+            id: "test".into(),
+            name: "Test".into(),
+            kind,
+            enabled: true,
+            endpoint: String::new(),
+            http_method: String::new(),
+            headers_json: String::new(),
+            body_template: String::new(),
+            result_json_path: String::new(),
+        }
+    }
+
+    #[test]
+    fn edge_auth_and_batch_request_and_response() {
+        let auth = translate_edge_auth_request();
+        assert_eq!(auth.method, "GET");
+        assert_eq!(auth.url, "https://edge.microsoft.com/translate/auth");
+
+        let req = translate_build_request(
+            empty_provider(TranslateProviderKind::MicrosoftEdge),
+            TranslateCredentials {
+                bearer_token: "jwt-token-123".into(),
+                ..Default::default()
+            },
+            vec!["Hello".into(), "World".into()],
+            "auto".into(),
+            "zh-Hans".into(),
+            1_700_000_000,
+        )
+        .unwrap();
+        assert_eq!(req.method, "POST");
+        assert!(req.url.contains("to=zh-Hans"));
+        assert!(!req.url.contains("from="));
+        assert!(req.headers.iter().any(|h| h.name == "Authorization" && h.value == "Bearer jwt-token-123"));
+
+        let body = r#"[{"detectedLanguage":{"language":"en","score":1.0},"translations":[{"text":"你好","to":"zh-Hans"}]},{"detectedLanguage":{"language":"en","score":1.0},"translations":[{"text":"世界","to":"zh-Hans"}]}]"#;
+        let parsed = translate_parse_response(TranslateProviderKind::MicrosoftEdge, String::new(), 200, body.into(), 2);
+        assert!(parsed.ok);
+        assert_eq!(parsed.translations, vec!["你好", "世界"]);
+        assert_eq!(parsed.detected_lang.as_deref(), Some("en"));
+    }
+
+    #[test]
+    fn google_dj1_and_classic_array_parsing() {
+        let dj1 = r#"{"sentences":[{"trans":"短暂的","orig":"ephemeral"},{"src_translit":"əˈfem(ə)rəl"}],"src":"en","dict":[{"pos":"adjective","terms":["短暂的","朝生暮死的"]}]}"#;
+        let res = translate_parse_response(TranslateProviderKind::GoogleFree, String::new(), 200, dj1.into(), 1);
+        assert!(res.ok);
+        assert_eq!(res.translations, vec!["短暂的"]);
+        assert_eq!(res.detected_lang.as_deref(), Some("en"));
+        assert_eq!(res.phonetic.as_deref(), Some("əˈfem(ə)rəl"));
+        assert_eq!(res.dict.len(), 1);
+        assert_eq!(res.dict[0].pos, "adjective");
+
+        let classic = r#"[[["你好","hello",null,null,1]],[["exclamation",["你好","喂"]]],"en"]"#;
+        let res2 = translate_parse_response(TranslateProviderKind::GoogleFree, String::new(), 200, classic.into(), 1);
+        assert!(res2.ok);
+        assert_eq!(res2.translations, vec!["你好"]);
+        assert_eq!(res2.dict[0].terms, vec!["你好", "喂"]);
+    }
+
+    #[test]
+    fn tencent_tmt_tc3_signing_and_error_code_classification() {
+        let req = translate_build_request(
+            empty_provider(TranslateProviderKind::TencentTmt),
+            TranslateCredentials {
+                api_key: "AKIDtest123".into(),
+                api_secret: "SecretKey456".into(),
+                ..Default::default()
+            },
+            vec!["Hello world".into()],
+            "auto".into(),
+            "zh-Hans".into(),
+            1_700_000_000, // 2023-11-14 UTC
+        )
+        .unwrap();
+        assert_eq!(req.method, "POST");
+        assert_eq!(req.url, "https://tmt.tencentcloudapi.com/");
+        let auth = req
+            .headers
+            .iter()
+            .find(|h| h.name == "Authorization")
+            .unwrap()
+            .value
+            .clone();
+        assert!(auth.starts_with("TC3-HMAC-SHA256 Credential=AKIDtest123/2023-11-14/tmt/tc3_request, SignedHeaders=content-type;host;x-tc-action, Signature="));
+        assert_eq!(auth.split("Signature=").nth(1).unwrap().len(), 64);
+
+        // Structured Tencent error code classification (HTTP 200 with Error payload)
+        let err_body = r#"{"Response":{"Error":{"Code":"FailedOperation.NoFreeAmount","Message":"Monthly free quota exhausted"},"RequestId":"abc"}}"#;
+        let parsed = translate_parse_response(TranslateProviderKind::TencentTmt, String::new(), 200, err_body.into(), 1);
+        assert!(!parsed.ok);
+        assert_eq!(parsed.error_kind, Some(TranslateErrorKind::QuotaExceeded));
+        assert_eq!(parsed.error_code.as_deref(), Some("FailedOperation.NoFreeAmount"));
+        assert_eq!(parsed.error_message.as_deref(), Some("Monthly free quota exhausted"));
+
+        // Batch success
+        let ok_body = r#"{"Response":{"Source":"en","Target":"zh","TargetTextList":["你好","世界"],"RequestId":"def"}}"#;
+        let parsed_ok = translate_parse_response(TranslateProviderKind::TencentTmt, String::new(), 200, ok_body.into(), 2);
+        assert!(parsed_ok.ok);
+        assert_eq!(parsed_ok.translations, vec!["你好", "世界"]);
+    }
+
+    #[test]
+    fn deepl_auto_free_endpoint_and_456_quota() {
+        let free_req = translate_build_request(
+            empty_provider(TranslateProviderKind::DeepLFree),
+            TranslateCredentials {
+                api_key: "key-abc:fx".into(),
+                ..Default::default()
+            },
+            vec!["Hello".into()],
+            "auto".into(),
+            "zh-Hans".into(),
+            0,
+        )
+        .unwrap();
+        assert_eq!(free_req.url, "https://api-free.deepl.com/v2/translate");
+
+        let pro_req = translate_build_request(
+            empty_provider(TranslateProviderKind::DeepLFree),
+            TranslateCredentials {
+                api_key: "key-pro-xyz".into(),
+                ..Default::default()
+            },
+            vec!["Hello".into()],
+            "en".into(),
+            "zh-Hant".into(),
+            0,
+        )
+        .unwrap();
+        assert_eq!(pro_req.url, "https://api.deepl.com/v2/translate");
+        assert!(pro_req.body.contains("\"source_lang\":\"EN\""));
+        assert!(pro_req.body.contains("\"target_lang\":\"ZH-HANT\""));
+
+        let quota = translate_parse_response(
+            TranslateProviderKind::DeepLFree,
+            String::new(),
+            456,
+            r#"{"message":"Quota exceeded"}"#.into(),
+            1,
+        );
+        assert!(!quota.ok);
+        assert_eq!(quota.error_kind, Some(TranslateErrorKind::QuotaExceeded));
+    }
+
+    #[test]
+    fn custom_http_json_escaping_and_jsonpath() {
+        let provider = TranslateProviderConfig {
+            id: "deeplx".into(),
+            name: "DeepLX".into(),
+            kind: TranslateProviderKind::CustomHttp,
+            enabled: true,
+            endpoint: "https://deeplx.example.com/translate".into(),
+            http_method: "POST".into(),
+            headers_json: r#"{"Authorization":"Bearer {{key}}"}"#.into(),
+            body_template: r#"{"text":"{{text}}","source_lang":"{{from_upper}}","target_lang":"{{to_upper}}"}"#.into(),
+            result_json_path: "$.data".into(),
+        };
+        let req = translate_build_request(
+            provider,
+            TranslateCredentials {
+                api_key: "tok123".into(),
+                ..Default::default()
+            },
+            vec!["He said \"hi\"\nnow".into()],
+            "auto".into(),
+            "zh-Hans".into(),
+            0,
+        )
+        .unwrap();
+        // Body must parse as valid JSON with escaped quotes and newline!
+        let parsed_body: Value = serde_json::from_str(&req.body).unwrap();
+        assert_eq!(parsed_body["text"], "He said \"hi\"\nnow");
+        assert_eq!(parsed_body["source_lang"], "auto");
+        assert_eq!(parsed_body["target_lang"], "ZH");
+        assert!(req.headers.iter().any(|h| h.name == "Authorization" && h.value == "Bearer tok123"));
+
+        let res = translate_parse_response(
+            TranslateProviderKind::CustomHttp,
+            "$.data".into(),
+            200,
+            r#"{"code":200,"data":"他说“嗨”\n现在"}"#.into(),
+            1,
+        );
+        assert!(res.ok);
+        assert_eq!(res.translations, vec!["他说“嗨”\n现在"]);
+
+        // Nested array index + wildcard JSONPath
+        let res2 = translate_parse_response(
+            TranslateProviderKind::CustomHttp,
+            "$.translations[*].text".into(),
+            200,
+            r#"{"translations":[{"text":"一"},{"text":"二"}]}"#.into(),
+            2,
+        );
+        assert!(res2.ok);
+        assert_eq!(res2.translations, vec!["一", "二"]);
+    }
+
+    #[test]
+    fn target_lang_detection_handles_scripts() {
+        assert_eq!(translate_detect_target_lang("ephemeral".into(), Some("en".into()), true, false), "zh-Hans");
+        assert_eq!(translate_detect_target_lang("ephemeral".into(), Some("en".into()), true, true), "zh-Hant");
+        assert_eq!(translate_detect_target_lang("格物致知".into(), Some("zh".into()), true, false), "en");
+        assert_eq!(translate_detect_target_lang("日本語の小説".into(), Some("ja".into()), true, false), "zh-Hans");
+        assert_eq!(translate_detect_target_lang("한국어".into(), Some("ko".into()), false, false), "en");
+    }
+
+    #[test]
+    fn provider_persistence_and_ordering() {
+        let dir = std::env::temp_dir().join(format!("yuyue-translate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let core = YuyueCore::open(dir.to_string_lossy().into_owned(), "Mac".into(), "macos".into()).unwrap();
+
+        let defaults = core.translate_providers().unwrap();
+        assert_eq!(defaults.len(), 3);
+        assert_eq!(defaults[0].id, "microsoft_edge");
+        assert!(defaults[0].enabled);
+        assert_eq!(defaults[1].id, "google_free");
+        assert!(defaults[1].enabled);
+        assert_eq!(defaults[2].id, "lingva");
+        assert!(!defaults[2].enabled);
+
+        let custom = core
+            .save_translate_provider(TranslateProviderConfig {
+                id: String::new(),
+                name: "DeepLX 自建".into(),
+                kind: TranslateProviderKind::CustomHttp,
+                enabled: true,
+                endpoint: "https://deeplx.local/translate".into(),
+                http_method: "POST".into(),
+                headers_json: String::new(),
+                body_template: r#"{"text":"{{text}}","target_lang":"{{to_upper}}"}"#.into(),
+                result_json_path: "$.data".into(),
+            })
+            .unwrap();
+        core.order_translate_providers(vec![custom.id.clone(), "google_free".into()])
+            .unwrap();
+        let list = core.translate_providers().unwrap();
+        assert_eq!(list[0].id, custom.id);
+        assert_eq!(list[1].id, "google_free");
+
+        core.remove_translate_provider(custom.id.clone()).unwrap();
+        assert!(!core.translate_providers().unwrap().iter().any(|p| p.id == custom.id));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
