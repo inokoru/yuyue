@@ -39,7 +39,6 @@ struct MacReaderView: View {
     @State private var readyVoicePickerShown = false
     @State private var pickedReadyVoiceID: String?
     @State private var thought: Mark?
-    @State private var translating: String?
     @State private var bobTranslate: BobTranslateRequest?
     @State private var bobPinned = false
     @State private var webSearchSheet: WebSearchRequest?
@@ -382,7 +381,7 @@ struct MacReaderView: View {
                 .frame(minWidth: 540, idealWidth: 640, minHeight: 520, idealHeight: 620)
                 .yySettingsSheetWindow()
             }
-            .yySystemTranslation(presented: $translating, translator: model.translator)
+            .yySystemTranslationRunner(model.translator)
             .dramaUnavailableAlert(Binding(get: { model.dramaUnavailableNotice }, set: { model.dramaUnavailableNotice = $0 }))
     }
 
@@ -1454,7 +1453,7 @@ struct MacReaderView: View {
                     model: model,
                     current: nil,
                     thought: { startThought() },
-                    translate: { translate(selection.text, rect: selection.rect) },
+                    translate: { translate(selection.text) },
                     ask: { ask(selection.text) },
                     colorRule: selection.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                         ? nil
@@ -1473,7 +1472,7 @@ struct MacReaderView: View {
                     model: model,
                     current: open.mark,
                     thought: { openThought(open.mark); model.dismissCards() },
-                    translate: { translate(open.mark.text, rect: anchor) },
+                    translate: { translate(open.mark.text) },
                     ask: { ask(open.mark.text) },
                     share: { share(open.mark.text, note: open.mark.note, section: open.mark.section) },
                     webSearch: { engine, query in openWebSearch(engine, query: query) }
@@ -1583,12 +1582,11 @@ struct MacReaderView: View {
         return model.detail?.summary.title ?? ""
     }
 
-    private func translate(_ text: String, rect: CGRect = .zero) {
+    private func translate(_ text: String) {
         model.dismissCards()
         bobTranslate = BobTranslateRequest(
             text: text,
-            bookLanguage: model.detail?.summary.language,
-            anchorRect: rect
+            bookLanguage: model.detail?.summary.language
         )
     }
 
@@ -1633,7 +1631,7 @@ struct MacReaderView: View {
                 items.append(ActionMenuItem(String(localized: "从这里对准"), symbol: "scope") { model.pinHere(section: selection.section, sentence: selection.start.s) })
             }
             items.append(ActionMenuItem(String(localized: "问书伴"), symbol: "sparkle") { ask(selection.text) })
-            items.append(ActionMenuItem(String(localized: "翻译"), symbol: "translate") { translate(selection.text, rect: selection.rect) })
+            items.append(ActionMenuItem(String(localized: "翻译"), symbol: "translate") { translate(selection.text) })
             items.append(ActionMenuItem(String(localized: "复制"), symbol: "doc.on.doc", key: "c", modifiers: .command) { model.copySelection() })
             // Not on the card (it has five); here instead.
             items.append(ActionMenuItem(String(localized: "分享…"), symbol: "square.and.arrow.up") { share(selection.text, note: nil, section: selection.section) })

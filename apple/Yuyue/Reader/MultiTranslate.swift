@@ -144,11 +144,6 @@ actor TranslateHttpClient {
         return URLSession(configuration: cfg)
     }()
 
-    func invalidateEdgeToken() {
-        edgeToken = nil
-        edgeTokenExpiry = nil
-    }
-
     private func fetchEdgeToken(forceRefresh: Bool = false) async throws -> String {
         if !forceRefresh, let token = edgeToken, let exp = edgeTokenExpiry, exp > Date() {
             return token
@@ -425,7 +420,6 @@ struct BobTranslateRequest: Identifiable, Equatable {
     let id = UUID()
     let text: String
     let bookLanguage: String?
-    var anchorRect: CGRect = .zero
 }
 
 struct BobEngineItem: Identifiable {

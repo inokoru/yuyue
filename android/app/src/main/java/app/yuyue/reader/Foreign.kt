@@ -95,7 +95,6 @@ object ForeignPrefs {
     const val GLOSS = "foreign.gloss"
     const val LEVEL = "foreign.glossLevel"
     const val GLOSS_VOCAB = "foreign.glossVocab"
-    const val AI_TRANSLATE = "foreign.aiTranslate"
     const val EXPAND_DEFINITION = "foreign.expandDefinition"
     const val DEFINITION_TALL = "foreign.definitionTall"
 
@@ -112,8 +111,6 @@ object ForeignPrefs {
     val glosses get() = Prefs.bool(GLOSS, true)
     val level: Int get() = Prefs.int(LEVEL, 3)
     val glossVocabOnly get() = Prefs.bool(GLOSS_VOCAB, false)
-    /** 优先用书伴模型翻译整页与整句. */
-    val aiTranslate get() = Prefs.bool(AI_TRANSLATE, true)
     /** en-GB or en-US. */
     val accent get() = Prefs.string(ACCENT, "en-GB")
 }

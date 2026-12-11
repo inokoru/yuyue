@@ -1,6 +1,5 @@
 import AVFoundation
 import Foundation
-import NaturalLanguage
 import SwiftUI
 @preconcurrency import Translation
 import YuyueCore
@@ -27,7 +26,6 @@ enum ForeignPrefs {
     static let glossKey = "foreign.gloss"
     static let levelKey = "foreign.glossLevel"
     static let glossVocabKey = "foreign.glossVocab"
-    static let aiTranslateKey = "foreign.aiTranslate"
     static let expandDefinitionKey = "foreign.expandDefinition"
     static let definitionTallKey = "foreign.definitionTall"
 
@@ -58,8 +56,6 @@ enum ForeignPrefs {
     static var level: UInt8 { UserDefaults.standard.object(forKey: levelKey) == nil ? 3 : UInt8(clamping: UserDefaults.standard.integer(forKey: levelKey)) }
     /// 只标生词本里的词.
     static var glossVocabOnly: Bool { UserDefaults.standard.bool(forKey: glossVocabKey) }
-    /// 优先用书伴模型翻译整页与整句.
-    static var aiTranslate: Bool { UserDefaults.standard.object(forKey: aiTranslateKey) as? Bool ?? true }
     /// 点词时展开完整释义.
     static var expandsDefinition: Bool { UserDefaults.standard.object(forKey: expandDefinitionKey) as? Bool ?? true }
 
@@ -290,11 +286,6 @@ final class Translator {
 
     static let target = Locale.Language(identifier: "zh-Hans")
 
-    /// System translation sheet (`translationPresentation`) is available from macOS 14.4 / iOS 17.4.
-    static var supportsSystemPresentation: Bool {
-        if #available(macOS 14.4, iOS 17.4, *) { true } else { false }
-    }
-
     enum PairStatus: Equatable, Sendable {
         case installed
         case needsDownload
@@ -307,25 +298,6 @@ final class Translator {
         } else {
             system = nil
         }
-    }
-
-    /// Detects the best Apple `Locale.Language` for source text given optional book language and target code.
-    static func detectSourceLanguage(for text: String, bookLanguage: String?, targetLang: String) -> Locale.Language {
-        let recognizer = NLLanguageRecognizer()
-        recognizer.processString(text)
-        if let dominant = recognizer.dominantLanguage, dominant != .undetermined {
-            let raw = dominant.rawValue
-            if raw.lowercased().hasPrefix("zh") {
-                return Locale.Language(identifier: raw.contains("Hant") ? "zh-Hant" : "zh-Hans")
-            }
-            return Locale.Language(identifier: raw)
-        }
-        if let book = bookLanguage?.trimmingCharacters(in: .whitespacesAndNewlines), !book.isEmpty {
-            return Locale.Language(identifier: book)
-        }
-        return targetLang.lowercased().hasPrefix("zh")
-            ? Locale.Language(identifier: "en")
-            : Locale.Language(identifier: "zh-Hans")
     }
 
     /// Checks whether a specific language pair is installed on-device without popping any system UI.
@@ -476,13 +448,6 @@ fileprivate final class SystemTranslator {
 }
 
 extension View {
-    @ViewBuilder func yySystemTranslation(presented text: Binding<String?>, translator: Translator) -> some View {
-        let base = self.onChange(of: text.wrappedValue, initial: true) { _, newValue in
-            if newValue != nil { text.wrappedValue = nil }
-        }
-        base.yySystemTranslationRunner(translator)
-    }
-
     @ViewBuilder func yySystemTranslationRunner(_ translator: Translator) -> some View {
         if #available(macOS 15.0, iOS 18.0, *), let impl = translator.system as? SystemTranslator {
             self.translationTask(impl.configuration) { session in await impl.run(session) }

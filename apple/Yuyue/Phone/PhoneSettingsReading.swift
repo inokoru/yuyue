@@ -916,7 +916,6 @@ struct PhoneForeign: View {
     @AppStorage(ForeignPrefs.glossKey) private var gloss = true
     @AppStorage(ForeignPrefs.levelKey) private var level = 3
     @AppStorage(ForeignPrefs.glossVocabKey) private var glossVocab = false
-    @AppStorage(ForeignPrefs.aiTranslateKey) private var aiTranslate = true
 
     var body: some View {
         YYPage {

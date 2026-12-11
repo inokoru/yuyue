@@ -93,7 +93,6 @@ fun ForeignPage(core: uniffi.yuyue_core.YuyueCore) {
     var gloss by rememberPref(ForeignPrefs.GLOSS, true)
     var level by rememberPref(ForeignPrefs.LEVEL, 3)
     var glossVocab by rememberPref(ForeignPrefs.GLOSS_VOCAB, false)
-    var aiTranslate by rememberPref(ForeignPrefs.AI_TRANSLATE, true)
     YYPage {
         SettingsLead(t("查词、难词注释、生词与离线翻译"))
         YYLabel(t("查词"))

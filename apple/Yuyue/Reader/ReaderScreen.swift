@@ -346,7 +346,6 @@ private struct ReaderContent: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @State private var thought: Mark?
-    @State private var translating: String?
     @State private var bobTranslate: BobTranslateRequest?
     @State private var webSearchSheet: WebSearchRequest?
     #if os(iOS)
@@ -493,7 +492,7 @@ private struct ReaderContent: View {
                 )
                 .presentationDetents([.medium, .large])
             }
-            .yySystemTranslation(presented: $translating, translator: model.translator)
+            .yySystemTranslationRunner(model.translator)
             .statusBarHidden(model.immersive ? hidesStatusBar : !model.chromeShown)
             .persistentSystemOverlays(model.immersive && !model.chromeShown ? .hidden : .automatic)
             .modifier(SpeakerOthersSheet(model: model))
@@ -537,7 +536,7 @@ private struct ReaderContent: View {
         chromeBusy || model.listenOnly || model.selection != nil || model.openMark != nil
             || model.lookup != nil || model.sentenceTranslation != nil
             || model.quickColorSelection != nil
-            || thought != nil || translating != nil || bobTranslate != nil || webSearchSheet != nil || sharing != nil
+            || thought != nil || bobTranslate != nil || webSearchSheet != nil || sharing != nil
     }
 
     private var tapHintTrigger: TapHintTrigger {
