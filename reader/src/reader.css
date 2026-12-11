@@ -543,6 +543,7 @@ html:not([data-yy-raw]):not([data-yy-font="publisher"]) body #yy-content .yy-t *
   user-select: none;
 }
 #yy-content sup a.yy-noteref { vertical-align: baseline; }
+#yy-content a.yy-noteref sup { font-size: inherit !important; vertical-align: baseline !important; line-height: inherit !important; }
 #yy-content a[data-yy-target]:not(.yy-noteref), #yy-content a[data-yy-external] {
   color: var(--yy-p-pa) !important;
   text-decoration: none !important;

@@ -76,6 +76,46 @@ test('links: internal and external targets, reported at once, never followed', a
   }
 });
 
+test('tapping hexagonal-bracket footnote ref with nested sup reports note metadata cleanly', async ({ page }) => {
+  await open(page, 'edge/s/0.html');
+  await page.evaluate(() => {
+    const p = document.createElement('p');
+    p.innerHTML = '<span class="s" data-s="99">这贾雨村原系湖州</span><a href="#" data-yy-target="0#m53" class="yy-noteref"><sup class="calibre6" style="font-size:0.75em;vertical-align:super">〔九〕</sup></a><a href="#" data-yy-target="0#m54" class="yy-noteref"><sup class="calibre6" style="font-size:0.75em;vertical-align:super">[54]</sup></a><span class="s" data-s="99">人氏。</span>';
+    document.getElementById('yy-content')!.prepend(p);
+    (window as any).yy.relayout();
+  });
+
+  // Nested <sup> inside a.yy-noteref must inherit font-size and baseline (not double-shrink/double-raise).
+  const supStyle = await page.evaluate(() => {
+    const a = document.querySelector('a[data-yy-target="0#m53"]')!;
+    const sup = a.querySelector('sup')!;
+    const aCs = getComputedStyle(a);
+    const supCs = getComputedStyle(sup);
+    return { aSize: aCs.fontSize, supSize: supCs.fontSize, supAlign: supCs.verticalAlign };
+  });
+  expect(supStyle.supSize).toBe(supStyle.aSize);
+  expect(supStyle.supAlign).toBe('baseline');
+
+  const p1 = await pointOf(page, 'a[data-yy-target="0#m53"]');
+  await clearMessages(page);
+  await page.mouse.click(p1.x, p1.y);
+  const [tap1] = await waitMessages(page, 'tap');
+  expect(tap1).toMatchObject({
+    sentence: null,
+    link: { target: '0#m53', note: { label: '〔九〕', before: '这贾雨村原系湖州' } },
+  });
+
+  // Adjacent note ref excludes preceding .yy-noteref marker text from `before`.
+  const p2 = await pointOf(page, 'a[data-yy-target="0#m54"]');
+  await clearMessages(page);
+  await page.mouse.click(p2.x, p2.y);
+  const [tap2] = await waitMessages(page, 'tap');
+  expect(tap2).toMatchObject({
+    sentence: null,
+    link: { target: '0#m54', note: { label: '[54]', before: '这贾雨村原系湖州' } },
+  });
+});
+
 test('no tap after a drag, a long press or a double click, or while text is selected', async ({ page }) => {
   await open(page, 'beiying/s/0.html');
   const p = await pointOfSentence(page, 2);

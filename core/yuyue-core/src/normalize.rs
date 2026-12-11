@@ -3,6 +3,8 @@
 //! breaks between CJK characters removed, every sentence wrapped in `<span class="s" data-s>`,
 //! and adjacent full-width punctuation marked for compression.
 
+use std::collections::HashMap;
+
 use crate::book::SentenceRange;
 use crate::dom::{Element, Node};
 use crate::punct::{self, Style};
@@ -63,9 +65,12 @@ pub fn normalize(body: Element, ctx: &Context) -> Normalized {
 }
 
 pub fn normalize_with(mut body: Element, ctx: &Context, opts: &Options) -> Normalized {
-    sanitize(&mut body, ctx, opts);
+    sanitize(&mut body, ctx, opts, false, false);
     if opts.join_wrapped_lines {
         join_wrapped_lines(&mut body);
+    }
+    if opts.detect_noterefs {
+        strip_footnote_backlinks(&mut body);
     }
     let mut st = WrapState {
         sentences: Vec::new(),
@@ -257,7 +262,7 @@ const KEEP_STYLE: &[&str] = &[
 /// back to raw intrinsic pixel dimensions.
 const KEEP_MEDIA_SIZE_STYLE: &[&str] = &["width", "height", "max-width", "max-height"];
 
-fn sanitize(el: &mut Element, ctx: &Context, opts: &Options) {
+fn sanitize(el: &mut Element, ctx: &Context, opts: &Options, in_sup: bool, in_footnote: bool) {
     let children = std::mem::take(&mut el.children);
     for child in children {
         match child {
@@ -270,7 +275,13 @@ fn sanitize(el: &mut Element, ctx: &Context, opts: &Options) {
                 if e.ns == crate::dom::Ns::Svg && matches!(e.name.as_str(), "script" | "foreignObject" | "style" | "animate" | "set") {
                     continue;
                 }
-                sanitize(&mut e, ctx, opts);
+                let child_in_sup = in_sup || e.is("sup");
+                let child_in_footnote = in_footnote
+                    || (e.is("aside")
+                        && (e.has_epub_type("footnote")
+                            || e.has_epub_type("endnote")
+                            || e.has_epub_type("rearnote")));
+                sanitize(&mut e, ctx, opts, child_in_sup, child_in_footnote);
                 if is_html && e.name == "font" {
                     let face = e.remove_attr("face").and_then(|v| sanitize_font_family(&v));
                     e.remove_attr("size");
@@ -294,14 +305,14 @@ fn sanitize(el: &mut Element, ctx: &Context, opts: &Options) {
                     e.name = "div".into();
                     e.set_attr("style", "text-align: center");
                 }
-                clean_attrs(&mut e, ctx, opts);
+                clean_attrs(&mut e, ctx, opts, in_sup, in_footnote);
                 el.children.push(Node::Element(e));
             }
         }
     }
 }
 
-fn clean_attrs(e: &mut Element, ctx: &Context, opts: &Options) {
+fn clean_attrs(e: &mut Element, ctx: &Context, opts: &Options, in_sup: bool, in_footnote: bool) {
     let attrs = std::mem::take(&mut e.attrs);
     let mut cjk_text_cache: Option<bool> = None;
     let is_a = e.is("a");
@@ -364,7 +375,7 @@ fn clean_attrs(e: &mut Element, ctx: &Context, opts: &Options) {
         rewrite_resource(e, "href", ctx);
     }
     if e.is("a") || (e.ns == crate::dom::Ns::Svg && e.name == "a") {
-        rewrite_link(e, ctx, opts.detect_noterefs);
+        rewrite_link(e, ctx, opts.detect_noterefs, in_sup, in_footnote);
     }
     if e.is("aside") && (e.has_epub_type("footnote") || e.has_epub_type("endnote") || e.has_epub_type("rearnote")) {
         e.add_class("yy-footnote");
@@ -458,23 +469,31 @@ fn rewrite_resource(e: &mut Element, attr: &str, ctx: &Context) {
     }
 }
 
-fn rewrite_link(e: &mut Element, ctx: &Context, detect_noterefs: bool) {
+fn is_explicit_noteref(e: &Element) -> bool {
+    e.has_epub_type("noteref")
+        || e.has_class("fnanchor")
+        || e.has_class("noteref")
+        || e.has_class("footnote-ref")
+}
+
+fn rewrite_link(e: &mut Element, ctx: &Context, detect_noterefs: bool, in_sup: bool, in_footnote: bool) {
     let Some(href) = e.remove_attr("href").or_else(|| e.remove_attr("xlink:href")) else { return };
     e.remove_attr("xlink:href");
-    let noteref = detect_noterefs
-        && (e.has_epub_type("noteref")
-            || e.has_class("fnanchor")
-            || e.has_class("noteref")
-            || e.has_class("footnote-ref"));
+    let is_backlink = e.has_epub_type("backlink") || in_footnote;
+    let noteref = detect_noterefs && !is_backlink && is_explicit_noteref(e);
     match (ctx.link)(&href) {
         Link::Internal(section, anchor) => {
+            let has_anchor = anchor.as_deref().is_some_and(|a| !a.is_empty());
             let target = match anchor {
                 Some(a) => format!("{section}#{a}"),
                 None => section.to_string(),
             };
             e.set_attr("href", "#");
             e.set_attr("data-yy-target", target);
-            if detect_noterefs && (noteref || looks_like_noteref(e)) {
+            if detect_noterefs
+                && !is_backlink
+                && (noteref || (has_anchor && looks_like_noteref(e, in_sup)))
+            {
                 e.add_class("yy-noteref");
             }
         }
@@ -486,15 +505,245 @@ fn rewrite_link(e: &mut Element, ctx: &Context, detect_noterefs: bool) {
     }
 }
 
-/// `<a>1</a>`, `<a>[12]</a>`, `<a>*</a>`, `<a>注3</a>`: short markers that point inside the book.
-fn looks_like_noteref(e: &Element) -> bool {
-    let t = e.text_content();
-    let t = t.trim().trim_matches(|c| matches!(c, '[' | ']' | '(' | ')' | '（' | '）' | '〔' | '〕'));
-    if t.is_empty() || t.chars().count() > 4 {
+fn strip_matching_brackets(s: &str) -> (&str, bool) {
+    let mut chars = s.chars();
+    let (Some(first), Some(last)) = (chars.next(), chars.next_back()) else {
+        return (s, false);
+    };
+    let paired = matches!(
+        (first, last),
+        ('[', ']')
+            | ('(', ')')
+            | ('（', '）')
+            | ('〔', '〕')
+            | ('【', '】')
+            | ('〖', '〗')
+            | ('［', '］')
+            | ('〘', '〙')
+    );
+    if paired {
+        let inner = &s[first.len_utf8()..s.len() - last.len_utf8()];
+        (inner.trim(), true)
+    } else {
+        (s, false)
+    }
+}
+
+fn strip_note_prefix(s: &str) -> (&str, bool) {
+    if let Some(rest) = s.strip_prefix('注').or_else(|| s.strip_prefix('註')) {
+        (rest.trim_start(), true)
+    } else {
+        (s, false)
+    }
+}
+
+fn is_note_digit(c: char) -> bool {
+    c.is_ascii_digit() || ('０'..='９').contains(&c)
+}
+
+fn is_cjk_numeral(c: char) -> bool {
+    matches!(
+        c,
+        '零' | '〇' | '○' | '◯' | '一' | '二' | '三' | '四' | '五' | '六' | '七' | '八' | '九' | '十' | '百' | '千' | '廿' | '卅'
+    )
+}
+
+fn is_note_symbol(c: char) -> bool {
+    matches!(
+        c,
+        '*' | '†' | '‡' | '※'
+            | '①'..='⑳'
+            | '㉑'..='㉟'
+            | '㊱'..='㊿'
+            | '❶'..='❿'
+            | '➀'..='➉'
+            | '⑴'..='⒇'
+            | '㈠'..='㈩'
+            | '㊀'..='㊉'
+    )
+}
+
+/// `<a>1</a>`, `<a>[12]</a>`, `<a>〔一〕</a>`, `<a>*</a>`, `<a>注3</a>`: short markers that point
+/// to an anchor inside the book.
+fn looks_like_noteref(e: &Element, in_sup: bool) -> bool {
+    let raw = e.text_content();
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
         return false;
     }
-    let t = t.trim_start_matches('注');
-    !t.is_empty() && t.chars().all(|c| c.is_ascii_digit() || c == '*' || c == '†' || c == '‡' || ('①'..='⑳').contains(&c))
+    let is_sup = in_sup || e.find_path(&|x| x.is("sup")).is_some();
+
+    // Handle both `〔注一〕` (prefix inside brackets) and `注〔一〕` (prefix outside brackets).
+    let (after_outer_prefix, outer_prefix) = strip_note_prefix(trimmed);
+    let (inner, bracketed) = strip_matching_brackets(after_outer_prefix);
+    let (body, inner_prefix) = if outer_prefix {
+        (inner, false)
+    } else {
+        strip_note_prefix(inner)
+    };
+    let has_note_prefix = outer_prefix || inner_prefix;
+
+    if body.is_empty() {
+        // `[注]`, `〔注〕`, `【注】`, `<sup>注</sup>` (never bare prose `<a>注</a>`).
+        return has_note_prefix && (bracketed || is_sup);
+    }
+
+    let len = body.chars().count();
+    if len <= 4 && body.chars().all(|c| is_note_digit(c) || is_note_symbol(c)) {
+        return true;
+    }
+    if len <= 5 && body.chars().all(is_cjk_numeral) {
+        // Require brackets, `注`/`註` prefix, or superscript so bare prose/TOC links like `<a>一</a>`
+        // are not misclassified as footnotes.
+        return bracketed || has_note_prefix || is_sup;
+    }
+    false
+}
+
+struct NoterefLink {
+    block: usize,
+    section: String,
+    anchor: String,
+    explicit: bool,
+    path: Vec<usize>,
+}
+
+/// Removes `.yy-noteref` from same-section footnote back-links: when an earlier block `B1` holds a
+/// footnote reference pointing to an anchor in a later block `B2`, and `B2` contains a link whose
+/// target points back to an anchor in `B1` (e.g. `<p class="note"><a id="m8"></a><a href="#w8">〔一〕</a> …</p>`),
+/// the back-link in `B2` should jump back to the body rather than open a popup or double-count notes.
+fn strip_footnote_backlinks(body: &mut Element) {
+    let mut id_to_blocks: HashMap<String, Vec<usize>> = HashMap::new();
+    let mut links: Vec<NoterefLink> = Vec::new();
+    let mut next_block: usize = 0;
+    let mut inherited_ids: Vec<String> = Vec::new();
+    let mut path: Vec<usize> = Vec::new();
+
+    #[allow(clippy::too_many_arguments)]
+    fn collect(
+        el: &Element,
+        cur_block: Option<usize>,
+        next_block: &mut usize,
+        inherited_ids: &mut Vec<String>,
+        id_to_blocks: &mut HashMap<String, Vec<usize>>,
+        links: &mut Vec<NoterefLink>,
+        path: &mut Vec<usize>,
+    ) {
+        let mut active_block = cur_block;
+        let is_note_scope = el.ns == crate::dom::Ns::Html
+            && matches!(el.name.as_str(), "li" | "aside" | "dd" | "dt" | "p" | "blockquote" | "div");
+        let pushed_id = if is_note_scope {
+            if let Some(id) = el.attr("id").filter(|s| !s.is_empty()) {
+                inherited_ids.push(id.to_string());
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+
+        let starts_block = is_block(el)
+            && (!contains_block(el)
+                || el.children.iter().any(|c| match c {
+                    Node::Element(ce) => !is_block(ce),
+                    Node::Text(t) => !t.trim().is_empty(),
+                }));
+        if starts_block {
+            let b = *next_block;
+            *next_block += 1;
+            active_block = Some(b);
+            for id in inherited_ids.iter() {
+                let slots = id_to_blocks.entry(id.clone()).or_default();
+                if slots.last() != Some(&b) {
+                    slots.push(b);
+                }
+            }
+        }
+
+        if let Some(b) = active_block {
+            if let Some(id) = el.attr("id").filter(|s| !s.is_empty()) {
+                let slots = id_to_blocks.entry(id.to_string()).or_default();
+                if slots.last() != Some(&b) {
+                    slots.push(b);
+                }
+            }
+            if (el.is("a") || (el.ns == crate::dom::Ns::Svg && el.name == "a"))
+                && el.has_class("yy-noteref")
+                && let Some(target) = el.attr("data-yy-target")
+                && let Some((sec, anchor)) = target.split_once('#')
+                && !anchor.is_empty()
+            {
+                links.push(NoterefLink {
+                    block: b,
+                    section: sec.to_string(),
+                    anchor: anchor.to_string(),
+                    explicit: is_explicit_noteref(el),
+                    path: path.clone(),
+                });
+            }
+        }
+
+        for (i, child) in el.children.iter().enumerate() {
+            if let Node::Element(ce) = child {
+                path.push(i);
+                collect(ce, active_block, next_block, inherited_ids, id_to_blocks, links, path);
+                path.pop();
+            }
+        }
+
+        if pushed_id {
+            inherited_ids.pop();
+        }
+    }
+
+    for (i, child) in body.children.iter().enumerate() {
+        if let Node::Element(ce) = child {
+            path.push(i);
+            collect(ce, None, &mut next_block, &mut inherited_ids, &mut id_to_blocks, &mut links, &mut path);
+            path.pop();
+        }
+    }
+
+    if links.len() < 2 {
+        return;
+    }
+
+    let mut block_targets: HashMap<usize, Vec<(&str, &str)>> = HashMap::new();
+    for l in &links {
+        block_targets.entry(l.block).or_default().push((l.section.as_str(), l.anchor.as_str()));
+    }
+
+    let mut to_strip: Vec<Vec<usize>> = Vec::new();
+    for l in &links {
+        if l.explicit {
+            continue;
+        }
+        let Some(ref_blocks) = id_to_blocks.get(&l.anchor) else { continue };
+        if ref_blocks.contains(&l.block) {
+            continue;
+        }
+        let is_reciprocal_backlink = ref_blocks.iter().any(|&earlier| {
+            earlier < l.block
+                && block_targets.get(&earlier).is_some_and(|targets| {
+                    targets.iter().any(|&(sec, tgt_anchor)| {
+                        sec == l.section
+                            && id_to_blocks
+                                .get(tgt_anchor)
+                                .is_some_and(|bs| bs.contains(&l.block) && !bs.contains(&earlier))
+                    })
+                })
+        });
+        if is_reciprocal_backlink {
+            to_strip.push(l.path.clone());
+        }
+    }
+
+    for p in to_strip {
+        if let Some(el) = body.get_mut(&p) {
+            el.remove_class("yy-noteref");
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -992,6 +1241,61 @@ mod tests {
         assert!(
             html.contains(r#"<svg style="height: 1em; width: 1em" viewBox="0 0 100 100"/>"#),
             "inline svg font-relative sizes should be kept: {html}"
+        );
+    }
+
+    #[test]
+    fn detects_hexagonal_and_cjk_numeral_noterefs_without_false_positives() {
+        let n = run(
+            concat!(
+                r##"<p>本旨。<a id="w1"></a><a href="#m1"><sup class="calibre6">〔一〕</sup></a>"##,
+                r##"湖州<a id="w2"></a><a href="#m2"><sup class="calibre6">〔一〇〕</sup></a>"##,
+                r##"<a id="w3"></a><a href="#m3"><sup class="calibre6">〔一○〕</sup></a>"##,
+                r##"<a id="w4"></a><a href="#m4"><sup class="calibre6">〔二四〕</sup></a>"##,
+                r##"其他<a href="#m5">【注一】</a><a href="#m6">〔注〕</a><sup><a href="#m7">二</a></sup><a href="#m8">㉑</a>。</p>"##,
+                r##"<p>目录：<a href="#c1">一</a>、<a href="#c2">十二</a>、<a href="#c3">注</a>、<a href="#c4">〔甲戌本〕</a>、<a href="ch2.xhtml">〔一〕</a>。</p>"##,
+            ),
+            "zh-CN",
+        );
+        let html = to_html(&n.content);
+        for target in ["0#m1", "0#m2", "0#m3", "0#m4", "0#m5", "0#m6", "0#m7", "0#m8"] {
+            assert!(
+                html.contains(&format!(r##"data-yy-target="{target}" class="yy-noteref""##)),
+                "expected yy-noteref on {target}: {html}"
+            );
+        }
+        for target in ["0#c1", "0#c2", "0#c3", "0#c4", "1"] {
+            assert!(
+                !html.contains(&format!(r##"data-yy-target="{target}" class="yy-noteref""##)),
+                "unexpected yy-noteref on {target}: {html}"
+            );
+        }
+        assert_eq!(n.sentences[0], "本旨。");
+        assert_eq!(n.sentences[1], "湖州其他。");
+    }
+
+    #[test]
+    fn strips_same_section_footnote_backlinks_from_noterefs() {
+        let n = run(
+            concat!(
+                r##"<div id="chapter"><p>立意本旨。<a id="w8"></a><a href="#m8"><sup class="calibre6">〔一〕</sup></a>"##,
+                r##"严严密密<a id="w2"></a><a href="#m2"><sup class="calibre6">[2]</sup></a>。</p>"##,
+                r##"<p class="note"><a id="m8"></a><a href="#w8">〔一〕</a> “此开卷第一回也”。</p>"##,
+                r##"<div id="m2"><p class="note"><a href="#w2">〔一〕</a> “严严密密”，原抄作双行小字。</p></div>"##,
+                r##"<aside epub:type="footnote" id="fn1"><p><a href="#w8">[1]</a> 侧栏注。</p></aside></div>"##,
+            ),
+            "zh-CN",
+        );
+        let html = to_html(&n.content);
+        assert!(html.contains(r##"data-yy-target="0#m8" class="yy-noteref""##), "{html}");
+        assert!(html.contains(r##"data-yy-target="0#m2" class="yy-noteref""##), "{html}");
+        assert!(
+            !html.contains(r##"data-yy-target="0#w8" class="yy-noteref""##),
+            "backlink #w8 must not have yy-noteref: {html}"
+        );
+        assert!(
+            !html.contains(r##"data-yy-target="0#w2" class="yy-noteref""##),
+            "backlink #w2 inside div#m2 must not have yy-noteref: {html}"
         );
     }
 }

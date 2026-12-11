@@ -88,6 +88,19 @@ impl Element {
         self.set_attr("class", value);
     }
 
+    pub fn remove_class(&mut self, class: &str) {
+        let Some(existing) = self.attr("class") else { return };
+        if !existing.split_ascii_whitespace().any(|x| x == class) {
+            return;
+        }
+        let kept: Vec<&str> = existing.split_ascii_whitespace().filter(|x| *x != class).collect();
+        if kept.is_empty() {
+            self.remove_attr("class");
+        } else {
+            self.set_attr("class", kept.join(" "));
+        }
+    }
+
     /// `epub:type` (or its HTML spelling) contains `word`.
     pub fn has_epub_type(&self, word: &str) -> bool {
         let matches = |v: &str| v.split_ascii_whitespace().any(|x| x == word);

@@ -134,7 +134,9 @@ function wordsBefore(a: Element): string {
   const range = document.createRange();
   range.setStart(block, 0);
   range.setEndBefore(a.closest('sup') || a);
-  const text = range.toString().replace(/\s+/g, ' ').replace(/ $/, '');
+  const frag = range.cloneContents();
+  frag.querySelectorAll('rt, rp, .yy-noteref').forEach((n) => n.remove());
+  const text = (frag.textContent || '').replace(/\s+/g, ' ').replace(/ $/, '');
   const cut = Math.max(...['，', '。', '；', '：', '！', '？', '、', ',', '.', ';', ':', '!', '?', '“', '”', '"'].map((p) => text.lastIndexOf(p)));
   const words = text.slice(cut + 1).trim();
   return words.length > 16 ? '…' + words.slice(-16) : words;
