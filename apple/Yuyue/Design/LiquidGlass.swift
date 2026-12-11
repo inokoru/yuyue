@@ -152,7 +152,31 @@ extension View {
 
 #if os(macOS)
 
-/// A tool in a tool capsule, 34 × 26: what's open is in `accent` on a soft
+/// Shared sizing for floating macOS reader topbar capsules (calibrated to 36pt height
+/// with 15.5–18pt optical icon balance and 4pt vertical glass rim).
+enum MacToolbar {
+    static let capsuleHeight: CGFloat = 36
+    static let capsulePadX: CGFloat = 4
+    static let toolWidth: CGFloat = 32
+    static let toolHeight: CGFloat = 28
+    static let toolSpacing: CGFloat = 2
+}
+
+/// Hairline vertical separator inside a macOS tool capsule dividing reading actions
+/// from side-panel and overflow controls.
+struct GlassToolDivider: View {
+    let color: Color
+
+    var body: some View {
+        Rectangle()
+            .fill(color)
+            .frame(width: 1, height: 14)
+            .padding(.horizontal, 3)
+            .accessibilityHidden(true)
+    }
+}
+
+/// A tool in a tool capsule, 32 × 28 inside a 36pt pill: what's open is in `accent` on a soft
 /// pad of it. Both `symbol` and `asset` nil is a Latin "Aa".
 struct GlassTool: View {
     let title: String
@@ -164,6 +188,7 @@ struct GlassTool: View {
     let soft: Color
     let ink: Color
     let action: () -> Void
+    @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
@@ -173,25 +198,27 @@ struct GlassTool: View {
                         .resizable()
                         .renderingMode(.template)
                         .scaledToFit()
-                        .frame(width: 16.5, height: 16.5)
+                        .frame(width: 18, height: 18)
                 } else if let symbol {
                     // A label, not a bare image: in the window's toolbar the capsule becomes one
                     // item, and only a button's own title survives as what VoiceOver reads.
-                    Label(title, systemImage: symbol).labelStyle(.iconOnly).font(.yy(size: 13, weight: .medium))
+                    Label(title, systemImage: symbol).labelStyle(.iconOnly).font(.yy(size: 15.5, weight: .medium))
                         // A tool whose icon changes (朗读 ⇄ 暂停) turns one into the other.
                         .contentTransition(.symbolEffect(.replace))
                         .animation(YYMotion.quick, value: symbol)
                 } else {
-                    Text("Aa").font(.yy(size: 12.5, weight: .semibold))
+                    Text("Aa").font(.yy(size: 14, weight: .semibold))
                 }
             }
-            .foregroundStyle(on ? accent : ink)
-            .frame(width: 34, height: 26)
-            .background(on ? soft : .clear, in: .capsule)
+            .foregroundStyle(on ? accent : ink.opacity(hovering ? 1.0 : 0.82))
+            .frame(width: MacToolbar.toolWidth, height: MacToolbar.toolHeight)
+            .background(on ? soft : (hovering ? ink.opacity(0.06) : .clear), in: .capsule)
             .animation(YYMotion.quick, value: on)
+            .animation(YYMotion.quick, value: hovering)
             .contentShape(.capsule)
         }
         .buttonStyle(.plain)
+        .onHover { hovering = $0 }
         .accessibilityLabel(title)
         .accessibilityAddTraits(on ? .isSelected : [])
         .help(help)
@@ -199,7 +226,7 @@ struct GlassTool: View {
 }
 
 /// 书架 at the top left, the system's own toolbar button in Liquid Glass, or a
-/// frosted capsule.
+/// frosted capsule aligned to the 36pt topbar height.
 struct ShelfButtonToolbar: ToolbarContent {
     let liquid: Bool
     let ink: Color
@@ -219,23 +246,39 @@ struct ShelfButtonToolbar: ToolbarContent {
             }
         } else {
             ToolbarItem(placement: .navigation) {
-                Button(action: open) {
-                    HStack(spacing: 2) {
-                        Image(systemName: "chevron.left").font(.yy(size: 11, weight: .semibold))
-                        Text(title).font(.yy(size: 12))
-                    }
-                    .foregroundStyle(ink)
-                    .padding(.leading, 7)
-                    .padding(.trailing, 12)
-                    .frame(height: 30)
-                    .yyGlass(Capsule(), fill: glass, line: line, shadow: 0.06, radius: 7, liquid: false)
-                    .contentShape(.capsule)
-                }
-                .buttonStyle(.plain)
-                .help(String(localized: "回到\(title)"))
+                FrostedShelfButton(title: title, ink: ink, glass: glass, line: line, action: open)
             }
             .withoutGlass()
         }
+    }
+}
+
+private struct FrostedShelfButton: View {
+    let title: String
+    let ink: Color
+    let glass: Color
+    let line: Color
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: "chevron.left").font(.yy(size: 12.5, weight: .semibold))
+                Text(title).font(.yy(size: 13, weight: .medium))
+            }
+            .foregroundStyle(ink.opacity(hovering ? 1.0 : 0.88))
+            .padding(.leading, 10)
+            .padding(.trailing, 14)
+            .frame(height: MacToolbar.capsuleHeight)
+            .background(hovering ? ink.opacity(0.05) : .clear, in: .capsule)
+            .yyGlass(Capsule(), fill: glass, line: line, shadow: 0.06, radius: 7, liquid: false)
+            .animation(YYMotion.quick, value: hovering)
+            .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(String(localized: "回到\(title)"))
     }
 }
 

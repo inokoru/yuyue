@@ -33,23 +33,39 @@ struct RecapTopPill: View {
     let paper: YYPaper
     let action: () -> Void
 
+    #if os(macOS)
+    private static let pillHeight: CGFloat = MacToolbar.capsuleHeight
+    private static let horizontalPadding: CGFloat = 13
+    private static let itemSpacing: CGFloat = 5.5
+    private static let iconSize: CGFloat = 13.5
+    private static let titleSize: CGFloat = 13
+    private static let daysSize: CGFloat = 11.5
+    #else
+    private static let pillHeight: CGFloat = 32
+    private static let horizontalPadding: CGFloat = 11
+    private static let itemSpacing: CGFloat = 5
+    private static let iconSize: CGFloat = 11.5
+    private static let titleSize: CGFloat = 12
+    private static let daysSize: CGFloat = 11
+    #endif
+
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 5) {
+            HStack(spacing: Self.itemSpacing) {
                 Image(systemName: "clock.arrow.circlepath")
-                    .font(.yy(size: 11.5, weight: .semibold))
+                    .font(.yy(size: Self.iconSize, weight: .semibold))
                     .foregroundStyle(tint.accent)
                 Text("前情提要")
-                    .font(.yy(size: 12, weight: .medium))
+                    .font(.yy(size: Self.titleSize, weight: .medium))
                     .foregroundStyle(paper.ink)
                 Text("\(recap.days)天前")
-                    .font(.yy(size: 11))
+                    .font(.yy(size: Self.daysSize))
                     .monospacedDigit()
                     .foregroundStyle(paper.ink2)
             }
             .lineLimit(1)
-            .padding(.horizontal, 11)
-            .frame(height: 32)
+            .padding(.horizontal, Self.horizontalPadding)
+            .frame(height: Self.pillHeight)
             .yyGlass(
                 Capsule(),
                 fill: paper.glass,

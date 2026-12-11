@@ -133,7 +133,7 @@ struct MacPdfView: View {
 
     /// The tool capsule, as in a book's window.
     private var tools: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: MacToolbar.toolSpacing) {
             tool(String(localized: "目录"), "list.bullet", help: String(localized: "目录"), on: panel == .toc) { panel = panel == .toc ? nil : .toc }
             tool(String(localized: "笔记"), nil, asset: "tab-notes", help: String(localized: "划线和想法"), on: panel == .notes) { panel = panel == .notes ? nil : .notes }
             tool(String(localized: "书内搜索"), "magnifyingglass", help: String(localized: "书内搜索 ⌘F"), on: panel == .search) {
@@ -145,14 +145,15 @@ struct MacPdfView: View {
                 }
             }
             .keyboardShortcut("f", modifiers: .command)
+            GlassToolDivider(color: YYColor.line)
             tool(String(localized: "显示"), "doc.text.magnifyingglass", help: String(localized: "显示方式"), on: showShown) { showShown.toggle() }
                 .popover(isPresented: $showShown, arrowEdge: .bottom) {
                     ShowCard(model: model)
                         .presentationBackground(YYColor.card)
                 }
         }
-        .padding(.horizontal, 3)
-        .frame(height: 32)
+        .padding(.horizontal, MacToolbar.capsulePadX)
+        .frame(height: MacToolbar.capsuleHeight)
         .yyGlass(Capsule(), fill: YYColor.glass, line: YYColor.line, shadow: 0.06, radius: 7, interactive: true)
     }
 

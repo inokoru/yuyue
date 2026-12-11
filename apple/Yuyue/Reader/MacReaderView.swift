@@ -904,7 +904,7 @@ struct MacReaderView: View {
     /// What's open is in the paper's theme colour on a soft pad; the capsule is
     /// Liquid Glass or frosted.
     private var tools: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: MacToolbar.toolSpacing) {
             tool(model.isPlaying ? String(localized: "暂停") : String(localized: "朗读"), model.isPlaying ? "pause.fill" : "play.fill",
                  help: model.isPlaying ? String(localized: "暂停 空格") : String(localized: "朗读 空格"), on: model.isPlaying) { model.togglePlay() }
             tool(String(localized: "目录"), "list.bullet", help: String(localized: "目录、书签 ⌘⌥T"), on: panel == .toc) { panel = panel == .toc ? nil : .toc }
@@ -936,6 +936,7 @@ struct MacReaderView: View {
                 }
                 .background(YYViewAnchor(box: translateTriggerBox))
             }
+            GlassToolDivider(color: paper.line)
             tool(String(localized: "书伴"), "sparkle", help: String(localized: "书伴 ⌘J"), on: panel == .companion) { panel = panel == .companion ? nil : .companion }
             tool(String(localized: "笔记"), nil, asset: "tab-notes", help: String(localized: "笔记 ⌘⌥N"), on: panel == .notes) { panel = panel == .notes ? nil : .notes }
             tool(String(localized: "更多"), "ellipsis", help: String(localized: "更多控制"), on: moreShown) {
@@ -956,8 +957,8 @@ struct MacReaderView: View {
                     .presentationBackground(YYColor.card)
                 }
         }
-        .padding(.horizontal, 3)
-        .frame(height: 32)
+        .padding(.horizontal, MacToolbar.capsulePadX)
+        .frame(height: MacToolbar.capsuleHeight)
         .yyGlass(Capsule(), fill: paper.glass, line: paper.line, shadow: paper.isDark ? 0.3 : 0.06, radius: 7,
                  interactive: true, liquid: !paper.isEink)
         .accessibilityElement(children: .contain)
@@ -990,13 +991,13 @@ struct MacReaderView: View {
     private var searchField: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
-                .font(.yy(size: 12, weight: .medium))
+                .font(.yy(size: 13.5, weight: .medium))
                 .foregroundStyle(paper.ink2)
             TextField("书内搜索", text: $model.query)
                 .textFieldStyle(.plain)
                 .font(.yy(size: 13, weight: .semibold))
                 .focused($searchFocused)
-                .frame(width: 130)
+                .frame(width: 140)
                 .onSubmit { model.nextHit(forward: true) }
                 .onChange(of: model.query) { model.search() }
                 .onKeyPress(.escape) {
@@ -1024,15 +1025,15 @@ struct MacReaderView: View {
             Button { closeSearch() } label: {
                 Image(systemName: "xmark")
                     .accessibilityLabel(Text("结束搜索"))
-                    .font(.yy(size: 10, weight: .bold))
-                    .frame(width: 22, height: 22)
+                    .font(.yy(size: 10.5, weight: .bold))
+                    .frame(width: 24, height: 24)
                     .background(paper.line, in: .circle)
             }
             .buttonStyle(.plain)
             .help("收起 Esc")
         }
-        .padding(.horizontal, 10)
-        .frame(height: 30)
+        .padding(.horizontal, 12)
+        .frame(height: MacToolbar.capsuleHeight)
     }
 
     private func startSearch() {
