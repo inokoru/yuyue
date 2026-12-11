@@ -16,6 +16,7 @@ struct PodcastAddSheet: View {
     @State private var importingOPML = false
     @State private var importingAudio = false
     @State private var statusLine: String?
+    @State private var pickerError: String?
     @FocusState private var focused: Bool
 
     private var hub: PodcastHub { library.podcastHub }
@@ -120,7 +121,7 @@ struct PodcastAddSheet: View {
             )
             .padding(.horizontal, 20)
 
-            if let err = hub.addError {
+            if let err = pickerError ?? hub.addError {
                 Text(err)
                     .font(.yy(size: 11.5))
                     .foregroundStyle(YYColor.danger)
@@ -209,23 +210,43 @@ struct PodcastAddSheet: View {
             }
             focused = true
         }
-        .fileImporter(isPresented: $importingOPML, allowedContentTypes: [.xml, UTType(filenameExtension: "opml") ?? .xml]) { res in
-            if case .success(let url) = res {
+        .yyFilePicker(
+            isPresented: $importingOPML,
+            contentTypes: [.xml, UTType(filenameExtension: "opml") ?? .xml],
+            onPick: { url in
+                pickerError = nil
                 Task {
                     let count = await hub.importOPML(from: url)
-                    statusLine = String(localized: "已导入 \(count) 档播客订阅")
+                    #if os(iOS)
+                    Library.removeInboxCopy(url)
+                    #endif
+                    if count > 0 {
+                        statusLine = String(localized: "已导入 \(count) 档播客订阅")
+                    }
                 }
+            },
+            onFailure: { error in
+                pickerError = Library.message(for: error)
             }
-        }
-        .fileImporter(isPresented: $importingAudio, allowedContentTypes: [.audio]) { res in
-            if case .success(let url) = res {
+        )
+        .yyFilePicker(
+            isPresented: $importingAudio,
+            contentTypes: [.audio],
+            onPick: { url in
+                pickerError = nil
                 Task {
                     if let issue = await hub.importLocalAudio(from: url) {
                         statusLine = String(localized: "已将《\(issue.title)》放入收听台")
                     }
+                    #if os(iOS)
+                    Library.removeInboxCopy(url)
+                    #endif
                 }
+            },
+            onFailure: { error in
+                pickerError = Library.message(for: error)
             }
-        }
+        )
     }
 
     private var emptyHint: some View {

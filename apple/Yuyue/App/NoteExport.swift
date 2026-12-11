@@ -208,12 +208,16 @@ enum NoteExport {
     }
 
     static func setObsidianFolder(_ url: URL) {
+        try? chooseObsidianFolder(url)
+    }
+
+    static func chooseObsidianFolder(_ url: URL) throws {
         let on = url.startAccessingSecurityScopedResource()
         defer { if on { url.stopAccessingSecurityScopedResource() } }
         #if os(macOS)
-        let data = try? url.bookmarkData(options: .withSecurityScope)
+        let data = try url.bookmarkData(options: .withSecurityScope)
         #else
-        let data = try? url.bookmarkData()
+        let data = try DocumentPicker.makeFolderBookmark(for: url)
         #endif
         UserDefaults.standard.set(data, forKey: obsidianKey)
     }

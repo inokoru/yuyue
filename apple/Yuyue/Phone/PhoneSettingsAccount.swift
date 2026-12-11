@@ -105,10 +105,15 @@ struct PhoneSync: View {
         .navigationTitle("同步")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { sync.loadDevices() }
-        .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) { result in
-            guard case .success(let url) = result else { return }
-            do { try sync.choose(folder: url) } catch { library.alert = Library.message(for: error) }
-        }
+        .yyFolderPicker(
+            isPresented: $picking,
+            onPick: { url in
+                do { try sync.choose(folder: url) } catch { library.alert = Library.message(for: error) }
+            },
+            onFailure: { error in
+                library.alert = Library.message(for: error)
+            }
+        )
     }
 
     /// How it went and when, 立即同步, then every device and how long since it synced.

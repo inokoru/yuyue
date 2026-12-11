@@ -230,7 +230,7 @@ struct PhoneMoreFonts: View {
     @Environment(\.dismiss) private var dismiss
     @State private var kind: Kind = .song
     @State private var importing = false
-    @State private var failed = false
+    @State private var failureMessage: String?
     private var shelf: FontShelf { FontShelf.shared }
 
     enum Kind: CaseIterable, Identifiable {
@@ -331,8 +331,8 @@ struct PhoneMoreFonts: View {
                         }
                         .buttonStyle(.plain)
                     }
-                    if failed {
-                        Text("这个文件不是能用的字体").font(YYUI.font(10)).foregroundStyle(YYColor.danger)
+                    if let failureMessage {
+                        Text(failureMessage).font(YYUI.font(10)).foregroundStyle(YYColor.danger)
                             .frame(maxWidth: .infinity, alignment: kind == .mine && ids.isEmpty ? .center : .leading)
                             .padding(.horizontal, YYUI.s(10))
                     }
@@ -342,16 +342,23 @@ struct PhoneMoreFonts: View {
         }
         .padding(.horizontal, YYUI.s(16))
         .background(YYColor.bg)
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.font, UTType(filenameExtension: "ttf") ?? .font, UTType(filenameExtension: "otf") ?? .font]) { result in
-            guard case .success(let url) = result else { return }
-            if let id = shelf.add(file: url) {
-                failed = false
-                kind = .mine
-                choose(id)
-            } else {
-                failed = true
+        .yyFilePicker(
+            isPresented: $importing,
+            contentTypes: [.font, UTType(filenameExtension: "ttf") ?? .font, UTType(filenameExtension: "otf") ?? .font],
+            onPick: { url in
+                defer { Library.removeInboxCopy(url) }
+                if let id = shelf.add(file: url) {
+                    failureMessage = nil
+                    kind = .mine
+                    choose(id)
+                } else {
+                    failureMessage = String(localized: "这个文件不是能用的字体")
+                }
+            },
+            onFailure: { error in
+                failureMessage = Library.message(for: error)
             }
-        }
+        )
         .onAppear { kind = startKind }
     }
 

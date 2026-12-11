@@ -800,14 +800,16 @@ struct PaperEditor: View {
         .onAppear { preview() }
         // Closed without 完成 (a click outside the card, the sheet pulled down): as 取消.
         .onDisappear { onPreview(nil) }
-        .fileImporter(isPresented: $importingImage, allowedContentTypes: [.image]) { result in
-            switch result {
-            case .success(let url):
+        .yyFilePicker(
+            isPresented: $importingImage,
+            contentTypes: [.image],
+            onPick: { url in
                 importImage(from: url)
-            case .failure:
-                break
+            },
+            onFailure: { error in
+                failure = Library.message(for: error)
             }
-        }
+        )
         #if os(iOS)
         .photosPicker(isPresented: $showingPhotoPicker, selection: $pickedPhoto, matching: .images)
         .onChange(of: pickedPhoto) { _, item in
@@ -898,7 +900,12 @@ struct PaperEditor: View {
         loadingImage = true
         Task {
             let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            defer {
+                if scoped { url.stopAccessingSecurityScopedResource() }
+                #if os(iOS)
+                Library.removeInboxCopy(url)
+                #endif
+            }
             do {
                 let raw = try Data(contentsOf: url)
                 await applyImportedImageData(raw)

@@ -305,18 +305,26 @@ struct PodcastReaderView: View {
                         await hub.fetchRemoteTranscriptIfNeeded(for: cur)
                     }
                 }
-                .fileImporter(isPresented: $importingSubtitle, allowedContentTypes: Self.subtitleContentTypes) { res in
-                    if case .success(let url) = res {
+                .yyFilePicker(
+                    isPresented: $importingSubtitle,
+                    contentTypes: Self.subtitleContentTypes,
+                    onPick: { url in
                         Task {
                             let count = await hub.importSubtitle(from: url, for: issueID)
+                            #if os(iOS)
+                            Library.removeInboxCopy(url)
+                            #endif
                             if count > 0 {
                                 showToast(String(localized: "已导入字幕（共 \(count) 句），支持逐字逐行跟读"))
                             } else if let note = hub.lastNotice {
                                 showToast(note)
                             }
                         }
+                    },
+                    onFailure: { error in
+                        showToast(Library.message(for: error))
                     }
-                }
+                )
                 .onDisappear {
                     hub.stopVoiceInterrupt()
                     hub.stopSpeakingInterruptAnswer()

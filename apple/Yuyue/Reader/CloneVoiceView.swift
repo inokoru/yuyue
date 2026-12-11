@@ -138,16 +138,30 @@ struct CloneVoiceView: View {
         // The page's own head carries the title and 取消, as one card.
         .toolbar(.hidden)
         .navigationBarBackButtonHidden(true)
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.audio]) { result in
-            guard case .success(let url) = result else { return }
-            let ok = url.startAccessingSecurityScopedResource()
-            defer { if ok { url.stopAccessingSecurityScopedResource() } }
-            let ext = url.pathExtension.isEmpty ? "m4a" : url.pathExtension
-            let copy = FileManager.default.temporaryDirectory.appending(path: "yuyue-import-\(UUID().uuidString).\(ext)")
-            if (try? FileManager.default.copyItem(at: url, to: copy)) != nil {
-                evaluateRecording(copy, importedFile: true)
+        .yyFilePicker(
+            isPresented: $importing,
+            contentTypes: [.audio],
+            onPick: { url in
+                let ok = url.startAccessingSecurityScopedResource()
+                defer {
+                    if ok { url.stopAccessingSecurityScopedResource() }
+                    #if os(iOS)
+                    Library.removeInboxCopy(url)
+                    #endif
+                }
+                let ext = url.pathExtension.isEmpty ? "m4a" : url.pathExtension
+                let copy = FileManager.default.temporaryDirectory.appending(path: "yuyue-import-\(UUID().uuidString).\(ext)")
+                do {
+                    try FileManager.default.copyItem(at: url, to: copy)
+                    evaluateRecording(copy, importedFile: true)
+                } catch {
+                    failure = Library.message(for: error)
+                }
+            },
+            onFailure: { error in
+                failure = Library.message(for: error)
             }
-        }
+        )
         .yyNotice(
             String(localized: "保存失败"),
             message: failure ?? "",

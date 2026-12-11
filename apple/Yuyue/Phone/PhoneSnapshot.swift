@@ -61,10 +61,16 @@ struct PhoneSnapshot: View {
         .onReceive(NotificationCenter.default.publisher(for: .snapshotsChanged)) { note in
             if note.object as AnyObject? !== snapshots { Task { await snapshots.load() } }
         }
-        .fileImporter(isPresented: $picking, allowedContentTypes: [.yuyueSnapshot, .data]) { result in
-            guard case .success(let url) = result else { return }
-            open(url)
-        }
+        .yyFilePicker(
+            isPresented: $picking,
+            contentTypes: [.yuyueSnapshot, .data],
+            onPick: { url in
+                open(url)
+            },
+            onFailure: { error in
+                library.alert = Library.message(for: error)
+            }
+        )
         .sheet(isPresented: $exporting) { ReadingExportSheet(library: library) }
         .sheet(item: $importing) { SnapshotImportSheet(snapshots: snapshots, url: $0.url, info: $0.info) }
         .yyConfirm($confirming)
@@ -145,6 +151,7 @@ struct PhoneSnapshot: View {
     }
 
     private func open(_ url: URL) {
+        defer { Library.removeInboxCopy(url) }
         do {
             let (local, info) = try snapshots.preview(url)
             importing = Importing(url: local, info: info)

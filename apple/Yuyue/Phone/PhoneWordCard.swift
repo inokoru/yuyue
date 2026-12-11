@@ -318,10 +318,17 @@ struct PhoneMDictList: View {
             }
         }
         .onAppear(perform: reload)
-        .fileImporter(isPresented: $picking, allowedContentTypes: [UTType(filenameExtension: "mdx") ?? .data, UTType(filenameExtension: "css") ?? .text], allowsMultipleSelection: true) { result in
-            guard case .success(let urls) = result else { return }
-            Task { await add(urls) }
-        }
+        .yyFilePicker(
+            isPresented: $picking,
+            contentTypes: [UTType(filenameExtension: "mdx") ?? .data, UTType(filenameExtension: "css") ?? .text],
+            allowsMultipleSelection: true,
+            onPick: { urls in
+                Task { await add(urls) }
+            },
+            onFailure: { error in
+                failed = Library.message(for: error)
+            }
+        )
         .yyConfirm($confirming)
     }
 
@@ -340,6 +347,9 @@ struct PhoneMDictList: View {
     private func add(_ urls: [URL]) async {
         failed = nil
         let core = core
+        defer {
+            for url in urls { Library.removeInboxCopy(url) }
+        }
         let styles = urls.filter { $0.pathExtension.lowercased() == "css" }
         let dictionaries = urls.filter { $0.pathExtension.lowercased() == "mdx" }
         for url in dictionaries {

@@ -107499,6 +107499,118 @@
           }
         }
       }
+    },
+    "已设置自动导入文件夹" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto-import folder set"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已設定自動匯入資料夾"
+          }
+        }
+      }
+    },
+    "所选内容里没有可导入的电子书或音频文件" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No importable e-books or audio files found in selection"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所選內容裡沒有可匯入的電子書或音訊檔案"
+          }
+        }
+      }
+    },
+    "无法打开系统文件选择器，请重试" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't open the system file picker. Please try again."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法開啟系統檔案選擇器，請重試"
+          }
+        }
+      }
+    },
+    "无法获得该文件夹的访问权限，请重新选择或换用其他目录" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't access that folder. Please select it again or choose another folder."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法取得該資料夾的存取權限，請重新選擇或換用其他目錄"
+          }
+        }
+      }
+    },
+    "未获取到所选文件，请重试" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't receive the selected file. Please try again."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未取得所選檔案，請重試"
+          }
+        }
+      }
+    },
+    "没有权限读取这个文件，请重新从「导入」选择" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No permission to read this file. Please choose it again from Import."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "沒有權限讀取這個檔案，請重新從「匯入」選擇"
+          }
+        }
+      }
+    },
+    "这本书已在书架上" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This book is already on your shelf"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這本書已在書架上"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

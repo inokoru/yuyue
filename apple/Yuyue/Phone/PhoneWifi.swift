@@ -306,14 +306,26 @@ struct PhoneWatchedFolder: View {
         }
         .navigationTitle("自动导入文件夹")
         .navigationBarTitleDisplayMode(.inline)
-        .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) { result in
-            guard case .success(let url) = result else { return }
-            working = true
-            Task {
-                do { try await library.watched.choose(url, into: library) } catch { library.alert = Library.message(for: error) }
-                working = false
+        .yyFolderPicker(
+            isPresented: $picking,
+            onPick: { url in
+                working = true
+                Task {
+                    do {
+                        let summary = try await library.watched.choose(url, into: library)
+                        if summary.imported == 0, summary.failures == 0, summary.alreadyExisted == 0 {
+                            library.note(icon: "folder", String(localized: "已设置自动导入文件夹"), summary.folderName)
+                        }
+                    } catch {
+                        library.alert = Library.message(for: error)
+                    }
+                    working = false
+                }
+            },
+            onFailure: { error in
+                library.alert = Library.message(for: error)
             }
-        }
+        )
     }
 }
 #endif

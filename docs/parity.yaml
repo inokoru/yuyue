@@ -50,6 +50,7 @@ features:
           - conformance:10-markdown-reading
           - conformance:01-import-and-dedup
           - apple:YuyueSnapshotTests/ConformanceTests.swift::ConformanceTests
+          - apple:YuyueSnapshotTests/DocumentPickerTests.swift::DocumentPickerTests
           - midscene:01-empty-shelf-and-import.yaml
       android:
         status: done

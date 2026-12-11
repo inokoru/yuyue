@@ -756,6 +756,22 @@ final class Library {
     /// What 导入 can pick: books, or a folder of them.
     static let importTypes: [UTType] = [.epub, .yuyueSnapshot, .pdf, .plainText, .folder, .audio, .zip] + ["md", "markdown", "mobi", "azw3", "azw", "prc", "aax", "aa"].compactMap { UTType(filenameExtension: $0) }
 
+    #if os(iOS)
+    /// File-only content types for iOS `UIDocumentPickerViewController(..., asCopy: true)`.
+    /// Excludes `.folder`, which UIKit forbids alongside `asCopy: true`.
+    static let iOSImportTypes: [UTType] = DocumentPicker.sanitizedFileContentTypes(
+        [.epub, .yuyueSnapshot, .pdf, .plainText, .audio, .zip]
+            + ["md", "markdown", "mobi", "azw3", "azw", "prc", "aax", "aa", "m4b", "txt"].compactMap { UTType(filenameExtension: $0) }
+    )
+    #endif
+
+    struct ImportOutcome: Sendable {
+        var imported: Int = 0
+        var alreadyExisted: Int = 0
+        var failures: Int = 0
+        var failedURLs: Set<URL> = []
+    }
+
     #if os(macOS)
     /// What 关联原文件… can pick on macOS: books, `.zip` novel archives, or a folder of them.
     static let linkTypes: [UTType] = [.epub, .pdf, .plainText, .folder, .zip] + ["md", "markdown", "mobi", "azw3", "azw", "prc"].compactMap { UTType(filenameExtension: $0) }
@@ -763,6 +779,7 @@ final class Library {
 
     /// Imports the files, into the collection when given; `folder` names the watched folder
     /// they came from; `resourceDir` authorizes relative local resources (e.g. Markdown images).
+    @discardableResult
     func importFiles(
         _ urls: [URL],
         into collection: String? = nil,
@@ -771,7 +788,15 @@ final class Library {
         linkSource: Bool = false,
         coveredByWatchedScope: Bool = false,
         source: String = "file_picker"
-    ) async {
+    ) async -> ImportOutcome {
+        if urls.isEmpty {
+            #if os(iOS)
+            if folder == nil {
+                alert = DocumentPickerError.emptySelection.localizedDescription
+            }
+            #endif
+            return ImportOutcome()
+        }
         importing += 1
         defer { importing -= 1 }
         #if os(macOS)
@@ -793,6 +818,7 @@ final class Library {
         var archivedBooks: [URL] = []
         var linkedZipItems: [(archiveURL: URL, entry: BookArchiveEntry, coveredByFolder: Bool)] = []
         var archiveFailures: [(name: String, reason: String)] = []
+        var failedURLs: Set<URL> = []
         var archiveScratch: [URL] = []
         defer { for dir in archiveScratch { try? FileManager.default.removeItem(at: dir) } }
         #if os(iOS)
@@ -857,6 +883,7 @@ final class Library {
             } catch {
                 try? FileManager.default.removeItem(at: scratch)
                 archiveFailures.append((z.lastPathComponent, Self.message(for: error)))
+                failedURLs.insert(z)
                 incoming.removeAll { $0 == z }
             }
         }
@@ -916,9 +943,7 @@ final class Library {
         var failures = archiveFailures.map { "\($0.name)：\($0.reason)" }
         var imported: [BookSummary] = []
         var importNotices: [String] = []
-        #if os(iOS)
         var alreadyExisted = 0
-        #endif
         #if os(macOS)
         var linkedBookmarks: [(url: URL, bookID: String)] = []
         #endif
@@ -989,9 +1014,7 @@ final class Library {
                 }
                 if !had.insert(book.id).inserted {
                     setImport(row, .already(book.id))
-                    #if os(iOS)
                     alreadyExisted += 1
-                    #endif
                 } else {
                     imported.append(book)
                     AirTraffic.trackBookImported(
@@ -1003,6 +1026,7 @@ final class Library {
                 }
             } catch {
                 failures.append("\(item.displayName)：\(Self.message(for: error))")
+                failedURLs.insert(scopeURL)
                 setImport(row, .failed(Self.message(for: error)))
             }
             if scoped { scopeURL.stopAccessingSecurityScopedResource() }
@@ -1027,10 +1051,10 @@ final class Library {
         if !imported.isEmpty || failures.isEmpty {
             for archive in unpackedArchives { Self.removeInboxCopy(archive) }
         }
-        let existingSummary = !archivedBooks.isEmpty && alreadyExisted > 0
+        let archiveExistingSummary = !archivedBooks.isEmpty && alreadyExisted > 0
             ? String(localized: "已存在 \(alreadyExisted) 本") : nil
         if !failures.isEmpty {
-            if let existingSummary { failures.insert(existingSummary, at: 0) }
+            if let archiveExistingSummary { failures.insert(archiveExistingSummary, at: 0) }
             if !archivedBooks.isEmpty, !imported.isEmpty {
                 failures.insert(String(localized: "已导入 \(imported.count) 本书"), at: 0)
             }
@@ -1038,27 +1062,49 @@ final class Library {
         } else if !imported.isEmpty {
             let first = imported[0]
             let title = folder != nil ? String(localized: "导入了 \(imported.count) 本") : imported.count == 1 ? String(localized: "已导入《\(first.title)》") : String(localized: "已导入 \(imported.count) 本书")
-            let detail = importNotices.first ?? existingSummary ?? folder.map { String(localized: "来自“\($0)”文件夹") } ?? String(localized: "在书架最前面")
+            let detail = importNotices.first ?? archiveExistingSummary ?? folder.map { String(localized: "来自“\($0)”文件夹") } ?? String(localized: "在书架最前面")
             show(Toast(icon: folder != nil ? "folder" : "plus", title: title, detail: detail) { [weak self] in
                 for book in imported { try? self?.core.deleteBook(id: book.id) }
                 self?.reload()
             })
         } else if let firstNotice = importNotices.first {
             note(icon: "doc.text", firstNotice, "")
-        } else if let existingSummary {
-            note(icon: "checkmark", existingSummary, "")
+        } else if alreadyExisted > 0 {
+            let title = alreadyExisted == 1 && archivedBooks.isEmpty
+                ? String(localized: "这本书已在书架上")
+                : String(localized: "已存在 \(alreadyExisted) 本")
+            note(icon: "checkmark", title, "")
+        } else if folder == nil, recordings.isEmpty, openedSnapshot == nil {
+            alert = String(localized: "所选内容里没有可导入的电子书或音频文件")
         }
         #endif
+        return ImportOutcome(
+            imported: imported.count,
+            alreadyExisted: alreadyExisted,
+            failures: failures.count,
+            failedURLs: failedURLs
+        )
     }
 
     #if os(iOS)
-    /// iOS copies shared files to Documents/Inbox; the library keeps its own copy.
-    nonisolated private static func removeInboxCopy(_ url: URL) {
+    /// iOS copies shared files into `Documents/Inbox` and `UIDocumentPickerViewController(..., asCopy: true)`
+    /// copies picked files into `tmp/<bundle>-Inbox`; the library keeps its own copy, so remove those staging copies.
+    nonisolated static func removeInboxCopy(_ url: URL) {
         let fm = FileManager.default
-        guard let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
-        let inbox = docs.appending(path: "Inbox", directoryHint: .isDirectory).standardizedFileURL.path(percentEncoded: false)
-        if url.standardizedFileURL.path(percentEncoded: false).hasPrefix(inbox + "/") {
-            try? fm.removeItem(at: url)
+        let resolved = url.resolvingSymlinksInPath().standardizedFileURL
+        let path = resolved.path(percentEncoded: false)
+        if let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first {
+            let inbox = docs.appending(path: "Inbox", directoryHint: .isDirectory)
+                .resolvingSymlinksInPath().standardizedFileURL.path(percentEncoded: false)
+            if path.hasPrefix(inbox.hasSuffix("/") ? inbox : inbox + "/") {
+                try? fm.removeItem(at: resolved)
+                return
+            }
+        }
+        let tmp = fm.temporaryDirectory.resolvingSymlinksInPath().standardizedFileURL.path(percentEncoded: false)
+        let tmpPrefix = tmp.hasSuffix("/") ? tmp : tmp + "/"
+        if path.hasPrefix(tmpPrefix), resolved.deletingLastPathComponent().lastPathComponent.hasSuffix("-Inbox") {
+            try? fm.removeItem(at: resolved)
         }
     }
     #endif
@@ -1121,7 +1167,14 @@ final class Library {
             var copies: [URL] = []
             for url in files {
                 let copy = scratch.appending(path: url.lastPathComponent)
+                #if os(iOS)
+                try DocumentPicker.withCoordinatedRead(url) { coordinated in
+                    try FileManager.default.copyItem(at: coordinated, to: copy)
+                }
+                Self.removeInboxCopy(url)
+                #else
                 try FileManager.default.copyItem(at: url, to: copy)
+                #endif
                 copies.append(copy)
             }
             let folderName = files.count > 1 ? files[0].deletingLastPathComponent().lastPathComponent : nil
@@ -1374,41 +1427,61 @@ final class Library {
         fallbackCover: Data? = nil,
         linkSource: Bool = false
     ) async throws -> BookSummary {
-        if let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? NSNumber)?.int64Value, size == 0 {
-            throw CoreError.Empty
-        }
-        let url = URL(filePath: path)
-        let stem = url.deletingPathExtension().lastPathComponent
-        var book = if let resourceDir {
-            linkSource
-                ? try core.linkBookInDir(path: path, resourceDir: resourceDir)
-                : try core.importBookInDir(path: path, resourceDir: resourceDir)
-        } else {
-            linkSource
-                ? try core.linkBook(path: path)
-                : try core.importBook(path: path)
-        }
-        if book.format == .pdf {
-            return try Self.enrichPDF(core, book: book, url: url, fallbackTitle: fallbackTitle, fallbackAuthors: fallbackAuthors, fallbackCover: fallbackCover)
-        }
-        let needsTitle = fallbackTitle != nil && (book.title.isEmpty || book.title == stem)
-        let needsAuthors = !fallbackAuthors.isEmpty && book.authors.isEmpty
-        if needsTitle || needsAuthors {
-            let nextTitle = needsTitle ? (fallbackTitle ?? book.title) : book.title
-            let nextAuthors = needsAuthors ? fallbackAuthors : book.authors
-            if let edited = try? core.editBookInfo(book: book.id, title: nextTitle, authors: nextAuthors) {
-                book = edited
+        let inputURL = URL(filePath: path)
+        let performImport: (URL) throws -> BookSummary = { url in
+            let resolvedPath = url.path(percentEncoded: false)
+            if let size = (try? FileManager.default.attributesOfItem(atPath: resolvedPath)[.size] as? NSNumber)?.int64Value, size == 0 {
+                throw CoreError.Empty
             }
+            let stem = url.deletingPathExtension().lastPathComponent
+            var book = if let resourceDir {
+                linkSource
+                    ? try core.linkBookInDir(path: resolvedPath, resourceDir: resourceDir)
+                    : try core.importBookInDir(path: resolvedPath, resourceDir: resourceDir)
+            } else {
+                linkSource
+                    ? try core.linkBook(path: resolvedPath)
+                    : try core.importBook(path: resolvedPath)
+            }
+            if book.format == .pdf {
+                return try Self.enrichPDF(core, book: book, url: url, fallbackTitle: fallbackTitle, fallbackAuthors: fallbackAuthors, fallbackCover: fallbackCover)
+            }
+            let needsTitle = fallbackTitle != nil && (book.title.isEmpty || book.title == stem)
+            let needsAuthors = !fallbackAuthors.isEmpty && book.authors.isEmpty
+            if needsTitle || needsAuthors {
+                let nextTitle = needsTitle ? (fallbackTitle ?? book.title) : book.title
+                let nextAuthors = needsAuthors ? fallbackAuthors : book.authors
+                if let edited = try? core.editBookInfo(book: book.id, title: nextTitle, authors: nextAuthors) {
+                    book = edited
+                }
+            }
+            return book
         }
-        return book
+        #if os(iOS)
+        return try DocumentPicker.withCoordinatedRead(inputURL, performImport)
+        #else
+        return try performImport(inputURL)
+        #endif
     }
 
     @concurrent nonisolated private static func unzipAudiobook(_ core: YuyueCore, zip: String, into: String) async -> [String] {
-        (try? core.audiobookUnzip(path: zip, into: into)) ?? []
+        #if os(iOS)
+        return (try? DocumentPicker.withCoordinatedRead(URL(filePath: zip)) { coordinated in
+            try core.audiobookUnzip(path: coordinated.path(percentEncoded: false), into: into)
+        }) ?? []
+        #else
+        return (try? core.audiobookUnzip(path: zip, into: into)) ?? []
+        #endif
     }
 
     @concurrent nonisolated private static func unzipBooks(_ core: YuyueCore, zip: String, into: String) async throws -> BookArchive {
-        try core.unzipBooks(path: zip, into: into)
+        #if os(iOS)
+        return try DocumentPicker.withCoordinatedRead(URL(filePath: zip)) { coordinated in
+            try core.unzipBooks(path: coordinated.path(percentEncoded: false), into: into)
+        }
+        #else
+        return try core.unzipBooks(path: zip, into: into)
+        #endif
     }
 
     @concurrent nonisolated private static func inspectBookArchive(_ core: YuyueCore, zip: String) async throws -> BookArchiveEntries {
@@ -1455,6 +1528,13 @@ final class Library {
         }
         if isOutOfSpace(error) { return String(localized: "存储空间不足，请清理空间后重试") }
         if let lost = offline(error) { return lost }
+        if isPermissionDenied(error) {
+            #if os(iOS)
+            return String(localized: "没有权限读取这个文件，请重新从「导入」选择")
+            #else
+            return String(localized: "没有权限读这个文件，从访达拖进来或用“导入”选一次就行")
+            #endif
+        }
         guard let error = error as? CoreError else { return error.localizedDescription }
         switch error {
         case .Unsupported: return String(localized: "不支持这种文件，目前能打开 EPUB、PDF、MOBI、AZW3、TXT、MD")
@@ -1462,7 +1542,12 @@ final class Library {
         case .Empty: return String(localized: "这个文件是空的，里面没有内容")
         case .TooLarge: return String(localized: "这本书太大了，读不进来")
         case .PasswordProtected: return String(localized: "此压缩包受密码保护，无法打开")
-        case .PermissionDenied: return String(localized: "没有权限读这个文件，从访达拖进来或用“导入”选一次就行")
+        case .PermissionDenied:
+            #if os(iOS)
+            return String(localized: "没有权限读取这个文件，请重新从「导入」选择")
+            #else
+            return String(localized: "没有权限读这个文件，从访达拖进来或用“导入”选一次就行")
+            #endif
         case .OutOfSpace: return String(localized: "磁盘空间不足，请清理空间后重新导入")
         case .BadBook: return String(localized: "无法读取此书，文件可能已损坏或格式不匹配")
         case .NotFound: return String(localized: "找不到此书文件，可能已被移动或删除。请从书架移除后重新导入。")
@@ -1476,6 +1561,21 @@ final class Library {
         if e.domain == NSCocoaErrorDomain, e.code == NSFileWriteOutOfSpaceError { return true }
         if e.domain == NSPOSIXErrorDomain, e.code == Int(ENOSPC) { return true }
         if let under = e.userInfo[NSUnderlyingErrorKey] as? Error { return isOutOfSpace(under) }
+        return false
+    }
+
+    /// Permission denied from Cocoa/FileCoordinator/POSIX, whichever layer wrapped it.
+    static func isPermissionDenied(_ error: Error) -> Bool {
+        let e = error as NSError
+        if e.domain == NSCocoaErrorDomain,
+           e.code == NSFileReadNoPermissionError || e.code == NSFileWriteNoPermissionError {
+            return true
+        }
+        if e.domain == NSPOSIXErrorDomain,
+           e.code == Int(EACCES) || e.code == Int(EPERM) {
+            return true
+        }
+        if let under = e.userInfo[NSUnderlyingErrorKey] as? Error { return isPermissionDenied(under) }
         return false
     }
 

@@ -756,7 +756,7 @@ final class Sync {
         #if os(macOS)
         let data = try url.bookmarkData(options: .withSecurityScope)
         #else
-        let data = try url.bookmarkData()
+        let data = try DocumentPicker.makeFolderBookmark(for: url)
         #endif
         let targetChanged = method != .icloud || previousFolder != url.standardizedFileURL
         UserDefaults.standard.set(data, forKey: Keys.folder)

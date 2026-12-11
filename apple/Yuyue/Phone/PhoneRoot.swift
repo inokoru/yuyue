@@ -147,6 +147,7 @@ struct PhoneRoot: View {
             .presentationBackground(YYColor.bg)
         }
         .onOpenURL { url in
+            DocumentPicker.logger.notice("onOpenURL received: \(url.lastPathComponent, privacy: .public)")
             Task { await library.importFiles([url], source: "share_in") }
         }
         // One place for every tab: 书架, 我的 › 书库来源, 数据快照….
@@ -170,9 +171,17 @@ struct PhoneRoot: View {
                       set: { if !$0 { (library.nowPlaying as? AudiobookPlayer)?.failure = nil } }
                   ))
         .bookBlocked(library) { importing = true }
-        .fileImporter(isPresented: $importing, allowedContentTypes: Library.importTypes, allowsMultipleSelection: true) { result in
-            if case .success(let urls) = result { Task { await library.importFiles(urls) } }
-        }
+        .yyFilePicker(
+            isPresented: $importing,
+            contentTypes: Library.iOSImportTypes,
+            allowsMultipleSelection: true,
+            onPick: { urls in
+                Task { await library.importFiles(urls) }
+            },
+            onFailure: { error in
+                library.alert = Library.message(for: error)
+            }
+        )
         .onChange(of: phase, initial: true) { _, now in
             if now == .active {
                 PaperAppearance.shared.syncFromRoot(scheme: scheme, mode: mode)

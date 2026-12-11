@@ -19,9 +19,14 @@ struct PhoneShelf: View {
     @State private var importerShown = false
     @State private var feedbackShown = false
     @State private var importShown = false
+    @State private var pendingImportAction: PendingImportAction?
     @State private var wifiShown = false
     @State private var remoteShown = false
     @State private var watchShown = false
+
+    private enum PendingImportAction {
+        case files, wifi, remote, watch
+    }
     /// The places panel, and whether it grew out of the title or the chip.
     @State private var panelFrom: PanelFrom?
     /// The title and the chip, in global coordinates, for the panel to grow out of.
@@ -246,26 +251,41 @@ struct PhoneShelf: View {
         .sheet(isPresented: $feedbackShown) {
             FeedbackForm { feedbackShown = false }
         }
-        .sheet(isPresented: $importShown) {
+        .sheet(isPresented: $importShown, onDismiss: {
+            guard let action = pendingImportAction else { return }
+            pendingImportAction = nil
+            switch action {
+            case .files: importerShown = true
+            case .wifi: wifiShown = true
+            case .remote: remoteShown = true
+            case .watch: watchShown = true
+            }
+        }) {
             PhoneImportSheet(watching: library.watched.name) {
+                pendingImportAction = .files
                 importShown = false
-                importerShown = true
             } overWifi: {
+                pendingImportAction = .wifi
                 importShown = false
-                wifiShown = true
             } remote: {
+                pendingImportAction = .remote
                 importShown = false
-                remoteShown = true
             } watch: {
+                pendingImportAction = .watch
                 importShown = false
-                watchShown = true
             }
         }
-        .fileImporter(isPresented: $importerShown, allowedContentTypes: Library.importTypes, allowsMultipleSelection: true) { result in
-            if case .success(let urls) = result {
+        .yyFilePicker(
+            isPresented: $importerShown,
+            contentTypes: Library.iOSImportTypes,
+            allowsMultipleSelection: true,
+            onPick: { urls in
                 Task { await library.importFiles(urls, into: currentCollection) }
+            },
+            onFailure: { error in
+                library.alert = Library.message(for: error)
             }
-        }
+        )
         .overlay { placesLayer }
         .yyPrompt(String(localized: "新建合集"), message: String(localized: "输入合集名称，创建后可把书籍加入合集。"),
                   text: $newName, prompt: String(localized: "合集名称"), isPresented: $naming,

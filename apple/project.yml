@@ -108,6 +108,7 @@ targets:
           - UIInterfaceOrientationLandscapeRight
         # Opened files are read where they are (security-scoped) and copied into the library.
         LSSupportsOpeningDocumentsInPlace: true
+        UISupportsDocumentBrowser: false
         # 数据快照 are kept in Documents, which 文件 shows as 语阅.
         UIFileSharingEnabled: true
         # Wi‑Fi 传书: a computer's browser on the same Wi‑Fi sends books to the phone.
@@ -129,7 +130,7 @@ targets:
           - CFBundleTypeName: Text
             CFBundleTypeRole: Viewer
             LSHandlerRank: Alternate
-            LSItemContentTypes: [public.plain-text]
+            LSItemContentTypes: [public.plain-text, public.text, public.utf8-plain-text]
           - CFBundleTypeName: Markdown
             CFBundleTypeRole: Viewer
             LSHandlerRank: Alternate
@@ -146,6 +147,10 @@ targets:
             CFBundleTypeRole: Viewer
             LSHandlerRank: Alternate
             LSItemContentTypes: [public.audio]
+          - CFBundleTypeName: ZIP
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [public.zip-archive]
           - CFBundleTypeName: 语阅快照
             CFBundleTypeRole: Editor
             LSHandlerRank: Owner

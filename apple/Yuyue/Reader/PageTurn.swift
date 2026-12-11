@@ -1586,15 +1586,17 @@ struct CustomPageTurnSoundSheet: View {
         .frame(width: 410, height: draft != nil ? 336 : (store.items.isEmpty ? 350 : 450))
         .paperWindow()
         #endif
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.audio]) { result in
-            switch result {
-            case .success(let url):
+        .yyFilePicker(
+            isPresented: $importing,
+            contentTypes: [.audio],
+            onPick: { url in
                 let stem = url.deletingPathExtension().lastPathComponent
                 importAudio(from: url, defaultName: stem, fromFile: true)
-            case .failure:
-                break
+            },
+            onFailure: { error in
+                errorMessage = Library.message(for: error)
             }
-        }
+        )
         .onDisappear {
             playTask?.cancel()
             draftPlayer?.stop()
@@ -2132,7 +2134,13 @@ struct CustomPageTurnSoundSheet: View {
         Task {
             defer {
                 processing = false
-                if deleteAfter { try? FileManager.default.removeItem(at: url) }
+                if deleteAfter {
+                    try? FileManager.default.removeItem(at: url)
+                } else {
+                    #if os(iOS)
+                    Library.removeInboxCopy(url)
+                    #endif
+                }
             }
             do {
                 let processed = try await CustomPageTurnSounds.processAudioFile(at: url)

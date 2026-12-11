@@ -95,6 +95,7 @@ struct PhoneNoteExport: View {
 /// One target's page: what the Mac shows in the right column for it.
 private struct PhoneExportTarget: View {
     let target: NoteExport.Target
+    @Environment(Library.self) private var library: Library?
 
     var body: some View {
         @Bindable var focus = NotesFocus.shared
@@ -105,11 +106,20 @@ private struct PhoneExportTarget: View {
         .scrollBounceBehavior(.basedOnSize)
         .background(YYColor.bg)
         .navigationBarTitleDisplayMode(.inline)
-        .fileImporter(isPresented: $focus.pickingFolder, allowedContentTypes: [.folder]) { result in
-            guard case .success(let url) = result else { return }
-            NoteExport.setObsidianFolder(url)
-            focus.tick &+= 1
-        }
+        .yyFolderPicker(
+            isPresented: $focus.pickingFolder,
+            onPick: { url in
+                do {
+                    try NoteExport.chooseObsidianFolder(url)
+                    focus.tick &+= 1
+                } catch {
+                    library?.alert = Library.message(for: error)
+                }
+            },
+            onFailure: { error in
+                library?.alert = Library.message(for: error)
+            }
+        )
     }
 }
 #endif
