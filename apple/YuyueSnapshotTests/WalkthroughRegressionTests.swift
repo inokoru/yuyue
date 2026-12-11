@@ -1188,6 +1188,78 @@ struct WalkthroughRegressionTests {
         #expect(fileS3 != fileDrama)
     }
 
+    @Test func `Fish Audio reference_id extraction, catalog pagination, and custom voice persistence`() {
+        #expect(CloudVoice.extractFishReferenceID("7f92f8afb8ec43bf81429cc1c9199cb1") == "7f92f8afb8ec43bf81429cc1c9199cb1")
+        #expect(CloudVoice.extractFishReferenceID("  \"my_speaker-01\"  ") == "my_speaker-01")
+        #expect(CloudVoice.extractFishReferenceID("reference_id=7f92f8afb8ec43bf81429cc1c9199cb1") == "7f92f8afb8ec43bf81429cc1c9199cb1")
+        #expect(CloudVoice.extractFishReferenceID("https://fish.audio/m/7f92f8afb8ec43bf81429cc1c9199cb1/") == "7f92f8afb8ec43bf81429cc1c9199cb1")
+        #expect(CloudVoice.extractFishReferenceID("https://fish.audio/zh-CN/m/abc123def456?from=discovery") == "abc123def456")
+        #expect(CloudVoice.extractFishReferenceID("https://fish.audio/app/model/model_42") == "model_42")
+        #expect(CloudVoice.extractFishReferenceID("https://api.fish.audio/model/m999") == "m999")
+        #expect(CloudVoice.extractFishReferenceID("https://example.com/tts?reference_id=custom_ref_9") == "custom_ref_9")
+        #expect(CloudVoice.extractFishReferenceID("   ") == "")
+        #expect(CloudVoice.extractFishReferenceID("has space id") == "")
+        #expect(CloudVoice.extractFishReferenceID("https://fish.audio/discovery") == "")
+
+        // Explicit has_more + total
+        let page1JSON = Data("""
+        {"total":120,"has_more":true,"items":[
+          {"_id":"a1","title":"旁白男声","type":"tts","state":"trained"},
+          {"_id":"a2","title":"NonTts","type":"svc","state":"trained"}
+        ]}
+        """.utf8)
+        let page1 = CloudVoice.parseFishVoicePage(from: page1JSON, owned: false, pageNumber: 1, pageSize: 50)
+        #expect(page1.total == 120)
+        #expect(page1.hasMore)
+        #expect(page1.items.count == 1)
+        #expect(page1.items[0][0] == "a1")
+
+        // Fallback hasMore via total when has_more omitted
+        let page3JSON = Data("""
+        {"total":120,"items":[{"_id":"a3","title":"清朗女声","type":"tts","state":"trained"}]}
+        """.utf8)
+        let page3 = CloudVoice.parseFishVoicePage(from: page3JSON, owned: false, pageNumber: 3, pageSize: 50)
+        #expect(!page3.hasMore)
+        #expect(page3.total == 120)
+
+        // Single voice detail parsing
+        let detailJSON = Data("""
+        {"_id":"ref_01","title":"温润书声","type":"tts","state":"trained"}
+        """.utf8)
+        let detail = CloudVoice.parseFishSingleVoiceItem(from: detailJSON, fallbackID: "fallback")
+        #expect(detail?.id == "ref_01")
+        #expect(detail?.title == "温润书声")
+        #expect(detail?.rejectedNonTTS == false)
+
+        let nonTtsJSON = Data("""
+        {"_id":"svc_01","title":"Sing","type":"svc","state":"trained"}
+        """.utf8)
+        #expect(CloudVoice.parseFishSingleVoiceItem(from: nonTtsJSON, fallbackID: "svc_01")?.rejectedNonTTS == true)
+
+        // Merge ordering & deduplication: default -> custom -> catalog
+        let mergedRows = CloudVoice.mergeFishVoiceRows(
+            custom: [["v2", "我的自定义 V2", "", "", ""], ["c1", "自定义 C1", "", "", ""]],
+            catalog: [["default", "Dup", "", "", ""], ["v1", "社区 V1", "", "", ""], ["v2", "社区 V2", "", "", ""]],
+            includeDefault: true
+        )
+        #expect(mergedRows.map(\.[0]) == ["default", "v2", "c1", "v1"])
+        #expect(mergedRows[1][1] == "我的自定义 V2")
+
+        // Persistence survives catalog refresh
+        let p = CloudVoice.Provider.fish
+        let oldCustom = UserDefaults.standard.array(forKey: p.customVoicesName)
+        defer {
+            if let oldCustom { UserDefaults.standard.set(oldCustom, forKey: p.customVoicesName) }
+            else { UserDefaults.standard.removeObject(forKey: p.customVoicesName) }
+        }
+        UserDefaults.standard.removeObject(forKey: p.customVoicesName)
+        CloudVoice.saveCustomFishVoice(for: p, id: "ref_alpha", name: "Alpha 声音")
+        CloudVoice.saveCustomFishVoice(for: p, id: "ref_beta", name: "Beta 声音")
+        #expect(CloudVoice.customFishVoices(for: p).map(\.id) == ["ref_beta", "ref_alpha"])
+        CloudVoice.removeCustomFishVoice(for: p, id: "ref_beta")
+        #expect(CloudVoice.customFishVoices(for: p).map(\.id) == ["ref_alpha"])
+    }
+
     // MARK: - #66 ModelDownload corrupt .part retry from byte 0 on last healthy fallback
 
     @Test func `ModelDownload retries healthy fallback source from byte 0 after corrupt part digest mismatch`() async throws {

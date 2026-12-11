@@ -312,6 +312,13 @@ private object ListeningFocus {
     }
 
     fun pick(v: BookVoice) {
+        if (v is CloudVoice &&
+            CloudVoice.isFishProvider(v.provider) &&
+            v.voiceID != "default" &&
+            CloudVoice.all().none { it.id == v.id }
+        ) {
+            CloudVoice.saveCustomFishVoice(v.provider, v.voiceID, v.name)
+        }
         val target = VoiceBook.entries.first { it == book }
         Player.saveVoicePreference(target.tag, v.id)
         SettingsLog.voiceNames[v.id] = v.name
@@ -634,6 +641,80 @@ fun VoiceSourcePage(id: String, openSettings: () -> Unit) {
     var linesOpen by remember { mutableStateOf(false) }
     var pickerOpen by remember { mutableStateOf(false) }
     var resumeTick by remember { mutableIntStateOf(0) }
+    val isFish = remember(id, version) { p != null && CloudVoice.isFishProvider(p) }
+    var fishSearchText by remember(id) { mutableStateOf("") }
+    var fishActiveQuery by remember(id) { mutableStateOf<String?>(null) }
+    var fishSearchResults by remember(id) { mutableStateOf<List<CloudVoice>>(emptyList()) }
+    var fishSearchPage by remember(id) { mutableIntStateOf(0) }
+    var fishSearchTotal by remember(id) { mutableIntStateOf(0) }
+    var fishSearchHasMore by remember(id) { mutableStateOf(false) }
+    var fishSearching by remember(id) { mutableStateOf(false) }
+    var fishSearchError by remember(id) { mutableStateOf<String?>(null) }
+    var fishLoadingMore by remember(id) { mutableStateOf(false) }
+    var fishLoadMoreError by remember(id) { mutableStateOf<String?>(null) }
+    var fishAddOpen by remember(id) { mutableStateOf(false) }
+    var fishRefInput by remember(id) { mutableStateOf("") }
+    var fishRefName by remember(id) { mutableStateOf("") }
+    var fishAddingRef by remember(id) { mutableStateOf(false) }
+    var fishAddError by remember(id) { mutableStateOf<String?>(null) }
+    var fishAddStatus by remember(id) { mutableStateOf<String?>(null) }
+
+    fun runFishSearch(query: String, page: Int, append: Boolean) {
+        val fp = p ?: return
+        val trimmed = query.trim()
+        if (trimmed.isEmpty() || fishSearching) return
+        fishActiveQuery = trimmed
+        fishSearching = true
+        fishSearchError = null
+        if (!append) {
+            fishSearchResults = emptyList()
+            fishSearchPage = 0
+            fishSearchTotal = 0
+            fishSearchHasMore = false
+        }
+        scope.launch {
+            val res = runCatching { CloudVoice.searchFishVoices(fp, trimmed, page) }
+            if (fishActiveQuery != trimmed) return@launch
+            res.onSuccess { r ->
+                fishSearchResults = if (append) {
+                    val seen = fishSearchResults.mapTo(HashSet()) { it.id }
+                    fishSearchResults + r.voices.filter { seen.add(it.id) }
+                } else {
+                    r.voices
+                }
+                fishSearchPage = r.pageNumber
+                fishSearchTotal = if (r.total > 0) r.total else fishSearchResults.size
+                fishSearchHasMore = r.hasMore
+                fishSearching = false
+            }.onFailure { e ->
+                fishSearching = false
+                fishSearchError = e.message ?: t("搜索失败")
+            }
+        }
+    }
+
+    fun submitFishRef() {
+        val fp = p ?: return
+        val raw = fishRefInput.trim()
+        if (raw.isEmpty() || fishAddingRef) return
+        fishAddingRef = true
+        fishAddError = null
+        fishAddStatus = null
+        val customName = fishRefName
+        scope.launch {
+            val res = runCatching { CloudVoice.addCustomFishVoice(fp, raw, customName) }
+            fishAddingRef = false
+            res.onSuccess { added ->
+                fishRefInput = ""
+                fishRefName = ""
+                fishAddStatus = t("已添加「%@」", added.name)
+                fishActiveQuery = null
+                version++
+            }.onFailure { e ->
+                fishAddError = e.message ?: t("添加失败")
+            }
+        }
+    }
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     androidx.compose.runtime.DisposableEffect(lifecycle) {
         var sawFirstResume = false
@@ -789,15 +870,300 @@ fun VoiceSourcePage(id: String, openSettings: () -> Unit) {
                     modifier = Modifier.padding(top = YY.s(10), bottom = YY.s(4)),
                 )
             }
+            if (isFish && p != null) {
+                Column(Modifier.fillMaxWidth().padding(top = YY.s(4), bottom = YY.s(6)), verticalArrangement = Arrangement.spacedBy(YY.s(6))) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(YY.s(6))) {
+                        Row(
+                            Modifier
+                                .weight(1f)
+                                .height(YY.s(32))
+                                .clip(RoundedCornerShape(YY.s(9)))
+                                .background(YY.c.card)
+                                .border(0.5.dp, YY.c.line, RoundedCornerShape(YY.s(9)))
+                                .padding(horizontal = YY.s(9)),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(YY.s(6)),
+                        ) {
+                            Icon(Icons.search, null, tint = YY.c.t3, modifier = Modifier.size(YY.s(13)))
+                            Box(Modifier.weight(1f)) {
+                                BasicTextField(
+                                    value = fishSearchText,
+                                    onValueChange = { fishSearchText = it },
+                                    singleLine = true,
+                                    textStyle = YY.font(11.5f).copy(color = YY.c.t1),
+                                    cursorBrush = SolidColor(YY.tint.accent),
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                    keyboardActions = KeyboardActions(onSearch = { runFishSearch(fishSearchText, 1, false) }),
+                                    decorationBox = { inner ->
+                                        if (fishSearchText.isEmpty()) Text(t("搜索 Fish 社区音色…"), style = YY.font(11.5f), color = YY.c.t3, maxLines = 1)
+                                        inner()
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                            if (fishSearchText.isNotEmpty() || fishActiveQuery != null) {
+                                Icon(
+                                    Icons.xmarkCircleFill,
+                                    contentDescription = t("清空搜索"),
+                                    tint = YY.c.t3,
+                                    modifier = Modifier.size(YY.s(14)).clickable {
+                                        fishSearchText = ""
+                                        fishActiveQuery = null
+                                        fishSearchResults = emptyList()
+                                        fishSearchError = null
+                                        fishSearchHasMore = false
+                                    },
+                                )
+                            }
+                            if (fishSearchText.trim().isNotEmpty()) {
+                                if (fishSearching) {
+                                    CircularProgressIndicator(Modifier.size(YY.s(12)), color = YY.c.t3, strokeWidth = 1.5.dp)
+                                } else {
+                                    Text(
+                                        t("搜索"),
+                                        style = YY.font(11f, FontWeight.SemiBold),
+                                        color = YY.tint.accent,
+                                        modifier = Modifier.clickable { runFishSearch(fishSearchText, 1, false) }.padding(horizontal = YY.s(2)),
+                                    )
+                                }
+                            }
+                        }
+                        Row(
+                            Modifier
+                                .height(YY.s(32))
+                                .clip(RoundedCornerShape(YY.s(9)))
+                                .background(YY.c.card)
+                                .border(0.5.dp, if (fishAddOpen) YY.c.t2.copy(alpha = 0.4f) else YY.c.line, RoundedCornerShape(YY.s(9)))
+                                .clickable {
+                                    fishAddOpen = !fishAddOpen
+                                    fishAddError = null
+                                    fishAddStatus = null
+                                }
+                                .padding(horizontal = YY.s(9)),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(YY.s(3)),
+                        ) {
+                            Icon(if (fishAddOpen) Icons.chevronUp else Icons.add, null, tint = if (fishAddOpen) YY.c.t1 else YY.c.t2, modifier = Modifier.size(YY.s(11)))
+                            Text("ID", style = YY.font(11f, FontWeight.Medium), color = if (fishAddOpen) YY.c.t1 else YY.c.t2)
+                        }
+                    }
+
+                    if (fishAddOpen) {
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(YY.s(10)))
+                                .background(YY.c.card)
+                                .border(0.5.dp, YY.c.line, RoundedCornerShape(YY.s(10)))
+                                .padding(YY.s(9)),
+                            verticalArrangement = Arrangement.spacedBy(YY.s(6)),
+                        ) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(YY.s(6))) {
+                                Box(
+                                    Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(YY.s(7)))
+                                        .background(YY.c.bg)
+                                        .border(0.5.dp, if (fishAddError != null) YY.c.danger else YY.c.line, RoundedCornerShape(YY.s(7)))
+                                        .padding(horizontal = YY.s(8), vertical = YY.s(6)),
+                                ) {
+                                    BasicTextField(
+                                        value = fishRefInput,
+                                        onValueChange = { fishRefInput = it },
+                                        singleLine = true,
+                                        textStyle = YY.font(11f).copy(color = YY.c.t1, fontFamily = FontFamily.Monospace),
+                                        cursorBrush = SolidColor(YY.tint.accent),
+                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                        keyboardActions = KeyboardActions(onDone = { submitFishRef() }),
+                                        decorationBox = { inner ->
+                                            if (fishRefInput.isEmpty()) Text(t("粘贴 reference_id 或 fish.audio/m/…"), style = YY.font(11f), color = YY.c.t3, maxLines = 1)
+                                            inner()
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                                Box(
+                                    Modifier
+                                        .clip(RoundedCornerShape(YY.s(7)))
+                                        .background(YY.c.ok.copy(alpha = 0.12f))
+                                        .clickable(enabled = !fishAddingRef && fishRefInput.trim().isNotEmpty()) { submitFishRef() }
+                                        .padding(horizontal = YY.s(10), vertical = YY.s(6)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (fishAddingRef) {
+                                        CircularProgressIndicator(Modifier.size(YY.s(12)), color = YY.c.ok, strokeWidth = 1.5.dp)
+                                    } else {
+                                        Text(t("添加"), style = YY.font(11f, FontWeight.SemiBold), color = YY.c.ok)
+                                    }
+                                }
+                            }
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(YY.s(7)))
+                                    .background(YY.c.bg)
+                                    .border(0.5.dp, YY.c.line, RoundedCornerShape(YY.s(7)))
+                                    .padding(horizontal = YY.s(8), vertical = YY.s(6)),
+                            ) {
+                                BasicTextField(
+                                    value = fishRefName,
+                                    onValueChange = { fishRefName = it },
+                                    singleLine = true,
+                                    textStyle = YY.font(11f).copy(color = YY.c.t1),
+                                    cursorBrush = SolidColor(YY.tint.accent),
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                    keyboardActions = KeyboardActions(onDone = { submitFishRef() }),
+                                    decorationBox = { inner ->
+                                        if (fishRefName.isEmpty()) Text(t("音色名称（可选，留空自动识别）"), style = YY.font(11f), color = YY.c.t3, maxLines = 1)
+                                        inner()
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                            if (fishAddError != null) {
+                                Text(fishAddError!!, style = YY.font(10f), color = YY.c.danger)
+                            } else if (fishAddStatus != null) {
+                                Text(fishAddStatus!!, style = YY.font(10f), color = YY.c.ok)
+                            }
+                        }
+                    }
+                }
+            }
+            val fishMeta = remember(id, version, voices?.size) { if (isFish && p != null) CloudVoice.fishCatalogMeta(p) else null }
             LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
-                val list = voices
-                if (list == null) item { Box(Modifier.fillMaxWidth().padding(YY.s(20)), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(YY.s(16)), color = YY.c.t3, strokeWidth = 1.5.dp) } }
-                else if (others.isEmpty()) item {
-                    Text(t("%@ 没有别的%@声音了", voiceSourceTitle(id), book.title), style = YY.font(10.5f), color = YY.c.t3, textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth().padding(top = YY.s(14)))
+                val activeQ = if (isFish) fishActiveQuery else null
+                if (activeQ != null && p != null) {
+                    item {
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = YY.s(4)),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                if (fishSearchTotal > 0) t("搜索「%@」· 共 %lld 个", activeQ, fishSearchTotal) else t("搜索「%@」", activeQ),
+                                style = YY.font(10.5f),
+                                color = YY.c.t3,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                t("返回全部"),
+                                style = YY.font(10.5f, FontWeight.Medium),
+                                color = YY.c.t2,
+                                modifier = Modifier.clickable {
+                                    fishSearchText = ""
+                                    fishActiveQuery = null
+                                    fishSearchResults = emptyList()
+                                    fishSearchError = null
+                                    fishSearchHasMore = false
+                                }.padding(start = YY.s(8), top = YY.s(2), bottom = YY.s(2)),
+                            )
+                        }
+                    }
+                    when {
+                        fishSearching && fishSearchResults.isEmpty() -> item {
+                            Box(Modifier.fillMaxWidth().padding(YY.s(20)), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(Modifier.size(YY.s(16)), color = YY.c.t3, strokeWidth = 1.5.dp)
+                            }
+                        }
+                        fishSearchError != null && fishSearchResults.isEmpty() -> item {
+                            Column(Modifier.fillMaxWidth().padding(vertical = YY.s(14)), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(YY.s(6))) {
+                                Text(fishSearchError!!, style = YY.font(10.5f), color = YY.c.danger, textAlign = TextAlign.Center)
+                                Text(t("重试"), style = YY.font(11f, FontWeight.SemiBold), color = YY.tint.accent, modifier = Modifier.clickable { runFishSearch(activeQ, 1, false) }.padding(YY.s(4)))
+                            }
+                        }
+                        fishSearchResults.isEmpty() -> item {
+                            Text(t("未找到匹配的 Fish 音色，也可点上方「+ ID」直接粘贴 reference_id"), style = YY.font(10.5f), color = YY.c.t3, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = YY.s(14)))
+                        }
+                        else -> {
+                            items(fishSearchResults, key = { "search:${it.id}" }) { v -> VoiceMessage(v, book, scope) }
+                            if (fishSearchError != null) {
+                                item {
+                                    Text(fishSearchError!!, style = YY.font(10f), color = YY.c.danger, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = YY.s(6)))
+                                }
+                            }
+                            if (fishSearchHasMore) {
+                                item {
+                                    Box(Modifier.fillMaxWidth().padding(vertical = YY.s(10)), contentAlignment = Alignment.Center) {
+                                        Row(
+                                            Modifier
+                                                .clip(RoundedCornerShape(YY.s(16)))
+                                                .background(YY.c.card)
+                                                .border(0.5.dp, YY.c.line, RoundedCornerShape(YY.s(16)))
+                                                .clickable(enabled = !fishSearching) { runFishSearch(activeQ, fishSearchPage + 1, true) }
+                                                .padding(horizontal = YY.s(14), vertical = YY.s(7)),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(YY.s(6)),
+                                        ) {
+                                            if (fishSearching) CircularProgressIndicator(Modifier.size(YY.s(12)), color = YY.c.t3, strokeWidth = 1.5.dp)
+                                            else Icon(Icons.arrowDownCircle, null, tint = YY.c.t1, modifier = Modifier.size(YY.s(13)))
+                                            Text(t("加载更多搜索结果"), style = YY.font(11f, FontWeight.Medium), color = YY.c.t1)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 } else {
-                    item { DayLine(t("%lld 位", others.size)) }
-                    items(others, key = { it.id }) { v -> VoiceMessage(v, book, scope) }
+                    val list = voices
+                    if (list == null) item { Box(Modifier.fillMaxWidth().padding(YY.s(20)), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(YY.s(16)), color = YY.c.t3, strokeWidth = 1.5.dp) } }
+                    else if (others.isEmpty()) item {
+                        Text(t("%@ 没有别的%@声音了", voiceSourceTitle(id), book.title), style = YY.font(10.5f), color = YY.c.t3, textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth().padding(top = YY.s(14)))
+                    } else {
+                        item { DayLine(t("%lld 位", others.size)) }
+                        items(others, key = { it.id }) { v -> VoiceMessage(v, book, scope) }
+                    }
+                    if (isFish && p != null && fishMeta != null) {
+                        if (fishMeta.hasMore) {
+                            item {
+                                Column(Modifier.fillMaxWidth().padding(vertical = YY.s(10)), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(YY.s(6))) {
+                                    Row(
+                                        Modifier
+                                            .clip(RoundedCornerShape(YY.s(16)))
+                                            .background(YY.c.card)
+                                            .border(0.5.dp, YY.c.line, RoundedCornerShape(YY.s(16)))
+                                            .clickable(enabled = !fishLoadingMore) {
+                                                fishLoadingMore = true
+                                                fishLoadMoreError = null
+                                                scope.launch {
+                                                    val res = runCatching { CloudVoice.loadMoreFishVoices(p) }
+                                                    fishLoadingMore = false
+                                                    res.onSuccess { version++ }
+                                                        .onFailure { e -> fishLoadMoreError = e.message ?: t("加载失败") }
+                                                }
+                                            }
+                                            .padding(horizontal = YY.s(14), vertical = YY.s(7)),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(YY.s(6)),
+                                    ) {
+                                        if (fishLoadingMore) CircularProgressIndicator(Modifier.size(YY.s(12)), color = YY.c.t3, strokeWidth = 1.5.dp)
+                                        else Icon(Icons.arrowDownCircle, null, tint = YY.c.t1, modifier = Modifier.size(YY.s(13)))
+                                        Text(t("加载更多社区音色"), style = YY.font(11f, FontWeight.Medium), color = YY.c.t1)
+                                        val loadedCount = voices?.size ?: 0
+                                        Text(
+                                            if (fishMeta.total > 0) "· $loadedCount / ${fishMeta.total}" else t("· 第 %lld 页", fishMeta.pageNumber + 1),
+                                            style = YY.font(10f),
+                                            color = YY.c.t3,
+                                        )
+                                    }
+                                    if (fishLoadMoreError != null) {
+                                        Text(fishLoadMoreError!!, style = YY.font(10f), color = YY.c.danger, textAlign = TextAlign.Center)
+                                    }
+                                }
+                            }
+                        } else if (fishMeta.total > 0) {
+                            item {
+                                Text(
+                                    t("已加载全部 %lld 个社区音色", fishMeta.total),
+                                    style = YY.font(10f),
+                                    color = YY.c.t3,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = YY.s(10)),
+                                )
+                            }
+                        }
+                    }
                 }
                 if (id == SYSTEM) item {
                     Text(t("可在系统「文字转语音」设置切换或下载更多语音引擎，返回后自动生效。"), style = YY.font(10f), color = YY.c.t3, textAlign = TextAlign.Center,
@@ -1343,10 +1709,14 @@ fun VoiceSourceSettings(id: String, back: () -> Unit) {
             YYNote(t("直接调用手机已配置的系统 TTS（如三星、一加自带或第三方语音引擎），无需下载额外模型。"))
         } else {
             var removing by remember { mutableStateOf(false) }
+            var fishTick by remember { mutableIntStateOf(0) }
             val inUse = listOf("zh", "en").any { Prefs.string("player.voice.$it").startsWith("cloud.${p.key}.") }
             PanelHeader(p.title, if (inUse) t("当前使用") else p.blurb, if (inUse) YY.c.ok else YY.c.t3) { SourceTile(p.key, 34f) }
-            KeyCard(p, connected = true) {}
+            KeyCard(p, connected = true) { fishTick++ }
             if (!p.isLocal && !p.isFreeOnline) YYNote(t("粘贴后自动验证，有效才会替换。"))
+            if (CloudVoice.isFishProvider(p)) {
+                FishCustomVoicesCard(p, externalTick = fishTick) { fishTick++ }
+            }
             DestructiveCard(if (p.isFreeOnline) t("隐藏 %@", p.title) else t("断开 %@", p.title)) { removing = true }
             if (removing) AlertDialog(
                 onDismissRequest = { removing = false },
@@ -1357,6 +1727,8 @@ fun VoiceSourceSettings(id: String, back: () -> Unit) {
                     TextButton({
                         Keys.delete(p.keyName)
                         Prefs.set(p.voicesName, null)
+                        Prefs.set(p.customVoicesName, null)
+                        Prefs.set(p.fishCatalogMetaName, null)
                         Prefs.set(p.availableModelsName, null)
                         Prefs.set(p.urlName, null)
                         Prefs.set(p.modelName, null)
@@ -1399,6 +1771,11 @@ private fun KeyCard(p: CloudVoice.Provider, connected: Boolean, changed: () -> U
     var editing by remember { mutableStateOf(!connected) }
     var checking by remember { mutableStateOf(false) }
     var outcome by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+    var fishLoadingMore by remember { mutableStateOf(false) }
+    var fishLoadMoreErr by remember { mutableStateOf<String?>(null) }
+    val fishMeta = remember(p, fishModelsVersion, outcome) {
+        if (connected && CloudVoice.isFishProvider(p)) CloudVoice.fishCatalogMeta(p) else null
+    }
     val scope = rememberCoroutineScope()
 
     if (p.isFreeOnline) {
@@ -1665,5 +2042,126 @@ private fun KeyCard(p: CloudVoice.Provider, connected: Boolean, changed: () -> U
                 }
             }
         }
+        if (fishMeta != null && fishMeta.hasMore) {
+            row {
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = YY.s(38)).clickable(enabled = !fishLoadingMore) {
+                        fishLoadingMore = true
+                        fishLoadMoreErr = null
+                        scope.launch {
+                            val res = runCatching { CloudVoice.loadMoreFishVoices(p) }
+                            fishLoadingMore = false
+                            res.onSuccess {
+                                fishModelsVersion++
+                                changed()
+                            }.onFailure { e ->
+                                fishLoadMoreErr = e.message ?: t("加载失败")
+                            }
+                        }
+                    },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(YY.s(8)),
+                ) {
+                    Icon(Icons.arrowDownCircle, null, tint = YY.c.t1, modifier = Modifier.size(YY.s(14)))
+                    Text(t("加载更多社区音色"), style = YY.font(11.5f), color = YY.c.t1, modifier = Modifier.weight(1f))
+                    when {
+                        fishLoadingMore -> CircularProgressIndicator(Modifier.size(12.dp), color = YY.c.t3, strokeWidth = 1.5.dp)
+                        fishLoadMoreErr != null -> Text(fishLoadMoreErr!!, style = YY.font(10f), color = YY.c.danger, maxLines = 2, textAlign = TextAlign.End)
+                        fishMeta.total > 0 -> Text("${CloudVoice.all().count { it.provider == p }} / ${fishMeta.total}", style = YY.font(10.5f), color = YY.c.t3)
+                        else -> Text(t("第 %lld 页", fishMeta.pageNumber + 1), style = YY.font(10.5f), color = YY.c.t3)
+                    }
+                }
+            }
+        }
     }
+}
+
+@Composable
+private fun FishCustomVoicesCard(p: CloudVoice.Provider, externalTick: Int = 0, onChanged: () -> Unit) {
+    var refInput by remember { mutableStateOf("") }
+    var nameInput by remember { mutableStateOf("") }
+    var adding by remember { mutableStateOf(false) }
+    var statusOK by remember { mutableStateOf<String?>(null) }
+    var errorText by remember { mutableStateOf<String?>(null) }
+    var listVersion by remember { mutableIntStateOf(0) }
+    val saved = remember(p, listVersion, externalTick) { CloudVoice.customFishVoices(p) }
+    val scope = rememberCoroutineScope()
+
+    fun submit() {
+        val raw = refInput.trim()
+        if (raw.isEmpty() || adding) return
+        adding = true
+        statusOK = null
+        errorText = null
+        val customName = nameInput
+        scope.launch {
+            val res = runCatching { CloudVoice.addCustomFishVoice(p, raw, customName) }
+            adding = false
+            res.onSuccess { added ->
+                refInput = ""
+                nameInput = ""
+                statusOK = t("已添加「%@」", added.name)
+                listVersion++
+                onChanged()
+            }.onFailure { e ->
+                errorText = e.message ?: t("添加失败")
+            }
+        }
+    }
+
+    Spacer(Modifier.height(YY.s(12)))
+    YYLabel(t("自定义音色（reference_id）"))
+    YYGroup {
+        row { YYField("ID", 44f) { Field(refInput, t("粘贴 reference_id 或 fish.audio/m/…")) { refInput = it } } }
+        row { YYField(t("名称"), 44f) { Field(nameInput, t("可选，留空自动获取")) { nameInput = it } } }
+        row {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = YY.s(38))
+                    .clickable(enabled = !adding && refInput.trim().isNotEmpty()) { submit() }
+                    .alpha(if (adding || refInput.trim().isNotEmpty()) 1f else 0.55f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(YY.s(8)),
+            ) {
+                Icon(Icons.add, null, tint = YY.c.ok, modifier = Modifier.size(YY.s(14)))
+                Text(t("添加自定义音色"), style = YY.font(11.5f), color = YY.c.ok, modifier = Modifier.weight(1f))
+                when {
+                    adding -> CircularProgressIndicator(Modifier.size(12.dp), color = YY.c.t3, strokeWidth = 1.5.dp)
+                    statusOK != null -> Text(statusOK!!, style = YY.font(10.5f), color = YY.c.ok, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+        saved.forEach { v ->
+            row {
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = YY.s(42)).padding(vertical = YY.s(4)),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(YY.s(8)),
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(v.name, style = YY.font(11.5f), color = YY.c.t1, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(v.id, style = YY.font(10f).copy(fontFamily = FontFamily.Monospace), color = YY.c.t3, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Icon(
+                        Icons.xmarkCircleFill,
+                        contentDescription = t("移除自定义音色"),
+                        tint = YY.c.t3,
+                        modifier = Modifier
+                            .size(YY.s(16))
+                            .clickable {
+                                CloudVoice.removeCustomFishVoice(p, v.id)
+                                statusOK = null
+                                listVersion++
+                                onChanged()
+                            },
+                    )
+                }
+            }
+        }
+    }
+    if (errorText != null) {
+        Text(errorText!!, style = YY.font(10.5f), color = YY.c.danger, modifier = Modifier.padding(top = YY.s(6), start = YY.s(4)))
+    }
+    YYNote(t("从 fish.audio 复制音色 reference_id 或详情页链接粘贴即可；刷新列表不会清除已添加的自定义音色。"))
 }

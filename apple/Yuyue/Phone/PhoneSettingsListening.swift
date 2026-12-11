@@ -463,8 +463,10 @@ private struct PhoneCloudConnected: View {
     @State private var region = CloudVoice.Provider.region
     @State private var connect = AutoConnect()
     @State private var check = AutoConnect()
+    @State private var fishTick = 0
 
     var body: some View {
+        let _ = fishTick
         VStack(alignment: .leading, spacing: 10) {
             PanelHeader(title: provider.title, detail: provider.inUse ? String(localized: "当前使用") : provider.account) {
                 ServiceTile(mark: .cloud(provider), size: 30)
@@ -545,13 +547,25 @@ private struct PhoneCloudConnected: View {
                         let r: String? = p == .azure ? region : nil
                         let a: String? = p == .volcengine ? UserDefaults.standard.string(forKey: CloudVoice.Provider.volcAppIDName) : nil
                         let m: String? = p == .fish ? CloudVoice.resolveFishTtsModel(for: p) : nil
-                        check.start("", delay: .zero) { try await p.tryKey(k, region: r, appID: a, model: m) } done: { changed() }
+                        check.start("", delay: .zero) { try await p.tryKey(k, region: r, appID: a, model: m) } done: { fishTick &+= 1; changed() }
+                    }
+                }
+                if CloudVoice.isFishProvider(provider) {
+                    FishLoadMoreRow(provider: provider) {
+                        fishTick &+= 1
+                        changed()
                     }
                 }
             }
             if editing {
                 AutoConnectStatus(connect: connect)
                 if case .idle = connect.phase, !provider.isLocal, !provider.isFreeOnline { PanelHint(String(localized: "粘贴后自动验证，有效才会替换。")) }
+            }
+            if CloudVoice.isFishProvider(provider) {
+                FishCustomVoicesSection(provider: provider) {
+                    fishTick &+= 1
+                    changed()
+                }
             }
         }
         .animation(YYMotion.standard, value: editing)

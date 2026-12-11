@@ -672,8 +672,29 @@ struct VoiceSourcePage: View {
     @State private var showingCloneSheet = false
     @State private var cloneDetailID: String?
     @State private var cloneRefresh = 0
+    @State private var fishSearchText = ""
+    @State private var fishActiveQuery: String?
+    @State private var fishSearchResults: [CloudVoice] = []
+    @State private var fishSearchPage = 0
+    @State private var fishSearchTotal = 0
+    @State private var fishSearchHasMore = false
+    @State private var fishSearching = false
+    @State private var fishSearchError: String?
+    @State private var fishLoadingMore = false
+    @State private var fishLoadMoreError: String?
+    @State private var fishAddOpen = false
+    @State private var fishRefInput = ""
+    @State private var fishRefName = ""
+    @State private var fishAddingRef = false
+    @State private var fishAddError: String?
+    @State private var fishAddStatus: String?
     @FocusState private var typing: Bool
     private var focus: ListeningFocus { .shared }
+
+    private var fishProvider: CloudVoice.Provider? {
+        if case .cloud(let p) = source, CloudVoice.isFishProvider(p) { return p }
+        return nil
+    }
 
     var body: some View {
         let _ = focus.tick
@@ -744,6 +765,11 @@ struct VoiceSourcePage: View {
                 }
                 .padding(.top, 4).padding(.bottom, 4)
             }
+            if let fp = fishProvider {
+                fishCatalogBar(provider: fp)
+                    .padding(.top, 4)
+                    .padding(.bottom, 6)
+            }
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
@@ -772,7 +798,9 @@ struct VoiceSourcePage: View {
                             .padding(.horizontal, 10)
                             .padding(.top, 4)
                         }
-                        if voices.isEmpty {
+                        if let fp = fishProvider, let activeQ = fishActiveQuery {
+                            fishSearchSection(provider: fp, query: activeQ, book: book)
+                        } else if voices.isEmpty {
                             Text("\(source.title) 没有别的\(book.title)声音了")
                                 .font(.yy(size: 11)).foregroundStyle(YYColor.t3).frame(maxWidth: .infinity).padding(.top, 8)
                         } else {
@@ -787,6 +815,9 @@ struct VoiceSourcePage: View {
                                     .id(v.id)
                                 }
                             }
+                            if let fp = fishProvider {
+                                fishPaginationFooter(provider: fp)
+                            }
                         }
                     }
                     .padding(.top, 8).padding(.bottom, 6)
@@ -796,7 +827,10 @@ struct VoiceSourcePage: View {
                 .scrollIndicators(.never)
                 .id(scrollKey(book))
                 .yyOnScrollOffsetPast(2) { scrolled = $0 }
-                .onChange(of: source) { _, _ in scrolled = false }
+                .onChange(of: source) { _, _ in
+                    scrolled = false
+                    resetFishState()
+                }
                 .onChange(of: book) { _, _ in scrolled = false }
                 .overlay(alignment: .top) {
                     if scrolled {
@@ -844,7 +878,10 @@ struct VoiceSourcePage: View {
             }
         }
         #if os(macOS)
-        .background(VoiceKeys { key($0, book: book, order: (current.map { [$0] } ?? []) + groups.flatMap(\.voices)) })
+        .background(VoiceKeys {
+            let list: [any Voice] = fishActiveQuery != nil ? fishSearchResults : groups.flatMap(\.voices)
+            return key($0, book: book, order: (current.map { [$0] } ?? []) + list)
+        })
         #endif
         .task(id: book) {
             await DailyQuote.shared.ensureToday(book.rawValue) {
@@ -950,6 +987,383 @@ struct VoiceSourcePage: View {
         focus.send(text, book: focus.book)
         draft = ""
         typing = false
+    }
+
+    private func resetFishState() {
+        fishSearchText = ""
+        fishActiveQuery = nil
+        fishSearchResults = []
+        fishSearchPage = 0
+        fishSearchTotal = 0
+        fishSearchHasMore = false
+        fishSearching = false
+        fishSearchError = nil
+        fishLoadingMore = false
+        fishLoadMoreError = nil
+        fishAddOpen = false
+        fishRefInput = ""
+        fishRefName = ""
+        fishAddingRef = false
+        fishAddError = nil
+        fishAddStatus = nil
+    }
+
+    private func runFishSearch(provider: CloudVoice.Provider, query: String, page: Int, append: Bool) {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !fishSearching else { return }
+        fishActiveQuery = trimmed
+        fishSearching = true
+        fishSearchError = nil
+        if !append {
+            fishSearchResults = []
+            fishSearchPage = 0
+            fishSearchTotal = 0
+            fishSearchHasMore = false
+        }
+        Task {
+            do {
+                let res = try await CloudVoice.searchFishVoices(for: provider, query: trimmed, pageNumber: page)
+                guard fishActiveQuery == trimmed else { return }
+                if append {
+                    var seen = Set(fishSearchResults.map(\.id))
+                    for v in res.voices where seen.insert(v.id).inserted {
+                        fishSearchResults.append(v)
+                    }
+                } else {
+                    fishSearchResults = res.voices
+                }
+                fishSearchPage = res.pageNumber
+                fishSearchTotal = res.total > 0 ? res.total : fishSearchResults.count
+                fishSearchHasMore = res.hasMore
+                fishSearching = false
+            } catch {
+                guard fishActiveQuery == trimmed else { return }
+                fishSearching = false
+                fishSearchError = error.localizedDescription
+            }
+        }
+    }
+
+    private func submitFishCustomRef(provider: CloudVoice.Provider) {
+        let raw = fishRefInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty, !fishAddingRef else { return }
+        fishAddingRef = true
+        fishAddError = nil
+        fishAddStatus = nil
+        let customName = fishRefName
+        Task {
+            do {
+                let added = try await CloudVoice.addCustomFishVoice(for: provider, rawInput: raw, customName: customName)
+                fishAddingRef = false
+                fishRefInput = ""
+                fishRefName = ""
+                fishAddStatus = String(localized: "已添加「\(added.name)」")
+                fishActiveQuery = nil
+                focus.reload()
+            } catch {
+                fishAddingRef = false
+                fishAddError = error.localizedDescription
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func fishCatalogBar(provider: CloudVoice.Provider) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.yy(size: 11))
+                        .foregroundStyle(YYColor.t3)
+                    TextField(String(localized: "搜索 Fish 社区音色…"), text: $fishSearchText)
+                        .textFieldStyle(.plain)
+                        .font(.yy(size: 12))
+                        .foregroundStyle(YYColor.t1)
+                        .onSubmit {
+                            runFishSearch(provider: provider, query: fishSearchText, page: 1, append: false)
+                        }
+                    if !fishSearchText.isEmpty || fishActiveQuery != nil {
+                        Button {
+                            fishSearchText = ""
+                            fishActiveQuery = nil
+                            fishSearchResults = []
+                            fishSearchError = nil
+                            fishSearchHasMore = false
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.yy(size: 12))
+                                .foregroundStyle(YYColor.t3)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(Text("清空搜索"))
+                    }
+                    if !fishSearchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Button {
+                            runFishSearch(provider: provider, query: fishSearchText, page: 1, append: false)
+                        } label: {
+                            if fishSearching {
+                                ProgressView().controlSize(.mini)
+                            } else {
+                                Text("搜索")
+                                    .font(.yy(size: 11, weight: .semibold))
+                                    .foregroundStyle(YYColor.t1)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(fishSearching)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 30)
+                .background(YYColor.card, in: .rect(cornerRadius: 9))
+                .ring(YYColor.line, radius: 9)
+
+                Button {
+                    withAnimation(YYMotion.standard) {
+                        fishAddOpen.toggle()
+                        fishAddError = nil
+                        fishAddStatus = nil
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: fishAddOpen ? "chevron.up" : "plus")
+                            .font(.yy(size: 10, weight: .semibold))
+                        Text("reference_id")
+                            .font(.yy(size: 11, weight: .medium))
+                    }
+                    .foregroundStyle(fishAddOpen ? YYColor.t1 : YYColor.t2)
+                    .padding(.horizontal, 10)
+                    .frame(height: 30)
+                    .background(YYColor.card, in: .rect(cornerRadius: 9))
+                    .ring(fishAddOpen ? YYColor.t2.opacity(0.4) : YYColor.line, radius: 9)
+                }
+                .buttonStyle(.plain)
+                .help(Text("手动添加自定义 reference_id 音色"))
+            }
+
+            if fishAddOpen {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        TextField(String(localized: "粘贴 reference_id 或 fish.audio/m/…"), text: $fishRefInput)
+                            .textFieldStyle(.plain)
+                            .font(.yy(size: 11.5, design: .monospaced))
+                            .foregroundStyle(YYColor.t1)
+                            .padding(.horizontal, 9)
+                            .frame(height: 28)
+                            .background(YYColor.bg, in: .rect(cornerRadius: 7))
+                            .ring(fishAddError != nil ? YYColor.danger : YYColor.line, radius: 7)
+                            .onSubmit { submitFishCustomRef(provider: provider) }
+
+                        Button {
+                            submitFishCustomRef(provider: provider)
+                        } label: {
+                            Group {
+                                if fishAddingRef {
+                                    ProgressView().controlSize(.mini)
+                                } else {
+                                    Text("添加")
+                                        .font(.yy(size: 11.5, weight: .semibold))
+                                        .foregroundStyle(YYColor.ok)
+                                }
+                            }
+                            .padding(.horizontal, 10)
+                            .frame(height: 28)
+                            .background(YYColor.ok.opacity(0.12), in: .rect(cornerRadius: 7))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(fishAddingRef || fishRefInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                    TextField(String(localized: "音色名称（可选，留空自动识别）"), text: $fishRefName)
+                        .textFieldStyle(.plain)
+                        .font(.yy(size: 11.5))
+                        .foregroundStyle(YYColor.t1)
+                        .padding(.horizontal, 9)
+                        .frame(height: 26)
+                        .background(YYColor.bg, in: .rect(cornerRadius: 7))
+                        .ring(YYColor.line, radius: 7)
+                        .onSubmit { submitFishCustomRef(provider: provider) }
+
+                    if let fishAddError {
+                        Text(fishAddError)
+                            .font(.yy(size: 10.5))
+                            .foregroundStyle(YYColor.danger)
+                    } else if let fishAddStatus {
+                        Text(fishAddStatus)
+                            .font(.yy(size: 10.5))
+                            .foregroundStyle(YYColor.ok)
+                    }
+                }
+                .padding(8)
+                .background(YYColor.card, in: .rect(cornerRadius: 10))
+                .ring(YYColor.line, radius: 10)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func fishSearchSection(provider: CloudVoice.Provider, query: String, book: VoiceBook) -> some View {
+        HStack(spacing: 8) {
+            Text(fishSearchTotal > 0
+                 ? String(localized: "搜索「\(query)」· 共 \(fishSearchTotal) 个")
+                 : String(localized: "搜索「\(query)」"))
+                .font(.yy(size: 11))
+                .foregroundStyle(YYColor.t3)
+                .lineLimit(1)
+            Spacer()
+            Button {
+                fishSearchText = ""
+                fishActiveQuery = nil
+                fishSearchResults = []
+                fishSearchError = nil
+                fishSearchHasMore = false
+            } label: {
+                Text("返回全部")
+                    .font(.yy(size: 11, weight: .medium))
+                    .foregroundStyle(YYColor.t2)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 10)
+        .padding(.top, 4)
+        .padding(.bottom, 6)
+
+        if fishSearching && fishSearchResults.isEmpty {
+            HStack {
+                Spacer()
+                ProgressView().controlSize(.small)
+                Spacer()
+            }
+            .padding(.vertical, 18)
+        } else if let err = fishSearchError, fishSearchResults.isEmpty {
+            VStack(spacing: 6) {
+                Text(err)
+                    .font(.yy(size: 11))
+                    .foregroundStyle(YYColor.danger)
+                    .multilineTextAlignment(.center)
+                Button(String(localized: "重试")) {
+                    runFishSearch(provider: provider, query: query, page: 1, append: false)
+                }
+                .buttonStyle(.plain)
+                .font(.yy(size: 11, weight: .semibold))
+                .foregroundStyle(YYColor.t1)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 14)
+        } else if fishSearchResults.isEmpty {
+            Text("未找到匹配的 Fish 音色，也可点上方「+ reference_id」直接添加")
+                .font(.yy(size: 11))
+                .foregroundStyle(YYColor.t3)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 16)
+        } else {
+            ForEach(fishSearchResults, id: \.id) { v in
+                VoiceMessage(voice: v, book: book)
+                    .id(v.id)
+            }
+            if let err = fishSearchError {
+                Text(err)
+                    .font(.yy(size: 10.5))
+                    .foregroundStyle(YYColor.danger)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 6)
+            }
+            if fishSearchHasMore {
+                HStack {
+                    Spacer()
+                    Button {
+                        runFishSearch(provider: provider, query: query, page: fishSearchPage + 1, append: true)
+                    } label: {
+                        HStack(spacing: 6) {
+                            if fishSearching {
+                                ProgressView().controlSize(.mini)
+                            } else {
+                                Image(systemName: "arrow.down.circle").font(.yy(size: 11))
+                            }
+                            Text("加载更多搜索结果")
+                                .font(.yy(size: 11.5, weight: .medium))
+                        }
+                        .foregroundStyle(YYColor.t1)
+                        .padding(.horizontal, 14)
+                        .frame(height: 30)
+                        .background(YYColor.card, in: .capsule)
+                        .ring(YYColor.line, radius: 15)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(fishSearching)
+                    Spacer()
+                }
+                .padding(.top, 10)
+                .padding(.bottom, 6)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func fishPaginationFooter(provider: CloudVoice.Provider) -> some View {
+        let meta = CloudVoice.fishCatalogMeta(for: provider)
+        if meta.hasMore {
+            VStack(spacing: 6) {
+                Button {
+                    guard !fishLoadingMore else { return }
+                    fishLoadingMore = true
+                    fishLoadMoreError = nil
+                    Task {
+                        do {
+                            _ = try await CloudVoice.loadMoreFishVoices(for: provider)
+                            fishLoadingMore = false
+                            focus.reload()
+                        } catch {
+                            fishLoadingMore = false
+                            fishLoadMoreError = error.localizedDescription
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        if fishLoadingMore {
+                            ProgressView().controlSize(.mini)
+                        } else {
+                            Image(systemName: "arrow.down.circle").font(.yy(size: 11))
+                        }
+                        Text("加载更多社区音色")
+                            .font(.yy(size: 11.5, weight: .medium))
+                        if meta.total > 0 {
+                            Text("· 已加载 \(provider.voiceCount) / \(meta.total)")
+                                .font(.yy(size: 10.5))
+                                .foregroundStyle(YYColor.t3)
+                        } else {
+                            Text("· 第 \(meta.pageNumber + 1) 页")
+                                .font(.yy(size: 10.5))
+                                .foregroundStyle(YYColor.t3)
+                        }
+                    }
+                    .foregroundStyle(YYColor.t1)
+                    .padding(.horizontal, 14)
+                    .frame(height: 30)
+                    .background(YYColor.card, in: .capsule)
+                    .ring(YYColor.line, radius: 15)
+                }
+                .buttonStyle(.plain)
+                .disabled(fishLoadingMore)
+
+                if let err = fishLoadMoreError {
+                    Text(err)
+                        .font(.yy(size: 10.5))
+                        .foregroundStyle(YYColor.danger)
+                        .multilineTextAlignment(.center)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, 10)
+            .padding(.bottom, 6)
+        } else if meta.total > 0 {
+            Text("已加载全部 \(meta.total) 个社区音色")
+                .font(.yy(size: 10.5))
+                .foregroundStyle(YYColor.t3)
+                .frame(maxWidth: .infinity)
+                .padding(.top, 10)
+                .padding(.bottom, 6)
+        }
     }
 
     private func scrollKey(_ book: VoiceBook) -> String {

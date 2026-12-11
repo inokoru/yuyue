@@ -2363,5 +2363,15 @@
   "三行景深": "Three-Line Depth",
   "35mm 胶片": "35mm Film",
   "书页荧光": "Page Highlighter",
-  "像素点阵": "Pixel Matrix"
+  "像素点阵": "Pixel Matrix",
+  "正在加载下一页社区音色…": "Loading next page of community voices…",
+  "加载失败：": "Load failed: ",
+  "音色名称（可选，留空自动获取）": "Voice name (optional, auto-fetched if blank)",
+  "正在识别并添加自定义音色…": "Resolving and adding custom voice…",
+  "正在搜索 Fish 社区音色…": "Searching Fish community voices…",
+  "正在加载…": "Loading…",
+  "在上方输入关键词点「在线搜 Fish」可检索全部社区音色，或直接添加 reference_id": "Type a keyword above and click “Search Fish Online” to browse all community voices, or add a reference_id.",
+  "在线搜 Fish": "Search Fish Online",
+  "搜索中…": "Searching…",
+  "名称（可选）": "Name (optional)"
 }

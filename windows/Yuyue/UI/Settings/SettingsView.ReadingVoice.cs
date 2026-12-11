@@ -1,6 +1,7 @@
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
 using Yuyue.Core;
 using Yuyue.Design;
@@ -1770,6 +1771,249 @@ public sealed partial class SettingsView
             _library.SavePrefs();
         }
 
+        // Fish Audio pagination + custom reference_id management (supports both Fish Audio and custom /v1/tts endpoints)
+        bool IsCurrentFishTarget() =>
+            prov == CloudTtsProvider.Fish ||
+            (isLocal && CloudVoiceService.IsFishTtsEndpoint(urlBox?.Text ?? _library.CloudVoices.GetSavedUrl(prov)));
+
+        var fishPanel = new StackPanel
+        {
+            Spacing = 8,
+            Visibility = IsCurrentFishTarget() ? Visibility.Visible : Visibility.Collapsed,
+        };
+        var loadMoreFishBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Height = 32,
+            Visibility = Visibility.Collapsed,
+        };
+        var fishCustomListHost = new StackPanel { Spacing = 4 };
+        var fishRefStatusTb = new TextBlock
+        {
+            FontSize = 11.5,
+            Foreground = ThemeHelper.Brush(p.T2),
+            TextWrapping = TextWrapping.Wrap,
+            Visibility = Visibility.Collapsed,
+        };
+
+        void RefreshFishExtrasUi()
+        {
+            bool showFish = IsCurrentFishTarget();
+            fishPanel.Visibility = showFish ? Visibility.Visible : Visibility.Collapsed;
+            if (!showFish) return;
+
+            var meta = _library.CloudVoices.GetFishCatalogMeta(prov);
+            int loadedCount = _library.CloudVoices.GetVoices(prov).Count;
+            if (meta.HasMore)
+            {
+                loadMoreFishBtn.Content = meta.Total > 0
+                    ? L10n.T($"加载更多社区音色（已加载 {loadedCount} / {meta.Total}）")
+                    : L10n.T($"加载更多社区音色（第 {meta.PageNumber + 1} 页）");
+                loadMoreFishBtn.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                loadMoreFishBtn.Visibility = Visibility.Collapsed;
+            }
+
+            fishCustomListHost.Children.Clear();
+            foreach (var cv in _library.CloudVoices.GetCustomFishVoices(prov))
+            {
+                var cvCap = cv;
+                var row = new Grid { ColumnSpacing = 8 };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var infoStack = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+                infoStack.Children.Add(L10n.Skip(new TextBlock
+                {
+                    Text = cvCap.Name,
+                    FontSize = 12,
+                    Foreground = ThemeHelper.Brush(p.T1),
+                    MaxLines = 1,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                }));
+                infoStack.Children.Add(L10n.Skip(new TextBlock
+                {
+                    Text = cvCap.Id,
+                    FontSize = 10.5,
+                    FontFamily = new FontFamily("Consolas"),
+                    Foreground = ThemeHelper.Brush(p.T3),
+                    MaxLines = 1,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                }));
+                Grid.SetColumn(infoStack, 0);
+                row.Children.Add(infoStack);
+
+                var removeBtn = new Button
+                {
+                    Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+                    Height = 24,
+                    MinHeight = 24,
+                    Padding = new Thickness(6, 0, 6, 0),
+                    FontSize = 11,
+                    Foreground = ThemeHelper.Brush(p.T3),
+                    Content = L10n.T("移除"),
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+                removeBtn.Click += (_, _) =>
+                {
+                    _library.CloudVoices.RemoveCustomFishVoice(prov, cvCap.Id);
+                    BroadcastVoiceWithoutSelfRefresh();
+                    RefreshFishExtrasUi();
+                };
+                Grid.SetColumn(removeBtn, 1);
+                row.Children.Add(removeBtn);
+
+                fishCustomListHost.Children.Add(new Border
+                {
+                    CornerRadius = new CornerRadius(6),
+                    Background = ThemeHelper.Brush(p.Inset),
+                    BorderBrush = ThemeHelper.Brush(p.Line),
+                    BorderThickness = new Thickness(1),
+                    Padding = new Thickness(8, 5, 6, 5),
+                    Child = row,
+                });
+            }
+        }
+
+        loadMoreFishBtn.Click += async (_, _) =>
+        {
+            PersistFields();
+            loadMoreFishBtn.IsEnabled = false;
+            statusTb.Text = L10n.T("正在加载下一页社区音色…");
+            statusTb.Foreground = ThemeHelper.Brush(p.T2);
+            statusTb.Visibility = Visibility.Visible;
+            try
+            {
+                var (ok, added, totalLoaded, _, err) = await _library.CloudVoices.LoadMoreFishVoicesAsync(prov);
+                if (_disposed) return;
+                if (ok)
+                {
+                    statusTb.Text = L10n.T($"新增 {added} 个社区音色，当前共 {totalLoaded} 个");
+                    statusTb.Foreground = ThemeHelper.Brush(p.T1);
+                    BroadcastVoiceWithoutSelfRefresh();
+                }
+                else
+                {
+                    statusTb.Text = $"{L10n.T("加载失败：")}{err}";
+                    statusTb.Foreground = ThemeHelper.Brush(p.Danger);
+                }
+                RefreshFishExtrasUi();
+            }
+            catch (Exception ex)
+            {
+                if (!_disposed)
+                {
+                    statusTb.Text = $"{L10n.T("加载失败：")}{ex.Message}";
+                    statusTb.Foreground = ThemeHelper.Brush(p.Danger);
+                }
+            }
+            finally
+            {
+                loadMoreFishBtn.IsEnabled = true;
+            }
+        };
+        fishPanel.Children.Add(loadMoreFishBtn);
+
+        fishPanel.Children.Add(new Border { Height = 1, Background = ThemeHelper.Brush(p.Line), Margin = new Thickness(0, 2, 0, 2) });
+        fishPanel.Children.Add(new TextBlock
+        {
+            Text = L10n.T("自定义音色（reference_id）"),
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = ThemeHelper.Brush(p.T2),
+        });
+
+        var refInputGrid = new Grid { ColumnSpacing = 6 };
+        refInputGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        refInputGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var fishRefBox = new TextBox
+        {
+            Style = (Style)Application.Current.Resources["YYSingleLineTextBoxStyle"],
+            PlaceholderText = L10n.T("粘贴 reference_id 或 fish.audio/m/…"),
+        };
+        var fishRefNameBox = new TextBox
+        {
+            Style = (Style)Application.Current.Resources["YYSingleLineTextBoxStyle"],
+            PlaceholderText = L10n.T("音色名称（可选，留空自动获取）"),
+        };
+        var addRefBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
+            Height = 32,
+            MinHeight = 32,
+            Padding = new Thickness(12, 0, 12, 0),
+            Content = L10n.T("添加"),
+        };
+        addRefBtn.Click += async (_, _) =>
+        {
+            string rawRef = (fishRefBox.Text ?? "").Trim();
+            if (string.IsNullOrEmpty(rawRef)) return;
+            PersistFields();
+            addRefBtn.IsEnabled = false;
+            fishRefStatusTb.Text = L10n.T("正在识别并添加自定义音色…");
+            fishRefStatusTb.Foreground = ThemeHelper.Brush(p.T2);
+            fishRefStatusTb.Visibility = Visibility.Visible;
+            try
+            {
+                var (ok, voice, err) = await _library.CloudVoices.AddCustomFishVoiceAsync(prov, rawRef, fishRefNameBox.Text);
+                if (_disposed) return;
+                if (ok && voice is not null)
+                {
+                    fishRefBox.Text = "";
+                    fishRefNameBox.Text = "";
+                    fishRefStatusTb.Text = L10n.T($"已添加「{voice.Name}」");
+                    fishRefStatusTb.Foreground = ThemeHelper.Brush(p.Ok);
+                    BroadcastVoiceWithoutSelfRefresh();
+                    RefreshFishExtrasUi();
+                }
+                else
+                {
+                    fishRefStatusTb.Text = err;
+                    fishRefStatusTb.Foreground = ThemeHelper.Brush(p.Danger);
+                }
+            }
+            catch (Exception ex)
+            {
+                if (!_disposed)
+                {
+                    fishRefStatusTb.Text = ex.Message;
+                    fishRefStatusTb.Foreground = ThemeHelper.Brush(p.Danger);
+                }
+            }
+            finally
+            {
+                addRefBtn.IsEnabled = true;
+            }
+        };
+        Grid.SetColumn(fishRefBox, 0);
+        Grid.SetColumn(addRefBtn, 1);
+        refInputGrid.Children.Add(fishRefBox);
+        refInputGrid.Children.Add(addRefBtn);
+        fishPanel.Children.Add(refInputGrid);
+        fishPanel.Children.Add(fishRefNameBox);
+        fishPanel.Children.Add(fishRefStatusTb);
+        fishPanel.Children.Add(new ScrollViewer
+        {
+            MaxHeight = 132,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Content = fishCustomListHost,
+        });
+        fishPanel.Children.Add(new TextBlock
+        {
+            Text = L10n.T("从 fish.audio 复制音色 reference_id 或详情页链接粘贴即可；刷新列表不会清除已添加的自定义音色。"),
+            FontSize = 11,
+            Foreground = ThemeHelper.Brush(p.T3),
+            TextWrapping = TextWrapping.Wrap,
+        });
+
+        if (urlBox is not null)
+            urlBox.TextChanged += (_, _) => RefreshFishExtrasUi();
+        RefreshFishExtrasUi();
+        body.Children.Add(fishPanel);
+
         var foot = new Grid { ColumnSpacing = 8, Margin = new Thickness(0, 6, 0, 0) };
         foot.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         foot.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -1804,6 +2048,7 @@ public sealed partial class SettingsView
                     mdlBox.Text = _library.CloudVoices.GetSavedModel(prov);
                 statusTb.Text = ok ? L10n.T($"连接成功：已就绪 {count} 个音色") : $"{L10n.T("测试失败：")}{msg}";
                 statusTb.Foreground = ThemeHelper.Brush(ok ? p.T1 : p.Danger);
+                RefreshFishExtrasUi();
             }
             catch (Exception ex)
             {
@@ -1860,6 +2105,8 @@ public sealed partial class SettingsView
             _library.Prefs.CloudVoiceEnabled.Remove(pKey);
             _library.Prefs.CloudVoiceDismissed.Add(pKey);
             _library.Prefs.CachedCloudModels.Remove(pKey);
+            _library.Prefs.CustomCloudVoices.Remove(pKey);
+            _library.Prefs.FishCatalogMeta.Remove(pKey);
         }
         else
         {
@@ -1869,6 +2116,8 @@ public sealed partial class SettingsView
             _library.Prefs.CloudVoiceEnabled.Remove(pKey);
             _library.Prefs.CachedCloudModels.Remove(pKey);
             _library.Prefs.CloudVoiceModels.Remove(pKey);
+            _library.Prefs.CustomCloudVoices.Remove(pKey);
+            _library.Prefs.FishCatalogMeta.Remove(pKey);
         }
         _library.SavePrefs();
         BroadcastVoiceWithoutSelfRefresh();

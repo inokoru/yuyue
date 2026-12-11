@@ -307,4 +307,60 @@ class CloudVoiceTest {
         assertEquals("温柔女声 · 我的音色", owned[0][1])
         assertEquals("", owned[0][3])
     }
+
+    @Test
+    fun fishAudioReferenceIdExtractionPaginationAndMerge() {
+        assertEquals("7f92f8afb8ec43bf81429cc1c9199cb1", CloudVoice.extractFishReferenceID("7f92f8afb8ec43bf81429cc1c9199cb1"))
+        assertEquals("my_speaker-01", CloudVoice.extractFishReferenceID("  \"my_speaker-01\"  "))
+        assertEquals("7f92f8afb8ec43bf81429cc1c9199cb1", CloudVoice.extractFishReferenceID("reference_id=7f92f8afb8ec43bf81429cc1c9199cb1"))
+        assertEquals("7f92f8afb8ec43bf81429cc1c9199cb1", CloudVoice.extractFishReferenceID("https://fish.audio/m/7f92f8afb8ec43bf81429cc1c9199cb1/"))
+        assertEquals("abc123def456", CloudVoice.extractFishReferenceID("https://fish.audio/zh-CN/m/abc123def456?from=discovery"))
+        assertEquals("model_42", CloudVoice.extractFishReferenceID("https://fish.audio/app/model/model_42"))
+        assertEquals("m999", CloudVoice.extractFishReferenceID("https://api.fish.audio/model/m999"))
+        assertEquals("custom_ref_9", CloudVoice.extractFishReferenceID("https://example.com/tts?reference_id=custom_ref_9"))
+        assertEquals("", CloudVoice.extractFishReferenceID("   "))
+        assertEquals("", CloudVoice.extractFishReferenceID("has space id"))
+        assertEquals("", CloudVoice.extractFishReferenceID("https://fish.audio/discovery"))
+
+        val page1Json = """
+            {"total":120,"has_more":true,"items":[
+              {"_id":"a1","title":"旁白男声","type":"tts","state":"trained"},
+              {"_id":"a2","title":"NonTts","type":"svc","state":"trained"}
+            ]}
+        """.trimIndent()
+        val page1 = CloudVoice.parseFishVoicePage(page1Json, owned = false, pageNumber = 1, pageSize = 50)
+        assertEquals(120, page1.total)
+        assertTrue(page1.hasMore)
+        assertEquals(1, page1.items.size)
+        assertEquals("a1", page1.items[0][0])
+
+        val page3Json = """
+            {"total":120,"items":[{"_id":"a3","title":"清朗女声","type":"tts","state":"trained"}]}
+        """.trimIndent()
+        val page3 = CloudVoice.parseFishVoicePage(page3Json, owned = false, pageNumber = 3, pageSize = 50)
+        assertFalse(page3.hasMore)
+        assertEquals(120, page3.total)
+
+        val detail = CloudVoice.parseFishSingleVoiceItem(
+            """{"_id":"ref_01","title":"温润书声","type":"tts","state":"trained"}""",
+            fallbackId = "fallback",
+        )
+        assertEquals("ref_01", detail?.id)
+        assertEquals("温润书声", detail?.title)
+        assertEquals(false, detail?.rejectedNonTts)
+
+        val nonTts = CloudVoice.parseFishSingleVoiceItem(
+            """{"_id":"svc_01","title":"Sing","type":"svc","state":"trained"}""",
+            fallbackId = "svc_01",
+        )
+        assertEquals(true, nonTts?.rejectedNonTts)
+
+        val merged = CloudVoice.mergeFishVoiceRows(
+            custom = listOf(listOf("v2", "我的自定义 V2", "", "", ""), listOf("c1", "自定义 C1", "", "", "")),
+            catalog = listOf(listOf("default", "Dup", "", "", ""), listOf("v1", "社区 V1", "", "", ""), listOf("v2", "社区 V2", "", "", "")),
+            includeDefault = true,
+        )
+        assertEquals(listOf("default", "v2", "c1", "v1"), merged.map { it[0] })
+        assertEquals("我的自定义 V2", merged[1][1])
+    }
 }

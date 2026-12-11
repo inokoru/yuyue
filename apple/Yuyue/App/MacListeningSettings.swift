@@ -327,6 +327,13 @@ final class ListeningFocus {
             }
             return
         }
+        if let cv = voice as? CloudVoice,
+           CloudVoice.isFishProvider(cv.provider),
+           cv.voiceID != "default",
+           !CloudVoice.all().contains(where: { $0.id == cv.id })
+        {
+            CloudVoice.saveCustomFishVoice(for: cv.provider, id: cv.voiceID, name: cv.name)
+        }
         Voices.stopPreview()
         heard.insert(voice.id)
         withAnimation(YYMotion.layout) {
@@ -561,6 +568,8 @@ extension CloudVoice.Provider {
         Keychain.delete(keyName)
         let d = UserDefaults.standard
         d.removeObject(forKey: voicesName)
+        d.removeObject(forKey: customVoicesName)
+        d.removeObject(forKey: fishCatalogMetaName)
         d.removeObject(forKey: availableModelsName)
         d.removeObject(forKey: urlName)
         d.removeObject(forKey: modelName)
@@ -859,6 +868,159 @@ struct VoiceProviderSheet: View {
         }
         .buttonStyle(PickCard())
         .help(Text("\(p.title) · \(p.blurb)"))
+    }
+}
+
+/// Shared Fish Audio pagination action row (macOS inspector + iOS provider page).
+struct FishLoadMoreRow: View {
+    let provider: CloudVoice.Provider
+    let onChanged: () -> Void
+    @State private var loading = false
+    @State private var errorText: String?
+
+    var body: some View {
+        let meta = CloudVoice.fishCatalogMeta(for: provider)
+        if meta.hasMore {
+            PanelButton(systemImage: "arrow.down.circle", tint: YYColor.t1) {
+                Text("加载更多社区音色")
+                Spacer(minLength: 8)
+                if loading {
+                    ProgressView().controlSize(.mini)
+                } else if let errorText {
+                    Text(errorText)
+                        .font(.yy(size: PanelScale.k * 10.5))
+                        .foregroundStyle(YYColor.danger)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.trailing)
+                } else if meta.total > 0 {
+                    Text("已加载 \(provider.voiceCount) / \(meta.total)")
+                        .font(.yy(size: PanelScale.k * 11))
+                        .foregroundStyle(YYColor.t3)
+                } else {
+                    Text("第 \(meta.pageNumber + 1) 页")
+                        .font(.yy(size: PanelScale.k * 11))
+                        .foregroundStyle(YYColor.t3)
+                }
+            } action: {
+                guard !loading else { return }
+                loading = true
+                errorText = nil
+                let p = provider
+                Task {
+                    do {
+                        _ = try await CloudVoice.loadMoreFishVoices(for: p)
+                        loading = false
+                        onChanged()
+                    } catch {
+                        loading = false
+                        errorText = error.localizedDescription
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Shared Fish Audio custom `reference_id` management section (macOS inspector + iOS provider page).
+struct FishCustomVoicesSection: View {
+    let provider: CloudVoice.Provider
+    let onChanged: () -> Void
+    @State private var refInput = ""
+    @State private var nameInput = ""
+    @State private var adding = false
+    @State private var statusOK: String?
+    @State private var errorText: String?
+
+    var body: some View {
+        let saved = CloudVoice.customFishVoices(for: provider)
+        let canSubmit = !refInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !adding
+        PanelLabel(String(localized: "自定义音色（reference_id）"))
+        PanelCard {
+            PanelField(
+                label: "ID",
+                text: $refInput,
+                prompt: String(localized: "粘贴 reference_id 或 fish.audio/m/…"),
+                mono: true,
+                bad: errorText != nil,
+                submit: submit
+            )
+            PanelField(
+                label: String(localized: "名称"),
+                text: $nameInput,
+                prompt: String(localized: "可选，留空自动获取"),
+                mono: false,
+                submit: submit
+            )
+            PanelButton(systemImage: "plus.circle", tint: YYColor.ok) {
+                Text("添加自定义音色").foregroundStyle(YYColor.ok)
+                Spacer(minLength: 8)
+                if adding {
+                    ProgressView().controlSize(.mini)
+                } else if let statusOK {
+                    SettingsPill(statusOK, tone: .ok)
+                }
+            } action: { submit() }
+            .opacity(canSubmit || adding ? 1 : 0.6)
+
+            ForEach(saved) { v in
+                PanelRow {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(v.name)
+                            .font(.yy(size: PanelScale.k * 12))
+                            .foregroundStyle(YYColor.t1)
+                            .lineLimit(1)
+                        Text(v.id)
+                            .font(.yy(size: PanelScale.k * 10, design: .monospaced))
+                            .foregroundStyle(YYColor.t3)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                } trailing: {
+                    Button {
+                        CloudVoice.removeCustomFishVoice(for: provider, id: v.id)
+                        statusOK = nil
+                        onChanged()
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.yy(size: PanelScale.k * 13))
+                            .foregroundStyle(YYColor.t3)
+                    }
+                    .buttonStyle(.plain)
+                    .help(Text("移除自定义音色"))
+                    .accessibilityLabel(Text("移除自定义音色"))
+                }
+            }
+        }
+        if let errorText {
+            Text(errorText)
+                .font(.yy(size: PanelScale.k * 11))
+                .foregroundStyle(YYColor.danger)
+                .padding(.horizontal, 4)
+        }
+        PanelHint(String(localized: "从 fish.audio 复制音色 reference_id 或详情页链接粘贴即可；刷新列表不会清除已添加的自定义音色。"))
+    }
+
+    private func submit() {
+        let raw = refInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty, !adding else { return }
+        adding = true
+        statusOK = nil
+        errorText = nil
+        let p = provider
+        let customName = nameInput
+        Task {
+            do {
+                let added = try await CloudVoice.addCustomFishVoice(for: p, rawInput: raw, customName: customName)
+                adding = false
+                refInput = ""
+                nameInput = ""
+                statusOK = String(localized: "已添加「\(added.name)」")
+                onChanged()
+            } catch {
+                adding = false
+                errorText = error.localizedDescription
+            }
+        }
     }
 }
 
@@ -1352,7 +1514,16 @@ struct CloudVoicePanel: View {
                     }
                 }
                 PanelRow { Text("声音") } trailing: {
-                    Text("共 \(provider.voiceCount) 个").font(.yy(size: 12)).foregroundStyle(YYColor.t2)
+                    if CloudVoice.isFishProvider(provider) {
+                        let meta = CloudVoice.fishCatalogMeta(for: provider)
+                        if meta.total > 0 {
+                            Text("已加载 \(provider.voiceCount) / 社区 \(meta.total)").font(.yy(size: 12)).foregroundStyle(YYColor.t2)
+                        } else {
+                            Text("共 \(provider.voiceCount) 个").font(.yy(size: 12)).foregroundStyle(YYColor.t2)
+                        }
+                    } else {
+                        Text("共 \(provider.voiceCount) 个").font(.yy(size: 12)).foregroundStyle(YYColor.t2)
+                    }
                 }
             }
             if editing {
@@ -1361,7 +1532,15 @@ struct CloudVoicePanel: View {
                     PanelHint(String(localized: "粘贴后自动验证，有效才会替换；按 Esc 取消"))
                 }
             }
-            PanelCard { checkRow }
+            PanelCard {
+                checkRow
+                if CloudVoice.isFishProvider(provider) {
+                    FishLoadMoreRow(provider: provider) { focus.reload() }
+                }
+            }
+            if CloudVoice.isFishProvider(provider) {
+                FishCustomVoicesSection(provider: provider) { focus.reload() }
+            }
             PanelCard {
                 PanelButton(tint: YYColor.danger, destructive: true) {
                     Text(provider.isFreeOnline ? String(localized: "隐藏 \(provider.title)") : String(localized: "断开 \(provider.title)"))

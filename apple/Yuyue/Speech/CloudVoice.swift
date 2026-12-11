@@ -146,6 +146,8 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
         static let regionName = "tts.azure.region"
         static let volcAppIDName = "tts.volcengine.appid"
         var voicesName: String { "tts.\(rawValue).voices" }
+        var customVoicesName: String { "tts.\(rawValue).customVoices" }
+        var fishCatalogMetaName: String { "tts.\(rawValue).fishMeta" }
         var availableModelsName: String { "tts.\(rawValue).models" }
         var urlName: String { "tts.\(rawValue).url" }
         var modelName: String { "tts.\(rawValue).model" }
@@ -622,6 +624,9 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
         case budgetExceeded(String)
         case busy(Provider)
         case unreachable(Provider)
+        case invalidReferenceID
+        case voiceNotFound(Provider, String)
+        case nonTTSModel(Provider)
         case server(Provider, Int, String?)
         case unreadable
 
@@ -634,6 +639,9 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             case .budgetExceeded(let detail): String(localized: "已达到今日云端朗读上限（\(detail)），已自动暂停。可在「设置 · 书伴」中调整。")
             case .busy(let p): String(localized: "\(p.title) 当前服务繁忙，请稍后重试")
             case .unreachable(let p): String(localized: "无法连接 \(p.title)，请确认本地语音服务已启动")
+            case .invalidReferenceID: String(localized: "请输入有效的 reference_id 或 Fish Audio 音色链接")
+            case .voiceNotFound(let p, _): String(localized: "未在 \(p.title) 音色库找到该 reference_id，请核对 ID；若为私有音色可填写名称后直接添加")
+            case .nonTTSModel(let p): String(localized: "该 ID 不是 \(p.title) 语音朗读（TTS）音色")
             case .server(let p, let code, let message): message.map { "\(p.title) \(code): \($0)" } ?? "\(p.title) \(code)"
             case .unreadable: String(localized: "无法解析音频数据")
             }
@@ -1116,17 +1124,114 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
         return out
     }
 
-    static func parseFishVoiceItems(from data: Data, owned: Bool) -> [[String]] {
-        guard let json = try? JSONSerialization.jsonObject(with: data) else { return [] }
+    struct FishCatalogMeta: Sendable, Equatable {
+        let pageNumber: Int
+        let hasMore: Bool
+        let total: Int
+        let sortBy: String
+    }
+
+    struct FishVoicePage: Sendable, Equatable {
+        let items: [[String]]
+        let total: Int
+        let pageNumber: Int
+        let pageSize: Int
+        let hasMore: Bool
+    }
+
+    struct CustomFishVoice: Identifiable, Sendable, Equatable {
+        let id: String
+        let name: String
+    }
+
+    static let fishCommunityPageSize = 50
+
+    static func isFishProvider(_ provider: Provider) -> Bool {
+        provider == .fish || (provider.isLocal && isFishTtsEndpoint(provider.savedURL))
+    }
+
+    static func fishOrigin(for provider: Provider) -> String {
+        provider == .fish ? "https://api.fish.audio" : fishOrigin(from: provider.savedURL)
+    }
+
+    /// Extracts a Fish Audio `reference_id` from a raw ID, `reference_id=...` snippet, or web URL
+    /// such as `https://fish.audio/m/<id>` / `https://fish.audio/zh-CN/model/<id>`.
+    static func extractFishReferenceID(_ raw: String) -> String {
+        let trimChars = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'`"))
+        var s = raw.trimmingCharacters(in: trimChars)
+        guard !s.isEmpty else { return "" }
+
+        if s.contains("://"), let comps = URLComponents(string: s) {
+            if let ref = comps.queryItems?.first(where: { $0.name.lowercased() == "reference_id" })?.value?
+                .trimmingCharacters(in: trimChars),
+               !ref.isEmpty,
+               ref.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
+               !ref.contains("/")
+            {
+                return ref
+            }
+            let segments = comps.path.split(separator: "/").map(String.init).filter { !$0.isEmpty }
+            for i in 0 ..< segments.count {
+                let seg = segments[i].lowercased()
+                if (seg == "m" || seg == "model" || seg == "models"), i + 1 < segments.count {
+                    let candidate = segments[i + 1].trimmingCharacters(in: trimChars)
+                    if !candidate.isEmpty, candidate.rangeOfCharacter(from: .whitespacesAndNewlines) == nil {
+                        return candidate
+                    }
+                }
+            }
+            let host = comps.host?.lowercased() ?? ""
+            if (host == "fish.audio" || host.hasSuffix(".fish.audio")), let last = segments.last {
+                let reserved: Set<String> = ["m", "model", "models", "discovery", "app", "tts", "v1", "zh-cn", "zh-tw", "en"]
+                let candidate = last.trimmingCharacters(in: trimChars)
+                if !candidate.isEmpty, !reserved.contains(candidate.lowercased()) {
+                    return candidate
+                }
+            }
+            return ""
+        }
+
+        let low = s.lowercased()
+        if low.hasPrefix("reference_id=") {
+            s = String(s.dropFirst("reference_id=".count)).trimmingCharacters(in: trimChars)
+        } else if low.hasPrefix("reference_id:") {
+            s = String(s.dropFirst("reference_id:".count)).trimmingCharacters(in: trimChars)
+        }
+        guard !s.isEmpty,
+              s.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
+              !s.contains("/"),
+              !s.contains("?"),
+              !s.contains("#")
+        else {
+            return ""
+        }
+        return s
+    }
+
+    static func parseFishVoicePage(from data: Data, owned: Bool, pageNumber: Int, pageSize: Int) -> FishVoicePage {
+        guard let json = try? JSONSerialization.jsonObject(with: data) else {
+            return FishVoicePage(items: [], total: 0, pageNumber: pageNumber, pageSize: pageSize, hasMore: false)
+        }
         let items: [[String: Any]]
+        var total = 0
+        var explicitHasMore: Bool?
         if let dict = json as? [String: Any], let arr = dict["items"] as? [[String: Any]] {
             items = arr
+            if let t = dict["total"] as? Int {
+                total = max(0, t)
+            } else if let t = dict["total"] as? NSNumber {
+                total = max(0, t.intValue)
+            }
+            if let hm = dict["has_more"] as? Bool {
+                explicitHasMore = hm
+            }
         } else if let arr = json as? [[String: Any]] {
             items = arr
         } else {
-            return []
+            return FishVoicePage(items: [], total: 0, pageNumber: pageNumber, pageSize: pageSize, hasMore: false)
         }
         var out: [[String]] = []
+        out.reserveCapacity(items.count)
         for item in items {
             guard let id = (item["_id"] as? String) ?? (item["id"] as? String), !id.isEmpty,
                   let rawTitle = (item["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !rawTitle.isEmpty else {
@@ -1141,7 +1246,310 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             let title = owned && !rawTitle.contains("我的音色") ? "\(rawTitle) · 我的音色" : rawTitle
             out.append([id, title, "", "", ""])
         }
+        let effectiveSize = max(1, pageSize)
+        let hasMore: Bool = if let explicitHasMore {
+            explicitHasMore
+        } else if total > 0 {
+            pageNumber * effectiveSize < total
+        } else {
+            items.count >= effectiveSize
+        }
+        return FishVoicePage(items: out, total: total, pageNumber: pageNumber, pageSize: effectiveSize, hasMore: hasMore)
+    }
+
+    static func parseFishVoiceItems(from data: Data, owned: Bool) -> [[String]] {
+        parseFishVoicePage(from: data, owned: owned, pageNumber: 1, pageSize: fishCommunityPageSize).items
+    }
+
+    static func parseFishSingleVoiceItem(from data: Data, fallbackID: String) -> (id: String, title: String, rejectedNonTTS: Bool)? {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        let obj = (json["data"] as? [String: Any]) ?? (json["item"] as? [String: Any]) ?? json
+        if let type = (obj["type"] as? String)?.lowercased(), !type.isEmpty, type != "tts" {
+            return (fallbackID, "", true)
+        }
+        if let state = (obj["state"] as? String)?.lowercased(), state == "failed" {
+            return nil
+        }
+        let id = ((obj["_id"] as? String) ?? (obj["id"] as? String))?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedID = (id?.isEmpty == false) ? id! : fallbackID
+        let rawTitle = (obj["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return (resolvedID, rawTitle, false)
+    }
+
+    static func mergeFishVoiceRows(custom: [[String]], catalog: [[String]], includeDefault: Bool) -> [[String]] {
+        var out: [[String]] = []
+        var seen = Set<String>()
+        if includeDefault {
+            out.append(["default", "Fish Audio · 默认自然旁白", "", "female", "young"])
+            seen.insert("default")
+        }
+        for row in custom {
+            guard row.count >= 2, !row[0].isEmpty, seen.insert(row[0]).inserted else { continue }
+            out.append(row)
+        }
+        for row in catalog {
+            guard row.count >= 2, !row[0].isEmpty, seen.insert(row[0]).inserted else { continue }
+            out.append(row)
+        }
         return out
+    }
+
+    static func customFishVoices(for provider: Provider) -> [CustomFishVoice] {
+        let rows = UserDefaults.standard.array(forKey: provider.customVoicesName) as? [[String]] ?? []
+        return rows.compactMap { row in
+            guard row.count >= 2, !row[0].isEmpty else { return nil }
+            return CustomFishVoice(id: row[0], name: row[1])
+        }
+    }
+
+    static func saveCustomFishVoice(for provider: Provider, id: String, name: String) {
+        let cleanID = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanID.isEmpty, cleanID != "default" else { return }
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let displayName = trimmedName.isEmpty ? String(localized: "自定义音色 · \(String(cleanID.prefix(12)))") : trimmedName
+        var rows = UserDefaults.standard.array(forKey: provider.customVoicesName) as? [[String]] ?? []
+        rows.removeAll { $0.first == cleanID }
+        rows.insert([cleanID, displayName, "", "", ""], at: 0)
+        UserDefaults.standard.set(rows, forKey: provider.customVoicesName)
+    }
+
+    static func removeCustomFishVoice(for provider: Provider, id: String) {
+        var rows = UserDefaults.standard.array(forKey: provider.customVoicesName) as? [[String]] ?? []
+        rows.removeAll { $0.first == id }
+        if rows.isEmpty {
+            UserDefaults.standard.removeObject(forKey: provider.customVoicesName)
+        } else {
+            UserDefaults.standard.set(rows, forKey: provider.customVoicesName)
+        }
+    }
+
+    static func fishCatalogMeta(for provider: Provider) -> FishCatalogMeta {
+        if let dict = UserDefaults.standard.dictionary(forKey: provider.fishCatalogMetaName) {
+            let page = (dict["page"] as? Int) ?? 1
+            let hasMore = (dict["hasMore"] as? Bool) ?? false
+            let total = (dict["total"] as? Int) ?? 0
+            let sort = (dict["sort"] as? String) ?? "score"
+            return FishCatalogMeta(pageNumber: page, hasMore: hasMore, total: total, sortBy: sort.isEmpty ? "score" : sort)
+        }
+        // Legacy cache created before pagination metadata existed: allow loading page 1 (size 50) without skipping voices 31..50.
+        let cachedCount = (UserDefaults.standard.array(forKey: provider.voicesName) as? [[String]] ?? []).count
+        if isFishProvider(provider), cachedCount >= 25 {
+            return FishCatalogMeta(pageNumber: 0, hasMore: true, total: 0, sortBy: "score")
+        }
+        return FishCatalogMeta(pageNumber: 1, hasMore: false, total: 0, sortBy: "score")
+    }
+
+    private static func saveFishCatalogMeta(_ meta: FishCatalogMeta, for provider: Provider) {
+        UserDefaults.standard.set(
+            [
+                "page": meta.pageNumber,
+                "hasMore": meta.hasMore,
+                "total": meta.total,
+                "sort": meta.sortBy,
+            ],
+            forKey: provider.fishCatalogMetaName
+        )
+    }
+
+    private static func fishModelQueryURL(origin: String, pageNumber: Int, pageSize: Int, sortBy: String, selfOnly: Bool = false, title: String? = nil) -> URL? {
+        guard var comps = URLComponents(string: "\(origin)/model") else { return nil }
+        var items: [URLQueryItem] = []
+        if selfOnly {
+            items.append(URLQueryItem(name: "self", value: "true"))
+        }
+        items.append(URLQueryItem(name: "page_size", value: String(pageSize)))
+        items.append(URLQueryItem(name: "page_number", value: String(max(1, pageNumber))))
+        items.append(URLQueryItem(name: "sort_by", value: sortBy))
+        if let title {
+            let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                items.append(URLQueryItem(name: "title", value: trimmed))
+            }
+        }
+        comps.queryItems = items
+        return comps.url
+    }
+
+    private static func fishModelDetailURL(origin: String, id: String) -> URL? {
+        let allowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/?#"))
+        guard let encoded = id.addingPercentEncoding(withAllowedCharacters: allowed) else { return nil }
+        return URL(string: "\(origin)/model/\(encoded)")
+    }
+
+    /// Adds a custom Fish `reference_id` (or pasted `fish.audio/m/<id>` link), looking up its title
+    /// via `GET /model/{id}` when available.
+    static func addCustomFishVoice(
+        for provider: Provider,
+        rawInput: String,
+        customName: String? = nil
+    ) async throws -> CustomFishVoice {
+        let extracted = extractFishReferenceID(rawInput)
+        guard !extracted.isEmpty else { throw Failure.invalidReferenceID }
+        let cleanCustomName = (customName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let origin = fishOrigin(for: provider)
+        let isOfficialFish = provider == .fish || URL(string: origin)?.host?.lowercased() == "api.fish.audio"
+
+        var resolvedID = extracted
+        var resolvedName = cleanCustomName
+
+        if let url = fishModelDetailURL(origin: origin, id: extracted) {
+            let config = URLSessionConfiguration.ephemeral
+            config.timeoutIntervalForRequest = 12
+            config.timeoutIntervalForResource = 12
+            let session = URLSession(configuration: config)
+            defer { session.finishTasksAndInvalidate() }
+
+            var req = URLRequest(url: url, timeoutInterval: 12)
+            if let key = provider.key, !key.isEmpty {
+                req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+            }
+            do {
+                let (data, resp) = try await session.data(for: req)
+                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                if code == 401 || code == 403 {
+                    throw failure(provider, code, data)
+                }
+                if (200 ..< 300).contains(code) {
+                    if let parsed = parseFishSingleVoiceItem(from: data, fallbackID: extracted) {
+                        if parsed.rejectedNonTTS {
+                            throw Failure.nonTTSModel(provider)
+                        }
+                        resolvedID = parsed.id
+                        if resolvedName.isEmpty, !parsed.title.isEmpty {
+                            resolvedName = parsed.title
+                        }
+                    }
+                } else if code == 404, isOfficialFish, cleanCustomName.isEmpty {
+                    throw Failure.voiceNotFound(provider, extracted)
+                }
+            } catch let f as Failure {
+                throw f
+            } catch {
+                if isOfficialFish, cleanCustomName.isEmpty {
+                    throw error
+                }
+            }
+        }
+
+        if resolvedName.isEmpty {
+            resolvedName = String(localized: "自定义音色 · \(String(resolvedID.prefix(12)))")
+        }
+        saveCustomFishVoice(for: provider, id: resolvedID, name: resolvedName)
+        return CustomFishVoice(id: resolvedID, name: resolvedName)
+    }
+
+    /// Loads the next page of Fish Audio community voice models and appends them to the cached catalog.
+    static func loadMoreFishVoices(for provider: Provider) async throws -> (added: Int, totalLoaded: Int, meta: FishCatalogMeta) {
+        guard isFishProvider(provider) else {
+            return (0, 0, FishCatalogMeta(pageNumber: 1, hasMore: false, total: 0, sortBy: "score"))
+        }
+        if provider == .fish, provider.key == nil {
+            throw Failure.noKey(provider)
+        }
+        let origin = fishOrigin(for: provider)
+        let prev = fishCatalogMeta(for: provider)
+        let nextPage = prev.pageNumber + 1
+        guard let url = fishModelQueryURL(origin: origin, pageNumber: nextPage, pageSize: fishCommunityPageSize, sortBy: prev.sortBy) else {
+            throw URLError(.badURL)
+        }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 15
+        config.timeoutIntervalForResource = 15
+        let session = URLSession(configuration: config)
+        defer { session.finishTasksAndInvalidate() }
+
+        var req = URLRequest(url: url, timeoutInterval: 15)
+        if let key = provider.key, !key.isEmpty {
+            req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        }
+        let (data, resp) = try await session.data(for: req)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200 ..< 300).contains(code) else {
+            throw failure(provider, code, data)
+        }
+
+        let page = parseFishVoicePage(from: data, owned: false, pageNumber: nextPage, pageSize: fishCommunityPageSize)
+        var existing = UserDefaults.standard.array(forKey: provider.voicesName) as? [[String]] ?? []
+        var seen = Set(existing.compactMap(\.first))
+        var added = 0
+        for row in page.items {
+            guard let id = row.first, !id.isEmpty, seen.insert(id).inserted else { continue }
+            existing.append(row)
+            added += 1
+        }
+        UserDefaults.standard.set(existing, forKey: provider.voicesName)
+
+        let newMeta = FishCatalogMeta(
+            pageNumber: nextPage,
+            hasMore: page.hasMore,
+            total: page.total > 0 ? page.total : prev.total,
+            sortBy: prev.sortBy
+        )
+        saveFishCatalogMeta(newMeta, for: provider)
+
+        let mergedCount = fishVoicesForProvider(provider).count
+        return (added, mergedCount, newMeta)
+    }
+
+    /// Searches Fish Audio's full online voice library with pagination.
+    static func searchFishVoices(
+        for provider: Provider,
+        query: String,
+        pageNumber: Int = 1
+    ) async throws -> (voices: [CloudVoice], total: Int, pageNumber: Int, hasMore: Bool) {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard isFishProvider(provider), !trimmed.isEmpty else {
+            return ([], 0, 1, false)
+        }
+        if provider == .fish, provider.key == nil {
+            throw Failure.noKey(provider)
+        }
+        let origin = fishOrigin(for: provider)
+        let targetPage = max(1, pageNumber)
+        guard let url = fishModelQueryURL(origin: origin, pageNumber: targetPage, pageSize: fishCommunityPageSize, sortBy: "score", title: trimmed) else {
+            throw URLError(.badURL)
+        }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 15
+        config.timeoutIntervalForResource = 15
+        let session = URLSession(configuration: config)
+        defer { session.finishTasksAndInvalidate() }
+
+        var req = URLRequest(url: url, timeoutInterval: 15)
+        if let key = provider.key, !key.isEmpty {
+            req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        }
+        let (data, resp) = try await session.data(for: req)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200 ..< 300).contains(code) else {
+            throw failure(provider, code, data)
+        }
+
+        let page = parseFishVoicePage(from: data, owned: false, pageNumber: targetPage, pageSize: fishCommunityPageSize)
+        let voices = page.items.compactMap { row -> CloudVoice? in
+            guard row.count >= 2 else { return nil }
+            return CloudVoice(provider: provider, voiceID: row[0], name: row[1], language: nil)
+        }
+        return (voices, page.total, targetPage, page.hasMore)
+    }
+
+    private static func fishVoicesForProvider(_ p: Provider) -> [CloudVoice] {
+        let customRows = UserDefaults.standard.array(forKey: p.customVoicesName) as? [[String]] ?? []
+        var catalogRows = UserDefaults.standard.array(forKey: p.voicesName) as? [[String]] ?? []
+        if p.isLocal {
+            let probed = LocalVoiceProbe.shared.discoveredVoices(for: p)
+            if catalogRows.isEmpty && !probed.isEmpty {
+                catalogRows = probed.map { [$0.id, $0.name, "", $0.gender, ""] }
+            }
+        }
+        let merged = mergeFishVoiceRows(custom: customRows, catalog: catalogRows, includeDefault: true)
+        return merged.compactMap { v in
+            guard v.count >= 2 else { return nil }
+            func at(_ i: Int) -> String? { v.count > i && !v[i].isEmpty ? v[i] : nil }
+            return CloudVoice(provider: p, voiceID: v[0], name: v[1], language: at(2), gender: at(3), age: at(4))
+        }
     }
 
     private static func fetchFishCatalog(
@@ -1150,15 +1558,14 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
         provider: Provider,
         timeout: TimeInterval,
         requireAuth: Bool
-    ) async throws -> (voices: [[String]], models: [String]) {
+    ) async throws -> (voices: [[String]], models: [String], meta: FishCatalogMeta) {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = timeout
         config.timeoutIntervalForResource = timeout
         let session = URLSession(configuration: config)
         defer { session.finishTasksAndInvalidate() }
 
-        func getRaw(_ urlStr: String) async throws -> (code: Int, data: Data) {
-            guard let url = URL(string: urlStr) else { throw URLError(.badURL) }
+        func getRaw(_ url: URL) async throws -> (code: Int, data: Data) {
             var req = URLRequest(url: url, timeoutInterval: timeout)
             if let key, !key.isEmpty {
                 req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
@@ -1166,6 +1573,11 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             let (data, resp) = try await session.data(for: req)
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
             return (code, data)
+        }
+
+        func getRawStr(_ urlStr: String) async throws -> (code: Int, data: Data) {
+            guard let url = URL(string: urlStr) else { throw URLError(.badURL) }
+            return try await getRaw(url)
         }
 
         var anyReachable = false
@@ -1180,33 +1592,49 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             }
         }
 
-        // 1. User's own created/cloned voice models (newest first)
-        do {
-            let (code, data) = try await getRaw("\(origin)/model?self=true&page_size=50&page_number=1&sort_by=created_at")
-            if code == 401 || code == 403 { throw failure(provider, code, data) }
-            if (200 ..< 300).contains(code) {
-                anyReachable = true
-                appendVoices(parseFishVoiceItems(from: data, owned: true))
-            } else {
-                lastFailure = failure(provider, code, data)
+        // 1. User's own created/cloned voice models (up to 4 pages = 200 personal voices, newest first)
+        for ownedPage in 1 ... 4 {
+            guard let url = fishModelQueryURL(origin: origin, pageNumber: ownedPage, pageSize: fishCommunityPageSize, sortBy: "created_at", selfOnly: true) else {
+                break
             }
-        } catch let f as Failure {
-            throw f
-        } catch {
-            lastFailure = error
-        }
-
-        // 2. Community voice models (high score, fallback to task_count)
-        var gotCommunity = false
-        for sort in ["score", "task_count"] where !gotCommunity {
             do {
-                let (code, data) = try await getRaw("\(origin)/model?page_size=30&page_number=1&sort_by=\(sort)")
+                let (code, data) = try await getRaw(url)
                 if code == 401 || code == 403 { throw failure(provider, code, data) }
                 if (200 ..< 300).contains(code) {
                     anyReachable = true
-                    let parsed = parseFishVoiceItems(from: data, owned: false)
-                    appendVoices(parsed)
-                    if !parsed.isEmpty { gotCommunity = true }
+                    let page = parseFishVoicePage(from: data, owned: true, pageNumber: ownedPage, pageSize: fishCommunityPageSize)
+                    appendVoices(page.items)
+                    if !page.hasMore || page.items.isEmpty { break }
+                } else {
+                    if ownedPage == 1 { lastFailure = failure(provider, code, data) }
+                    break
+                }
+            } catch let f as Failure {
+                throw f
+            } catch {
+                if ownedPage == 1 { lastFailure = error }
+                break
+            }
+        }
+
+        // 2. Community voice models page 1 (page_size=50, high score, fallback to task_count)
+        var gotCommunity = false
+        var communityMeta = FishCatalogMeta(pageNumber: 1, hasMore: false, total: 0, sortBy: "score")
+        for sort in ["score", "task_count"] where !gotCommunity {
+            guard let url = fishModelQueryURL(origin: origin, pageNumber: 1, pageSize: fishCommunityPageSize, sortBy: sort) else {
+                continue
+            }
+            do {
+                let (code, data) = try await getRaw(url)
+                if code == 401 || code == 403 { throw failure(provider, code, data) }
+                if (200 ..< 300).contains(code) {
+                    anyReachable = true
+                    let page = parseFishVoicePage(from: data, owned: false, pageNumber: 1, pageSize: fishCommunityPageSize)
+                    appendVoices(page.items)
+                    if !page.items.isEmpty {
+                        gotCommunity = true
+                        communityMeta = FishCatalogMeta(pageNumber: 1, hasMore: page.hasMore, total: page.total, sortBy: sort)
+                    }
                 } else if lastFailure == nil {
                     lastFailure = failure(provider, code, data)
                 }
@@ -1220,7 +1648,7 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
         // 3. Dynamic TTS engine models catalog (/compat/v1/models, fallback /v1/models)
         var discoveredModels: [String] = []
         for path in ["\(origin)/compat/v1/models", "\(origin)/v1/models"] {
-            if let (code, data) = try? await getRaw(path) {
+            if let (code, data) = try? await getRawStr(path) {
                 if code == 401 || code == 403 {
                     if !anyReachable { throw failure(provider, code, data) }
                     break
@@ -1238,7 +1666,7 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
 
         // 4. Self-hosted Fish Speech health fallback for custom/local /v1/tts servers
         if !anyReachable && !requireAuth {
-            if let (code, _) = try? await getRaw("\(origin)/v1/health"), (200 ..< 300).contains(code) {
+            if let (code, _) = try? await getRawStr("\(origin)/v1/health"), (200 ..< 300).contains(code) {
                 anyReachable = true
             }
         }
@@ -1246,7 +1674,7 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
         guard anyReachable else {
             throw lastFailure ?? URLError(.cannotConnectToHost)
         }
-        return (mergedVoices, mergedFishModels(discovered: discoveredModels))
+        return (mergedVoices, mergedFishModels(discovered: discoveredModels), communityMeta)
     }
 
     static func speechEndpoint(from rawBase: String) -> URL? {
@@ -1523,9 +1951,7 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             case .volcengine:
                 return volcengineVoices.map { CloudVoice(provider: p, voiceID: $0.id, name: $0.name, language: $0.lang, gender: $0.gender, age: $0.age) }
             case .fish:
-                let custom = savedTuples(for: p)
-                let presets = fishPresets.map { CloudVoice(provider: p, voiceID: $0.id, name: $0.name, language: nil, gender: $0.gender, age: $0.age) }
-                return custom.isEmpty ? presets : (presets + custom)
+                return fishVoicesForProvider(p)
             case .openai:
                 return openAIVoices.map { CloudVoice(provider: p, voiceID: $0, name: $0.capitalized, language: nil) }
             case .xiaomi:
@@ -1545,6 +1971,9 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             case .deepgram:
                 return deepgramVoices.map { CloudVoice(provider: p, voiceID: $0.id, name: $0.name, language: "en-US", gender: $0.gender, age: $0.age) }
             case .voicestudio, .voicebox, .mlxaudio, .speaches, .local:
+                if isFishProvider(p) {
+                    return fishVoicesForProvider(p)
+                }
                 let probed = LocalVoiceProbe.shared.discoveredVoices(for: p)
                 if !probed.isEmpty {
                     return probed.map { CloudVoice(provider: p, voiceID: $0.id, name: $0.name, language: nil, gender: $0.gender.isEmpty ? nil : $0.gender) }
@@ -1612,7 +2041,8 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             )
             UserDefaults.standard.set(catalog.voices, forKey: p.voicesName)
             UserDefaults.standard.set(catalog.models, forKey: p.availableModelsName)
-            return fishPresets.count + catalog.voices.count
+            saveFishCatalogMeta(catalog.meta, for: p)
+            return fishVoicesForProvider(p).count
 
         case .openai:
             guard let key = p.key else { throw Failure.noKey(p) }
@@ -1750,20 +2180,22 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
                 let rows: [[String]] = [["default", "Fish Audio · 默认自然旁白", "", "female", "young"]] + catalog.voices
                 UserDefaults.standard.set(rows, forKey: p.voicesName)
                 UserDefaults.standard.set(catalog.models, forKey: p.availableModelsName)
+                saveFishCatalogMeta(catalog.meta, for: p)
                 let curModel = (UserDefaults.standard.string(forKey: p.modelName) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 let chosenModel = (curModel.isEmpty || curModel.lowercased() == "kokoro")
                     ? (catalog.models.first ?? defaultFishModel)
                     : normalizeFishTtsModel(curModel)
                 UserDefaults.standard.set(chosenModel, forKey: p.modelName)
-                let discovered = rows.map {
-                    LocalVoiceProbe.DiscoveredVoice(id: $0[0], name: $0[1], gender: $0.count > 3 ? $0[3] : "")
+                let allFish = fishVoicesForProvider(p)
+                let discovered = allFish.map {
+                    LocalVoiceProbe.DiscoveredVoice(id: $0.voiceID, name: $0.name, gender: $0.gender ?? "")
                 }
                 LocalVoiceProbe.shared.recordManualSuccess(
                     p,
                     baseV1: base,
                     info: LocalVoiceProbe.EndpointInfo(voices: discovered, firstModel: chosenModel)
                 )
-                return rows.count
+                return allFish.count
             }
             let info = try await LocalVoiceProbe.inspectEndpoint(baseV1: base, key: p.key, timeout: 4.0)
             let rows: [[String]] = info.voices.map { [$0.id, $0.name, "", $0.gender, ""] }
@@ -2269,7 +2701,7 @@ nonisolated final class LocalVoiceProbe: Sendable {
 
             for (urlStr, owned) in [
                 ("\(origin)/model?self=true&page_size=50&page_number=1&sort_by=created_at", true),
-                ("\(origin)/model?page_size=30&page_number=1&sort_by=score", false),
+                ("\(origin)/model?page_size=50&page_number=1&sort_by=score", false),
             ] {
                 if let data = await getData(urlStr) {
                     anyReachable = true

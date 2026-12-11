@@ -24,7 +24,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
+import java.net.URI
 import java.net.URL
+import java.net.URLEncoder
 import java.security.MessageDigest
 
 /**
@@ -143,6 +145,8 @@ class CloudVoice(
 
         val keyName: String get() = "tts.$key.key"
         val voicesName: String get() = "tts.$key.voices"
+        val customVoicesName: String get() = "tts.$key.customVoices"
+        val fishCatalogMetaName: String get() = "tts.$key.fishMeta"
         val availableModelsName: String get() = "tts.$key.models"
         val urlName: String get() = "tts.$key.url"
         val modelName: String get() = "tts.$key.model"
@@ -848,12 +852,118 @@ class CloudVoice(
             return out
         }
 
-        fun parseFishVoiceItems(rawJson: String, owned: Boolean): List<List<String>> {
-            val root = runCatching { parseJsonLite(rawJson) }.getOrNull() ?: return emptyList()
+        data class FishCatalogMeta(
+            val pageNumber: Int,
+            val hasMore: Boolean,
+            val total: Int,
+            val sortBy: String,
+        )
+
+        data class FishVoicePage(
+            val items: List<List<String>>,
+            val total: Int,
+            val pageNumber: Int,
+            val pageSize: Int,
+            val hasMore: Boolean,
+        )
+
+        data class CustomFishVoice(
+            val id: String,
+            val name: String,
+        )
+
+        data class FishSearchResult(
+            val voices: List<CloudVoice>,
+            val total: Int,
+            val pageNumber: Int,
+            val hasMore: Boolean,
+        )
+
+        data class FishLoadMoreResult(
+            val added: Int,
+            val totalLoaded: Int,
+            val meta: FishCatalogMeta,
+        )
+
+        data class FishSingleVoice(
+            val id: String,
+            val title: String,
+            val rejectedNonTts: Boolean,
+        )
+
+        const val FISH_COMMUNITY_PAGE_SIZE = 50
+
+        fun isFishProvider(p: Provider): Boolean =
+            p == Provider.Fish || (p.isLocal && isFishTtsEndpoint(p.savedURL))
+
+        fun fishOrigin(p: Provider): String =
+            if (p == Provider.Fish) "https://api.fish.audio" else fishOrigin(p.savedURL)
+
+        fun extractFishReferenceID(raw: String): String {
+            fun cleanToken(s: String): String = s.trim().trim('"', '\'', '`').trim()
+            var s = cleanToken(raw)
+            if (s.isEmpty()) return ""
+
+            if ("://" in s) {
+                val uri = runCatching { URI(s) }.getOrNull() ?: return ""
+                val query = uri.rawQuery.orEmpty()
+                if (query.isNotEmpty()) {
+                    for (pair in query.split('&')) {
+                        val eq = pair.indexOf('=')
+                        if (eq > 0 && pair.substring(0, eq).equals("reference_id", ignoreCase = true)) {
+                            val v = cleanToken(
+                                runCatching { java.net.URLDecoder.decode(pair.substring(eq + 1), "UTF-8") }
+                                    .getOrDefault(pair.substring(eq + 1)),
+                            )
+                            if (v.isNotEmpty() && v.none { it.isWhitespace() } && '/' !in v) return v
+                        }
+                    }
+                }
+                val segments = uri.path.orEmpty().split('/').filter { it.isNotEmpty() }
+                for (i in segments.indices) {
+                    val seg = segments[i].lowercase()
+                    if ((seg == "m" || seg == "model" || seg == "models") && i + 1 < segments.size) {
+                        val cand = cleanToken(segments[i + 1])
+                        if (cand.isNotEmpty() && cand.none { it.isWhitespace() }) return cand
+                    }
+                }
+                val host = uri.host.orEmpty().lowercase()
+                if ((host == "fish.audio" || host.endsWith(".fish.audio")) && segments.isNotEmpty()) {
+                    val reserved = setOf("m", "model", "models", "discovery", "app", "tts", "v1", "zh-cn", "zh-tw", "en")
+                    val cand = cleanToken(segments.last())
+                    if (cand.isNotEmpty() && cand.lowercase() !in reserved) return cand
+                }
+                return ""
+            }
+
+            val low = s.lowercase()
+            if (low.startsWith("reference_id=")) {
+                s = cleanToken(s.substring("reference_id=".length))
+            } else if (low.startsWith("reference_id:")) {
+                s = cleanToken(s.substring("reference_id:".length))
+            }
+            if (s.isEmpty() || s.any { it.isWhitespace() } || '/' in s || '?' in s || '#' in s) return ""
+            return s
+        }
+
+        fun parseFishVoicePage(rawJson: String, owned: Boolean, pageNumber: Int, pageSize: Int): FishVoicePage {
+            val effectiveSize = pageSize.coerceAtLeast(1)
+            val root = runCatching { parseJsonLite(rawJson) }.getOrNull()
+                ?: return FishVoicePage(emptyList(), 0, pageNumber, effectiveSize, false)
+            var total = 0
+            var explicitHasMore: Boolean? = null
             val items: List<*> = when (root) {
-                is Map<*, *> -> (root["items"] as? List<*>) ?: return emptyList()
+                is Map<*, *> -> {
+                    total = when (val tv = root["total"]) {
+                        is Number -> tv.toInt()
+                        is String -> tv.toIntOrNull() ?: 0
+                        else -> 0
+                    }.coerceAtLeast(0)
+                    explicitHasMore = root["has_more"] as? Boolean
+                    (root["items"] as? List<*>) ?: return FishVoicePage(emptyList(), total, pageNumber, effectiveSize, false)
+                }
                 is List<*> -> root
-                else -> return emptyList()
+                else -> return FishVoicePage(emptyList(), 0, pageNumber, effectiveSize, false)
             }
             val out = mutableListOf<List<String>>()
             for (el in items) {
@@ -867,7 +977,290 @@ class CloudVoice(
                 val title = if (owned && !rawTitle.contains("我的音色")) "$rawTitle · 我的音色" else rawTitle
                 out += listOf(id, title, "", "", "")
             }
+            val hasMore = when {
+                explicitHasMore != null -> explicitHasMore
+                total > 0 -> pageNumber * effectiveSize < total
+                else -> items.size >= effectiveSize
+            }
+            return FishVoicePage(out, total, pageNumber, effectiveSize, hasMore)
+        }
+
+        fun parseFishVoiceItems(rawJson: String, owned: Boolean): List<List<String>> =
+            parseFishVoicePage(rawJson, owned, 1, FISH_COMMUNITY_PAGE_SIZE).items
+
+        fun parseFishSingleVoiceItem(rawJson: String, fallbackId: String): FishSingleVoice? {
+            val root = runCatching { parseJsonLite(rawJson) }.getOrNull() as? Map<*, *> ?: return null
+            val obj = (root["data"] as? Map<*, *>) ?: (root["item"] as? Map<*, *>) ?: root
+            val type = (obj["type"] as? String).orEmpty().lowercase()
+            if (type.isNotEmpty() && type != "tts") {
+                return FishSingleVoice(fallbackId, "", rejectedNonTts = true)
+            }
+            if ((obj["state"] as? String).orEmpty().equals("failed", ignoreCase = true)) return null
+            val id = ((obj["_id"] as? String)?.ifEmpty { null } ?: (obj["id"] as? String))?.trim().orEmpty()
+                .ifEmpty { fallbackId }
+            val title = (obj["title"] as? String).orEmpty().trim()
+            return FishSingleVoice(id, title, rejectedNonTts = false)
+        }
+
+        fun mergeFishVoiceRows(
+            custom: List<List<String>>,
+            catalog: List<List<String>>,
+            includeDefault: Boolean,
+        ): List<List<String>> {
+            val out = mutableListOf<List<String>>()
+            val seen = HashSet<String>()
+            if (includeDefault) {
+                out += listOf("default", "Fish Audio · 默认自然旁白", "", "female", "young")
+                seen.add("default")
+            }
+            for (row in custom) {
+                val id = row.getOrNull(0).orEmpty()
+                if (row.size >= 2 && id.isNotEmpty() && seen.add(id)) out += row
+            }
+            for (row in catalog) {
+                val id = row.getOrNull(0).orEmpty()
+                if (row.size >= 2 && id.isNotEmpty() && seen.add(id)) out += row
+            }
             return out
+        }
+
+        private fun readStoredRows(prefKey: String): List<List<String>> =
+            runCatching { JSONArray(Prefs.string(prefKey, "[]")) }.getOrDefault(JSONArray()).let { a ->
+                (0 until a.length()).mapNotNull { idx ->
+                    val row = a.optJSONArray(idx) ?: return@mapNotNull null
+                    if (row.length() < 2) return@mapNotNull null
+                    listOf(
+                        row.optString(0),
+                        row.optString(1),
+                        row.optString(2),
+                        row.optString(3),
+                        row.optString(4),
+                    )
+                }
+            }
+
+        private fun encodeRows(rows: List<List<String>>): String {
+            val arr = JSONArray()
+            for (row in rows) {
+                val item = JSONArray()
+                row.forEach { item.put(it) }
+                arr.put(item)
+            }
+            return arr.toString()
+        }
+
+        fun customFishVoices(p: Provider): List<CustomFishVoice> =
+            readStoredRows(p.customVoicesName).mapNotNull { row ->
+                val id = row.getOrNull(0).orEmpty()
+                val name = row.getOrNull(1).orEmpty()
+                if (id.isEmpty()) null else CustomFishVoice(id, name.ifEmpty { id })
+            }
+
+        fun saveCustomFishVoice(p: Provider, id: String, name: String) {
+            val cleanId = id.trim()
+            if (cleanId.isEmpty() || cleanId == "default") return
+            val trimmedName = name.trim()
+            val displayName = trimmedName.ifEmpty { t("自定义音色 · %@", cleanId.take(12)) }
+            val existing = readStoredRows(p.customVoicesName).filterNot { it.firstOrNull() == cleanId }
+            val updated = listOf(listOf(cleanId, displayName, "", "", "")) + existing
+            Prefs.set(p.customVoicesName, encodeRows(updated))
+        }
+
+        fun removeCustomFishVoice(p: Provider, id: String) {
+            val remaining = readStoredRows(p.customVoicesName).filterNot { it.firstOrNull() == id }
+            if (remaining.isEmpty()) Prefs.set(p.customVoicesName, null)
+            else Prefs.set(p.customVoicesName, encodeRows(remaining))
+        }
+
+        fun fishCatalogMeta(p: Provider): FishCatalogMeta {
+            val raw = Prefs.string(p.fishCatalogMetaName, "")
+            if (raw.isNotEmpty()) {
+                val obj = runCatching { JSONObject(raw) }.getOrNull()
+                if (obj != null) {
+                    val page = obj.optInt("page", 1)
+                    val hasMore = obj.optBoolean("hasMore", false)
+                    val total = obj.optInt("total", 0).coerceAtLeast(0)
+                    val sort = obj.optString("sort", "score").ifEmpty { "score" }
+                    return FishCatalogMeta(page, hasMore, total, sort)
+                }
+            }
+            val cachedCount = readStoredRows(p.voicesName).size
+            if (isFishProvider(p) && cachedCount >= 25) {
+                return FishCatalogMeta(0, hasMore = true, total = 0, sortBy = "score")
+            }
+            return FishCatalogMeta(1, hasMore = false, total = 0, sortBy = "score")
+        }
+
+        private fun saveFishCatalogMeta(p: Provider, meta: FishCatalogMeta) {
+            val obj = JSONObject()
+                .put("page", meta.pageNumber)
+                .put("hasMore", meta.hasMore)
+                .put("total", meta.total)
+                .put("sort", meta.sortBy)
+            Prefs.set(p.fishCatalogMetaName, obj.toString())
+        }
+
+        private fun fishModelQueryUrl(
+            origin: String,
+            pageNumber: Int,
+            pageSize: Int,
+            sortBy: String,
+            selfOnly: Boolean = false,
+            title: String? = null,
+        ): String {
+            val sb = StringBuilder("$origin/model?")
+            if (selfOnly) sb.append("self=true&")
+            sb.append("page_size=").append(pageSize)
+            sb.append("&page_number=").append(pageNumber.coerceAtLeast(1))
+            sb.append("&sort_by=").append(URLEncoder.encode(sortBy, "UTF-8"))
+            val q = title?.trim().orEmpty()
+            if (q.isNotEmpty()) {
+                sb.append("&title=").append(URLEncoder.encode(q, "UTF-8"))
+            }
+            return sb.toString()
+        }
+
+        private fun fishModelDetailUrl(origin: String, id: String): String {
+            val encoded = URLEncoder.encode(id, "UTF-8").replace("+", "%20")
+            return "$origin/model/$encoded"
+        }
+
+        private fun fishVoicesForProvider(p: Provider): List<CloudVoice> {
+            val customRows = readStoredRows(p.customVoicesName)
+            val catalogRows = readStoredRows(p.voicesName)
+            return mergeFishVoiceRows(customRows, catalogRows, includeDefault = true).map { row ->
+                CloudVoice(
+                    p,
+                    row[0],
+                    row[1],
+                    row.getOrNull(2)?.ifEmpty { null },
+                    row.getOrNull(3)?.ifEmpty { null },
+                    row.getOrNull(4)?.ifEmpty { null },
+                )
+            }
+        }
+
+        suspend fun addCustomFishVoice(
+            p: Provider,
+            rawInput: String,
+            customName: String? = null,
+        ): CustomFishVoice = withContext(Dispatchers.IO) {
+            val extracted = extractFishReferenceID(rawInput)
+            if (extracted.isEmpty()) throw Failure(t("请输入有效的 reference_id 或 Fish Audio 音色链接"))
+            val cleanCustomName = customName?.trim().orEmpty()
+            val origin = fishOrigin(p)
+            val isOfficialFish = p == Provider.Fish ||
+                runCatching { URL(origin).host.equals("api.fish.audio", ignoreCase = true) }.getOrDefault(false)
+
+            var resolvedId = extracted
+            var resolvedName = cleanCustomName
+
+            try {
+                val c = URL(fishModelDetailUrl(origin, extracted)).openConnection() as HttpURLConnection
+                val key = p.apiKey
+                if (!key.isNullOrEmpty()) c.setRequestProperty("Authorization", "Bearer $key")
+                c.connectTimeout = 12_000
+                c.readTimeout = 12_000
+                val code = c.responseCode
+                val bytes = (if (code in 200..299) c.inputStream else c.errorStream)?.use { it.readBytes() } ?: ByteArray(0)
+                if (code == 401 || code == 403) throw failure(p, code, bytes)
+                if (code in 200..299) {
+                    val parsed = parseFishSingleVoiceItem(String(bytes), extracted)
+                    if (parsed != null) {
+                        if (parsed.rejectedNonTts) throw Failure(t("该 ID 不是 %@ 语音朗读（TTS）音色", p.title))
+                        resolvedId = parsed.id
+                        if (resolvedName.isEmpty() && parsed.title.isNotEmpty()) {
+                            resolvedName = parsed.title
+                        }
+                    }
+                } else if (code == 404 && isOfficialFish && cleanCustomName.isEmpty()) {
+                    throw Failure(t("未在 %@ 音色库找到该 reference_id，请核对 ID；若为私有音色可填写名称后直接添加", p.title))
+                }
+            } catch (e: Failure) {
+                throw e
+            } catch (e: Exception) {
+                if (isOfficialFish && cleanCustomName.isEmpty()) throw e
+            }
+
+            if (resolvedName.isEmpty()) {
+                resolvedName = t("自定义音色 · %@", resolvedId.take(12))
+            }
+            saveCustomFishVoice(p, resolvedId, resolvedName)
+            CustomFishVoice(resolvedId, resolvedName)
+        }
+
+        suspend fun loadMoreFishVoices(p: Provider): FishLoadMoreResult = withContext(Dispatchers.IO) {
+            if (!isFishProvider(p)) {
+                return@withContext FishLoadMoreResult(0, 0, FishCatalogMeta(1, false, 0, "score"))
+            }
+            val key = p.apiKey
+            if (p == Provider.Fish && key.isNullOrEmpty()) {
+                throw Failure(t("尚未填写 %@ 的密钥", p.title))
+            }
+            val origin = fishOrigin(p)
+            val prev = fishCatalogMeta(p)
+            val nextPage = prev.pageNumber + 1
+            val url = fishModelQueryUrl(origin, nextPage, FISH_COMMUNITY_PAGE_SIZE, prev.sortBy)
+            val c = URL(url).openConnection() as HttpURLConnection
+            if (!key.isNullOrEmpty()) c.setRequestProperty("Authorization", "Bearer $key")
+            c.connectTimeout = 15_000
+            c.readTimeout = 15_000
+            val code = c.responseCode
+            val bytes = (if (code in 200..299) c.inputStream else c.errorStream)?.use { it.readBytes() } ?: ByteArray(0)
+            if (code !in 200..299) throw failure(p, code, bytes)
+
+            val page = parseFishVoicePage(String(bytes), owned = false, pageNumber = nextPage, pageSize = FISH_COMMUNITY_PAGE_SIZE)
+            val existing = readStoredRows(p.voicesName).toMutableList()
+            val seen = existing.mapNotNull { it.firstOrNull() }.toHashSet()
+            var added = 0
+            for (row in page.items) {
+                val id = row.firstOrNull().orEmpty()
+                if (id.isNotEmpty() && seen.add(id)) {
+                    existing += row
+                    added++
+                }
+            }
+            Prefs.set(p.voicesName, encodeRows(existing))
+
+            val newMeta = FishCatalogMeta(
+                pageNumber = nextPage,
+                hasMore = page.hasMore,
+                total = if (page.total > 0) page.total else prev.total,
+                sortBy = prev.sortBy,
+            )
+            saveFishCatalogMeta(p, newMeta)
+            FishLoadMoreResult(added, fishVoicesForProvider(p).size, newMeta)
+        }
+
+        suspend fun searchFishVoices(
+            p: Provider,
+            query: String,
+            pageNumber: Int = 1,
+        ): FishSearchResult = withContext(Dispatchers.IO) {
+            val trimmed = query.trim()
+            if (!isFishProvider(p) || trimmed.isEmpty()) {
+                return@withContext FishSearchResult(emptyList(), 0, 1, false)
+            }
+            val key = p.apiKey
+            if (p == Provider.Fish && key.isNullOrEmpty()) {
+                throw Failure(t("尚未填写 %@ 的密钥", p.title))
+            }
+            val origin = fishOrigin(p)
+            val targetPage = pageNumber.coerceAtLeast(1)
+            val url = fishModelQueryUrl(origin, targetPage, FISH_COMMUNITY_PAGE_SIZE, "score", title = trimmed)
+            val c = URL(url).openConnection() as HttpURLConnection
+            if (!key.isNullOrEmpty()) c.setRequestProperty("Authorization", "Bearer $key")
+            c.connectTimeout = 15_000
+            c.readTimeout = 15_000
+            val code = c.responseCode
+            val bytes = (if (code in 200..299) c.inputStream else c.errorStream)?.use { it.readBytes() } ?: ByteArray(0)
+            if (code !in 200..299) throw failure(p, code, bytes)
+
+            val page = parseFishVoicePage(String(bytes), owned = false, pageNumber = targetPage, pageSize = FISH_COMMUNITY_PAGE_SIZE)
+            val voices = page.items.mapNotNull { row ->
+                if (row.size < 2) null else CloudVoice(p, row[0], row[1], null)
+            }
+            FishSearchResult(voices, page.total, targetPage, page.hasMore)
         }
 
         private fun parseJsonLite(src: String): Any? {
@@ -1410,7 +1803,7 @@ class CloudVoice(
                 Provider.Edge -> edgeVoices.map { CloudVoice(p, it.id, it.name, it.lang, it.gender, it.age) }
                 Provider.Free -> freeOnlineVoices.map { CloudVoice(p, it.id, it.name, it.lang, it.gender, it.age) }
                 Provider.Volcengine -> volcengineVoices.map { CloudVoice(p, it.id, it.name, it.lang, it.gender, it.age) }
-                Provider.Fish -> savedTuples(p).ifEmpty { fishPresets.map { CloudVoice(p, it.id, it.name, it.lang, it.gender, it.age) } }
+                Provider.Fish -> fishVoicesForProvider(p)
                 Provider.OpenAI -> openAIVoices.map { CloudVoice(p, it, it.replaceFirstChar(Char::uppercase), null) }
                 Provider.Xiaomi -> xiaomiVoices.map { CloudVoice(p, it.id, it.name, it.lang, it.gender, it.age) }
                 Provider.DashScope -> dashScopeVoices.map { CloudVoice(p, it.id, it.name, it.lang, it.gender, it.age) }
@@ -1419,18 +1812,28 @@ class CloudVoice(
                 Provider.Azure, Provider.ElevenLabs -> savedTuples(p)
                 Provider.Deepgram -> deepgramVoices.map { CloudVoice(p, it.id, it.name, it.lang, it.gender, it.age) }
                 Provider.VoiceStudio, Provider.Voicebox, Provider.MlxAudio, Provider.Speaches, Provider.Local -> {
-                    val saved = savedTuples(p)
-                    if (saved.isNotEmpty()) saved else defaultLocalVoices.map { CloudVoice(p, it.id, it.name, it.lang, it.gender, it.age) }
+                    if (isFishProvider(p)) {
+                        fishVoicesForProvider(p)
+                    } else {
+                        val saved = savedTuples(p)
+                        if (saved.isNotEmpty()) saved else defaultLocalVoices.map { CloudVoice(p, it.id, it.name, it.lang, it.gender, it.age) }
+                    }
                 }
             }
         }
+
+        private data class FishCatalogResult(
+            val voices: JSONArray,
+            val models: List<String>,
+            val meta: FishCatalogMeta,
+        )
 
         private fun fetchFishCatalog(
             p: Provider,
             origin: String,
             key: String?,
             requireAuth: Boolean,
-        ): Pair<JSONArray, List<String>> {
+        ): FishCatalogResult {
             fun getRaw(url: String): Pair<Int, ByteArray> {
                 val c = URL(url).openConnection() as HttpURLConnection
                 if (!key.isNullOrEmpty()) c.setRequestProperty("Authorization", "Bearer $key")
@@ -1459,32 +1862,44 @@ class CloudVoice(
                 }
             }
 
-            try {
-                val (code, bytes) = getRaw("$origin/model?self=true&page_size=50&page_number=1&sort_by=created_at")
-                if (code == 401 || code == 403) throw failure(p, code, bytes)
-                if (code in 200..299) {
-                    anyReachable = true
-                    appendRows(parseFishVoiceItems(String(bytes), owned = true))
-                } else {
-                    lastFailure = failure(p, code, bytes)
-                }
-            } catch (e: Failure) {
-                throw e
-            } catch (e: Exception) {
-                lastFailure = e
-            }
-
-            var gotCommunity = false
-            for (sort in listOf("score", "task_count")) {
-                if (gotCommunity) break
+            for (ownedPage in 1..4) {
                 try {
-                    val (code, bytes) = getRaw("$origin/model?page_size=30&page_number=1&sort_by=$sort")
+                    val url = fishModelQueryUrl(origin, ownedPage, FISH_COMMUNITY_PAGE_SIZE, "created_at", selfOnly = true)
+                    val (code, bytes) = getRaw(url)
                     if (code == 401 || code == 403) throw failure(p, code, bytes)
                     if (code in 200..299) {
                         anyReachable = true
-                        val parsed = parseFishVoiceItems(String(bytes), owned = false)
-                        appendRows(parsed)
-                        if (parsed.isNotEmpty()) gotCommunity = true
+                        val page = parseFishVoicePage(String(bytes), owned = true, pageNumber = ownedPage, pageSize = FISH_COMMUNITY_PAGE_SIZE)
+                        appendRows(page.items)
+                        if (!page.hasMore || page.items.isEmpty()) break
+                    } else {
+                        if (ownedPage == 1) lastFailure = failure(p, code, bytes)
+                        break
+                    }
+                } catch (e: Failure) {
+                    throw e
+                } catch (e: Exception) {
+                    if (ownedPage == 1) lastFailure = e
+                    break
+                }
+            }
+
+            var gotCommunity = false
+            var communityMeta = FishCatalogMeta(1, hasMore = false, total = 0, sortBy = "score")
+            for (sort in listOf("score", "task_count")) {
+                if (gotCommunity) break
+                try {
+                    val url = fishModelQueryUrl(origin, 1, FISH_COMMUNITY_PAGE_SIZE, sort)
+                    val (code, bytes) = getRaw(url)
+                    if (code == 401 || code == 403) throw failure(p, code, bytes)
+                    if (code in 200..299) {
+                        anyReachable = true
+                        val page = parseFishVoicePage(String(bytes), owned = false, pageNumber = 1, pageSize = FISH_COMMUNITY_PAGE_SIZE)
+                        appendRows(page.items)
+                        if (page.items.isNotEmpty()) {
+                            gotCommunity = true
+                            communityMeta = FishCatalogMeta(1, page.hasMore, page.total, sort)
+                        }
                     } else if (lastFailure == null) {
                         lastFailure = failure(p, code, bytes)
                     }
@@ -1521,7 +1936,7 @@ class CloudVoice(
             if (!anyReachable) {
                 throw lastFailure ?: Failure(t("无法连接 %@，请确认语音服务已启动", p.title))
             }
-            return keep to mergedFishModels(discoveredModels)
+            return FishCatalogResult(keep, mergedFishModels(discoveredModels), communityMeta)
         }
 
         suspend fun refresh(p: Provider): Int = withContext(Dispatchers.IO) {
@@ -1562,10 +1977,11 @@ class CloudVoice(
                 }
                 Provider.Fish -> {
                     val key = p.apiKey ?: throw Failure(t("尚未填写 %@ 的密钥", p.title))
-                    val (keep, models) = fetchFishCatalog(p, "https://api.fish.audio", key, requireAuth = true)
-                    Prefs.set(p.voicesName, keep.toString())
-                    Prefs.set(p.availableModelsName, JSONArray(models).toString())
-                    keep.length()
+                    val catalog = fetchFishCatalog(p, "https://api.fish.audio", key, requireAuth = true)
+                    Prefs.set(p.voicesName, catalog.voices.toString())
+                    Prefs.set(p.availableModelsName, JSONArray(catalog.models).toString())
+                    saveFishCatalogMeta(p, catalog.meta)
+                    fishVoicesForProvider(p).size
                 }
                 Provider.OpenAI -> {
                     val key = p.apiKey ?: throw Failure(t("尚未填写 %@ 的密钥", p.title))
@@ -1654,17 +2070,18 @@ class CloudVoice(
                     val base = normalizedBaseV1(p.savedURL)
                     if (base.isEmpty()) throw Failure(t("尚未填写 %@ 的服务地址", p.title))
                     if (isFishTtsEndpoint(base)) {
-                        val (keep, models) = fetchFishCatalog(p, fishOrigin(base), p.apiKey, requireAuth = false)
-                        Prefs.set(p.voicesName, keep.toString())
-                        Prefs.set(p.availableModelsName, JSONArray(models).toString())
+                        val catalog = fetchFishCatalog(p, fishOrigin(base), p.apiKey, requireAuth = false)
+                        Prefs.set(p.voicesName, catalog.voices.toString())
+                        Prefs.set(p.availableModelsName, JSONArray(catalog.models).toString())
+                        saveFishCatalogMeta(p, catalog.meta)
                         val curModel = Prefs.string(p.modelName).trim()
                         val chosenModel = if (curModel.isEmpty() || curModel.equals("kokoro", ignoreCase = true)) {
-                            models.firstOrNull() ?: DEFAULT_FISH_MODEL
+                            catalog.models.firstOrNull() ?: DEFAULT_FISH_MODEL
                         } else {
                             normalizeFishTtsModel(curModel)
                         }
                         Prefs.set(p.modelName, chosenModel)
-                        return@withContext keep.length()
+                        return@withContext fishVoicesForProvider(p).size
                     }
                     val root = base.removeSuffix("/v1")
                     val headers = p.apiKey?.let { arrayOf("Authorization" to "Bearer $it") } ?: emptyArray()

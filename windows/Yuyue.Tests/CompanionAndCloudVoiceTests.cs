@@ -171,6 +171,62 @@ public sealed class CompanionAndCloudVoiceTests : IDisposable
     }
 
     [Fact]
+    public void CloudVoiceService_FishAudioReferenceIdExtractionPaginationAndMerge()
+    {
+        Assert.Equal("7f92f8afb8ec43bf81429cc1c9199cb1", CloudVoiceService.ExtractFishReferenceId("7f92f8afb8ec43bf81429cc1c9199cb1"));
+        Assert.Equal("my_speaker-01", CloudVoiceService.ExtractFishReferenceId("  \"my_speaker-01\"  "));
+        Assert.Equal("7f92f8afb8ec43bf81429cc1c9199cb1", CloudVoiceService.ExtractFishReferenceId("reference_id=7f92f8afb8ec43bf81429cc1c9199cb1"));
+        Assert.Equal("7f92f8afb8ec43bf81429cc1c9199cb1", CloudVoiceService.ExtractFishReferenceId("https://fish.audio/m/7f92f8afb8ec43bf81429cc1c9199cb1/"));
+        Assert.Equal("abc123def456", CloudVoiceService.ExtractFishReferenceId("https://fish.audio/zh-CN/m/abc123def456?from=discovery"));
+        Assert.Equal("model_42", CloudVoiceService.ExtractFishReferenceId("https://fish.audio/app/model/model_42"));
+        Assert.Equal("m999", CloudVoiceService.ExtractFishReferenceId("https://api.fish.audio/model/m999"));
+        Assert.Equal("custom_ref_9", CloudVoiceService.ExtractFishReferenceId("https://example.com/tts?reference_id=custom_ref_9"));
+        Assert.Equal("", CloudVoiceService.ExtractFishReferenceId("   "));
+        Assert.Equal("", CloudVoiceService.ExtractFishReferenceId("has space id"));
+        Assert.Equal("", CloudVoiceService.ExtractFishReferenceId("https://fish.audio/discovery"));
+
+        const string page1Json = """
+            {"total":120,"has_more":true,"items":[
+              {"_id":"a1","title":"旁白男声","type":"tts","state":"trained"},
+              {"_id":"a2","title":"NonTts","type":"svc","state":"trained"}
+            ]}
+            """;
+        var page1 = CloudVoiceService.ParseFishVoicePage(page1Json, owned: false, pageNumber: 1, pageSize: 50);
+        Assert.Equal(120, page1.Total);
+        Assert.True(page1.HasMore);
+        Assert.Single(page1.Items);
+        Assert.Equal("a1", page1.Items[0][0]);
+
+        const string page3Json = """
+            {"total":120,"items":[{"_id":"a3","title":"清朗女声","type":"tts","state":"trained"}]}
+            """;
+        var page3 = CloudVoiceService.ParseFishVoicePage(page3Json, owned: false, pageNumber: 3, pageSize: 50);
+        Assert.False(page3.HasMore);
+        Assert.Equal(120, page3.Total);
+
+        var detail = CloudVoiceService.ParseFishSingleVoiceItem(
+            """{"_id":"ref_01","title":"温润书声","type":"tts","state":"trained"}""",
+            fallbackId: "fallback");
+        Assert.NotNull(detail);
+        Assert.Equal("ref_01", detail!.Id);
+        Assert.Equal("温润书声", detail.Title);
+        Assert.False(detail.RejectedNonTts);
+
+        var nonTts = CloudVoiceService.ParseFishSingleVoiceItem(
+            """{"_id":"svc_01","title":"Sing","type":"svc","state":"trained"}""",
+            fallbackId: "svc_01");
+        Assert.NotNull(nonTts);
+        Assert.True(nonTts!.RejectedNonTts);
+
+        var merged = CloudVoiceService.MergeFishVoiceRows(
+            custom: [["v2", "我的自定义 V2", "", "", ""], ["c1", "自定义 C1", "", "", ""]],
+            catalog: [["default", "Dup", "", "", ""], ["v1", "社区 V1", "", "", ""], ["v2", "社区 V2", "", "", ""]],
+            includeDefault: true);
+        Assert.Equal(["default", "v2", "c1", "v1"], merged.Select(r => r[0]).ToArray());
+        Assert.Equal("我的自定义 V2", merged[1][1]);
+    }
+
+    [Fact]
     public void CompanionClient_Utf8SplitFollowUpCitationsAndUsageParsing()
     {
         // Multi-byte UTF-8 boundary snapping must never split mid-CJK character

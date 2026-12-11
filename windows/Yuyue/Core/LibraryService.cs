@@ -14,6 +14,14 @@ namespace Yuyue.Core;
 
 public sealed record WordLookupResult(string Headword, string? Phonetic, string Summary, string Source, string? Html = null);
 
+public sealed class FishCatalogPaginationMeta
+{
+    public int PageNumber { get; set; } = 1;
+    public bool HasMore { get; set; } = false;
+    public int Total { get; set; } = 0;
+    public string SortBy { get; set; } = "score";
+}
+
 /// <summary>
 /// Device-local UI &amp; connection preferences (never synced; secrets stay in <see cref="SecretStore"/>).
 /// </summary>
@@ -103,6 +111,8 @@ public sealed class DevicePrefs
     public bool DramaPreRenderPhone { get; set; } = false;
     public HashSet<string> DramaPreparingBooks { get; set; } = new();
     public Dictionary<string, List<string[]>> CachedCloudVoices { get; set; } = new();
+    public Dictionary<string, List<string[]>> CustomCloudVoices { get; set; } = new();
+    public Dictionary<string, FishCatalogPaginationMeta> FishCatalogMeta { get; set; } = new();
     public Dictionary<string, List<string>> CachedCloudModels { get; set; } = new();
     public Dictionary<string, string> ClonedElevenLabsVoiceIds { get; set; } = new();
     public HashSet<string> ClonedUseElevenLabs { get; set; } = new();

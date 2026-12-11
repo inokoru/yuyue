@@ -274,7 +274,7 @@ public sealed class LocalVoiceProbe
             foreach (var (url, owned) in new[]
             {
                 ($"{origin}/model?self=true&page_size=50&page_number=1&sort_by=created_at", true),
-                ($"{origin}/model?page_size=30&page_number=1&sort_by=score", false),
+                ($"{origin}/model?page_size=50&page_number=1&sort_by=score", false),
             })
             {
                 string? raw = await GetFishStrAsync(url);
@@ -786,30 +786,135 @@ public sealed class CloudVoiceService
         return outList;
     }
 
-    public static List<string[]> ParseFishVoiceItems(string rawJson, bool owned)
+    public sealed record FishVoicePage(
+        List<string[]> Items,
+        int Total,
+        int PageNumber,
+        int PageSize,
+        bool HasMore);
+
+    public sealed record FishSingleVoice(
+        string Id,
+        string Title,
+        bool RejectedNonTts);
+
+    public sealed record CustomFishVoice(
+        string Id,
+        string Name);
+
+    public const int FishCommunityPageSize = 50;
+
+    public bool IsFishProvider(CloudTtsProvider provider) =>
+        provider == CloudTtsProvider.Fish ||
+        (IsLocalProvider(provider) && IsFishTtsEndpoint(GetSavedUrl(provider)));
+
+    public string FishOriginForProvider(CloudTtsProvider provider) =>
+        provider == CloudTtsProvider.Fish ? "https://api.fish.audio" : FishOrigin(GetSavedUrl(provider));
+
+    public static string ExtractFishReferenceId(string? raw)
     {
+        static string CleanToken(string input) => input.Trim().Trim('"', '\'', '`').Trim();
+        static bool HasWhitespace(string input)
+        {
+            foreach (char c in input)
+            {
+                if (char.IsWhiteSpace(c)) return true;
+            }
+            return false;
+        }
+
+        string s = CleanToken(raw ?? "");
+        if (string.IsNullOrEmpty(s)) return "";
+
+        if (s.Contains("://", StringComparison.Ordinal) && Uri.TryCreate(s, UriKind.Absolute, out var uri))
+        {
+            string query = uri.Query.TrimStart('?');
+            if (!string.IsNullOrEmpty(query))
+            {
+                foreach (string pair in query.Split('&', StringSplitOptions.RemoveEmptyEntries))
+                {
+                    int eq = pair.IndexOf('=');
+                    if (eq > 0 && string.Equals(pair[..eq], "reference_id", StringComparison.OrdinalIgnoreCase))
+                    {
+                        string val = CleanToken(Uri.UnescapeDataString(pair[(eq + 1)..]));
+                        if (!string.IsNullOrEmpty(val) && !HasWhitespace(val) && !val.Contains('/'))
+                            return val;
+                    }
+                }
+            }
+
+            string[] segments = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            for (int i = 0; i < segments.Length; i++)
+            {
+                string seg = segments[i].ToLowerInvariant();
+                if (seg is "m" or "model" or "models" && i + 1 < segments.Length)
+                {
+                    string cand = CleanToken(Uri.UnescapeDataString(segments[i + 1]));
+                    if (!string.IsNullOrEmpty(cand) && !HasWhitespace(cand))
+                        return cand;
+                }
+            }
+
+            string host = uri.Host.ToLowerInvariant();
+            if ((host == "fish.audio" || host.EndsWith(".fish.audio", StringComparison.Ordinal)) && segments.Length > 0)
+            {
+                HashSet<string> reserved = new(StringComparer.OrdinalIgnoreCase)
+                {
+                    "m", "model", "models", "discovery", "app", "tts", "v1", "zh-cn", "zh-tw", "en",
+                };
+                string cand = CleanToken(Uri.UnescapeDataString(segments[^1]));
+                if (!string.IsNullOrEmpty(cand) && !reserved.Contains(cand))
+                    return cand;
+            }
+            return "";
+        }
+
+        if (s.StartsWith("reference_id=", StringComparison.OrdinalIgnoreCase))
+            s = CleanToken(s["reference_id=".Length..]);
+        else if (s.StartsWith("reference_id:", StringComparison.OrdinalIgnoreCase))
+            s = CleanToken(s["reference_id:".Length..]);
+
+        if (string.IsNullOrEmpty(s) || HasWhitespace(s) || s.IndexOfAny(['/', '?', '#']) >= 0)
+            return "";
+        return s;
+    }
+
+    public static FishVoicePage ParseFishVoicePage(string rawJson, bool owned, int pageNumber, int pageSize)
+    {
+        int effectiveSize = Math.Max(1, pageSize);
         var rows = new List<string[]>();
+        int total = 0;
+        bool? explicitHasMore = null;
+        int rawCount = 0;
+
         try
         {
             using var doc = JsonDocument.Parse(rawJson);
             JsonElement items = default;
             bool hasItems = false;
-            if (doc.RootElement.ValueKind == JsonValueKind.Object &&
-                doc.RootElement.TryGetProperty("items", out var it) &&
-                it.ValueKind == JsonValueKind.Array)
+            if (doc.RootElement.ValueKind == JsonValueKind.Object)
             {
-                items = it;
-                hasItems = true;
+                if (doc.RootElement.TryGetProperty("total", out var totalEl) && totalEl.ValueKind == JsonValueKind.Number && totalEl.TryGetInt32(out int t))
+                    total = Math.Max(0, t);
+                if (doc.RootElement.TryGetProperty("has_more", out var hmEl) && hmEl.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                    explicitHasMore = hmEl.GetBoolean();
+                if (doc.RootElement.TryGetProperty("items", out var it) && it.ValueKind == JsonValueKind.Array)
+                {
+                    items = it;
+                    hasItems = true;
+                }
             }
             else if (doc.RootElement.ValueKind == JsonValueKind.Array)
             {
                 items = doc.RootElement;
                 hasItems = true;
             }
-            if (!hasItems) return rows;
+            if (!hasItems)
+                return new FishVoicePage(rows, total, pageNumber, effectiveSize, false);
 
             foreach (var el in items.EnumerateArray())
             {
+                rawCount++;
                 if (el.ValueKind != JsonValueKind.Object) continue;
                 string id = el.TryGetProperty("_id", out var ip) && ip.ValueKind == JsonValueKind.String
                     ? ip.GetString() ?? ""
@@ -835,8 +940,352 @@ public sealed class CloudVoiceService
                 rows.Add([id, title, "", "", ""]);
             }
         }
-        catch { }
-        return rows;
+        catch
+        {
+            return new FishVoicePage(rows, 0, pageNumber, effectiveSize, false);
+        }
+
+        bool hasMore = explicitHasMore ?? (total > 0 ? pageNumber * effectiveSize < total : rawCount >= effectiveSize);
+        return new FishVoicePage(rows, total, pageNumber, effectiveSize, hasMore);
+    }
+
+    public static List<string[]> ParseFishVoiceItems(string rawJson, bool owned) =>
+        ParseFishVoicePage(rawJson, owned, 1, FishCommunityPageSize).Items;
+
+    public static FishSingleVoice? ParseFishSingleVoiceItem(string rawJson, string fallbackId)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(rawJson);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return null;
+            JsonElement obj = doc.RootElement;
+            if (obj.TryGetProperty("data", out var dataEl) && dataEl.ValueKind == JsonValueKind.Object)
+                obj = dataEl;
+            else if (obj.TryGetProperty("item", out var itemEl) && itemEl.ValueKind == JsonValueKind.Object)
+                obj = itemEl;
+
+            if (obj.TryGetProperty("type", out var typeProp) && typeProp.ValueKind == JsonValueKind.String)
+            {
+                string t = (typeProp.GetString() ?? "").Trim();
+                if (!string.IsNullOrEmpty(t) && !string.Equals(t, "tts", StringComparison.OrdinalIgnoreCase))
+                    return new FishSingleVoice(fallbackId, "", RejectedNonTts: true);
+            }
+            if (obj.TryGetProperty("state", out var stateProp) && stateProp.ValueKind == JsonValueKind.String &&
+                string.Equals(stateProp.GetString(), "failed", StringComparison.OrdinalIgnoreCase))
+                return null;
+
+            string id = obj.TryGetProperty("_id", out var ip) && ip.ValueKind == JsonValueKind.String
+                ? (ip.GetString() ?? "").Trim()
+                : (obj.TryGetProperty("id", out var idp) && idp.ValueKind == JsonValueKind.String ? (idp.GetString() ?? "").Trim() : "");
+            if (string.IsNullOrEmpty(id)) id = fallbackId;
+
+            string title = obj.TryGetProperty("title", out var tp) && tp.ValueKind == JsonValueKind.String
+                ? (tp.GetString() ?? "").Trim()
+                : "";
+            return new FishSingleVoice(id, title, RejectedNonTts: false);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public static List<string[]> MergeFishVoiceRows(
+        IReadOnlyList<string[]> custom,
+        IReadOnlyList<string[]> catalog,
+        bool includeDefault)
+    {
+        var outList = new List<string[]>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        if (includeDefault)
+        {
+            outList.Add(["default", "Fish Audio · 默认自然旁白", "", "female", "young"]);
+            seen.Add("default");
+        }
+        foreach (var row in custom)
+        {
+            if (row.Length >= 2 && !string.IsNullOrEmpty(row[0]) && seen.Add(row[0]))
+                outList.Add(row);
+        }
+        foreach (var row in catalog)
+        {
+            if (row.Length >= 2 && !string.IsNullOrEmpty(row[0]) && seen.Add(row[0]))
+                outList.Add(row);
+        }
+        return outList;
+    }
+
+    private static string BuildFishModelQueryUrl(
+        string origin,
+        int pageNumber,
+        int pageSize,
+        string sortBy,
+        bool selfOnly = false,
+        string? title = null)
+    {
+        var sb = new StringBuilder();
+        sb.Append(origin).Append("/model?");
+        if (selfOnly) sb.Append("self=true&");
+        sb.Append("page_size=").Append(pageSize);
+        sb.Append("&page_number=").Append(Math.Max(1, pageNumber));
+        sb.Append("&sort_by=").Append(Uri.EscapeDataString(string.IsNullOrWhiteSpace(sortBy) ? "score" : sortBy));
+        string q = (title ?? "").Trim();
+        if (!string.IsNullOrEmpty(q))
+            sb.Append("&title=").Append(Uri.EscapeDataString(q));
+        return sb.ToString();
+    }
+
+    public IReadOnlyList<CustomFishVoice> GetCustomFishVoices(CloudTtsProvider provider)
+    {
+        string pKey = CloudVoiceEntry.ProviderKey(provider);
+        if (!_library.Prefs.CustomCloudVoices.TryGetValue(pKey, out var rows) || rows.Count == 0)
+            return Array.Empty<CustomFishVoice>();
+        return rows
+            .Where(r => r.Length >= 2 && !string.IsNullOrEmpty(r[0]))
+            .Select(r => new CustomFishVoice(r[0], string.IsNullOrWhiteSpace(r[1]) ? r[0] : r[1]))
+            .ToArray();
+    }
+
+    public void SaveCustomFishVoice(CloudTtsProvider provider, string id, string? name)
+    {
+        string cleanId = (id ?? "").Trim();
+        if (string.IsNullOrEmpty(cleanId) || string.Equals(cleanId, "default", StringComparison.Ordinal)) return;
+        string pKey = CloudVoiceEntry.ProviderKey(provider);
+        string trimmedName = (name ?? "").Trim();
+        string shortId = cleanId.Length > 12 ? cleanId[..12] : cleanId;
+        string displayName = string.IsNullOrEmpty(trimmedName) ? $"自定义音色 · {shortId}" : trimmedName;
+        if (!_library.Prefs.CustomCloudVoices.TryGetValue(pKey, out var rows))
+        {
+            rows = new List<string[]>();
+            _library.Prefs.CustomCloudVoices[pKey] = rows;
+        }
+        rows.RemoveAll(r => r.Length > 0 && string.Equals(r[0], cleanId, StringComparison.Ordinal));
+        rows.Insert(0, [cleanId, displayName, "", "", ""]);
+        _library.SavePrefs();
+    }
+
+    public void RemoveCustomFishVoice(CloudTtsProvider provider, string id)
+    {
+        string pKey = CloudVoiceEntry.ProviderKey(provider);
+        if (!_library.Prefs.CustomCloudVoices.TryGetValue(pKey, out var rows)) return;
+        rows.RemoveAll(r => r.Length > 0 && string.Equals(r[0], id, StringComparison.Ordinal));
+        if (rows.Count == 0)
+            _library.Prefs.CustomCloudVoices.Remove(pKey);
+        _library.SavePrefs();
+    }
+
+    public FishCatalogPaginationMeta GetFishCatalogMeta(CloudTtsProvider provider)
+    {
+        string pKey = CloudVoiceEntry.ProviderKey(provider);
+        if (_library.Prefs.FishCatalogMeta.TryGetValue(pKey, out var meta) && meta is not null)
+        {
+            return new FishCatalogPaginationMeta
+            {
+                PageNumber = meta.PageNumber,
+                HasMore = meta.HasMore,
+                Total = Math.Max(0, meta.Total),
+                SortBy = string.IsNullOrWhiteSpace(meta.SortBy) ? "score" : meta.SortBy,
+            };
+        }
+        int cachedCount = _library.Prefs.CachedCloudVoices.TryGetValue(pKey, out var cached) ? cached.Count : 0;
+        if (IsFishProvider(provider) && cachedCount >= 25)
+        {
+            return new FishCatalogPaginationMeta { PageNumber = 0, HasMore = true, Total = 0, SortBy = "score" };
+        }
+        return new FishCatalogPaginationMeta { PageNumber = 1, HasMore = false, Total = 0, SortBy = "score" };
+    }
+
+    public async Task<(bool Ok, CustomFishVoice? Voice, string Error)> AddCustomFishVoiceAsync(
+        CloudTtsProvider provider,
+        string rawInput,
+        string? customName = null,
+        CancellationToken ct = default)
+    {
+        string extracted = ExtractFishReferenceId(rawInput);
+        if (string.IsNullOrEmpty(extracted))
+            return (false, null, "请输入有效的 reference_id 或 Fish Audio 音色链接");
+
+        string cleanCustomName = (customName ?? "").Trim();
+        string origin = FishOriginForProvider(provider);
+        string pName = ProviderDisplayName(provider, _library.Prefs);
+        bool isOfficialFish = provider == CloudTtsProvider.Fish ||
+            (Uri.TryCreate(origin, UriKind.Absolute, out var uri) &&
+             string.Equals(uri.Host, "api.fish.audio", StringComparison.OrdinalIgnoreCase));
+
+        string resolvedId = extracted;
+        string resolvedName = cleanCustomName;
+        string apiKey = GetApiKey(provider);
+
+        if (!string.IsNullOrEmpty(origin))
+        {
+            try
+            {
+                string detailUrl = $"{origin}/model/{Uri.EscapeDataString(extracted)}";
+                using var req = new HttpRequestMessage(HttpMethod.Get, detailUrl);
+                if (!string.IsNullOrWhiteSpace(apiKey))
+                    req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+                using var resp = await Http.SendAsync(req, ct);
+                int code = (int)resp.StatusCode;
+                if (code is 401 or 403)
+                    return (false, null, await FormatHttpErrorAsync(pName, resp));
+                if (resp.IsSuccessStatusCode)
+                {
+                    string body = await resp.Content.ReadAsStringAsync(ct);
+                    var parsed = ParseFishSingleVoiceItem(body, extracted);
+                    if (parsed is not null)
+                    {
+                        if (parsed.RejectedNonTts)
+                            return (false, null, $"该 ID 不是 {pName} 语音朗读（TTS）音色");
+                        resolvedId = parsed.Id;
+                        if (string.IsNullOrEmpty(resolvedName) && !string.IsNullOrEmpty(parsed.Title))
+                            resolvedName = parsed.Title;
+                    }
+                }
+                else if (code == 404 && isOfficialFish && string.IsNullOrEmpty(cleanCustomName))
+                {
+                    return (false, null, $"未在 {pName} 音色库找到该 reference_id，请核对 ID；若为私有音色可填写名称后直接添加");
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                if (isOfficialFish && string.IsNullOrEmpty(cleanCustomName))
+                    return (false, null, ex.Message);
+            }
+        }
+
+        string shortId = resolvedId.Length > 12 ? resolvedId[..12] : resolvedId;
+        if (string.IsNullOrEmpty(resolvedName))
+            resolvedName = $"自定义音色 · {shortId}";
+        SaveCustomFishVoice(provider, resolvedId, resolvedName);
+        return (true, new CustomFishVoice(resolvedId, resolvedName), "");
+    }
+
+    public async Task<(bool Ok, int Added, int TotalLoaded, FishCatalogPaginationMeta Meta, string Error)> LoadMoreFishVoicesAsync(
+        CloudTtsProvider provider,
+        CancellationToken ct = default)
+    {
+        var prev = GetFishCatalogMeta(provider);
+        if (!IsFishProvider(provider))
+            return (false, 0, 0, prev, "当前服务不支持 Fish 音色分页");
+
+        string apiKey = GetApiKey(provider);
+        if (provider == CloudTtsProvider.Fish && string.IsNullOrWhiteSpace(apiKey))
+            return (false, 0, 0, prev, "请先填写 Fish Audio API Key");
+
+        string origin = FishOriginForProvider(provider);
+        string pName = ProviderDisplayName(provider, _library.Prefs);
+        string pKey = CloudVoiceEntry.ProviderKey(provider);
+        int nextPage = prev.PageNumber + 1;
+
+        try
+        {
+            string url = BuildFishModelQueryUrl(origin, nextPage, FishCommunityPageSize, prev.SortBy);
+            using var req = new HttpRequestMessage(HttpMethod.Get, url);
+            if (!string.IsNullOrWhiteSpace(apiKey))
+                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+            using var resp = await Http.SendAsync(req, ct);
+            if (!resp.IsSuccessStatusCode)
+                return (false, 0, 0, prev, await FormatHttpErrorAsync(pName, resp));
+
+            string body = await resp.Content.ReadAsStringAsync(ct);
+            var page = ParseFishVoicePage(body, owned: false, nextPage, FishCommunityPageSize);
+            if (!_library.Prefs.CachedCloudVoices.TryGetValue(pKey, out var existing))
+            {
+                existing = new List<string[]>();
+                _library.Prefs.CachedCloudVoices[pKey] = existing;
+            }
+            var seen = new HashSet<string>(existing.Where(r => r.Length > 0).Select(r => r[0]), StringComparer.Ordinal);
+            int added = 0;
+            foreach (var row in page.Items)
+            {
+                if (row.Length >= 2 && !string.IsNullOrEmpty(row[0]) && seen.Add(row[0]))
+                {
+                    existing.Add(row);
+                    added++;
+                }
+            }
+
+            var newMeta = new FishCatalogPaginationMeta
+            {
+                PageNumber = nextPage,
+                HasMore = page.HasMore,
+                Total = page.Total > 0 ? page.Total : prev.Total,
+                SortBy = prev.SortBy,
+            };
+            _library.Prefs.FishCatalogMeta[pKey] = newMeta;
+            _library.SavePrefs();
+            int totalLoaded = GetVoices(provider).Count;
+            return (true, added, totalLoaded, newMeta, "");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return (false, 0, 0, prev, ex.Message);
+        }
+    }
+
+    public async Task<(bool Ok, List<CloudVoiceEntry> Voices, int Total, int PageNumber, bool HasMore, string Error)> SearchFishVoicesAsync(
+        CloudTtsProvider provider,
+        string query,
+        int pageNumber = 1,
+        CancellationToken ct = default)
+    {
+        string trimmed = (query ?? "").Trim();
+        if (!IsFishProvider(provider) || string.IsNullOrEmpty(trimmed))
+            return (true, new List<CloudVoiceEntry>(), 0, 1, false, "");
+
+        string apiKey = GetApiKey(provider);
+        if (provider == CloudTtsProvider.Fish && string.IsNullOrWhiteSpace(apiKey))
+            return (false, new List<CloudVoiceEntry>(), 0, 1, false, "请先填写 Fish Audio API Key");
+
+        string origin = FishOriginForProvider(provider);
+        string pName = ProviderDisplayName(provider, _library.Prefs);
+        int targetPage = Math.Max(1, pageNumber);
+
+        try
+        {
+            string url = BuildFishModelQueryUrl(origin, targetPage, FishCommunityPageSize, "score", title: trimmed);
+            using var req = new HttpRequestMessage(HttpMethod.Get, url);
+            if (!string.IsNullOrWhiteSpace(apiKey))
+                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+            using var resp = await Http.SendAsync(req, ct);
+            if (!resp.IsSuccessStatusCode)
+                return (false, new List<CloudVoiceEntry>(), 0, targetPage, false, await FormatHttpErrorAsync(pName, resp));
+
+            string body = await resp.Content.ReadAsStringAsync(ct);
+            var page = ParseFishVoicePage(body, owned: false, targetPage, FishCommunityPageSize);
+            var list = page.Items
+                .Where(r => r.Length >= 2)
+                .Select(r => new CloudVoiceEntry(provider, r[0], r[1], null, null, null))
+                .ToList();
+            return (true, list, page.Total, targetPage, page.HasMore, "");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return (false, new List<CloudVoiceEntry>(), 0, targetPage, false, ex.Message);
+        }
+    }
+
+    private IReadOnlyList<CloudVoiceEntry> FishVoicesForProvider(CloudTtsProvider provider, string pKey)
+    {
+        List<string[]> custom = _library.Prefs.CustomCloudVoices.TryGetValue(pKey, out var cRows) ? cRows : [];
+        List<string[]> catalog = _library.Prefs.CachedCloudVoices.TryGetValue(pKey, out var vRows) ? vRows : [];
+        if (IsLocalProvider(provider) && catalog.Count == 0)
+        {
+            var probed = LocalVoiceProbe.Shared.DiscoveredVoices(provider);
+            if (probed.Count > 0)
+                catalog = probed.Select(v => new[] { v.Id, v.Name, "", v.Gender, "" }).ToList();
+        }
+        var merged = MergeFishVoiceRows(custom, catalog, includeDefault: true);
+        return merged
+            .Where(r => r.Length >= 2)
+            .Select(r => new CloudVoiceEntry(
+                provider,
+                r[0],
+                r[1],
+                r.Length > 2 && !string.IsNullOrEmpty(r[2]) ? r[2] : null,
+                r.Length > 3 && !string.IsNullOrEmpty(r[3]) ? r[3] : null,
+                r.Length > 4 && !string.IsNullOrEmpty(r[4]) ? r[4] : null))
+            .ToArray();
     }
 
     public static string DefaultLocalModel(CloudTtsProvider p) => p switch
@@ -1123,13 +1572,7 @@ public sealed class CloudVoiceService
                     .ToArray();
 
             case CloudTtsProvider.Fish:
-            {
-                var saved = SavedTuples(provider, pKey);
-                if (saved.Count > 0) return saved;
-                return FishBuiltinVoices
-                    .Select(v => new CloudVoiceEntry(provider, v.Id, v.Name, v.Locale, v.Gender, null))
-                    .ToArray();
-            }
+                return FishVoicesForProvider(provider, pKey);
 
             case CloudTtsProvider.OpenAi:
                 return OpenAiBuiltinVoices
@@ -1175,6 +1618,8 @@ public sealed class CloudVoiceService
 
             default:
             {
+                if (IsFishProvider(provider))
+                    return FishVoicesForProvider(provider, pKey);
                 var probed = LocalVoiceProbe.Shared.DiscoveredVoices(provider);
                 if (probed.Count > 0)
                     return probed.Select(v => new CloudVoiceEntry(provider, v.Id, v.Name, null, string.IsNullOrEmpty(v.Gender) ? null : v.Gender, null)).ToArray();
@@ -1275,9 +1720,11 @@ public sealed class CloudVoiceService
                     if (!res.Ok) return (false, 0, res.Error);
                     _library.Prefs.CachedCloudVoices[pKey] = res.Voices;
                     _library.Prefs.CachedCloudModels[pKey] = res.Models;
+                    _library.Prefs.FishCatalogMeta[pKey] = res.Meta;
                     _library.SavePrefs();
                     string activeModel = ResolveFishTtsModel(provider);
-                    return (true, res.Voices.Count, $"已连通 Fish Audio（共加载 {res.Voices.Count} 个音色 · 模型 {activeModel}）");
+                    int totalCount = GetVoices(provider).Count;
+                    return (true, totalCount, $"已连通 Fish Audio（共加载 {totalCount} 个音色 · 模型 {activeModel}）");
                 }
 
                 case CloudTtsProvider.OpenAi:
@@ -1439,6 +1886,7 @@ public sealed class CloudVoiceService
                         if (!res.Ok) return (false, 0, res.Error);
                         _library.Prefs.CachedCloudVoices[pKey] = res.Voices;
                         _library.Prefs.CachedCloudModels[pKey] = res.Models;
+                        _library.Prefs.FishCatalogMeta[pKey] = res.Meta;
                         _library.Prefs.CloudVoiceEnabled.Add(pKey);
                         _library.Prefs.CloudVoiceDismissed.Remove(pKey);
                         string curModel = _library.Prefs.CloudVoiceModels.TryGetValue(pKey, out var cm) ? (cm ?? "").Trim() : "";
@@ -1447,9 +1895,10 @@ public sealed class CloudVoiceService
                             : NormalizeFishTtsModel(curModel);
                         _library.Prefs.CloudVoiceModels[pKey] = chosenModel;
                         _library.SavePrefs();
-                        var discovered = res.Voices.Select(r => new LocalVoiceProbe.DiscoveredVoice(r[0], r[1], r.Length > 3 ? r[3] : "")).ToList();
+                        var allFish = GetVoices(provider);
+                        var discovered = allFish.Select(v => new LocalVoiceProbe.DiscoveredVoice(v.VoiceId, v.DisplayName, v.Gender ?? "")).ToList();
                         LocalVoiceProbe.Shared.RecordManualSuccess(provider, baseV1, new LocalVoiceProbe.EndpointInfo(discovered, chosenModel));
-                        return (true, res.Voices.Count, $"已连通 {name}（共加载 {res.Voices.Count} 个音色 · 模型 {chosenModel}）");
+                        return (true, allFish.Count, $"已连通 {name}（共加载 {allFish.Count} 个音色 · 模型 {chosenModel}）");
                     }
                     var info = await LocalVoiceProbe.InspectEndpointAsync(baseV1, string.IsNullOrEmpty(apiKey) ? null : apiKey, System.TimeSpan.FromSeconds(4), passiveScan: false, ct);
                     var rows = info.Voices.Select(v => new[] { v.Id, v.Name, "", v.Gender, "" }).ToList();
@@ -1471,7 +1920,7 @@ public sealed class CloudVoiceService
         }
     }
 
-    private static async Task<(bool Ok, List<string[]> Voices, List<string> Models, string Error)> FetchFishCatalogAsync(
+    private static async Task<(bool Ok, List<string[]> Voices, List<string> Models, FishCatalogPaginationMeta Meta, string Error)> FetchFishCatalogAsync(
         string origin,
         string apiKey,
         string providerName,
@@ -1485,6 +1934,7 @@ public sealed class CloudVoiceService
             new[] { "default", "Fish Audio · 默认自然旁白", "", "female", "young" },
         };
         var seen = new HashSet<string>(StringComparer.Ordinal) { "default" };
+        var communityMeta = new FishCatalogPaginationMeta { PageNumber = 1, HasMore = false, Total = 0, SortBy = "score" };
 
         void AppendRows(List<string[]> incoming)
         {
@@ -1507,24 +1957,31 @@ public sealed class CloudVoiceService
             return (code, "", await FormatHttpErrorAsync(providerName, resp));
         }
 
-        try
+        for (int ownedPage = 1; ownedPage <= 4; ownedPage++)
         {
-            var owned = await GetAsync($"{origin}/model?self=true&page_size=50&page_number=1&sort_by=created_at");
-            if (owned.Code is 401 or 403)
-                return (false, rows, [], owned.Err ?? $"{providerName} API Key 无效");
-            if (owned.Err is null)
+            try
             {
-                anyReachable = true;
-                AppendRows(ParseFishVoiceItems(owned.Body, owned: true));
+                var owned = await GetAsync(BuildFishModelQueryUrl(origin, ownedPage, FishCommunityPageSize, "created_at", selfOnly: true));
+                if (owned.Code is 401 or 403)
+                    return (false, rows, [], communityMeta, owned.Err ?? $"{providerName} API Key 无效");
+                if (owned.Err is null)
+                {
+                    anyReachable = true;
+                    var page = ParseFishVoicePage(owned.Body, owned: true, ownedPage, FishCommunityPageSize);
+                    AppendRows(page.Items);
+                    if (!page.HasMore || page.Items.Count == 0) break;
+                }
+                else
+                {
+                    if (ownedPage == 1) lastError = owned.Err;
+                    break;
+                }
             }
-            else
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                lastError = owned.Err;
+                if (ownedPage == 1) lastError = ex.Message;
+                break;
             }
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            lastError = ex.Message;
         }
 
         bool gotCommunity = false;
@@ -1533,15 +1990,25 @@ public sealed class CloudVoiceService
             if (gotCommunity) break;
             try
             {
-                var comm = await GetAsync($"{origin}/model?page_size=30&page_number=1&sort_by={sort}");
+                var comm = await GetAsync(BuildFishModelQueryUrl(origin, 1, FishCommunityPageSize, sort));
                 if (comm.Code is 401 or 403)
-                    return (false, rows, [], comm.Err ?? $"{providerName} API Key 无效");
+                    return (false, rows, [], communityMeta, comm.Err ?? $"{providerName} API Key 无效");
                 if (comm.Err is null)
                 {
                     anyReachable = true;
-                    var parsed = ParseFishVoiceItems(comm.Body, owned: false);
-                    AppendRows(parsed);
-                    if (parsed.Count > 0) gotCommunity = true;
+                    var page = ParseFishVoicePage(comm.Body, owned: false, 1, FishCommunityPageSize);
+                    AppendRows(page.Items);
+                    if (page.Items.Count > 0)
+                    {
+                        gotCommunity = true;
+                        communityMeta = new FishCatalogPaginationMeta
+                        {
+                            PageNumber = 1,
+                            HasMore = page.HasMore,
+                            Total = page.Total,
+                            SortBy = sort,
+                        };
+                    }
                 }
                 else
                 {
@@ -1563,7 +2030,7 @@ public sealed class CloudVoiceService
                 if (mod.Code is 401 or 403)
                 {
                     if (!anyReachable)
-                        return (false, rows, [], mod.Err ?? $"{providerName} API Key 无效");
+                        return (false, rows, [], communityMeta, mod.Err ?? $"{providerName} API Key 无效");
                     break;
                 }
                 if (mod.Err is null)
@@ -1591,9 +2058,9 @@ public sealed class CloudVoiceService
         }
 
         if (!anyReachable)
-            return (false, rows, [], lastError ?? $"无法连接 {providerName}");
+            return (false, rows, [], communityMeta, lastError ?? $"无法连接 {providerName}");
 
-        return (true, rows, MergedFishModels(discoveredModels), "");
+        return (true, rows, MergedFishModels(discoveredModels), communityMeta, "");
     }
 
     public CloudVoiceActing MapDramaActing(DramaAct? act, bool chinese)

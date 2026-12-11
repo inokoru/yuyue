@@ -1002,6 +1002,43 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
         bool userEditedSample = false;
         string? previewingVoiceId = null;
         int previewSeq = 0;
+        string? fishSearchActiveQuery = null;
+        CloudTtsProvider? fishSearchProvider = null;
+        var fishSearchResults = new List<SpeechVoiceOption>();
+        int fishSearchPage = 0;
+        int fishSearchTotal = 0;
+        bool fishSearchHasMore = false;
+        bool fishSearching = false;
+        string? fishSearchError = null;
+        bool fishLoadingMore = false;
+        string? fishLoadMoreError = null;
+        bool fishAddOpen = false;
+
+        CloudTtsProvider? ResolveActiveFishProvider()
+        {
+            if (activeSource.StartsWith("cloud.", StringComparison.Ordinal) &&
+                CloudVoiceEntry.TryParseProviderKey(activeSource["cloud.".Length..], out var cp) &&
+                library.CloudVoices.IsFishProvider(cp) &&
+                library.CloudVoices.IsConfigured(cp))
+            {
+                return cp;
+            }
+            return null;
+        }
+
+        void ClearFishOnlineSearch()
+        {
+            fishSearchActiveQuery = null;
+            fishSearchProvider = null;
+            fishSearchResults.Clear();
+            fishSearchPage = 0;
+            fishSearchTotal = 0;
+            fishSearchHasMore = false;
+            fishSearching = false;
+            fishSearchError = null;
+        }
+
+        Action? refreshFishBarRef = null;
 
         var sourceTabs = new List<(string Key, string Label, string? BrandId)>();
         var sourceTrack = new Border
@@ -1154,7 +1191,11 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
                 tabBtn.Click += (_, _) =>
                 {
                     activeSource = keyCap;
+                    ClearFishOnlineSearch();
+                    fishAddOpen = false;
+                    fishLoadMoreError = null;
                     RefreshSourcePills();
+                    refreshFishBarRef?.Invoke();
                     rebuildListRef?.Invoke();
                 };
                 sourceTabsHost.Children.Add(tabBtn);
@@ -1253,6 +1294,18 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
             };
             pickBtn.Click += (_, _) =>
             {
+                if (vCap.Kind == SpeechVoiceKind.Cloud &&
+                    CloudVoiceService.TryParseFullId(vCap.Id, out var fProv, out var fVid) &&
+                    library.CloudVoices.IsFishProvider(fProv) &&
+                    !string.Equals(fVid, "default", StringComparison.Ordinal) &&
+                    !library.CloudVoices.GetVoices(fProv).Any(x => string.Equals(x.VoiceId, fVid, StringComparison.Ordinal)))
+                {
+                    string cleanName = vCap.Label.TrimStart('✦', '☁', ' ');
+                    int parenIdx = cleanName.LastIndexOf('（');
+                    if (parenIdx > 0) cleanName = cleanName[..parenIdx].Trim();
+                    library.CloudVoices.SaveCustomFishVoice(fProv, fVid, cleanName);
+                    App.CurrentApp?.BroadcastVoiceChanged();
+                }
                 previewSeq++;
                 previewingVoiceId = null;
                 AudioPlayer.StopActivePreview();
@@ -1274,6 +1327,56 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
             };
         }
 
+        async Task RunFishOnlineSearchAsync(CloudTtsProvider fishProv, string query, int page, bool append)
+        {
+            string trimmed = (query ?? "").Trim();
+            if (string.IsNullOrEmpty(trimmed) || fishSearching) return;
+            fishSearchProvider = fishProv;
+            fishSearchActiveQuery = trimmed;
+            fishSearching = true;
+            fishSearchError = null;
+            if (!append)
+            {
+                fishSearchResults.Clear();
+                fishSearchPage = 0;
+                fishSearchTotal = 0;
+                fishSearchHasMore = false;
+            }
+            refreshFishBarRef?.Invoke();
+            rebuildListRef?.Invoke();
+
+            var (ok, voices, total, pageNum, hasMore, err) = await library.CloudVoices.SearchFishVoicesAsync(fishProv, trimmed, page);
+            if (!dialogOpen || fishSearchActiveQuery != trimmed || fishSearchProvider != fishProv) return;
+            fishSearching = false;
+            if (ok)
+            {
+                string pLabel = CloudVoiceService.ProviderDisplayName(fishProv, library.Prefs);
+                var seen = new HashSet<string>(fishSearchResults.Select(x => x.Id), StringComparer.Ordinal);
+                foreach (var cv in voices)
+                {
+                    if (seen.Add(cv.FullId))
+                    {
+                        fishSearchResults.Add(new SpeechVoiceOption(
+                            cv.FullId,
+                            $"☁ {cv.DisplayName}（{pLabel}）",
+                            true,
+                            SpeechVoiceKind.Cloud,
+                            cv.Gender,
+                            cv.Language));
+                    }
+                }
+                fishSearchPage = pageNum;
+                fishSearchTotal = total > 0 ? total : fishSearchResults.Count;
+                fishSearchHasMore = hasMore;
+            }
+            else
+            {
+                fishSearchError = err;
+            }
+            refreshFishBarRef?.Invoke();
+            rebuildListRef?.Invoke();
+        }
+
         void RebuildList()
         {
             if (!dialogOpen) return;
@@ -1281,6 +1384,112 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
 
             string query = (searchBox.Text ?? "").Trim();
             string[] terms = query.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+
+            if (fishSearchActiveQuery is { Length: > 0 } activeQ && fishSearchProvider is { } searchProv)
+            {
+                var headGrid = new Grid { ColumnSpacing = 8, Margin = new Thickness(2, 0, 0, 2) };
+                headGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                headGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                headGrid.Children.Add(L10n.Skip(new TextBlock
+                {
+                    Text = fishSearchTotal > 0
+                        ? L10n.T($"在线搜索「{activeQ}」· 共 {fishSearchTotal} 个")
+                        : L10n.T($"在线搜索「{activeQ}」"),
+                    FontSize = 11.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = ThemeHelper.Brush(p.T2),
+                    VerticalAlignment = VerticalAlignment.Center,
+                }));
+                var backBtn = new Button
+                {
+                    Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+                    Height = 24,
+                    MinHeight = 24,
+                    Padding = new Thickness(8, 0, 8, 0),
+                    FontSize = 11,
+                    Content = L10n.T("返回全部"),
+                };
+                backBtn.Click += (_, _) =>
+                {
+                    ClearFishOnlineSearch();
+                    searchBox.Text = "";
+                    refreshFishBarRef?.Invoke();
+                    RebuildList();
+                };
+                Grid.SetColumn(backBtn, 1);
+                headGrid.Children.Add(backBtn);
+                listStack.Children.Add(headGrid);
+
+                if (fishSearching && fishSearchResults.Count == 0)
+                {
+                    listStack.Children.Add(new TextBlock
+                    {
+                        Text = L10n.T("正在搜索 Fish 社区音色…"),
+                        FontSize = 12,
+                        Foreground = ThemeHelper.Brush(p.T3),
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        Margin = new Thickness(4, 22, 4, 22),
+                    });
+                    return;
+                }
+                if (!string.IsNullOrEmpty(fishSearchError) && fishSearchResults.Count == 0)
+                {
+                    listStack.Children.Add(L10n.Skip(new TextBlock
+                    {
+                        Text = fishSearchError,
+                        FontSize = 11.5,
+                        Foreground = ThemeHelper.Brush(p.Danger),
+                        TextWrapping = TextWrapping.Wrap,
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        Margin = new Thickness(4, 16, 4, 16),
+                    }));
+                    return;
+                }
+                if (fishSearchResults.Count == 0)
+                {
+                    listStack.Children.Add(new TextBlock
+                    {
+                        Text = L10n.T("未找到匹配的 Fish 音色，也可点上方「+ reference_id」直接添加"),
+                        FontSize = 12,
+                        Foreground = ThemeHelper.Brush(p.T3),
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        Margin = new Thickness(4, 22, 4, 22),
+                    });
+                    return;
+                }
+
+                foreach (var v in fishSearchResults)
+                    listStack.Children.Add(MakeVoiceRowCard(v, isPinnedCurrent: false));
+
+                if (!string.IsNullOrEmpty(fishSearchError))
+                {
+                    listStack.Children.Add(L10n.Skip(new TextBlock
+                    {
+                        Text = fishSearchError,
+                        FontSize = 11,
+                        Foreground = ThemeHelper.Brush(p.Danger),
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        Margin = new Thickness(4, 4, 4, 4),
+                    }));
+                }
+                if (fishSearchHasMore)
+                {
+                    var moreSearchBtn = new Button
+                    {
+                        Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        Height = 30,
+                        MinHeight = 30,
+                        Padding = new Thickness(14, 0, 14, 0),
+                        Margin = new Thickness(0, 6, 0, 4),
+                        IsEnabled = !fishSearching,
+                        Content = L10n.T(fishSearching ? "正在加载…" : "加载更多搜索结果"),
+                    };
+                    moreSearchBtn.Click += async (_, _) => await RunFishOnlineSearchAsync(searchProv, activeQ, fishSearchPage + 1, append: true);
+                    listStack.Children.Add(moreSearchBtn);
+                }
+                return;
+            }
 
             // Pinned currently active voice (when no search query filtering it out)
             SpeechVoiceOption? currentOpt = !string.IsNullOrEmpty(normCurrent)
@@ -1414,11 +1623,83 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
             // Group cloud & local voices cleanly by each individual provider with brand logo!
             foreach (var prov in CloudVoiceService.AllProviders)
             {
-                string pKey = CloudVoiceEntry.ProviderKey(prov);
+                var provCap = prov;
+                string pKey = CloudVoiceEntry.ProviderKey(provCap);
                 var provItems = filtered.Where(v => v.Kind == SpeechVoiceKind.Cloud
-                    && CloudVoiceService.TryParseFullId(v.Id, out var cp, out _) && cp == prov).ToList();
+                    && CloudVoiceService.TryParseFullId(v.Id, out var cp, out _) && cp == provCap).ToList();
                 if (provItems.Count > 0)
-                    AddSection(CloudVoiceService.ProviderDisplayName(prov, library.Prefs), provItems, brandKey: pKey);
+                {
+                    AddSection(CloudVoiceService.ProviderDisplayName(provCap, library.Prefs), provItems, brandKey: pKey);
+                    if (terms.Length == 0 && library.CloudVoices.IsFishProvider(provCap) && library.CloudVoices.IsConfigured(provCap))
+                    {
+                        var meta = library.CloudVoices.GetFishCatalogMeta(provCap);
+                        if (meta.HasMore)
+                        {
+                            int loadedCnt = library.CloudVoices.GetVoices(provCap).Count;
+                            var loadMoreBtn = new Button
+                            {
+                                Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
+                                HorizontalAlignment = HorizontalAlignment.Center,
+                                Height = 30,
+                                MinHeight = 30,
+                                Padding = new Thickness(14, 0, 14, 0),
+                                Margin = new Thickness(0, 6, 0, 4),
+                                IsEnabled = !fishLoadingMore,
+                                Content = fishLoadingMore
+                                    ? L10n.T("正在加载下一页社区音色…")
+                                    : (meta.Total > 0
+                                        ? L10n.T($"加载更多社区音色（已加载 {loadedCnt} / {meta.Total}）")
+                                        : L10n.T($"加载更多社区音色（第 {meta.PageNumber + 1} 页）")),
+                            };
+                            loadMoreBtn.Click += async (_, _) =>
+                            {
+                                if (fishLoadingMore) return;
+                                fishLoadingMore = true;
+                                fishLoadMoreError = null;
+                                RebuildList();
+                                var (ok, _, _, _, err) = await library.CloudVoices.LoadMoreFishVoicesAsync(provCap);
+                                if (!dialogOpen) return;
+                                fishLoadingMore = false;
+                                if (ok)
+                                {
+                                    App.CurrentApp?.BroadcastVoiceChanged();
+                                    allVoices.Clear();
+                                    allVoices.AddRange(AudioPlayer.GetAllVoiceOptions(library, bookId));
+                                    RebuildSourceTabsData();
+                                    RefreshSourcePills();
+                                }
+                                else
+                                {
+                                    fishLoadMoreError = err;
+                                }
+                                RebuildList();
+                            };
+                            listStack.Children.Add(loadMoreBtn);
+                            if (!string.IsNullOrEmpty(fishLoadMoreError))
+                            {
+                                listStack.Children.Add(L10n.Skip(new TextBlock
+                                {
+                                    Text = fishLoadMoreError,
+                                    FontSize = 11,
+                                    Foreground = ThemeHelper.Brush(p.Danger),
+                                    HorizontalAlignment = HorizontalAlignment.Center,
+                                    Margin = new Thickness(4, 2, 4, 4),
+                                }));
+                            }
+                        }
+                        else if (meta.Total > 0)
+                        {
+                            listStack.Children.Add(new TextBlock
+                            {
+                                Text = L10n.T($"已加载全部 {meta.Total} 个社区音色"),
+                                FontSize = 11,
+                                Foreground = ThemeHelper.Brush(p.T3),
+                                HorizontalAlignment = HorizontalAlignment.Center,
+                                Margin = new Thickness(0, 6, 0, 4),
+                            });
+                        }
+                    }
+                }
             }
 
             AddSection(L10n.T("本机离线 · 系统自带"), filtered.Where(v => v.Kind == SpeechVoiceKind.System).ToList());
@@ -1533,9 +1814,189 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
             Child = auditionRow,
         };
 
-        searchBox.TextChanged += (_, _) => RebuildList();
+        // Fish Audio online search + quick reference_id bar (shown on Fish source tabs)
+        var fishToolsPanel = new StackPanel { Spacing = 6, Visibility = Visibility.Collapsed };
+        var fishActionRow = new Grid { ColumnSpacing = 8 };
+        fishActionRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        fishActionRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        fishActionRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var fishHintTb = new TextBlock
+        {
+            Text = L10n.T("在上方输入关键词点「在线搜 Fish」可检索全部社区音色，或直接添加 reference_id"),
+            FontSize = 11,
+            Foreground = ThemeHelper.Brush(p.T3),
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        };
+        Grid.SetColumn(fishHintTb, 0);
+        fishActionRow.Children.Add(fishHintTb);
+
+        var fishOnlineSearchBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
+            Height = 26,
+            MinHeight = 26,
+            Padding = new Thickness(10, 0, 10, 0),
+            FontSize = 11,
+            Content = L10n.T("在线搜 Fish"),
+        };
+        fishOnlineSearchBtn.Click += async (_, _) =>
+        {
+            if (ResolveActiveFishProvider() is { } fp)
+                await RunFishOnlineSearchAsync(fp, searchBox.Text ?? "", 1, append: false);
+        };
+        Grid.SetColumn(fishOnlineSearchBtn, 1);
+        fishActionRow.Children.Add(fishOnlineSearchBtn);
+
+        var fishQuickAddToggleBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
+            Height = 26,
+            MinHeight = 26,
+            Padding = new Thickness(10, 0, 10, 0),
+            FontSize = 11,
+            Content = L10n.T("+ reference_id"),
+        };
+        Grid.SetColumn(fishQuickAddToggleBtn, 2);
+        fishActionRow.Children.Add(fishQuickAddToggleBtn);
+        fishToolsPanel.Children.Add(fishActionRow);
+
+        var fishQuickAddCard = new Border
+        {
+            CornerRadius = new CornerRadius(6),
+            Background = ThemeHelper.Brush(p.Inset),
+            BorderBrush = ThemeHelper.Brush(p.Line),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(8),
+            Visibility = Visibility.Collapsed,
+        };
+        var fishQuickAddStack = new StackPanel { Spacing = 6 };
+        var fishQuickInputGrid = new Grid { ColumnSpacing = 6 };
+        fishQuickInputGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        fishQuickInputGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(150) });
+        fishQuickInputGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var fishQuickRefBox = new TextBox
+        {
+            Style = (Style)Application.Current.Resources["YYSingleLineTextBoxStyle"],
+            PlaceholderText = L10n.T("粘贴 reference_id 或 fish.audio/m/…"),
+        };
+        var fishQuickNameBox = new TextBox
+        {
+            Style = (Style)Application.Current.Resources["YYSingleLineTextBoxStyle"],
+            PlaceholderText = L10n.T("名称（可选）"),
+        };
+        var fishQuickAddBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["YYFluentAccentButtonStyle"],
+            Height = 32,
+            MinHeight = 32,
+            Padding = new Thickness(12, 0, 12, 0),
+            Content = L10n.T("添加"),
+        };
+        var fishQuickStatusTb = new TextBlock
+        {
+            FontSize = 11,
+            Foreground = ThemeHelper.Brush(p.T2),
+            TextWrapping = TextWrapping.Wrap,
+            Visibility = Visibility.Collapsed,
+        };
+        fishQuickAddBtn.Click += async (_, _) =>
+        {
+            if (ResolveActiveFishProvider() is not { } fp) return;
+            string rawRef = (fishQuickRefBox.Text ?? "").Trim();
+            if (string.IsNullOrEmpty(rawRef)) return;
+            fishQuickAddBtn.IsEnabled = false;
+            fishQuickStatusTb.Text = L10n.T("正在识别并添加自定义音色…");
+            fishQuickStatusTb.Foreground = ThemeHelper.Brush(p.T2);
+            fishQuickStatusTb.Visibility = Visibility.Visible;
+            try
+            {
+                var (ok, voice, err) = await library.CloudVoices.AddCustomFishVoiceAsync(fp, rawRef, fishQuickNameBox.Text);
+                if (!dialogOpen) return;
+                if (ok && voice is not null)
+                {
+                    fishQuickRefBox.Text = "";
+                    fishQuickNameBox.Text = "";
+                    fishQuickStatusTb.Text = L10n.T($"已添加「{voice.Name}」");
+                    fishQuickStatusTb.Foreground = ThemeHelper.Brush(p.Ok);
+                    ClearFishOnlineSearch();
+                    App.CurrentApp?.BroadcastVoiceChanged();
+                    allVoices.Clear();
+                    allVoices.AddRange(AudioPlayer.GetAllVoiceOptions(library, bookId));
+                    RebuildSourceTabsData();
+                    RefreshSourcePills();
+                    RebuildList();
+                }
+                else
+                {
+                    fishQuickStatusTb.Text = err;
+                    fishQuickStatusTb.Foreground = ThemeHelper.Brush(p.Danger);
+                }
+            }
+            catch (Exception ex)
+            {
+                if (dialogOpen)
+                {
+                    fishQuickStatusTb.Text = ex.Message;
+                    fishQuickStatusTb.Foreground = ThemeHelper.Brush(p.Danger);
+                }
+            }
+            finally
+            {
+                fishQuickAddBtn.IsEnabled = true;
+            }
+        };
+        Grid.SetColumn(fishQuickRefBox, 0);
+        Grid.SetColumn(fishQuickNameBox, 1);
+        Grid.SetColumn(fishQuickAddBtn, 2);
+        fishQuickInputGrid.Children.Add(fishQuickRefBox);
+        fishQuickInputGrid.Children.Add(fishQuickNameBox);
+        fishQuickInputGrid.Children.Add(fishQuickAddBtn);
+        fishQuickAddStack.Children.Add(fishQuickInputGrid);
+        fishQuickAddStack.Children.Add(fishQuickStatusTb);
+        fishQuickAddCard.Child = fishQuickAddStack;
+        fishToolsPanel.Children.Add(fishQuickAddCard);
+
+        void RefreshFishToolsBar()
+        {
+            var fp = ResolveActiveFishProvider();
+            fishToolsPanel.Visibility = fp is not null ? Visibility.Visible : Visibility.Collapsed;
+            if (fp is null) return;
+            bool hasQuery = !string.IsNullOrWhiteSpace(searchBox.Text);
+            fishOnlineSearchBtn.IsEnabled = hasQuery && !fishSearching;
+            fishOnlineSearchBtn.Content = L10n.T(fishSearching ? "搜索中…" : "在线搜 Fish");
+            fishQuickAddCard.Visibility = fishAddOpen ? Visibility.Visible : Visibility.Collapsed;
+        }
+        refreshFishBarRef = RefreshFishToolsBar;
+
+        fishQuickAddToggleBtn.Click += (_, _) =>
+        {
+            fishAddOpen = !fishAddOpen;
+            fishQuickStatusTb.Visibility = Visibility.Collapsed;
+            RefreshFishToolsBar();
+        };
+
+        searchBox.TextChanged += (_, _) =>
+        {
+            if (string.IsNullOrWhiteSpace(searchBox.Text) && fishSearchActiveQuery is not null)
+                ClearFishOnlineSearch();
+            RefreshFishToolsBar();
+            RebuildList();
+        };
+        searchBox.KeyDown += async (_, e) =>
+        {
+            if (e.Key == global::Windows.System.VirtualKey.Enter &&
+                ResolveActiveFishProvider() is { } fp &&
+                !string.IsNullOrWhiteSpace(searchBox.Text))
+            {
+                e.Handled = true;
+                await RunFishOnlineSearchAsync(fp, searchBox.Text ?? "", 1, append: false);
+            }
+        };
         RebuildSourceTabsData();
         RefreshSourcePills();
+        RefreshFishToolsBar();
         RebuildList();
 
         var root = new StackPanel
@@ -1554,6 +2015,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
         root.Children.Add(sourceScroller);
         root.Children.Add(auditionStrip);
         root.Children.Add(searchLangGrid);
+        root.Children.Add(fishToolsPanel);
         root.Children.Add(new ScrollViewer
         {
             MaxHeight = 350,
