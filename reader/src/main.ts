@@ -309,6 +309,14 @@ interface ScrollOptions {
 }
 const alignOf = (o?: ScrollOptions | null): L.Align => (o && o.align === 'top' ? 'top' : 'third');
 
+/** Rebuilds live CSS.highlights ranges after `#yy-content` is reparented or its text nodes are rebuilt. */
+function redrawHighlights(): void {
+  marks.redraw(false);
+  colors.redraw(false);
+  foreign.drawVocab();
+  foreign.drawLooking();
+}
+
 const api = {
   version: VERSION,
   applySettings(s: Settings): void {
@@ -331,10 +339,11 @@ const api = {
     const mode = L.mode();
     // Already paginated but still showing a continuous neighbour strip: take it down.
     // configure() is a no-op when the strip is already gone.
-    let toreDownContinuous = false;
+    let continuousRes: continuous.ConfigureResult = { changed: false, reparented: false };
     if (mode === 'paginated' && document.documentElement.hasAttribute('data-yy-continuous'))
-      toreDownContinuous = !!continuous.configure(content, null, null);
-    const needsRelayout = res.layoutChanged || toreDownContinuous;
+      continuousRes = continuous.configure(content, null, null);
+    if (continuousRes.reparented) redrawHighlights();
+    const needsRelayout = res.layoutChanged || continuousRes.changed;
     if (res.changed) continuous.applySettings(s, needsRelayout);
     // Section HTML already carries typography from core. Native often re-applies the same
     // payload on ready; skip the forced relayout when nothing actually changed, or when only
@@ -351,7 +360,9 @@ const api = {
   setContinuousNeighbors(previous: continuous.NeighborSpec, next: continuous.NeighborSpec): void {
     if (L.mode() !== 'scrolled') return;
     const anchor = anchorNow();
-    if (continuous.configure(content, previous, next)) relayout(anchor, true);
+    const res = continuous.configure(content, previous, next);
+    if (res.reparented) redrawHighlights();
+    if (res.changed) relayout(anchor, true);
   },
   scrollToSectionEdge(edge: 'start' | 'end', carry?: number): number {
     if (L.mode() === 'paginated') {
@@ -522,9 +533,7 @@ const api = {
     summary.remountChapterSummary();
     L.reindex();
     lastAnchor = null;
-    marks.redraw(false);
-    colors.redraw(false);
-    foreign.drawVocab();
+    redrawHighlights();
     relayout(!atTop && at != null ? L.sentenceAnchor(at) : null, true);
   },
   setVocab(words: string[] | null): void {

@@ -858,18 +858,17 @@ public sealed class ReaderWebViewHost : IDisposable
         return CallAsync($"window.yy && window.yy.expandMarkToSentence({q});");
     }
 
-    public Task SetColorLayersAsync(IEnumerable<SectionColorLayer>? layers)
+    internal static string SerializeColorLayersJson(IEnumerable<SectionColorLayer>? layers)
     {
-        if (layers is null)
-            return CallAsync("window.yy && window.yy.setColorLayers([]);");
+        if (layers is null) return "[]";
 
         var list = layers.Select(l => new
         {
             id = l.RuleId,
-            light = l.LightColor,
-            dark = l.DarkColor,
-            bgLight = l.LightBg,
-            bgDark = l.DarkBg,
+            lightColor = l.LightColor,
+            darkColor = l.DarkColor,
+            lightBg = l.LightBg,
+            darkBg = l.DarkBg,
             style = l.Style.ToString().ToLowerInvariant(),
             priority = l.Priority,
             spans = l.Spans.Select(s => new
@@ -878,7 +877,12 @@ public sealed class ReaderWebViewHost : IDisposable
                 end = new { s = s.EndSentence, o = s.EndOffset },
             }),
         });
-        var json = JsonSerializer.Serialize(list);
+        return JsonSerializer.Serialize(list);
+    }
+
+    public Task SetColorLayersAsync(IEnumerable<SectionColorLayer>? layers)
+    {
+        var json = SerializeColorLayersJson(layers);
         return CallAsync($"window.yy && window.yy.setColorLayers({json});");
     }
 

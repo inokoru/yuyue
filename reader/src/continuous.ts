@@ -269,11 +269,16 @@ export function applySettings(settings: Settings, relayoutFollows = false): void
   }
 }
 
-export function configure(content: HTMLElement, prevSpec: NeighborSpec, nextSpec: NeighborSpec): boolean {
+export interface ConfigureResult {
+  changed: boolean;
+  reparented: boolean;
+}
+
+export function configure(content: HTMLElement, prevSpec: NeighborSpec, nextSpec: NeighborSpec): ConfigureResult {
   const prevPaths = normalizePaths(prevSpec);
   const nextPaths = normalizePaths(nextSpec);
   if (isPreview || (samePaths(prevPaths, previous?.paths ?? []) && samePaths(nextPaths, next?.paths ?? []))) {
-    return false;
+    return { changed: false, reparented: false };
   }
   const offset = window.scrollY - start();
   const oldPrevious = previous;
@@ -291,12 +296,14 @@ export function configure(content: HTMLElement, prevSpec: NeighborSpec, nextSpec
     clearTimeout(crossingReset);
     crossingReset = 0;
   }
+  let reparented = false;
   if (previous || next) {
     if (!chapter) {
       chapter = document.createElement('div');
       chapter.id = 'yy-continuous-chapter';
       content.before(chapter);
       chapter.append(content);
+      reparented = true;
     }
     if (previous && previous !== oldPrevious) chapter.before(previous.box);
     if (next && next !== oldNext) chapter.after(next.box);
@@ -307,13 +314,14 @@ export function configure(content: HTMLElement, prevSpec: NeighborSpec, nextSpec
     chapter.remove();
     chapter = null;
     document.documentElement.removeAttribute('data-yy-continuous');
+    reparented = true;
   }
   boundsDirty = true;
   window.scrollTo(0, start() + offset);
   layoutStrip(previous);
   layoutStrip(next);
   boundsDirty = true;
-  return true;
+  return { changed: true, reparented };
 }
 
 export function onResize(): void {

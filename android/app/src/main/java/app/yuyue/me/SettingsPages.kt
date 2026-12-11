@@ -899,7 +899,10 @@ fun ReadingPage(library: Library, push: (MePage) -> Unit) {
         app.yuyue.reader.ColorRulesSheet(
             core = library.core,
             bookID = null,
-            changed = { colorRulesTick++ },
+            changed = {
+                colorRulesTick++
+                (library.nowPlaying as? app.yuyue.reader.ReaderModel)?.pager?.refreshColorLayers()
+            },
             dismiss = { colorRulesShown = false },
         )
     }

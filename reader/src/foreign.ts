@@ -78,11 +78,18 @@ export function wordAt(x: number, y: number): WordHit | null {
   return null;
 }
 
+let looking: { start: Point; end: Point } | null = null;
+
 /** The word being looked up, washed in the accent; null clears it. */
 export function setLooking(start: Point | null, end: Point | null): void {
+  looking = start && end ? { start: { s: start.s, o: start.o }, end: { s: end.s, o: end.o } } : null;
+  drawLooking();
+}
+
+export function drawLooking(): void {
   const reg = registry();
   if (!reg || !Highlight) return;
-  const r = start && end ? rangeOf(start, end) : null;
+  const r = looking ? rangeOf(looking.start, looking.end) : null;
   if (r) reg.set('yy-look', new Highlight(r));
   else reg.delete('yy-look');
 }

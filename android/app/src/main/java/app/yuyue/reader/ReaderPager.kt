@@ -2095,19 +2095,24 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         current?.call("yy.expandMarkToSentence(${org.json.JSONObject.quote(id)})")
     }
 
+    private var colorLayersRevision = 0
+
     /** Recomputes and applies 着色规则 layers to all mounted sections without reloading HTML. */
     fun refreshColorLayers() {
+        colorLayersRevision++
         invalidateCurlCache()
         slots.forEach(::sendColorLayers)
     }
 
     private fun sendColorLayers(page: SectionPage) {
         val section = page.section ?: return
+        val gen = page.generation
+        val rev = colorLayersRevision
         scope.launch {
             val layers = withContext(Dispatchers.IO) {
                 runCatching { core.sectionColorLayers(bookID, section.toUInt()) }.getOrDefault(emptyList())
             }
-            if (page.section != section) return@launch
+            if (page.section != section || page.generation != gen || rev != colorLayersRevision) return@launch
             val list = org.json.JSONArray()
             for (layer in layers) {
                 val spans = org.json.JSONArray()

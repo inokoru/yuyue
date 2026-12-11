@@ -466,10 +466,13 @@ public sealed partial class ReaderPaneView
         catch { }
     }
 
+    private int _colorLayersRevision;
+
     private async Task DecorateSectionHostAsync(ReaderWebViewHost host, uint section)
     {
         try
         {
+            int colorRev = _colorLayersRevision;
             bool bubblesOn = _bubblesOn;
             bool isForeign = IsForeignBook();
             bool markVocab = isForeign && _library.Prefs.ForeignMarkVocab;
@@ -546,7 +549,8 @@ public sealed partial class ReaderPaneView
             }
 
             tasks.Add(host.SetMarksAsync(fetched.marks));
-            tasks.Add(host.SetColorLayersAsync(fetched.colorLayers));
+            if (colorRev == _colorLayersRevision)
+                tasks.Add(host.SetColorLayersAsync(fetched.colorLayers));
             tasks.Add(host.SetLookupAsync(isForeign && _library.Prefs.ForeignLookup));
             if (isForeign)
             {
@@ -589,13 +593,14 @@ public sealed partial class ReaderPaneView
     public async Task RefreshColorLayersAsync()
     {
         if (_disposed || !_pager.IsInitialized) return;
+        int rev = ++_colorLayersRevision;
         _pageTurnOverlay.InvalidateSnapshots();
         await _pager.ForEachReadySlotAsync(async (host, sec) =>
         {
             try
             {
                 var layers = await Task.Run(() => _library.Core.SectionColorLayers(_bookId, sec));
-                if (!_disposed) await host.SetColorLayersAsync(layers);
+                if (!_disposed && rev == _colorLayersRevision) await host.SetColorLayersAsync(layers);
             }
             catch { }
         });

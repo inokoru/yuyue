@@ -1236,8 +1236,11 @@ final class ReaderPager: PlatformView {
         current?.call("yy.expandMarkToSentence(id)", ["id": id])
     }
 
+    private var colorLayersRevision = 0
+
     /// Recomputes and applies 着色规则 layers to all mounted sections without reloading HTML.
     func refreshColorLayers() {
+        colorLayersRevision += 1
         invalidateCurlSnapshots()
         slots.forEach(sendColorLayers)
     }
@@ -1251,9 +1254,10 @@ final class ReaderPager: PlatformView {
         let core = self.core
         let bookID = self.bookID
         let gen = page.generation
-        Task { [weak page] in
+        let rev = colorLayersRevision
+        Task { [weak self, weak page] in
             let layers = await Self.fetchColorLayers(core: core, bookID: bookID, section: section)
-            guard let page, page.section == section, page.generation == gen else { return }
+            guard let self, let page, page.section == section, page.generation == gen, rev == self.colorLayersRevision else { return }
             let payload: [[String: Any]] = layers.map { layer in
                 [
                     "id": layer.ruleId,

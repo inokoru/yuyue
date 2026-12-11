@@ -313,6 +313,96 @@ test('color layers highlight multi-sentence quotes, render tint boxes, and respe
   expect(out.tintBoxes).toBeGreaterThan(0);
 });
 
+test('color layers and CSS highlights survive continuous-scroll neighbor mounting and mode teardown', async ({ page }) => {
+  await page.route('**/book/colorscroll/s/0.html', (route) => route.fulfill({
+    contentType: 'text/html',
+    body: `<!DOCTYPE html><html lang="zh-CN" data-yy-mode="scrolled"><meta charset="utf-8"><link rel="stylesheet" href="/app/reader.css">
+      <main id="yy-content"><p><span class="s" data-s="0">他说：“我买几个橘子去。” hello world</span></p></main>
+      <script src="/app/reader.js"></script></html>`,
+  }));
+  await page.route('**/book/colorscroll/s/1.html*', (route) => route.fulfill({
+    contentType: 'text/html',
+    body: `<!DOCTYPE html><html lang="zh-CN" data-yy-mode="scrolled"><meta charset="utf-8"><link rel="stylesheet" href="/app/reader.css">
+      <main id="yy-content"><p><span class="s" data-s="0">下一章正文。</span></p></main>
+      <script src="/app/reader.js"></script></html>`,
+  }));
+  await open(page, 'colorscroll/s/0.html');
+  const out = await page.evaluate(() => {
+    const y = (window as any).yy;
+    const readRange = (name: string): { collapsed: boolean; text: string } => {
+      const hl = CSS.highlights.get(name) as Highlight | undefined;
+      const r = hl ? (Array.from(hl)[0] as Range | undefined) : undefined;
+      return { collapsed: !r || r.collapsed, text: r ? r.toString() : '' };
+    };
+
+    y.setColorLayers([
+      {
+        id: 'r1',
+        lightColor: '#B8600E',
+        darkColor: '#F0B65E',
+        lightBg: 'rgba(184,96,14,0.22)',
+        darkBg: 'rgba(240,182,94,0.30)',
+        style: 'tint',
+        priority: 40,
+        spans: [{ start: { s: 0, o: 3 }, end: { s: 0, o: 13 } }],
+      },
+    ]);
+    y.setMarks([{ id: 'm1', start: { s: 0, o: 0 }, end: { s: 0, o: 2 }, style: 'yellow', note: true }]);
+    y.setHits('橘子', { s: 0, nth: 0 });
+    y.setVocab(['hello']);
+    y.setLooking({ s: 0, o: 20 }, { s: 0, o: 25 });
+    y.setSource(0);
+
+    // Mount continuous-scroll neighbor strip, which reparents #yy-content into #yy-continuous-chapter.
+    y.setContinuousNeighbors(null, ['1.html?yy-preview=1']);
+    const afterMount = {
+      wrapped: document.getElementById('yy-content')?.parentElement?.id === 'yy-continuous-chapter',
+      color: readRange('yy-cr-0'),
+      note: readRange('yy-note'),
+      hitNow: readRange('yy-hit-now'),
+      vocab: readRange('yy-vocab'),
+      look: readRange('yy-look'),
+      source: readRange('yy-source'),
+      tintBoxes: document.querySelectorAll('yy-cr-fills > i').length,
+      styleText: document.getElementById('yy-color-rules')?.textContent || '',
+    };
+
+    // Switch back to paginated mode, which unwraps #yy-content out of #yy-continuous-chapter.
+    y.applySettings({ mode: 'paginated' });
+    const afterTeardown = {
+      unwrapped: document.getElementById('yy-continuous-chapter') === null,
+      color: readRange('yy-cr-0'),
+      note: readRange('yy-note'),
+      hitNow: readRange('yy-hit-now'),
+      vocab: readRange('yy-vocab'),
+      look: readRange('yy-look'),
+      source: readRange('yy-source'),
+      tintBoxes: document.querySelectorAll('yy-cr-fills > i').length,
+    };
+    return { afterMount, afterTeardown };
+  });
+
+  expect(out.afterMount.wrapped).toBe(true);
+  expect(out.afterMount.color).toEqual({ collapsed: false, text: '“我买几个橘子去。”' });
+  expect(out.afterMount.note).toEqual({ collapsed: false, text: '他说' });
+  expect(out.afterMount.hitNow).toEqual({ collapsed: false, text: '橘子' });
+  expect(out.afterMount.vocab).toEqual({ collapsed: false, text: 'hello' });
+  expect(out.afterMount.look).toEqual({ collapsed: false, text: 'world' });
+  expect(out.afterMount.source).toEqual({ collapsed: false, text: '他说：“我买几个橘子去。” hello world' });
+  expect(out.afterMount.tintBoxes).toBeGreaterThan(0);
+  expect(out.afterMount.styleText).toContain('#B8600E');
+  expect(out.afterMount.styleText).toContain('#F0B65E');
+
+  expect(out.afterTeardown.unwrapped).toBe(true);
+  expect(out.afterTeardown.color).toEqual({ collapsed: false, text: '“我买几个橘子去。”' });
+  expect(out.afterTeardown.note).toEqual({ collapsed: false, text: '他说' });
+  expect(out.afterTeardown.hitNow).toEqual({ collapsed: false, text: '橘子' });
+  expect(out.afterTeardown.vocab).toEqual({ collapsed: false, text: 'hello' });
+  expect(out.afterTeardown.look).toEqual({ collapsed: false, text: 'world' });
+  expect(out.afterTeardown.source).toEqual({ collapsed: false, text: '他说：“我买几个橘子去。” hello world' });
+  expect(out.afterTeardown.tintBoxes).toBeGreaterThan(0);
+});
+
 // Ink-line behavior for sentence-by-sentence playback (Issue #137):
 // - Resting at the end of a completed sentence keeps the full ink highlight on sentence N.
 // - True pause/resume freezes and resumes mid-sentence.

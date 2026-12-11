@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Xunit;
+using Yuyue.Core;
 using Yuyue.Reader;
 using Yuyue.UI.Reader;
 
@@ -366,5 +367,51 @@ public sealed class ReaderBridgeContractTests
         Assert.Contains("writing = IsVertical ? \"vertical\" : null", bridge, StringComparison.Ordinal);
         Assert.Contains("rtl: IsVertical", bridge, StringComparison.Ordinal);
         Assert.Contains("bool rtl = false", overlay, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void SetColorLayersSerialization_UsesReaderContractPropertyNames()
+    {
+        Assert.Equal("[]", ReaderWebViewHost.SerializeColorLayersJson(null));
+
+        var layers = new[]
+        {
+            new SectionColorLayer(
+                RuleId: "rule-amber",
+                LightColor: "#B8600E",
+                DarkColor: "#F0B65E",
+                LightBg: "rgba(184,96,14,0.22)",
+                DarkBg: "rgba(240,182,94,0.30)",
+                Style: ColorRuleStyle.Tint,
+                Priority: 40,
+                Spans: [new ColorSpan(0u, 3u, 1u, 12u)]),
+        };
+
+        using var doc = JsonDocument.Parse(ReaderWebViewHost.SerializeColorLayersJson(layers));
+        var root = doc.RootElement;
+        Assert.Equal(JsonValueKind.Array, root.ValueKind);
+        Assert.Equal(1, root.GetArrayLength());
+
+        var item = root[0];
+        Assert.Equal("rule-amber", item.GetProperty("id").GetString());
+        Assert.Equal("#B8600E", item.GetProperty("lightColor").GetString());
+        Assert.Equal("#F0B65E", item.GetProperty("darkColor").GetString());
+        Assert.Equal("rgba(184,96,14,0.22)", item.GetProperty("lightBg").GetString());
+        Assert.Equal("rgba(240,182,94,0.30)", item.GetProperty("darkBg").GetString());
+        Assert.Equal("tint", item.GetProperty("style").GetString());
+        Assert.Equal(40, item.GetProperty("priority").GetInt32());
+
+        // Guard against the legacy mismatched keys that made reader/src/colors.ts fall back to default blue.
+        Assert.False(item.TryGetProperty("light", out _));
+        Assert.False(item.TryGetProperty("dark", out _));
+        Assert.False(item.TryGetProperty("bgLight", out _));
+        Assert.False(item.TryGetProperty("bgDark", out _));
+
+        var spans = item.GetProperty("spans");
+        Assert.Equal(1, spans.GetArrayLength());
+        Assert.Equal(0u, spans[0].GetProperty("start").GetProperty("s").GetUInt32());
+        Assert.Equal(3u, spans[0].GetProperty("start").GetProperty("o").GetUInt32());
+        Assert.Equal(1u, spans[0].GetProperty("end").GetProperty("s").GetUInt32());
+        Assert.Equal(12u, spans[0].GetProperty("end").GetProperty("o").GetUInt32());
     }
 }

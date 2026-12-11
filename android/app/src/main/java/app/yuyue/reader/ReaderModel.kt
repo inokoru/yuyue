@@ -940,6 +940,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
 
     private fun refreshAfterSync() {
         reloadNotes()
+        pager.refreshColorLayers()
         val herePos = pager.here() ?: Position(section.toUInt(), sentence.toUInt())
         val mine = runCatching { core.progress(bookID) }.getOrNull()
         checkElsewhere(herePos, mine?.fraction ?: bookFraction)
