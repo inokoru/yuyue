@@ -280,7 +280,9 @@ final class KokoroDownload {
     func queueSelection(_ voiceID: String, for bookKey: String) {
         pendingVoice[bookKey] = voiceID
         UserDefaults.standard.set(pendingVoice, forKey: Self.pendingVoiceKey)
-        if phase == .idle || phase == .failed {
+        if phase == .ready {
+            applyPendingVoices()
+        } else if phase == .idle || phase == .failed {
             start()
         }
     }
@@ -326,26 +328,35 @@ final class KokoroDownload {
         }
         guard let ctx = LiveVoiceModel.context else { return }
         if KokoroModel.installed(ctx.dataDir) {
-            applyPendingVoices()
+            let wasReady = phase == .ready
             phase = .ready
-            let core = ctx.core
-            let dataDir = ctx.dataDir
-            Task { await KokoroModel.registerAsync(core, dataDir) }
+            applyPendingVoices()
+            if !wasReady {
+                let core = ctx.core
+                let dataDir = ctx.dataDir
+                Task { await KokoroModel.registerAsync(core, dataDir) }
+            }
         } else if case .ready = phase {
             phase = .idle
         }
     }
 
-    private func applyPendingVoices() {
+    /// Snapshots and clears queued voice selections BEFORE posting `Player.voicePreferenceChanged`.
+    /// Posting synchronously invokes `Player.restartHere() -> play() -> startIfWifi() -> refresh()`,
+    /// which would otherwise re-enter `applyPendingVoices()` with the same entries and overflow the stack.
+    func applyPendingVoices() {
         guard !pendingVoice.isEmpty else { return }
-        for (bookKey, voiceID) in pendingVoice {
+        let pending = pendingVoice
+        pendingVoice.removeAll()
+        UserDefaults.standard.removeObject(forKey: Self.pendingVoiceKey)
+        for (bookKey, voiceID) in pending {
             let lang = bookKey.hasPrefix("player.voice.")
                 ? String(bookKey.dropFirst("player.voice.".count))
                 : bookKey
-            Player.saveVoicePreference(voiceID, for: lang)
+            Player.saveVoicePreference(voiceID, for: lang, notify: false)
         }
-        pendingVoice.removeAll()
-        UserDefaults.standard.removeObject(forKey: Self.pendingVoiceKey)
+        LiveCastCache.shared.invalidateAll()
+        NotificationCenter.default.post(name: Player.voicePreferenceChanged, object: nil)
     }
 
     func startIfWifi(for language: String) {
@@ -365,11 +376,14 @@ final class KokoroDownload {
         guard !KokoroModel.deviceUnsupported, task == nil, let ctx = LiveVoiceModel.context else { return }
         pendingWifiAutoStart = false
         if KokoroModel.installed(ctx.dataDir) {
-            applyPendingVoices()
+            let wasReady = phase == .ready
             phase = .ready
-            let core = ctx.core
-            let dataDir = ctx.dataDir
-            Task { await KokoroModel.registerAsync(core, dataDir) }
+            applyPendingVoices()
+            if !wasReady {
+                let core = ctx.core
+                let dataDir = ctx.dataDir
+                Task { await KokoroModel.registerAsync(core, dataDir) }
+            }
             return
         }
         runID &+= 1
@@ -393,9 +407,9 @@ final class KokoroDownload {
                 }
                 await KokoroModel.registerAsync(core, dataDir)
                 guard let self, self.runID == currentRun else { return }
-                self.applyPendingVoices()
                 self.phase = .ready
                 DramaWork.tellCore(core)
+                self.applyPendingVoices()
                 NotificationCenter.default.post(name: KokoroModel.ready, object: nil)
             } catch is CancellationError {
                 if let self, self.runID == currentRun, self.phase != .ready { self.phase = .idle }

@@ -462,13 +462,6 @@ final class Player {
         lastPlayedLine = cachedCurrent
         ttsTrackedForRun = false
         startWord = word.map { (Spot(section: position.section, sentence: Int(position.sentence)), $0) }
-        if !paused {
-            let startLang = language(of: start.section)
-            if !narrated {
-                KokoroDownload.shared.startIfWifi(for: startLang)
-                LiveVoiceDownload.shared.startIfWifi(for: startLang)
-            }
-        }
         if thermalState != .critical {
             thermalNotice = nil
         }
@@ -502,6 +495,11 @@ final class Player {
             onSentence?(start, 0, 0, false)
         }
         render()
+        if !narrated {
+            let startLang = language(of: start.section)
+            KokoroDownload.shared.startIfWifi(for: startLang)
+            LiveVoiceDownload.shared.startIfWifi(for: startLang)
+        }
     }
 
     func pause() {

@@ -33,6 +33,17 @@ nonisolated enum LiveVoiceModel {
         held.withLock { $0 }
     }
 
+    #if DEBUG
+    @discardableResult
+    static func swapContext(_ next: (core: YuyueCore, dataDir: URL)?) -> (core: YuyueCore, dataDir: URL)? {
+        held.withLock {
+            let previous = $0
+            $0 = next
+            return previous
+        }
+    }
+    #endif
+
     static func modelFolder(_ dataDir: URL) -> URL {
         Aligner.folder(dataDir).appending(path: modelFolderName, directoryHint: .isDirectory)
     }
