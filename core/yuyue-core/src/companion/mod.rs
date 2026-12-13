@@ -6,6 +6,7 @@
 pub mod coverage;
 pub mod index;
 pub mod prompt;
+pub mod providers;
 pub mod research;
 pub mod search;
 pub mod session;
@@ -14,6 +15,12 @@ pub mod structure;
 pub mod summary;
 
 pub use coverage::{CoverageBranchSummary, ReadCoverageSummary, ReadSectionCoverage, TextRevision};
+pub use providers::{
+    companion_classify_http_error, companion_completion_limit_key, companion_parse_model_list,
+    companion_provider_catalog, companion_resolve_fast_model, companion_resolve_saved_models,
+    CompanionHttpErrorInfo, CompanionHttpErrorKind, CompanionModelListResult,
+    CompanionProviderGroup, CompanionProviderKind, CompanionProviderSpec, CompanionResolvedModels,
+};
 pub use research::{
     ResearchBookHitGroup, ResearchBookSpec, ResearchBookStatus, ResearchComparisonNote,
     ResearchEvidence, ResearchNoteCitation, ResearchSearchHit, ResearchSearchResponse,

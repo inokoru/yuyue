@@ -2866,7 +2866,19 @@ struct CompanionPanel: View {
                     .buttonStyle(.plain)
                     .disabled(companion.busy)
 
-                    if turn.id == companion.turns.last?.id, !CompanionConfig.current.isReady {
+                    if turn.modelUnavailable {
+                        Button { modelPickerOpen = true } label: {
+                            HStack(spacing: 5) {
+                                Text("切换模型")
+                                Image(systemName: "chevron.right").font(.yy(size: 9.5, weight: .semibold))
+                            }
+                            .font(.yy(size: 11.5, weight: .medium)).foregroundStyle(YYColor.t1)
+                            .padding(.horizontal, 11).frame(height: 27)
+                            .background(YYColor.card, in: .capsule)
+                            .overlay(Capsule().strokeBorder(YYColor.line, lineWidth: 0.5))
+                        }
+                        .buttonStyle(.plain)
+                    } else if turn.id == companion.turns.last?.id, !CompanionConfig.current.isReady {
                         Button(action: openCompanionSettings) {
                             HStack(spacing: 5) {
                                 Text("去配置模型")

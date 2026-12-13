@@ -1147,13 +1147,14 @@ private fun ProviderForm(provider: CompanionProvider, adding: Boolean, back: (()
         failed = null
         scope.launch {
             try {
-                val found = Companion.models(draft).sorted()
+                val parsed = Companion.fetchModelList(draft)
+                val found = parsed.models.sorted()
                 fetchedModels = found
                 if (found.isEmpty()) {
                     failed = t("服务商返回了空的模型列表，可手动输入模型 ID")
                 } else {
                     if (config.model.isEmpty() || (config.model == provider.defaultModel && config.model !in found)) {
-                        config = config.copy(model = found.first())
+                        config = config.copy(model = parsed.suggestedModel ?: found.first())
                     }
                     if (openPicker) choosingModel = true
                 }

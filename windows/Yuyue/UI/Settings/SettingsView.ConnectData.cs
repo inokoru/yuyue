@@ -712,7 +712,9 @@ public sealed partial class SettingsView
             }
             string tip = !string.IsNullOrWhiteSpace(prCap.Blurb)
                 ? prCap.Blurb
-                : $"{L10n.T("推荐模型：")}{prCap.DefaultModel}";
+                : (!string.IsNullOrWhiteSpace(prCap.DefaultModel)
+                    ? $"{L10n.T("推荐模型：")}{prCap.DefaultModel}"
+                    : prCap.BaseUrl);
             if (isAdded) tip = $"{L10n.T("已添加")} · {tip}";
             ToolTipService.SetToolTip(btn, tip);
             btn.Click += (_, _) => ChoosePreset(prCap);
@@ -1163,6 +1165,7 @@ public sealed partial class SettingsView
         ContentDialog? dlgRef = null;
         bool dialogOpen = true;
         var liveModels = new List<string>(_library.Companion.GetCachedModels(providerId));
+        string? suggestedLiveModel = null;
 
         var statusTb = new TextBlock
         {
@@ -1404,9 +1407,13 @@ public sealed partial class SettingsView
                 : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var recentItems = filtered.Where(m => recentSet.Contains(m)).ToList();
             var recommendedItems = new List<string>();
-            if (!string.IsNullOrWhiteSpace(preset?.DefaultModel) && filtered.Contains(preset.DefaultModel, StringComparer.OrdinalIgnoreCase))
+            if (!string.IsNullOrWhiteSpace(suggestedLiveModel) && filtered.Contains(suggestedLiveModel, StringComparer.OrdinalIgnoreCase))
+                recommendedItems.Add(suggestedLiveModel);
+            if (!string.IsNullOrWhiteSpace(preset?.DefaultModel) && filtered.Contains(preset.DefaultModel, StringComparer.OrdinalIgnoreCase)
+                && !recommendedItems.Contains(preset.DefaultModel, StringComparer.OrdinalIgnoreCase))
                 recommendedItems.Add(preset.DefaultModel);
-            if (!string.IsNullOrWhiteSpace(preset?.DefaultFastModel) && filtered.Contains(preset.DefaultFastModel, StringComparer.OrdinalIgnoreCase))
+            if (!string.IsNullOrWhiteSpace(preset?.DefaultFastModel) && filtered.Contains(preset.DefaultFastModel, StringComparer.OrdinalIgnoreCase)
+                && !recommendedItems.Contains(preset.DefaultFastModel, StringComparer.OrdinalIgnoreCase))
                 recommendedItems.Add(preset.DefaultFastModel);
 
             AddGroup(L10n.T("已星标"), starredItems);
@@ -1432,14 +1439,23 @@ public sealed partial class SettingsView
             statusTb.Text = L10n.T("正在从服务商拉取最新模型列表…");
             try
             {
-                var fetched = await _library.Companion.ListModelsAsync(providerId, overrideUrl, overrideKey);
+                var fetchedResult = await _library.Companion.FetchModelListAsync(providerId, overrideUrl, overrideKey);
+                var fetched = fetchedResult.Models;
                 if (_disposed || !dialogOpen) return;
-                if (fetched.Count > 0)
+                if (fetched.Length > 0)
                 {
-                    _library.Companion.SaveCachedModels(providerId, fetched);
+                    suggestedLiveModel = fetchedResult.SuggestedModel;
                     liveModels.Clear();
                     liveModels.AddRange(fetched);
-                    statusTb.Text = L10n.T($"已同步 {fetched.Count} 个可用模型");
+                    string curText = (targetModelBox.Text ?? "").Trim();
+                    if ((string.IsNullOrEmpty(curText)
+                            || (string.Equals(curText, preset?.DefaultModel, StringComparison.OrdinalIgnoreCase)
+                                && !fetched.Contains(curText, StringComparer.OrdinalIgnoreCase)))
+                        && !string.IsNullOrWhiteSpace(suggestedLiveModel))
+                    {
+                        targetModelBox.Text = suggestedLiveModel;
+                    }
+                    statusTb.Text = L10n.T($"已同步 {fetched.Length} 个可用模型");
                     RebuildList();
                 }
                 else

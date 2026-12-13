@@ -70,6 +70,7 @@ public sealed partial class ReaderPaneView
         public int AskedSentence { get; init; }
         public string? SavedMarkId { get; set; }
         public bool IsError { get; init; }
+        public bool IsModelUnavailable { get; init; }
         public bool IsIncomplete { get; init; }
         public CompanionClient.CompanionUserScope Scope { get; init; } = CompanionClient.CompanionUserScope.Read;
         public string? TurnId { get; init; }
@@ -2919,6 +2920,40 @@ public sealed partial class ReaderPaneView
                             };
                             retryRow.Children.Add(retryBtn);
                         }
+                        if (msg.IsModelUnavailable)
+                        {
+                            var switchModelBtn = new Button
+                            {
+                                Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+                                Content = L10n.T("切换模型"),
+                                FontSize = 11,
+                                FontWeight = FontWeights.SemiBold,
+                                Foreground = ThemeHelper.Brush(p.T1),
+                                Padding = new Thickness(6, 2, 6, 2),
+                                MinHeight = 22,
+                                IsEnabled = !_companionBusy,
+                            };
+                            switchModelBtn.Click += async (_, _) =>
+                            {
+                                switchModelBtn.IsEnabled = false;
+                                string? suggested = null;
+                                try
+                                {
+                                    suggested = (await _library.Companion.FetchModelListAsync(_library.Prefs.AiProvider)).SuggestedModel;
+                                }
+                                catch { }
+                                finally
+                                {
+                                    if (!_disposed)
+                                    {
+                                        switchModelBtn.IsEnabled = !_companionBusy;
+                                        if (switchModelBtn.XamlRoot is not null)
+                                            ShowCompanionModelSwitcherFlyout(switchModelBtn, dark, suggestedModel: suggested);
+                                    }
+                                }
+                            };
+                            retryRow.Children.Add(switchModelBtn);
+                        }
                         bStack.Children.Add(retryRow);
                     }
 
@@ -5055,7 +5090,7 @@ public sealed partial class ReaderPaneView
         return anchor;
     }
 
-    private List<(string ProviderId, string ProviderName, List<string> Models)> GetAvailableCompanionProviderModels()
+    private List<(string ProviderId, string ProviderName, List<string> Models)> GetAvailableCompanionProviderModels(string? suggestedModel = null)
     {
         var prefs = _library.Prefs;
         var providerIds = new List<string>();
@@ -5092,7 +5127,11 @@ public sealed partial class ReaderPaneView
                     models.Add(m.Trim());
             }
 
-            if (string.Equals(pid, prefs.AiProvider, StringComparison.OrdinalIgnoreCase)) AddModel(prefs.AiModel);
+            if (string.Equals(pid, prefs.AiProvider, StringComparison.OrdinalIgnoreCase))
+            {
+                AddModel(suggestedModel);
+                AddModel(prefs.AiModel);
+            }
             if (prefs.AiProviderModels.TryGetValue(pid, out var savedM)) AddModel(savedM);
             AddModel(preset?.DefaultModel);
             AddModel(preset?.DefaultFastModel);
@@ -5135,7 +5174,7 @@ public sealed partial class ReaderPaneView
         if (_rightPaneOpen && _rightPaneTab == "companion") RenderRightPane();
     }
 
-    private void ShowCompanionModelSwitcherFlyout(FrameworkElement anchor, bool dark)
+    private void ShowCompanionModelSwitcherFlyout(FrameworkElement anchor, bool dark, string? suggestedModel = null)
     {
         var p = ThemeHelper.Palette(dark);
         var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
@@ -5150,7 +5189,7 @@ public sealed partial class ReaderPaneView
         };
         ThemeHelper.ApplyControlThemeResources(host.Resources, dark, _library.Prefs.Tint);
 
-        var groups = GetAvailableCompanionProviderModels();
+        var groups = GetAvailableCompanionProviderModels(suggestedModel);
         if (groups.Count == 0 || !_library.Companion.IsConfigured)
         {
             host.Children.Add(new TextBlock
@@ -5903,10 +5942,14 @@ public sealed partial class ReaderPaneView
         {
             if (!_disposed && _companionActiveAttemptId == attemptId)
             {
+                bool isModelUnavailable = ex is CompanionClient.HttpStatusException httpEx
+                    && httpEx.Kind == CompanionClient.CompanionErrorKind.ModelUnavailable;
                 _companionMessages.Add(new CompanionChatMsg
                 {
                     IsUser = false,
-                    Text = $"书伴暂时无法回答：{CompanionClient.FormatErrorMessage(ex)}\n可在「设置 · 书伴」检查模型与密钥。",
+                    Text = isModelUnavailable
+                        ? CompanionClient.FormatErrorMessage(ex)
+                        : $"书伴暂时无法回答：{CompanionClient.FormatErrorMessage(ex)}\n可在「设置 · 书伴」检查模型与密钥。",
                     Anchor = anchor,
                     AskedSection = askedSec,
                     AskedSentence = askedSent,
@@ -5914,6 +5957,7 @@ public sealed partial class ReaderPaneView
                     TurnId = capturedTurnId,
                     ActionKind = actionKind,
                     IsError = true,
+                    IsModelUnavailable = isModelUnavailable,
                     OriginalQuestion = cleanQ,
                     OriginalDisplayQuestion = cleanDisplay,
                     OriginalQuote = anchor?.Text,

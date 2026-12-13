@@ -14,6 +14,16 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import uniffi.yuyue_core.CompanionHttpErrorKind
+import uniffi.yuyue_core.CompanionModelListResult
+import uniffi.yuyue_core.CompanionProviderGroup
+import uniffi.yuyue_core.CompanionProviderKind
+import uniffi.yuyue_core.companionClassifyHttpError
+import uniffi.yuyue_core.companionCompletionLimitKey
+import uniffi.yuyue_core.companionParseModelList
+import uniffi.yuyue_core.companionProviderCatalog
+import uniffi.yuyue_core.companionResolveFastModel
+import uniffi.yuyue_core.companionResolveSavedModels
 import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
@@ -35,7 +45,7 @@ data class CompanionProvider(
     val defaultModel: String = "",
     /** Lighter/cheaper model for bulk fast-tier tasks (e.g. scene attribution, homophone polish). */
     val defaultFastModel: String = "",
-    val retiredDefault: String? = null,
+    val retiredDefaults: List<String> = emptyList(),
     val defaultURL: String? = null,
     val keyHint: String = "sk-…",
     /** What else it's searched by: its company, its Chinese name. */
@@ -77,40 +87,30 @@ data class CompanionProvider(
     val mark: String get() = title.take(1).uppercase()
 
     companion object {
-        /** What 添加服务商 offers, in its order. The OpenAI-shaped ones differ only in address. On a
-         *  phone "localhost" is the phone, so Ollama's address is left to fill. */
-        val catalog: List<CompanionProvider> get() = listOf(
-            CompanionProvider("openrouter", "OpenRouter", group = Group.SignIn, account = "OpenRouter", defaultModel = "openrouter/auto",
-                defaultURL = "https://openrouter.ai/api/v1/", keyHint = "sk-or-…", blurb = t("登录即可使用，一个账号支持数百款模型")),
-            CompanionProvider("claude", "Claude", anthropic = true, account = "Anthropic", defaultModel = "claude-sonnet-4-6", defaultFastModel = "claude-haiku-4-5", retiredDefault = "claude-sonnet-4-5",
-                defaultURL = "https://api.anthropic.com/v1/", keyHint = "sk-ant-…", aliases = "anthropic 克劳德"),
-            CompanionProvider("openai", "OpenAI", account = "OpenAI", defaultModel = "gpt-5.4-mini", defaultFastModel = "gpt-5.4-mini", retiredDefault = "gpt-5-mini",
-                defaultURL = "https://api.openai.com/v1/", aliases = "chatgpt gpt"),
-            CompanionProvider("gemini", "Gemini", account = "Google", defaultModel = "gemini-2.5-flash", defaultFastModel = "gemini-2.5-flash",
-                defaultURL = "https://generativelanguage.googleapis.com/v1beta/openai/", keyHint = "AIza…", aliases = "google 谷歌"),
-            CompanionProvider("deepseek", "DeepSeek", account = "DeepSeek", defaultModel = "deepseek-chat", defaultFastModel = "deepseek-chat",
-                defaultURL = "https://api.deepseek.com/v1/", aliases = "深度求索"),
-            CompanionProvider("dashscope", t("通义千问"), account = t("阿里云百炼"), defaultModel = "qwen-plus", defaultFastModel = "qwen-turbo",
-                defaultURL = "https://dashscope.aliyuncs.com/compatible-mode/v1/", aliases = "qwen 阿里 百炼 dashscope"),
-            CompanionProvider("moonshot", "Kimi", account = t("月之暗面"), defaultModel = "kimi-k2-turbo-preview", defaultFastModel = "kimi-k2-turbo-preview",
-                defaultURL = "https://api.moonshot.cn/v1/", aliases = "moonshot 月之暗面"),
-            CompanionProvider("zhipu", t("智谱 GLM"), account = t("智谱"), defaultModel = "glm-4.6", defaultFastModel = "glm-4-flash",
-                defaultURL = "https://open.bigmodel.cn/api/paas/v4/", aliases = "zhipu glm z.ai 清言"),
-            CompanionProvider("volcengine", t("豆包"), account = t("火山引擎"), defaultModel = "doubao-seed-1-6-250615", defaultFastModel = "doubao-seed-1-6-flash-250615",
-                defaultURL = "https://ark.cn-beijing.volces.com/api/v3/", aliases = "doubao 火山引擎 volcengine 字节"),
-            CompanionProvider("siliconflow", t("硅基流动"), account = t("硅基流动"), defaultModel = "deepseek-ai/DeepSeek-V3", defaultFastModel = "deepseek-ai/DeepSeek-V3",
-                defaultURL = "https://api.siliconflow.cn/v1/", aliases = "siliconflow"),
-            CompanionProvider("minimax", "MiniMax", account = "MiniMax", defaultModel = "MiniMax-M2", defaultFastModel = "MiniMax-M2",
-                defaultURL = "https://api.minimaxi.com/v1/", aliases = "海螺 稀宇"),
-            CompanionProvider("xai", "Grok", account = "xAI", defaultModel = "grok-4", defaultFastModel = "grok-3-mini", defaultURL = "https://api.x.ai/v1/", keyHint = "xai-…", aliases = "xai"),
-            CompanionProvider("mistral", "Mistral", account = "Mistral", defaultModel = "mistral-small-latest", defaultFastModel = "mistral-small-latest", defaultURL = "https://api.mistral.ai/v1/", keyHint = ""),
-            CompanionProvider("groq", "Groq", account = "Groq", defaultModel = "llama-3.3-70b-versatile", defaultFastModel = "llama-3.1-8b-instant",
-                defaultURL = "https://api.groq.com/openai/v1/", keyHint = "gsk_…"),
-            CompanionProvider("magpie", "magpie", group = Group.Local, keyHint = t("局域网使用时需填写网关密钥"), aliases = "喜鹊 网关 gateway",
-                blurb = t("连接本机或局域网中的 magpie 模型网关"), defaultKey = "magpie"),
-            CompanionProvider("ollama", "Ollama", group = Group.Local, keyHint = t("不用填")),
-            CompanionProvider("lmstudio", "LM Studio", group = Group.Local, keyHint = t("不用填")),
-        )
+        /** What 添加服务商 offers, in its order (sourced from `yuyue-core`). On a phone "localhost"
+         *  is the phone, so local providers leave defaultURL empty for LAN addresses. */
+        val catalog: List<CompanionProvider> get() = companionProviderCatalog().map { spec ->
+            val group = when (spec.group) {
+                CompanionProviderGroup.SIGN_IN -> Group.SignIn
+                CompanionProviderGroup.KEY -> Group.Key
+                CompanionProviderGroup.LOCAL -> Group.Local
+            }
+            CompanionProvider(
+                id = spec.id,
+                title = spec.title,
+                anthropic = spec.kind == CompanionProviderKind.ANTHROPIC,
+                group = group,
+                account = spec.account,
+                defaultModel = spec.defaultModel,
+                defaultFastModel = spec.defaultFastModel,
+                retiredDefaults = spec.retiredDefaults,
+                defaultURL = spec.defaultUrl,
+                keyHint = spec.keyHint,
+                aliases = spec.aliases,
+                blurb = spec.blurb,
+                defaultKey = spec.defaultKey,
+            )
+        }
 
         private val LOGOS = mapOf(
             "claude" to R.drawable.provider_claude, "openai" to R.drawable.provider_openai, "gemini" to R.drawable.provider_gemini,
@@ -168,23 +168,7 @@ data class CompanionConfig(val provider: CompanionProvider, val key: String, val
 
     /** Lighter model for bulk fast-tier tasks (scene attribution, homophone polish), or null. */
     val resolvedFastModel: String?
-        get() {
-            val manual = fastModel.trim()
-            if (manual.isNotEmpty()) return manual.takeIf { it != model }
-            val lower = model.lowercase()
-            if (listOf("haiku", "mini", "nano", "flash", "turbo", "small", "instant", "lite").any { it in lower }) return null
-            if (provider.id == "openrouter") {
-                return when {
-                    lower.startsWith("anthropic/claude-") -> "anthropic/claude-haiku-4.5"
-                    lower.startsWith("openai/gpt-5") -> "openai/gpt-5.4-mini"
-                    lower.startsWith("openai/gpt-4o") -> "openai/gpt-4o-mini"
-                    lower.startsWith("google/gemini-2.5-pro") || lower.startsWith("google/gemini-pro") -> "google/gemini-2.5-flash"
-                    lower.startsWith("deepseek/deepseek-r1") -> "deepseek/deepseek-chat"
-                    else -> null
-                }
-            }
-            return provider.defaultFastModel.takeIf { it.isNotEmpty() && it != model }
-        }
+        get() = companionResolveFastModel(provider.id, model, fastModel)
 
     fun routed(fast: Boolean): CompanionConfig {
         if (!fast || !CompanionUsage.tierRoutingEnabled) return this
@@ -192,21 +176,14 @@ data class CompanionConfig(val provider: CompanionProvider, val key: String, val
         return copy(model = lighter)
     }
 
-    // A gateway may still serve a model under the old name.
-    private val usesDefaultEndpoint: Boolean
-        get() = url.isBlank() || url.trim().trimEnd('/') == provider.defaultURL?.trimEnd('/')
-
-    val isDirectOpenAI: Boolean get() = provider.id == "openai" && usesDefaultEndpoint
-
     val completionLimitKey: String
-        get() = if (isDirectOpenAI) "max_completion_tokens" else "max_tokens"
+        get() = companionCompletionLimitKey(provider.id, url)
+
+    val isDirectOpenAI: Boolean get() = completionLimitKey == "max_completion_tokens"
 
     fun resolvingSavedModels(): CompanionConfig {
-        val old = provider.retiredDefault.takeIf { usesDefaultEndpoint }
-        return copy(
-            model = if (model.isEmpty() || model == old) provider.defaultModel else model,
-            fastModel = if (fastModel == old) provider.defaultModel else fastModel,
-        )
+        val resolved = companionResolveSavedModels(provider.id, url, model, fastModel)
+        return copy(model = resolved.model, fastModel = resolved.fastModel)
     }
 
     /** Adds the service, or keeps the changes to one added before. */
@@ -258,7 +235,7 @@ class CompanionError(
     val httpCode: Int = 0,
     val kind: Kind = Kind.Other,
 ) : Exception(message) {
-    enum class Kind { BadKey, NoCredit, BudgetExceeded, RateLimited, Other }
+    enum class Kind { BadKey, NoCredit, BudgetExceeded, RateLimited, ModelUnavailable, Other }
 }
 
 /** Tracks real 30-day LLM token & Cloud TTS character usage, cache hit breakdown, source
@@ -541,7 +518,7 @@ object Companion {
         try {
             perform(effective, system, prompt, maxTokens, cachePrefixLen, source, onStream, onUsage, cancelHook)
         } catch (e: CompanionError) {
-            if (effective.model != config.model && (e.httpCode == 400 || e.httpCode == 404)) {
+            if (effective.model != config.model && (e.httpCode == 400 || e.httpCode == 404 || e.kind == CompanionError.Kind.ModelUnavailable)) {
                 perform(config, system, prompt, maxTokens, cachePrefixLen, source, onStream, onUsage, cancelHook)
             } else {
                 throw e
@@ -732,30 +709,15 @@ object Companion {
 
     /** The models the service lists (`GET …/models`, the same shape from Anthropic, OpenAI and the
      *  rest), for the 模型 menu. Ollama, LM Studio and magpie list what's there to use. */
-    suspend fun models(config: CompanionConfig): List<String> = withContext(Dispatchers.IO) {
+    suspend fun fetchModelList(config: CompanionConfig): CompanionModelListResult = withContext(Dispatchers.IO) {
         val b = Request.Builder().url(base(config) + "models")
         if (config.provider.anthropic) b.header("x-api-key", config.sentKey).header("anthropic-version", "2023-06-01")
         else if (config.sentKey.isNotEmpty()) b.header("Authorization", "Bearer ${config.sentKey}")
-        val raw = sendRaw(b.build())
-        val trimmed = raw.trim()
-        val list = if (trimmed.startsWith("[")) {
-            runCatching { JSONArray(trimmed) }.getOrDefault(JSONArray())
-        } else {
-            val out = runCatching { JSONObject(trimmed) }.getOrDefault(JSONObject())
-            out.optJSONArray("data") ?: out.optJSONArray("models") ?: JSONArray()
-        }
-        val seen = LinkedHashSet<String>()
-        for (i in 0 until list.length()) {
-            val item = list.opt(i)
-            val id = when (item) {
-                is JSONObject -> item.optString("id").ifEmpty { item.optString("name") }
-                is String -> item
-                else -> ""
-            }.removePrefix("models/")
-            if (id.isNotEmpty()) seen.add(id)
-        }
-        seen.toList()
+        val raw = sendRaw(b.build(), isModelRequest = false)
+        companionParseModelList(config.provider.id, raw)
     }
+
+    suspend fun models(config: CompanionConfig): List<String> = fetchModelList(config).models
 
     private fun base(config: CompanionConfig) = (config.url.trim().ifEmpty { config.provider.defaultURL ?: "" }).let { if (it.endsWith("/")) it else "$it/" }
 
@@ -831,26 +793,29 @@ object Companion {
         }
     }
 
-    private fun sendRaw(r: Request, long: Boolean = false): String {
+    private fun sendRaw(r: Request, long: Boolean = false, isModelRequest: Boolean = true): String {
         (if (long) slow else http).newCall(r).execute().use { response ->
             val raw = response.body?.string() ?: ""
             if (response.isSuccessful) return raw
-            throwHttpError(response.code, raw)
+            throwHttpError(response.code, raw, isModelRequest = isModelRequest)
         }
     }
 
-    private fun throwHttpError(code: Int, raw: String): Nothing {
-        val out = runCatching { JSONObject(raw) }.getOrDefault(JSONObject())
-        val error = out.optJSONObject("error")
-        val message = error?.optString("message")?.ifEmpty { null } ?: out.optString("message").ifEmpty { null }
-        val errorCode = error?.optString("code")?.lowercase()
-        val (msg, errorKind) = when {
-            code == 401 || code == 403 -> t("密钥无效或已过期，请在「设置 · 书伴」中重新填写") to CompanionError.Kind.BadKey
-            code == 402 -> t("账户余额不足，请检查服务商余额") to CompanionError.Kind.NoCredit
-            code == 429 && errorCode == "insufficient_quota" -> t("账户余额不足，请检查服务商余额") to CompanionError.Kind.NoCredit
-            code == 429 || code == 529 -> t("请求过于频繁，请稍后再试") to CompanionError.Kind.RateLimited
-            message != null -> t("服务器返回错误（%lld）：%@", code, message) to CompanionError.Kind.Other
-            else -> t("服务器返回错误（%lld）", code) to CompanionError.Kind.Other
+    internal fun throwHttpError(code: Int, raw: String, isModelRequest: Boolean = true): Nothing {
+        val info = companionClassifyHttpError(code.coerceIn(0, 65535).toUShort(), raw, isModelRequest)
+        val message = info.message
+        val (msg, errorKind) = when (info.kind) {
+            CompanionHttpErrorKind.BAD_KEY -> t("密钥无效或已过期，请在「设置 · 书伴」中重新填写") to CompanionError.Kind.BadKey
+            CompanionHttpErrorKind.NO_CREDIT -> t("账户余额不足，请检查服务商余额") to CompanionError.Kind.NoCredit
+            CompanionHttpErrorKind.RATE_LIMITED -> t("请求过于频繁，请稍后再试") to CompanionError.Kind.RateLimited
+            CompanionHttpErrorKind.MODEL_UNAVAILABLE -> (
+                if (message != null) t("当前模型可能已停用或不可用（%@），请切换其他模型", message)
+                else t("当前模型可能已停用或不可用，请切换其他模型")
+            ) to CompanionError.Kind.ModelUnavailable
+            CompanionHttpErrorKind.OTHER -> (
+                if (message != null) t("服务器返回错误（%lld）：%@", code, message)
+                else t("服务器返回错误（%lld）", code)
+            ) to CompanionError.Kind.Other
         }
         throw CompanionError(msg, httpCode = code, kind = errorKind)
     }

@@ -39,7 +39,7 @@ struct CompanionProvider: Hashable, Identifiable {
     var defaultModel = ""
     /// Lighter/cheaper model for bulk fast-tier tasks (e.g. scene attribution, homophone polish).
     var defaultFastModel = ""
-    var retiredDefault: String?
+    var retiredDefaults: [String] = []
     var defaultURL: URL?
     var keyHint = "sk-…"
     /// What else it's searched by: its company, its Chinese name.
@@ -51,44 +51,39 @@ struct CompanionProvider: Hashable, Identifiable {
 
     static let apple = CompanionProvider(id: "apple", title: String(localized: "Apple 智能"), kind: .apple, group: .local)
 
-    /// What 添加服务商 offers, in its order. The OpenAI-shaped ones differ only in address.
-    static let catalog: [CompanionProvider] = [
-        .init(id: "openrouter", title: "OpenRouter", group: .signIn, account: "OpenRouter", defaultModel: "openrouter/auto",
-              defaultURL: URL(string: "https://openrouter.ai/api/v1/"), keyHint: "sk-or-…",
-              blurb: String(localized: "登录即可使用，一个账号支持数百款模型")),
-        .init(id: "claude", title: "Claude", kind: .anthropic, account: "Anthropic", defaultModel: "claude-sonnet-4-6", defaultFastModel: "claude-haiku-4-5", retiredDefault: "claude-sonnet-4-5",
-              defaultURL: URL(string: "https://api.anthropic.com/v1/"), keyHint: "sk-ant-…", aliases: "anthropic 克劳德"),
-        .init(id: "openai", title: "OpenAI", account: "OpenAI", defaultModel: "gpt-5.4-mini", defaultFastModel: "gpt-5.4-mini", retiredDefault: "gpt-5-mini",
-              defaultURL: URL(string: "https://api.openai.com/v1/"), aliases: "chatgpt gpt"),
-        .init(id: "gemini", title: "Gemini", account: "Google", defaultModel: "gemini-2.5-flash", defaultFastModel: "gemini-2.5-flash",
-              defaultURL: URL(string: "https://generativelanguage.googleapis.com/v1beta/openai/"), keyHint: "AIza…", aliases: "google 谷歌"),
-        .init(id: "deepseek", title: "DeepSeek", account: "DeepSeek", defaultModel: "deepseek-chat", defaultFastModel: "deepseek-chat",
-              defaultURL: URL(string: "https://api.deepseek.com/v1/"), aliases: "深度求索"),
-        .init(id: "dashscope", title: String(localized: "通义千问"), account: String(localized: "阿里云百炼"), defaultModel: "qwen-plus", defaultFastModel: "qwen-turbo",
-              defaultURL: URL(string: "https://dashscope.aliyuncs.com/compatible-mode/v1/"), aliases: "qwen 阿里 百炼 dashscope"),
-        .init(id: "moonshot", title: "Kimi", account: String(localized: "月之暗面"), defaultModel: "kimi-k2-turbo-preview", defaultFastModel: "kimi-k2-turbo-preview",
-              defaultURL: URL(string: "https://api.moonshot.cn/v1/"), aliases: "moonshot 月之暗面"),
-        .init(id: "zhipu", title: String(localized: "智谱 GLM"), account: String(localized: "智谱"), defaultModel: "glm-4.6", defaultFastModel: "glm-4-flash",
-              defaultURL: URL(string: "https://open.bigmodel.cn/api/paas/v4/"), aliases: "zhipu glm z.ai 清言"),
-        .init(id: "volcengine", title: String(localized: "豆包"), account: String(localized: "火山引擎"), defaultModel: "doubao-seed-1-6-250615", defaultFastModel: "doubao-seed-1-6-flash-250615",
-              defaultURL: URL(string: "https://ark.cn-beijing.volces.com/api/v3/"), aliases: "doubao 火山引擎 volcengine 字节"),
-        .init(id: "siliconflow", title: String(localized: "硅基流动"), account: String(localized: "硅基流动"), defaultModel: "deepseek-ai/DeepSeek-V3", defaultFastModel: "deepseek-ai/DeepSeek-V3",
-              defaultURL: URL(string: "https://api.siliconflow.cn/v1/"), aliases: "siliconflow"),
-        .init(id: "minimax", title: "MiniMax", account: "MiniMax", defaultModel: "MiniMax-M2", defaultFastModel: "MiniMax-M2",
-              defaultURL: URL(string: "https://api.minimaxi.com/v1/"), aliases: "海螺 稀宇"),
-        .init(id: "xai", title: "Grok", account: "xAI", defaultModel: "grok-4", defaultFastModel: "grok-3-mini",
-              defaultURL: URL(string: "https://api.x.ai/v1/"), keyHint: "xai-…", aliases: "xai"),
-        .init(id: "mistral", title: "Mistral", account: "Mistral", defaultModel: "mistral-small-latest", defaultFastModel: "mistral-small-latest",
-              defaultURL: URL(string: "https://api.mistral.ai/v1/"), keyHint: ""),
-        .init(id: "groq", title: "Groq", account: "Groq", defaultModel: "llama-3.3-70b-versatile", defaultFastModel: "llama-3.1-8b-instant",
-              defaultURL: URL(string: "https://api.groq.com/openai/v1/"), keyHint: "gsk_…"),
-        // On a phone "localhost" is the phone: the address is left to fill.
-        .init(id: "magpie", title: "magpie", group: .local, defaultURL: local(3425, host: "127.0.0.1"),
-              keyHint: String(localized: "局域网使用时需填写网关密钥"), aliases: "喜鹊 网关 gateway",
-              blurb: String(localized: "连接本机或局域网中的 magpie 模型网关"), defaultKey: "magpie"),
-        .init(id: "ollama", title: "Ollama", group: .local, defaultURL: local(11434), keyHint: String(localized: "不用填")),
-        .init(id: "lmstudio", title: "LM Studio", group: .local, defaultURL: local(1234), keyHint: String(localized: "不用填")),
-    ]
+    /// What 添加服务商 offers, in its order (sourced from `yuyue-core`).
+    static var catalog: [CompanionProvider] {
+        companionProviderCatalog().map { spec in
+            let kind: Kind = spec.kind == .anthropic ? .anthropic : .openAI
+            let group: Group = switch spec.group {
+            case .signIn: .signIn
+            case .key: .key
+            case .local: .local
+            }
+            let defaultURL: URL? = if let u = spec.defaultUrl {
+                URL(string: u)
+            } else if let port = spec.localPort {
+                local(Int(port), host: spec.localHost ?? "localhost")
+            } else {
+                nil
+            }
+            return CompanionProvider(
+                id: spec.id,
+                title: spec.title,
+                kind: kind,
+                group: group,
+                account: spec.account,
+                defaultModel: spec.defaultModel,
+                defaultFastModel: spec.defaultFastModel,
+                retiredDefaults: spec.retiredDefaults,
+                defaultURL: defaultURL,
+                keyHint: spec.keyHint,
+                aliases: spec.aliases,
+                blurb: spec.blurb,
+                defaultKey: spec.defaultKey
+            )
+        }
+    }
 
     private static func local(_ port: Int, host: String = "localhost") -> URL? {
         #if os(macOS)
@@ -193,20 +188,20 @@ struct CompanionConfig: Equatable {
         return typed.isEmpty ? provider.defaultURL : URL(string: typed.hasSuffix("/") ? typed : typed + "/")
     }
 
-    // A gateway may still serve a model under the old name.
-    private var usesDefaultEndpoint: Bool { baseURL == provider.defaultURL }
-
     var completionLimitKey: String {
-        provider.id == "openai" && usesDefaultEndpoint ? "max_completion_tokens" : "max_tokens"
+        companionCompletionLimitKey(providerId: provider.id, url: url)
     }
 
     func resolvingSavedModels() -> Self {
+        let resolved = companionResolveSavedModels(
+            providerId: provider.id,
+            url: url,
+            model: model,
+            fastModel: fastModel
+        )
         var result = self
-        if model.isEmpty { result.model = provider.defaultModel }
-        if usesDefaultEndpoint, let old = provider.retiredDefault {
-            if model == old { result.model = provider.defaultModel }
-            if fastModel == old { result.fastModel = provider.defaultModel }
-        }
+        result.model = resolved.model
+        result.fastModel = resolved.fastModel
         return result
     }
 
@@ -246,25 +241,11 @@ struct CompanionConfig: Equatable {
     /// or nil when the primary model is already lightweight or no pairing applies.
     var resolvedFastModel: String? {
         guard provider.kind != .apple else { return nil }
-        let manual = fastModel.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !manual.isEmpty { return manual == model ? nil : manual }
-        let lower = model.lowercased()
-        // Already a lightweight/cheap model: keep as-is.
-        if lower.contains("haiku") || lower.contains("mini") || lower.contains("nano")
-            || lower.contains("flash") || lower.contains("turbo") || lower.contains("small")
-            || lower.contains("instant") || lower.contains("lite") {
-            return nil
-        }
-        if provider.id == "openrouter" {
-            if lower.hasPrefix("anthropic/claude-") { return "anthropic/claude-haiku-4.5" }
-            if lower.hasPrefix("openai/gpt-5") { return "openai/gpt-5.4-mini" }
-            if lower.hasPrefix("openai/gpt-4o") { return "openai/gpt-4o-mini" }
-            if lower.hasPrefix("google/gemini-2.5-pro") || lower.hasPrefix("google/gemini-pro") { return "google/gemini-2.5-flash" }
-            if lower.hasPrefix("deepseek/deepseek-r1") { return "deepseek/deepseek-chat" }
-            return nil
-        }
-        let candidate = provider.defaultFastModel
-        return !candidate.isEmpty && candidate != model ? candidate : nil
+        return companionResolveFastModel(
+            providerId: provider.id,
+            primaryModel: model,
+            manualFastModel: fastModel
+        )
     }
 
     /// Returns a copy routed to the lighter model when `fast` is requested and tier routing is on.
@@ -332,12 +313,21 @@ nonisolated enum CompanionError: LocalizedError, Sendable {
     case noCredit
     case budgetExceeded(String)
     case busy
+    case modelUnavailable(String?)
     case status(Int, String?)
     case empty
     /// Reached, but no model to ask: the service listed none and none was typed.
     case noModel
     /// Endpoint/model explicitly rejected tool definitions; caller may downgrade once to plain text on the same endpoint.
     case toolsUnsupported(String?)
+
+    var shouldFallbackFromFastTier: Bool {
+        switch self {
+        case .modelUnavailable: true
+        case .status(let code, _): code == 400 || code == 404
+        default: false
+        }
+    }
 
     var errorDescription: String? {
         switch self {
@@ -362,6 +352,9 @@ nonisolated enum CompanionError: LocalizedError, Sendable {
             String(localized: "已达到今日用量上限（\(detail)），已自动暂停。可在「我的 › 书伴」中调整。")
             #endif
         case .busy: String(localized: "请求过于频繁，请稍后再试")
+        case .modelUnavailable(let detail):
+            detail.map { String(localized: "当前模型可能已停用或不可用（\($0)），请切换其他模型") }
+                ?? String(localized: "当前模型可能已停用或不可用，请切换其他模型")
         case .status(let code, let message): message.map { String(localized: "服务器返回错误（\(code)）：\($0)") } ?? String(localized: "服务器返回错误（\(code)）")
         case .empty: String(localized: "模型未返回内容，请调整提问方式后重试")
         case .noModel: String(localized: "未选择模型")
@@ -734,7 +727,7 @@ enum Companion {
         let effective = config.routed(fast: fast)
         do {
             return try await perform(effective, system: system, prompt: prompt, maxTokens: maxTokens, cachePrefixLen: cachePrefixLen, source: source, onStream: onStream, onUsage: onUsage)
-        } catch CompanionError.status(let code, _) where effective.model != config.model && (code == 400 || code == 404) {
+        } catch let error as CompanionError where effective.model != config.model && error.shouldFallbackFromFastTier {
             return try await perform(config, system: system, prompt: prompt, maxTokens: maxTokens, cachePrefixLen: cachePrefixLen, source: source, onStream: onStream, onUsage: onUsage)
         }
     }
@@ -962,9 +955,8 @@ enum Companion {
         return (max(0, prompt - cached), completion, cached)
     }
 
-    /// The models the service lists (`GET …/models`, the same shape from Anthropic, OpenAI and the
-    /// rest), for the 模型 menu. Ollama, LM Studio and magpie list what's there to use.
-    static func models(_ config: CompanionConfig) async throws -> [String] {
+    /// Fetches `GET …/models` and parses both the full ID list and the smart `suggestedModel` via `yuyue-core`.
+    static func fetchModelList(_ config: CompanionConfig) async throws -> CompanionModelListResult {
         var r = URLRequest(url: try base(config).appending(path: "models"), timeoutInterval: 20)
         if config.provider.kind == .anthropic {
             r.setValue(config.sentKey, forHTTPHeaderField: "x-api-key")
@@ -972,27 +964,18 @@ enum Companion {
         } else if !config.sentKey.isEmpty {
             r.setValue("Bearer \(config.sentKey)", forHTTPHeaderField: "Authorization")
         }
-        let raw = try await sendAny(r)
-        let list: [[String: Any]]
-        if let dict = raw as? [String: Any] {
-            list = dict["data"] as? [[String: Any]] ?? dict["models"] as? [[String: Any]] ?? []
-        } else if let array = raw as? [[String: Any]] {
-            list = array
-        } else if let strings = raw as? [String] {
-            let cleaned = Array(Set(strings.map { $0.hasPrefix("models/") ? String($0.dropFirst(7)) : $0 }.filter { !$0.isEmpty })).sorted()
-            if !cleaned.isEmpty { ModelNames.saveCached(cleaned, provider: config.provider.id) }
-            return cleaned
-        } else {
-            list = []
+        let data = try await sendData(r, isModelRequest: false)
+        let parsed = companionParseModelList(providerId: config.provider.id, rawJson: String(decoding: data, as: UTF8.self))
+        if !parsed.models.isEmpty {
+            ModelNames.saveCached(parsed.models, provider: config.provider.id)
         }
-        var seen = Set<String>()
-        let result = list.compactMap { ($0["id"] ?? $0["name"]) as? String }
-            .map { $0.hasPrefix("models/") ? String($0.dropFirst(7)) : $0 }
-            .filter { !$0.isEmpty && seen.insert($0).inserted }
-        if !result.isEmpty {
-            ModelNames.saveCached(result, provider: config.provider.id)
-        }
-        return result
+        return parsed
+    }
+
+    /// The models the service lists (`GET …/models`, the same shape from Anthropic, OpenAI and the
+    /// rest), for the 模型 menu. Ollama, LM Studio and magpie list what's there to use.
+    static func models(_ config: CompanionConfig) async throws -> [String] {
+        try await fetchModelList(config).models
     }
 
     private nonisolated enum StreamFormat: Sendable {
@@ -1085,29 +1068,31 @@ enum Companion {
     }
 
     private static func send(_ r: URLRequest) async throws -> [String: Any] {
-        (try await sendAny(r)) as? [String: Any] ?? [:]
+        let data = try await sendData(r, isModelRequest: true)
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
     }
 
-    private static func sendAny(_ r: URLRequest) async throws -> Any {
+    private static func sendData(_ r: URLRequest, isModelRequest: Bool) async throws -> Data {
         let (data, response) = try await URLSession.shared.data(for: r)
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-        try check(code, data)
-        return (try? JSONSerialization.jsonObject(with: data)) ?? [:]
+        try check(code, data, isModelRequest: isModelRequest)
+        return data
     }
 
-    /// Throws what an error status means: a wrong key, no credit, busy.
-    nonisolated private static func check(_ code: Int, _ data: Data) throws {
-        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+    /// Throws what an error status means: a wrong key, no credit, busy, or unavailable model.
+    nonisolated static func check(_ code: Int, _ data: Data, isModelRequest: Bool = true) throws {
         guard (200 ..< 300).contains(code) else {
-            let error = json["error"] as? [String: Any]
-            let message = error?["message"] as? String ?? json["message"] as? String
-            let errorCode = (error?["code"] as? String)?.lowercased()
-            switch code {
-            case 401, 403: throw CompanionError.badKey
-            case 402: throw CompanionError.noCredit
-            case 429 where errorCode == "insufficient_quota": throw CompanionError.noCredit
-            case 429, 529: throw CompanionError.busy
-            default: throw CompanionError.status(code, message)
+            let info = companionClassifyHttpError(
+                statusCode: UInt16(clamping: code),
+                rawBody: String(decoding: data, as: UTF8.self),
+                isModelRequest: isModelRequest
+            )
+            switch info.kind {
+            case .badKey: throw CompanionError.badKey
+            case .noCredit: throw CompanionError.noCredit
+            case .rateLimited: throw CompanionError.busy
+            case .modelUnavailable: throw CompanionError.modelUnavailable(info.message)
+            case .other: throw CompanionError.status(code, info.message)
             }
         }
     }

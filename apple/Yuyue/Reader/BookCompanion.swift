@@ -147,6 +147,7 @@ final class BookCompanion {
         var toolStatus: String? = nil
         var answer: Answer?
         var failed: String?
+        var modelUnavailable: Bool = false
         var incomplete: Bool = false
         var strictTextOnly: Bool = false
         var collapsedWhole: Bool = false
@@ -588,6 +589,9 @@ final class BookCompanion {
                 self.turns[index].thinking = false
                 self.turns[index].toolStatus = nil
                 self.turns[index].failed = Companion.message(for: error)
+                if case CompanionError.modelUnavailable = error {
+                    self.turns[index].modelUnavailable = true
+                }
             }
         }
     }

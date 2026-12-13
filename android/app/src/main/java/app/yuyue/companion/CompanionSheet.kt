@@ -814,6 +814,7 @@ fun CompanionSheet(model: ReaderModel, settings: () -> Unit, dismiss: () -> Unit
                                         expandedContexts = if (turn.id in expandedContexts) expandedContexts - turn.id else expandedContexts + turn.id
                                     },
                                     onStartPicking = { enterPicking(aPick) },
+                                    onPickModel = { modelPickerOpen = true },
                                 )
                             }
                         }
@@ -2044,6 +2045,7 @@ private fun Reply(
     onExpandWhole: () -> Unit,
     onToggleContext: () -> Unit,
     onStartPicking: () -> Unit,
+    onPickModel: () -> Unit,
 ) {
     val companion = model.companion
     val answer = turn.answer
@@ -2148,15 +2150,29 @@ private fun Reply(
         }
         turn.failed != null -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(turn.failed, fontSize = 13.sp, color = YY.c.danger)
-            Box(
-                Modifier.height(30.dp)
-                    .background(YY.c.inset, RoundedCornerShape(9.dp))
-                    .clip(RoundedCornerShape(9.dp))
-                    .clickable(enabled = !companion.busy) { companion.retry(turn.id) }
-                    .padding(horizontal = 12.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(t("重试"), fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = YY.tint.accent)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.height(30.dp)
+                        .background(YY.c.inset, RoundedCornerShape(9.dp))
+                        .clip(RoundedCornerShape(9.dp))
+                        .clickable(enabled = !companion.busy) { companion.retry(turn.id) }
+                        .padding(horizontal = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(t("重试"), fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = YY.tint.accent)
+                }
+                if (turn.modelUnavailable) {
+                    Box(
+                        Modifier.height(30.dp)
+                            .background(YY.c.inset, RoundedCornerShape(9.dp))
+                            .clip(RoundedCornerShape(9.dp))
+                            .clickable(onClick = onPickModel)
+                            .padding(horizontal = 12.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(t("切换模型"), fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = YY.c.t1)
+                    }
+                }
             }
         }
         !turn.streaming.isNullOrEmpty() -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

@@ -52,6 +52,18 @@ public sealed class UpstreamParityTests : IDisposable
         Assert.Equal("max_tokens", CompanionClient.CompletionLimitKey("openai", prefs.AiBaseUrl));
         Assert.Equal("openai/gpt-5.4-mini", _library.Companion.ResolvedFastModel("openrouter", "openai/gpt-5.4"));
         Assert.Equal("anthropic/claude-haiku-4.5", _library.Companion.ResolvedFastModel("openrouter", "anthropic/claude-sonnet-4.6"));
+        Assert.Equal("google/gemini-2.5-flash", _library.Companion.ResolvedFastModel("openrouter", "google/gemini-2.5-pro"));
+        Assert.Equal("", CompanionClient.FindPreset("magpie")?.DefaultModel);
+        var parsed = CompanionClient.ParseModelList(
+            "openai",
+            """{"data":[{"id":"babbage-002","created":1692634615},{"id":"text-embedding-3-small","created":1705948997},{"id":"gpt-5.6-mini","created":1793500000}]}""");
+        Assert.Equal("gpt-5.6-mini", parsed.SuggestedModel);
+        var modelErr = Assert.Throws<CompanionClient.HttpStatusException>(() =>
+            CompanionClient.EnsureSuccessOrThrow(404, """{"error":{"code":"model_not_found","message":"retired"}}""", isModelRequest: true));
+        Assert.Equal(CompanionClient.CompanionErrorKind.ModelUnavailable, modelErr.Kind);
+        var listErr = Assert.Throws<CompanionClient.HttpStatusException>(() =>
+            CompanionClient.EnsureSuccessOrThrow(404, """{"error":{"message":"not found"}}""", isModelRequest: false));
+        Assert.Equal(CompanionClient.CompanionErrorKind.Other, listErr.Kind);
     }
 
     [Fact]

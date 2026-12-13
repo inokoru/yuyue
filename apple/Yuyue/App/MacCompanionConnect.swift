@@ -46,10 +46,13 @@ extension CompanionConfig {
     }
 
     @MainActor func tryIt() async throws -> Tried {
-        let models = (try? await Companion.models(self))?.sorted() ?? []
+        let parsed = try? await Companion.fetchModelList(self)
+        let models = parsed?.models.sorted() ?? []
         var c = self
         if !models.isEmpty, c.model.isEmpty || (c.model == provider.defaultModel && !models.contains(c.model)) {
-            c.model = ModelNames.recommended[provider.id]?.first { models.contains($0.id) }?.id ?? models[0]
+            c.model = parsed?.suggestedModel
+                ?? ModelNames.recommended[provider.id]?.first { models.contains($0.id) }?.id
+                ?? models[0]
         }
         guard !c.model.isEmpty else { throw CompanionError.noModel }
         let host = (url.isEmpty ? provider.defaultURL : URL(string: url))?.host() ?? provider.title
@@ -363,13 +366,16 @@ struct MacProviderForm: View {
         Task {
             defer { fetchingModels = false }
             do {
-                let found = try await Companion.models(c).sorted()
+                let parsed = try await Companion.fetchModelList(c)
+                let found = parsed.models.sorted()
                 listed = found
                 if found.isEmpty {
                     fetchError = String(localized: "服务商返回了空的模型列表，可点上方“模型”手动输入 ID")
                 } else {
                     if model.isEmpty || (model == provider.defaultModel && !found.contains(model)) {
-                        model = ModelNames.recommended[provider.id]?.first { found.contains($0.id) }?.id ?? found[0]
+                        model = parsed.suggestedModel
+                            ?? ModelNames.recommended[provider.id]?.first { found.contains($0.id) }?.id
+                            ?? found[0]
                     }
                     choosingModel = true
                 }

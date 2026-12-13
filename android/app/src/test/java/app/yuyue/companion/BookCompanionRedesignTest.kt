@@ -21,6 +21,7 @@ import java.nio.file.Files
 
 class BookCompanionRedesignTest {
     @Test fun companionDefaultsRespectCustomModelsAndEndpoints() {
+        assumeTrue("Native yuyue_core library required", nativeCoreAvailable())
         val openAI = requireNotNull(CompanionProvider.find("openai"))
         val claude = requireNotNull(CompanionProvider.find("claude"))
         assertEquals("gpt-5.4-mini", openAI.defaultFastModel)
@@ -41,6 +42,20 @@ class BookCompanionRedesignTest {
         val router = empty.copy(provider = requireNotNull(CompanionProvider.find("openrouter")), model = "openai/gpt-5.4")
         assertEquals("openai/gpt-5.4-mini", router.resolvedFastModel)
         assertEquals("anthropic/claude-haiku-4.5", router.copy(model = "anthropic/claude-sonnet-4.6").resolvedFastModel)
+        assertEquals("google/gemini-2.5-flash", router.copy(model = "google/gemini-2.5-pro").resolvedFastModel)
+        val parsed = uniffi.yuyue_core.companionParseModelList(
+            "openai",
+            """{"data":[{"id":"babbage-002","created":1692634615},{"id":"text-embedding-3-small","created":1705948997},{"id":"gpt-5.6-mini","created":1793500000}]}""",
+        )
+        assertEquals("gpt-5.6-mini", parsed.suggestedModel)
+        val err = runCatching {
+            Companion.throwHttpError(404, """{"error":{"code":"model_not_found","message":"retired"}}""", isModelRequest = true)
+        }.exceptionOrNull() as? CompanionError
+        assertEquals(CompanionError.Kind.ModelUnavailable, err?.kind)
+        val listErr = runCatching {
+            Companion.throwHttpError(404, """{"error":{"message":"not found"}}""", isModelRequest = false)
+        }.exceptionOrNull() as? CompanionError
+        assertEquals(CompanionError.Kind.Other, listErr?.kind)
     }
 
     @Test fun seekIntoAlignedSentenceDoesNotConfirmIt() {

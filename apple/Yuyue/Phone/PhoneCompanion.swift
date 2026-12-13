@@ -942,8 +942,18 @@ struct PhoneCompanion: View {
                     .buttonStyle(.plain)
                     .disabled(companion.busy)
 
-                    // Only the last one: the way out once, not under every failed question.
-                    if turn.id == companion.turns.last?.id, needsSetup(failed) {
+                    if turn.modelUnavailable {
+                        Button { modelPickerOpen = true } label: {
+                            HStack(spacing: 6) {
+                                Text("切换模型")
+                                Image(systemName: "chevron.right").font(.yy(size: 11, weight: .semibold))
+                            }
+                            .font(.yy(size: 13, weight: .medium)).foregroundStyle(YYColor.t1)
+                            .padding(.horizontal, 12).frame(height: 32)
+                            .background(YYColor.inset, in: .rect(cornerRadius: 9))
+                        }
+                        .buttonStyle(.plain)
+                    } else if turn.id == companion.turns.last?.id, needsSetup(failed) {
                         Button { settings = true } label: {
                             HStack(spacing: 6) {
                                 Text("前往「我的 › 书伴」")

@@ -122230,6 +122230,86 @@
           }
         }
       }
+    },
+    "中文均衡好用" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Balanced for Chinese reading"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "中文均衡好用"
+          }
+        }
+      }
+    },
+    "当前模型可能已停用或不可用，请切换其他模型" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This model may be retired or unavailable. Please switch to another model"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "當前模型可能已停用或不可用，請切換其他模型"
+          }
+        }
+      }
+    },
+    "当前模型可能已停用或不可用（%@），请切换其他模型" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This model may be retired or unavailable (%@). Please switch to another model"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "當前模型可能已停用或不可用（%@），請切換其他模型"
+          }
+        }
+      }
+    },
+    "长上下文，适合全书检索" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Long context for whole-book lookup"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "長上下文，適合全書檢索"
+          }
+        }
+      }
+    },
+    "默认推荐" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Default pick"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "預設推薦"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

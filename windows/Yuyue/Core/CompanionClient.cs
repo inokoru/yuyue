@@ -23,12 +23,7 @@ public sealed record AiProviderPreset(
     string Aliases = "",
     string DefaultKey = "",
     string DefaultFastModel = "",
-    string KeyUrl = "",
-    string? RetiredDefault = null)
-{
-    public bool UsesDefaultEndpoint(string? url) =>
-        string.IsNullOrWhiteSpace(url) || url.Trim().TrimEnd('/') == BaseUrl.TrimEnd('/');
-}
+    string KeyUrl = "");
 
 /// <summary>
 /// 1:1 port of <c>apple/Yuyue/App/Companion.swift</c>, <c>CompanionProviders.swift</c>,
@@ -44,48 +39,47 @@ public sealed record AiProviderPreset(
 /// </summary>
 public sealed class CompanionClient
 {
-    public static readonly IReadOnlyList<AiProviderPreset> Presets =
-    [
-        new("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", "openrouter/auto", true,
-            Group: "signIn", KeyHint: "sk-or-…", Blurb: "登录即可使用，一个账号支持数百款模型",
-            KeyUrl: "https://openrouter.ai/keys"),
-        new("claude", "Claude", "https://api.anthropic.com/v1", "claude-sonnet-4-6", true,
-            Kind: "anthropic", KeyHint: "sk-ant-…", Aliases: "anthropic 克劳德",
-            DefaultFastModel: "claude-haiku-4-5", RetiredDefault: "claude-sonnet-4-5", KeyUrl: "https://console.anthropic.com/settings/keys"),
-        new("openai", "OpenAI", "https://api.openai.com/v1", "gpt-5.4-mini", true,
-            Aliases: "chatgpt gpt", DefaultFastModel: "gpt-5.4-mini", RetiredDefault: "gpt-5-mini", KeyUrl: "https://platform.openai.com/api-keys"),
-        new("gemini", "Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.5-flash", true,
-            KeyHint: "AIza…", Aliases: "google 谷歌", DefaultFastModel: "gemini-2.5-flash", KeyUrl: "https://aistudio.google.com/apikey"),
-        new("deepseek", "DeepSeek", "https://api.deepseek.com/v1", "deepseek-chat", true,
-            Aliases: "深度求索", DefaultFastModel: "deepseek-chat", KeyUrl: "https://platform.deepseek.com/api_keys"),
-        new("dashscope", "通义千问", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-plus", true,
-            Aliases: "qwen 阿里 百炼 dashscope", DefaultFastModel: "qwen-turbo", KeyUrl: "https://bailian.console.aliyun.com/"),
-        new("moonshot", "Kimi", "https://api.moonshot.cn/v1", "kimi-k2-turbo-preview", true,
-            Aliases: "moonshot 月之暗面", DefaultFastModel: "kimi-k2-turbo-preview", KeyUrl: "https://platform.moonshot.cn/console/api-keys"),
-        new("zhipu", "智谱 GLM", "https://open.bigmodel.cn/api/paas/v4", "glm-4.6", true,
-            Aliases: "zhipu glm z.ai 清言", DefaultFastModel: "glm-4-flash", KeyUrl: "https://open.bigmodel.cn/usercenter/apikeys"),
-        new("volcengine", "豆包", "https://ark.cn-beijing.volces.com/api/v3", "doubao-seed-1-6-250615", true,
-            Aliases: "doubao 火山引擎 volcengine 字节", DefaultFastModel: "doubao-seed-1-6-flash-250615", KeyUrl: "https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey"),
-        new("siliconflow", "硅基流动", "https://api.siliconflow.cn/v1", "deepseek-ai/DeepSeek-V3", true,
-            Aliases: "siliconflow", DefaultFastModel: "deepseek-ai/DeepSeek-V3", KeyUrl: "https://cloud.siliconflow.cn/account/ak"),
-        new("minimax", "MiniMax", "https://api.minimaxi.com/v1", "MiniMax-M2", true,
-            Aliases: "海螺 稀宇", DefaultFastModel: "MiniMax-M2", KeyUrl: "https://platform.minimaxi.com/user-center/basic-information/interface-key"),
-        new("xai", "Grok", "https://api.x.ai/v1", "grok-4", true,
-            KeyHint: "xai-…", Aliases: "xai", DefaultFastModel: "grok-3-mini", KeyUrl: "https://console.x.ai/"),
-        new("mistral", "Mistral", "https://api.mistral.ai/v1", "mistral-small-latest", true,
-            KeyHint: "", DefaultFastModel: "mistral-small-latest", KeyUrl: "https://console.mistral.ai/api-keys"),
-        new("groq", "Groq", "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile", true,
-            KeyHint: "gsk_…", DefaultFastModel: "llama-3.1-8b-instant", KeyUrl: "https://console.groq.com/keys"),
-        new("magpie", "magpie", "http://127.0.0.1:3425/v1", "claude-sonnet-4-5", false,
-            Group: "local", KeyHint: "仅局域网访问需填写网关密钥",
-            Blurb: "连接本机或局域网中的 magpie 模型网关", Aliases: "喜鹊 网关 gateway", DefaultKey: "magpie"),
-        new("ollama", "Ollama", "http://localhost:11434/v1", "qwen2.5:7b", false,
-            Group: "local", KeyHint: "无需填写"),
-        new("lmstudio", "LM Studio", "http://localhost:1234/v1", "qwen2.5-7b-instruct", false,
-            Group: "local", KeyHint: "无需填写"),
-        new("custom", "自定义 OpenAI 接口", "", "", false,
-            Group: "key", KeyHint: "选填"),
-    ];
+    public static IReadOnlyList<AiProviderPreset> Presets
+    {
+        get
+        {
+            var list = new List<AiProviderPreset>();
+            foreach (var spec in YuyueCoreMethods.CompanionProviderCatalog())
+            {
+                string baseUrl = !string.IsNullOrEmpty(spec.DefaultUrl)
+                    ? spec.DefaultUrl.TrimEnd('/')
+                    : (spec.LocalPort is ushort port
+                        ? $"http://{(string.IsNullOrEmpty(spec.LocalHost) ? "localhost" : spec.LocalHost)}:{port}/v1"
+                        : "");
+                string kind = spec.Kind == CompanionProviderKind.Anthropic ? "anthropic" : "openai";
+                string group = spec.Group switch
+                {
+                    CompanionProviderGroup.SignIn => "signIn",
+                    CompanionProviderGroup.Local => "local",
+                    _ => "key",
+                };
+                bool needsKey = spec.Group != CompanionProviderGroup.Local;
+                list.Add(new AiProviderPreset(
+                    spec.Id,
+                    spec.Title,
+                    baseUrl,
+                    spec.DefaultModel,
+                    needsKey,
+                    Kind: kind,
+                    Group: group,
+                    KeyHint: spec.KeyHint,
+                    Blurb: spec.Blurb,
+                    Aliases: spec.Aliases,
+                    DefaultKey: spec.DefaultKey,
+                    DefaultFastModel: spec.DefaultFastModel,
+                    KeyUrl: spec.KeyUrl));
+            }
+            list.Add(new AiProviderPreset(
+                "custom", "自定义 OpenAI 接口", "", "", false,
+                Group: "key", KeyHint: "选填"));
+            return list;
+        }
+    }
 
     private static readonly Regex CitationRx = new(@"\[e?(\d+)\]", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex ThinkBlockRx = new(@"<think>.*?</think>", RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.Compiled);
@@ -109,29 +103,42 @@ public sealed class CompanionClient
     public static AiProviderPreset? FindPreset(string id) =>
         Presets.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase));
 
-    // Keep both the active selection and the saved per-provider settings in sync.
+    // Keep both the active selection and the saved per-provider settings in sync via yuyue-core.
     // A gateway may still serve a model under the old name.
     internal static void ResolveSavedModels(DevicePrefs prefs)
     {
-        foreach (var preset in Presets)
+        foreach (var spec in YuyueCoreMethods.CompanionProviderCatalog())
         {
-            if (preset.RetiredDefault is not { } old) continue;
-            string id = preset.Id;
-            bool active = prefs.AiProvider == id;
-            string? url = active ? prefs.AiBaseUrl : prefs.AiProviderUrls.GetValueOrDefault(id);
-            if (!preset.UsesDefaultEndpoint(url)) continue;
-            if (active && (string.IsNullOrWhiteSpace(prefs.AiModel) || prefs.AiModel == old))
-                prefs.AiModel = preset.DefaultModel;
-            if (prefs.AiProviderModels.GetValueOrDefault(id) == old)
-                prefs.AiProviderModels[id] = preset.DefaultModel;
-            if (prefs.AiProviderFastModels.GetValueOrDefault(id) == old)
-                prefs.AiProviderFastModels[id] = preset.DefaultModel;
+            string id = spec.Id;
+            bool active = string.Equals(prefs.AiProvider, id, StringComparison.OrdinalIgnoreCase);
+            string url = (active ? prefs.AiBaseUrl : prefs.AiProviderUrls.GetValueOrDefault(id)) ?? "";
+            string savedFast = prefs.AiProviderFastModels.GetValueOrDefault(id) ?? "";
+
+            if (active)
+            {
+                var resolved = YuyueCoreMethods.CompanionResolveSavedModels(id, url, prefs.AiModel ?? "", savedFast);
+                prefs.AiModel = resolved.Model;
+                if (!string.IsNullOrEmpty(savedFast))
+                    prefs.AiProviderFastModels[id] = resolved.FastModel;
+            }
+
+            if (prefs.AiProviderModels.TryGetValue(id, out var savedModel) && !string.IsNullOrWhiteSpace(savedModel))
+            {
+                var resolved = YuyueCoreMethods.CompanionResolveSavedModels(id, url, savedModel, savedFast);
+                prefs.AiProviderModels[id] = resolved.Model;
+                if (!string.IsNullOrEmpty(savedFast))
+                    prefs.AiProviderFastModels[id] = resolved.FastModel;
+            }
+            else if (!active && !string.IsNullOrEmpty(savedFast))
+            {
+                var resolved = YuyueCoreMethods.CompanionResolveSavedModels(id, url, "", savedFast);
+                prefs.AiProviderFastModels[id] = resolved.FastModel;
+            }
         }
     }
 
     internal static string CompletionLimitKey(string providerId, string baseUrl) =>
-        providerId == "openai" && FindPreset(providerId)!.UsesDefaultEndpoint(baseUrl)
-            ? "max_completion_tokens" : "max_tokens";
+        YuyueCoreMethods.CompanionCompletionLimitKey(providerId ?? "", baseUrl ?? "");
 
     public static string ReplyLanguage => L10n.IsEnglish ? "英文（English）" : L10n.IsTraditional ? "繁體中文" : "简体中文";
 
@@ -171,31 +178,8 @@ public sealed class CompanionClient
         var preset = FindPreset(id);
         string model = (primaryModel ?? _library.Prefs.AiModel ?? preset?.DefaultModel ?? "").Trim();
         if (string.IsNullOrEmpty(model)) return null;
-
-        if (_library.Prefs.AiProviderFastModels.TryGetValue(id, out var manual) && !string.IsNullOrWhiteSpace(manual))
-        {
-            string m = manual.Trim();
-            return string.Equals(m, model, StringComparison.Ordinal) ? null : m;
-        }
-
-        string lower = model.ToLowerInvariant();
-        if (lower.Contains("haiku") || lower.Contains("mini") || lower.Contains("nano")
-            || lower.Contains("flash") || lower.Contains("turbo") || lower.Contains("small")
-            || lower.Contains("instant") || lower.Contains("lite"))
-            return null;
-
-        if (string.Equals(id, "openrouter", StringComparison.OrdinalIgnoreCase))
-        {
-            if (lower.StartsWith("anthropic/claude-", StringComparison.Ordinal)) return "anthropic/claude-haiku-4.5";
-            if (lower.StartsWith("openai/gpt-5", StringComparison.Ordinal)) return "openai/gpt-5.4-mini";
-            if (lower.StartsWith("openai/gpt-4o", StringComparison.Ordinal)) return "openai/gpt-4o-mini";
-            if (lower.StartsWith("google/gemini-2.5-pro", StringComparison.Ordinal) || lower.StartsWith("google/gemini-pro", StringComparison.Ordinal)) return "google/gemini-2.5-flash";
-            if (lower.StartsWith("deepseek/deepseek-r1", StringComparison.Ordinal)) return "deepseek/deepseek-chat";
-            return null;
-        }
-
-        string? cand = preset?.DefaultFastModel;
-        return !string.IsNullOrWhiteSpace(cand) && !string.Equals(cand, model, StringComparison.Ordinal) ? cand : null;
+        string manual = _library.Prefs.AiProviderFastModels.GetValueOrDefault(id) ?? "";
+        return YuyueCoreMethods.CompanionResolveFastModel(id, model, manual);
     }
 
     public bool IsConfigured
@@ -291,6 +275,25 @@ public sealed class CompanionClient
     {
         try
         {
+            var p = _library.Prefs;
+            var preset = FindPreset(p.AiProvider);
+            string curModel = (p.AiModel ?? "").Trim();
+            if (string.IsNullOrEmpty(curModel) || string.Equals(curModel, preset?.DefaultModel, StringComparison.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    var fetched = await FetchModelListAsync(p.AiProvider);
+                    if (fetched.Models.Length > 0
+                        && (string.IsNullOrEmpty(curModel) || !fetched.Models.Contains(curModel, StringComparer.OrdinalIgnoreCase))
+                        && !string.IsNullOrWhiteSpace(fetched.SuggestedModel))
+                    {
+                        p.AiModel = fetched.SuggestedModel;
+                        p.AiProviderModels[p.AiProvider] = fetched.SuggestedModel;
+                        _library.SavePrefs();
+                    }
+                }
+                catch { }
+            }
             var reply = await ChatAsync("用一个词回答：天空通常是什么颜色？", "你是一个简短的助手。", maxTokens: 64, source: UsageSource.Other);
             return (true, $"连接成功：{reply.Trim()}");
         }
@@ -352,7 +355,7 @@ public sealed class CompanionClient
                 using var resp = await probe.SendAsync(req, ct);
                 if (!resp.IsSuccessStatusCode) return (t.Id, Models: (IReadOnlyList<string>?)null);
                 string raw = await resp.Content.ReadAsStringAsync(ct);
-                var ids = ParseModelList(raw);
+                var ids = ParseModelList(t.Id, raw).Models;
                 return (t.Id, Models: (IReadOnlyList<string>?)ids);
             }
             catch { return (t.Id, Models: (IReadOnlyList<string>?)null); }
@@ -615,7 +618,7 @@ public sealed class CompanionClient
                 ? await SendAnthropicAsync(baseUrl, effectiveModel, rawKey, systemPrompt, userPrompt, maxTokens, cachePrefixLen, paid, source, ct, onStreamRaw, onUsage)
                 : await SendOpenAiAsync(p.AiProvider, baseUrl, effectiveModel, rawKey, systemPrompt, userPrompt, maxTokens, cachePrefixLen, paid, source, ct, onStreamRaw, onUsage);
         }
-        catch (HttpStatusException ex) when (effectiveModel != primaryModel && (ex.StatusCode == 400 || ex.StatusCode == 404))
+        catch (HttpStatusException ex) when (effectiveModel != primaryModel && (ex.StatusCode == 400 || ex.StatusCode == 404 || ex.Kind == CompanionErrorKind.ModelUnavailable))
         {
             text = isAnthropic
                 ? await SendAnthropicAsync(baseUrl, primaryModel, rawKey, systemPrompt, userPrompt, maxTokens, cachePrefixLen, paid, source, ct, onStreamRaw, onUsage)
@@ -940,7 +943,7 @@ public sealed class CompanionClient
         return sb.ToString();
     }
 
-    public async Task<IReadOnlyList<string>> ListModelsAsync(string providerId, string? overrideUrl = null, string? overrideKey = null)
+    public async Task<CompanionModelListResult> FetchModelListAsync(string providerId, string? overrideUrl = null, string? overrideKey = null)
     {
         var preset = FindPreset(providerId);
         string baseUrl = (overrideUrl?.Trim().TrimEnd('/') is { Length: > 0 } u
@@ -948,7 +951,8 @@ public sealed class CompanionClient
             : (_library.Prefs.AiProviderUrls.TryGetValue(providerId, out var saved) && !string.IsNullOrWhiteSpace(saved)
                 ? saved.Trim().TrimEnd('/')
                 : preset?.BaseUrl?.TrimEnd('/'))) ?? "";
-        if (string.IsNullOrEmpty(baseUrl)) return [];
+        if (string.IsNullOrEmpty(baseUrl))
+            return new CompanionModelListResult([], null);
 
         string key = overrideKey ?? _library.Secrets.Get($"ai.key.{providerId}");
         if (string.IsNullOrWhiteSpace(key) && preset is { DefaultKey.Length: > 0 })
@@ -972,13 +976,17 @@ public sealed class CompanionClient
         }
 
         using var res = await Http.SendAsync(req, cts.Token);
-        if (!res.IsSuccessStatusCode) return [];
+        if (!res.IsSuccessStatusCode)
+            return new CompanionModelListResult([], null);
         var raw = await res.Content.ReadAsStringAsync(cts.Token);
-        var parsed = ParseModelList(raw);
-        if (parsed.Count > 0)
-            SaveCachedModels(providerId, parsed);
+        var parsed = ParseModelList(providerId, raw);
+        if (parsed.Models.Length > 0)
+            SaveCachedModels(providerId, parsed.Models);
         return parsed;
     }
+
+    public async Task<IReadOnlyList<string>> ListModelsAsync(string providerId, string? overrideUrl = null, string? overrideKey = null) =>
+        (await FetchModelListAsync(providerId, overrideUrl, overrideKey)).Models;
 
     public IReadOnlyList<string> GetCachedModels(string providerId) =>
         _library.Prefs.CachedAiProviderModels.TryGetValue(providerId, out var list) && list is { Count: > 0 }
@@ -1066,54 +1074,12 @@ public sealed class CompanionClient
         return "直连";
     }
 
-    private static IReadOnlyList<string> ParseModelList(string raw)
+    internal static CompanionModelListResult ParseModelList(string providerId, string raw)
     {
-        using var doc = JsonDocument.Parse(raw);
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var list = new List<string>();
-
-        void AddModelId(string? id)
-        {
-            if (string.IsNullOrWhiteSpace(id)) return;
-            string clean = id.StartsWith("models/", StringComparison.Ordinal) ? id[7..] : id;
-            if (!string.IsNullOrWhiteSpace(clean) && seen.Add(clean))
-                list.Add(clean);
-        }
-
-        var root = doc.RootElement;
-        if (root.ValueKind == JsonValueKind.Object)
-        {
-            JsonElement arr = default;
-            bool hasArr = (root.TryGetProperty("data", out arr) && arr.ValueKind == JsonValueKind.Array)
-                || (root.TryGetProperty("models", out arr) && arr.ValueKind == JsonValueKind.Array);
-            if (hasArr)
-            {
-                foreach (var item in arr.EnumerateArray())
-                {
-                    if (item.ValueKind == JsonValueKind.String) AddModelId(item.GetString());
-                    else if (item.ValueKind == JsonValueKind.Object)
-                    {
-                        if (item.TryGetProperty("id", out var idProp)) AddModelId(idProp.GetString());
-                        else if (item.TryGetProperty("name", out var nameProp)) AddModelId(nameProp.GetString());
-                    }
-                }
-            }
-        }
-        else if (root.ValueKind == JsonValueKind.Array)
-        {
-            foreach (var item in root.EnumerateArray())
-            {
-                if (item.ValueKind == JsonValueKind.String) AddModelId(item.GetString());
-                else if (item.ValueKind == JsonValueKind.Object)
-                {
-                    if (item.TryGetProperty("id", out var idProp)) AddModelId(idProp.GetString());
-                    else if (item.TryGetProperty("name", out var nameProp)) AddModelId(nameProp.GetString());
-                }
-            }
-        }
-
-        list.Sort(StringComparer.OrdinalIgnoreCase);
-        return list;
+        var parsed = YuyueCoreMethods.CompanionParseModelList(providerId ?? "", raw ?? "");
+        var sorted = new List<string>(parsed.Models);
+        sorted.Sort(StringComparer.OrdinalIgnoreCase);
+        return new CompanionModelListResult(sorted.ToArray(), parsed.SuggestedModel);
     }
 
     public static async Task<string> SignInWithOpenRouterAsync(CancellationToken ct = default)
@@ -1210,6 +1176,7 @@ public sealed class CompanionClient
         BadKey,
         NoCredit,
         RateLimited,
+        ModelUnavailable,
     }
 
     public sealed class HttpStatusException : InvalidOperationException
@@ -1230,43 +1197,27 @@ public sealed class CompanionClient
         _ => false,
     };
 
-    private static void EnsureSuccessOrThrow(int code, string raw)
+    internal static void EnsureSuccessOrThrow(int code, string raw, bool isModelRequest = true)
     {
         if (code is >= 200 and < 300) return;
 
-        string? msg = null;
-        string? errorCode = null;
-        try
-        {
-            using var doc = JsonDocument.Parse(raw);
-            if (doc.RootElement.TryGetProperty("error", out var err))
-            {
-                if (err.ValueKind == JsonValueKind.Object)
-                {
-                    msg = err.TryGetProperty("message", out var mp) ? mp.GetString() : null;
-                    errorCode = err.TryGetProperty("code", out var cp) && cp.ValueKind == JsonValueKind.String
-                        ? cp.GetString()
-                        : null;
-                }
-                else if (err.ValueKind == JsonValueKind.String)
-                {
-                    msg = err.GetString();
-                }
-            }
-            else if (doc.RootElement.TryGetProperty("message", out var topMsg))
-            {
-                msg = topMsg.GetString();
-            }
-        }
-        catch { }
+        var info = YuyueCoreMethods.CompanionClassifyHttpError(
+            (ushort)Math.Clamp(code, 0, ushort.MaxValue),
+            raw ?? "",
+            isModelRequest);
+        string? msg = info.Message;
 
-        throw code switch
+        throw info.Kind switch
         {
-            401 or 403 => new HttpStatusException(code, "密钥无效或已过期，请在「设置 · 书伴」中重新填写", CompanionErrorKind.BadKey),
-            402 => new HttpStatusException(code, "账户余额不足，请检查服务商余额", CompanionErrorKind.NoCredit),
-            429 when string.Equals(errorCode, "insufficient_quota", StringComparison.OrdinalIgnoreCase) =>
-                new HttpStatusException(code, "账户余额不足，请检查服务商余额", CompanionErrorKind.NoCredit),
-            429 or 529 => new HttpStatusException(code, "请求过于频繁，请稍后再试", CompanionErrorKind.RateLimited),
+            CompanionHttpErrorKind.BadKey => new HttpStatusException(code, "密钥无效或已过期，请在「设置 · 书伴」中重新填写", CompanionErrorKind.BadKey),
+            CompanionHttpErrorKind.NoCredit => new HttpStatusException(code, "账户余额不足，请检查服务商余额", CompanionErrorKind.NoCredit),
+            CompanionHttpErrorKind.RateLimited => new HttpStatusException(code, "请求过于频繁，请稍后再试", CompanionErrorKind.RateLimited),
+            CompanionHttpErrorKind.ModelUnavailable => new HttpStatusException(
+                code,
+                string.IsNullOrWhiteSpace(msg)
+                    ? "当前模型可能已停用或不可用，请切换其他模型"
+                    : $"当前模型可能已停用或不可用（{(msg.Length > 180 ? msg[..180] : msg)}），请切换其他模型",
+                CompanionErrorKind.ModelUnavailable),
             _ => new HttpStatusException(
                 code,
                 string.IsNullOrWhiteSpace(msg)

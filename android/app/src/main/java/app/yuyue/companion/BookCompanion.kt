@@ -157,6 +157,7 @@ class BookCompanion(private val model: ReaderModel) {
         val thinking: Boolean = false,
         val answer: Answer? = null,
         val failed: String? = null,
+        val modelUnavailable: Boolean = false,
         val savedMarkID: String? = null,
         val id: String = UUID.randomUUID().toString(),
         val displayQuestion: String? = null,
@@ -566,6 +567,7 @@ class BookCompanion(private val model: ReaderModel) {
                         thinking = false,
                         toolStatus = null,
                         failed = app.yuyue.companion.Companion.message(e),
+                        modelUnavailable = (e as? CompanionError)?.kind == CompanionError.Kind.ModelUnavailable,
                     )
                 }
             }
