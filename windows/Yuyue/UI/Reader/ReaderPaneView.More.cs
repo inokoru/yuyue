@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Media;
 using Yuyue.Core;
 using Yuyue.Design;
 using Yuyue.Reader;
+using Yuyue.Speech;
 
 namespace Yuyue.UI.Reader;
 

@@ -295,6 +295,11 @@ private struct ShowCard: View {
                     .buttonStyle(.plain)
                 }
             }
+            Picker("页面缩放", selection: $model.fit) {
+                ForEach(PdfFit.allCases, id: \.self) { fit in Text(fit.name).tag(fit) }
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
             SettingsCard {
                 SettingsRow(String(localized: "自动切白边"), detail: String(localized: "裁去页边空白，放大正文")) { SettingsSwitch(isOn: $model.cropMargins) }
                 SettingsRow(String(localized: "夜间"), detail: String(localized: "白纸变黑，字变浅")) { SettingsSwitch(isOn: $model.night) }
@@ -530,6 +535,7 @@ private struct PdfPages: NSViewRepresentable {
         let painter = MarkPainter()
         var placed = false
         var layout: PdfModel.Layout?
+        var fit: PdfFit?
         var night: Bool?
         var cropRevision = 0
         var reading: PdfModel.Reading?
@@ -596,7 +602,8 @@ private struct PdfPages: NSViewRepresentable {
     func updateNSView(_ view: MarkingPDFView, context: Context) {
         let c = context.coordinator
         c.painter.paint(model.marks, night: model.night, in: model, view: view)
-        if c.layout != model.layout {
+        if c.layout != model.layout || c.fit != model.fit {
+            c.fit = model.fit
             c.layout = model.layout
             switch model.layout {
             case .scroll: view.displayMode = .singlePageContinuous
@@ -670,35 +677,11 @@ final class MarkingPDFView: PDFView {
     var model: PdfModel?
     var painter: MarkPainter?
 
-    /// Sized by the window rather than by hand: the pages fill its width; on their own (单页, 双页)
-    /// the whole of them shows.
-    var fitted = true { didSet { if fitted { fit() } } }
+    var fitted = true { didSet { if fitted { fitPage(model?.fit ?? .width) } } }
 
     override func layout() {
         super.layout()
-        if fitted { fit() }
-    }
-
-    private func fit() {
-        guard let page = currentPage ?? document?.page(at: 0) else { return }
-        let size = page.bounds(for: displayBox).size
-        let turned = page.rotation % 180 != 0
-        let w = turned ? size.height : size.width, h = turned ? size.width : size.height
-        guard w > 0, h > 0, bounds.width > 0 else { return }
-        let m = pageBreakMargins
-        let across: CGFloat = displayMode == .twoUp || displayMode == .twoUpContinuous ? 2 : 1
-        let room = bounds.width - (m.left + m.right) * across
-        var scale = room / (w * across)
-        if displayMode == .singlePage || displayMode == .twoUp {
-            scale = min(scale, (bounds.height - m.top - m.bottom) / h)
-        }
-        scale = max(scale, 0.1)
-        if autoScales { autoScales = false }
-        guard abs(scaleFactor - scale) > 0.001 else { return }
-        // Where the reader is stays where it is through the change of size.
-        let place = currentDestination
-        scaleFactor = scale
-        if let place { go(to: place) }
+        if fitted { fitPage(model?.fit ?? .width) }
     }
 
     // Zoomed by hand: the size is the reader's until the layout changes.

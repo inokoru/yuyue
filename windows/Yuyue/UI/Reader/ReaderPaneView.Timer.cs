@@ -39,7 +39,7 @@ public sealed partial class ReaderPaneView
             }));
         RestReminderService.Shared.StateChanged += OnRestReminderStateChanged;
 
-        _restTickTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _restTickTimer = new DispatcherTimer { Interval = System.TimeSpan.FromSeconds(1) };
         _restTickTimer.Tick += (_, _) =>
         {
             if (_disposed) return;

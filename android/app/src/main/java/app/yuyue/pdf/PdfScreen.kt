@@ -3,6 +3,7 @@ package app.yuyue.pdf
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.graphics.pdf.PdfRenderer
@@ -11,6 +12,7 @@ import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.util.LruCache
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -29,7 +31,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
@@ -72,6 +80,8 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -148,6 +158,14 @@ class PdfModel(private val library: Library, val bookID: String, private val con
         private set
     var night by mutableStateOf(Prefs.bool("pdf.night.$bookID", false))
         private set
+    private var preferredFit by mutableStateOf(PdfFit.entries.firstOrNull { it.key == Prefs.string("pdf.fit.$bookID") })
+    val fit: PdfFit get() = preferredFit ?: if (layout == Layout.Scroll) PdfFit.Width else PdfFit.Page
+
+    fun changeFit(value: PdfFit) {
+        preferredFit = value
+        Prefs.set("pdf.fit.$bookID", value.key)
+    }
+
     var cropMargins by mutableStateOf(Prefs.bool("pdf.crop.$bookID", false))
         private set
     var cropRevision by mutableIntStateOf(0)
@@ -925,29 +943,40 @@ fun PdfScreen(library: Library, bookID: String, close: () -> Unit) {
         }
     }
 
-    val width = context.resources.displayMetrics.widthPixels
-    val bg = if (model.night) Color(0xFF1F1F1F) else Color(0xFFEBEBEB)
-    var zoom by remember(model, model.layout) { mutableStateOf(1f) }
-    var pan by remember(model, model.layout) { mutableStateOf(Offset.Zero) }
-    val scroll = if (model.layout == PdfModel.Layout.Scroll) rememberLazyListState(initialFirstVisibleItemIndex = model.page) else null
-    var renderZoom by remember(model) { mutableStateOf(1f) }
-    LaunchedEffect(zoom) {
-        delay(180)
-        renderZoom = when {
-            zoom <= 1f -> 1f
-            zoom <= 2f -> 2f
-            else -> 3f
+    val activity = LocalActivity.current
+    var lockLandscape by remember(model) { mutableStateOf(false) }
+    DisposableEffect(activity, lockLandscape) {
+        val previous = activity?.requestedOrientation
+        if (lockLandscape) activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        onDispose {
+            if (lockLandscape && previous != null) activity.requestedOrientation = previous
         }
     }
-    val renderWidth = (width * renderZoom).roundToInt().coerceAtMost(3000)
+    val bg = if (model.night) Color(0xFF1F1F1F) else Color(0xFFEBEBEB)
+    BoxWithConstraints(
+        Modifier.fillMaxSize().background(bg).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)).clipToBounds(),
+    ) {
+        val viewport = IntSize(constraints.maxWidth, constraints.maxHeight)
+        var zoom by remember(model, model.layout, model.fit, viewport) { mutableStateOf(1f) }
+        var pan by remember(model, model.layout, model.fit, viewport) { mutableStateOf(Offset.Zero) }
+        val scroll = if (model.layout == PdfModel.Layout.Scroll) rememberLazyListState(initialFirstVisibleItemIndex = model.page) else null
+        var renderZoom by remember(model) { mutableStateOf(1f) }
+        LaunchedEffect(zoom) {
+            delay(180)
+            renderZoom = when {
+                zoom <= 1f -> 1f
+                zoom <= 2f -> 2f
+                else -> 3f
+            }
+        }
 
-    Box(Modifier.fillMaxSize().background(bg).clipToBounds()) {
         PdfPagesHost(
             model = model,
             scroll = scroll,
             zoom = zoom,
             pan = pan,
-            renderWidth = renderWidth,
+            viewport = viewport,
+            renderZoom = renderZoom,
             onZoomPan = { nextZoom, nextPan -> zoom = nextZoom; pan = nextPan },
             onToggleChrome = {
                 if (model.selection != null || model.editingMark != null) {
@@ -964,6 +993,8 @@ fun PdfScreen(library: Library, bookID: String, close: () -> Unit) {
                 close = close,
                 openToc = { tocTab = 0 },
                 openSearch = { searchShown = true },
+                lockLandscape = lockLandscape,
+                toggleLandscape = { lockLandscape = !lockLandscape },
             )
         }
 
@@ -1048,7 +1079,8 @@ private fun PdfPagesHost(
     scroll: LazyListState?,
     zoom: Float,
     pan: Offset,
-    renderWidth: Int,
+    viewport: IntSize,
+    renderZoom: Float,
     onZoomPan: (Float, Offset) -> Unit,
     onToggleChrome: () -> Unit,
 ) {
@@ -1122,10 +1154,11 @@ private fun PdfPagesHost(
                 LazyColumn(
                     state = state,
                     modifier = pageLayer,
-                    contentPadding = PaddingValues(vertical = 8.dp),
+                    contentPadding = PaddingValues(vertical = if (model.fit == PdfFit.Width) 8.dp else 0.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(model.pageCount) { i -> Page(model, i, renderWidth, onToggleChrome) }
+                    items(model.pageCount) { i -> Page(model, i, viewport, renderZoom, onToggleChrome) }
                 }
             }
             PdfModel.Layout.Single -> {
@@ -1134,7 +1167,7 @@ private fun PdfPagesHost(
                 LaunchedEffect(model.target) { model.target?.let { state.animateScrollToPage(it); model.target = null } }
                 HorizontalPager(state, pageLayer, userScrollEnabled = zoom <= 1f && !model.isDraggingHandle) { i ->
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Page(model, i, renderWidth, onToggleChrome)
+                        Page(model, i, viewport, renderZoom, onToggleChrome)
                     }
                 }
             }
@@ -1146,11 +1179,16 @@ private fun PdfPagesHost(
 private val invert = ColorMatrix(floatArrayOf(-1f, 0f, 0f, 0f, 255f, 0f, -1f, 0f, 0f, 255f, 0f, 0f, -1f, 0f, 255f, 0f, 0f, 0f, 1f, 0f))
 
 @Composable
-private fun Page(model: PdfModel, i: Int, width: Int, onToggleChrome: () -> Unit) {
+private fun Page(model: PdfModel, i: Int, viewport: IntSize, renderZoom: Float, onToggleChrome: () -> Unit) {
+    val revision = model.cropRevision
+    val ratio = model.aspect(i).toFloat().coerceIn(0.25f, 4f)
+    val pageWidth = model.fit.pageWidth(viewport.width, viewport.height, ratio)
+    val pageHeight = (pageWidth / ratio).roundToInt().coerceAtLeast(1)
+    val width = (pageWidth * renderZoom).roundToInt().coerceIn(1, 3000)
     var rendered by remember(model, i) { mutableStateOf<Pair<Bitmap, PdfCropRect>?>(null) }
     var pageLayout by remember(model, i) { mutableStateOf<PdfPageLayout?>(null) }
 
-    LaunchedEffect(i, width, model.cropMargins, model.cropRevision) {
+    LaunchedEffect(i, width, model.cropMargins, revision) {
         rendered = model.render(i, width)
     }
     LaunchedEffect(i, model.layoutVersion) {
@@ -1159,8 +1197,13 @@ private fun Page(model: PdfModel, i: Int, width: Int, onToggleChrome: () -> Unit
 
     val b = rendered?.first
     val crop = rendered?.second ?: model.activeCropRect(i)
-    val ratio = model.aspect(i).toFloat().coerceIn(0.25f, 4f)
-    Box(Modifier.fillMaxWidth().aspectRatio(ratio)) {
+    val overflow = when {
+        pageWidth > viewport.width -> Modifier.horizontalScroll(rememberScrollState())
+        model.layout == PdfModel.Layout.Single && pageHeight > viewport.height -> Modifier.verticalScroll(rememberScrollState())
+        else -> Modifier
+    }
+    val pageSize = with(LocalDensity.current) { Modifier.size(pageWidth.toDp(), pageHeight.toDp()) }
+    Box(overflow.then(pageSize)) {
         if (b != null) {
             Image(
                 bitmap = b.asImageBitmap(),
@@ -1196,6 +1239,8 @@ private fun Bars(
     close: () -> Unit,
     openToc: () -> Unit,
     openSearch: () -> Unit,
+    lockLandscape: Boolean,
+    toggleLandscape: () -> Unit,
 ) {
     var showMenu by remember { mutableStateOf(false) }
     var sliding by remember { mutableStateOf<Float?>(null) }
@@ -1228,6 +1273,20 @@ private fun Bars(
                         text = { Text(l.title, color = YY.c.t1) },
                         trailingIcon = { if (l == model.layout) Icon(Icons.check, null, tint = YY.tint.accent) },
                         onClick = { model.changeLayout(l); showMenu = false },
+                    )
+                    for (fit in PdfFit.entries) DropdownMenuItem(
+                        text = { Text(when (fit) {
+                            PdfFit.Width -> t("适应宽度")
+                            PdfFit.Height -> t("适应高度")
+                            PdfFit.Page -> t("适应整页")
+                        }, color = YY.c.t1) },
+                        trailingIcon = { if (fit == model.fit) Icon(Icons.check, null, tint = YY.tint.accent) },
+                        onClick = { model.changeFit(fit); showMenu = false },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(t("锁定横屏"), color = YY.c.t1) },
+                        trailingIcon = { if (lockLandscape) Icon(Icons.check, null, tint = YY.tint.accent) },
+                        onClick = { showMenu = false; toggleLandscape() },
                     )
                     DropdownMenuItem(
                         text = { Text(t("自动切白边"), color = YY.c.t1) },

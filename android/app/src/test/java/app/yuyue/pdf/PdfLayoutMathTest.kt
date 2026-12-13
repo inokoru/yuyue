@@ -9,6 +9,15 @@ import org.junit.Test
 import kotlin.math.abs
 
 class PdfLayoutMathTest {
+    @Test fun fitUsesBothViewportAxesAndCroppedAspect() {
+        assertEquals(800, PdfFit.Width.pageWidth(800, 400, 0.75f))
+        assertEquals(300, PdfFit.Height.pageWidth(800, 400, 0.75f))
+        assertEquals(300, PdfFit.Page.pageWidth(800, 400, 0.75f))
+        assertEquals(400, PdfFit.Page.pageWidth(400, 800, 1.5f))
+        assertEquals(1200, PdfFit.Height.pageWidth(400, 800, 1.5f))
+        assertEquals(1, PdfFit.Page.pageWidth(0, 0, 1f))
+    }
+
     private fun rgb(r: Int, g: Int, b: Int): Int =
         (0xFF shl 24) or ((r and 0xFF) shl 16) or ((g and 0xFF) shl 8) or (b and 0xFF)
 

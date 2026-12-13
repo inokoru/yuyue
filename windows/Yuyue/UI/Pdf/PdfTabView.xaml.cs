@@ -66,7 +66,8 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
     private double[] _scrollPageHeights = [];
     private readonly HashSet<int> _renderedScrollPages = [];
     private readonly HashSet<int> _renderingScrollPages = [];
-    private double _scrollDisplayWidth;
+    private PdfFit _fit;
+    private readonly DispatcherTimer _resizeTimer = new() { Interval = System.TimeSpan.FromMilliseconds(140) };
     private int _renderSeq;
     private int _scrollRenderGen;
     private bool _suppressScrollTracking;
@@ -151,6 +152,13 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
 
         string rawLayout = _library.Prefs.PdfBookLayouts.TryGetValue(bookId, out var savedLay) ? savedLay : "scroll";
         _layoutMode = NormalizeLayoutMode(rawLayout);
+        if (_library.Prefs.PdfBookFits.TryGetValue(bookId, out var savedFit))
+            Enum.TryParse(savedFit, out _fit);
+        _resizeTimer.Tick += (_, _) =>
+        {
+            _resizeTimer.Stop();
+            _ = RenderVisiblePagesAsync();
+        };
         _nightMode = _library.Prefs.PdfNightBooks.Contains(bookId);
         _cropMargins = _library.Prefs.PdfCropBooks.Contains(bookId);
         if (transferState is not null)
@@ -385,6 +393,7 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
                 _cropPlan = await PdfCropHelper.AnalyzeAsync(_pdfDoc, _currentPage);
                 if (_disposed) return;
             }
+            PdfScroller.SizeChanged += ViewportChanged;
             await RenderVisiblePagesAsync();
             if (_disposed) return;
             UpdateHeaderLabels();
@@ -543,6 +552,21 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
         return (first, last);
     }
 
+    private void ViewportChanged(object sender, SizeChangedEventArgs e)
+    {
+        _resizeTimer.Stop();
+        if (!_disposed && e.NewSize.Width > 0 && e.NewSize.Height > 0) _resizeTimer.Start();
+    }
+
+    private double DisplayWidth(double aspect)
+    {
+        var padding = PagesStack.Padding;
+        int columns = _layoutMode == "double" && _currentPage + 1 < _pageCount ? 2 : 1;
+        return _zoom * PdfViewport.PageWidth(_fit,
+            PdfScroller.ActualWidth - padding.Left - padding.Right,
+            PdfScroller.ActualHeight - padding.Top - padding.Bottom, aspect, columns);
+    }
+
     private async Task RenderVisiblePagesAsync()
     {
         if (_pdfDoc is null || _disposed || _pageCount <= 0) return;
@@ -558,19 +582,17 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
         HidePdfSelectionCard();
         _scrollPageHeights = [];
 
-        double baseW = Math.Clamp((CanvasHost.ActualWidth > 0 ? CanvasHost.ActualWidth : 900) - 80, 420, 960) * _zoom;
         if (_layoutMode == "double")
         {
-            double halfW = Math.Max(280, (baseW - 14) / 2.0);
-            var firstPage = await RenderSinglePageBorderAsync(_currentPage, halfW);
+            var firstPage = await RenderSinglePageBorderAsync(_currentPage);
             if (_disposed || seq != _renderSeq) return;
             Border? secondPage = null;
             if (_currentPage + 1 < _pageCount)
             {
-                secondPage = await RenderSinglePageBorderAsync(_currentPage + 1, halfW);
+                secondPage = await RenderSinglePageBorderAsync(_currentPage + 1);
                 if (_disposed || seq != _renderSeq) return;
             }
-            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14, HorizontalAlignment = HorizontalAlignment.Center };
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = PdfViewport.SpreadGap, HorizontalAlignment = HorizontalAlignment.Center };
             row.Children.Add(firstPage);
             if (secondPage is not null) row.Children.Add(secondPage);
             PagesStack.Children.Add(row);
@@ -578,7 +600,7 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
         }
         else if (_layoutMode == "single")
         {
-            var singlePage = await RenderSinglePageBorderAsync(_currentPage, baseW);
+            var singlePage = await RenderSinglePageBorderAsync(_currentPage);
             if (_disposed || seq != _renderSeq) return;
             PagesStack.Children.Add(singlePage);
             PdfScroller.ChangeView(null, 0, null, disableAnimation: true);
@@ -592,12 +614,13 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
             var lineBrush = ThemeHelper.Brush(pal.Line);
             var mutedBrush = ThemeHelper.Brush(pal.T3);
 
-            _scrollDisplayWidth = baseW;
             _scrollPageHeights = new double[_pageCount];
 
             for (int i = 0; i < _pageCount; i++)
             {
-                double displayH = Math.Round(baseW * GetPageAspect(i));
+                double aspect = GetPageAspect(i);
+                double baseW = DisplayWidth(aspect);
+                double displayH = Math.Round(baseW * aspect);
                 double outerH = displayH + 2;
                 _scrollPageHeights[i] = outerH;
                 var border = new Border
@@ -685,7 +708,6 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
 
         try
         {
-            double displayW = _scrollDisplayWidth;
             var crop = await ResolveRenderCropRectAsync(pageIdx);
             if (_disposed || seq != _renderSeq) return;
             using var page = _pdfDoc.GetPage((uint)pageIdx);
@@ -693,6 +715,7 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
                 ? Math.Clamp(page.Size.Height / page.Size.Width, 0.25, 4.0)
                 : ((pageIdx >= 0 && pageIdx < _pageAspects.Length && _pageAspects[pageIdx] > 0) ? _pageAspects[pageIdx] : 1.414);
             double aspect = crop.IsFull ? rawAspect : Math.Clamp(rawAspect * (crop.H / Math.Max(0.01, crop.W)), 0.25, 4.0);
+            double displayW = DisplayWidth(aspect);
             double displayH = Math.Round(displayW * aspect);
             uint destW = (uint)Math.Clamp(Math.Round(displayW * 1.5), 400, 2400);
             using var stream = new InMemoryRandomAccessStream();
@@ -719,6 +742,7 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
             if (_disposed || seq != _renderSeq || pageIdx >= _scrollPageContainers.Count) return;
 
             var border = _scrollPageContainers[pageIdx];
+            border.Width = displayW + 2;
             double outerH = displayH + 2;
             if (Math.Abs(outerH - _scrollPageHeights[pageIdx]) > 1.0)
             {
@@ -735,7 +759,7 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
         }
     }
 
-    private async Task<Border> RenderSinglePageBorderAsync(int pageIdx, double displayW)
+    private async Task<Border> RenderSinglePageBorderAsync(int pageIdx)
     {
         var border = new Border
         {
@@ -751,6 +775,7 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
             using var page = _pdfDoc!.GetPage((uint)pageIdx);
             double rawAspect = page.Size.Height / Math.Max(1, page.Size.Width);
             double aspect = crop.IsFull ? rawAspect : Math.Clamp(rawAspect * (crop.H / Math.Max(0.01, crop.W)), 0.25, 4.0);
+            double displayW = DisplayWidth(aspect);
             double displayH = Math.Round(displayW * aspect);
             uint destW = (uint)Math.Clamp(Math.Round(displayW * 1.5), 400, 2400);
             using var stream = new InMemoryRandomAccessStream();
@@ -841,7 +866,7 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
     private void UpdateHeaderLabels()
     {
         PageCounterText.Text = $"{_currentPage + 1} / {Math.Max(1, _pageCount)}";
-        ZoomLabelText.Text = $"{Math.Round(_zoom * 100)}%";
+        FitBtn.Content = (_zoom == 1 ? FitLabel(_fit) : $"{Math.Round(_zoom * 100)}%") + " ▾";
         LayoutModeBtn.Content = _layoutMode switch
         {
             "single" => L10n.T("单页"),
@@ -1329,6 +1354,32 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
         if (int.TryParse((res ?? "").Trim(), out int pg) && pg >= 1 && pg <= _pageCount)
             JumpToPage(pg - 1);
     }
+    private static string FitLabel(PdfFit fit) => fit switch
+    {
+        PdfFit.Width => L10n.T("适应宽度"),
+        PdfFit.Height => L10n.T("适应高度"),
+        _ => L10n.T("适应整页"),
+    };
+
+    private void ChooseFit_Click(object sender, RoutedEventArgs e)
+    {
+        var menu = new MenuFlyout();
+        foreach (var fit in Enum.GetValues<PdfFit>())
+        {
+            var item = new ToggleMenuFlyoutItem { Text = FitLabel(fit), IsChecked = _fit == fit && _zoom == 1 };
+            item.Click += (_, _) =>
+            {
+                _fit = fit;
+                _zoom = 1;
+                _library.Prefs.PdfBookFits[_bookId] = fit.ToString();
+                _library.SavePrefs();
+                _ = RenderVisiblePagesAsync();
+            };
+            menu.Items.Add(item);
+        }
+        menu.ShowAt(FitBtn);
+    }
+
     private void ZoomOut_Click(object sender, RoutedEventArgs e) { _zoom = Math.Clamp(_zoom - 0.15, 0.5, 2.5); _ = RenderVisiblePagesAsync(); }
     private void ZoomIn_Click(object sender, RoutedEventArgs e) { _zoom = Math.Clamp(_zoom + 0.15, 0.5, 2.5); _ = RenderVisiblePagesAsync(); }
 
@@ -1588,6 +1639,8 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
     {
         if (_disposed) return;
         _disposed = true;
+        PdfScroller.SizeChanged -= ViewportChanged;
+        _resizeTimer.Stop();
         _renderSeq++;
         _scrollRenderGen++;
         try { _scrollRenderTimer.Stop(); } catch { }

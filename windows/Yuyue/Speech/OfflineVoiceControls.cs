@@ -587,6 +587,7 @@ public static class OfflineVoiceControls
             Foreground = ThemeHelper.Brush(pal.Secondary),
             VerticalAlignment = VerticalAlignment.Center,
         };
+        Action rebuild = () => { };
         recTimer.Tick += (_, _) =>
         {
             if (!recording || disposed) return;
@@ -648,8 +649,6 @@ public static class OfflineVoiceControls
                 radius: 15,
                 onClick: onClick);
         }
-
-        Action rebuild = () => { };
 
         void PlayOriginalAt(double rate)
         {

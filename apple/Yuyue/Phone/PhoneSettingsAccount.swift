@@ -872,16 +872,7 @@ struct PhoneStorage: View {
                     (String(localized: "已删除"), 0, YYColor.danger.opacity(0.7)),
                     (String(localized: "其他"), 0, YYColor.tint)]
         }
-        return [(String(localized: "书文件"), u.bookBytes, tint.fill),
-                (String(localized: "排版缓存"), u.sectionCacheClearableBytes, YYColor.t2.opacity(0.55)),
-                (String(localized: "有声书录音"), u.audioBytes, tint.fill.opacity(0.6)),
-                (String(localized: "朗读模型"), u.voiceModelBytes, YYColor.t2),
-                (String(localized: "识别模型"), u.cohereBytes, tint.fill.opacity(0.45)),
-                (String(localized: "对齐模型"), u.alignerBytes, YYColor.t3),
-                (String(localized: "字体"), u.fontBytes, tint.fill.opacity(0.35)),
-                (String(localized: "已删除"), u.deletedBytes, YYColor.danger.opacity(0.7)),
-                (String(localized: "其他"), u.otherBytes, YYColor.tint)]
-            .filter { $0.1 > 0 || $0.0 == String(localized: "书文件") }
+        return u.chartParts(tint: tint.fill)
     }
 
     /// Cover, title and kind, the size in ink.

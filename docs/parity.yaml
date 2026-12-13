@@ -258,7 +258,7 @@ features:
           - windows:Yuyue.Tests/WaveDParityTests.cs::NameMatcher_MatchesMandarinPinyinInitialsAndEnglishWords
 
   - id: reading.pdf_reading
-    title: PDF 原生阅读（自动切白边、目录、书内搜索、划线与朗读）
+    title: PDF 原生阅读（移动端横屏、适应宽度/高度/整页、自动切白边、目录、书内搜索、划线与朗读）
     owner_layer: native
     testing_ref: README.安静地读
     platforms:

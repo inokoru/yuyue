@@ -523,7 +523,7 @@ internal static class DesktopCaptionDialog
         };
         root.Children.Add(sizeSlider);
 
-        var widthSlider = new Slider { Minimum = 556, Maximum = 860, StepFrequency = 10, Value = Math.Clamp(service.Settings.WidthPx, 556, 860), Header = L10n.T("书词宽度") };
+        var widthSlider = new Slider { Minimum = 556, Maximum = 860, StepFrequency = 10, Value = Math.Clamp((int)service.Settings.WidthPx, 556, 860), Header = L10n.T("书词宽度") };
         widthSlider.ValueChanged += (_, e) =>
         {
             if (syncing) return;
@@ -532,7 +532,7 @@ internal static class DesktopCaptionDialog
         };
         root.Children.Add(widthSlider);
 
-        var unreadSlider = new Slider { Minimum = 15, Maximum = 88, Value = Math.Clamp(service.Settings.UnreadOpacity, 15, 88), Header = L10n.T("未读字透明度 (%)") };
+        var unreadSlider = new Slider { Minimum = 15, Maximum = 88, Value = Math.Clamp((int)service.Settings.UnreadOpacity, 15, 88), Header = L10n.T("未读字透明度 (%)") };
         unreadSlider.ValueChanged += (_, e) =>
         {
             if (syncing) return;
@@ -662,9 +662,9 @@ internal static class DesktopCaptionDialog
                     bool active = string.Equals(cur.FontId, fid, StringComparison.OrdinalIgnoreCase);
                     btn.Style = (Style)Application.Current.Resources[active ? "YYFluentAccentButtonStyle" : "YYFluentButtonStyle"];
                 }
-                sizeSlider.Value = Math.Clamp(cur.FontSize, 14, 56);
-                widthSlider.Value = Math.Clamp(cur.WidthPx, 556, 860);
-                unreadSlider.Value = Math.Clamp(cur.UnreadOpacity, 15, 88);
+                sizeSlider.Value = Math.Clamp((int)cur.FontSize, 14, 56);
+                widthSlider.Value = Math.Clamp((int)cur.WidthPx, 556, 860);
+                unreadSlider.Value = Math.Clamp((int)cur.UnreadOpacity, 15, 88);
                 dualRowCb.IsChecked = cur.Rows >= 2;
                 int subIdx = Array.FindIndex(subModeOptions, x => x.Mode == cur.SubMode);
                 subModeCombo.SelectedIndex = subIdx >= 0 ? subIdx : 0;

@@ -1022,7 +1022,6 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
                 MinHeight = 26,
                 Padding = new Thickness(9, 0, 9, 0),
                 CornerRadius = new CornerRadius(5),
-                BorderThickness = new Thickness(0),
                 FontSize = 12,
                 FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal,
                 Background = on ? ThemeHelper.Brush(p.Card) : new SolidColorBrush(Colors.Transparent),

@@ -470,7 +470,7 @@ public static class WebSearchUI
                         ? $"{activeEngine.Name} · {query}"
                         : $"{activeEngine.Name} · {docTitle}";
                 };
-                core.NewWindowRequested += (_, args) =>
+                core.NewWindowRequested += (sender, args) =>
                 {
                     args.Handled = true;
                     if (!closed && !string.IsNullOrWhiteSpace(args.Uri) && Uri.TryCreate(args.Uri, UriKind.Absolute, out _))

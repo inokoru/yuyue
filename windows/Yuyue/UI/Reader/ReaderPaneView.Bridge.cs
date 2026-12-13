@@ -3141,7 +3141,7 @@ public sealed partial class ReaderPaneView
             ContextSentence = contextSentence,
             InitialWordInfo = initialWordInfo,
             Language = language,
-            OnPlayOriginal = (item, rate, _, onFinish) =>
+            OnPlayOriginal = (item, rate, inDrill, onFinish) =>
             {
                 _audio?.Pause();
                 string effLang = ShadowingTextSplitter.EffectiveLanguage(language, item.Text);

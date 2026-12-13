@@ -5,6 +5,8 @@ struct YuyueApp: App {
     @State private var library: Result<Library, Error>
     #if os(macOS)
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
+    #else
+    @UIApplicationDelegateAdaptor private var delegate: ReaderOrientationDelegate
     #endif
 
     init() {

@@ -10,6 +10,7 @@ struct PhonePdfView: View {
     @Bindable var model: PdfModel
     @Environment(\.dismiss) private var dismiss
     @State private var chrome = true
+    @State private var lockLandscape = false
     @State private var tocShown = false
     @State private var searchShown = false
     @State private var selection: PDFSelection?
@@ -17,8 +18,8 @@ struct PhonePdfView: View {
     @State private var clear = 0
 
     var body: some View {
-        PdfPhonePages(model: model, clear: clear, selected: { selection = $0 }, tappedMark: { tappedMark = $0 }) { chrome.toggle() }
-            .ignoresSafeArea()
+        PdfPhonePages(model: model, lockLandscape: $lockLandscape, clear: clear, selected: { selection = $0 }, tappedMark: { tappedMark = $0 }) { chrome.toggle() }
+            .ignoresSafeArea(edges: .vertical)
             .background((model.night ? Color(white: 0.12) : PdfDesk.color).ignoresSafeArea())
             .overlay {
                 if chrome { bars.transition(.opacity) }
@@ -128,6 +129,10 @@ struct PhonePdfView: View {
                             Label(l.name, systemImage: l.symbol).tag(l)
                         }
                     }
+                    Picker("页面缩放", selection: $model.fit) {
+                        ForEach(PdfFit.allCases, id: \.self) { fit in Text(fit.name).tag(fit) }
+                    }
+                    Toggle("锁定横屏", systemImage: "rectangle.landscape.rotate", isOn: $lockLandscape)
                     Toggle("自动切白边", systemImage: "crop", isOn: $model.cropMargins)
                     Toggle("夜间", systemImage: "moon", isOn: $model.night)
                 } label: {
@@ -183,8 +188,76 @@ struct PhonePdfView: View {
     }
 }
 
+/// Only the window displaying a PDF opts into landscape on iPhone.
+final class ReaderOrientationDelegate: NSObject, UIApplicationDelegate {
+    fileprivate static let readers = NSMapTable<UIWindow, PhonePDFView>.weakToWeakObjects()
+
+    func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        guard let window, let reader = Self.readers.object(forKey: window) else {
+            return phone ? .portrait : .all
+        }
+        if reader.lockLandscape { return .landscape }
+        return phone ? .allButUpsideDown : .all
+    }
+}
+
+private final class PhonePDFView: PDFView {
+    var lockLandscape = false {
+        didSet {
+            guard oldValue != lockLandscape, let window else { return }
+            updateOrientation(in: window)
+        }
+    }
+    var unlock: () -> Void = {}
+
+    override func willMove(toWindow newWindow: UIWindow?) {
+        if let window, window !== newWindow, ReaderOrientationDelegate.readers.object(forKey: window) === self {
+            ReaderOrientationDelegate.readers.removeObject(forKey: window)
+            updateOrientation(in: window)
+        }
+        super.willMove(toWindow: newWindow)
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard let window else { return }
+        ReaderOrientationDelegate.readers.setObject(self, forKey: window)
+        updateOrientation(in: window)
+    }
+
+    private func updateOrientation(in window: UIWindow) {
+        var controller = window.rootViewController
+        while let presented = controller?.presentedViewController { controller = presented }
+        controller?.setNeedsUpdateOfSupportedInterfaceOrientations()
+        let active = ReaderOrientationDelegate.readers.object(forKey: window) === self
+        let landscape = active && lockLandscape
+        guard landscape || (!active && UIDevice.current.userInterfaceIdiom == .phone) else { return }
+        window.windowScene?.requestGeometryUpdate(.iOS(interfaceOrientations: landscape ? .landscape : .portrait)) { [weak self] _ in
+            if landscape { self?.unlock() }
+        }
+    }
+
+    var fit: PdfFit = .width
+    private var fittedSize: CGSize = .zero
+
+    func invalidateFit() {
+        fittedSize = .zero
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        // Leave manual pinches alone until a page, viewport or display option changes.
+        guard bounds.size != fittedSize, currentPage != nil else { return }
+        fittedSize = bounds.size
+        fitPage(fit)
+    }
+}
+
 private struct PdfPhonePages: UIViewRepresentable {
     let model: PdfModel
+    @Binding var lockLandscape: Bool
     let clear: Int
     let selected: (PDFSelection?) -> Void
     let tappedMark: (Mark) -> Void
@@ -227,17 +300,17 @@ private struct PdfPhonePages: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
-    static func dismantleUIView(_ view: PDFView, coordinator: Coordinator) {
+    static func dismantleUIView(_ view: PhonePDFView, coordinator: Coordinator) {
         coordinator.observers.forEach(NotificationCenter.default.removeObserver)
         coordinator.observers.removeAll()
         MarkedPage.setNight(false, for: view.document)
     }
 
-    func makeUIView(context: Context) -> PDFView {
+    func makeUIView(context: Context) -> PhonePDFView {
         MarkedPage.setNight(model.night, for: model.document)
-        let view = PDFView()
+        let view = PhonePDFView()
         view.document = model.document
-        view.autoScales = true
+        view.pageBreakMargins = .zero
         view.displayDirection = .vertical
         // The pages draw their own rounded edge; a square shadow behind would show at the corners.
         view.pageShadowsEnabled = false
@@ -252,6 +325,7 @@ private struct PdfPhonePages: UIViewRepresentable {
                 MainActor.assumeIsolated {
                     guard let view = pdfView, let page = view.currentPage, let doc = view.document else { return }
                     model.shown(doc.index(for: page))
+                    (view as? PhonePDFView)?.invalidateFit()
                 }
             },
             NotificationCenter.default.addObserver(forName: .PDFViewSelectionChanged, object: view, queue: .main) { [weak coordinator] note in
@@ -262,7 +336,13 @@ private struct PdfPhonePages: UIViewRepresentable {
         return view
     }
 
-    func updateUIView(_ view: PDFView, context: Context) {
+    func updateUIView(_ view: PhonePDFView, context: Context) {
+        view.unlock = { lockLandscape = false }
+        view.lockLandscape = lockLandscape
+        if view.fit != model.fit {
+            view.fit = model.fit
+            view.invalidateFit()
+        }
         let c = context.coordinator
         c.tapped = tapped
         c.tappedMark = tappedMark
@@ -298,7 +378,7 @@ private struct PdfPhonePages: UIViewRepresentable {
                 view.displaysAsBook = true
             }
             if model.layout != .single { view.displayDirection = .vertical }
-            view.autoScales = true
+            view.invalidateFit()
         }
         if c.night != model.night {
             let redraw = c.night != nil
@@ -309,6 +389,7 @@ private struct PdfPhonePages: UIViewRepresentable {
                 // The pages are drawn again only when the document is put back.
                 view.document = nil
                 view.document = doc
+                view.invalidateFit()
                 view.go(to: page)
             }
         }
@@ -321,7 +402,7 @@ private struct PdfPhonePages: UIViewRepresentable {
             } else {
                 view.layoutDocumentView()
             }
-            view.autoScales = true
+            view.invalidateFit()
             if let curPage { view.go(to: curPage) }
         }
         if !c.placed, let page = model.document?.page(at: model.page) {

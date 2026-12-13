@@ -64,7 +64,7 @@
                         <Border Width="1" Height="16" Background="{ThemeResource YYLineBrush}" Margin="6,0" />
 
                         <Button Style="{StaticResource YYToolbarIconButtonStyle}" Content="−" FontSize="14" ToolTipService.ToolTip="缩小 (Ctrl+滚轮)" Click="ZoomOut_Click" />
-                        <TextBlock x:Name="ZoomLabelText" Text="100%" FontSize="12" Foreground="{ThemeResource YYText2Brush}" VerticalAlignment="Center" Width="42" TextAlignment="Center" />
+                        <Button x:Name="FitBtn" Style="{StaticResource YYToolbarIconButtonStyle}" Padding="5,0" FontSize="12" ToolTipService.ToolTip="页面缩放" Click="ChooseFit_Click" />
                         <Button Style="{StaticResource YYToolbarIconButtonStyle}" Content="+" FontSize="14" ToolTipService.ToolTip="放大 (Ctrl+滚轮)" Click="ZoomIn_Click" />
                     </StackPanel>
 
@@ -92,6 +92,7 @@
                     <Grid x:Name="CanvasHost" Grid.Column="0">
                 <ScrollViewer
                     x:Name="PdfScroller"
+                    HorizontalScrollMode="Enabled"
                     HorizontalScrollBarVisibility="Auto"
                     VerticalScrollBarVisibility="Auto"
                     PointerWheelChanged="PdfScroller_PointerWheelChanged"

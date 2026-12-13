@@ -223,11 +223,8 @@ public sealed class HeadlessBookAudioSession : IMiniPlayerSource, IDisposable
                 App.CurrentApp?.ClaimAudioPlayback(this, () => _audio.Pause());
                 App.CurrentApp?.SetActiveMiniPlayerSource(this);
             }
-            _library.SystemIntegration.SetAudioPlaybackState(
-                playing,
-                _detail.Summary.Title,
-                ResolveChapterTitle(_currentSection));
-            DesktopCaptionService.Shared.SetPlaying(CaptionSourceKind.Book, playing);
+            _library.SystemIntegration.SetAudioPlaying(this, playing, _detail.Summary.Title, TogglePlayPause);
+            DesktopCaptionService.Shared.SetPlaying(playing, CaptionSourceKind.Book);
             StateChanged?.Invoke();
         });
     }
@@ -347,6 +344,7 @@ public sealed class HeadlessBookAudioSession : IMiniPlayerSource, IDisposable
         _disposed = true;
         try { _audio.Stop(); } catch { }
         try { _audio.Dispose(); } catch { }
+        _library.SystemIntegration.ClearAudioSource(this);
         App.CurrentApp?.ReleaseAudioClaim(this);
         if (ReferenceEquals(App.CurrentApp?.ActiveMiniPlayerSource, this))
             App.CurrentApp?.SetActiveMiniPlayerSource(null);

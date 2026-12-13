@@ -6,6 +6,17 @@ namespace Yuyue.Tests;
 
 public sealed class PdfInfoReaderTests
 {
+    [Theory]
+    [InlineData(PdfFit.Width, 902, 402, 2, 1, 900)]
+    [InlineData(PdfFit.Height, 902, 402, 2, 1, 200)]
+    [InlineData(PdfFit.Page, 902, 402, 2, 1, 200)]
+    [InlineData(PdfFit.Height, 402, 902, 0.5, 1, 1800)]
+    [InlineData(PdfFit.Page, 818, 902, 0.5, 2, 400)]
+    [InlineData(PdfFit.Width, 0, 0, 1, 2, 1)]
+    public void FitAccountsForViewportBordersAndSpreadGap(PdfFit fit, double width, double height,
+        double aspect, int columns, double expected) =>
+        Assert.Equal(expected, PdfViewport.PageWidth(fit, width, height, aspect, columns));
+
     private static string SamplePdf => TestPaths.Fixture("books", "sample.pdf");
 
     [Fact]

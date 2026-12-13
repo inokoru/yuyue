@@ -2230,16 +2230,7 @@ private struct StorageSettings: View {
     }
 
     private func bar(_ u: StorageUsage) -> some View {
-        let parts: [(String, Int64, Color)] = [(String(localized: "书文件"), u.bookBytes, YYTint.standard.fill),
-                                               (String(localized: "排版缓存"), u.sectionCacheClearableBytes, YYColor.t2.opacity(0.55)),
-                                               (String(localized: "有声书录音"), u.audioBytes, YYTint.standard.fill.opacity(0.6)),
-                                               (String(localized: "朗读模型"), u.voiceModelBytes, YYColor.t2),
-                                               (String(localized: "识别模型"), u.cohereBytes, YYTint.standard.fill.opacity(0.45)),
-                                               (String(localized: "对齐模型"), u.alignerBytes, YYColor.t3),
-                                               (String(localized: "字体"), u.fontBytes, YYTint.standard.fill.opacity(0.35)),
-                                               (String(localized: "已删除"), u.deletedBytes, YYColor.danger.opacity(0.7)),
-                                               (String(localized: "其他"), u.otherBytes, YYColor.tint)]
-            .filter { $0.1 > 0 || $0.0 == String(localized: "书文件") }
+        let parts = u.chartParts(tint: YYTint.standard.fill)
         let visible = parts.filter { $0.1 > 0 }
         return VStack(alignment: .leading, spacing: 8) {
             GeometryReader { g in
@@ -2394,6 +2385,22 @@ nonisolated struct StorageUsage: Sendable {
     var sectionCacheClearableBytes: Int64 = 0
     var bookBytes: Int64 { books.reduce(0) { $0 + $1.bytes } }
     var otherBytes: Int64 { max(0, total - bookBytes - sectionCacheClearableBytes - deletedBytes - audioBytes - alignerBytes - cohereBytes - voiceModelBytes - fontBytes) }
+
+    /// Always show books in the legend, even for an empty library.
+    @MainActor func chartParts(tint: Color) -> [(String, Int64, Color)] {
+        let books = (String(localized: "书文件"), bookBytes, tint)
+        let categories: [(String, Int64, Color)] = [
+            (String(localized: "排版缓存"), sectionCacheClearableBytes, YYColor.t2.opacity(0.55)),
+            (String(localized: "有声书录音"), audioBytes, tint.opacity(0.6)),
+            (String(localized: "朗读模型"), voiceModelBytes, YYColor.t2),
+            (String(localized: "识别模型"), cohereBytes, tint.opacity(0.45)),
+            (String(localized: "对齐模型"), alignerBytes, YYColor.t3),
+            (String(localized: "字体"), fontBytes, tint.opacity(0.35)),
+            (String(localized: "已删除"), deletedBytes, YYColor.danger.opacity(0.7)),
+            (String(localized: "其他"), otherBytes, YYColor.tint),
+        ]
+        return [books] + categories.filter { $0.1 > 0 }
+    }
 
     @concurrent nonisolated static func measure(dir: URL, active: [String: String], core: YuyueCore? = nil) async -> StorageUsage {
         let deletedBooks = (try? core?.deletedBooks()) ?? []

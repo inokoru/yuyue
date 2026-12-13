@@ -4,6 +4,20 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
+/** Fit the cropped page in pixels. The overflowing axis stays scrollable. */
+enum class PdfFit(val key: String) {
+    Width("width"), Height("height"), Page("page");
+
+    fun pageWidth(viewportWidth: Int, viewportHeight: Int, aspect: Float): Int {
+        val byHeight = (viewportHeight * aspect).toInt()
+        return when (this) {
+            Width -> viewportWidth
+            Height -> byHeight
+            Page -> min(viewportWidth, byHeight)
+        }.coerceAtLeast(1)
+    }
+}
+
 /** Normalized top-down content region `[0, 1] × [0, 1]` inside a PDF page. */
 data class PdfCropRect(
     val x: Float,

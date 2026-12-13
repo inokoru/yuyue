@@ -65,6 +65,14 @@ final class PdfModel {
     var layout: Layout {
         didSet { UserDefaults.standard.set(layout.rawValue, forKey: "pdf.layout.\(bookID)") }
     }
+    private var preferredFit: PdfFit?
+    var fit: PdfFit {
+        get { preferredFit ?? (layout == .scroll ? .width : .page) }
+        set {
+            preferredFit = newValue
+            UserDefaults.standard.set(newValue.rawValue, forKey: "pdf.fit.\(bookID)")
+        }
+    }
     /// 夜间: the pages' colours turned round, so white paper reads dark.
     var night: Bool {
         didSet { UserDefaults.standard.set(night, forKey: "pdf.night.\(bookID)") }
@@ -148,6 +156,7 @@ final class PdfModel {
         chapters = document?.outlineRoot.map { Self.flatten($0, in: document!) } ?? []
         let d = UserDefaults.standard
         layout = d.string(forKey: "pdf.layout.\(bookID)").flatMap(Layout.init) ?? .scroll
+        preferredFit = d.string(forKey: "pdf.fit.\(bookID)").flatMap(PdfFit.init)
         night = d.bool(forKey: "pdf.night.\(bookID)")
         cropMargins = d.bool(forKey: "pdf.crop.\(bookID)")
         lastStyle = d.string(forKey: "reader.markStyle").flatMap(MarkStyle.init(css:)) ?? .yellow

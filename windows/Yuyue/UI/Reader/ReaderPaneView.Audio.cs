@@ -1326,7 +1326,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
             Grid.SetColumn(meta, 1);
             row.Children.Add(meta);
 
-            var bp = ThemeHelper.ButtonPalette(_library.Prefs.Tint.Id, dark);
+            var bp = ThemeHelper.ButtonPalette(library.Prefs.Tint.Id, dark);
             var previewInner = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
             previewInner.Children.Add(YYIcons.Make(isPlaying ? "stop" : "play", 10, ThemeHelper.Brush(isPlaying ? bp.Ink : p.T1), filled: true));
             previewInner.Children.Add(L10n.Skip(new TextBlock

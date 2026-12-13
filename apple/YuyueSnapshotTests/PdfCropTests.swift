@@ -5,6 +5,17 @@ import Testing
 @testable import Yuyue
 
 struct PdfCropTests {
+    @Test func fitCroppedRotatedAndFacingPages() {
+        let page = CGSize(width: 300, height: 400)
+        let room = CGSize(width: 900, height: 400)
+        #expect(PdfFit.width.scale(page: page, viewport: room, rotation: 0, columns: 1) == 3)
+        #expect(PdfFit.height.scale(page: page, viewport: room, rotation: 0, columns: 1) == 1)
+        #expect(PdfFit.page.scale(page: page, viewport: room, rotation: 0, columns: 1) == 1)
+        #expect(PdfFit.width.scale(page: page, viewport: room, rotation: 90, columns: 2) == 1.125)
+        #expect(PdfFit.page.scale(page: page, viewport: room, rotation: 270, columns: 2) == 1.125)
+        #expect(PdfFit.width.scale(page: page, viewport: .zero, rotation: 0, columns: 1) == nil)
+    }
+
     private static func repoRoot() -> URL {
         URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
