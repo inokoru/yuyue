@@ -23,7 +23,12 @@ public sealed record AiProviderPreset(
     string Aliases = "",
     string DefaultKey = "",
     string DefaultFastModel = "",
-    string KeyUrl = "");
+    string KeyUrl = "",
+    string? RetiredDefault = null)
+{
+    public bool UsesDefaultEndpoint(string? url) =>
+        string.IsNullOrWhiteSpace(url) || url.Trim().TrimEnd('/') == BaseUrl.TrimEnd('/');
+}
 
 /// <summary>
 /// 1:1 port of <c>apple/Yuyue/App/Companion.swift</c>, <c>CompanionProviders.swift</c>,
@@ -44,11 +49,11 @@ public sealed class CompanionClient
         new("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", "openrouter/auto", true,
             Group: "signIn", KeyHint: "sk-or-…", Blurb: "登录即可使用，一个账号支持数百款模型",
             KeyUrl: "https://openrouter.ai/keys"),
-        new("claude", "Claude", "https://api.anthropic.com/v1", "claude-sonnet-4-5", true,
+        new("claude", "Claude", "https://api.anthropic.com/v1", "claude-sonnet-4-6", true,
             Kind: "anthropic", KeyHint: "sk-ant-…", Aliases: "anthropic 克劳德",
-            DefaultFastModel: "claude-haiku-4-5", KeyUrl: "https://console.anthropic.com/settings/keys"),
-        new("openai", "OpenAI", "https://api.openai.com/v1", "gpt-5-mini", true,
-            Aliases: "chatgpt gpt", DefaultFastModel: "gpt-5-mini", KeyUrl: "https://platform.openai.com/api-keys"),
+            DefaultFastModel: "claude-haiku-4-5", RetiredDefault: "claude-sonnet-4-5", KeyUrl: "https://console.anthropic.com/settings/keys"),
+        new("openai", "OpenAI", "https://api.openai.com/v1", "gpt-5.4-mini", true,
+            Aliases: "chatgpt gpt", DefaultFastModel: "gpt-5.4-mini", RetiredDefault: "gpt-5-mini", KeyUrl: "https://platform.openai.com/api-keys"),
         new("gemini", "Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.5-flash", true,
             KeyHint: "AIza…", Aliases: "google 谷歌", DefaultFastModel: "gemini-2.5-flash", KeyUrl: "https://aistudio.google.com/apikey"),
         new("deepseek", "DeepSeek", "https://api.deepseek.com/v1", "deepseek-chat", true,
@@ -104,6 +109,30 @@ public sealed class CompanionClient
     public static AiProviderPreset? FindPreset(string id) =>
         Presets.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase));
 
+    // Keep both the active selection and the saved per-provider settings in sync.
+    // A gateway may still serve a model under the old name.
+    internal static void ResolveSavedModels(DevicePrefs prefs)
+    {
+        foreach (var preset in Presets)
+        {
+            if (preset.RetiredDefault is not { } old) continue;
+            string id = preset.Id;
+            bool active = prefs.AiProvider == id;
+            string? url = active ? prefs.AiBaseUrl : prefs.AiProviderUrls.GetValueOrDefault(id);
+            if (!preset.UsesDefaultEndpoint(url)) continue;
+            if (active && (string.IsNullOrWhiteSpace(prefs.AiModel) || prefs.AiModel == old))
+                prefs.AiModel = preset.DefaultModel;
+            if (prefs.AiProviderModels.GetValueOrDefault(id) == old)
+                prefs.AiProviderModels[id] = preset.DefaultModel;
+            if (prefs.AiProviderFastModels.GetValueOrDefault(id) == old)
+                prefs.AiProviderFastModels[id] = preset.DefaultModel;
+        }
+    }
+
+    internal static string CompletionLimitKey(string providerId, string baseUrl) =>
+        providerId == "openai" && FindPreset(providerId)!.UsesDefaultEndpoint(baseUrl)
+            ? "max_completion_tokens" : "max_tokens";
+
     public static string ReplyLanguage => L10n.IsEnglish ? "英文（English）" : L10n.IsTraditional ? "繁體中文" : "简体中文";
 
     public bool IsPaidCloudProvider(string? providerId = null, string? baseUrl = null)
@@ -157,8 +186,8 @@ public sealed class CompanionClient
 
         if (string.Equals(id, "openrouter", StringComparison.OrdinalIgnoreCase))
         {
-            if (lower.StartsWith("anthropic/claude-", StringComparison.Ordinal)) return "anthropic/claude-haiku-4-5";
-            if (lower.StartsWith("openai/gpt-5", StringComparison.Ordinal)) return "openai/gpt-5-mini";
+            if (lower.StartsWith("anthropic/claude-", StringComparison.Ordinal)) return "anthropic/claude-haiku-4.5";
+            if (lower.StartsWith("openai/gpt-5", StringComparison.Ordinal)) return "openai/gpt-5.4-mini";
             if (lower.StartsWith("openai/gpt-4o", StringComparison.Ordinal)) return "openai/gpt-4o-mini";
             if (lower.StartsWith("google/gemini-2.5-pro", StringComparison.Ordinal) || lower.StartsWith("google/gemini-pro", StringComparison.Ordinal)) return "google/gemini-2.5-flash";
             if (lower.StartsWith("deepseek/deepseek-r1", StringComparison.Ordinal)) return "deepseek/deepseek-chat";
@@ -785,7 +814,7 @@ public sealed class CompanionClient
         {
             ["model"] = model,
             ["temperature"] = 0.3,
-            ["max_tokens"] = maxTokens,
+            [CompletionLimitKey(providerId, baseUrl)] = maxTokens,
             ["stream"] = stream,
             ["messages"] = messages,
         };
@@ -1682,7 +1711,7 @@ public sealed class CompanionClient
         {
             ["model"] = model,
             ["temperature"] = 0.3,
-            ["max_tokens"] = maxTokens,
+            [CompletionLimitKey(providerId, baseUrl)] = maxTokens,
             ["stream"] = stream,
             ["messages"] = encoded,
         };

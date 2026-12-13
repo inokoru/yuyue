@@ -616,6 +616,7 @@ public sealed class LibraryService : IDisposable
         _prefsPath = Path.Combine(DataDir, "windows-prefs.json");
         bool firstLaunch = !File.Exists(_prefsPath);
         Prefs = LoadPrefs(_prefsPath);
+        CompanionClient.ResolveSavedModels(Prefs);
         Secrets = new SecretStore(DataDir);
 
         ApplyUiLanguage();

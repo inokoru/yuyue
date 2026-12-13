@@ -385,7 +385,7 @@ public sealed partial class SettingsView
         };
         modelRow.Children.Add(modelBox);
         modelRow.Children.Add(fetchModelsBtn);
-        PageBodyStack.Children.Add(new FluentSettingsCard("模型", "如 deepseek-chat / claude-sonnet-4-5 / qwen2.5:7b", "bubble-lines", modelRow, dark: dark));
+        PageBodyStack.Children.Add(new FluentSettingsCard("模型", "如 deepseek-chat / claude-sonnet-4-6 / qwen2.5:7b", "bubble-lines", modelRow, dark: dark));
 
         string defaultFast = curPreset?.DefaultFastModel ?? "";
         var fastModelBox = new TextBox

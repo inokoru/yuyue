@@ -35,6 +35,7 @@ data class CompanionProvider(
     val defaultModel: String = "",
     /** Lighter/cheaper model for bulk fast-tier tasks (e.g. scene attribution, homophone polish). */
     val defaultFastModel: String = "",
+    val retiredDefault: String? = null,
     val defaultURL: String? = null,
     val keyHint: String = "sk-…",
     /** What else it's searched by: its company, its Chinese name. */
@@ -81,9 +82,9 @@ data class CompanionProvider(
         val catalog: List<CompanionProvider> get() = listOf(
             CompanionProvider("openrouter", "OpenRouter", group = Group.SignIn, account = "OpenRouter", defaultModel = "openrouter/auto",
                 defaultURL = "https://openrouter.ai/api/v1/", keyHint = "sk-or-…", blurb = t("登录即可使用，一个账号支持数百款模型")),
-            CompanionProvider("claude", "Claude", anthropic = true, account = "Anthropic", defaultModel = "claude-sonnet-4-5", defaultFastModel = "claude-haiku-4-5",
+            CompanionProvider("claude", "Claude", anthropic = true, account = "Anthropic", defaultModel = "claude-sonnet-4-6", defaultFastModel = "claude-haiku-4-5", retiredDefault = "claude-sonnet-4-5",
                 defaultURL = "https://api.anthropic.com/v1/", keyHint = "sk-ant-…", aliases = "anthropic 克劳德"),
-            CompanionProvider("openai", "OpenAI", account = "OpenAI", defaultModel = "gpt-5-mini", defaultFastModel = "gpt-5-mini",
+            CompanionProvider("openai", "OpenAI", account = "OpenAI", defaultModel = "gpt-5.4-mini", defaultFastModel = "gpt-5.4-mini", retiredDefault = "gpt-5-mini",
                 defaultURL = "https://api.openai.com/v1/", aliases = "chatgpt gpt"),
             CompanionProvider("gemini", "Gemini", account = "Google", defaultModel = "gemini-2.5-flash", defaultFastModel = "gemini-2.5-flash",
                 defaultURL = "https://generativelanguage.googleapis.com/v1beta/openai/", keyHint = "AIza…", aliases = "google 谷歌"),
@@ -174,8 +175,8 @@ data class CompanionConfig(val provider: CompanionProvider, val key: String, val
             if (listOf("haiku", "mini", "nano", "flash", "turbo", "small", "instant", "lite").any { it in lower }) return null
             if (provider.id == "openrouter") {
                 return when {
-                    lower.startsWith("anthropic/claude-") -> "anthropic/claude-haiku-4-5"
-                    lower.startsWith("openai/gpt-5") -> "openai/gpt-5-mini"
+                    lower.startsWith("anthropic/claude-") -> "anthropic/claude-haiku-4.5"
+                    lower.startsWith("openai/gpt-5") -> "openai/gpt-5.4-mini"
                     lower.startsWith("openai/gpt-4o") -> "openai/gpt-4o-mini"
                     lower.startsWith("google/gemini-2.5-pro") || lower.startsWith("google/gemini-pro") -> "google/gemini-2.5-flash"
                     lower.startsWith("deepseek/deepseek-r1") -> "deepseek/deepseek-chat"
@@ -189,6 +190,23 @@ data class CompanionConfig(val provider: CompanionProvider, val key: String, val
         if (!fast || !CompanionUsage.tierRoutingEnabled) return this
         val lighter = resolvedFastModel ?: return this
         return copy(model = lighter)
+    }
+
+    // A gateway may still serve a model under the old name.
+    private val usesDefaultEndpoint: Boolean
+        get() = url.isBlank() || url.trim().trimEnd('/') == provider.defaultURL?.trimEnd('/')
+
+    val isDirectOpenAI: Boolean get() = provider.id == "openai" && usesDefaultEndpoint
+
+    val completionLimitKey: String
+        get() = if (isDirectOpenAI) "max_completion_tokens" else "max_tokens"
+
+    fun resolvingSavedModels(): CompanionConfig {
+        val old = provider.retiredDefault.takeIf { usesDefaultEndpoint }
+        return copy(
+            model = if (model.isEmpty() || model == old) provider.defaultModel else model,
+            fastModel = if (fastModel == old) provider.defaultModel else fastModel,
+        )
     }
 
     /** Adds the service, or keeps the changes to one added before. */
@@ -220,10 +238,10 @@ data class CompanionConfig(val provider: CompanionProvider, val key: String, val
         /** What was filled in for a provider before, or its defaults. */
         fun saved(p: CompanionProvider) = CompanionConfig(
             p, Keys.read("companion.key.${p.id}") ?: "",
-            Prefs.string("companion.model.${p.id}").ifEmpty { p.defaultModel },
+            Prefs.string("companion.model.${p.id}"),
             Prefs.string("companion.url.${p.id}"),
             Prefs.string("companion.fastModel.${p.id}"),
-        )
+        ).resolvingSavedModels()
 
         /** Forgets the service and its key. */
         fun remove(p: CompanionProvider) {
@@ -652,7 +670,7 @@ object Companion {
             }
             val body = JSONObject().put("model", config.model).put("temperature", 0.3)
                 .apply {
-                    if (maxTokens > 1024) put("max_tokens", maxTokens)
+                    if (maxTokens > 1024 || config.isDirectOpenAI) put(config.completionLimitKey, maxTokens)
                     if (shouldStream) {
                         put("stream", true)
                         if (config.provider.id in setOf("openai", "deepseek", "openrouter", "dashscope", "moonshot")) {
@@ -939,7 +957,7 @@ object Companion {
         val payload = JSONObject()
             .put("model", config.model)
             .put("temperature", 0.3)
-            .put("max_tokens", maxTokens)
+            .put(config.completionLimitKey, maxTokens)
             .put("stream", streaming)
             .put("messages", encoded)
         if (tools.isNotEmpty()) {

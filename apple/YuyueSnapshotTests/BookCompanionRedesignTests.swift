@@ -9,6 +9,30 @@ import YuyueCore
 ///   automatic single-pass repair on invalid citation IDs, tool-rejection downgrade to plain text
 ///   on the same endpoint, and Forum #30 3-turn sequence.
 struct BookCompanionRedesignTests {
+    @MainActor @Test func companionDefaults() throws {
+        let openAI = try #require(CompanionProvider.find("openai"))
+        let claude = try #require(CompanionProvider.find("claude"))
+        #expect(openAI.defaultFastModel == "gpt-5.4-mini")
+        #expect(claude.defaultFastModel == "claude-haiku-4-5")
+        var config = CompanionConfig(provider: openAI, key: "", model: "", url: "")
+        #expect(config.resolvingSavedModels().model == "gpt-5.4-mini")
+        #expect(config.completionLimitKey == "max_completion_tokens")
+        config.model = "gpt-5-mini"
+        config.fastModel = config.model
+        config.url = "https://api.openai.com/v1"
+        #expect(config.resolvingSavedModels().model == "gpt-5.4-mini")
+        #expect(config.resolvingSavedModels().fastModel == "gpt-5.4-mini")
+        config.url = "https://example.invalid/v1/"
+        #expect(config.resolvingSavedModels() == config)
+        #expect(config.completionLimitKey == "max_tokens")
+        config = CompanionConfig(provider: claude, key: "", model: "claude-sonnet-4-5", url: "")
+        #expect(config.resolvingSavedModels().model == "claude-sonnet-4-6")
+        config.model = "claude-haiku-4-5"
+        #expect(config.resolvingSavedModels() == config)
+        #expect(ModelNames.recommended["openai"]?.map { $0.id } == ["gpt-5.4", "gpt-5.4-mini"])
+        #expect(ModelNames.recommended["claude"]?.contains { $0.id == "claude-sonnet-4-5" } == false)
+    }
+
     @Test func `seeking into an aligned sentence does not confirm it`() {
         func row(_ sentence: UInt32, _ start: UInt32, _ end: UInt32, _ by: SyncBy = .auto) -> SyncRow {
             SyncRow(section: 0, sentence: sentence, t0Ms: start, t1Ms: end, by: by, conf: 255, noGap: false)
@@ -44,9 +68,9 @@ struct BookCompanionRedesignTests {
         CompanionConfig(
             provider: CompanionProvider.catalog.first { $0.id == "openai" }!,
             key: "sk-fake",
-            model: "gpt-5-mini",
+            model: "gpt-5.4-mini",
             url: "https://example.invalid/v1/",
-            fastModel: "gpt-5-mini"
+            fastModel: "gpt-5.4-mini"
         )
     }
 

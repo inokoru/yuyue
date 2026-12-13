@@ -39,6 +39,7 @@ struct CompanionProvider: Hashable, Identifiable {
     var defaultModel = ""
     /// Lighter/cheaper model for bulk fast-tier tasks (e.g. scene attribution, homophone polish).
     var defaultFastModel = ""
+    var retiredDefault: String?
     var defaultURL: URL?
     var keyHint = "sk-…"
     /// What else it's searched by: its company, its Chinese name.
@@ -55,9 +56,9 @@ struct CompanionProvider: Hashable, Identifiable {
         .init(id: "openrouter", title: "OpenRouter", group: .signIn, account: "OpenRouter", defaultModel: "openrouter/auto",
               defaultURL: URL(string: "https://openrouter.ai/api/v1/"), keyHint: "sk-or-…",
               blurb: String(localized: "登录即可使用，一个账号支持数百款模型")),
-        .init(id: "claude", title: "Claude", kind: .anthropic, account: "Anthropic", defaultModel: "claude-sonnet-4-5", defaultFastModel: "claude-haiku-4-5",
+        .init(id: "claude", title: "Claude", kind: .anthropic, account: "Anthropic", defaultModel: "claude-sonnet-4-6", defaultFastModel: "claude-haiku-4-5", retiredDefault: "claude-sonnet-4-5",
               defaultURL: URL(string: "https://api.anthropic.com/v1/"), keyHint: "sk-ant-…", aliases: "anthropic 克劳德"),
-        .init(id: "openai", title: "OpenAI", account: "OpenAI", defaultModel: "gpt-5-mini", defaultFastModel: "gpt-5-mini",
+        .init(id: "openai", title: "OpenAI", account: "OpenAI", defaultModel: "gpt-5.4-mini", defaultFastModel: "gpt-5.4-mini", retiredDefault: "gpt-5-mini",
               defaultURL: URL(string: "https://api.openai.com/v1/"), aliases: "chatgpt gpt"),
         .init(id: "gemini", title: "Gemini", account: "Google", defaultModel: "gemini-2.5-flash", defaultFastModel: "gemini-2.5-flash",
               defaultURL: URL(string: "https://generativelanguage.googleapis.com/v1beta/openai/"), keyHint: "AIza…", aliases: "google 谷歌"),
@@ -187,13 +188,35 @@ struct CompanionConfig: Equatable {
         provider.kind == .apple && !Companion.isAppleSupported
     }
 
+    fileprivate var baseURL: URL? {
+        let typed = url.trimmingCharacters(in: .whitespaces)
+        return typed.isEmpty ? provider.defaultURL : URL(string: typed.hasSuffix("/") ? typed : typed + "/")
+    }
+
+    // A gateway may still serve a model under the old name.
+    private var usesDefaultEndpoint: Bool { baseURL == provider.defaultURL }
+
+    var completionLimitKey: String {
+        provider.id == "openai" && usesDefaultEndpoint ? "max_completion_tokens" : "max_tokens"
+    }
+
+    func resolvingSavedModels() -> Self {
+        var result = self
+        if model.isEmpty { result.model = provider.defaultModel }
+        if usesDefaultEndpoint, let old = provider.retiredDefault {
+            if model == old { result.model = provider.defaultModel }
+            if fastModel == old { result.fastModel = provider.defaultModel }
+        }
+        return result
+    }
+
     /// What was filled in for a provider before, or its defaults.
     static func saved(_ p: CompanionProvider) -> CompanionConfig {
         let d = UserDefaults.standard
-        let model = d.string(forKey: "companion.model.\(p.id)").flatMap { $0.isEmpty ? nil : $0 } ?? p.defaultModel
-        return CompanionConfig(provider: p, key: Keychain.read("companion.key.\(p.id)") ?? "", model: model,
+        return CompanionConfig(provider: p, key: Keychain.read("companion.key.\(p.id)") ?? "",
+                               model: d.string(forKey: "companion.model.\(p.id)") ?? "",
                                url: d.string(forKey: "companion.url.\(p.id)") ?? "",
-                               fastModel: d.string(forKey: "companion.fastModel.\(p.id)") ?? "")
+                               fastModel: d.string(forKey: "companion.fastModel.\(p.id)") ?? "").resolvingSavedModels()
     }
 
     /// Adds the service, or keeps the changes to one added before.
@@ -233,8 +256,8 @@ struct CompanionConfig: Equatable {
             return nil
         }
         if provider.id == "openrouter" {
-            if lower.hasPrefix("anthropic/claude-") { return "anthropic/claude-haiku-4-5" }
-            if lower.hasPrefix("openai/gpt-5") { return "openai/gpt-5-mini" }
+            if lower.hasPrefix("anthropic/claude-") { return "anthropic/claude-haiku-4.5" }
+            if lower.hasPrefix("openai/gpt-5") { return "openai/gpt-5.4-mini" }
             if lower.hasPrefix("openai/gpt-4o") { return "openai/gpt-4o-mini" }
             if lower.hasPrefix("google/gemini-2.5-pro") || lower.hasPrefix("google/gemini-pro") { return "google/gemini-2.5-flash" }
             if lower.hasPrefix("deepseek/deepseek-r1") { return "deepseek/deepseek-chat" }
@@ -789,10 +812,7 @@ enum Companion {
     }
 
     private static func base(_ config: CompanionConfig) throws -> URL {
-        let typed = config.url.trimmingCharacters(in: .whitespaces)
-        guard let url = typed.isEmpty ? config.provider.defaultURL : URL(string: typed.hasSuffix("/") ? typed : typed + "/") else {
-            throw CompanionError.notReady
-        }
+        guard let url = config.baseURL else { throw CompanionError.notReady }
         return url
     }
 
@@ -893,7 +913,7 @@ enum Companion {
             messages = [["role": "system", "content": system], ["role": "user", "content": prompt]]
         }
         var payload: [String: Any] = [
-            "model": config.model, "temperature": 0.3, "max_tokens": maxTokens, "stream": long,
+            "model": config.model, "temperature": 0.3, config.completionLimitKey: maxTokens, "stream": long,
             "messages": messages,
         ]
         if long && ["openai", "deepseek", "openrouter", "dashscope", "moonshot"].contains(config.provider.id) {
@@ -1284,7 +1304,7 @@ enum Companion {
         var payload: [String: Any] = [
             "model": config.model,
             "temperature": 0.3,
-            "max_tokens": maxTokens,
+            config.completionLimitKey: maxTokens,
             "stream": streaming,
             "messages": encodedMessages,
         ]

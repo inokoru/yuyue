@@ -20,6 +20,29 @@ import java.io.File
 import java.nio.file.Files
 
 class BookCompanionRedesignTest {
+    @Test fun companionDefaultsRespectCustomModelsAndEndpoints() {
+        val openAI = requireNotNull(CompanionProvider.find("openai"))
+        val claude = requireNotNull(CompanionProvider.find("claude"))
+        assertEquals("gpt-5.4-mini", openAI.defaultFastModel)
+        assertEquals("claude-haiku-4-5", claude.defaultFastModel)
+        val empty = CompanionConfig(openAI, "", "", "")
+        assertEquals("gpt-5.4-mini", empty.resolvingSavedModels().model)
+        assertEquals("max_completion_tokens", empty.completionLimitKey)
+        val old = empty.copy(model = "gpt-5-mini", fastModel = "gpt-5-mini", url = "https://api.openai.com/v1")
+        assertEquals("gpt-5.4-mini", old.resolvingSavedModels().model)
+        assertEquals("gpt-5.4-mini", old.resolvingSavedModels().fastModel)
+        val gateway = old.copy(url = "https://example.invalid/v1/")
+        assertEquals(gateway, gateway.resolvingSavedModels())
+        assertEquals("max_tokens", gateway.completionLimitKey)
+        val sonnet = empty.copy(provider = claude, model = "claude-sonnet-4-5")
+        assertEquals("claude-sonnet-4-6", sonnet.resolvingSavedModels().model)
+        val custom = sonnet.copy(model = "claude-haiku-4-5")
+        assertEquals(custom, custom.resolvingSavedModels())
+        val router = empty.copy(provider = requireNotNull(CompanionProvider.find("openrouter")), model = "openai/gpt-5.4")
+        assertEquals("openai/gpt-5.4-mini", router.resolvedFastModel)
+        assertEquals("anthropic/claude-haiku-4.5", router.copy(model = "anthropic/claude-sonnet-4.6").resolvedFastModel)
+    }
+
     @Test fun seekIntoAlignedSentenceDoesNotConfirmIt() {
         fun row(sentence: UInt, start: UInt, end: UInt, by: SyncBy = SyncBy.AUTO) =
             SyncRow(0u, sentence, start, end, by, 255u, false)

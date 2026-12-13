@@ -839,7 +839,7 @@
   "女声": "Female",
   "好": "OK",
   "如 Calibre 书库（留空自动使用域名）": "e.g. Calibre Library (defaults to domain if left blank)",
-  "如 deepseek-chat / claude-sonnet-4-5 / qwen2.5:7b": "e.g., deepseek-chat / claude-sonnet-4-5 / qwen2.5:7b",
+  "如 deepseek-chat / claude-sonnet-4-6 / qwen2.5:7b": "e.g., deepseek-chat / claude-sonnet-4-6 / qwen2.5:7b",
   "如需回复，可发邮件至 yuyue.app@icloud.com": "Need a reply? Email yuyue.app@icloud.com",
   "如：公司自建 vLLM / OneAPI / 中转站": "e.g., Self-hosted vLLM / OneAPI / Proxy",
   "如：用通俗的话总结这段的核心观点": "e.g., Summarize the core argument in plain words",
