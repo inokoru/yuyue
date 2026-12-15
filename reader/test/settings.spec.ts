@@ -642,6 +642,107 @@ test('fontWeight overrides normal publisher body weight while preserving bold em
   expect(reset.body).toBe('400');
 });
 
+test('single-weight fonts get optical weight synthesis while multi-weight fonts stay native and bare span rules cannot block weight', async ({ page }) => {
+  const customHtml = `<!DOCTYPE html>
+<html lang="zh-CN" data-yy-paper="kami" data-yy-mode="scrolled" data-yy-paging="snap"
+      data-yy-justify="auto" data-yy-indent="auto" data-yy-compress="1" data-yy-motion="full"
+      style="--yy-fs:18px;--yy-margin:24px;--yy-top:24px;--yy-bottom:24px;--yy-cols:1">
+<head>
+<meta charset="utf-8">
+<style>
+  span { font-weight: 400; }
+</style>
+<link rel="stylesheet" href="/app/reader.css">
+</head>
+<body>
+<main id="yy-content" class="yy-section" data-section="0">
+  <p class="body"><span class="s" data-s="0">我冒了严寒，回到相隔二千余里，别了二十余年的故乡去。</span><strong id="st"><span class="s" data-s="1">重点强调</span></strong><span class="s" data-s="2">。</span></p>
+</main>
+<script src="/app/reader.js"></script>
+</body>
+</html>`;
+
+  await page.route('**/book/weight-opt/s/0.html', (route) =>
+    route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: customHtml }),
+  );
+  await open(page, 'weight-opt/s/0.html');
+
+  // Bare `span { font-weight: 400 }` must not block `.yy-w` weight inheritance onto `.s`.
+  await apply(page, { fontWeight: 500 });
+  const sWeight500 = await page.evaluate(() => getComputedStyle(document.querySelector('p.body .s[data-s="0"]')!).fontWeight);
+  expect(sWeight500).toBe('500');
+
+  // Probe whether a given family is natively single-weight on this OS/browser.
+  const isSingleWeight = (fam: string) =>
+    page.evaluate((f) => {
+      const c = document.createElement('canvas');
+      c.width = 200;
+      c.height = 50;
+      const ctx = c.getContext('2d')!;
+      const ink = (w: number) => {
+        ctx.clearRect(0, 0, c.width, c.height);
+        ctx.fillStyle = '#000';
+        ctx.font = `${w} 24px ${f}`;
+        ctx.fillText('永国龙繁严寒', 4, 36);
+        const d = ctx.getImageData(0, 0, c.width, c.height).data;
+        let s = 0;
+        for (let i = 3; i < d.length; i += 4) s += d[i];
+        return s;
+      };
+      const i4 = ink(400) || 1;
+      return ink(300) / i4 > 0.94 && ink(500) / i4 < 1.06;
+    }, fam);
+
+  // On any single-weight CJK family (SimSun / STSong / KaiTi on Windows), all 5 stops must produce
+  // distinct rendered outputs and optical tokens must clear cleanly on reset.
+  for (const fam of ['"SimSun"', '"STSong"']) {
+    if (!(await isSingleWeight(fam))) continue;
+    await apply(page, { font: fam, fontWeight: null });
+    const hashes = new Set<string>();
+    for (const fw of [300, null, 500, 600, 700]) {
+      await apply(page, { font: fam, fontWeight: fw });
+      const st = await page.evaluate(() => {
+        const r = document.documentElement;
+        return {
+          syn: r.getAttribute('data-yy-fw-syn'),
+          stroke: r.style.getPropertyValue('--yy-fw-stroke').trim(),
+          eff: r.style.getPropertyValue('--yy-fw-eff').trim(),
+        };
+      });
+      if (fw === 300) expect(st.syn).toBe('light');
+      else if (fw === null) {
+        expect(st.syn).toBeNull();
+        expect(st.stroke).toBe('');
+        expect(st.eff).toBe('');
+      } else if (fw === 500 || fw === 600) {
+        expect(st.syn === 'stroke' || st.syn === 'stroke-bold').toBe(true);
+        expect(st.stroke).not.toBe('');
+      }
+      const png = await page.locator('#yy-content p.body').screenshot();
+      hashes.add(png.toString('base64'));
+    }
+    expect(hashes.size, `${fam} should render 5 distinct visual weights`).toBe(5);
+  }
+
+  // On a true multi-weight / variable serif font (when installed), optical synthesis stays off.
+  if (!(await isSingleWeight('"Noto Serif SC"'))) {
+    for (const fw of [300, 500, 600, 700]) {
+      await apply(page, { font: '"Noto Serif SC"', fontWeight: fw });
+      const syn = await page.evaluate(() => document.documentElement.getAttribute('data-yy-fw-syn'));
+      expect(syn, `native variable Noto Serif SC should not synthesize at ${fw}`).toBeNull();
+    }
+  }
+
+  await apply(page, { fontWeight: null });
+  const cleared = await page.evaluate(() => ({
+    fw: document.documentElement.getAttribute('data-yy-fw'),
+    syn: document.documentElement.getAttribute('data-yy-fw-syn'),
+    stroke: document.documentElement.style.getPropertyValue('--yy-fw-stroke'),
+    eff: document.documentElement.style.getPropertyValue('--yy-fw-eff'),
+  }));
+  expect(cleared).toEqual({ fw: null, syn: null, stroke: '', eff: '' });
+});
+
 test('publisher outer horizontal margins do not stack on --yy-margin while boxed callouts keep padding', async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 780 });
   const customHtml = `<!DOCTYPE html>

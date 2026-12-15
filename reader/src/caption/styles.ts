@@ -1,3 +1,4 @@
+import { resolveOpticalWeight } from '../weight';
 import type {
   CaptionConfigPayload,
   CaptionLabelsPayload,
@@ -206,7 +207,7 @@ const CLASSIC_PALETTES: Record<string, { dark: [string, string]; light: [string,
 const FONT_STACKS: Record<string, string> = {
   system: "'SF Pro Display', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei UI', sans-serif",
   sans: "'SF Pro Display', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei UI', sans-serif",
-  serif: "'Songti SC', 'Noto Serif SC', 'Source Han Serif SC', SimSun, Georgia, serif",
+  serif: "'Songti SC', 'Noto Serif SC', 'Source Han Serif SC', 'STSong', SimSun, Georgia, serif",
   kai: "'Kaiti SC', 'STKaiti', 'KaiTi', serif",
   wenkai: "'LXGW WenKai', 'LXGW WenKai Lite', 'Kaiti SC', 'STKaiti', serif",
   fangsong: "'STFangsong', 'FangSong', 'Songti SC', serif",
@@ -264,6 +265,14 @@ function resolveFontStack(fontId: string, customFamily?: string): string {
   if (FONT_STACKS[key]) return FONT_STACKS[key];
   const safe = key.replace(/['";<>]/g, '').trim();
   return safe ? `'${safe}', ${FONT_STACKS.system}` : FONT_STACKS.system;
+}
+
+function resolveWeightCss(family: string, wt: number, isCjk: boolean): string {
+  const o = resolveOpticalWeight(family, wt, isCjk);
+  if (o.stroke) {
+    return `font-weight:${o.effWeight ?? wt}; -webkit-text-stroke:${o.stroke} currentColor; paint-order:stroke fill;`;
+  }
+  return `font-weight:${wt};`;
 }
 
 function resolveWeight(mode: CaptionWeightMode | undefined, styleWeight: number): number {
@@ -445,6 +454,8 @@ export function renderCaption(
 
   const fontStack = resolveFontStack(cfg.fontId || def.fontId, cfg.customFontFamily);
   const effWt = resolveWeight(cfg.weightMode, def.weight);
+  const captionIsCjk = !line.text || /[\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af]/.test(line.text);
+  const effWtCss = resolveWeightCss(fontStack, effWt, captionIsCjk);
   const rawFs = cfg.fontSize ?? def.fontSize;
   const scaleFs = compact
     ? Math.max(14, Math.min(20, Math.round(rawFs * 0.68)))
@@ -493,7 +504,7 @@ export function renderCaption(
 
     const activeHtml = (alignCls: string) => `
       <div class="${alignCls}">
-        <div class="cap-clamp-2" style="font-family:${fontStack}; font-size:${scaleFs}px; font-weight:${effWt}; letter-spacing:${tracking}; line-height:1.42; --k-a:${cols[0]}; --k-b:${cols[1]}; --k-off:${baseCol};">${spans}</div>
+        <div class="cap-clamp-2" style="font-family:${fontStack}; font-size:${scaleFs}px; ${effWtCss} letter-spacing:${tracking}; line-height:1.42; --k-a:${cols[0]}; --k-b:${cols[1]}; --k-off:${baseCol};">${spans}</div>
       </div>`;
 
     const subHtml = (alignCls: string) =>
@@ -542,7 +553,7 @@ export function renderCaption(
     host.innerHTML = `
       <div class="cap-rel cap-full" style="${padStd}">
         <div class="cap-rel cap-z10 ${animCls}">
-          <div class="cap-tc cap-wrap" style="font-family:${fontStack}; font-size:${scaleFs}px; font-weight:${effWt}; letter-spacing:${tracking}; line-height:1.42;">${spans}</div>
+          <div class="cap-tc cap-wrap" style="font-family:${fontStack}; font-size:${scaleFs}px; ${effWtCss} letter-spacing:${tracking}; line-height:1.42;">${spans}</div>
           ${subText ? `<div class="cap-tc cap-trunc" style="margin-top:6px; font-family:${fontStack}; font-size:${subSize}px; font-weight:400; color:${opt.inkSub}; opacity:${subOpCss};">${esc(subText)}</div>` : ''}
         </div>
       </div>`;
@@ -603,7 +614,7 @@ export function renderCaption(
       <div class="cap-rel cap-full" style="${padStd}">
         <div class="cap-rel cap-z10 cap-col ${alignCls} ${animCls}" style="gap:${isPreview ? 3 : 5}px;">
           ${rows >= 2 && line.prevText ? `<div class="dep-row cap-trunc" style="max-width:92%; padding:2px 0; line-height:1.42; font-family:${fontStack}; font-size:${prevFs}px; font-weight:500; opacity:0.32; ${prevInkCss}">${esc(line.prevText)}</div>` : ''}
-          <div class="dep-row cap-full cap-wrap" style="font-family:${fontStack}; font-size:${scaleFs}px; font-weight:${effWt}; letter-spacing:${tracking}; line-height:1.38;">${spans}</div>
+          <div class="dep-row cap-full cap-wrap" style="font-family:${fontStack}; font-size:${scaleFs}px; ${effWtCss} letter-spacing:${tracking}; line-height:1.38;">${spans}</div>
           ${line.trans ? `<div class="cap-trunc" style="max-width:92%; font-size:13px; color:${opt.inkSub}; opacity:0.74;">${esc(line.trans)}</div>` : ''}
           ${rows >= 2 && line.nextText ? `<div class="dep-row cap-trunc" style="max-width:94%; padding:2px 0; line-height:1.42; font-family:${fontStack}; font-size:${nextFs}px; font-weight:500; opacity:0.50; ${nextInkCss}">${esc(line.nextText)}</div>` : ''}
         </div>
@@ -641,7 +652,7 @@ export function renderCaption(
 
     const activeRowHtml = (alignRight: boolean) => `
       <div class="cap-col ${alignRight ? 'cap-items-end cap-tr' : 'cap-items-start cap-tl'}">
-        <div class="cap-full cap-trunc" style="font-family:${fontStack}; font-size:${scaleFs}px; font-weight:${effWt}; letter-spacing:${tracking}; line-height:1.4;">${activeSpans}</div>
+        <div class="cap-full cap-trunc" style="font-family:${fontStack}; font-size:${scaleFs}px; ${effWtCss} letter-spacing:${tracking}; line-height:1.4;">${activeSpans}</div>
         ${anim.beam !== false ? `<div class="cap-oh" style="margin-top:6px; height:1.5px; width:192px; max-width:65%; border-radius:99px; background:${opt.hairline};"><div data-role="st-beam" style="height:100%; width:45%; border-radius:99px; background:linear-gradient(90deg, transparent 0%, ${opt.accentGlow(0.75)} 70%, ${opt.accent} 100%); box-shadow:0 0 10px ${opt.accentGlow(0.85)};"></div></div>` : ''}
       </div>`;
 
@@ -708,7 +719,7 @@ export function renderCaption(
           </div>
           <div class="cap-flex-1">
             ${anim.eyebrow !== false && eyebrowParts.length ? `<div class="cap-row cap-items-center" style="font-size:12px; gap:8px; margin-bottom:6px; color:${opt.inkSub}; letter-spacing:0.15em; opacity:0.64;">${eyebrowParts.map((t) => `<span>${esc(t!)}</span>`).join('<span style="opacity:0.4;">·</span>')}</div>` : ''}
-            <div class="cap-wrap" style="font-family:${fontStack}; font-size:${scaleFs}px; font-weight:${effWt}; letter-spacing:${tracking}; line-height:1.58;">${spans}</div>
+            <div class="cap-wrap" style="font-family:${fontStack}; font-size:${scaleFs}px; ${effWtCss} letter-spacing:${tracking}; line-height:1.58;">${spans}</div>
             ${subText ? `<div class="cap-trunc" style="margin-top:6px; font-family:${fontStack}; font-size:${subSize}px; color:${opt.inkSub}; opacity:${subOpCss};">${esc(subText)}</div>` : ''}
           </div>
         </div>
@@ -758,7 +769,7 @@ export function renderCaption(
       <div class="cap-rel cap-full" style="${padWide}">
         <div class="cap-rel cap-z10 cap-tc ${animCls}">
           ${anim.filmStamp !== false ? `<div class="cap-row cap-items-center cap-mono" style="margin-bottom:4px; gap:8px; font-size:12px; letter-spacing:0.22em; color:${opt.adaptLight ? '#c2410c' : '#fb923c'}; opacity:0.86;">${stampParts.map((t) => `<span>${esc(t)}</span>`).join('<span>·</span>')}</div>` : ''}
-          <div class="cap-wrap" style="font-family:${fontStack}; font-size:${scaleFs}px; font-weight:${effWt}; letter-spacing:${tracking}; line-height:1.45;">${spans}</div>
+          <div class="cap-wrap" style="font-family:${fontStack}; font-size:${scaleFs}px; ${effWtCss} letter-spacing:${tracking}; line-height:1.45;">${spans}</div>
           ${subText ? `<div class="cap-trunc" style="margin-top:6px; font-family:${fontStack}; font-size:${subSize}px; letter-spacing:0.06em; color:${filmTextDim};">${esc(subText)}</div>` : ''}
         </div>
       </div>`;
@@ -791,7 +802,7 @@ export function renderCaption(
       <div class="cap-rel cap-full" style="${slipStyle}">
         <div class="cap-rel cap-z10 ${animCls}">
           ${anim.stamp !== false && (headerLeft || line.timeLabel) ? `<div class="cap-row cap-items-center cap-justify-between cap-mono" style="margin-bottom:6px; font-size:12px; color:${opt.inkSub}; opacity:${subOpCss};"><span>[ ${esc(headerLeft || brandFallback)} ]</span><span>${esc(line.timeLabel || '')}</span></div>` : ''}
-          <div style="font-family:${fontStack}; font-size:${scaleFs}px; font-weight:${effWt}; letter-spacing:${tracking}; line-height:1.55; color:${opt.inkMain}; min-height:1.6em;">
+          <div style="font-family:${fontStack}; font-size:${scaleFs}px; ${effWtCss} letter-spacing:${tracking}; line-height:1.55; color:${opt.inkMain}; min-height:1.6em;">
             <span data-role="tw-typed"></span><span class="tw-caret" style="background:${opt.accent}; box-shadow:0 0 8px ${opt.accentGlow(0.85)};"></span>
           </div>
           ${subText ? `<div class="cap-trunc cap-mono" style="margin-top:6px; font-size:12px; color:${opt.inkSub}; opacity:0.50;">› ${esc(subText)}</div>` : ''}
@@ -824,7 +835,7 @@ export function renderCaption(
     host.innerHTML = `
       <div class="cap-rel cap-full" style="${padStd}">
         <div class="cap-rel cap-z10 cap-tc ${animCls}">
-          <div class="cap-wrap" style="font-family:${fontStack}; font-size:${scaleFs}px; font-weight:${effWt}; letter-spacing:${tracking}; line-height:1.52;">${spans}</div>
+          <div class="cap-wrap" style="font-family:${fontStack}; font-size:${scaleFs}px; ${effWtCss} letter-spacing:${tracking}; line-height:1.52;">${spans}</div>
           ${subText ? `<div class="cap-trunc" style="margin-top:6px; font-family:${fontStack}; font-size:${subSize}px; color:${opt.inkSub}; opacity:${subOpCss};">${esc(subText)}</div>` : ''}
         </div>
       </div>`;
@@ -869,7 +880,7 @@ export function renderCaption(
     host.innerHTML = `
       <div class="cap-rel cap-full" style="${padStd}">
         <div class="cap-rel cap-z10 cap-col cap-items-start ${animCls}">
-          <div class="cap-tc cap-wrap cap-full" style="font-family:${fontStack}; font-size:${scaleFs}px; font-weight:${effWt}; letter-spacing:${tracking}; line-height:1.42;">${spans}</div>
+          <div class="cap-tc cap-wrap cap-full" style="font-family:${fontStack}; font-size:${scaleFs}px; ${effWtCss} letter-spacing:${tracking}; line-height:1.42;">${spans}</div>
           <div class="cap-row cap-items-center" style="margin:${isPreview ? '7px' : '10px'} 0; gap:${isPreview ? 4 : 5}px; height:16px;">${barsHtml}</div>
           ${subText ? `<div class="cap-tc cap-trunc cap-full" style="font-family:${fontStack}; font-size:${subSize}px; color:${opt.inkSub}; opacity:${subOpCss};">${esc(subText)}</div>` : ''}
         </div>
@@ -959,7 +970,7 @@ export function renderCaption(
       <div class="cap-rel cap-full" style="${padStd}">
         <div class="cap-rel cap-z10 ${animCls}">
           ${anim.ledDot !== false ? `<div class="cap-row cap-items-center cap-justify-between cap-mono" style="margin-bottom:6px; font-size:12px; letter-spacing:0.12em; color:${opt.inkSub};"><span class="cap-row cap-items-center" style="gap:8px;"><span style="width:8px; height:8px; border-radius:99px; background:${opt.accent}; box-shadow:0 0 8px ${opt.accentGlow(0.9)};"></span><span data-role="mx-state" style="color:${opt.accent};">${playing ? 'PLAY' : 'PAUSE'}</span><span style="opacity:0.65;">${esc(line.timeLabel || '')}</span></span><span style="opacity:0.55;">${esc(metaRight)}</span></div>` : ''}
-          <div class="cap-wrap" style="font-family:'SF Mono', ui-monospace, ${fontStack}; font-size:${scaleFs}px; font-weight:${effWt}; letter-spacing:${tracking}; line-height:1.48;">${spans}</div>
+          <div class="cap-wrap" style="font-family:'SF Mono', ui-monospace, ${fontStack}; font-size:${scaleFs}px; ${effWtCss} letter-spacing:${tracking}; line-height:1.48;">${spans}</div>
           ${anim.pixelBar !== false ? `<div class="cap-row cap-items-center" style="margin-top:10px; gap:4px;">${dotsHtml}</div>` : ''}
           ${subText ? `<div class="cap-trunc cap-mono" style="margin-top:6px; font-size:12px; color:${opt.inkSub}; opacity:${subOpCss};">${esc(subText)}</div>` : ''}
         </div>
@@ -1004,7 +1015,7 @@ export function renderCaption(
     host.innerHTML = `
       <div class="cap-rel cap-full" style="${padWide}">
         <div class="cap-rel cap-z10 cap-tc ${animCls}">
-          <div class="cap-wrap" style="font-family:${fontStack}; font-size:${scaleFs}px; font-weight:${effWt}; letter-spacing:${tracking}; line-height:1.48;">${spans}</div>
+          <div class="cap-wrap" style="font-family:${fontStack}; font-size:${scaleFs}px; ${effWtCss} letter-spacing:${tracking}; line-height:1.48;">${spans}</div>
           ${subText ? `<div class="cap-trunc" style="margin-top:8px; padding:1px 0; line-height:1.42; font-family:${fontStack}; font-size:${subSize}px; color:transparent; text-shadow:0 0 1.3px ${opt.inkSub}; opacity:${subOpCss};">${esc(subText)}</div>` : ''}
         </div>
       </div>`;
@@ -1041,7 +1052,7 @@ export function renderCaption(
       <div class="cap-rel cap-full" style="${padWide}">
         <div class="cap-rel cap-z10 cap-col cap-items-start ${animCls}">
           ${anim.ornament !== false ? `<span style="width:6px; height:6px; border-radius:99px; margin-bottom:8px; background:${opt.accent}; box-shadow:0 0 8px ${opt.accentGlow(0.75)};"></span>` : ''}
-          <div class="cap-tc cap-wrap cap-full" style="font-family:${fontStack}; font-size:${scaleFs}px; font-weight:${effWt}; letter-spacing:${tracking}; line-height:1.6;">${spans}</div>
+          <div class="cap-tc cap-wrap cap-full" style="font-family:${fontStack}; font-size:${scaleFs}px; ${effWtCss} letter-spacing:${tracking}; line-height:1.6;">${spans}</div>
           ${anim.ornament !== false ? `<div style="margin-top:8px; width:144px; height:1px; background:linear-gradient(90deg, ${opt.hairline} 0%, transparent 100%);"></div>` : ''}
           ${subText ? `<div class="cap-tc cap-trunc cap-full" style="margin-top:6px; font-family:${fontStack}; font-size:${subSize}px; letter-spacing:0.12em; color:${opt.inkSub}; opacity:${subOpCss};">${esc(subText)}</div>` : ''}
         </div>
@@ -1076,7 +1087,7 @@ export function renderCaption(
     host.innerHTML = `
       <div class="cap-rel cap-full" style="${padStd}">
         <div class="cap-rel cap-z10 ${animCls}">
-          <div class="cap-tc cap-wrap" style="font-family:${fontStack}; font-size:${scaleFs}px; font-weight:${effWt}; letter-spacing:${tracking}; line-height:1.42;">${spans}</div>
+          <div class="cap-tc cap-wrap" style="font-family:${fontStack}; font-size:${scaleFs}px; ${effWtCss} letter-spacing:${tracking}; line-height:1.42;">${spans}</div>
           ${anim.progressThread !== false ? `<div class="cap-oh" style="margin:8px 0 0; max-width:72%; height:1.5px; border-radius:99px; background:${opt.hairline};"><div data-role="ink-thread" style="height:100%; width:40%; border-radius:99px; background:linear-gradient(90deg, transparent 0%, ${opt.accentGlow(0.65)} 65%, ${opt.accent} 100%); box-shadow:0 0 10px ${opt.accentGlow(0.8)};"></div></div>` : ''}
           ${subText ? `<div class="cap-tc cap-trunc" style="margin-top:6px; padding:1px 0; line-height:1.42; font-family:${fontStack}; font-size:${subSize}px; color:transparent; text-shadow:0 0 1.3px ${opt.inkSub}; opacity:${subOpCss};">${esc(subText)}</div>` : ''}
         </div>
@@ -1122,7 +1133,7 @@ export function renderCaption(
     host.innerHTML = `
       <div class="cap-rel cap-full" style="${padStd}">
         <div class="cap-rel cap-z10 ${animCls}">
-          <div class="cap-tc cap-wrap" style="font-family:${fontStack}; font-size:${scaleFs}px; font-weight:${effWt}; letter-spacing:${tracking}; --k-a:${opt.inkMain}; --k-b:${opt.accent}; --k-off:${opt.inkSub};">${spans}</div>
+          <div class="cap-tc cap-wrap" style="font-family:${fontStack}; font-size:${scaleFs}px; ${effWtCss} letter-spacing:${tracking}; --k-a:${opt.inkMain}; --k-b:${opt.accent}; --k-off:${opt.inkSub};">${spans}</div>
           ${
             rows >= 2 && row2Text
               ? `<div class="cap-row cap-items-center" style="margin:6px 0; gap:8px;">
@@ -1247,7 +1258,7 @@ export function renderCaption(
       ${anim.progressThread !== false ? `<div class="cap-abs cap-z10" style="top:8px; bottom:8px; ${isLeftDock ? 'left:2px;' : 'right:2px;'} width:1.5px; border-radius:99px; background:${opt.hairline};"><div data-role="v-thread" class="cap-rel" style="width:100%; height:40%; border-radius:99px; background:linear-gradient(180deg, transparent 0%, ${opt.accentGlow(0.7)} 75%, ${opt.accent} 100%);"><span class="cap-abs" style="bottom:-2.5px; left:-1.75px; width:5px; height:5px; border-radius:99px; background:${opt.accent}; box-shadow:0 0 8px ${opt.accentGlow(0.95)};"></span></div></div>` : ''}
       <div class="cap-rel cap-z10 cap-flex-1 cap-row cap-items-start cap-justify-center cap-oh ${animCls}" style="gap:${isPreview ? 10 : 12}px;">
         ${vSub ? `<div class="v-text v-sub-col cap-oh" style="font-size:${isPreview ? 11 : 11.5}px; max-height:100%; padding-top:4px; font-family:${fontStack}; color:${opt.inkSub}; letter-spacing:0.12em; opacity:${subOpCss};">${esc(vSub)}</div>` : ''}
-        <div class="v-text v-main-col cap-oh" style="max-height:100%; font-family:${fontStack}; font-size:${scaleFs}px; font-weight:${effWt}; letter-spacing:${tracking}; line-height:1.56;">${vSpans}</div>
+        <div class="v-text v-main-col cap-oh" style="max-height:100%; font-family:${fontStack}; font-size:${scaleFs}px; ${effWtCss} letter-spacing:${tracking}; line-height:1.56;">${vSpans}</div>
         ${anim.metaTag !== false && metaLabel ? `<div class="cap-col cap-items-center cap-shrink-0" style="gap:8px; padding-top:4px; color:${opt.inkSub};"><span style="width:6px; height:6px; border-radius:99px; background:${opt.accent};"></span><span style="width:1px; height:12px; background:${opt.hairline};"></span><span class="v-col-tag" style="font-family:${fontStack}; color:${opt.inkMain};">${esc(metaLabel)}</span></div>` : ''}
       </div>
     </div>`;

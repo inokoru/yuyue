@@ -650,7 +650,14 @@ public sealed partial class SettingsView : UserControl, ITabContent
             BorderBrush = ThemeHelper.Brush(paperLine),
             BorderThickness = new Thickness(1),
         };
-        string fallbackFam = (rs.Font == Font.Sans ? YYFontFamily.Sans : rs.Font == Font.Kai ? YYFontFamily.Kai : YYFontFamily.Serif).WindowsFamily();
+        string fallbackFam = (rs.Font switch
+        {
+            Font.Sans => YYFontFamily.Sans,
+            Font.Kai => YYFontFamily.Kai,
+            Font.Serif => YYFontFamily.Serif,
+            Font.WenKai => YYFontFamily.Wenkai,
+            _ => resolved.Preset is Paper.Plain or Paper.Dark ? YYFontFamily.Sans : YYFontFamily.Serif,
+        }).WindowsFamily();
         string? faceSpec = !string.IsNullOrWhiteSpace(rs.FontFace)
             ? rs.FontFace
             : (rs.Font == Font.WenKai ? "wenkai" : null);
@@ -698,6 +705,7 @@ public sealed partial class SettingsView : UserControl, ITabContent
                 Text = "希望本是无所谓有，无所谓无的。",
                 FontFamily = bodyFont,
                 FontSize = fs - 0.5,
+                FontWeight = bodyWeight,
                 Foreground = ThemeHelper.Brush(paperInk),
             },
         };

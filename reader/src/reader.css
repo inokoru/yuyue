@@ -407,12 +407,27 @@ html[data-yy-kind="image"][data-yy-mode="paginated"] body { -webkit-column-count
 html:not([data-yy-raw]):not([data-yy-font="publisher"]) body #yy-content .yy-f,
 html:not([data-yy-raw])[data-yy-font="1"] body #yy-content .yy-f-pub { font-family: var(--yy-font-eff) !important; }
 html:not([data-yy-raw])[data-yy-fw="1"] body,
-html:not([data-yy-raw])[data-yy-fw="1"] body #yy-content .yy-w { font-weight: var(--yy-fw) !important; }
+html:not([data-yy-raw])[data-yy-fw="1"] body #yy-content .yy-w { font-weight: var(--yy-fw-eff, var(--yy-fw)) !important; }
+html:not([data-yy-raw])[data-yy-fw="1"][data-yy-fw-syn="stroke"] body #yy-content .yy-w,
+html:not([data-yy-raw])[data-yy-fw="1"][data-yy-fw-syn="stroke-bold"] body #yy-content .yy-w {
+  -webkit-text-stroke: var(--yy-fw-stroke) currentColor;
+  paint-order: stroke fill;
+}
+html:not([data-yy-raw])[data-yy-fw="1"][data-yy-fw-syn="light"]:not([data-yy-eink="1"]) body #yy-content .yy-c.yy-w {
+  color: color-mix(in srgb, var(--yy-p-ink) 78%, var(--yy-p-bg)) !important;
+}
 html:not([data-yy-raw])[data-yy-fw="1"] #yy-content b,
 html:not([data-yy-raw])[data-yy-fw="1"] #yy-content strong { font-weight: bolder; }
+html:not([data-yy-raw])[data-yy-fw="1"][data-yy-fw-syn="stroke"] #yy-content b,
+html:not([data-yy-raw])[data-yy-fw="1"][data-yy-fw-syn="stroke"] #yy-content strong { -webkit-text-stroke: 0; }
+html:not([data-yy-raw])[data-yy-fw="1"][data-yy-fw-syn="stroke-bold"] #yy-content b,
+html:not([data-yy-raw])[data-yy-fw="1"][data-yy-fw-syn="stroke-bold"] #yy-content strong {
+  -webkit-text-stroke: calc(var(--yy-fw-stroke) + 0.015em) currentColor;
+  paint-order: stroke fill;
+}
 html:not([data-yy-raw]) #yy-content .s,
 html:not([data-yy-raw]) #yy-content .pz-r,
-html:not([data-yy-raw]) #yy-content .pz-l { font-family: inherit !important; }
+html:not([data-yy-raw]) #yy-content .pz-l { font-family: inherit !important; font-weight: inherit !important; }
 #yy-content .yy-m { margin-top: 0 !important; margin-bottom: var(--yy-ps-eff) !important; }
 #yy-content .yy-hm { margin-left: 0 !important; margin-right: 0 !important; padding-left: 0 !important; padding-right: 0 !important; }
 #yy-content .yy-wrap { margin-left: 0 !important; margin-right: 0 !important; padding-left: 0 !important; padding-right: 0 !important; width: auto !important; }

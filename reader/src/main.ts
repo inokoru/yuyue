@@ -4,6 +4,7 @@
 import { post, log, Geometry, VisibleSpan } from './bridge';
 import * as L from './layout';
 import { classify, fitInlineGlyphs } from './typography';
+import { fitFontWeight } from './weight';
 import * as ink from './ink';
 import { applyToRoot, applyToRootDetailed, currentSettings, normalizeRoot, Settings } from './settings';
 import { initTaps, canScrollTableAt } from './taps';
@@ -118,6 +119,7 @@ function anchorNow(): L.Anchor | null {
 
 /** Everything that depends on the fonts and the viewport, then the page geometry. */
 function measure(): void {
+  fitFontWeight(content);
   fitCompression(content);
   L.measure();
 }
@@ -323,7 +325,10 @@ const api = {
   applySettings(s: Settings): void {
     if (!s || typeof s !== 'object') return;
     if (continuous.isPreview) {
-      if (applyToRoot(s)) fitCompression(content);
+      if (applyToRoot(s)) {
+        fitFontWeight(content);
+        fitCompression(content);
+      }
       return;
     }
     const before = L.mode();
@@ -656,6 +661,7 @@ function boot(): void {
     );
     fontsReady().then(() => {
       fitInlineGlyphs(content);
+      fitFontWeight(content);
       fitCompression(content);
       root.setAttribute('data-yy-ready', '');
     });
