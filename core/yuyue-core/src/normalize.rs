@@ -169,9 +169,11 @@ fn has_text_before(root: &Element, path: &[usize]) -> bool {
 
 /// Some Chinese EPUBs are a scanned text with every printed line in a `<p>` of its own (紅樓夢
 /// 第十九到四十四回 in fixtures/books). Sentences and quotes then run across “paragraphs”, and the
-/// page has a gap after each line. A run of lines is put back into paragraphs where the signs are
-/// plain: mostly Chinese, lines of one long width, and most of them stopping mid-sentence. Poems
-/// (short lines) and books of short paragraphs (they end in punctuation) don't look like that.
+/// page has a gap after each line. A run of lines is put back into paragraphs only when the signs
+/// of fixed-column hard wrapping are unambiguous: mostly Chinese, a fixed wrap column (40–120
+/// columns) without a tail of long multi-sentence paragraphs past it, and most mid-sentence lines
+/// stopping right at that wrap margin (with a substantial share breaking mid-clause). Poems,
+/// praise/attribution pages, dialogues, lists and normal paragraphs don't look like that.
 fn join_wrapped_lines(el: &mut Element) {
     for c in &mut el.children {
         if let Node::Element(e) = c
@@ -180,17 +182,59 @@ fn join_wrapped_lines(el: &mut Element) {
             join_wrapped_lines(e);
         }
     }
-    let lines: Vec<String> = el.child_elements().filter(|e| is_line(e)).map(|e| e.text_content().trim().to_string()).filter(|t| !t.is_empty()).collect();
+    let lines: Vec<String> = el
+        .child_elements()
+        .filter(|e| is_line(e))
+        .map(|e| e.text_content().trim().to_string())
+        .filter(|t| !t.is_empty())
+        .collect();
     if lines.len() < 20 {
         return;
     }
     let chars: usize = lines.iter().map(|l| l.chars().count()).sum();
     let wide: usize = lines.iter().map(|l| l.chars().filter(|c| text::is_cjk(*c)).count()).sum();
-    let open = lines.iter().filter(|l| !ends_a_sentence(l)).count();
-    let mut widths: Vec<usize> = lines.iter().map(|l| text::width(l)).collect();
-    widths.sort_unstable();
-    let usual = widths[widths.len() / 2];
-    if wide * 2 < chars || open * 2 < lines.len() || usual < 30 {
+    if wide * 2 < chars {
+        return;
+    }
+    let mut open_widths: Vec<usize> = lines
+        .iter()
+        .filter(|l| !ends_a_sentence(l))
+        .map(|l| text::width(l))
+        .collect();
+    if open_widths.len() * 2 < lines.len() {
+        return;
+    }
+    open_widths.sort_unstable();
+    let wrap = open_widths[open_widths.len() / 2];
+    // Hard-wrapped scans wrap at one fixed column (20–60 CJK chars).
+    if !(40..=120).contains(&wrap) {
+        return;
+    }
+    let at_margin = |w: usize| w * 100 >= wrap * 80 && w * 100 <= wrap * 115 + 400;
+    let open = open_widths.len();
+    let mut open_at_margin = 0usize;
+    let mut mid_clause_at_margin = 0usize;
+    let mut closed_past_margin = 0usize;
+    for l in &lines {
+        let w = text::width(l);
+        if !ends_a_sentence(l) {
+            if at_margin(w) {
+                open_at_margin += 1;
+                if !ends_a_clause(l) {
+                    mid_clause_at_margin += 1;
+                }
+            }
+        } else if w * 100 > wrap * 115 + 400 {
+            closed_past_margin += 1;
+        }
+    }
+    // Mid-sentence lines must cluster tightly at the wrap margin (not short attributions,
+    // speaker labels or poems), many must break mid-clause rather than on punctuation, and
+    // the container cannot be mostly long complete-sentence paragraphs wider than `wrap`.
+    if open_at_margin * 4 < open * 3
+        || mid_clause_at_margin * 3 < lines.len()
+        || closed_past_margin * 4 > lines.len()
+    {
         return;
     }
     let mut out: Vec<Node> = Vec::with_capacity(el.children.len());
@@ -209,11 +253,18 @@ fn join_wrapped_lines(el: &mut Element) {
             continue;
         };
         let line = if is_line(&next) { next.text_content().trim().to_string() } else { String::new() };
-        // A line as long as the others ran on to the next, whatever it ended with.
-        let runs_on = !last.is_empty() && (!ends_a_sentence(&last) || text::width(&last) * 10 >= usual * 8);
+        let last_w = text::width(&last);
+        // Only a line that reached the wrap margin could have wrapped onto the next line:
+        // a sentence-ending line only runs on when it sits right at the wrap margin (not when it
+        // is already a multi-line paragraph), while an open line runs on at >= 70% of `wrap`.
+        let runs_on = !last.is_empty()
+            && (at_margin(last_w) || (!ends_a_sentence(&last) && last_w * 10 >= wrap * 7));
         if runs_on
             && !line.is_empty()
+            && !starts_indented(&next)
             && let Some(Node::Element(prev)) = out.last_mut()
+            && is_line(prev)
+            && same_line_style(prev, &next)
         {
             prev.children.append(&mut next.children);
         } else {
@@ -224,13 +275,53 @@ fn join_wrapped_lines(el: &mut Element) {
     el.children = out;
 }
 
-/// A `<p>` that's only words.
+/// A `<p>` that's only words in normal reading flow.
 fn is_line(e: &Element) -> bool {
-    e.is("p") && !contains_block(e) && !e.has_class("yy-footnote") && e.find_path(&|x| is_excluded(x)).is_none()
+    e.is("p")
+        && !contains_block(e)
+        && !e.has_class("yy-footnote")
+        && !has_non_flow_align(e)
+        && e.find_path(&|x| is_excluded(x)).is_none()
+}
+
+fn has_non_flow_align(e: &Element) -> bool {
+    if let Some(align) = e.attr("align")
+        && matches!(align.trim().to_ascii_lowercase().as_str(), "right" | "center" | "end")
+    {
+        return true;
+    }
+    e.attr("style").is_some_and(|s| {
+        s.split(';').any(|decl| {
+            let Some((k, v)) = decl.split_once(':') else { return false };
+            k.trim().eq_ignore_ascii_case("text-align")
+                && matches!(v.trim().to_ascii_lowercase().as_str(), "right" | "center" | "end")
+        })
+    })
+}
+
+fn same_line_style(a: &Element, b: &Element) -> bool {
+    fn norm(v: Option<&str>) -> Option<&str> {
+        v.map(str::trim).filter(|s| !s.is_empty())
+    }
+    norm(a.attr("class")) == norm(b.attr("class"))
+        && norm(a.attr("style")) == norm(b.attr("style"))
+        && norm(a.attr("align")) == norm(b.attr("align"))
+}
+
+fn starts_indented(e: &Element) -> bool {
+    let raw = e.text_content();
+    let trimmed = raw.trim_start_matches([' ', '\t', '\r', '\n']);
+    trimmed.starts_with(['\u{3000}', '\u{2003}'])
 }
 
 fn ends_a_sentence(line: &str) -> bool {
     line.chars().next_back().is_some_and(|c| "。．！？!?…”\"」』：；）)".contains(c))
+}
+
+fn ends_a_clause(line: &str) -> bool {
+    line.chars()
+        .next_back()
+        .is_some_and(|c| "。．！？!?…”\"」』：；）)，、,.;:—–-》】〕〗".contains(c))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1078,6 +1169,101 @@ mod tests {
         assert_eq!(run(&poem, "zh-CN").content.iter().filter(|c| matches!(c, Node::Element(_))).count(), 30);
         let talk = "<p>这一段不长，但它是一个完整的段落，句子说完了才结束。</p>".repeat(30);
         assert_eq!(run(&talk, "zh-CN").content.iter().filter(|c| matches!(c, Node::Element(_))).count(), 30);
+        // Regulated seven-character couplets (32 columns) ending on commas/stops must not merge.
+        let couplets = "<p>春风拂槛露华浓，云想衣裳花想容，</p><p>若非群玉山头见，会向瑶台月下逢。</p>".repeat(12);
+        assert_eq!(run(&couplets, "zh-CN").content.iter().filter(|c| matches!(c, Node::Element(_))).count(), 24);
+    }
+
+    #[test]
+    fn leaves_endorsements_attributions_and_dialogues_separate() {
+        // Alternating endorsement paragraphs (complete sentences) and attribution lines (`——署名`,
+        // no trailing sentence punctuation) hit >= 20 `<p>` with 50% open lines and median width >= 30.
+        // Both styled (`class="right"`, `style="text-align: right"`, `align="right"`) and bare `<p>`
+        // must keep every paragraph separate.
+        let pairs = [
+            ("它期许我这一年能拥有更多的勇气，继续大胆地许下做自己的愿望，并勇敢实现它！", "——评论人甲"),
+            ("小心检视，你的成功是否只是以害怕被他人讨厌而换来的。若是如此，那你的成功不幸只代表你为他人活了一辈子。", "——评论人乙"),
+            ("一部振奋人心又好读易懂的作品。看完之后，你绝对可以为平凡的日常增添新的意义。好书！", "——自由撰稿人  评论人丙"),
+            ("如果说自卑是人类与世界互动的必然结果，那么勇气就是人们在追寻意义人生中的必然能力。它就藏在每个生命体的某个角落，期待着特别的机遇。作者以对话的方式娓娓道来，是一本很有帮助的书。", "——心理咨询协会理事  资深督导师  评论人丁"),
+            ("这本书的名字提醒我们，承担自由和责任需要无畏的勇气，这也是心理学里的关键概念，更是日常困惑的解药。", "——专栏作者  评论人戊"),
+        ];
+        let mut styled = String::from("<h1>本书的赞誉</h1>");
+        let mut bare = String::from("<h1>本书的赞誉</h1>");
+        for i in 0..12 {
+            let (quote, attr) = pairs[i % pairs.len()];
+            match i % 3 {
+                0 => styled += &format!(r#"<p class="body">{quote}</p><p class="right">{attr}</p>"#),
+                1 => styled += &format!(r#"<p>{quote}</p><p style="text-align: right">{attr}</p>"#),
+                _ => styled += &format!(r#"<p>{quote}</p><p align="right">{attr}</p>"#),
+            }
+            bare += &format!("<p>{quote}</p><p>{attr}</p>");
+        }
+        let n_styled = run(&styled, "zh-CN");
+        let styled_ps: Vec<&Element> = n_styled
+            .content
+            .iter()
+            .filter_map(|c| match c {
+                Node::Element(e) if e.is("p") => Some(e),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(styled_ps.len(), 24, "styled endorsements and attributions must not merge");
+        assert_eq!(styled_ps[1].attr("class"), Some("right"));
+        assert_eq!(styled_ps[3].attr("style"), Some("text-align: right"));
+        assert_eq!(styled_ps[5].attr("align"), Some("right"));
+        assert_eq!(styled_ps[1].text_content(), "——评论人甲");
+
+        let n_bare = run(&bare, "zh-CN");
+        let bare_ps = n_bare.content.iter().filter(|c| matches!(c, Node::Element(e) if e.is("p"))).count();
+        assert_eq!(bare_ps, 24, "bare-<p> endorsements and attributions must not merge");
+
+        // Dialogue chapters with bare speaker lines before each turn must also remain intact.
+        let mut dialogue = String::new();
+        for _ in 0..12 {
+            dialogue += "<p>甲</p><p>如果一切都能从头选择，你还会沿着原来的路径走下去吗？我觉得未必如此。</p>";
+            dialogue += "<p>乙</p><p>选择从来不是孤立的一瞬间，而是由无数次微小的判断累积而成的。</p>";
+        }
+        let n_dlg = run(&dialogue, "zh-CN");
+        let dlg_ps = n_dlg.content.iter().filter(|c| matches!(c, Node::Element(e) if e.is("p"))).count();
+        assert_eq!(dlg_ps, 48, "dialogue speaker turns must not merge");
+    }
+
+    #[test]
+    fn hard_wrapped_scan_respects_style_indent_and_short_lines() {
+        let line = "这是一本扫描来的书每一行都是一个段落所以句子断在半路上";
+        let mut html = String::new();
+        for _ in 0..3 {
+            for _ in 0..7 {
+                html += &format!(r#"<p class="scan">{line}</p>"#);
+            }
+            html += r#"<p class="scan">到这里才完。</p>"#;
+        }
+        // Embedded different-class attribution, short couplet lines, and an explicitly indented new paragraph.
+        html += &format!(r#"<p class="scan">{line}</p>"#);
+        html += r#"<p class="right">——署名</p>"#;
+        html += r#"<p class="scan">春风拂槛露华浓，云想衣裳花想容，</p>"#;
+        html += r#"<p class="scan">若非群玉山头见，会向瑶台月下逢。</p>"#;
+        html += &format!(r#"<p class="scan">{line}</p>"#);
+        html += &format!(r#"<p class="scan">　　{line}</p>"#);
+        html += r#"<p class="scan">末尾收束。</p>"#;
+
+        let n = run(&html, "zh-CN");
+        let ps: Vec<&Element> = n
+            .content
+            .iter()
+            .filter_map(|c| match c {
+                Node::Element(e) if e.is("p") => Some(e),
+                _ => None,
+            })
+            .collect();
+        // 3 joined prose paragraphs + 1 line before right-aligned attribution + 1 attribution
+        // + 2 short poem lines + 1 line before indented paragraph + 1 indented joined paragraph = 9.
+        assert_eq!(ps.len(), 9, "got: {:?}", ps.iter().map(|p| p.text_content()).collect::<Vec<_>>());
+        assert_eq!(ps[4].attr("class"), Some("right"));
+        assert_eq!(ps[4].text_content(), "——署名");
+        assert_eq!(ps[5].text_content(), "春风拂槛露华浓，云想衣裳花想容，");
+        assert_eq!(ps[6].text_content(), "若非群玉山头见，会向瑶台月下逢。");
+        assert!(ps[8].text_content().starts_with('　'));
     }
 
     #[test]

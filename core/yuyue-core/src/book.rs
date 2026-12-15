@@ -32,7 +32,7 @@ use crate::txt;
 
 /// Bumped whenever an import would come out differently; books from older versions are
 /// re-imported from their original file.
-pub const FORMAT_VERSION: u32 = 6;
+pub const FORMAT_VERSION: u32 = 7;
 
 /// Fixed domain prefix separating Markdown book IDs from legacy TXT IDs of identical bytes.
 pub const MARKDOWN_ID_PREFIX: &[u8] = b"yuyue:markdown:v1\0";
@@ -2266,6 +2266,25 @@ mod tests {
         let imported_pair = import(&books, &pair_titles).unwrap();
         assert_eq!(imported_pair.title, "《上卷》《下卷》");
 
+        fs::remove_dir_all(&books).unwrap();
+    }
+
+    #[test]
+    fn hongloumeng_rejoins_hard_wrapped_middle_chapters() {
+        let books = temp_dir("hongloumeng-wrapped");
+        let m = import(&books, &fixture("hongloumeng.epub")).unwrap();
+        let dir = books.join(&m.id);
+        for prefix in ["第十九回", "第二十五回", "第三十八回", "第四十四回"] {
+            let entry = m.toc.iter().find(|e| e.title.starts_with(prefix)).expect(prefix);
+            let html = section_html(&dir, entry.section).unwrap();
+            let p_count = html.matches("<p>").count() + html.matches("<p ").count();
+            // Chapters 19–44 in hongloumeng.epub arrive as 200–350 hard-wrapped lines per chapter;
+            // `join_wrapped_lines` must still rejoin them into real paragraphs (< 120 `<p>`).
+            assert!(
+                p_count > 5 && p_count < 120,
+                "{prefix} should have rejoined hard-wrapped lines into paragraphs, got {p_count} <p> elements"
+            );
+        }
         fs::remove_dir_all(&books).unwrap();
     }
 }
