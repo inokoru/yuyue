@@ -605,7 +605,7 @@ struct CloneVoiceView: View {
             if Transcriber.available {
                 let r = await Transcriber.words(
                     url: url,
-                    spans: [TimeSpan(t0: 0, t1: min(secs, 35))],
+                    spans: [AudioSpan(t0: 0, t1: min(secs, 35))],
                     lang: lang,
                     offset: 0,
                     punctuated: importedFile,
@@ -1189,7 +1189,7 @@ private struct StyleClipRecordSheet: View {
             if Transcriber.available {
                 let r = await Transcriber.words(
                     url: url,
-                    spans: [TimeSpan(t0: 0, t1: min(secs, 20))],
+                    spans: [AudioSpan(t0: 0, t1: min(secs, 20))],
                     lang: lang,
                     offset: 0,
                     dataDir: dataDir,

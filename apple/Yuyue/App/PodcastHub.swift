@@ -1064,7 +1064,7 @@ final class PodcastHub {
     func startTranscription(
         issueID: String,
         automatic: Bool = false,
-        systemSpeech: @escaping @Sendable (URL, TimeSpan, String, Bool) async -> AudiobookResult = { url, span, lang, allowPrompt in
+        systemSpeech: @escaping @Sendable (URL, AudioSpan, String, Bool) async -> AudiobookResult = { url, span, lang, allowPrompt in
             await Transcriber.words(url: url, spans: [span], lang: lang, offset: 0,
                                     punctuated: true, allowPrompt: allowPrompt, allowCohere: false)
         }
@@ -1170,7 +1170,7 @@ final class PodcastHub {
                             let detailed = try await CohereListener.transcribeFileDetailed(
                                 self.dataDir,
                                 url: audioURL,
-                                spans: [TimeSpan(t0: sliceStart, t1: sliceEnd)],
+                                spans: [AudioSpan(t0: sliceStart, t1: sliceEnd)],
                                 lang: lang,
                                 punctuated: true,
                                 offset: 0,
@@ -1193,7 +1193,7 @@ final class PodcastHub {
                         chunkWords = recognized
                     } else {
                         try Task.checkCancellation()
-                        let res = await systemSpeech(audioURL, TimeSpan(t0: sliceStart, t1: sliceEnd), lang, !automatic)
+                        let res = await systemSpeech(audioURL, AudioSpan(t0: sliceStart, t1: sliceEnd), lang, !automatic)
                         switch res {
                         case .transcribe(let w): chunkWords = w
                         case .failed(let reason):

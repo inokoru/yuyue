@@ -4,7 +4,7 @@
 //! Music isn't told apart here: a long stretch the transcriber heard no words in is music
 //! (`music_of`).
 
-use super::api::TimeSpan;
+use super::api::AudioSpan;
 
 /// Speech shorter than this is a click or a breath.
 pub const MIN_SPEECH: f64 = 0.25;
@@ -15,7 +15,7 @@ pub const MIN_MUSIC: f64 = 5.0;
 
 /// Speech in a stretch from `from` seconds, given each frame's level in dB (`frame` seconds a
 /// frame).
-pub fn speech(levels: &[f32], frame: f64, from: f64) -> Vec<TimeSpan> {
+pub fn speech(levels: &[f32], frame: f64, from: f64) -> Vec<AudioSpan> {
     if levels.is_empty() || frame <= 0.0 {
         return Vec::new();
     }
@@ -64,7 +64,7 @@ pub fn speech(levels: &[f32], frame: f64, from: f64) -> Vec<TimeSpan> {
     merged
         .into_iter()
         .filter(|r| r.1 - r.0 >= least)
-        .map(|(a, b)| TimeSpan { t0: from + a as f64 * frame, t1: from + b as f64 * frame })
+        .map(|(a, b)| AudioSpan { t0: from + a as f64 * frame, t1: from + b as f64 * frame })
         .collect()
 }
 

@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using Yuyue.Core;
-using CoreTimeSpan = Yuyue.Core.TimeSpan;
 
 namespace Yuyue.Speech;
 
@@ -299,7 +298,7 @@ public sealed class AudiobookWork : IDisposable
         AudioRecording rec,
         string folder,
         int fileIndex,
-        CoreTimeSpan[] spans,
+        AudioSpan[] spans,
         string lang,
         double offset,
         CancellationToken ct)
@@ -375,7 +374,7 @@ public sealed class AudiobookWork : IDisposable
             int lo = Math.Clamp((int)((from - offset) / frameSec), 0, totalFrames);
             int hi = Math.Clamp((int)((to - offset) / frameSec), lo, totalFrames);
             float[] slice = ReadFloatSlice(levelsPath, lo, hi - lo);
-            CoreTimeSpan[] speech = _core.AudiobookSpeech(slice, frameSec, offset + lo * frameSec);
+            AudioSpan[] speech = _core.AudiobookSpeech(slice, frameSec, offset + lo * frameSec);
             return new AudiobookResult.Vad(speech, []);
         }
         catch (OperationCanceledException) { throw; }
@@ -383,7 +382,7 @@ public sealed class AudiobookWork : IDisposable
     }
 
     private async Task<AudiobookResult> RunLettersAsync(
-        string recordingId, AudioRecording rec, string folder, int fileIndex, CoreTimeSpan[] spans, double offset, CancellationToken ct)
+        string recordingId, AudioRecording rec, string folder, int fileIndex, AudioSpan[] spans, double offset, CancellationToken ct)
     {
         try
         {

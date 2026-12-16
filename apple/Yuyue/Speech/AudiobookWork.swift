@@ -225,7 +225,7 @@ final class AudiobookWork {
     }
 
     /// 听写 by the alignment model's letters (no system transcriber here).
-    @concurrent nonisolated private static func letters(_ core: YuyueCore, _ dataDir: URL, url: URL, cache: URL, fileSeconds: Double, spans: [TimeSpan], offset: Double) async -> AudiobookResult {
+    @concurrent nonisolated private static func letters(_ core: YuyueCore, _ dataDir: URL, url: URL, cache: URL, fileSeconds: Double, spans: [AudioSpan], offset: Double) async -> AudiobookResult {
         do {
             var words: [HeardWord] = []
             let saved = FileManager.default.fileExists(atPath: cache.path(percentEncoded: false))
@@ -320,7 +320,7 @@ nonisolated enum Transcriber {
     /// for lining up, words only.
     static func words(
         url: URL,
-        spans: [TimeSpan],
+        spans: [AudioSpan],
         lang: String,
         offset: Double,
         punctuated: Bool = false,
@@ -408,7 +408,7 @@ nonisolated enum Transcriber {
         }
     }
 
-    @concurrent private static func runLegacy(url: URL, spans: [TimeSpan], lang: String, offset: Double, punctuated: Bool, allowPrompt: Bool = true) async throws -> [HeardWord] {
+    @concurrent private static func runLegacy(url: URL, spans: [AudioSpan], lang: String, offset: Double, punctuated: Bool, allowPrompt: Bool = true) async throws -> [HeardWord] {
         let status = SFSpeechRecognizer.authorizationStatus()
         if status != .authorized {
             guard allowPrompt, status == .notDetermined else { throw AudiobookError.model }
@@ -522,7 +522,7 @@ nonisolated enum Transcriber {
     }
 
     @available(macOS 26, iOS 26, *)
-    @concurrent private static func run(url: URL, spans: [TimeSpan], lang: String, offset: Double, punctuated: Bool, allowPrompt: Bool) async throws -> [HeardWord] {
+    @concurrent private static func run(url: URL, spans: [AudioSpan], lang: String, offset: Double, punctuated: Bool, allowPrompt: Bool) async throws -> [HeardWord] {
         let transcriber = SpeechTranscriber(locale: try await locale(lang), transcriptionOptions: [], reportingOptions: [], attributeOptions: [.audioTimeRange])
         try Task.checkCancellation()
         // The language's pack, fetched by the system the first time.
@@ -585,7 +585,7 @@ nonisolated enum Transcriber {
     }
 
     @available(macOS 26, iOS 26, *)
-    private static func feed(_ input: AsyncStream<AnalyzerInput>.Continuation, format: AVAudioFormat, url: URL, spans: [TimeSpan], offset: Double) throws {
+    private static func feed(_ input: AsyncStream<AnalyzerInput>.Continuation, format: AVAudioFormat, url: URL, spans: [AudioSpan], offset: Double) throws {
         let file = try AVAudioFile(forReading: url)
         guard let converter = AVAudioConverter(from: file.processingFormat, to: format) else { throw AudiobookError.unreadable(url.lastPathComponent) }
         let rate = file.processingFormat.sampleRate
