@@ -122754,6 +122754,54 @@
           }
         }
       }
+    },
+    "左右点击互换" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Swap left & right tap"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "左右點擊互換"
+          }
+        }
+      }
+    },
+    "点击左侧翻到下一页，适合左手阅读" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tap the left side for the next page, ideal for left-handed reading"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "點擊左側翻到下一頁，適合左手閱讀"
+          }
+        }
+      }
+    },
+    "左右、上下点击翻页区域与左右点击互换" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Horizontal or vertical tap zones and left/right tap swap"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "左右、上下點擊翻頁區域與左右點擊互換"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

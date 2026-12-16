@@ -170,10 +170,18 @@ enum class TapTurnZone(val key: String) {
         BOTH -> t("上下左右")
     }
 
-    fun action(x: Double, y: Double, width: Double, height: Double, rtl: Boolean = false): TapTurnAction {
+    fun action(
+        x: Double,
+        y: Double,
+        width: Double,
+        height: Double,
+        rtl: Boolean = false,
+        swapHorizontal: Boolean = false,
+    ): TapTurnAction {
         if (width <= 0.0) return TapTurnAction.MENU
-        val leftAction = if (rtl) TapTurnAction.NEXT else TapTurnAction.PREV
-        val rightAction = if (rtl) TapTurnAction.PREV else TapTurnAction.NEXT
+        val leftIsNext = rtl != swapHorizontal
+        val leftAction = if (leftIsNext) TapTurnAction.NEXT else TapTurnAction.PREV
+        val rightAction = if (leftIsNext) TapTurnAction.PREV else TapTurnAction.NEXT
         return when (this) {
             HORIZONTAL -> when {
                 x < width * 0.3 -> leftAction
@@ -277,6 +285,7 @@ class CustomSoundException(val kind: Kind) : Exception(kind.name) {
 object PageTurnPrefs {
     const val KEY = "reader.pageTurn"
     const val TAP_ZONE_KEY = "reader.tapTurnZone"
+    const val TAP_SWAP_KEY = "reader.tapTurnSwap"
     const val TAP_HINT_SHOWN_KEY = "reader.tapHintShown"
     const val SOUND_KEY = "reader.pageTurnSound"
     const val SOUND_STYLE_KEY = "reader.pageTurnSoundStyle"
@@ -299,6 +308,20 @@ object PageTurnPrefs {
         if (!Prefs.isReady) return
         val resetHint = shouldResetTapHint(tapZone, zone)
         Prefs.set(TAP_ZONE_KEY, zone.key)
+        if (resetHint) {
+            Prefs.set(TAP_HINT_SHOWN_KEY, false)
+        }
+    }
+
+    val tapSwap: Boolean
+        get() = Prefs.isReady && Prefs.bool(TAP_SWAP_KEY, false)
+
+    internal fun shouldResetTapHint(previous: Boolean, next: Boolean): Boolean = previous != next
+
+    fun setTapSwap(swap: Boolean) {
+        if (!Prefs.isReady) return
+        val resetHint = shouldResetTapHint(tapSwap, swap)
+        Prefs.set(TAP_SWAP_KEY, swap)
         if (resetHint) {
             Prefs.set(TAP_HINT_SHOWN_KEY, false)
         }

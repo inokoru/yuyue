@@ -2575,12 +2575,14 @@ private fun PageTapHint(model: ReaderModel, paper: YYPaper, blocked: Boolean) {
     var shown by remember { mutableStateOf(false) }
     var displayToken by remember { mutableIntStateOf(0) }
     val tapZoneRaw by app.yuyue.design.rememberPref(PageTurnPrefs.TAP_ZONE_KEY, TapTurnZone.HORIZONTAL.key)
+    val tapSwap by app.yuyue.design.rememberPref(PageTurnPrefs.TAP_SWAP_KEY, false)
     val tapHintShown by app.yuyue.design.rememberPref(PageTurnPrefs.TAP_HINT_SHOWN_KEY, false)
     val tapZone = TapTurnZone.of(tapZoneRaw)
     val paginated = model.effectiveMode == uniffi.yuyue_core.LayoutMode.PAGINATED
     val rtl = model.isVertical
-    val leftTitle = if (rtl) t("下一页") else t("上一页")
-    val rightTitle = if (rtl) t("上一页") else t("下一页")
+    val leftIsNext = rtl != tapSwap
+    val leftTitle = if (leftIsNext) t("下一页") else t("上一页")
+    val rightTitle = if (leftIsNext) t("上一页") else t("下一页")
     LaunchedEffect(tapHintShown, paginated, blocked) {
         if (tapHintShown || blocked || !paginated) return@LaunchedEffect
         Prefs.set(PageTurnPrefs.TAP_HINT_SHOWN_KEY, true)

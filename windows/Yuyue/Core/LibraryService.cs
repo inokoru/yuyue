@@ -102,8 +102,10 @@ public sealed class DevicePrefs
     public bool RestReminderSkipDuringSleep { get; set; } = true;
     public bool RestReminderPauseAudio { get; set; } = true;
 
-    // 翻页动画与翻页音效偏好（对齐 macOS / Android PageTurnPrefs）
+    // 翻页动画、点击翻页区域与翻页音效偏好（对齐 macOS / iOS / Android PageTurnPrefs）
     public string PageTurnAnimation { get; set; } = "slide"; // slide | cover | curl | none
+    public string TapTurnZone { get; set; } = "horizontal"; // horizontal | vertical | both
+    public bool TapTurnSwap { get; set; } = false;
     public bool PageTurnSound { get; set; } = false;
     public string PageTurnSoundStyle { get; set; } = "softPaper";
     public double PageTurnSoundVolume { get; set; } = 0.60;
@@ -113,6 +115,12 @@ public sealed class DevicePrefs
 
     public void SetPageTurnStyle(Yuyue.Reader.PageTurnStyle style) =>
         PageTurnAnimation = Yuyue.Reader.PageTurnStyleHelper.Key(style);
+
+    public Yuyue.Reader.TapTurnZone EffectiveTapTurnZone() =>
+        Yuyue.Reader.TapTurnZoneHelper.Parse(TapTurnZone);
+
+    public void SetTapTurnZone(Yuyue.Reader.TapTurnZone zone) =>
+        TapTurnZone = Yuyue.Reader.TapTurnZoneHelper.Key(zone);
 
     // PDF 阅读偏好（按书保存对齐 PdfModel.swift）
     public Dictionary<string, string> PdfBookLayouts { get; set; } = new();

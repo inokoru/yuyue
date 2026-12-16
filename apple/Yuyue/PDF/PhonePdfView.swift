@@ -364,7 +364,8 @@ private struct PdfPhonePages: UIViewRepresentable {
                         y: Double(point.y),
                         width: Double(view.bounds.width),
                         height: Double(view.bounds.height),
-                        rtl: false
+                        rtl: false,
+                        swapHorizontal: PageTurnPrefs.tapSwap
                     ) {
                     case .prev:
                         turn(view, forward: false)

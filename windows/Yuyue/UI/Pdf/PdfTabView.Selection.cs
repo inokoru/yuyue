@@ -544,7 +544,7 @@ public sealed partial class PdfTabView
                     double moveDist = Math.Sqrt(dx * dx + dy * dy);
                     if (moveDist < 5)
                     {
-                        var action = PdfPaging.DesktopTapAction(_lastReleasePointerInHost.X, CanvasHost.ActualWidth);
+                        var action = PdfPaging.DesktopTapAction(_lastReleasePointerInHost.X, CanvasHost.ActualWidth, swapHorizontal: _library.Prefs.TapTurnSwap);
                         if (action == PdfTapAction.Prev)
                         {
                             _overlayHandledPagedClickTick = Environment.TickCount64;

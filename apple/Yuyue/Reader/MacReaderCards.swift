@@ -12,6 +12,7 @@ struct TypesetCard: View {
     @AppStorage(EInk.key) private var einkOn = false
     @AppStorage(PageTurnPrefs.key) private var pageTurnRaw = PageTurn.slide.rawValue
     @AppStorage(PageTurnPrefs.tapZoneKey) private var tapTurnZoneRaw = TapTurnZone.horizontal.rawValue
+    @AppStorage(PageTurnPrefs.tapSwapKey) private var tapTurnSwap = false
     @AppStorage(PageTurnPrefs.soundKey) private var pageTurnSound = false
     @AppStorage(PageTurnPrefs.soundStyleKey) private var pageTurnSoundStyleRaw = PageTurnSoundStyle.softPaper.rawValue
     @AppStorage(PageTurnPrefs.hapticKey) private var pageTurnHaptic = false
@@ -304,6 +305,12 @@ struct TypesetCard: View {
                         small: true
                     ) { _, t in Text(t) }
                         .frame(width: 170)
+                }
+                if TapTurnZone.of(tapTurnZoneRaw) != .vertical {
+                    switchRow(
+                        String(localized: "左右点击互换"),
+                        Binding(get: { tapTurnSwap }, set: { PageTurnPrefs.setTapSwap($0) })
+                    )
                 }
                 switchRow(
                     String(localized: "翻页音效"),

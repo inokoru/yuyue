@@ -61,10 +61,12 @@ nonisolated enum PdfPaging {
         return pagesInSpread(nextSpread, pageCount: pageCount, twoUp: twoUp).first ?? 0
     }
 
-    static func desktopTapAction(x: CGFloat, width: CGFloat) -> TapTurnAction {
+    static func desktopTapAction(x: CGFloat, width: CGFloat, swapHorizontal: Bool = false) -> TapTurnAction {
         guard width > 0 else { return .menu }
-        if x < width * 0.18 { return .prev }
-        if x > width * 0.82 { return .next }
+        let leftAction: TapTurnAction = swapHorizontal ? .next : .prev
+        let rightAction: TapTurnAction = swapHorizontal ? .prev : .next
+        if x < width * 0.18 { return leftAction }
+        if x > width * 0.82 { return rightAction }
         return .menu
     }
 }

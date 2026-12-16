@@ -103,7 +103,7 @@ features:
           - e2e:01-empty-shelf-and-import.e2e.ts
 
   - id: reading.pagination
-    title: 翻页与滚动排版、目录跳转、返回原处
+    title: 翻页与滚动排版、点击翻页区域与左右互换、目录跳转、返回原处
     owner_layer: reader+native
     testing_ref: 一.5
     platforms:
@@ -116,6 +116,7 @@ features:
           - reader:visual.spec.ts
           - apple:YuyueSnapshotTests/ReaderBridgeContractTests.swift::ReaderBridgeContractTests
           - apple:YuyueSnapshotTests/WalkthroughRegressionTests.swift::iPad portrait stays single column while landscape uses two columns
+          - apple:YuyueSnapshotTests/WalkthroughRegressionTests.swift::TapTurnZone routes horizontal vertical and combined page turn regions
           - e2e:02-reading-and-typography.e2e.ts
       ios:
         status: done
@@ -125,6 +126,7 @@ features:
           - reader:contract.spec.ts
           - apple:YuyueSnapshotTests/ReaderBridgeContractTests.swift::ReaderBridgeContractTests
           - apple:YuyueSnapshotTests/WalkthroughRegressionTests.swift::TOC chapter number column
+          - apple:YuyueSnapshotTests/WalkthroughRegressionTests.swift::TapTurnZone routes horizontal vertical and combined page turn regions
           - e2e:02-reading-and-typography.e2e.ts
       android:
         status: done
@@ -134,6 +136,7 @@ features:
           - reader:contract.spec.ts
           - android:app/src/test/java/app/yuyue/reader/ReaderBridgeContractTest.kt::ReaderBridgeContractTest
           - android:app/src/test/java/app/yuyue/reader/ScrolledPullMathTest.kt::ScrolledPullMathTest
+          - android:app/src/test/java/app/yuyue/reader/PageTurnSoundTest.kt::tapTurnZonesRouteHorizontalVerticalAndBothRegions
           - e2e:02-reading-and-typography.e2e.ts
       windows:
         status: done
@@ -143,6 +146,7 @@ features:
           - reader:contract.spec.ts
           - reader:visual.spec.ts
           - windows:Yuyue.Tests/ReaderBridgeContractTests.cs::ReaderBridgeContractTests
+          - windows:Yuyue.Tests/PageTurnSoundTests.cs::TapTurnZone_RoutesRegionsRtlAndLeftHandedSwap
           - e2e:02-reading-and-typography.e2e.ts
 
   - id: reading.typography

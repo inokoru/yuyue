@@ -2297,7 +2297,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
             return
         }
         // 点哪里翻页: outer zones turn pages according to user's tap-turn preference; center toggles controls.
-        when (PageTurnPrefs.tapZone.action(x, y, w, h, rtl = isVertical)) {
+        when (PageTurnPrefs.tapZone.action(x, y, w, h, rtl = isVertical, swapHorizontal = PageTurnPrefs.tapSwap)) {
             TapTurnAction.PREV -> turn(false)
             TapTurnAction.NEXT -> turn(true)
             TapTurnAction.MENU -> toggleChrome()

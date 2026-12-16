@@ -24,6 +24,8 @@ struct MacReaderMorePopover: View {
     @AppStorage(MacReaderBrightness.valueKey) private var readerBrightness = 0.72
     @AppStorage(MacReaderBrightness.eyeCareKey) private var eyeCare = false
     @AppStorage(PageTurnPrefs.key) private var pageTurnRaw = PageTurn.slide.rawValue
+    @AppStorage(PageTurnPrefs.tapZoneKey) private var tapTurnZoneRaw = TapTurnZone.horizontal.rawValue
+    @AppStorage(PageTurnPrefs.tapSwapKey) private var tapTurnSwap = false
     @AppStorage(PageTurnPrefs.soundKey) private var pageTurnSound = false
     @AppStorage(PageTurnPrefs.soundStyleKey) private var pageTurnSoundStyleRaw = PageTurnSoundStyle.softPaper.rawValue
     @AppStorage(EInk.key) private var einkOn = false
@@ -142,39 +144,61 @@ struct MacReaderMorePopover: View {
                 } action: {
                     withAnimation(YYMotion.layout) { timerOpen = true }
                 }
-                if model.effectiveMode == .paginated, !einkOn {
-                    pageTurnRow
-                    MacPopoverToggleRow(
-                        icon: pageTurnSound ? "speaker.wave.2" : "speaker.slash",
-                        title: String(localized: "翻页音效"),
-                        shortcut: nil,
-                        isOn: pageTurnSound,
-                        ink: ink,
-                        ink2: ink2,
-                        ink3: ink3,
-                        hoverBg: rowHover,
-                        onTrack: switchOnTrack,
-                        onKnob: switchOnKnob,
-                        offTrack: switchOffTrack
-                    ) {
-                        let next = !pageTurnSound
-                        pageTurnSound = next
-                        if next { PageTurnSound.shared.previewSelection(pageTurnSoundStyleRaw) }
+                if model.effectiveMode == .paginated {
+                    if !einkOn {
+                        pageTurnRow
                     }
-                    if pageTurnSound {
-                        PageTurnSoundStyleGrid(
-                            selectedRaw: $pageTurnSoundStyleRaw,
-                            showSubtitle: false,
-                            compact: true,
-                            cardBg: cardBg,
-                            insetBg: insetBg,
+                    tapTurnRow
+                    if TapTurnZone.of(tapTurnZoneRaw) != .vertical {
+                        MacPopoverToggleRow(
+                            icon: "arrow.left.arrow.right",
+                            title: String(localized: "左右点击互换"),
+                            shortcut: nil,
+                            isOn: tapTurnSwap,
                             ink: ink,
                             ink2: ink2,
-                            borderColor: lineColor,
-                            eink: einkOn
-                        )
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
+                            ink3: ink3,
+                            hoverBg: rowHover,
+                            onTrack: switchOnTrack,
+                            onKnob: switchOnKnob,
+                            offTrack: switchOffTrack
+                        ) {
+                            PageTurnPrefs.setTapSwap(!tapTurnSwap)
+                        }
+                    }
+                    if !einkOn {
+                        MacPopoverToggleRow(
+                            icon: pageTurnSound ? "speaker.wave.2" : "speaker.slash",
+                            title: String(localized: "翻页音效"),
+                            shortcut: nil,
+                            isOn: pageTurnSound,
+                            ink: ink,
+                            ink2: ink2,
+                            ink3: ink3,
+                            hoverBg: rowHover,
+                            onTrack: switchOnTrack,
+                            onKnob: switchOnKnob,
+                            offTrack: switchOffTrack
+                        ) {
+                            let next = !pageTurnSound
+                            pageTurnSound = next
+                            if next { PageTurnSound.shared.previewSelection(pageTurnSoundStyleRaw) }
+                        }
+                        if pageTurnSound {
+                            PageTurnSoundStyleGrid(
+                                selectedRaw: $pageTurnSoundStyleRaw,
+                                showSubtitle: false,
+                                compact: true,
+                                cardBg: cardBg,
+                                insetBg: insetBg,
+                                ink: ink,
+                                ink2: ink2,
+                                borderColor: lineColor,
+                                eink: einkOn
+                            )
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                        }
                     }
                 }
                 MacPopoverToggleRow(
@@ -413,6 +437,43 @@ struct MacReaderMorePopover: View {
                             .frame(height: 22)
                             .background(on ? cardBg : .clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                             .shadow(color: on ? .black.opacity(0.08) : .clear, radius: 1.5, y: 1)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(2)
+            .frame(width: 168)
+            .background(insetBg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 32)
+    }
+
+    private var tapTurnRow: some View {
+        let current = TapTurnZone.of(tapTurnZoneRaw)
+        return HStack(spacing: 8) {
+            Image(systemName: "hand.tap")
+                .font(.yy(size: 13, weight: .medium))
+                .foregroundStyle(ink2)
+                .frame(width: 16)
+            Text("点击翻页")
+                .font(.yy(size: 12.5, weight: .medium))
+                .foregroundStyle(ink)
+            Spacer(minLength: 4)
+            HStack(spacing: 2) {
+                ForEach(TapTurnZone.allCases, id: \.rawValue) { zone in
+                    let on = current == zone
+                    Button {
+                        PageTurnPrefs.setTapZone(zone)
+                    } label: {
+                        Text(zone.title)
+                            .font(.yy(size: 11, weight: .medium))
+                            .foregroundStyle(on ? ink : ink2)
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 22)
+                            .background(on ? cardBg : .clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .shadow(color: on && !einkOn ? .black.opacity(0.08) : .clear, radius: 1.5, y: 1)
                     }
                     .buttonStyle(.plain)
                 }

@@ -1732,7 +1732,7 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
         // Clean single click in outer 18% left/right zones turns pages.
         if (dist < 5 && PdfSelectionCard.Visibility != Visibility.Visible && e.KeyModifiers == VirtualKeyModifiers.None)
         {
-            var action = PdfPaging.DesktopTapAction(up.X, CanvasHost.ActualWidth);
+            var action = PdfPaging.DesktopTapAction(up.X, CanvasHost.ActualWidth, swapHorizontal: _library.Prefs.TapTurnSwap);
             if (action == PdfTapAction.Prev) TurnPage(forward: false);
             else if (action == PdfTapAction.Next) TurnPage(forward: true);
         }

@@ -553,6 +553,7 @@ fun ReadingPage(library: Library, push: (MePage) -> Unit) {
         app.yuyue.reader.PageTurnPrefs.TAP_ZONE_KEY,
         app.yuyue.reader.TapTurnZone.HORIZONTAL.key,
     )
+    val tapTurnSwap by rememberPref(app.yuyue.reader.PageTurnPrefs.TAP_SWAP_KEY, false)
     var pageTurnSound by rememberPref(app.yuyue.reader.PageTurnPrefs.SOUND_KEY, false)
     var pageTurnSoundStyleRaw by rememberPref(
         app.yuyue.reader.PageTurnPrefs.SOUND_STYLE_KEY,
@@ -805,6 +806,17 @@ fun ReadingPage(library: Library, push: (MePage) -> Unit) {
                             small = true,
                         )
                     })
+                }
+                if (app.yuyue.reader.TapTurnZone.of(tapTurnZoneRaw) != app.yuyue.reader.TapTurnZone.VERTICAL) {
+                    row {
+                        DetailSwitch(
+                            t("左右点击互换"),
+                            t("点击左侧翻到下一页，适合左手阅读"),
+                            tapTurnSwap,
+                        ) { next ->
+                            app.yuyue.reader.PageTurnPrefs.setTapSwap(next)
+                        }
+                    }
                 }
                 row {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

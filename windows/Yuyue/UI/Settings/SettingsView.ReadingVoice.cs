@@ -391,6 +391,44 @@ public sealed partial class SettingsView
         pageTurnSeg.Width = 236;
         PageBodyStack.Children.Add(new FluentSettingsCard("翻页动画", "滑动、覆盖、仿真或无动画", "sparkle", pageTurnSeg, dark: dark));
 
+        var tapSwapSw = new ToggleSwitch { IsOn = _library.Prefs.TapTurnSwap, MinWidth = 0 };
+        tapSwapSw.Toggled += (_, _) =>
+        {
+            _library.Prefs.TapTurnSwap = tapSwapSw.IsOn;
+            _library.SavePrefs();
+        };
+        var tapSwapCard = new FluentSettingsCard(
+            "左右点击互换",
+            "点击左侧翻到下一页，适合左手阅读",
+            "arrow-left-right",
+            tapSwapSw,
+            dark: dark)
+        {
+            Visibility = _library.Prefs.EffectiveTapTurnZone() != Yuyue.Reader.TapTurnZone.Vertical
+                ? Visibility.Visible
+                : Visibility.Collapsed,
+        };
+
+        var tapZoneSeg = YYChrome.MakeSegmentedBar(
+            [("horizontal", "左右"), ("vertical", "上下"), ("both", "上下左右")],
+            Yuyue.Reader.TapTurnZoneHelper.Key(_library.Prefs.EffectiveTapTurnZone()),
+            v =>
+            {
+                var nextZone = Yuyue.Reader.TapTurnZoneHelper.Parse(v);
+                _library.Prefs.SetTapTurnZone(nextZone);
+                _library.SavePrefs();
+                tapSwapCard.Visibility = nextZone != Yuyue.Reader.TapTurnZone.Vertical
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
+            },
+            dark,
+            fontSize: 12,
+            height: 30,
+            stretch: true);
+        tapZoneSeg.Width = 220;
+        PageBodyStack.Children.Add(new FluentSettingsCard("点击翻页", "选择在页面边缘点击翻页的区域", "tap-zone", tapZoneSeg, dark: dark));
+        PageBodyStack.Children.Add(tapSwapCard);
+
         // 翻页音效（1:1 对齐 macOS ReadingSettings：开关 + 6 内置声学预设/自定义音效网格 + 音量滑块）
         var sfxCard = new Border
         {

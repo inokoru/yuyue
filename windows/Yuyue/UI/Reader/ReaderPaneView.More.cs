@@ -349,6 +349,47 @@ public sealed partial class ReaderPaneView
 
         if (EffectiveLayoutMode == LayoutMode.Paginated)
         {
+            var tapSwapRow = ToggleRow("arrow-left-right", "左右点击互换", null, _library.Prefs.TapTurnSwap, on =>
+            {
+                _library.Prefs.TapTurnSwap = on;
+                _library.SavePrefs();
+            });
+            tapSwapRow.Visibility = _library.Prefs.EffectiveTapTurnZone() != TapTurnZone.Vertical
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+
+            var tapZoneRow = new Grid { ColumnSpacing = 8, Padding = new Thickness(8, 2, 0, 2), MinHeight = 34 };
+            tapZoneRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
+            tapZoneRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            tapZoneRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var tzIc = YYIcons.Make("tap-zone", 13.5, ThemeHelper.Brush(p.T2));
+            tzIc.VerticalAlignment = VerticalAlignment.Center;
+            tapZoneRow.Children.Add(tzIc);
+            var tzTb = new TextBlock { Text = L10n.T("点击翻页"), FontSize = 12.5, Foreground = ThemeHelper.Brush(p.T1), VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetColumn(tzTb, 1);
+            tapZoneRow.Children.Add(tzTb);
+            var tzSeg = YYChrome.MakeSegmentedBar(
+                [("horizontal", "左右"), ("vertical", "上下"), ("both", "上下左右")],
+                TapTurnZoneHelper.Key(_library.Prefs.EffectiveTapTurnZone()),
+                v =>
+                {
+                    var nextZone = TapTurnZoneHelper.Parse(v);
+                    _library.Prefs.SetTapTurnZone(nextZone);
+                    _library.SavePrefs();
+                    tapSwapRow.Visibility = nextZone != TapTurnZone.Vertical
+                        ? Visibility.Visible
+                        : Visibility.Collapsed;
+                },
+                dark,
+                fontSize: 11,
+                height: 26,
+                stretch: true);
+            tzSeg.Width = 172;
+            Grid.SetColumn(tzSeg, 2);
+            tapZoneRow.Children.Add(tzSeg);
+            root.Children.Add(tapZoneRow);
+            root.Children.Add(tapSwapRow);
+
             var soundPickerWrap = new Border
             {
                 Padding = new Thickness(8, 2, 4, 6),

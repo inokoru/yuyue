@@ -1150,7 +1150,7 @@ private fun PdfPagesHost(
         }
         val vp = latestViewport
         if (latestZoom <= 1.05f && vp.width > 0 && vp.height > 0) {
-            when (PageTurnPrefs.tapZone.action(vx.toDouble(), vy.toDouble(), vp.width.toDouble(), vp.height.toDouble(), rtl = false)) {
+            when (PageTurnPrefs.tapZone.action(vx.toDouble(), vy.toDouble(), vp.width.toDouble(), vp.height.toDouble(), rtl = false, swapHorizontal = PageTurnPrefs.tapSwap)) {
                 TapTurnAction.PREV -> {
                     if (model.turn(forward = false)) playTurnFeedback()
                     return

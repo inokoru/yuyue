@@ -134,6 +134,8 @@ public sealed class Win11RebuildTests : IDisposable
         Assert.Contains(SettingsSearchIndex.Search("空格"), e => e.PageId == "general");
         Assert.Contains(SettingsSearchIndex.Search("悬浮胶囊"), e => e.PageId == "reading");
         Assert.Contains(SettingsSearchIndex.Search("floating"), e => e.PageId == "reading");
+        Assert.Contains(SettingsSearchIndex.Search("左右点击互换"), e => e.PageId == "reading");
+        Assert.Contains(SettingsSearchIndex.Search("left hand"), e => e.PageId == "reading");
         Assert.Contains(SettingsSearchIndex.Search("webdav"), e => e.PageId == "sync");
         Assert.Contains(SettingsSearchIndex.Search("obsidian"), e => e.PageId == "export");
         Assert.Contains(SettingsSearchIndex.Search("kokoro"), e => e.PageId == "listening");

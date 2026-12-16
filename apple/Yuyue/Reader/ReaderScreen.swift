@@ -1671,9 +1671,11 @@ private struct PageTapHint: View {
     let paper: YYPaper
     var rtl: Bool = false
     @AppStorage(PageTurnPrefs.tapZoneKey) private var tapZoneRaw = TapTurnZone.horizontal.rawValue
+    @AppStorage(PageTurnPrefs.tapSwapKey) private var tapSwap = false
 
-    private var leftTitle: String { rtl ? String(localized: "下一页") : String(localized: "上一页") }
-    private var rightTitle: String { rtl ? String(localized: "上一页") : String(localized: "下一页") }
+    private var leftIsNext: Bool { rtl != tapSwap }
+    private var leftTitle: String { leftIsNext ? String(localized: "下一页") : String(localized: "上一页") }
+    private var rightTitle: String { leftIsNext ? String(localized: "上一页") : String(localized: "下一页") }
 
     var body: some View {
         Group {

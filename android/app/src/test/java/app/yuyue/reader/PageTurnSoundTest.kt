@@ -146,9 +146,27 @@ class PageTurnSoundTest {
         assertEquals(TapTurnAction.MENU, TapTurnZone.VERTICAL.action(500.0, 100.0, w, 0.0))
         assertEquals(TapTurnAction.MENU, TapTurnZone.HORIZONTAL.action(100.0, 100.0, 0.0, h))
 
-        // Switching tap-turn zone resets the tap-zone guide; re-selecting the same zone does not.
+        // Left-handed swap reverses horizontal tap zones while keeping vertical zones intact.
+        assertEquals(TapTurnAction.NEXT, TapTurnZone.HORIZONTAL.action(100.0, 1000.0, w, h, swapHorizontal = true))
+        assertEquals(TapTurnAction.PREV, TapTurnZone.HORIZONTAL.action(900.0, 1000.0, w, h, swapHorizontal = true))
+        assertEquals(TapTurnAction.MENU, TapTurnZone.HORIZONTAL.action(500.0, 1000.0, w, h, swapHorizontal = true))
+        assertEquals(TapTurnAction.NEXT, TapTurnZone.BOTH.action(100.0, 1000.0, w, h, swapHorizontal = true))
+        assertEquals(TapTurnAction.PREV, TapTurnZone.BOTH.action(900.0, 1000.0, w, h, swapHorizontal = true))
+        assertEquals(TapTurnAction.PREV, TapTurnZone.BOTH.action(500.0, 200.0, w, h, swapHorizontal = true))
+        assertEquals(TapTurnAction.NEXT, TapTurnZone.BOTH.action(500.0, 1800.0, w, h, swapHorizontal = true))
+        assertEquals(TapTurnAction.PREV, TapTurnZone.VERTICAL.action(500.0, 200.0, w, h, swapHorizontal = true))
+        assertEquals(TapTurnAction.NEXT, TapTurnZone.VERTICAL.action(500.0, 1800.0, w, h, swapHorizontal = true))
+
+        // Swapping in RTL vertical mode flips back to left = prev, right = next.
+        assertEquals(TapTurnAction.PREV, TapTurnZone.HORIZONTAL.action(100.0, 1000.0, w, h, rtl = true, swapHorizontal = true))
+        assertEquals(TapTurnAction.NEXT, TapTurnZone.HORIZONTAL.action(900.0, 1000.0, w, h, rtl = true, swapHorizontal = true))
+
+        // Switching tap-turn zone or swap preference resets the tap-zone guide only when changed.
         assertTrue(PageTurnPrefs.shouldResetTapHint(TapTurnZone.HORIZONTAL, TapTurnZone.VERTICAL))
         assertTrue(PageTurnPrefs.shouldResetTapHint(TapTurnZone.VERTICAL, TapTurnZone.BOTH))
         assertEquals(false, PageTurnPrefs.shouldResetTapHint(TapTurnZone.VERTICAL, TapTurnZone.VERTICAL))
+        assertTrue(PageTurnPrefs.shouldResetTapHint(false, true))
+        assertTrue(PageTurnPrefs.shouldResetTapHint(true, false))
+        assertEquals(false, PageTurnPrefs.shouldResetTapHint(true, true))
     }
 }

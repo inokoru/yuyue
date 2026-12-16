@@ -1111,6 +1111,28 @@ struct WalkthroughRegressionTests {
         #expect(TapTurnZone.both.action(x: 500, y: 200, width: 1000, height: 2000, rtl: true) == .prev)
         #expect(TapTurnZone.both.action(x: 500, y: 1800, width: 1000, height: 2000, rtl: true) == .next)
 
+        // Left-handed swap reverses horizontal tap zones while keeping vertical zones intact
+        #expect(TapTurnZone.horizontal.action(x: 100, y: 1000, width: 1000, height: 2000, swapHorizontal: true) == .next)
+        #expect(TapTurnZone.horizontal.action(x: 900, y: 1000, width: 1000, height: 2000, swapHorizontal: true) == .prev)
+        #expect(TapTurnZone.horizontal.action(x: 500, y: 1000, width: 1000, height: 2000, swapHorizontal: true) == .menu)
+        #expect(TapTurnZone.both.action(x: 100, y: 1000, width: 1000, height: 2000, swapHorizontal: true) == .next)
+        #expect(TapTurnZone.both.action(x: 900, y: 1000, width: 1000, height: 2000, swapHorizontal: true) == .prev)
+        #expect(TapTurnZone.both.action(x: 500, y: 200, width: 1000, height: 2000, swapHorizontal: true) == .prev)
+        #expect(TapTurnZone.both.action(x: 500, y: 1800, width: 1000, height: 2000, swapHorizontal: true) == .next)
+        #expect(TapTurnZone.vertical.action(x: 500, y: 200, width: 1000, height: 2000, swapHorizontal: true) == .prev)
+        #expect(TapTurnZone.vertical.action(x: 500, y: 1800, width: 1000, height: 2000, swapHorizontal: true) == .next)
+
+        // Swapping in RTL vertical mode flips back to left = prev, right = next
+        #expect(TapTurnZone.horizontal.action(x: 100, y: 1000, width: 1000, height: 2000, rtl: true, swapHorizontal: true) == .prev)
+        #expect(TapTurnZone.horizontal.action(x: 900, y: 1000, width: 1000, height: 2000, rtl: true, swapHorizontal: true) == .next)
+
+        // Desktop PDF edge clicks honor left/right swap
+        #expect(PdfPaging.desktopTapAction(x: 100, width: 1000, swapHorizontal: false) == .prev)
+        #expect(PdfPaging.desktopTapAction(x: 900, width: 1000, swapHorizontal: false) == .next)
+        #expect(PdfPaging.desktopTapAction(x: 100, width: 1000, swapHorizontal: true) == .next)
+        #expect(PdfPaging.desktopTapAction(x: 900, width: 1000, swapHorizontal: true) == .prev)
+        #expect(PdfPaging.desktopTapAction(x: 500, width: 1000, swapHorizontal: true) == .menu)
+
         let suite = "yuyue.tapTurnZone.test.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -1119,6 +1141,13 @@ struct WalkthroughRegressionTests {
         #expect(defaults.bool(forKey: PageTurnPrefs.tapHintShownKey) == true)
         PageTurnPrefs.setTapZone(.vertical, defaults: defaults)
         #expect(defaults.string(forKey: PageTurnPrefs.tapZoneKey) == TapTurnZone.vertical.rawValue)
+        #expect(defaults.bool(forKey: PageTurnPrefs.tapHintShownKey) == false)
+
+        defaults.set(true, forKey: PageTurnPrefs.tapHintShownKey)
+        PageTurnPrefs.setTapSwap(false, defaults: defaults)
+        #expect(defaults.bool(forKey: PageTurnPrefs.tapHintShownKey) == true)
+        PageTurnPrefs.setTapSwap(true, defaults: defaults)
+        #expect(defaults.bool(forKey: PageTurnPrefs.tapSwapKey) == true)
         #expect(defaults.bool(forKey: PageTurnPrefs.tapHintShownKey) == false)
     }
 

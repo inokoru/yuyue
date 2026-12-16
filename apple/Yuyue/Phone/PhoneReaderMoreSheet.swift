@@ -28,6 +28,7 @@ struct PhoneReaderMoreSheet: View {
     @AppStorage(ReaderBrightness.eyeCareKey) private var eyeCare = false
     @AppStorage(PageTurnPrefs.key) private var pageTurnRaw = PageTurn.slide.rawValue
     @AppStorage(PageTurnPrefs.tapZoneKey) private var tapTurnZoneRaw = TapTurnZone.horizontal.rawValue
+    @AppStorage(PageTurnPrefs.tapSwapKey) private var tapTurnSwap = false
     @AppStorage(PageTurnPrefs.soundKey) private var pageTurnSound = false
     @AppStorage(PageTurnPrefs.soundStyleKey) private var pageTurnSoundStyleRaw = PageTurnSoundStyle.softPaper.rawValue
     @AppStorage(PageTurnPrefs.hapticKey) private var pageTurnHaptic = false
@@ -63,7 +64,8 @@ struct PhoneReaderMoreSheet: View {
         let toggleRows = (toggleCount + 1) / 2
         let coreHeight: CGFloat = CGFloat(toggleRows) * 60 + 114
         let translateExtra: CGFloat = showTranslate ? (model.translateNotice != nil ? 86 : 54) : 0
-        let turnExtra: CGFloat = showTurn ? (einkOn ? 54 : (pageTurnSound ? 254 : 100)) : 0
+        let tapSwapExtra: CGFloat = TapTurnZone.of(tapTurnZoneRaw) == .vertical ? 0 : 48
+        let turnExtra: CGFloat = showTurn ? ((einkOn ? 54 : (pageTurnSound ? 254 : 100)) + tapSwapExtra) : 0
         let headerAndFooter: CGFloat = einkOn ? 190 : 244
         return headerAndFooter + foldedExtra + coreHeight + translateExtra + turnExtra
     }
@@ -1047,6 +1049,43 @@ struct PhoneReaderMoreSheet: View {
             .padding(.horizontal, 8)
             .frame(height: 44)
 
+            if currentTapZone != .vertical {
+                Rectangle()
+                    .fill(borderColor)
+                    .frame(height: 0.5)
+                    .padding(.horizontal, 10)
+                Button {
+                    PageTurnPrefs.setTapSwap(!tapTurnSwap)
+                } label: {
+                    HStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("左右点击互换")
+                                .font(.yy(size: 12, weight: .medium))
+                                .foregroundStyle(ink)
+                            Text("点击左侧翻到下一页，适合左手阅读")
+                                .font(.yy(size: 10))
+                                .foregroundStyle(ink2)
+                        }
+                        .padding(.leading, 4)
+                        Spacer(minLength: 8)
+                        MoreMiniSwitch(
+                            isOn: tapTurnSwap,
+                            onTrack: switchOnTrack,
+                            onKnob: switchOnKnob,
+                            offTrack: switchOffTrack
+                        )
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 8)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text("左右点击互换"))
+                .accessibilityValue(Text(tapTurnSwap ? "已开启" : "已关闭"))
+                .transition(.opacity)
+            }
+
             if !einkOn, pageTurnSound {
                 Rectangle()
                     .fill(borderColor)
@@ -1084,6 +1123,7 @@ struct PhoneReaderMoreSheet: View {
         .background(cardBg, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).strokeBorder(borderColor, lineWidth: strokeWidth))
         .animation(YYMotion.standard, value: pageTurnSound)
+        .animation(YYMotion.standard, value: currentTapZone == .vertical)
     }
 
     // MARK: 4. Bookstore Tool Footer Cards

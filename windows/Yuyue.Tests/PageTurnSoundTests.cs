@@ -150,4 +150,73 @@ public sealed class PageTurnSoundTests
         Assert.Equal("softPaper", prefs.PageTurnSoundStyle);
         Assert.Equal(0.60, prefs.PageTurnSoundVolume, precision: 3);
     }
+
+    [Fact]
+    public void TapTurnZone_RoutesRegionsRtlAndLeftHandedSwap()
+    {
+        const double w = 1000.0;
+        const double h = 2000.0;
+
+        Assert.Equal(TapTurnZone.Horizontal, TapTurnZoneHelper.Parse(null));
+        Assert.Equal(TapTurnZone.Horizontal, TapTurnZoneHelper.Parse("unknown"));
+        Assert.Equal(TapTurnZone.Vertical, TapTurnZoneHelper.Parse("vertical"));
+        Assert.Equal(TapTurnZone.Both, TapTurnZoneHelper.Parse("both"));
+        Assert.Equal("horizontal", TapTurnZoneHelper.Key(TapTurnZone.Horizontal));
+        Assert.Equal("vertical", TapTurnZoneHelper.Key(TapTurnZone.Vertical));
+        Assert.Equal("both", TapTurnZoneHelper.Key(TapTurnZone.Both));
+
+        // Default horizontal desktop edge zones (16% left / right).
+        Assert.Equal(TapTurnAction.Prev, TapTurnZoneHelper.ResolveAction(TapTurnZone.Horizontal, 100, 1000, w, h));
+        Assert.Equal(TapTurnAction.Next, TapTurnZoneHelper.ResolveAction(TapTurnZone.Horizontal, 900, 1000, w, h));
+        Assert.Equal(TapTurnAction.Menu, TapTurnZoneHelper.ResolveAction(TapTurnZone.Horizontal, 500, 100, w, h));
+
+        // Vertical zones.
+        Assert.Equal(TapTurnAction.Prev, TapTurnZoneHelper.ResolveAction(TapTurnZone.Vertical, 500, 200, w, h));
+        Assert.Equal(TapTurnAction.Next, TapTurnZoneHelper.ResolveAction(TapTurnZone.Vertical, 500, 1800, w, h));
+        Assert.Equal(TapTurnAction.Menu, TapTurnZoneHelper.ResolveAction(TapTurnZone.Vertical, 100, 1000, w, h));
+
+        // Both zones.
+        Assert.Equal(TapTurnAction.Prev, TapTurnZoneHelper.ResolveAction(TapTurnZone.Both, 100, 1000, w, h));
+        Assert.Equal(TapTurnAction.Next, TapTurnZoneHelper.ResolveAction(TapTurnZone.Both, 900, 1000, w, h));
+        Assert.Equal(TapTurnAction.Prev, TapTurnZoneHelper.ResolveAction(TapTurnZone.Both, 500, 200, w, h));
+        Assert.Equal(TapTurnAction.Next, TapTurnZoneHelper.ResolveAction(TapTurnZone.Both, 500, 1800, w, h));
+        Assert.Equal(TapTurnAction.Menu, TapTurnZoneHelper.ResolveAction(TapTurnZone.Both, 500, 1000, w, h));
+
+        // Left-handed swap reverses left/right while preserving top/bottom.
+        Assert.Equal(TapTurnAction.Next, TapTurnZoneHelper.ResolveAction(TapTurnZone.Horizontal, 100, 1000, w, h, swapHorizontal: true));
+        Assert.Equal(TapTurnAction.Prev, TapTurnZoneHelper.ResolveAction(TapTurnZone.Horizontal, 900, 1000, w, h, swapHorizontal: true));
+        Assert.Equal(TapTurnAction.Next, TapTurnZoneHelper.ResolveAction(TapTurnZone.Both, 100, 1000, w, h, swapHorizontal: true));
+        Assert.Equal(TapTurnAction.Prev, TapTurnZoneHelper.ResolveAction(TapTurnZone.Both, 900, 1000, w, h, swapHorizontal: true));
+        Assert.Equal(TapTurnAction.Prev, TapTurnZoneHelper.ResolveAction(TapTurnZone.Both, 500, 200, w, h, swapHorizontal: true));
+        Assert.Equal(TapTurnAction.Next, TapTurnZoneHelper.ResolveAction(TapTurnZone.Both, 500, 1800, w, h, swapHorizontal: true));
+        Assert.Equal(TapTurnAction.Prev, TapTurnZoneHelper.ResolveAction(TapTurnZone.Vertical, 500, 200, w, h, swapHorizontal: true));
+        Assert.Equal(TapTurnAction.Next, TapTurnZoneHelper.ResolveAction(TapTurnZone.Vertical, 500, 1800, w, h, swapHorizontal: true));
+
+        // RTL vertical writing mirrors horizontal sides; swapping flips them back.
+        Assert.Equal(TapTurnAction.Next, TapTurnZoneHelper.ResolveAction(TapTurnZone.Horizontal, 100, 1000, w, h, rtl: true));
+        Assert.Equal(TapTurnAction.Prev, TapTurnZoneHelper.ResolveAction(TapTurnZone.Horizontal, 900, 1000, w, h, rtl: true));
+        Assert.Equal(TapTurnAction.Prev, TapTurnZoneHelper.ResolveAction(TapTurnZone.Horizontal, 100, 1000, w, h, rtl: true, swapHorizontal: true));
+        Assert.Equal(TapTurnAction.Next, TapTurnZoneHelper.ResolveAction(TapTurnZone.Horizontal, 900, 1000, w, h, rtl: true, swapHorizontal: true));
+
+        // Degenerate dimensions remain safe.
+        Assert.Equal(TapTurnAction.Menu, TapTurnZoneHelper.ResolveAction(TapTurnZone.Horizontal, 100, 100, 0, h));
+        Assert.Equal(TapTurnAction.Menu, TapTurnZoneHelper.ResolveAction(TapTurnZone.Vertical, 500, 100, w, 0));
+
+        // Desktop PDF edge clicks honor left/right swap.
+        Assert.Equal(Yuyue.Pdf.PdfTapAction.Prev, Yuyue.Pdf.PdfPaging.DesktopTapAction(100, w, swapHorizontal: false));
+        Assert.Equal(Yuyue.Pdf.PdfTapAction.Next, Yuyue.Pdf.PdfPaging.DesktopTapAction(900, w, swapHorizontal: false));
+        Assert.Equal(Yuyue.Pdf.PdfTapAction.Next, Yuyue.Pdf.PdfPaging.DesktopTapAction(100, w, swapHorizontal: true));
+        Assert.Equal(Yuyue.Pdf.PdfTapAction.Prev, Yuyue.Pdf.PdfPaging.DesktopTapAction(900, w, swapHorizontal: true));
+        Assert.Equal(Yuyue.Pdf.PdfTapAction.None, Yuyue.Pdf.PdfPaging.DesktopTapAction(500, w, swapHorizontal: true));
+
+        // DevicePrefs defaults & setters.
+        var prefs = new DevicePrefs();
+        Assert.Equal(TapTurnZone.Horizontal, prefs.EffectiveTapTurnZone());
+        Assert.False(prefs.TapTurnSwap);
+        prefs.SetTapTurnZone(TapTurnZone.Both);
+        prefs.TapTurnSwap = true;
+        Assert.Equal("both", prefs.TapTurnZone);
+        Assert.Equal(TapTurnZone.Both, prefs.EffectiveTapTurnZone());
+        Assert.True(prefs.TapTurnSwap);
+    }
 }

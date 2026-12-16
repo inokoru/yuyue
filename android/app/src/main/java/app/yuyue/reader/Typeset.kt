@@ -231,6 +231,7 @@ private fun More(model: ReaderModel, back: () -> Unit) {
     val s = model.settings
     var pageTurnRaw by rememberPref(PageTurnPrefs.KEY, PageTurn.SLIDE.key)
     val tapTurnZoneRaw by rememberPref(PageTurnPrefs.TAP_ZONE_KEY, TapTurnZone.HORIZONTAL.key)
+    val tapTurnSwap by rememberPref(PageTurnPrefs.TAP_SWAP_KEY, false)
     var pageTurnSound by rememberPref(PageTurnPrefs.SOUND_KEY, false)
     var pageTurnSoundStyleRaw by rememberPref(PageTurnPrefs.SOUND_STYLE_KEY, PageTurnSoundStyle.SOFT_PAPER.key)
     var pageTurnHaptic by rememberPref(PageTurnPrefs.HAPTIC_KEY, false)
@@ -295,6 +296,11 @@ private fun More(model: ReaderModel, back: () -> Unit) {
                 small = true,
                 modifier = Modifier.widthIn(min = 196.dp),
             )
+        }
+        if (TapTurnZone.of(tapTurnZoneRaw) != TapTurnZone.VERTICAL) {
+            SwitchRow(t("左右点击互换"), tapTurnSwap) { next ->
+                PageTurnPrefs.setTapSwap(next)
+            }
         }
         SwitchRow(t("翻页音效"), pageTurnSound) { next ->
             pageTurnSound = next

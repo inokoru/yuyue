@@ -2749,6 +2749,32 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
                     },
                     dark, fontSize: 11.5, height: 28, stretch: true)));
 
+                var typoTapSwapSw = new ToggleSwitch { IsOn = _library.Prefs.TapTurnSwap };
+                typoTapSwapSw.Toggled += (_, _) =>
+                {
+                    _library.Prefs.TapTurnSwap = typoTapSwapSw.IsOn;
+                    _library.SavePrefs();
+                };
+                var typoTapSwapRow = MakeOptionRow("左右点击互换", typoTapSwapSw);
+                typoTapSwapRow.Visibility = _library.Prefs.EffectiveTapTurnZone() != TapTurnZone.Vertical
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
+
+                root.Children.Add(MakeOptionRow("点击翻页", YYChrome.MakeSegmentedBar(
+                    [("horizontal", "左右"), ("vertical", "上下"), ("both", "上下左右")],
+                    TapTurnZoneHelper.Key(_library.Prefs.EffectiveTapTurnZone()),
+                    v =>
+                    {
+                        var nextZone = TapTurnZoneHelper.Parse(v);
+                        _library.Prefs.SetTapTurnZone(nextZone);
+                        _library.SavePrefs();
+                        typoTapSwapRow.Visibility = nextZone != TapTurnZone.Vertical
+                            ? Visibility.Visible
+                            : Visibility.Collapsed;
+                    },
+                    dark, fontSize: 11.5, height: 28, stretch: true)));
+                root.Children.Add(typoTapSwapRow);
+
                 var typoSfxPickerWrap = new Border
                 {
                     Padding = new Thickness(0, 2, 0, 2),

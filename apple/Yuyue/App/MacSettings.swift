@@ -346,7 +346,7 @@ struct MacSettings: View {
             NotesFocus.shared.target = .flomo
         case .notesXinzhi:
             NotesFocus.shared.target = .xinzhi
-        case .readingPageTurnAnimation, .readingPageTurnSound:
+        case .readingPageTurnAnimation, .readingTapTurnZone, .readingPageTurnSound:
             let readerMode = (try? library.core.readerSettings().mode) ?? .paginated
             if readerMode != .paginated {
                 targetAnchor = .readingLayoutMode
@@ -1566,6 +1566,8 @@ private struct ReadingSettings: View {
     @State private var defaultScript: Script?
     @AppStorage("reader.twoColumns") private var twoColumns = true
     @AppStorage(PageTurnPrefs.key) private var pageTurnRaw = PageTurn.slide.rawValue
+    @AppStorage(PageTurnPrefs.tapZoneKey) private var tapTurnZoneRaw = TapTurnZone.horizontal.rawValue
+    @AppStorage(PageTurnPrefs.tapSwapKey) private var tapTurnSwap = false
     @AppStorage(PageTurnPrefs.soundKey) private var pageTurnSound = false
     @AppStorage(PageTurnPrefs.soundStyleKey) private var pageTurnSoundStyleRaw = PageTurnSoundStyle.softPaper.rawValue
     @AppStorage(ImmersivePrefs.lineKey) private var immersiveLine = true
@@ -1755,6 +1757,22 @@ private struct ReadingSettings: View {
                         .frame(minWidth: 224).fixedSize()
                     }
                     .settingsAnchor(.readingPageTurnAnimation)
+                    SettingsRow(String(localized: "点击翻页"), stackWhenNarrow: true) {
+                        YYSegments(
+                            items: TapTurnZone.allCases.map { ($0, $0.title) },
+                            selection: Binding(get: { TapTurnZone.of(tapTurnZoneRaw) }, set: { PageTurnPrefs.setTapZone($0) }),
+                            small: true
+                        )
+                        .frame(minWidth: 196).fixedSize()
+                    }
+                    .settingsAnchor(.readingTapTurnZone)
+                    if TapTurnZone.of(tapTurnZoneRaw) != .vertical {
+                        SettingsRow(String(localized: "左右点击互换"), detail: String(localized: "点击左侧翻到下一页，适合左手阅读")) {
+                            SettingsSwitch(
+                                isOn: Binding(get: { tapTurnSwap }, set: { PageTurnPrefs.setTapSwap($0) })
+                            )
+                        }
+                    }
                     VStack(alignment: .leading, spacing: 10) {
                         SettingsRow(String(localized: "翻页音效"), detail: String(localized: "手动翻页时播放，朗读时自动静音")) {
                             SettingsSwitch(

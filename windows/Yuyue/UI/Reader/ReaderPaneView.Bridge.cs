@@ -1076,17 +1076,26 @@ public sealed partial class ReaderPaneView
                         StartListenFromSentence(stepTapSentence);
                         break;
                     }
-                    if (msg.X is double tx && BookStage.ActualWidth > 0 && EffectiveLayoutMode == LayoutMode.Paginated)
+                    if (msg.X is double tx && EffectiveLayoutMode == LayoutMode.Paginated)
                     {
-                        if (tx < BookStage.ActualWidth * 0.16)
+                        double stageW = msg.Width is double mw && mw > 0 ? mw : BookStage.ActualWidth;
+                        double stageH = msg.Height is double mh && mh > 0 ? mh : BookStage.ActualHeight;
+                        double ty = msg.Y ?? stageH * 0.5;
+                        switch (TapTurnZoneHelper.ResolveAction(
+                            _library.Prefs.EffectiveTapTurnZone(),
+                            tx,
+                            ty,
+                            stageW,
+                            stageH,
+                            rtl: IsVertical,
+                            swapHorizontal: _library.Prefs.TapTurnSwap))
                         {
-                            if (IsVertical) await NextPageOrSectionAsync();
-                            else await PrevPageOrSectionAsync();
-                        }
-                        else if (tx > BookStage.ActualWidth * 0.84)
-                        {
-                            if (IsVertical) await PrevPageOrSectionAsync();
-                            else await NextPageOrSectionAsync();
+                            case TapTurnAction.Prev:
+                                await PrevPageOrSectionAsync();
+                                break;
+                            case TapTurnAction.Next:
+                                await NextPageOrSectionAsync();
+                                break;
                         }
                     }
                     break;

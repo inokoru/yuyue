@@ -1994,7 +1994,14 @@ extension ReaderModel: ReaderPagerDelegate {
         // Outer zones turn pages according to user's tap-turn preference; center brings up controls.
         let x = m.x ?? 0, y = m.y ?? 0, width = m.width ?? 0, height = m.height ?? 0
         if effectiveMode == .paginated {
-            switch PageTurnPrefs.tapZone.action(x: x, y: y, width: width, height: height, rtl: isVertical) {
+            switch PageTurnPrefs.tapZone.action(
+                x: x,
+                y: y,
+                width: width,
+                height: height,
+                rtl: isVertical,
+                swapHorizontal: PageTurnPrefs.tapSwap
+            ) {
             case .prev: return turn(forward: false)
             case .next: return turn(forward: true)
             case .menu: break

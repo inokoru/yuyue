@@ -37,6 +37,7 @@ enum SettingsAnchor: String, CaseIterable, Hashable, Identifiable, Sendable {
     case readingWritingDirection
     case readingLayoutMode
     case readingPageTurnAnimation
+    case readingTapTurnZone
     case readingPageTurnSound
     case readingTwoColumns
     case readingCapsulePinned
@@ -129,7 +130,7 @@ enum SettingsAnchor: String, CaseIterable, Hashable, Identifiable, Sendable {
              .appearanceShelfStyle, .appearanceWoodLedge, .appearanceLiquidGlass:
             .appearance
         case .readingPaper, .readingFont, .readingFontSize, .readingScript, .readingLineHeight, .readingMargin, .readingWritingDirection, .readingLayoutMode,
-             .readingPageTurnAnimation, .readingPageTurnSound, .readingTwoColumns, .readingCapsulePinned, .readingJustify,
+             .readingPageTurnAnimation, .readingTapTurnZone, .readingPageTurnSound, .readingTwoColumns, .readingCapsulePinned, .readingJustify,
              .readingIndent, .readingCompressPunctuation, .readingColorRules, .readingImmersiveShortcut, .readingImmersiveAlways,
              .readingImmersiveLine, .readingImmersiveMarks, .readingImmersiveHints, .readingImmersiveStill,
              .readingFocusMode:
@@ -463,6 +464,14 @@ enum SettingsSearchIndex {
                 detail: String(localized: "滑动、覆盖、仿真或无动画"),
                 section: nil,
                 keywords: ["page turn", "animation", "slide", "cover", "curl", "simulation", "翻页动画", "滑动", "覆盖", "仿真", "仿真翻页", "无动画"],
+                isPopular: false
+            ),
+            SettingsSearchItem(
+                anchor: .readingTapTurnZone,
+                title: String(localized: "点击翻页"),
+                detail: String(localized: "左右、上下点击翻页区域与左右点击互换"),
+                section: nil,
+                keywords: ["tap", "tap zone", "left hand", "swap", "reverse", "点击翻页", "翻页区域", "左右", "上下", "上下左右", "左右点击互换", "左右互换", "左手", "左手模式", "左侧下一页"],
                 isPopular: false
             ),
             SettingsSearchItem(

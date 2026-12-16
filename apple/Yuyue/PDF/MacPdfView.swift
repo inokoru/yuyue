@@ -895,7 +895,7 @@ final class MarkingPDFView: PDFView {
                 return
             }
         }
-        switch PdfPaging.desktopTapAction(x: upPoint.x, width: bounds.width) {
+        switch PdfPaging.desktopTapAction(x: upPoint.x, width: bounds.width, swapHorizontal: PageTurnPrefs.tapSwap) {
         case .prev: performManualTurn(forward: false)
         case .next: performManualTurn(forward: true)
         case .menu: break

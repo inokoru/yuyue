@@ -40,6 +40,7 @@ public static class SettingsSearchIndex
         new("reading", "阅读", "翻页方式与宽窗口双栏", "左右翻页、上下滚动与宽窗口下双栏显示", "paginated scroll column 分页 滚动 双页 单页 双栏 单栏"),
         new("reading", "阅读", "底部控制栏与悬浮胶囊", "悬浮胶囊自动隐藏、锁定底部胶囊或切回经典固定底栏", "floating capsule pill bottom bar docked statusbar pin 悬浮 胶囊 底栏 底部 控制栏 自动隐藏 常驻 固定 锁定"),
         new("reading", "阅读", "翻页动画", "滑动、覆盖、仿真或无动画", "page turn animation slide cover curl simulation immersive 翻页 动画 滑动 覆盖 仿真 仿真翻页 无动画 沉浸"),
+        new("reading", "阅读", "点击翻页", "左右、上下点击翻页区域与左右点击互换", "tap turn zone left hand swap reverse horizontal vertical 点击翻页 翻页区域 左右 上下 上下左右 左右点击互换 左右互换 左手 左手模式 左侧下一页"),
         new("reading", "阅读", "翻页音效与自定义音色", "6 种仿真翻纸与案头音效，支持音量调节、麦克风实录与导入音频", "page turn sound sfx audio volume custom paper 翻页 音效 音色 音量 自定义 轻纸 脆页 宣纸 精装 轻叩 滴墨"),
         new("reading", "阅读", "着色规则", "按符号包裹（如“”、《》）、指定词句或正则给正文上色", "color rules highlight quote dialogue regex 着色 规则 引号 对话 书名 颜色 高亮 变色"),
         new("reading", "阅读", "替换规则", "按词句或正则净化正文，或只改朗读读音（支持导入 JSON）", "replace rules purify regex speech pronunciation legado 替换 规则 净化 正则 朗读 读音 导入"),

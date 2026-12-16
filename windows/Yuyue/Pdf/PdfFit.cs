@@ -64,11 +64,13 @@ public static class PdfPaging
         return PagesInSpread(nextSpread, pageCount, twoUp)[0];
     }
 
-    public static PdfTapAction DesktopTapAction(double x, double width)
+    public static PdfTapAction DesktopTapAction(double x, double width, bool swapHorizontal = false)
     {
         if (width <= 0) return PdfTapAction.None;
-        if (x < width * 0.18) return PdfTapAction.Prev;
-        if (x > width * 0.82) return PdfTapAction.Next;
+        PdfTapAction leftAction = swapHorizontal ? PdfTapAction.Next : PdfTapAction.Prev;
+        PdfTapAction rightAction = swapHorizontal ? PdfTapAction.Prev : PdfTapAction.Next;
+        if (x < width * 0.18) return leftAction;
+        if (x > width * 0.82) return rightAction;
         return PdfTapAction.None;
     }
 }

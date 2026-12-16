@@ -524,6 +524,7 @@ struct PhoneReading: View {
     @AppStorage(EInk.key) private var einkOn = false
     @AppStorage(PageTurnPrefs.key) private var pageTurnRaw = PageTurn.slide.rawValue
     @AppStorage(PageTurnPrefs.tapZoneKey) private var tapTurnZoneRaw = TapTurnZone.horizontal.rawValue
+    @AppStorage(PageTurnPrefs.tapSwapKey) private var tapTurnSwap = false
     @AppStorage(PageTurnPrefs.soundKey) private var pageTurnSound = false
     @AppStorage(PageTurnPrefs.soundStyleKey) private var pageTurnSoundStyleRaw = PageTurnSoundStyle.softPaper.rawValue
     @AppStorage(PageTurnPrefs.hapticKey) private var pageTurnHaptic = false
@@ -724,6 +725,20 @@ struct PhoneReading: View {
                             small: true
                         )
                         .fixedSize()
+                    }
+                    if TapTurnZone.of(tapTurnZoneRaw) != .vertical {
+                        HStack(spacing: YYUI.s(10)) {
+                            VStack(alignment: .leading, spacing: YYUI.s(1)) {
+                                Text("左右点击互换").font(YYUI.font(11.5)).foregroundStyle(YYColor.t1)
+                                Text("点击左侧翻到下一页，适合左手阅读").font(YYUI.font(10)).foregroundStyle(YYColor.t3)
+                            }
+                            Spacer(minLength: YYUI.s(8))
+                            YYSwitch(
+                                isOn: Binding(get: { tapTurnSwap }, set: { PageTurnPrefs.setTapSwap($0) }),
+                                label: String(localized: "左右点击互换")
+                            )
+                        }
+                        .padding(.vertical, YYUI.s(8))
                     }
                     VStack(alignment: .leading, spacing: YYUI.s(8)) {
                         HStack(spacing: YYUI.s(10)) {

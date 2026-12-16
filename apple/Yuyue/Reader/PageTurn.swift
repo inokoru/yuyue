@@ -41,10 +41,18 @@ nonisolated enum TapTurnZone: String, CaseIterable, Hashable, Sendable {
         }
     }
 
-    func action(x: Double, y: Double, width: Double, height: Double, rtl: Bool = false) -> TapTurnAction {
+    func action(
+        x: Double,
+        y: Double,
+        width: Double,
+        height: Double,
+        rtl: Bool = false,
+        swapHorizontal: Bool = false
+    ) -> TapTurnAction {
         guard width > 0 else { return .menu }
-        let leftAction: TapTurnAction = rtl ? .next : .prev
-        let rightAction: TapTurnAction = rtl ? .prev : .next
+        let leftIsNext = rtl != swapHorizontal
+        let leftAction: TapTurnAction = leftIsNext ? .next : .prev
+        let rightAction: TapTurnAction = leftIsNext ? .prev : .next
         switch self {
         case .horizontal:
             if x < width * 0.3 { return leftAction }
@@ -162,6 +170,7 @@ nonisolated enum CustomSoundError: Error {
 enum PageTurnPrefs {
     static let key = "reader.pageTurn"
     static let tapZoneKey = "reader.tapTurnZone"
+    static let tapSwapKey = "reader.tapTurnSwap"
     static let tapHintShownKey = "reader.tapHintShown"
     static let soundKey = "reader.pageTurnSound"
     static let soundStyleKey = "reader.pageTurnSoundStyle"
@@ -183,6 +192,18 @@ enum PageTurnPrefs {
         let previous = TapTurnZone.of(defaults.string(forKey: tapZoneKey))
         defaults.set(zone.rawValue, forKey: tapZoneKey)
         if previous != zone {
+            defaults.set(false, forKey: tapHintShownKey)
+        }
+    }
+
+    static var tapSwap: Bool {
+        UserDefaults.standard.bool(forKey: tapSwapKey)
+    }
+
+    static func setTapSwap(_ swap: Bool, defaults: UserDefaults = .standard) {
+        let previous = defaults.bool(forKey: tapSwapKey)
+        defaults.set(swap, forKey: tapSwapKey)
+        if previous != swap {
             defaults.set(false, forKey: tapHintShownKey)
         }
     }

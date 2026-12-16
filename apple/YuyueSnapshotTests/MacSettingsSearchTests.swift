@@ -61,6 +61,7 @@ struct MacSettingsSearchTests {
         ("mdx", SettingsAnchor.foreignMDict),
         ("deepseek", SettingsAnchor.companionProviders),
         ("privacy", SettingsAnchor.aboutPrivacy),
+        ("left hand", SettingsAnchor.readingTapTurnZone),
     ])
     func `english keywords find corresponding settings`(query: String, expected: SettingsAnchor) {
         let items = SettingsSearchIndex.allItems(liquidGlassSupported: true)
