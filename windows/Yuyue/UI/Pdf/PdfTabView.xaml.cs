@@ -6,8 +6,10 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Data.Pdf;
+using Windows.Foundation;
 using Windows.Storage;
 using Windows.Storage.Streams;
 using Windows.System;
@@ -71,12 +73,23 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
     private double[] _scrollPageHeights = [];
     private readonly HashSet<int> _renderedScrollPages = [];
     private readonly HashSet<int> _renderingScrollPages = [];
-    private PdfFit _fit;
+    private PdfFit? _preferredFit;
+    private PdfFit EffectiveFit => _preferredFit ?? (IsPagedMode ? PdfFit.Page : PdfFit.Width);
+    private bool IsPagedMode => _layoutMode is "single" or "double";
     private readonly DispatcherTimer _resizeTimer = new() { Interval = System.TimeSpan.FromMilliseconds(140) };
     private int _renderSeq;
     private int _scrollRenderGen;
+    private int _pendingTurnDirection; // +1 forward, -1 backward, 0 direct jump
+    private long _lastWheelTurnTick;
     private bool _suppressScrollTracking;
     private long _suppressScrollUntilTick;
+    private readonly PointerEventHandler _scrollerPointerPressedHandler;
+    private readonly PointerEventHandler _scrollerPointerReleasedHandler;
+    private Point? _backdropPointerDownInHost;
+    private uint _backdropPointerId;
+    private bool _backdropPointerIsTouch;
+    private bool _suppressedBackdropTurnOnDown;
+    private long _overlayHandledPagedClickTick;
 
     private bool IsEffectiveDark => _nightMode || ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
 
@@ -157,8 +170,12 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
 
         string rawLayout = _library.Prefs.PdfBookLayouts.TryGetValue(bookId, out var savedLay) ? savedLay : "scroll";
         _layoutMode = NormalizeLayoutMode(rawLayout);
-        if (_library.Prefs.PdfBookFits.TryGetValue(bookId, out var savedFit))
-            Enum.TryParse(savedFit, out _fit);
+        if (_library.Prefs.PdfBookFits.TryGetValue(bookId, out var savedFit) && Enum.TryParse(savedFit, out PdfFit parsedFit))
+            _preferredFit = parsedFit;
+        _scrollerPointerPressedHandler = new PointerEventHandler(PdfScroller_PointerPressed);
+        _scrollerPointerReleasedHandler = new PointerEventHandler(PdfScroller_PointerReleased);
+        PdfScroller.AddHandler(UIElement.PointerPressedEvent, _scrollerPointerPressedHandler, handledEventsToo: true);
+        PdfScroller.AddHandler(UIElement.PointerReleasedEvent, _scrollerPointerReleasedHandler, handledEventsToo: true);
         _resizeTimer.Tick += (_, _) =>
         {
             _resizeTimer.Stop();
@@ -569,10 +586,29 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
     private double DisplayWidth(double aspect)
     {
         var padding = PagesStack.Padding;
-        int columns = _layoutMode == "double" && _currentPage + 1 < _pageCount ? 2 : 1;
-        return _zoom * PdfViewport.PageWidth(_fit,
+        int columns = _layoutMode == "double" && _pageCount > 1 ? 2 : 1;
+        return _zoom * PdfViewport.PageWidth(EffectiveFit,
             PdfScroller.ActualWidth - padding.Left - padding.Right,
             PdfScroller.ActualHeight - padding.Top - padding.Bottom, aspect, columns);
+    }
+
+    private static void AnimatePageSlide(UIElement target, int direction)
+    {
+        var tt = new TranslateTransform { X = direction * 52.0 };
+        target.RenderTransform = tt;
+        target.Opacity = 0.42;
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        var dur = new Duration(System.TimeSpan.FromMilliseconds(185));
+        var xAnim = new DoubleAnimation { From = direction * 52.0, To = 0.0, Duration = dur, EasingFunction = ease };
+        var opAnim = new DoubleAnimation { From = 0.42, To = 1.0, Duration = dur, EasingFunction = ease };
+        Storyboard.SetTarget(xAnim, tt);
+        Storyboard.SetTargetProperty(xAnim, "X");
+        Storyboard.SetTarget(opAnim, target);
+        Storyboard.SetTargetProperty(opAnim, "Opacity");
+        var sb = new Storyboard();
+        sb.Children.Add(xAnim);
+        sb.Children.Add(opAnim);
+        sb.Begin();
     }
 
     private async Task RenderVisiblePagesAsync()
@@ -581,39 +617,68 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
         int seq = ++_renderSeq;
         _scrollRenderGen++;
         _scrollRenderTimer.Stop();
+        int slideDir = _pendingTurnDirection;
+        _pendingTurnDirection = 0;
+
+        HidePdfSelectionCard();
+
+        if (IsPagedMode)
+        {
+            bool twoUp = _layoutMode == "double";
+            int spreadIdx = PdfPaging.SpreadIndex(_currentPage, _pageCount, twoUp);
+            int[] spreadPages = PdfPaging.PagesInSpread(spreadIdx, _pageCount, twoUp);
+            if (spreadPages.Length == 0) return;
+            _currentPage = spreadPages[0];
+
+            var renderedBorders = new List<Border>(spreadPages.Length);
+            foreach (int pg in spreadPages)
+            {
+                var border = await RenderSinglePageBorderAsync(pg);
+                if (_disposed || seq != _renderSeq) return;
+                renderedBorders.Add(border);
+            }
+
+            // Swap atomically after bitmaps are ready so horizontal page turns never flash blank.
+            PagesStack.Children.Clear();
+            PagesStack.VerticalAlignment = VerticalAlignment.Center;
+            _scrollPageContainers.Clear();
+            _renderedScrollPages.Clear();
+            _renderingScrollPages.Clear();
+            _scrollPageHeights = [];
+            foreach (int stale in _pageOverlays.Keys.Where(k => !spreadPages.Contains(k)).ToArray())
+                _pageOverlays.Remove(stale);
+
+            UIElement stageElement;
+            if (twoUp && renderedBorders.Count > 1)
+            {
+                var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = PdfViewport.SpreadGap, HorizontalAlignment = HorizontalAlignment.Center };
+                foreach (var b in renderedBorders) row.Children.Add(b);
+                stageElement = row;
+            }
+            else
+            {
+                stageElement = renderedBorders[0];
+            }
+
+            PagesStack.Children.Add(stageElement);
+            PdfScroller.ChangeView(0, 0, null, disableAnimation: true);
+            if (slideDir != 0 && !_library.Prefs.GlobalEinkMode && _library.Prefs.EffectivePageTurnStyle() != Yuyue.Reader.PageTurnStyle.None)
+                AnimatePageSlide(stageElement, slideDir);
+
+            SaveProgress();
+            UpdateHeaderLabels();
+            StateChanged?.Invoke();
+            return;
+        }
 
         PagesStack.Children.Clear();
+        PagesStack.VerticalAlignment = VerticalAlignment.Top;
         _scrollPageContainers.Clear();
         _renderedScrollPages.Clear();
         _renderingScrollPages.Clear();
         _pageOverlays.Clear();
-        HidePdfSelectionCard();
         _scrollPageHeights = [];
 
-        if (_layoutMode == "double")
-        {
-            var firstPage = await RenderSinglePageBorderAsync(_currentPage);
-            if (_disposed || seq != _renderSeq) return;
-            Border? secondPage = null;
-            if (_currentPage + 1 < _pageCount)
-            {
-                secondPage = await RenderSinglePageBorderAsync(_currentPage + 1);
-                if (_disposed || seq != _renderSeq) return;
-            }
-            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = PdfViewport.SpreadGap, HorizontalAlignment = HorizontalAlignment.Center };
-            row.Children.Add(firstPage);
-            if (secondPage is not null) row.Children.Add(secondPage);
-            PagesStack.Children.Add(row);
-            PdfScroller.ChangeView(null, 0, null, disableAnimation: true);
-        }
-        else if (_layoutMode == "single")
-        {
-            var singlePage = await RenderSinglePageBorderAsync(_currentPage);
-            if (_disposed || seq != _renderSeq) return;
-            PagesStack.Children.Add(singlePage);
-            PdfScroller.ChangeView(null, 0, null, disableAnimation: true);
-        }
-        else
         {
             // Full-document continuous scroll with lightweight placeholders for ALL pages + lazy viewport rendering
             bool dark = IsEffectiveDark;
@@ -652,11 +717,7 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
             SaveProgress();
             UpdateHeaderLabels();
             await EnsureScrollViewportRenderedAsync(seq, centerPageOverride: _currentPage);
-            return;
         }
-
-        SaveProgress();
-        UpdateHeaderLabels();
     }
 
     private async Task EnsureScrollViewportRenderedAsync(int seq, int? centerPageOverride = null)
@@ -814,6 +875,7 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
     public void JumpToPage(int pageZeroBased)
     {
         if (_disposed || _pageCount <= 0) return;
+        _pendingTurnDirection = 0;
         _currentPage = Math.Clamp(pageZeroBased, 0, _pageCount - 1);
         if (_layoutMode == "scroll" && _scrollPageContainers.Count == _pageCount && _pdfDoc is not null)
         {
@@ -827,6 +889,29 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
             return;
         }
         _ = RenderVisiblePagesAsync();
+    }
+
+    private bool TurnPage(bool forward)
+    {
+        if (_disposed || _pageCount <= 0) return false;
+        int next = PdfPaging.StepPage(_currentPage, forward, _layoutMode == "double", _pageCount);
+        if (next == _currentPage) return false;
+        _currentPage = next;
+        _library.PageTurnSounds.PlayManualTurn(isReadingAloud: _audio.IsPlaying);
+        if (_layoutMode == "scroll" && _scrollPageContainers.Count == _pageCount && _pdfDoc is not null)
+        {
+            _suppressScrollTracking = true;
+            _suppressScrollUntilTick = Environment.TickCount64 + 400;
+            ScrollToPageInScrollMode(_currentPage);
+            SaveProgress();
+            UpdateHeaderLabels();
+            StateChanged?.Invoke();
+            _ = EnsureScrollViewportRenderedAsync(_renderSeq, centerPageOverride: _currentPage);
+            return true;
+        }
+        _pendingTurnDirection = forward ? 1 : -1;
+        _ = RenderVisiblePagesAsync();
+        return true;
     }
 
     public void TriggerListen() => StartReadCurrentPage();
@@ -871,18 +956,48 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
         try { _library.SaveProgress(_bookId, 0, (uint)Math.Max(0, _currentPage)); } catch { }
     }
 
+    private static string LayoutLabel(string mode) => mode switch
+    {
+        "single" => L10n.T("左右翻页"),
+        "double" => L10n.T("双页翻页"),
+        _ => L10n.T("连续滚动"),
+    };
+
     private void UpdateHeaderLabels()
     {
-        PageCounterText.Text = $"{_currentPage + 1} / {Math.Max(1, _pageCount)}";
-        FitBtn.Content = (_zoom == 1 ? FitLabel(_fit) : $"{Math.Round(_zoom * 100)}%") + " ▾";
-        LayoutModeBtn.Content = _layoutMode switch
+        int total = Math.Max(1, _pageCount);
+        int[] spreadPages = _layoutMode == "double" && _pageCount > 0
+            ? PdfPaging.PagesInSpread(PdfPaging.SpreadIndex(_currentPage, _pageCount, true), _pageCount, true)
+            : [];
+        if (spreadPages.Length == 2)
         {
-            "single" => L10n.T("单页"),
-            "double" => L10n.T("双页"),
-            _ => L10n.T("连续滚动"),
-        };
-        double pct = _pageCount > 0 ? (_currentPage + 1.0) / _pageCount * 100.0 : 0;
-        StatusLeftText.Text = L10n.T($"第 {_currentPage + 1} / {Math.Max(1, _pageCount)} 页 · {pct:0.#}%");
+            PageCounterText.Text = $"{spreadPages[0] + 1}–{spreadPages[1] + 1} / {total}";
+            double pct = _pageCount > 0 ? (spreadPages[1] + 1.0) / _pageCount * 100.0 : 0;
+            StatusLeftText.Text = L10n.T($"第 {spreadPages[0] + 1}–{spreadPages[1] + 1} / {total} 页") + $" · {pct:0.#}%";
+        }
+        else
+        {
+            PageCounterText.Text = $"{_currentPage + 1} / {total}";
+            double pct = _pageCount > 0 ? (_currentPage + 1.0) / _pageCount * 100.0 : 0;
+            StatusLeftText.Text = L10n.T($"第 {_currentPage + 1} / {total} 页") + $" · {pct:0.#}%";
+        }
+        FitBtn.Content = (_zoom == 1 ? FitLabel(EffectiveFit) : $"{Math.Round(_zoom * 100)}%") + " ▾";
+        LayoutModeBtn.Content = LayoutLabel(_layoutMode) + " ▾";
+        StatusRightText.Text = IsPagedMode
+            ? L10n.T("← → / 滚轮 / 点击两侧翻页 · Ctrl+滚轮缩放")
+            : L10n.T("Ctrl+滚轮缩放 · F11 全屏");
+        UpdateEdgeTurnButtons();
+    }
+
+    private void UpdateEdgeTurnButtons()
+    {
+        bool showEdge = IsPagedMode && _pageCount > 1;
+        bool canPrev = showEdge && PdfPaging.StepPage(_currentPage, false, _layoutMode == "double", _pageCount) != _currentPage;
+        bool canNext = showEdge && PdfPaging.StepPage(_currentPage, true, _layoutMode == "double", _pageCount) != _currentPage;
+        EdgePrevZone.Visibility = canPrev ? Visibility.Visible : Visibility.Collapsed;
+        EdgeNextZone.Visibility = canNext ? Visibility.Visible : Visibility.Collapsed;
+        if (!canPrev) EdgePrevBtn.Opacity = 0;
+        if (!canNext) EdgeNextBtn.Opacity = 0;
     }
 
     private void UpdateTtsIcons()
@@ -949,6 +1064,14 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
         LeftPaneBtn.Content = YYIcons.Make("panel-left", 14, ThemeHelper.Brush(_leftOpen ? tc.Accent : p.T2));
         PrevPageBtn.Content = YYIcons.Make("chevron-left", 14, ThemeHelper.Brush(p.T1));
         NextPageBtn.Content = YYIcons.Make("chevron-right", 14, ThemeHelper.Brush(p.T1));
+        EdgePrevBtn.Content = YYIcons.Make("chevron-left", 15, ThemeHelper.Brush(p.T1));
+        EdgeNextBtn.Content = YYIcons.Make("chevron-right", 15, ThemeHelper.Brush(p.T1));
+        EdgePrevBtn.Background = ThemeHelper.Brush(p.Card);
+        EdgeNextBtn.Background = ThemeHelper.Brush(p.Card);
+        EdgePrevBtn.BorderBrush = ThemeHelper.Brush(p.Line);
+        EdgeNextBtn.BorderBrush = ThemeHelper.Brush(p.Line);
+        EdgePrevBtn.BorderThickness = new Thickness(1);
+        EdgeNextBtn.BorderThickness = new Thickness(1);
         CropBtn.Content = YYIcons.Make("crop", 14, ThemeHelper.Brush(_cropMargins ? tc.Accent : p.T2));
         NightBtn.Content = YYIcons.Make("moon", 14, ThemeHelper.Brush(_nightMode ? tc.Accent : p.T2));
         ListenBtn.Content = YYIcons.Make("headphones", 14, ThemeHelper.Brush(_audio.IsPlaying ? tc.Accent : p.T2));
@@ -1407,19 +1530,14 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
         ApplyAppearance();
     }
 
-    private void PrevPage_Click(object sender, RoutedEventArgs e)
-    {
-        int prev = _currentPage;
-        JumpToPage(_currentPage - (_layoutMode == "double" ? 2 : 1));
-        if (_currentPage != prev) _library.PageTurnSounds.PlayManualTurn(isReadingAloud: false);
-    }
+    private void PrevPage_Click(object sender, RoutedEventArgs e) => TurnPage(forward: false);
 
-    private void NextPage_Click(object sender, RoutedEventArgs e)
-    {
-        int prev = _currentPage;
-        JumpToPage(_currentPage + (_layoutMode == "double" ? 2 : 1));
-        if (_currentPage != prev) _library.PageTurnSounds.PlayManualTurn(isReadingAloud: false);
-    }
+    private void NextPage_Click(object sender, RoutedEventArgs e) => TurnPage(forward: true);
+
+    private void EdgePrevZone_PointerEntered(object sender, PointerRoutedEventArgs e) => EdgePrevBtn.Opacity = 0.94;
+    private void EdgePrevZone_PointerExited(object sender, PointerRoutedEventArgs e) => EdgePrevBtn.Opacity = 0;
+    private void EdgeNextZone_PointerEntered(object sender, PointerRoutedEventArgs e) => EdgeNextBtn.Opacity = 0.94;
+    private void EdgeNextZone_PointerExited(object sender, PointerRoutedEventArgs e) => EdgeNextBtn.Opacity = 0;
     private async Task ShowJumpToPageDialogAsync()
     {
         if (_disposed || RootGrid.XamlRoot is not { } xr || _pageCount <= 1) return;
@@ -1448,12 +1566,13 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
     private void ChooseFit_Click(object sender, RoutedEventArgs e)
     {
         var menu = new MenuFlyout();
+        var activeFit = EffectiveFit;
         foreach (var fit in Enum.GetValues<PdfFit>())
         {
-            var item = new ToggleMenuFlyoutItem { Text = FitLabel(fit), IsChecked = _fit == fit && _zoom == 1 };
+            var item = new ToggleMenuFlyoutItem { Text = FitLabel(fit), IsChecked = activeFit == fit && _zoom == 1 };
             item.Click += (_, _) =>
             {
-                _fit = fit;
+                _preferredFit = fit;
                 _zoom = 1;
                 _library.Prefs.PdfBookFits[_bookId] = fit.ToString();
                 _library.SavePrefs();
@@ -1467,12 +1586,24 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
     private void ZoomOut_Click(object sender, RoutedEventArgs e) { _zoom = Math.Clamp(_zoom - 0.15, 0.5, 2.5); _ = RenderVisiblePagesAsync(); }
     private void ZoomIn_Click(object sender, RoutedEventArgs e) { _zoom = Math.Clamp(_zoom + 0.15, 0.5, 2.5); _ = RenderVisiblePagesAsync(); }
 
-    private void CycleLayout_Click(object sender, RoutedEventArgs e)
+    private void ChooseLayout_Click(object sender, RoutedEventArgs e)
     {
-        _layoutMode = _layoutMode switch { "scroll" => "single", "single" => "double", _ => "scroll" };
-        _library.Prefs.PdfBookLayouts[_bookId] = _layoutMode;
-        _library.SavePrefs();
-        _ = RenderVisiblePagesAsync();
+        var menu = new MenuFlyout();
+        foreach (string mode in new[] { "scroll", "single", "double" })
+        {
+            string captured = mode;
+            var item = new ToggleMenuFlyoutItem { Text = LayoutLabel(captured), IsChecked = _layoutMode == captured };
+            item.Click += (_, _) =>
+            {
+                if (_layoutMode == captured) return;
+                _layoutMode = captured;
+                _library.Prefs.PdfBookLayouts[_bookId] = _layoutMode;
+                _library.SavePrefs();
+                _ = RenderVisiblePagesAsync();
+            };
+            menu.Items.Add(item);
+        }
+        menu.ShowAt(LayoutModeBtn);
     }
 
     private async void ToggleCrop_Click(object sender, RoutedEventArgs e)
@@ -1565,14 +1696,90 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
         RenderRightNotesPane();
     }
 
+    private void PdfScroller_PointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (_disposed || !IsPagedMode) return;
+        var pt = e.GetCurrentPoint(CanvasHost);
+        bool isTouch = e.Pointer.PointerDeviceType == PointerDeviceType.Touch;
+        if (!isTouch && !pt.Properties.IsLeftButtonPressed) return;
+        _suppressedBackdropTurnOnDown = PdfSelectionCard.Visibility == Visibility.Visible || PdfInfoPopupCard.Visibility == Visibility.Visible;
+        _backdropPointerDownInHost = pt.Position;
+        _backdropPointerId = e.Pointer.PointerId;
+        _backdropPointerIsTouch = isTouch;
+    }
+
+    private void PdfScroller_PointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        if (_disposed || !IsPagedMode || _backdropPointerDownInHost is not { } down || e.Pointer.PointerId != _backdropPointerId)
+            return;
+        _backdropPointerDownInHost = null;
+
+        if (_selDragging || _suppressedBackdropTurnOnDown || Environment.TickCount64 - _overlayHandledPagedClickTick < 80)
+            return;
+
+        var up = e.GetCurrentPoint(CanvasHost).Position;
+        double dx = up.X - down.X;
+        double dy = up.Y - down.Y;
+        double dist = Math.Sqrt(dx * dx + dy * dy);
+
+        // Touch horizontal swipe turns pages when page is not horizontally overflowing.
+        if (_backdropPointerIsTouch && PdfScroller.ScrollableWidth <= 2 && Math.Abs(dx) >= 48 && Math.Abs(dx) > Math.Abs(dy) * 1.4)
+        {
+            TurnPage(forward: dx < 0);
+            return;
+        }
+
+        // Clean single click in outer 18% left/right zones turns pages.
+        if (dist < 5 && PdfSelectionCard.Visibility != Visibility.Visible && e.KeyModifiers == VirtualKeyModifiers.None)
+        {
+            var action = PdfPaging.DesktopTapAction(up.X, CanvasHost.ActualWidth);
+            if (action == PdfTapAction.Prev) TurnPage(forward: false);
+            else if (action == PdfTapAction.Next) TurnPage(forward: true);
+        }
+    }
+
     private void PdfScroller_PointerWheelChanged(object sender, PointerRoutedEventArgs e)
     {
         bool ctrl = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(CoreVirtualKeyStates.Down);
+        var props = e.GetCurrentPoint(PdfScroller).Properties;
+        int delta = props.MouseWheelDelta;
         if (ctrl)
         {
-            int delta = e.GetCurrentPoint(PdfScroller).Properties.MouseWheelDelta;
             _zoom = Math.Clamp(_zoom + (delta > 0 ? 0.1 : -0.1), 0.5, 2.5);
             _ = RenderVisiblePagesAsync();
+            e.Handled = true;
+            return;
+        }
+        if (!IsPagedMode || delta == 0) return;
+
+        bool shift = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(CoreVirtualKeyStates.Down);
+        bool isHoriz = props.IsHorizontalMouseWheel || shift;
+        long now = Environment.TickCount64;
+        if (isHoriz)
+        {
+            bool forward = props.IsHorizontalMouseWheel ? delta > 0 : delta < 0;
+            bool canTurn = PdfScroller.ScrollableWidth <= 2
+                || (forward && PdfScroller.HorizontalOffset >= PdfScroller.ScrollableWidth - 2)
+                || (!forward && PdfScroller.HorizontalOffset <= 2);
+            if (canTurn)
+            {
+                if (now - _lastWheelTurnTick >= 220)
+                {
+                    _lastWheelTurnTick = now;
+                    TurnPage(forward);
+                }
+                e.Handled = true;
+            }
+            return;
+        }
+
+        if (PdfScroller.ScrollableHeight <= 2)
+        {
+            if (now - _lastWheelTurnTick >= 220)
+            {
+                _lastWheelTurnTick = now;
+                TurnPage(forward: delta < 0);
+            }
             e.Handled = true;
         }
     }
@@ -1691,8 +1898,8 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
                 PdfInfoPopupCard.Visibility = Visibility.Collapsed;
                 return true;
             }
-            if (key == VirtualKey.Right || key == VirtualKey.PageDown || (key == VirtualKey.Down && _layoutMode != "scroll")) { NextPage_Click(this, new RoutedEventArgs()); return true; }
-            if (key == VirtualKey.Left || key == VirtualKey.PageUp || (key == VirtualKey.Up && _layoutMode != "scroll")) { PrevPage_Click(this, new RoutedEventArgs()); return true; }
+            if (key == VirtualKey.Right || key == VirtualKey.PageDown || (key == VirtualKey.Down && IsPagedMode && PdfScroller.ScrollableHeight <= 2)) { NextPage_Click(this, new RoutedEventArgs()); return true; }
+            if (key == VirtualKey.Left || key == VirtualKey.PageUp || (key == VirtualKey.Up && IsPagedMode && PdfScroller.ScrollableHeight <= 2)) { PrevPage_Click(this, new RoutedEventArgs()); return true; }
             if (key == VirtualKey.Space) { ToggleListen(); return true; }
         }
         return false;
@@ -1724,6 +1931,8 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
         if (_disposed) return;
         _disposed = true;
         PdfScroller.SizeChanged -= ViewportChanged;
+        PdfScroller.RemoveHandler(UIElement.PointerPressedEvent, _scrollerPointerPressedHandler);
+        PdfScroller.RemoveHandler(UIElement.PointerReleasedEvent, _scrollerPointerReleasedHandler);
         _resizeTimer.Stop();
         _renderSeq++;
         _scrollRenderGen++;

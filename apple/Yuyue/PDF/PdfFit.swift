@@ -26,15 +26,63 @@ nonisolated enum PdfFit: String, CaseIterable {
     }
 }
 
+/// Pure horizontal pagination & two-page book-spread math for native PDF reading,
+/// mirrored in Android (`PdfPaging` in `PdfLayoutMath.kt`) and Windows (`PdfPaging` in `PdfFit.cs`).
+nonisolated enum PdfPaging {
+    static func spreadCount(pageCount: Int, twoUp: Bool) -> Int {
+        guard pageCount > 0 else { return 0 }
+        guard twoUp else { return pageCount }
+        return pageCount == 1 ? 1 : 1 + pageCount / 2
+    }
+
+    static func spreadIndex(forPage page: Int, pageCount: Int, twoUp: Bool) -> Int {
+        guard pageCount > 0 else { return 0 }
+        let clamped = min(max(0, page), pageCount - 1)
+        guard twoUp else { return clamped }
+        return clamped == 0 ? 0 : (clamped + 1) / 2
+    }
+
+    static func pagesInSpread(_ spreadIndex: Int, pageCount: Int, twoUp: Bool) -> [Int] {
+        guard pageCount > 0 else { return [] }
+        let count = spreadCount(pageCount: pageCount, twoUp: twoUp)
+        let s = min(max(0, spreadIndex), count - 1)
+        guard twoUp else { return [s] }
+        if s == 0 { return [0] }
+        let first = s * 2 - 1
+        let second = first + 1
+        return second < pageCount ? [first, second] : [first]
+    }
+
+    static func stepPage(from currentPage: Int, forward: Bool, twoUp: Bool, pageCount: Int) -> Int {
+        guard pageCount > 0 else { return 0 }
+        let count = spreadCount(pageCount: pageCount, twoUp: twoUp)
+        let curSpread = spreadIndex(forPage: currentPage, pageCount: pageCount, twoUp: twoUp)
+        let nextSpread = min(max(0, curSpread + (forward ? 1 : -1)), count - 1)
+        return pagesInSpread(nextSpread, pageCount: pageCount, twoUp: twoUp).first ?? 0
+    }
+
+    static func desktopTapAction(x: CGFloat, width: CGFloat) -> TapTurnAction {
+        guard width > 0 else { return .menu }
+        if x < width * 0.18 { return .prev }
+        if x > width * 0.82 { return .next }
+        return .menu
+    }
+}
+
 extension PDFView {
-    func fitPage(_ fit: PdfFit) {
-        guard let page = currentPage ?? document?.page(at: 0) else { return }
+    func fittedScale(for fit: PdfFit) -> CGFloat? {
+        guard let page = currentPage ?? document?.page(at: 0) else { return nil }
         let columns = displayMode == .twoUp || displayMode == .twoUpContinuous ? 2 : 1
         let m = pageBreakMargins
         let room = CGSize(width: bounds.width - (m.left + m.right) * CGFloat(columns),
                           height: bounds.height - m.top - m.bottom)
-        guard let scale = fit.scale(page: page.bounds(for: displayBox).size, viewport: room,
-                                    rotation: page.rotation, columns: columns) else { return }
+        return fit.scale(page: page.bounds(for: displayBox).size, viewport: room,
+                         rotation: page.rotation, columns: columns)
+    }
+
+    func fitPage(_ fit: PdfFit) {
+        guard let page = currentPage ?? document?.page(at: 0),
+              let scale = fittedScale(for: fit) else { return }
         if autoScales { autoScales = false }
         guard abs(scaleFactor - scale) > 0.001 else { return }
         #if os(macOS)

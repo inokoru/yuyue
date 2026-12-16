@@ -16,6 +16,42 @@ struct PdfCropTests {
         #expect(PdfFit.width.scale(page: page, viewport: .zero, rotation: 0, columns: 1) == nil)
     }
 
+    @Test func horizontalPagingAndBookSpreadsAlignAcrossSingleAndTwoUp() {
+        // Single page horizontal turns
+        #expect(PdfPaging.spreadCount(pageCount: 0, twoUp: false) == 0)
+        #expect(PdfPaging.spreadCount(pageCount: 5, twoUp: false) == 5)
+        #expect(PdfPaging.stepPage(from: 0, forward: false, twoUp: false, pageCount: 5) == 0)
+        #expect(PdfPaging.stepPage(from: 0, forward: true, twoUp: false, pageCount: 5) == 1)
+        #expect(PdfPaging.stepPage(from: 4, forward: true, twoUp: false, pageCount: 5) == 4)
+
+        // Two-page book spreads: [0], [1, 2], [3, 4] for 5 pages; [0], [1, 2], [3] for 4 pages
+        #expect(PdfPaging.spreadCount(pageCount: 1, twoUp: true) == 1)
+        #expect(PdfPaging.spreadCount(pageCount: 4, twoUp: true) == 3)
+        #expect(PdfPaging.spreadCount(pageCount: 5, twoUp: true) == 3)
+        #expect(PdfPaging.pagesInSpread(0, pageCount: 5, twoUp: true) == [0])
+        #expect(PdfPaging.pagesInSpread(1, pageCount: 5, twoUp: true) == [1, 2])
+        #expect(PdfPaging.pagesInSpread(2, pageCount: 5, twoUp: true) == [3, 4])
+        #expect(PdfPaging.pagesInSpread(2, pageCount: 4, twoUp: true) == [3])
+        #expect(PdfPaging.spreadIndex(forPage: 0, pageCount: 5, twoUp: true) == 0)
+        #expect(PdfPaging.spreadIndex(forPage: 1, pageCount: 5, twoUp: true) == 1)
+        #expect(PdfPaging.spreadIndex(forPage: 2, pageCount: 5, twoUp: true) == 1)
+        #expect(PdfPaging.spreadIndex(forPage: 4, pageCount: 5, twoUp: true) == 2)
+
+        // Stepping forward/backward from either half of a spread lands on the adjacent spread
+        #expect(PdfPaging.stepPage(from: 0, forward: true, twoUp: true, pageCount: 5) == 1)
+        #expect(PdfPaging.stepPage(from: 1, forward: true, twoUp: true, pageCount: 5) == 3)
+        #expect(PdfPaging.stepPage(from: 2, forward: true, twoUp: true, pageCount: 5) == 3)
+        #expect(PdfPaging.stepPage(from: 3, forward: true, twoUp: true, pageCount: 5) == 3)
+        #expect(PdfPaging.stepPage(from: 4, forward: false, twoUp: true, pageCount: 5) == 1)
+        #expect(PdfPaging.stepPage(from: 2, forward: false, twoUp: true, pageCount: 5) == 0)
+
+        // Desktop edge click zones
+        #expect(PdfPaging.desktopTapAction(x: 100, width: 1000) == .prev)
+        #expect(PdfPaging.desktopTapAction(x: 500, width: 1000) == .menu)
+        #expect(PdfPaging.desktopTapAction(x: 900, width: 1000) == .next)
+        #expect(PdfPaging.desktopTapAction(x: 10, width: 0) == .menu)
+    }
+
     private static func repoRoot() -> URL {
         URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()

@@ -1,5 +1,6 @@
 #if os(iOS)
 import PDFKit
+import QuartzCore
 import SwiftUI
 import YuyueCore
 
@@ -241,6 +242,11 @@ private final class PhonePDFView: PDFView {
     var fit: PdfFit = .width
     private var fittedSize: CGSize = .zero
 
+    var isZoomedIn: Bool {
+        guard let expected = fittedScale(for: fit) else { return false }
+        return scaleFactor > expected * 1.08
+    }
+
     func invalidateFit() {
         fittedSize = .zero
         setNeedsLayout()
@@ -263,7 +269,7 @@ private struct PdfPhonePages: UIViewRepresentable {
     let tappedMark: (Mark) -> Void
     let tapped: () -> Void
 
-    final class Coordinator: NSObject {
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         let painter = MarkPainter()
         var placed = false
         var layout: PdfModel.Layout?
@@ -276,6 +282,13 @@ private struct PdfPhonePages: UIViewRepresentable {
         var tappedMark: (Mark) -> Void = { _ in }
         var selected: (PDFSelection?) -> Void = { _ in }
         var observers: [NSObjectProtocol] = []
+        var swipeLeft: UISwipeGestureRecognizer?
+        var swipeRight: UISwipeGestureRecognizer?
+        var suppressPageFeedbackUntil: CFTimeInterval = 0
+
+        func suppressPageFeedback() {
+            suppressPageFeedbackUntil = CACurrentMediaTime() + 0.35
+        }
 
         /// The words selected, or nil once nothing is.
         func selectionChanged(_ view: PDFView?) {
@@ -284,14 +297,84 @@ private struct PdfPhonePages: UIViewRepresentable {
             selected(words.isEmpty ? nil : s)
         }
 
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            (gestureRecognizer === swipeLeft || gestureRecognizer === swipeRight) && !(otherGestureRecognizer is UITapGestureRecognizer)
+        }
+
+        func turn(_ view: PhonePDFView, forward: Bool) {
+            guard let model, let doc = view.document, doc.pageCount > 0 else { return }
+            if model.layout == .single {
+                if forward, view.canGoToNextPage {
+                    suppressPageFeedback()
+                    view.goToNextPage(nil)
+                    PageTurnSound.shared.play()
+                    PageTurnHaptics.shared.trigger()
+                } else if !forward, view.canGoToPreviousPage {
+                    suppressPageFeedback()
+                    view.goToPreviousPage(nil)
+                    PageTurnSound.shared.play()
+                    PageTurnHaptics.shared.trigger()
+                }
+                return
+            }
+            guard model.layout == .double else { return }
+            let curIdx = view.currentPage.map(doc.index(for:)) ?? model.page
+            let nextIdx = PdfPaging.stepPage(from: curIdx, forward: forward, twoUp: true, pageCount: doc.pageCount)
+            guard nextIdx != curIdx, let nextPage = doc.page(at: nextIdx) else { return }
+            if !YYMotion.reduce {
+                let transition = CATransition()
+                transition.type = .push
+                transition.subtype = forward ? .fromRight : .fromLeft
+                transition.duration = 0.22
+                transition.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                view.layer.add(transition, forKey: "pdfPageTurn")
+            }
+            suppressPageFeedback()
+            view.go(to: nextPage)
+            PageTurnSound.shared.play()
+            PageTurnHaptics.shared.trigger()
+        }
+
+        @objc func swipe(_ gesture: UISwipeGestureRecognizer) {
+            guard let view = gesture.view as? PhonePDFView,
+                  let model, model.layout == .double,
+                  !view.isZoomedIn else { return }
+            turn(view, forward: gesture.direction == .left)
+        }
+
         @objc func tap(_ gesture: UITapGestureRecognizer) {
-            // On a highlight: what to do with it. Elsewhere: the bars.
-            if let view = gesture.view as? PDFView, let model {
+            // On a highlight: edit it; on a link: let PDFKit follow it; in paged mode: outer zones turn pages, center toggles bars.
+            if let view = gesture.view as? PhonePDFView, let model {
                 let point = gesture.location(in: view)
-                if let page = view.page(for: point, nearest: false),
-                   let id = painter.mark(at: view.convert(point, to: page), on: page),
-                   let mark = model.marks.first(where: { $0.id == id }) {
-                    return tappedMark(mark)
+                if let page = view.page(for: point, nearest: false) {
+                    let pagePoint = view.convert(point, to: page)
+                    if let id = painter.mark(at: pagePoint, on: page),
+                       let mark = model.marks.first(where: { $0.id == id }) {
+                        return tappedMark(mark)
+                    }
+                    if let ann = page.annotation(at: pagePoint),
+                       ann.action != nil || ann.url != nil || ann.destination != nil {
+                        return
+                    }
+                }
+                let hasSelection = !(view.currentSelection?.string?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                if !hasSelection, model.layout.isPaged, !view.isZoomedIn {
+                    switch PageTurnPrefs.tapZone.action(
+                        x: Double(point.x),
+                        y: Double(point.y),
+                        width: Double(view.bounds.width),
+                        height: Double(view.bounds.height),
+                        rtl: false
+                    ) {
+                    case .prev:
+                        turn(view, forward: false)
+                        return
+                    case .next:
+                        turn(view, forward: true)
+                        return
+                    case .menu:
+                        break
+                    }
                 }
             }
             tapped()
@@ -317,14 +400,36 @@ private struct PdfPhonePages: UIViewRepresentable {
         let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tap(_:)))
         tap.cancelsTouchesInView = false
         view.addGestureRecognizer(tap)
+        let swipeLeft = UISwipeGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.swipe(_:)))
+        swipeLeft.direction = .left
+        swipeLeft.isEnabled = false
+        swipeLeft.delegate = context.coordinator
+        view.addGestureRecognizer(swipeLeft)
+        let swipeRight = UISwipeGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.swipe(_:)))
+        swipeRight.direction = .right
+        swipeRight.isEnabled = false
+        swipeRight.delegate = context.coordinator
+        view.addGestureRecognizer(swipeRight)
+        context.coordinator.swipeLeft = swipeLeft
+        context.coordinator.swipeRight = swipeRight
         let model = model
         let coordinator = context.coordinator
         coordinator.observers = [
-            NotificationCenter.default.addObserver(forName: .PDFViewPageChanged, object: view, queue: .main) { note in
+            NotificationCenter.default.addObserver(forName: .PDFViewPageChanged, object: view, queue: .main) { [weak coordinator] note in
                 let pdfView = note.object as? PDFView
                 MainActor.assumeIsolated {
                     guard let view = pdfView, let page = view.currentPage, let doc = view.document else { return }
-                    model.shown(doc.index(for: page))
+                    let idx = doc.index(for: page)
+                    let changed = idx != model.page
+                    model.shown(idx)
+                    if let coordinator,
+                       coordinator.placed,
+                       changed,
+                       model.layout.isPaged,
+                       CACurrentMediaTime() > coordinator.suppressPageFeedbackUntil {
+                        PageTurnSound.shared.play()
+                        PageTurnHaptics.shared.trigger()
+                    }
                     (view as? PhonePDFView)?.invalidateFit()
                 }
             },
@@ -363,11 +468,13 @@ private struct PdfPhonePages: UIViewRepresentable {
             }
         }
         if c.layout != model.layout {
+            let anchorPage = view.currentPage ?? model.document?.page(at: model.page)
             c.layout = model.layout
             switch model.layout {
             case .scroll:
-                view.displayMode = .singlePageContinuous
                 view.usePageViewController(false)
+                view.displayMode = .singlePageContinuous
+                view.displayDirection = .vertical
             case .single:
                 view.displayMode = .singlePage
                 view.displayDirection = .horizontal
@@ -375,10 +482,16 @@ private struct PdfPhonePages: UIViewRepresentable {
             case .double:
                 view.usePageViewController(false)
                 view.displayMode = .twoUp
+                view.displayDirection = .horizontal
                 view.displaysAsBook = true
             }
-            if model.layout != .single { view.displayDirection = .vertical }
+            c.swipeLeft?.isEnabled = (model.layout == .double)
+            c.swipeRight?.isEnabled = (model.layout == .double)
             view.invalidateFit()
+            if c.placed, let anchorPage {
+                c.suppressPageFeedback()
+                Task { view.go(to: anchorPage) }
+            }
         }
         if c.night != model.night {
             let redraw = c.night != nil
@@ -387,6 +500,7 @@ private struct PdfPhonePages: UIViewRepresentable {
             view.backgroundColor = model.night ? UIColor(white: 0.08, alpha: 1) : UIColor(PdfDesk.color)
             if redraw, let doc = view.document, let page = view.currentPage {
                 // The pages are drawn again only when the document is put back.
+                c.suppressPageFeedback()
                 view.document = nil
                 view.document = doc
                 view.invalidateFit()
@@ -396,6 +510,7 @@ private struct PdfPhonePages: UIViewRepresentable {
         if c.cropRevision != model.cropRevision {
             c.cropRevision = model.cropRevision
             let curPage = view.currentPage ?? model.document?.page(at: model.page)
+            c.suppressPageFeedback()
             if model.layout == .single, let doc = view.document {
                 view.document = nil
                 view.document = doc
@@ -407,20 +522,28 @@ private struct PdfPhonePages: UIViewRepresentable {
         }
         if !c.placed, let page = model.document?.page(at: model.page) {
             c.placed = true
+            c.suppressPageFeedback()
             Task { view.go(to: page) }
         }
         if let target = model.target, let page = model.document?.page(at: target.page) {
             let range = target.range
+            let turnDir = target.turnDirection
             let model = model
             Task {
                 model.target = nil
                 if let range, range.length > 0, let selection = page.selection(for: range) {
+                    c.suppressPageFeedback()
                     selection.color = UIColor.systemYellow.withAlphaComponent(0.45)
                     view.highlightedSelections = [selection]
                     view.go(to: selection)
                 } else {
                     if model.reading == nil { view.highlightedSelections = nil }
-                    view.go(to: page)
+                    if turnDir != 0 && model.layout.isPaged {
+                        c.turn(view, forward: turnDir > 0)
+                    } else {
+                        c.suppressPageFeedback()
+                        view.go(to: page)
+                    }
                 }
             }
         }

@@ -16,6 +16,35 @@ class PdfLayoutMathTest {
         assertEquals(400, PdfFit.Page.pageWidth(400, 800, 1.5f))
         assertEquals(1200, PdfFit.Height.pageWidth(400, 800, 1.5f))
         assertEquals(1, PdfFit.Page.pageWidth(0, 0, 1f))
+        assertEquals(397, PdfFit.Width.pageWidth(800, 400, 0.75f, columns = 2, spreadGap = 6))
+        assertEquals(300, PdfFit.Page.pageWidth(800, 400, 0.75f, columns = 2, spreadGap = 6))
+    }
+
+    @Test fun horizontalPagingAndBookSpreadsAlignAcrossSingleAndTwoUp() {
+        assertEquals(0, PdfPaging.spreadCount(0, false))
+        assertEquals(5, PdfPaging.spreadCount(5, false))
+        assertEquals(0, PdfPaging.stepPage(0, false, false, 5))
+        assertEquals(1, PdfPaging.stepPage(0, true, false, 5))
+        assertEquals(4, PdfPaging.stepPage(4, true, false, 5))
+
+        assertEquals(1, PdfPaging.spreadCount(1, true))
+        assertEquals(3, PdfPaging.spreadCount(4, true))
+        assertEquals(3, PdfPaging.spreadCount(5, true))
+        assertEquals(listOf(0), PdfPaging.pagesInSpread(0, 5, true))
+        assertEquals(listOf(1, 2), PdfPaging.pagesInSpread(1, 5, true))
+        assertEquals(listOf(3, 4), PdfPaging.pagesInSpread(2, 5, true))
+        assertEquals(listOf(3), PdfPaging.pagesInSpread(2, 4, true))
+        assertEquals(0, PdfPaging.spreadIndex(0, 5, true))
+        assertEquals(1, PdfPaging.spreadIndex(1, 5, true))
+        assertEquals(1, PdfPaging.spreadIndex(2, 5, true))
+        assertEquals(2, PdfPaging.spreadIndex(4, 5, true))
+
+        assertEquals(1, PdfPaging.stepPage(0, true, true, 5))
+        assertEquals(3, PdfPaging.stepPage(1, true, true, 5))
+        assertEquals(3, PdfPaging.stepPage(2, true, true, 5))
+        assertEquals(3, PdfPaging.stepPage(3, true, true, 5))
+        assertEquals(1, PdfPaging.stepPage(4, false, true, 5))
+        assertEquals(0, PdfPaging.stepPage(2, false, true, 5))
     }
 
     private fun rgb(r: Int, g: Int, b: Int): Int =

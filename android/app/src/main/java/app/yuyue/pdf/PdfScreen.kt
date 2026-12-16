@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.util.LruCache
+import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
@@ -25,6 +26,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -60,9 +62,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -79,8 +83,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -96,6 +103,9 @@ import app.yuyue.design.Icons
 import app.yuyue.design.Prefs
 import app.yuyue.design.YY
 import app.yuyue.library.Library
+import app.yuyue.reader.PageTurnPrefs
+import app.yuyue.reader.PageTurnSound
+import app.yuyue.reader.TapTurnAction
 import app.yuyue.reader.ThoughtDialog
 import app.yuyue.reader.VolumeKeys
 import app.yuyue.shelf.UndoToast
@@ -131,8 +141,13 @@ import kotlin.math.roundToInt
  */
 class PdfModel(private val library: Library, val bookID: String, private val context: Context) {
     enum class Layout(val key: String) {
-        Scroll("scroll"), Single("single");
-        val title: String get() = when (this) { Scroll -> t("连续滚动"); Single -> t("单页") }
+        Scroll("scroll"), Single("single"), Double("double");
+        val isPaged: Boolean get() = this != Scroll
+        val title: String get() = when (this) {
+            Scroll -> t("连续滚动")
+            Single -> t("左右翻页")
+            Double -> t("双页翻页")
+        }
     }
 
     private val core = library.core
@@ -444,6 +459,8 @@ class PdfModel(private val library: Library, val bookID: String, private val con
     }
 
     fun changeLayout(l: Layout) {
+        if (layout == l) return
+        clearSelection()
         layout = l
         Prefs.set("pdf.layout.$bookID", l.key)
     }
@@ -828,6 +845,14 @@ class PdfModel(private val library: Library, val bookID: String, private val con
         target = q
     }
 
+    fun turn(forward: Boolean): Boolean {
+        if (pageCount <= 0) return false
+        val next = PdfPaging.stepPage(page, forward, layout == Layout.Double, pageCount)
+        if (next == page) return false
+        go(next)
+        return true
+    }
+
     private fun checkElsewhere() {
         val latest = runCatching { core.latestProgress(bookID) }.getOrNull()
         val clamped = latest?.let {
@@ -941,7 +966,7 @@ fun PdfScreen(library: Library, bookID: String, close: () -> Unit) {
     DisposableEffect(model) {
         VolumeKeys.handler = { forward ->
             if (!model.isPlaying) {
-                model.go(model.page + if (forward) 1 else -1)
+                model.turn(forward)
                 true
             } else false
         }
@@ -1106,6 +1131,40 @@ private fun PdfPagesHost(
     onZoomPan: (Float, Offset) -> Unit,
     onToggleChrome: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val hostView = LocalView.current
+    val density = LocalDensity.current
+    val latestZoom by rememberUpdatedState(zoom)
+    val latestViewport by rememberUpdatedState(viewport)
+    val latestOnToggleChrome by rememberUpdatedState(onToggleChrome)
+    fun playTurnFeedback() {
+        PageTurnSound.play(context)
+        if (PageTurnPrefs.haptic) {
+            hostView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        }
+    }
+    fun handlePagedTap(vx: Float, vy: Float) {
+        if (model.selection != null || model.editingMark != null) {
+            model.clearSelection()
+            return
+        }
+        val vp = latestViewport
+        if (latestZoom <= 1.05f && vp.width > 0 && vp.height > 0) {
+            when (PageTurnPrefs.tapZone.action(vx.toDouble(), vy.toDouble(), vp.width.toDouble(), vp.height.toDouble(), rtl = false)) {
+                TapTurnAction.PREV -> {
+                    if (model.turn(forward = false)) playTurnFeedback()
+                    return
+                }
+                TapTurnAction.NEXT -> {
+                    if (model.turn(forward = true)) playTurnFeedback()
+                    return
+                }
+                TapTurnAction.MENU -> Unit
+            }
+        }
+        latestOnToggleChrome()
+    }
+
     var curZoom by remember(model, model.layout) { mutableStateOf(zoom) }
     var curPan by remember(model, model.layout) { mutableStateOf(pan) }
     curZoom = zoom
@@ -1126,12 +1185,12 @@ private fun PdfPagesHost(
                         val fingers = event.changes.count { it.pressed && it.previousPressed }
                         val delta = event.calculatePan()
                         val multiTouch = event.changes.count { it.pressed } >= 2
-                        val singlePage = model.layout == PdfModel.Layout.Single
+                        val paged = model.layout.isPaged
                         if (multiTouch) pinching = true
                         if (!pinching && panGesture == null && fingers == 1 && curZoom > 1f) {
                             drag += delta
                             if (drag.getDistance() >= viewConfiguration.touchSlop) {
-                                panGesture = singlePage || abs(drag.x) > abs(drag.y)
+                                panGesture = paged || abs(drag.x) > abs(drag.y)
                             }
                         }
                         val atVerticalEdge = panGesture == false && scroll != null &&
@@ -1141,7 +1200,7 @@ private fun PdfPagesHost(
                             val nextZoom = (curZoom * event.calculateZoom()).coerceIn(1f, 4f)
                             val centroid = event.calculateCentroid(useCurrent = false)
                             val move = when {
-                                pinching || singlePage -> delta
+                                pinching || paged -> delta
                                 atVerticalEdge -> Offset(0f, delta.y)
                                 else -> Offset(delta.x, 0f)
                             }
@@ -1183,13 +1242,105 @@ private fun PdfPagesHost(
                     items(model.pageCount) { i -> Page(model, i, viewport, renderZoom, onToggleChrome) }
                 }
             }
-            PdfModel.Layout.Single -> {
-                val state = rememberPagerState(initialPage = model.page) { model.pageCount }
-                LaunchedEffect(state) { snapshotFlow { state.currentPage }.collect { model.seen(it) } }
-                LaunchedEffect(model.target) { model.target?.let { state.animateScrollToPage(it); model.target = null } }
-                HorizontalPager(state, pageLayer, userScrollEnabled = zoom <= 1f && !model.isDraggingHandle) { i ->
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Page(model, i, viewport, renderZoom, onToggleChrome)
+            PdfModel.Layout.Single, PdfModel.Layout.Double -> {
+                key(model.layout) {
+                    val twoUp = model.layout == PdfModel.Layout.Double
+                    val spreadCount = PdfPaging.spreadCount(model.pageCount, twoUp)
+                    val initialSpread = PdfPaging.spreadIndex(model.page, model.pageCount, twoUp)
+                    val state = rememberPagerState(initialPage = initialSpread) { spreadCount }
+                    var lastObservedSpread by remember { mutableIntStateOf(initialSpread) }
+                    var lastProgrammaticSpread by remember { mutableIntStateOf(initialSpread) }
+                    LaunchedEffect(state, twoUp) {
+                        snapshotFlow { state.currentPage }.collect { spreadIdx ->
+                            val pages = PdfPaging.pagesInSpread(spreadIdx, model.pageCount, twoUp)
+                            val first = pages.firstOrNull() ?: return@collect
+                            if (model.page !in pages) {
+                                model.seen(first)
+                            }
+                            if (spreadIdx != lastObservedSpread) {
+                                if (spreadIdx != lastProgrammaticSpread) {
+                                    playTurnFeedback()
+                                }
+                                lastObservedSpread = spreadIdx
+                                lastProgrammaticSpread = -1
+                            }
+                        }
+                    }
+                    LaunchedEffect(model.target, twoUp) {
+                        model.target?.let { targetPage ->
+                            val targetSpread = PdfPaging.spreadIndex(targetPage, model.pageCount, twoUp)
+                            model.target = null
+                            if (targetSpread != state.currentPage) {
+                                lastProgrammaticSpread = targetSpread
+                                if (app.yuyue.reader.EInk.on) state.scrollToPage(targetSpread)
+                                else state.animateScrollToPage(targetSpread)
+                            }
+                        }
+                    }
+                    val spreadGapDp = 6.dp
+                    val spreadGapPx = with(density) { spreadGapDp.roundToPx() }
+                    HorizontalPager(
+                        state = state,
+                        modifier = pageLayer,
+                        userScrollEnabled = zoom <= 1f && !model.isDraggingHandle,
+                    ) { spreadIdx ->
+                        var slotOriginInWindow by remember { mutableStateOf(Offset.Zero) }
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .onGloballyPositioned { slotOriginInWindow = it.positionInWindow() }
+                                .pointerInput(spreadIdx, twoUp) {
+                                    detectTapGestures(onTap = { pos -> handlePagedTap(pos.x, pos.y) })
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            val pages = PdfPaging.pagesInSpread(spreadIdx, model.pageCount, twoUp)
+                            if (pages.size <= 1) {
+                                val p = pages.firstOrNull() ?: return@Box
+                                var pageOrigin by remember(p) { mutableStateOf(Offset.Zero) }
+                                Page(
+                                    model = model,
+                                    i = p,
+                                    viewport = viewport,
+                                    renderZoom = renderZoom,
+                                    onToggleChrome = onToggleChrome,
+                                    columns = if (twoUp) 2 else 1,
+                                    spreadGapPx = if (twoUp) spreadGapPx else 0,
+                                    onBlankTap = { local ->
+                                        handlePagedTap(
+                                            pageOrigin.x - slotOriginInWindow.x + local.x,
+                                            pageOrigin.y - slotOriginInWindow.y + local.y,
+                                        )
+                                    },
+                                    modifier = Modifier.onGloballyPositioned { pageOrigin = it.positionInWindow() },
+                                )
+                            } else {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(spreadGapDp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    for (p in pages) {
+                                        var pageOrigin by remember(p) { mutableStateOf(Offset.Zero) }
+                                        Page(
+                                            model = model,
+                                            i = p,
+                                            viewport = viewport,
+                                            renderZoom = renderZoom,
+                                            onToggleChrome = onToggleChrome,
+                                            columns = 2,
+                                            spreadGapPx = spreadGapPx,
+                                            onBlankTap = { local ->
+                                                handlePagedTap(
+                                                    pageOrigin.x - slotOriginInWindow.x + local.x,
+                                                    pageOrigin.y - slotOriginInWindow.y + local.y,
+                                                )
+                                            },
+                                            modifier = Modifier.onGloballyPositioned { pageOrigin = it.positionInWindow() },
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1201,10 +1352,20 @@ private fun PdfPagesHost(
 private val invert = ColorMatrix(floatArrayOf(-1f, 0f, 0f, 0f, 255f, 0f, -1f, 0f, 0f, 255f, 0f, 0f, -1f, 0f, 255f, 0f, 0f, 0f, 1f, 0f))
 
 @Composable
-private fun Page(model: PdfModel, i: Int, viewport: IntSize, renderZoom: Float, onToggleChrome: () -> Unit) {
+private fun Page(
+    model: PdfModel,
+    i: Int,
+    viewport: IntSize,
+    renderZoom: Float,
+    onToggleChrome: () -> Unit,
+    columns: Int = 1,
+    spreadGapPx: Int = 0,
+    onBlankTap: ((Offset) -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
     val revision = model.cropRevision
     val ratio = model.aspect(i).toFloat().coerceIn(0.25f, 4f)
-    val pageWidth = model.fit.pageWidth(viewport.width, viewport.height, ratio)
+    val pageWidth = model.fit.pageWidth(viewport.width, viewport.height, ratio, columns, spreadGapPx)
     val pageHeight = (pageWidth / ratio).roundToInt().coerceAtLeast(1)
     val width = (pageWidth * renderZoom).roundToInt().coerceIn(1, 3000)
     var rendered by remember(model, i) { mutableStateOf<Pair<Bitmap, PdfCropRect>?>(null) }
@@ -1221,11 +1382,11 @@ private fun Page(model: PdfModel, i: Int, viewport: IntSize, renderZoom: Float, 
     val crop = rendered?.second ?: model.activeCropRect(i)
     val overflow = when {
         pageWidth > viewport.width -> Modifier.horizontalScroll(rememberScrollState())
-        model.layout == PdfModel.Layout.Single && pageHeight > viewport.height -> Modifier.verticalScroll(rememberScrollState())
+        model.layout.isPaged && pageHeight > viewport.height -> Modifier.verticalScroll(rememberScrollState())
         else -> Modifier
     }
     val pageSize = with(LocalDensity.current) { Modifier.size(pageWidth.toDp(), pageHeight.toDp()) }
-    Box(overflow.then(pageSize)) {
+    Box(modifier.then(overflow).then(pageSize)) {
         if (b != null) {
             Image(
                 bitmap = b.asImageBitmap(),
@@ -1247,6 +1408,7 @@ private fun Page(model: PdfModel, i: Int, viewport: IntSize, renderZoom: Float, 
             editingMarkId = model.editingMark?.id,
             night = model.night,
             onToggleChrome = onToggleChrome,
+            onBlankTap = onBlankTap,
             onTapMark = { model.openMarkForEdit(it) },
             onLongPressSelect = { nx, ny -> model.selectAt(i, nx, ny) },
             onUpdateSelection = { s, e -> model.updateSelectionRange(i, s, e) },

@@ -1,10 +1,11 @@
 #if os(macOS)
 import PDFKit
+import QuartzCore
 import SwiftUI
 import YuyueCore
 
 /// The PDF's window: the pages as printed on a quiet grey, the tools in the toolbar as in a
-/// book's window — 目录, 笔记 and 书内搜索 open at the side, 显示 picks 连续滚动 / 单页 / 双页 and
+/// book's window — 目录, 笔记 and 书内搜索 open at the side, 显示 picks 连续滚动 / 左右翻页 / 双页翻页 and
 /// 夜间. Selected text is marked up from the right-click menu, or with 1–4 as in a book; the
 /// capsule at the bottom reads the pages aloud, the sentence being read lit up.
 struct MacPdfView: View {
@@ -14,6 +15,8 @@ struct MacPdfView: View {
     @State private var showShown = false
     @State private var listenShown = false
     @State private var voicePickerShown = false
+    @State private var hoverEdgeLeft = false
+    @State private var hoverEdgeRight = false
     @State private var windowWidth: CGFloat = 1040
     @AppStorage("reader.panelWidth") private var panelWidth = 320.0
     @FocusState private var searchFocused: Bool
@@ -39,6 +42,16 @@ struct MacPdfView: View {
                     }
                 }
                 .yyToastMotion(value: model.toast?.id)
+                .overlay(alignment: .leading) {
+                    if model.layout.isPaged && model.canTurnPrevious {
+                        edgeTurnButton(forward: false, hovered: $hoverEdgeLeft)
+                    }
+                }
+                .overlay(alignment: .trailing) {
+                    if model.layout.isPaged && model.canTurnNext {
+                        edgeTurnButton(forward: true, hovered: $hoverEdgeRight)
+                    }
+                }
                 .overlay(alignment: .bottom) {
                     capsule.padding(.bottom, 18)
                 }
@@ -246,9 +259,28 @@ struct MacPdfView: View {
     private func step(forward: Bool) {
         if let player = model.player, player.spot != nil {
             player.skip(forward: forward)
-        } else {
-            model.go(to: model.page + (forward ? 1 : -1))
+        } else if model.turn(forward: forward) {
+            PageTurnSound.shared.play()
         }
+    }
+
+    private func edgeTurnButton(forward: Bool, hovered: Binding<Bool>) -> some View {
+        Button { step(forward: forward) } label: {
+            Image(systemName: forward ? "chevron.right" : "chevron.left")
+                .font(.yy(size: 14, weight: .semibold))
+                .foregroundStyle(YYColor.t1)
+                .frame(width: 34, height: 34)
+                .yyGlass(Circle(), fill: YYColor.glass, line: YYColor.line, shadow: model.night ? 0.35 : 0.1)
+                .opacity(hovered.wrappedValue ? 0.94 : 0)
+                .frame(width: 52, height: 140)
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered.wrappedValue = $0 }
+        .animation(YYMotion.quick, value: hovered.wrappedValue)
+        .help(forward ? String(localized: "下一页 →") : String(localized: "上一页 ←"))
+        .accessibilityLabel(forward ? Text("下一页") : Text("上一页"))
+        .padding(forward ? .trailing : .leading, 6)
     }
 
     private var subtitle: String {
@@ -603,16 +635,26 @@ private struct PdfPages: NSViewRepresentable {
         let c = context.coordinator
         c.painter.paint(model.marks, night: model.night, in: model, view: view)
         if c.layout != model.layout || c.fit != model.fit {
+            let layoutChanged = c.layout != model.layout
+            let anchorPage = view.currentPage ?? model.document?.page(at: model.page)
             c.fit = model.fit
             c.layout = model.layout
             switch model.layout {
-            case .scroll: view.displayMode = .singlePageContinuous
-            case .single: view.displayMode = .singlePage
+            case .scroll:
+                view.displayMode = .singlePageContinuous
+                view.displayDirection = .vertical
+            case .single:
+                view.displayMode = .singlePage
+                view.displayDirection = .horizontal
             case .double:
                 view.displayMode = .twoUp
+                view.displayDirection = .horizontal
                 view.displaysAsBook = true
             }
             view.fitted = true
+            if layoutChanged, c.placed, let anchorPage {
+                view.go(to: anchorPage)
+            }
         }
         if c.night != model.night {
             c.night = model.night
@@ -656,6 +698,7 @@ private struct PdfPages: NSViewRepresentable {
         }
         if let target = model.target, let page = model.document?.page(at: target.page) {
             let range = target.range
+            let turnDir = target.turnDirection
             let model = model
             Task {
                 model.target = nil
@@ -665,17 +708,29 @@ private struct PdfPages: NSViewRepresentable {
                     view.go(to: selection)
                 } else {
                     if model.reading == nil { view.highlightedSelections = nil }
-                    view.go(to: page)
+                    if turnDir != 0 && model.layout.isPaged {
+                        view.turnAnimated(to: page, forward: turnDir > 0)
+                    } else {
+                        view.go(to: page)
+                    }
                 }
             }
         }
     }
 }
 
-/// The pages, with 1–4 to highlight the selection and a right-click menu for marking up.
+/// The pages, with 1–4 to highlight the selection, right-click marking, and horizontal paging
+/// (trackpad swipe, mouse wheel, edge clicks, and keyboard) in 左右翻页 / 双页翻页 mode.
 final class MarkingPDFView: PDFView {
     var model: PdfModel?
     var painter: MarkPainter?
+
+    private var swipeAccumX: CGFloat = 0
+    private var swipeFired = false
+    private var lastWheelTurnAt: CFTimeInterval = 0
+    private var mouseDownPoint: CGPoint?
+    private var hadSelectionOnMouseDown = false
+    private var handledClickOnMouseDown = false
 
     var fitted = true { didSet { if fitted { fitPage(model?.fit ?? .width) } } }
 
@@ -700,6 +755,153 @@ final class MarkingPDFView: PDFView {
         super.zoomOut(sender)
     }
 
+    private var scrollMetrics: (canScrollX: Bool, canScrollY: Bool, atLeft: Bool, atRight: Bool) {
+        guard let docView = documentView, let scrollView = docView.enclosingScrollView else {
+            return (false, false, true, true)
+        }
+        let docBounds = docView.bounds
+        let visRect = scrollView.contentView.documentVisibleRect
+        let canScrollX = docBounds.width > visRect.width + 2
+        let canScrollY = docBounds.height > visRect.height + 2
+        let atLeft = visRect.minX <= docBounds.minX + 2
+        let atRight = visRect.maxX >= docBounds.maxX - 2
+        return (canScrollX, canScrollY, atLeft, atRight)
+    }
+
+    func turnAnimated(to page: PDFPage, forward: Bool) {
+        if !YYMotion.reduce, let clipView = documentView?.enclosingScrollView?.contentView {
+            clipView.wantsLayer = true
+            let transition = CATransition()
+            transition.type = .push
+            transition.subtype = forward ? .fromRight : .fromLeft
+            transition.duration = 0.2
+            transition.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            clipView.layer?.add(transition, forKey: "pdfPageTurn")
+        }
+        go(to: page)
+    }
+
+    private func performManualTurn(forward: Bool) {
+        guard let model, let doc = document, doc.pageCount > 0 else { return }
+        let curIdx = currentPage.map(doc.index(for:)) ?? model.page
+        let nextIdx = PdfPaging.stepPage(from: curIdx, forward: forward, twoUp: model.layout == .double, pageCount: doc.pageCount)
+        guard nextIdx != curIdx, let nextPage = doc.page(at: nextIdx) else { return }
+        turnAnimated(to: nextPage, forward: forward)
+        PageTurnSound.shared.play()
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        if model?.layout.isPaged == true,
+           event.modifierFlags.intersection([.command, .control]).isEmpty {
+            let dx = event.scrollingDeltaX
+            let dy = event.scrollingDeltaY
+            if !event.phase.isEmpty || !event.momentumPhase.isEmpty {
+                if !event.momentumPhase.isEmpty {
+                    if swipeFired || (!scrollMetrics.canScrollX && abs(dx) > abs(dy)) { return }
+                    super.scrollWheel(with: event)
+                    return
+                }
+                if event.phase == .began {
+                    swipeAccumX = 0
+                    swipeFired = false
+                } else if event.phase == .changed {
+                    if abs(dx) > abs(dy) * 1.2 {
+                        let m = scrollMetrics
+                        let allowTurn = !m.canScrollX || (dx < 0 && m.atRight) || (dx > 0 && m.atLeft)
+                        if allowTurn {
+                            if !swipeFired {
+                                swipeAccumX += dx
+                                if abs(swipeAccumX) >= 44 {
+                                    swipeFired = true
+                                    performManualTurn(forward: swipeAccumX < 0)
+                                }
+                            }
+                            if !m.canScrollX { return }
+                        }
+                    }
+                } else if event.phase == .ended || event.phase == .cancelled {
+                    swipeAccumX = 0
+                    swipeFired = false
+                }
+                super.scrollWheel(with: event)
+                return
+            }
+
+            // Stepped mouse wheel (no gesture phase).
+            let m = scrollMetrics
+            let now = CACurrentMediaTime()
+            if abs(dx) > abs(dy), abs(dx) > 0,
+               (!m.canScrollX || (dx < 0 && m.atRight) || (dx > 0 && m.atLeft)) {
+                if now - lastWheelTurnAt >= 0.22 {
+                    lastWheelTurnAt = now
+                    performManualTurn(forward: dx < 0)
+                }
+                return
+            }
+            if abs(dy) > 0, !m.canScrollY {
+                if now - lastWheelTurnAt >= 0.22 {
+                    lastWheelTurnAt = now
+                    performManualTurn(forward: dy < 0)
+                }
+                return
+            }
+        }
+        super.scrollWheel(with: event)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard model?.layout.isPaged == true,
+              event.clickCount == 1,
+              event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty else {
+            mouseDownPoint = nil
+            handledClickOnMouseDown = false
+            super.mouseDown(with: event)
+            return
+        }
+        mouseDownPoint = convert(event.locationInWindow, from: nil)
+        hadSelectionOnMouseDown = (chosen != nil)
+        handledClickOnMouseDown = false
+        super.mouseDown(with: event)
+        // PDFView.mouseDown may track to mouseUp internally; handle clean edge clicks when it does.
+        if let endEvent = window?.currentEvent, endEvent.type == .leftMouseUp {
+            handledClickOnMouseDown = true
+            let upPoint = convert(endEvent.locationInWindow, from: nil)
+            handlePagedClickIfEligible(upPoint: upPoint)
+            mouseDownPoint = nil
+        }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        super.mouseUp(with: event)
+        if !handledClickOnMouseDown {
+            let upPoint = convert(event.locationInWindow, from: nil)
+            handlePagedClickIfEligible(upPoint: upPoint)
+        }
+        mouseDownPoint = nil
+        handledClickOnMouseDown = false
+    }
+
+    private func handlePagedClickIfEligible(upPoint: CGPoint) {
+        guard let model, model.layout.isPaged,
+              let downPoint = mouseDownPoint,
+              !hadSelectionOnMouseDown,
+              chosen == nil else { return }
+        guard hypot(upPoint.x - downPoint.x, upPoint.y - downPoint.y) < 5 else { return }
+        if let page = page(for: upPoint, nearest: false) {
+            let pagePt = convert(upPoint, to: page)
+            if painter?.mark(at: pagePt, on: page) != nil { return }
+            if let ann = page.annotation(at: pagePt),
+               ann.action != nil || ann.url != nil || ann.destination != nil {
+                return
+            }
+        }
+        switch PdfPaging.desktopTapAction(x: upPoint.x, width: bounds.width) {
+        case .prev: performManualTurn(forward: false)
+        case .next: performManualTurn(forward: true)
+        case .menu: break
+        }
+    }
+
     override func keyDown(with event: NSEvent) {
         let keys = event.charactersIgnoringModifiers ?? ""
         if event.modifierFlags.intersection([.command, .option, .control]).isEmpty,
@@ -707,6 +909,25 @@ final class MarkingPDFView: PDFView {
             model.mark(selection, style: MarkStyle.colours[n - 1])
             clearSelection()
             return
+        }
+        if model?.layout.isPaged == true,
+           event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {
+            switch event.keyCode {
+            case 123, 116: // Left arrow, Page Up
+                performManualTurn(forward: false)
+                return
+            case 124, 121: // Right arrow, Page Down
+                performManualTurn(forward: true)
+                return
+            case 126 where !scrollMetrics.canScrollY: // Up arrow when page fits vertically
+                performManualTurn(forward: false)
+                return
+            case 125 where !scrollMetrics.canScrollY: // Down arrow when page fits vertically
+                performManualTurn(forward: true)
+                return
+            default:
+                break
+            }
         }
         super.keyDown(with: event)
     }

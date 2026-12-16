@@ -8,13 +8,59 @@ import kotlin.math.min
 enum class PdfFit(val key: String) {
     Width("width"), Height("height"), Page("page");
 
-    fun pageWidth(viewportWidth: Int, viewportHeight: Int, aspect: Float): Int {
+    fun pageWidth(
+        viewportWidth: Int,
+        viewportHeight: Int,
+        aspect: Float,
+        columns: Int = 1,
+        spreadGap: Int = 0,
+    ): Int {
+        val cols = columns.coerceAtLeast(1)
+        val availWidth = ((viewportWidth - (cols - 1) * spreadGap) / cols).coerceAtLeast(1)
         val byHeight = (viewportHeight * aspect).toInt()
         return when (this) {
-            Width -> viewportWidth
+            Width -> availWidth
             Height -> byHeight
-            Page -> min(viewportWidth, byHeight)
+            Page -> min(availWidth, byHeight)
         }.coerceAtLeast(1)
+    }
+}
+
+/**
+ * Pure horizontal pagination & two-page book-spread math for native PDF reading,
+ * mirrored in Apple (`PdfPaging` in `PdfFit.swift`) and Windows (`PdfPaging` in `PdfFit.cs`).
+ */
+object PdfPaging {
+    fun spreadCount(pageCount: Int, twoUp: Boolean): Int {
+        if (pageCount <= 0) return 0
+        if (!twoUp) return pageCount
+        return if (pageCount == 1) 1 else 1 + pageCount / 2
+    }
+
+    fun spreadIndex(page: Int, pageCount: Int, twoUp: Boolean): Int {
+        if (pageCount <= 0) return 0
+        val clamped = page.coerceIn(0, pageCount - 1)
+        if (!twoUp) return clamped
+        return if (clamped == 0) 0 else (clamped + 1) / 2
+    }
+
+    fun pagesInSpread(spreadIndex: Int, pageCount: Int, twoUp: Boolean): List<Int> {
+        if (pageCount <= 0) return emptyList()
+        val count = spreadCount(pageCount, twoUp)
+        val s = spreadIndex.coerceIn(0, count - 1)
+        if (!twoUp) return listOf(s)
+        if (s == 0) return listOf(0)
+        val first = s * 2 - 1
+        val second = first + 1
+        return if (second < pageCount) listOf(first, second) else listOf(first)
+    }
+
+    fun stepPage(currentPage: Int, forward: Boolean, twoUp: Boolean, pageCount: Int): Int {
+        if (pageCount <= 0) return 0
+        val count = spreadCount(pageCount, twoUp)
+        val curSpread = spreadIndex(currentPage, pageCount, twoUp)
+        val nextSpread = (curSpread + if (forward) 1 else -1).coerceIn(0, count - 1)
+        return pagesInSpread(nextSpread, pageCount, twoUp).firstOrNull() ?: 0
     }
 }
 

@@ -17,6 +17,40 @@ public sealed class PdfInfoReaderTests
         double aspect, int columns, double expected) =>
         Assert.Equal(expected, PdfViewport.PageWidth(fit, width, height, aspect, columns));
 
+    [Fact]
+    public void HorizontalPagingAndBookSpreadsAlignAcrossSingleAndTwoUp()
+    {
+        Assert.Equal(0, PdfPaging.SpreadCount(0, false));
+        Assert.Equal(5, PdfPaging.SpreadCount(5, false));
+        Assert.Equal(0, PdfPaging.StepPage(0, false, false, 5));
+        Assert.Equal(1, PdfPaging.StepPage(0, true, false, 5));
+        Assert.Equal(4, PdfPaging.StepPage(4, true, false, 5));
+
+        Assert.Equal(1, PdfPaging.SpreadCount(1, true));
+        Assert.Equal(3, PdfPaging.SpreadCount(4, true));
+        Assert.Equal(3, PdfPaging.SpreadCount(5, true));
+        Assert.Equal([0], PdfPaging.PagesInSpread(0, 5, true));
+        Assert.Equal([1, 2], PdfPaging.PagesInSpread(1, 5, true));
+        Assert.Equal([3, 4], PdfPaging.PagesInSpread(2, 5, true));
+        Assert.Equal([3], PdfPaging.PagesInSpread(2, 4, true));
+        Assert.Equal(0, PdfPaging.SpreadIndex(0, 5, true));
+        Assert.Equal(1, PdfPaging.SpreadIndex(1, 5, true));
+        Assert.Equal(1, PdfPaging.SpreadIndex(2, 5, true));
+        Assert.Equal(2, PdfPaging.SpreadIndex(4, 5, true));
+
+        Assert.Equal(1, PdfPaging.StepPage(0, true, true, 5));
+        Assert.Equal(3, PdfPaging.StepPage(1, true, true, 5));
+        Assert.Equal(3, PdfPaging.StepPage(2, true, true, 5));
+        Assert.Equal(3, PdfPaging.StepPage(3, true, true, 5));
+        Assert.Equal(1, PdfPaging.StepPage(4, false, true, 5));
+        Assert.Equal(0, PdfPaging.StepPage(2, false, true, 5));
+
+        Assert.Equal(PdfTapAction.Prev, PdfPaging.DesktopTapAction(100, 1000));
+        Assert.Equal(PdfTapAction.None, PdfPaging.DesktopTapAction(500, 1000));
+        Assert.Equal(PdfTapAction.Next, PdfPaging.DesktopTapAction(900, 1000));
+        Assert.Equal(PdfTapAction.None, PdfPaging.DesktopTapAction(10, 0));
+    }
+
     private static string SamplePdf => TestPaths.Fixture("books", "sample.pdf");
 
     [Fact]

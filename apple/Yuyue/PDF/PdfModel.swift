@@ -19,24 +19,33 @@ import AppKit
 @Observable
 final class PdfModel {
     enum Layout: String, CaseIterable {
-        /// 连续滚动, one page under another; 单页 and 双页 turn like a book.
+        /// 连续滚动, one page under another; 左右翻页 and 双页翻页 turn horizontally like a book.
         case scroll, single, double
+
+        var isPaged: Bool { self != .scroll }
 
         var name: String {
             switch self {
             case .scroll: String(localized: "连续滚动")
-            case .single: String(localized: "单页")
-            case .double: String(localized: "双页")
+            case .single: String(localized: "左右翻页")
+            case .double: String(localized: "双页翻页")
             }
         }
 
         var symbol: String {
             switch self {
             case .scroll: "rectangle.split.1x2"
-            case .single: "rectangle.portrait"
+            case .single: "book.pages"
             case .double: "rectangle.split.2x1"
             }
         }
+    }
+
+    struct Target {
+        let page: Int
+        let range: NSRange?
+        /// Non-zero when triggered by a manual horizontal turn (+1 forward, -1 backward).
+        let turnDirection: Int
     }
 
     struct Chapter: Identifiable {
@@ -92,7 +101,7 @@ final class PdfModel {
     private(set) var hits: [Hit] = []
     private(set) var searching = false
     /// Asked of the view: the page to show, and what to light up there.
-    var target: (page: Int, range: NSRange?)?
+    var target: Target?
 
     /// 划线 and 想法, in reading order.
     private(set) var marks: [Mark] = []
@@ -270,9 +279,26 @@ final class PdfModel {
 
     // MARK: Moving
 
+    var canTurnPrevious: Bool {
+        PdfPaging.stepPage(from: page, forward: false, twoUp: layout == .double, pageCount: pageCount) != page
+    }
+
+    var canTurnNext: Bool {
+        PdfPaging.stepPage(from: page, forward: true, twoUp: layout == .double, pageCount: pageCount) != page
+    }
+
     func go(to p: Int, range: NSRange? = nil) {
         guard pageCount > 0 else { return }
-        target = (min(max(0, p), pageCount - 1), range)
+        target = Target(page: min(max(0, p), pageCount - 1), range: range, turnDirection: 0)
+    }
+
+    @discardableResult
+    func turn(forward: Bool) -> Bool {
+        guard pageCount > 0 else { return false }
+        let next = PdfPaging.stepPage(from: page, forward: forward, twoUp: layout == .double, pageCount: pageCount)
+        guard next != page else { return false }
+        target = Target(page: next, range: nil, turnDirection: forward ? 1 : -1)
+        return true
     }
 
     /// From the view, as the reader scrolls or turns.

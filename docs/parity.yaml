@@ -258,7 +258,7 @@ features:
           - windows:Yuyue.Tests/WaveDParityTests.cs::NameMatcher_MatchesMandarinPinyinInitialsAndEnglishWords
 
   - id: reading.pdf_reading
-    title: PDF 原生阅读（移动端横屏、适应宽度/高度/整页、自动切白边、目录、书内搜索、划线与朗读）
+    title: PDF 原生阅读（左右翻页、双页翻页、移动端横屏、适应宽度/高度/整页、自动切白边、目录、书内搜索、划线与朗读）
     owner_layer: native
     testing_ref: README.安静地读
     platforms:
@@ -266,18 +266,22 @@ features:
         status: done
         tests:
           - apple:YuyueSnapshotTests/PdfCropTests.swift::PdfCropTests
+          - apple:YuyueSnapshotTests/PdfCropTests.swift::horizontalPagingAndBookSpreadsAlignAcrossSingleAndTwoUp
       ios:
         status: done
         tests:
           - apple:YuyueSnapshotTests/PdfCropTests.swift::PdfCropTests
+          - apple:YuyueSnapshotTests/PdfCropTests.swift::horizontalPagingAndBookSpreadsAlignAcrossSingleAndTwoUp
       android:
         status: done
         tests:
           - android:app/src/test/java/app/yuyue/pdf/PdfLayoutMathTest.kt::PdfLayoutMathTest
+          - android:app/src/test/java/app/yuyue/pdf/PdfLayoutMathTest.kt::horizontalPagingAndBookSpreadsAlignAcrossSingleAndTwoUp
       windows:
         status: done
         tests:
           - windows:Yuyue.Tests/PdfInfoReaderTests.cs::PdfInfoReaderTests
+          - windows:Yuyue.Tests/PdfInfoReaderTests.cs::HorizontalPagingAndBookSpreadsAlignAcrossSingleAndTwoUp
 
   - id: reading.replace_rules_script
     title: 正则替换规则、规则排序、TXT 排版诊断与简繁转换

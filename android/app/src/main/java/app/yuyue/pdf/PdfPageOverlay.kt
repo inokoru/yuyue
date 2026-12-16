@@ -63,6 +63,7 @@ fun PdfPageOverlay(
     editingMarkId: String?,
     night: Boolean,
     onToggleChrome: () -> Unit,
+    onBlankTap: ((Offset) -> Unit)? = null,
     onTapMark: (Mark) -> Unit,
     onLongPressSelect: (normX: Float, normY: Float) -> Unit,
     onUpdateSelection: (startChar: Int, endChar: Int) -> Unit,
@@ -83,6 +84,10 @@ fun PdfPageOverlay(
     val latestMarks by rememberUpdatedState(marks)
     val latestSelection by rememberUpdatedState(selection)
     val latestEditingId by rememberUpdatedState(editingMarkId)
+    val latestOnToggleChrome by rememberUpdatedState(onToggleChrome)
+    val latestOnBlankTap by rememberUpdatedState(onBlankTap)
+    val latestOnTapMark by rememberUpdatedState(onTapMark)
+    val latestOnLongPressSelect by rememberUpdatedState(onLongPressSelect)
 
     val pageSelection = selection?.takeIf { it.page == pageIndex && it.endChar > it.startChar }
     val pageSearchHit = activeSearchHit?.takeIf { it.page == pageIndex && it.matchLen > 0 }
@@ -101,7 +106,7 @@ fun PdfPageOverlay(
                         val w = size.width.toFloat().coerceAtLeast(1f)
                         val h = size.height.toFloat().coerceAtLeast(1f)
                         if (latestSelection != null || latestEditingId != null) {
-                            onToggleChrome()
+                            latestOnToggleChrome()
                             return@detectTapGestures
                         }
                         val l = latestLayout
@@ -109,18 +114,19 @@ fun PdfPageOverlay(
                             val (px, py) = latestCrop.mapViewToPage(pos.x / w, pos.y / h)
                             val hit = findMarkAt(l, latestMarks, pageIndex, px, py)
                             if (hit != null) {
-                                onTapMark(hit)
+                                latestOnTapMark(hit)
                                 return@detectTapGestures
                             }
                         }
-                        onToggleChrome()
+                        val blankTap = latestOnBlankTap
+                        if (blankTap != null) blankTap(pos) else latestOnToggleChrome()
                     },
                     onLongPress = { pos ->
                         val w = size.width.toFloat().coerceAtLeast(1f)
                         val h = size.height.toFloat().coerceAtLeast(1f)
                         val (px, py) = latestCrop.mapViewToPage(pos.x / w, pos.y / h)
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onLongPressSelect(px, py)
+                        latestOnLongPressSelect(px, py)
                     },
                 )
             },

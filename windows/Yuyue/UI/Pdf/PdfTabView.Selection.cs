@@ -26,6 +26,8 @@ public sealed partial class PdfTabView
     private int _selAnchorGlyph = -1;
     private bool _selDragging;
     private Canvas? _activeDragCanvas;
+    private Point _selDownInHost;
+    private bool _hadSelectionCardAtDown;
     private Mark? _editingMark;
     private MarkStyle _lastMarkStyle = MarkStyle.Yellow;
     private Point _lastReleasePointerInHost;
@@ -415,8 +417,11 @@ public sealed partial class PdfTabView
     {
         overlay.PointerPressed += (_, e) =>
         {
+            if (e.Pointer.PointerDeviceType == Microsoft.UI.Input.PointerDeviceType.Touch && IsPagedMode)
+                return;
             var pt = e.GetCurrentPoint(overlay);
             if (!pt.Properties.IsLeftButtonPressed) return;
+            bool hadCard = PdfSelectionCard.Visibility == Visibility.Visible || PdfInfoPopupCard.Visibility == Visibility.Visible;
             PdfInfoPopupCard.Visibility = Visibility.Collapsed;
 
             double w = overlay.Width > 0 ? overlay.Width : overlay.ActualWidth;
@@ -455,6 +460,8 @@ public sealed partial class PdfTabView
                 return;
             }
 
+            try { _selDownInHost = overlay.TransformToVisual(CanvasHost).TransformPoint(pt.Position); } catch { _selDownInHost = default; }
+            _hadSelectionCardAtDown = hadCard;
             int prevStart = _selPage, prevEnd = Math.Max(_selPage, _selEndPage);
             _editingMark = null;
             _selPage = pageIdx;
@@ -530,6 +537,28 @@ public sealed partial class PdfTabView
                     return;
                 }
                 HidePdfSelectionCard();
+                if (!_hadSelectionCardAtDown && IsPagedMode && e.KeyModifiers == VirtualKeyModifiers.None)
+                {
+                    double dx = _lastReleasePointerInHost.X - _selDownInHost.X;
+                    double dy = _lastReleasePointerInHost.Y - _selDownInHost.Y;
+                    double moveDist = Math.Sqrt(dx * dx + dy * dy);
+                    if (moveDist < 5)
+                    {
+                        var action = PdfPaging.DesktopTapAction(_lastReleasePointerInHost.X, CanvasHost.ActualWidth);
+                        if (action == PdfTapAction.Prev)
+                        {
+                            _overlayHandledPagedClickTick = Environment.TickCount64;
+                            TurnPage(forward: false);
+                            e.Handled = true;
+                        }
+                        else if (action == PdfTapAction.Next)
+                        {
+                            _overlayHandledPagedClickTick = Environment.TickCount64;
+                            TurnPage(forward: true);
+                            e.Handled = true;
+                        }
+                    }
+                }
                 return;
             }
 
