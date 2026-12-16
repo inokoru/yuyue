@@ -9,8 +9,9 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const COLLISIONS = [
   {
@@ -21,7 +22,7 @@ const COLLISIONS = [
 
 const NAME = new Map(COLLISIONS.map((c) => [c.name, c.hint]));
 
-const ITEM = /#\[[^\]]*uniffi::(?:Record|Enum|Object|Error)[^\]]*\](?:\s*#\[[^\]]*\])*\s*(?:\/\/\/[^\n]*\n\s*|\/\/[^\n]*\n\s*)*pub\s+(?:struct|enum)\s+([A-Za-z0-9_]+)/g;
+const ITEM = /#\[[^\]]*uniffi::(?:Record|Enum|Object|Error)[^\]]*\](?:\s*(?:#\[[^\]]*\]|\/\/[^\n]*))*\s*pub\s+(?:struct|enum)\s+([A-Za-z0-9_]+)/g;
 
 function hitsIn(text) {
   const found = [];
@@ -32,7 +33,7 @@ function hitsIn(text) {
     const hint = NAME.get(match[1]);
     if (!hint) continue;
     const start = text.slice(0, match.index).split(/\r?\n/).length;
-    const declRe = new RegExp(`\\bpub\\s+(?:struct|enum)\\s+${match[1]}\\b`);
+    const declRe = new RegExp(`^\\s*pub\\s+(?:struct|enum)\\s+${match[1]}\\b`);
     let line = start;
     let decl = match[0].trim();
     for (let i = start - 1; i < lines.length; i++) {
@@ -68,6 +69,12 @@ if (hitsIn(negative).length !== 0) {
   process.exit(1);
 }
 
+const interleaved = '#[derive(uniffi::Record)]\n/// Audio span.\n#[serde(default)]\npub struct TimeSpan { pub t0: f64, pub t1: f64 }';
+if (hitsIn(interleaved).length !== 1) {
+  console.error('a UniFFI TimeSpan with interleaved comments and attributes must match');
+  process.exit(1);
+}
+
 const expectIdx = process.argv.indexOf('--expect-hits');
 if (expectIdx !== -1) {
   const dir = path.resolve(process.argv[expectIdx + 1] ?? '');
@@ -91,7 +98,12 @@ if (expectIdx !== -1) {
   process.exit(0);
 }
 
-const files = walk(path.join(ROOT, 'core'), []);
+const coreDir = path.join(ROOT, 'core');
+const files = walk(coreDir, []);
+if (files.length === 0) {
+  console.error(`no Rust source files found in ${coreDir}`);
+  process.exit(1);
+}
 const hits = [];
 for (const file of files) {
   for (const hit of hitsIn(fs.readFileSync(file, 'utf8'))) {
