@@ -14,7 +14,7 @@
 #   apple:<path-under-apple>::<symbol>
 #   android:<path-under-android>::<symbol>
 #   windows:<path-under-windows>::<symbol>
-#   midscene:<scenario-yaml>
+#   e2e:<test-file>
 #   sync-e2e:<scenario-id>
 #   script:<repo-relative-path>
 #   manual:<testing.md-ref>
@@ -39,7 +39,7 @@ features:
           - conformance:01-import-and-dedup
           - apple:YuyueSnapshotTests/ConformanceTests.swift::ConformanceTests
           - apple:YuyueSnapshotTests/WalkthroughRegressionTests.swift::OPDS author splitting
-          - midscene:01-empty-shelf-and-import.yaml
+          - e2e:01-empty-shelf-and-import.e2e.ts
       ios:
         status: done
         tests:
@@ -51,7 +51,7 @@ features:
           - conformance:01-import-and-dedup
           - apple:YuyueSnapshotTests/ConformanceTests.swift::ConformanceTests
           - apple:YuyueSnapshotTests/DocumentPickerTests.swift::DocumentPickerTests
-          - midscene:01-empty-shelf-and-import.yaml
+          - e2e:01-empty-shelf-and-import.e2e.ts
       android:
         status: done
         tests:
@@ -62,7 +62,7 @@ features:
           - conformance:10-markdown-reading
           - conformance:01-import-and-dedup
           - android:app/src/test/java/app/yuyue/core/ConformanceTest.kt::ConformanceTest
-          - midscene:01-empty-shelf-and-import.yaml
+          - e2e:01-empty-shelf-and-import.e2e.ts
       windows:
         status: done
         tests:
@@ -72,7 +72,7 @@ features:
           - rust:yuyue-core/src/book_archive.rs::imports_nested_books_from_zip_with_normal_deduplication
           - windows:Yuyue.Tests/ConformanceTests.cs::ConformanceTests
           - windows:Yuyue.Tests/WaveDParityTests.cs::PdfInfoReader_SanitizesJunkMetadataAndDetectsLanguage
-          - midscene:01-empty-shelf-and-import.yaml
+          - e2e:01-empty-shelf-and-import.e2e.ts
 
   - id: reading.import.gbk
     title: TXT 中文编码识别（UTF-8 / GBK）与坏文件兜底
@@ -84,7 +84,7 @@ features:
         tests:
           - rust:yuyue-core/src/book.rs::imports_a_text_file
           - conformance:01-import-and-dedup
-          - midscene:01-empty-shelf-and-import.yaml
+          - e2e:01-empty-shelf-and-import.e2e.ts
       ios:
         status: done
         tests:
@@ -100,7 +100,7 @@ features:
         tests:
           - conformance:01-import-and-dedup
           - windows:Yuyue.Tests/ConformanceTests.cs::ConformanceTests
-          - midscene:01-empty-shelf-and-import.yaml
+          - e2e:01-empty-shelf-and-import.e2e.ts
 
   - id: reading.pagination
     title: 翻页与滚动排版、目录跳转、返回原处
@@ -116,7 +116,7 @@ features:
           - reader:visual.spec.ts
           - apple:YuyueSnapshotTests/ReaderBridgeContractTests.swift::ReaderBridgeContractTests
           - apple:YuyueSnapshotTests/WalkthroughRegressionTests.swift::iPad portrait stays single column while landscape uses two columns
-          - midscene:02-reading-and-typography.yaml
+          - e2e:02-reading-and-typography.e2e.ts
       ios:
         status: done
         tests:
@@ -125,7 +125,7 @@ features:
           - reader:contract.spec.ts
           - apple:YuyueSnapshotTests/ReaderBridgeContractTests.swift::ReaderBridgeContractTests
           - apple:YuyueSnapshotTests/WalkthroughRegressionTests.swift::TOC chapter number column
-          - midscene:02-reading-and-typography.yaml
+          - e2e:02-reading-and-typography.e2e.ts
       android:
         status: done
         tests:
@@ -134,7 +134,7 @@ features:
           - reader:contract.spec.ts
           - android:app/src/test/java/app/yuyue/reader/ReaderBridgeContractTest.kt::ReaderBridgeContractTest
           - android:app/src/test/java/app/yuyue/reader/ScrolledPullMathTest.kt::ScrolledPullMathTest
-          - midscene:02-reading-and-typography.yaml
+          - e2e:02-reading-and-typography.e2e.ts
       windows:
         status: done
         tests:
@@ -143,7 +143,7 @@ features:
           - reader:contract.spec.ts
           - reader:visual.spec.ts
           - windows:Yuyue.Tests/ReaderBridgeContractTests.cs::ReaderBridgeContractTests
-          - midscene:02-reading-and-typography.yaml
+          - e2e:02-reading-and-typography.e2e.ts
 
   - id: reading.typography
     title: 纸张主题、字体字号行距（含精排原书字体）、单双栏与我的纸（含自定义背景图片）
@@ -163,7 +163,7 @@ features:
           - rust:yuyue-core/src/api.rs::serve_sniffs_embedded_fonts_and_publisher_font_mode_persists
           - rust:yuyue-core/tests/snapshots.rs::snapshot_section_document_html_contract_headers
           - apple:YuyueSnapshotTests/WalkthroughRegressionTests.swift::paper appearance pairs day and night
-          - midscene:02-reading-and-typography.yaml
+          - e2e:02-reading-and-typography.e2e.ts
       ios:
         status: done
         tests:
@@ -192,7 +192,7 @@ features:
           - windows:Yuyue.Tests/UpstreamParityTests.cs::PaperAppearance_AutoMatchesLightAndDarkPapers
           - windows:Yuyue.Tests/UpstreamParityTests.cs::PaperAppearance_ApplyToHtml_RewritesCustomBackgroundImage
           - windows:Yuyue.Tests/WaveDParityTests.cs::FontShelfService_ImportsDeletesCustomFontsAndDiscoversSystemCjkFonts
-          - midscene:02-reading-and-typography.yaml
+          - e2e:02-reading-and-typography.e2e.ts
 
   - id: reading.vertical_writing
     title: 竖版排版（vertical-rl）、EPUB 原书竖排识别与从右向左翻页
@@ -629,26 +629,26 @@ features:
           - apple:YuyueSnapshotTests/WalkthroughRegressionTests.swift::kokoro installation checks English lexicon
           - apple:YuyueSnapshotTests/WalkthroughRegressionTests.swift::EdgeTTS rejects truncated stream
           - apple:YuyueSnapshotTests/WalkthroughRegressionTests.swift::CloudVoice deduplicates concurrent fetches
-          - midscene:07-companion-voices-and-about.yaml
+          - e2e:07-companion-voices-and-about.e2e.ts
       ios:
         status: done
         tests:
           - apple:YuyueSnapshotTests/WalkthroughRegressionTests.swift::kokoro installation checks English lexicon
           - apple:YuyueSnapshotTests/WalkthroughRegressionTests.swift::EdgeTTS rejects truncated stream
-          - midscene:07-companion-voices-and-about.yaml
+          - e2e:07-companion-voices-and-about.e2e.ts
       android:
         status: done
         tests:
           - android:app/src/test/java/app/yuyue/speech/CloudVoiceTest.kt::CloudVoiceTest
           - android:app/src/test/java/app/yuyue/speech/EdgeTTSTest.kt::EdgeTTSTest
           - android:app/src/test/java/app/yuyue/speech/ModelDownloadTest.kt::ModelDownloadTest
-          - midscene:07-companion-voices-and-about.yaml
+          - e2e:07-companion-voices-and-about.e2e.ts
       windows:
         status: done
         tests:
           - windows:Yuyue.Tests/UpstreamParityTests.cs::KokoroModel_Exposes32CuratedSpeakersAndCoreFfiWorks
           - windows:Yuyue.Tests/CompanionAndCloudVoiceTests.cs::CompanionAndCloudVoiceTests
-          - midscene:07-companion-voices-and-about.yaml
+          - e2e:07-companion-voices-and-about.e2e.ts
 
   - id: listening.background_and_media_controls
     title: 后台继续听与锁屏/耳机/任务栏媒体控制
@@ -859,7 +859,7 @@ features:
           - reader:visible-ranges.spec.ts
           - apple:YuyueSnapshotTests/BookCompanionRedesignTests.swift::BookCompanionRedesignTests
           - apple:YuyueSnapshotTests/WalkthroughRegressionTests.swift::companion slash parsing extracts command
-          - midscene:07-companion-voices-and-about.yaml
+          - e2e:07-companion-voices-and-about.e2e.ts
       ios:
         status: done
         tests:
@@ -869,7 +869,7 @@ features:
           - reader:visible-ranges.spec.ts
           - apple:YuyueSnapshotTests/BookCompanionRedesignTests.swift::BookCompanionRedesignTests
           - apple:YuyueSnapshotTests/WalkthroughRegressionTests.swift::companion slash parsing extracts command
-          - midscene:07-companion-voices-and-about.yaml
+          - e2e:07-companion-voices-and-about.e2e.ts
       android:
         status: done
         tests:
@@ -879,7 +879,7 @@ features:
           - reader:visible-ranges.spec.ts
           - android:app/src/test/java/app/yuyue/companion/BookCompanionRedesignTest.kt::BookCompanionRedesignTest
           - android:app/src/test/java/app/yuyue/companion/CompanionCommandTest.kt::CompanionCommandTest
-          - midscene:07-companion-voices-and-about.yaml
+          - e2e:07-companion-voices-and-about.e2e.ts
       windows:
         status: done
         tests:
@@ -891,7 +891,7 @@ features:
           - windows:Yuyue.Tests/CompanionAndCloudVoiceTests.cs::CompanionStudioService_DrivesMultiBookResearchRevocationAndNotes
           - windows:Yuyue.Tests/UpstreamParityTests.cs::CompanionClient_PersistsCachedModelsStarsRecentsAndInfersMakers
           - windows:Yuyue.Tests/CompanionAndCloudVoiceTests.cs::CompanionAndCloudVoiceTests
-          - midscene:07-companion-voices-and-about.yaml
+          - e2e:07-companion-voices-and-about.e2e.ts
 
   # ==================== 六、笔记与导出 ====================
   - id: notes.highlights_and_thoughts
@@ -905,28 +905,28 @@ features:
           - rust:yuyue-core/src/notes.rs::marks_bookmarks_search_and_time
           - reader:marks.spec.ts
           - conformance:03-marks-search-and-delete-undo
-          - midscene:03-highlight-thought-and-export.yaml
+          - e2e:03-highlight-thought-and-export.e2e.ts
       ios:
         status: done
         tests:
           - rust:yuyue-core/src/notes.rs::marks_bookmarks_search_and_time
           - reader:marks.spec.ts
           - conformance:03-marks-search-and-delete-undo
-          - midscene:03-highlight-thought-and-export.yaml
+          - e2e:03-highlight-thought-and-export.e2e.ts
       android:
         status: done
         tests:
           - rust:yuyue-core/src/notes.rs::marks_bookmarks_search_and_time
           - reader:marks.spec.ts
           - conformance:03-marks-search-and-delete-undo
-          - midscene:03-highlight-thought-and-export.yaml
+          - e2e:03-highlight-thought-and-export.e2e.ts
       windows:
         status: done
         tests:
           - reader:marks.spec.ts
           - conformance:03-marks-search-and-delete-undo
           - windows:Yuyue.Tests/ConformanceTests.cs::ConformanceTests
-          - midscene:03-highlight-thought-and-export.yaml
+          - e2e:03-highlight-thought-and-export.e2e.ts
 
   - id: notes.export
     title: 笔记导出（Markdown / 带划线 EPUB / CSV / Obsidian / Notion / flomo / 新枝 / Anki）
@@ -937,7 +937,7 @@ features:
         status: done
         tests:
           - rust:yuyue-core/src/export.rs::highlights_split_at_elements_and_notes_follow
-          - midscene:03-highlight-thought-and-export.yaml
+          - e2e:03-highlight-thought-and-export.e2e.ts
       ios:
         status: done
         tests:
@@ -951,7 +951,7 @@ features:
         tests:
           - windows:Yuyue.Tests/CoreServicesTests.cs::NoteExportHelpers_HashNotionIdAndObsidianFilename
           - windows:Yuyue.Tests/WaveDParityTests.cs::NoteExport_FormatsLocalizedHttpErrors
-          - midscene:03-highlight-thought-and-export.yaml
+          - e2e:03-highlight-thought-and-export.e2e.ts
 
   # ==================== 七、无服务器同步与快照 ====================
   - id: sync.webdav_and_conflict
@@ -965,7 +965,7 @@ features:
           - conformance:04-sync-two-devices-and-conflict
           - rust:yuyue-core/tests/sync_properties.rs::sync_is_idempotent_and_order_independent
           - sync-e2e:webdav.offline_conflict_resolution
-          - midscene:06-sync-and-snapshot.yaml
+          - e2e:06-sync-and-snapshot.e2e.ts
       ios:
         status: done
         tests:
@@ -979,14 +979,14 @@ features:
           - android:app/src/test/java/app/yuyue/sync/WebDAVFolderTest.kt::prepareCreatesNestedFoldersSegmentBySegment
           - android:app/src/test/java/app/yuyue/sync/ConflictAndRuleLogicTest.kt::conflictDiffHighlightsOnlyMiddleChange
           - sync-e2e:webdav.offline_conflict_resolution
-          - midscene:06-sync-and-snapshot.yaml
+          - e2e:06-sync-and-snapshot.e2e.ts
       windows:
         status: done
         tests:
           - conformance:04-sync-two-devices-and-conflict
           - windows:Yuyue.Tests/SyncAndPodcastTests.cs::BuildWebDavFolderUrl_EscapesNestedCjkAndSpaceSegments
           - sync-e2e:webdav.delete_no_resurrection
-          - midscene:06-sync-and-snapshot.yaml
+          - e2e:06-sync-and-snapshot.e2e.ts
 
   - id: sync.s3
     title: S3 对象存储同步（AWS Signature V4，支持 R2 / MinIO / OSS / COS / AWS S3 与自定义 User-Agent）
@@ -1055,7 +1055,7 @@ features:
         tests:
           - conformance:05-snapshot-and-sync-parts
           - rust:yuyue-core/tests/legacy_compat.rs::opens_and_restores_all_frozen_legacy_libraries_without_data_loss
-          - midscene:06-sync-and-snapshot.yaml
+          - e2e:06-sync-and-snapshot.e2e.ts
       ios:
         status: done
         tests:
@@ -1071,7 +1071,7 @@ features:
         tests:
           - conformance:05-snapshot-and-sync-parts
           - windows:Yuyue.Tests/ConformanceTests.cs::ConformanceTests
-          - midscene:06-sync-and-snapshot.yaml
+          - e2e:06-sync-and-snapshot.e2e.ts
 
   # ==================== 八、书架、播客、更新与本地化 ====================
   - id: shelf.status_collections_undo

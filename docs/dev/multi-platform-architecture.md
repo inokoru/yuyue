@@ -1,4 +1,4 @@
-# 语阅 · 多端功能一致方案（五层防线 + Midscene）
+# 语阅 · 多端功能一致方案（五层防线 + e2e）
 
 本文档记录语阅在**不更换现有技术栈**（Rust 核心 + TypeScript 书页 + Apple SwiftUI / Android Compose / Windows WinUI 3 三套原生壳）的前提下，确保 Mac、iPhone/iPad、Android、Windows 四端功能与行为一致的完整工程方案、工具选型、落地规范与首轮审计基线。
 
@@ -22,12 +22,12 @@
 | **第 1 层：功能对照表与 API 硬门禁** | 防止“某端漏做”，欠账显式可见并阻断 CI | 维护功能 × 四端矩阵 + 显式 API 豁免清单；CI 强检 `done` 项测试证据、四端（Mac / iOS / Android / Windows）UniFFI/书页 API 覆盖硬门禁，以及 PR 多端改动覆盖校验 | [docs/parity.yaml](../parity.yaml)<br>[docs/parity-exceptions.json](../parity-exceptions.json)<br>[scripts/check-parity.mjs](../../scripts/check-parity.mjs)<br>[scripts/audit-api-parity.mjs](../../scripts/audit-api-parity.mjs)<br>[scripts/check-platform-diff.mjs](../../scripts/check-platform-diff.mjs) | `node scripts/check-parity.mjs`<br>`node scripts/audit-api-parity.mjs`<br>`node scripts/check-platform-diff.mjs --since-tag` |
 | **第 2 层：核心共享用例** | 同样输入，四语言输出完全一致 | 声明式 JSON 共享场景 + 四语言 UniFFI 运行器（Rust / C# / Swift / Kotlin）+ Rust `proptest` 属性测试 + `insta` 快照锁定 | [fixtures/conformance/](../../fixtures/conformance/)<br>[conformance.rs](../../core/yuyue-core/tests/conformance.rs) · [sync_properties.rs](../../core/yuyue-core/tests/sync_properties.rs) · [companion_properties.rs](../../core/yuyue-core/tests/companion_properties.rs) · [invariant_properties.rs](../../core/yuyue-core/tests/invariant_properties.rs) · [snapshots.rs](../../core/yuyue-core/tests/snapshots.rs)<br>[ConformanceTests.cs](../../windows/Yuyue.Tests/ConformanceTests.cs)<br>[ConformanceTests.swift](../../apple/YuyueSnapshotTests/ConformanceTests.swift)<br>[ConformanceTest.kt](../../android/app/src/test/java/app/yuyue/core/ConformanceTest.kt) | `cd core && cargo test --workspace --locked`<br>`dotnet test windows/Yuyue.Tests/Yuyue.Tests.csproj -c Release -p:Platform=x64`<br>Apple `xcodebuild test`<br>Android `./gradlew testDebugUnitTest` |
 | **第 3 层：书页通信约定** | 约束 WebView 内核差异与 JS ↔ 原生消息格式 | 直接从 TS 类型生成 JSON Schema；Playwright 在 WebKit 与 Chromium 上做实时消息校验 + 三端桥接传输模拟 + 视觉不变量 / `toHaveScreenshot`；三端原生解析器各自跑契约单测 | [generate-schema.mjs](../../reader/scripts/generate-schema.mjs)<br>[bridge-messages.schema.json](../../reader/schema/bridge-messages.schema.json)<br>[reader-messages.json](../../fixtures/conformance/reader-messages.json)<br>[contract.spec.ts](../../reader/test/contract.spec.ts) · [visual.spec.ts](../../reader/test/visual.spec.ts)<br>三端 `ReaderBridgeContractTest*` | `cd reader && pnpm schema:check && pnpm typecheck && pnpm test` |
-| **第 4 层：跨端界面冒烟（Midscene）** | 真实用户主线在四端都能走通 | 采用 **Midscene.js**（`@midscene/cli`），用一份自然语言剧本覆盖 Windows / macOS（`@midscene/computer`）、Android（`@midscene/android`）、iOS（`@midscene/ios`）与 Web；CI 离线校验剧本、夹具与 `parity_ids` | [e2e/midscene/](../../e2e/midscene/README.md)<br>[scenarios/*.yaml](../../e2e/midscene/scenarios/)<br>[run-midscene.mjs](../../e2e/midscene/scripts/run-midscene.mjs)<br>[validate-flows.mjs](../../e2e/midscene/scripts/validate-flows.mjs) | `node e2e/midscene/scripts/validate-flows.mjs`<br>`pnpm --dir e2e/midscene run:<platform>` |
+| **第 4 层：跨端界面冒烟（e2e）** | 真实用户主线在四端都能走通 | 采用 **[e2e](https://github.com/e2e-inc/e2e)**（`e2e` + `@e2e-dev/web` / `@e2e-dev/mobile` / `@e2e-dev/desktop` + Windows UIA 驱动），用一套 TypeScript 测试同时支持确定性无障碍定位器、自然语言 Agent 与动作回放缓存，覆盖 Windows / macOS / Android / iOS / Web 五端；CI 离线校验元数据、夹具与 `@parity` | [e2e/](../../e2e/README.md)<br>[tests/*.e2e.ts](../../e2e/tests/)<br>[run-e2e.mjs](../../e2e/scripts/run-e2e.mjs)<br>[validate-suite.mjs](../../e2e/scripts/validate-suite.mjs) | `node e2e/scripts/validate-suite.mjs`<br>`pnpm --dir e2e run run:<platform>` |
 | **第 5 层：跨设备同步与旧库兼容** | 多端互相同步不出错、升级不丢旧数据 | 内置 RFC 4918 WebDAV 与 S3 SigV4 模拟服务 + 真实 `yuyue` CLI 多设备同步冲突模拟；冻结旧版本书库与 `.yuyue` 快照样本自动回归 | [scripts/sync-webdav-e2e.mjs](../../scripts/sync-webdav-e2e.mjs)<br>[scripts/sync-s3-e2e.mjs](../../scripts/sync-s3-e2e.mjs)<br>[fixtures/legacy/](../../fixtures/legacy/README.md)<br>[legacy_compat.rs](../../core/yuyue-core/tests/legacy_compat.rs) | `node scripts/sync-webdav-e2e.mjs`<br>`node scripts/sync-s3-e2e.mjs`<br>`cd core && cargo test -p yuyue-core --test legacy_compat --locked` |
 
 ### 工具选型说明
 
-- **为什么第 4 层选 Midscene 而不是 Maestro + FlaUI + XCUITest**：Maestro 不支持 Windows WinUI 桌面端，强行拆多套工具维护成本高；Midscene（`@midscene/cli`）内置 `@midscene/computer` / `@midscene/android` / `@midscene/ios` / `@midscene/web`，无需先在三端统一无障碍 ID，可直接把 [testing.md](testing.md) 的主线写成一份共享自然语言剧本，并对中文界面友好、自带截图 HTML 报告。因其每次调用视觉模型有耗时与费用，**只用于 8 套核心主线验收**，细节与边界逻辑全部交给第 2、3、5 层确定性测试。
+- **为什么第 4 层选 e2e 而不是拆成 Maestro + FlaUI + XCUITest**：`e2e`（`e2e-inc/e2e`）使用统一 TypeScript API（`screen` / `expect` / `agent.act` / `agent.assert`）覆盖 Web（Playwright）、Android/iOS（`@e2e-dev/mobile`）与 macOS（`@e2e-dev/desktop`），并通过官方 `defineEngine` SPI 原生扩展 Windows UI Automation（待上游 `@e2e-dev/desktop-win32-x64` 正式发版后可一键切换）；同时支持无障碍定位器零模型开销、验证后动作回放缓存（`.e2e/cache/` + `--strict-cache`）、单页 HTML 截图报告与 `e2e mcp` 实时调试。细节与边界逻辑仍交给第 2、3、5 层确定性测试。
 - **截图快照（辅助）**：Apple 已有 `YuyueSnapshotTests`，Android 已有 Compose Preview Screenshot Testing，Playwright 已有 `toHaveScreenshot`；截图比对只用于各端与自己上一版防回归，不要求三端像素相同。
 - **流程辅助（可选）**：`pstack` 的"验证技能 / 拿出真实运行证据再汇报"以及 Spec Kit / OpenSpec 的规格驱动思想，可用于约束 AI 辅助开发过程，但**最终兜底以本仓库的五层自动化校验和 CI 门禁为准**。
 
@@ -89,10 +89,10 @@
 - `reader/test/visual.spec.ts` 验证纸张主题、墨水屏、双栏、划线与墨线的视觉不变量，支持通过 `YY_VISUAL=1` 开启 `toHaveScreenshot` 像素回归。
 - Windows（`ReaderBridgeContractTests.cs`）、Apple（`ReaderBridgeContractTests.swift`）、Android（`ReaderBridgeContractTest.kt`）各自校验规范消息样例。
 
-### 第 4 层：Midscene 跨端主线测试
-- 共享剧本位于 `e2e/midscene/scenarios/`（8 套共享剧本、114 步、37 个 `aiAssert`），覆盖 Windows / macOS / Android / iOS / Web 五端，与 [testing.md](testing.md) 和 [docs/parity.yaml](../parity.yaml) 一一对应。
-- `e2e/midscene/scripts/run-midscene.mjs` 按目标平台渲染 `@midscene/cli` YAML，在 Windows 上自动以 `Yuyue.exe --library <临时目录>`、在 macOS 上以 `-debugLibrary <临时目录>` 拉起隔离实例并在结束时清理，绝不触碰真实书库；Windows 端另配有发版前专项视觉套件 [tests/midscene/](../../tests/midscene/README.md)（6 组 17 条用例）。
-- `e2e/midscene/scripts/validate-flows.mjs` 在 CI 离线校验所有剧本语法、`parity_ids`、`fixtures` 与断言完整性（不消耗模型额度）。
+### 第 4 层：e2e 跨端主线测试
+- 共享测试位于 `e2e/tests/`（8 套跨端主线 `01`–`08` + 6 组 Windows 发版前视觉验收 `tests/windows/01`–`06`），覆盖 Windows / macOS / Android / iOS / Web 五端，与 [testing.md](testing.md) 和 [docs/parity.yaml](../parity.yaml) 一一对应。
+- `e2e/e2e.config.ts` 与 `e2e/scripts/run-e2e.mjs` 统一调度五端引擎：Windows 自动以 `Yuyue.exe --library <临时目录>` 隔离运行并在退出时扫描 `yuyue.log`，macOS 以 `-debugLibrary <临时目录>` 隔离，Android/iOS 自动推送或拷贝测试夹具，Web 自动拉起 `reader/scripts/serve.mjs` 并以零模型确定性断言执行。
+- `e2e/scripts/validate-suite.mjs` 在 CI 离线校验所有测试文件的 `@parity`、`@fixtures`、`@platforms` 与断言完整性（不消耗模型额度）。
 
 ### 第 5 层：WebDAV / S3 同步模拟与旧书库兼容
 - `scripts/sync-webdav-e2e.mjs` 内置 RFC 4918 WebDAV 服务（Basic Auth、`OPTIONS`/`MKCOL`/`PROPFIND`/`GET`/`PUT`/`DELETE`），也支持 `--webdav-url` 对接外部 WebDAV，使用真实 `yuyue` CLI 进程跑 4 条跨设备场景（双向同步含书文件、设置无冲突合并、离线想法冲突与 `both` 解决、删书传播不复活与幂等性）。
@@ -125,13 +125,13 @@
 1. **核心与契约先行**：在 `core/yuyue-core` 实现并导出 UniFFI 接口；若涉及多端共享行为，在 `fixtures/conformance/` 补 JSON 场景用例。
 2. **书页更新**（若涉及阅读页）：修改 `reader/src/` 后执行 `cd reader && pnpm schema && pnpm build && pnpm test`。
 3. **原生端接入**：默认同步接入 Mac / iOS / Android / Windows；暂缓或不适用端在 `docs/parity.yaml` 与 `docs/parity-exceptions.json` 写明 `status`/`category` 与原因。
-4. **更新对照表与主线剧本**：更新 `docs/parity.yaml`，必要时同步 `e2e/midscene/scenarios/`。
+4. **更新对照表与主线测试**：更新 `docs/parity.yaml`，必要时同步 `e2e/tests/`。
 5. **本地一键验证**：
    ```sh
    node scripts/check-parity.mjs
    node scripts/audit-api-parity.mjs
    node scripts/check-platform-diff.mjs --working-tree
-   node e2e/midscene/scripts/validate-flows.mjs
+   node e2e/scripts/validate-suite.mjs
    cd core && cargo test --workspace --locked
    cd reader && pnpm schema:check && pnpm typecheck && pnpm test
    node scripts/sync-webdav-e2e.mjs
@@ -142,15 +142,16 @@
    dotnet test windows/Yuyue.Tests/Yuyue.Tests.csproj -c Release -p:Platform=x64 --verbosity minimal
    ```
 
-### 运行 Midscene 跨端实测
+### 运行 e2e 跨端实测
 ```powershell
-cd e2e/midscene
+cd e2e
 pnpm install
-copy .env.example .env      # 填入视觉模型 Key（如千问 VL / OpenAI / Gemini）
-pnpm verify:model           # 校验视觉模型连通性
-pnpm run:windows            # 自动拉起隔离临时书库的 Yuyue.exe 并生成 HTML 截图报告
+copy .env.example .env      # 如需跑自然语言 Agent 用例，填入模型 Key 或运行 `pnpm exec e2e login`
+pnpm run doctor:windows     # 体检 Windows 环境与 Yuyue.exe
+pnpm run run:web            # 零模型调用秒跑 Web 书页冒烟
+pnpm run test:windows:release # 自动拉起隔离临时书库的 Yuyue.exe 并生成 .e2e/report.html
 ```
-其他平台详见 [e2e/midscene/README.md](../../e2e/midscene/README.md)。
+其他平台详见 [e2e/README.md](../../e2e/README.md)。
 
 ### 每次正式发版前
 1. 运行 `node scripts/check-platform-diff.mjs --since-tag` 复核本版所有 `feat` 提交的四端覆盖矩阵，确认无意外漏端。

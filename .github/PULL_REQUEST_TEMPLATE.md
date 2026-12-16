@@ -18,8 +18,8 @@
 - [ ] **契约与测试**：
   - [ ] 核心共享用例（`fixtures/conformance/`）或核心单测已补充并通过
   - [ ] 若改动书页消息/设置，已运行 `cd reader && pnpm schema && pnpm test`
-  - [ ] 若涉及主线界面或跨设备同步，已跑对应 Midscene 场景 / `node scripts/sync-webdav-e2e.mjs` / [docs/dev/testing.md](docs/dev/testing.md) 并在下方写明设备与结果
+  - [ ] 若涉及主线界面或跨设备同步，已跑对应 e2e 用例 / `node scripts/sync-webdav-e2e.mjs` / [docs/dev/testing.md](docs/dev/testing.md) 并在下方写明设备与结果
 
 ## 验证记录
 
-<!-- 写明跑了哪些命令/场景、在什么设备、结果如何；界面改动附截图或 Midscene HTML 报告 -->
+<!-- 写明跑了哪些命令/场景、在什么设备、结果如何；界面改动附截图或 e2e HTML 报告 -->

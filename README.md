@@ -54,7 +54,7 @@
 - **书页**：用 TypeScript 写，跑在系统自带的 WebView 里，负责排字、分页和划线高亮。
 - **各端界面**：iPhone、iPad 和 Mac 用 SwiftUI，Android 用 Kotlin + Jetpack Compose，Windows 用 WinUI 3 / C#。
 
-颜色、字体等设计参数统一定义后生成到各端代码里，跨端表现靠共享测试用例和 Midscene 端到端测试来对齐。
+颜色、字体等设计参数统一定义后生成到各端代码里，跨端表现靠共享测试用例和 e2e 端到端测试来对齐。
 
 <details>
 <summary>下载与安装</summary>
@@ -131,7 +131,7 @@ shared/        各平台共用资源与图标
 fixtures/      测试书籍、跨端共享用例（conformance）与旧版书库样本（legacy）
 scripts/       开发、多端一致性审计、快照与打包发布脚本
 docs/          功能对照表（parity.yaml）、截图与开发/测试文档（docs/dev/）
-e2e/ & tests/  基于 Midscene 的跨端主线与 Windows 正式版视觉 E2E 套件
+e2e/           基于 e2e-inc/e2e 的跨端主线与 Windows 正式版视觉 E2E 套件
 web/           静态介绍页、下载页与隐私说明
 ```
 
@@ -163,7 +163,7 @@ cd core && cargo test --workspace --locked
 cd reader && pnpm schema:check && pnpm typecheck && pnpm test
 node scripts/check-parity.mjs
 node scripts/audit-api-parity.mjs
-node e2e/midscene/scripts/validate-flows.mjs
+node e2e/scripts/validate-suite.mjs
 node scripts/sync-webdav-e2e.mjs
 node scripts/sync-s3-e2e.mjs
 ```

@@ -47,8 +47,8 @@ jobs:
         run: node scripts/check-platform-diff.mjs --base "${{ github.event.pull_request.base.sha }}" --head "${{ github.event.pull_request.head.sha }}" --title "$PR_TITLE" --body-env PR_BODY
       - name: 书页通信 Schema 同步校验（Layer 3）
         run: node reader/scripts/generate-schema.mjs --check
-      - name: Midscene 跨端剧本校验（Layer 4）
-        run: node e2e/midscene/scripts/validate-flows.mjs
+      - name: e2e 跨端套件校验（Layer 4）
+        run: node e2e/scripts/validate-suite.mjs
       - name: 官网脚本单测
         run: node --test web/test/changelog.test.mjs
       - name: 错误分流不靠文案子串

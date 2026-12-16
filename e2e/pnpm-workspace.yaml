@@ -1,0 +1,8 @@
+packages:
+  - "."
+
+permissions:
+  ai:
+    skills: false
+  e2e:
+    skills: false

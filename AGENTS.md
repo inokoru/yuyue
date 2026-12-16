@@ -40,7 +40,7 @@
 
 3. **动代码必过三道多端硬门禁**
    - `node scripts/audit-api-parity.mjs`：四端（Mac / iOS / Android / Windows）扫描 Core 方法、顶层 UniFFI 函数、`window.yy.*` 与桥接消息，**存在未登记缺口、回归或过期豁免会直接报错（exit 1）**；确属平台专属或经用户确认暂缓项，必须显式写入 `docs/parity-exceptions.json` 并写明原因。
-   - `node scripts/check-parity.mjs`：新增或补齐大功能同步更新 `docs/parity.yaml`；`owner_layer` 含 `native` 的条目，每端标 `done` 时必须补充本端证据（`apple:` / `android:` / `windows:` / `midscene:`），禁止四端复制同一条共享 `rust:` / `conformance:` 测试顶包。
+   - `node scripts/check-parity.mjs`：新增或补齐大功能同步更新 `docs/parity.yaml`；`owner_layer` 含 `native` 的条目，每端标 `done` 时必须补充本端证据（`apple:` / `android:` / `windows:` / `e2e:`），禁止四端复制同一条共享 `rust:` / `conformance:` 测试顶包。
    - `node scripts/check-platform-diff.mjs --working-tree`：核对本次改动是否出现“动了共享层却只接部分端”或“跨端 `feat` 漏了某一端”；刻意单端/双端改动需在提交信息或 PR 说明写明 `Platform-Parity: <原因>`。
 
 4. **交付前强制汇报四端矩阵**

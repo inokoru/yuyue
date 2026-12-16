@@ -35,7 +35,7 @@ open -n <调试版 .app 路径> --args -debugLibrary <一个空文件夹>
 Yuyue.exe --library <一个空文件夹>
 ```
 
-Android 用模拟器或测试机，文件用 `adb push <文件> /sdcard/Download/` 推进去再从 App 里导入。跨端自动化主线验收另见 [e2e/midscene/README.md](../../e2e/midscene/README.md) 与 Windows 正式版视觉套件 [tests/midscene/README.md](../../tests/midscene/README.md)。
+Android 用模拟器或测试机，文件用 `adb push <文件> /sdcard/Download/` 推进去再从 App 里导入。跨端自动化主线验收与 Windows 正式版视觉套件统一见 [e2e/README.md](../../e2e/README.md)。
 
 ## 界面快照
 
@@ -132,7 +132,7 @@ Android Studio 里，`@PreviewTest` 旁边的运行按钮也能录、也能比�
 平台特有的：
 
 - **Mac**：⌘W 关掉所有窗口后点程序坞图标，书架回来；从访达双击 EPUB 能打开；菜单栏图标能点开。改了书架、阅读条、设置或 App 自己画的弹层，按上面「界面快照」重录 PNG 对着看。系统权限框、Sparkle 安装窗、网页书页仍跑 `scripts/window-catalog.sh`。
-- **Windows**：从资源管理器双击 `.epub` / `.mobi` 能打开；切换深浅色与中英文后书架、阅读页、设置页无截断与对比度问题；关闭重开后上次书架标签与阅读位置完整恢复；发版前建议同时跑完 `tests/midscene`（`pnpm run test:release`）。
+- **Windows**：从资源管理器双击 `.epub` / `.mobi` 能打开；切换深浅色与中英文后书架、阅读页、设置页无截断与对比度问题；关闭重开后上次书架标签与阅读位置完整恢复；发版前建议同时跑完 `e2e/` Windows 正式版套件（`pnpm --dir e2e run test:windows:release`）。
 - **Android**：双击屏幕左右边缘进出沉浸阅读；音量键翻页；预测式返回和系统返回手势回到上一层，不直接退出；横竖屏和分屏版面不乱。
 - **iPhone**：装好后先彻底退出再开一次。
 

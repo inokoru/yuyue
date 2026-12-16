@@ -1,0 +1,49 @@
+{
+  "name": "yuyue-e2e",
+  "private": true,
+  "version": "0.3.0",
+  "description": "Layer 4: Cross-platform agentic + deterministic E2E test suite for Yuyue powered by e2e (Windows, macOS, Android, iOS, Web).",
+  "type": "module",
+  "engines": {
+    "node": "^22.22.3 || >=24.8.0"
+  },
+  "scripts": {
+    "validate": "node scripts/validate-suite.mjs",
+    "typecheck": "tsc --noEmit",
+    "check": "node scripts/validate-suite.mjs && tsc --noEmit",
+    "list": "e2e list",
+    "doctor": "e2e doctor",
+    "doctor:windows": "e2e doctor --target windows",
+    "doctor:macos": "e2e doctor --target macos",
+    "doctor:android": "e2e doctor --target android",
+    "doctor:ios": "e2e doctor --target ios",
+    "doctor:web": "e2e doctor --target web",
+    "test:e2e": "e2e run",
+    "run:web": "node scripts/run-e2e.mjs --target web",
+    "run:windows": "node scripts/run-e2e.mjs --target windows",
+    "run:macos": "node scripts/run-e2e.mjs --target macos",
+    "run:android": "node scripts/run-e2e.mjs --target android",
+    "run:ios": "node scripts/run-e2e.mjs --target ios",
+    "test:windows:release": "node scripts/run-e2e.mjs --target windows --release --tag windows-release",
+    "test:windows:smoke": "node scripts/run-e2e.mjs --target windows --release --smoke",
+    "test:windows:settings": "node scripts/run-e2e.mjs --target windows --release --settings",
+    "report": "e2e report",
+    "mcp": "e2e mcp"
+  },
+  "devDependencies": {
+    "@ai-sdk/anthropic": "^4.0.112",
+    "@ai-sdk/google": "^4.0.129",
+    "@ai-sdk/openai": "^4.0.126",
+    "@ai-sdk/openai-compatible": "^3.0.97",
+    "@e2e-dev/core": "^0.26.1",
+    "@e2e-dev/desktop": "0.1.1",
+    "@e2e-dev/html-reporter": "^0.0.4",
+    "@e2e-dev/mobile": "^0.13.1",
+    "@e2e-dev/web": "^0.17.2",
+    "@openrouter/ai-sdk-provider": "^3.1.0",
+    "@types/node": "^26.6.5",
+    "ai": "^7.0.186",
+    "e2e": "^0.26.1",
+    "typescript": "^7.0.2"
+  }
+}

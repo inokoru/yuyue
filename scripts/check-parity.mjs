@@ -220,9 +220,9 @@ function verifyTestRef(ref) {
       return checkFileAndSymbol(path.join(ROOT, 'android'), target);
     case 'windows':
       return checkFileAndSymbol(path.join(ROOT, 'windows'), target);
-    case 'midscene': {
-      const abs = path.join(ROOT, 'e2e', 'midscene', 'scenarios', target);
-      return fs.existsSync(abs) ? null : `missing Midscene scenario ${path.relative(ROOT, abs)}`;
+    case 'e2e': {
+      const abs = path.join(ROOT, 'e2e', 'tests', target);
+      return fs.existsSync(abs) ? null : `missing e2e test ${path.relative(ROOT, abs)}`;
     }
     case 'sync-e2e': {
       const file = target.startsWith('s3.') ? 'sync-s3-e2e.mjs' : 'sync-webdav-e2e.mjs';
@@ -313,14 +313,14 @@ function main() {
           const hasNativeEvidence = entry.tests.some(
             (t) =>
               t.startsWith(ownScheme) ||
-              t.startsWith('midscene:') ||
+              t.startsWith('e2e:') ||
               t.startsWith('script:') ||
               t.startsWith('manual:'),
           );
           if (hasNativeEvidence) {
             counts[p].nativeEvidenced++;
           } else {
-            const msg = `${f.id}.${p}: owner_layer="${f.owner_layer}" has only shared core/reader tests (no ${ownScheme} / midscene: / script: / manual: evidence)`;
+            const msg = `${f.id}.${p}: owner_layer="${f.owner_layer}" has only shared core/reader tests (no ${ownScheme} / e2e: / script: / manual: evidence)`;
             sharedOnlyWarnings.push(msg);
             if (STRICT_NATIVE) errors.push(msg);
           }
