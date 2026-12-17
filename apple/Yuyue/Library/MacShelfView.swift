@@ -2391,12 +2391,13 @@ extension EnvironmentValues {
     }
 }
 
-/// 编辑信息: the cover and 换封面, the title and author the shelf shows.
+/// 编辑信息: the cover and 换封面, the title, author and 短评 the shelf shows.
 struct EditInfoSheet: View {
     let library: Library
     let book: BookSummary
     @State private var title: String
     @State private var author: String
+    @State private var comment: String
     @Environment(\.dismiss) private var dismiss
 
     init(library: Library, book: BookSummary) {
@@ -2404,6 +2405,7 @@ struct EditInfoSheet: View {
         self.book = book
         _title = State(initialValue: book.title)
         _author = State(initialValue: book.authors.joined(separator: String(localized: "、")))
+        _comment = State(initialValue: book.comment ?? "")
     }
 
     private var current: BookSummary { library.books.first { $0.id == book.id } ?? book }
@@ -2436,12 +2438,31 @@ struct EditInfoSheet: View {
                 }
             }
             .foregroundStyle(YYColor.t1)
+            VStack(alignment: .leading, spacing: YYUI.s(6)) {
+                Text("短评")
+                    .font(YYUI.font(10))
+                    .foregroundStyle(YYColor.t3)
+                    .padding(.horizontal, YYUI.s(4))
+                YYGroup {
+                    TextField("", text: $comment, prompt: Text("写一句短评或备注（选填）"), axis: .vertical)
+                        .font(YYUI.font(11.5))
+                        .lineLimit(3...6)
+                        .lineSpacing(3)
+                        .textFieldStyle(.plain)
+                        .foregroundStyle(YYColor.t1)
+                        .padding(.vertical, YYUI.s(10))
+                }
+            }
             YYNote(String(localized: "仅修改书架显示信息，不会改动原文件；也可直接拖入图片更换封面。"))
                 .padding(.top, -YYUI.s(6))
             Button("确定") {
                 let authors = author.split(whereSeparator: { "、,，;；/".contains($0) }).map { $0.trimmingCharacters(in: .whitespaces) }
-                if title != book.title || authors != book.authors {
-                    library.editInfo(book, title: title, authors: authors)
+                if title != current.title || authors != current.authors {
+                    library.editInfo(current, title: title, authors: authors)
+                }
+                let nextComment = comment.trimmingCharacters(in: .whitespacesAndNewlines)
+                if nextComment != (current.comment ?? "") {
+                    library.setComment(current, nextComment)
                 }
                 dismiss()
             }

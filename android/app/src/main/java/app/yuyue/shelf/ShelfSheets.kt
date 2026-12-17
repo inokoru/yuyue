@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -43,6 +44,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.yuyue.design.ButtonKind
 import app.yuyue.design.YYSheetDragHandle
 import app.yuyue.design.ButtonSize
@@ -156,6 +158,7 @@ fun NameDialog(title: String, initial: String, done: (String?) -> Unit) {
 fun BookInfoSheet(library: Library, book: uniffi.yuyue_core.BookSummary, dismiss: () -> Unit) {
     var title by remember { mutableStateOf(book.title) }
     var author by remember { mutableStateOf(book.authors.joinToString(t("、"))) }
+    var comment by remember(book.id) { mutableStateOf(book.comment ?: "") }
     var picking by remember { mutableStateOf(false) }
     var statusShown by remember { mutableStateOf(false) }
     var txtLayoutShown by remember { mutableStateOf(false) }
@@ -177,6 +180,8 @@ fun BookInfoSheet(library: Library, book: uniffi.yuyue_core.BookSummary, dismiss
     fun save() {
         val authors = author.split('、', ',', '，', ';', '；', '/').map { it.trim() }.filter { it.isNotEmpty() }
         if (title.trim() != current.title || authors != current.authors) library.editInfo(current, title.trim(), authors)
+        val nextComment = comment.trim()
+        if (nextComment != (current.comment ?: "")) library.setComment(current, nextComment)
     }
     ModalBottomSheet({ save(); dismiss() }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = YY.c.bg, dragHandle = { YYSheetDragHandle() }) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 28.dp)) {
@@ -190,6 +195,21 @@ fun BookInfoSheet(library: Library, book: uniffi.yuyue_core.BookSummary, dismiss
             YYGroup {
                 row { YYField(t("书名"), 44f) { Field(title, t("留空则使用文件自带信息")) { title = it } } }
                 row { YYField(t("作者"), 44f) { Field(author, t("几位作者用顿号隔开")) { author = it } } }
+            }
+            YYLabel(t("短评"))
+            YYGroup {
+                row {
+                    Box(Modifier.fillMaxWidth().heightIn(min = YY.s(64)).padding(vertical = YY.s(10))) {
+                        if (comment.isEmpty()) Text(t("写一句短评或备注（选填）"), style = YY.font(11.5f), color = YY.c.t3)
+                        BasicTextField(
+                            comment,
+                            { comment = it },
+                            textStyle = YY.font(11.5f).copy(color = YY.c.t1, lineHeight = 18.sp),
+                            cursorBrush = SolidColor(YY.tint.accent),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
             }
             YYLabel(t("这本书"))
             YYGroup {

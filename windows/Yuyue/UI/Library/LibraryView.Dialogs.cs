@@ -797,6 +797,16 @@ public sealed partial class LibraryView
         if (RootGrid.XamlRoot is not { } xr) return;
         var titleBox = new TextBox { Header = L10n.T("书名"), Text = book.Title, PlaceholderText = L10n.T("留空则使用文件自带信息") };
         var authorBox = new TextBox { Header = L10n.T("作者"), Text = string.Join("、", book.Authors), PlaceholderText = L10n.T("几位作者用顿号隔开") };
+        var commentBox = new TextBox
+        {
+            Header = L10n.T("短评"),
+            Text = YYChrome.NormalizeNewlines(book.Comment),
+            PlaceholderText = L10n.T("写一句短评或备注（选填）"),
+            AcceptsReturn = true,
+            TextWrapping = TextWrapping.Wrap,
+            MinHeight = 76,
+            MaxHeight = 140,
+        };
         byte[]? pickedCoverBytes = null;
         var coverStatus = new TextBlock { Text = L10n.T("保持当前封面"), FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
         var pickCoverBtn = new Button
@@ -836,19 +846,27 @@ public sealed partial class LibraryView
             PrimaryButtonText = L10n.T("确定"),
             CloseButtonText = L10n.T("取消"),
             DefaultButton = ContentDialogButton.Primary,
-            Content = new StackPanel { Spacing = 12, MinWidth = 360, Children = { titleBox, authorBox, coverRow, noteTb } },
+            Content = new StackPanel { Spacing = 12, MinWidth = 360, Children = { titleBox, authorBox, commentBox, coverRow, noteTb } },
         };
         ConfigureDialogTheme(dlg);
 
         if (await dlg.ShowSafeAsync(_library.Prefs.Tint) != ContentDialogResult.Primary) return;
         string newTitle = (titleBox.Text ?? "").Trim();
-        if (string.IsNullOrEmpty(newTitle)) return;
         string[] newAuthors = (authorBox.Text ?? "")
-            .Split(['、', ',', '，', ';', '；'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            .Split(['、', ',', '，', ';', '；', '/'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        string newComment = YYChrome.GetNormalizedText(commentBox).Trim();
+        string oldComment = YYChrome.NormalizeNewlines(book.Comment).Trim();
+        bool infoChanged = !string.Equals(newTitle, book.Title, StringComparison.Ordinal)
+            || !newAuthors.SequenceEqual(book.Authors);
+        bool commentChanged = !string.Equals(newComment, oldComment, StringComparison.Ordinal);
+        if (!infoChanged && !commentChanged && pickedCoverBytes is not { Length: > 0 }) return;
 
         try
         {
-            _library.EditBookInfo(book.Id, newTitle, newAuthors);
+            if (infoChanged)
+                _library.EditBookInfo(book.Id, newTitle, newAuthors);
+            if (commentChanged)
+                _library.SetComment(book.Id, string.IsNullOrEmpty(newComment) ? null : newComment);
             if (pickedCoverBytes is { Length: > 0 })
             {
                 BookVisuals.InvalidateCoverCache(book.CoverPath);
