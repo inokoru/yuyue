@@ -247,7 +247,6 @@ enum VoiceGlyph {
     static let pause = "M2 1.5h2.2v7H2zM5.8 1.5H8v7H5.8z"
     static let tick = "M2 6.5l2.6 2.5L10 3.2"
     static let send = "M6 10V2M2.5 5.5L6 2l3.5 3.5"
-    static let rays = "M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M3.6 12.4l1.1-1.1M11.3 4.7l1.1-1.1"
     static let back = "M6 2L2 6l4 4"
     static let chevron = "M2 2l4 4-4 4"
 }
@@ -352,6 +351,16 @@ enum VoiceSource: Hashable {
         case .mac: String(localized: "\(title) · 本机离线")
         case .cloud(let p):
             if let badge = p.badge { "\(p.title) · \(badge)" } else { p.title }
+        }
+    }
+
+    var settingsLabel: String {
+        switch self {
+        case .neural: String(localized: "离线语音设置与下载")
+        case .mac: String(localized: "系统语音说明")
+        case .cloud(let p) where p.isFreeOnline: String(localized: "\(p.title)设置")
+        case .cloud(let p) where p.isLocal: String(localized: "\(p.title)连接与地址")
+        case .cloud(let p): String(localized: "\(p.title) 的 Key 和连接")
         }
     }
 
@@ -517,109 +526,164 @@ private struct SourceRow: View {
             return false
         }()
         let reads = VoiceBook.allCases.compactMap { b in b.current.flatMap { VoiceSource.of($0) == source ? (b, $0) : nil } }
-        let selected: Bool = { if case .cloud(let p) = source { focus.page == p } else { false } }()
-        Button {
+        let selected = focus.isShowingConfig(for: source)
+        let openRow = {
             if on && !localOffline {
                 focus.page = nil
+                focus.macPanel = false
+                focus.macPanelSource = nil
                 focus.open(source)
             } else if case .cloud(let p) = source {
+                focus.macPanel = false
+                focus.macPanelSource = nil
                 focus.page = p
             }
-        } label: {
-            HStack(spacing: 12) {
-                ServiceTile(mark: source.mark, size: 32)
-                VStack(alignment: .leading, spacing: 1) {
-                    HStack(spacing: 6) {
-                        Text(source.title).font(.yy(size: 13, weight: .medium)).foregroundStyle(YYColor.t1)
-                        switch source {
-                        case .neural, .mac:
-                            Text("本机离线")
-                                .font(.yy(size: 10, weight: .semibold))
-                                .foregroundStyle(YYColor.t2)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 1.5)
-                                .background(YYColor.t1.opacity(0.07), in: .capsule)
-                        case .cloud(let p) where p.isFreeOnline:
-                            Text("免密钥")
-                                .font(.yy(size: 10, weight: .semibold))
-                                .foregroundStyle(YYColor.ok)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 1.5)
-                                .background(YYColor.ok.opacity(0.11), in: .capsule)
-                        case .cloud(let p) where p.isLocal && on:
-                            HStack(spacing: 4) {
-                                Circle()
-                                    .fill(localOffline ? YYColor.warn : YYColor.ok)
-                                    .frame(width: 5.5, height: 5.5)
-                                Text(localOffline ? String(localized: "服务未启动") : (p.isAutoDiscovered && !UserDefaults.standard.bool(forKey: p.enabledName) ? String(localized: "本机自动发现") : String(localized: "本机运行中")))
-                                    .font(.yy(size: 10, weight: .medium))
-                                    .foregroundStyle(localOffline ? YYColor.warn : YYColor.ok)
-                            }
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 1.5)
-                            .background((localOffline ? YYColor.warn : YYColor.ok).opacity(0.1), in: .capsule)
-                        default:
-                            EmptyView()
-                        }
-                    }
-                    Group {
-                        switch source {
-                        case .neural:
-                            if KokoroModel.isInstalled || LiveVoiceModel.isInstalled {
-                                let clones = ClonedVoices.entries().count
-                                if clones > 0 {
-                                    Text("\(source.voiceCount) 个中英自然音色 · 克隆 \(clones) 个 · 免费免联网")
-                                } else {
-                                    Text("\(source.voiceCount) 个中英自然音色 · 跨端轻量离线")
-                                }
-                            } else if case .downloading(let frac) = KokoroDownload.shared.phase {
-                                Text("正在下载轻量离线语音 \(Int((frac * 100).rounded()))% · 免费免联网")
-                            } else {
-                                Text("跨端轻量中英自然人声 · 点进去一键下载（约 \(KokoroModel.totalMegabytes) MB）")
-                            }
-                        case .mac:
-                            Text("\(source.voiceCount) 个音色 · 免下载，直接调用系统语音")
-                        case .cloud(let p):
-                            if !on {
-                                Text(p.blurb)
-                            } else if p == .edge {
-                                Text("\(source.voiceCount) 个微软神经音色 · 免密钥直连，已读缓存在本机")
-                            } else if p == .free {
-                                Text("\(source.voiceCount) 个中英音色 · 免注册开箱即听，已读缓存在本机")
-                            } else if p.isLocal {
-                                Text(localOffline ? String(localized: "打开 \(p.title) 后即可使用 · \(p.savedURL)") : String(localized: "\(source.voiceCount) 个音色 · 本地免费免联网"))
-                            } else {
-                                Text(String(localized: "\(source.voiceCount) 个音色 · 已连接"))
-                            }
-                        }
-                    }
-                    .font(.yy(size: 11)).foregroundStyle(YYColor.t3).lineLimit(1)
-                }
-                .layoutPriority(1)
-                Spacer(minLength: 8)
-                VStack(alignment: .trailing, spacing: 2) {
-                    ForEach(reads, id: \.0) { b, v in
-                        Label("\(b.title) · \(v.name)", systemImage: "pin.fill")
-                            .labelStyle(PinLabelStyle())
-                            .font(.yy(size: 11)).foregroundStyle(YYColor.t2).lineLimit(1)
-                            .frame(maxWidth: 168, alignment: .trailing)
-                    }
-                }
-                HStack(spacing: 8) {
-                    if !on { Text("待配置").font(.yy(size: 11.5)).foregroundStyle(YYColor.t3).fixedSize() }
-                    SVGShape(d: VoiceGlyph.chevron, box: 8)
-                        .stroke(YYColor.t3, style: StrokeStyle(lineWidth: 1.6 * 7 / 8, lineCap: .round, lineJoin: .round))
-                        .frame(width: 7, height: 11)
-                }
-                .padding(.leading, 6)
-            }
-            .padding(.leading, 10).padding(.trailing, 12).padding(.vertical, 8)
-            .frame(minHeight: 58)
-            .background(selected ? YYColor.t1.opacity(0.055) : hovering ? YYColor.t1.opacity(0.035) : .clear, in: .rect(cornerRadius: 9))
-            .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        HStack(spacing: 4) {
+            Button(action: openRow) {
+                HStack(spacing: 12) {
+                    ServiceTile(mark: source.mark, size: 32)
+                    VStack(alignment: .leading, spacing: 1) {
+                        HStack(spacing: 6) {
+                            Text(source.title).font(.yy(size: 13, weight: .medium)).foregroundStyle(YYColor.t1)
+                            switch source {
+                            case .neural, .mac:
+                                Text("本机离线")
+                                    .font(.yy(size: 10, weight: .semibold))
+                                    .foregroundStyle(YYColor.t2)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 1.5)
+                                    .background(YYColor.t1.opacity(0.07), in: .capsule)
+                            case .cloud(let p) where p.isFreeOnline:
+                                Text("免密钥")
+                                    .font(.yy(size: 10, weight: .semibold))
+                                    .foregroundStyle(YYColor.ok)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 1.5)
+                                    .background(YYColor.ok.opacity(0.11), in: .capsule)
+                            case .cloud(let p) where p.isLocal && on:
+                                HStack(spacing: 4) {
+                                    Circle()
+                                        .fill(localOffline ? YYColor.warn : YYColor.ok)
+                                        .frame(width: 5.5, height: 5.5)
+                                    Text(localOffline ? String(localized: "服务未启动") : (p.isAutoDiscovered && !UserDefaults.standard.bool(forKey: p.enabledName) ? String(localized: "本机自动发现") : String(localized: "本机运行中")))
+                                        .font(.yy(size: 10, weight: .medium))
+                                        .foregroundStyle(localOffline ? YYColor.warn : YYColor.ok)
+                                }
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1.5)
+                                .background((localOffline ? YYColor.warn : YYColor.ok).opacity(0.1), in: .capsule)
+                            default:
+                                EmptyView()
+                            }
+                        }
+                        Group {
+                            switch source {
+                            case .neural:
+                                if KokoroModel.isInstalled || LiveVoiceModel.isInstalled {
+                                    let clones = ClonedVoices.entries().count
+                                    if clones > 0 {
+                                        Text("\(source.voiceCount) 个中英自然音色 · 克隆 \(clones) 个 · 免费免联网")
+                                    } else {
+                                        Text("\(source.voiceCount) 个中英自然音色 · 跨端轻量离线")
+                                    }
+                                } else if case .downloading(let frac) = KokoroDownload.shared.phase {
+                                    Text("正在下载轻量离线语音 \(Int((frac * 100).rounded()))% · 免费免联网")
+                                } else {
+                                    Text("跨端轻量中英自然人声 · 点进去一键下载（约 \(KokoroModel.totalMegabytes) MB）")
+                                }
+                            case .mac:
+                                Text("\(source.voiceCount) 个音色 · 免下载，直接调用系统语音")
+                            case .cloud(let p):
+                                if !on {
+                                    Text(p.blurb)
+                                } else if p == .edge {
+                                    Text("\(source.voiceCount) 个微软神经音色 · 免密钥直连，已读缓存在本机")
+                                } else if p == .free {
+                                    Text("\(source.voiceCount) 个中英音色 · 免注册开箱即听，已读缓存在本机")
+                                } else if p.isLocal {
+                                    Text(localOffline ? String(localized: "打开 \(p.title) 后即可使用 · \(p.savedURL)") : String(localized: "\(source.voiceCount) 个音色 · 本地免费免联网"))
+                                } else {
+                                    Text(String(localized: "\(source.voiceCount) 个音色 · 已连接"))
+                                }
+                            }
+                        }
+                        .font(.yy(size: 11)).foregroundStyle(YYColor.t3).lineLimit(1)
+                    }
+                    .layoutPriority(1)
+                    Spacer(minLength: 8)
+                    VStack(alignment: .trailing, spacing: 2) {
+                        ForEach(reads, id: \.0) { b, v in
+                            Label("\(b.title) · \(v.name)", systemImage: "pin.fill")
+                                .labelStyle(PinLabelStyle())
+                                .font(.yy(size: 11)).foregroundStyle(YYColor.t2).lineLimit(1)
+                                .frame(maxWidth: 168, alignment: .trailing)
+                        }
+                    }
+                    if !on {
+                        Text("待配置").font(.yy(size: 11.5)).foregroundStyle(YYColor.t3).fixedSize()
+                    }
+                }
+                .padding(.leading, 10)
+                .padding(.vertical, 8)
+                .frame(minHeight: 58)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+
+            if on {
+                Button {
+                    withAnimation(YYMotion.quick) {
+                        focus.toggleConfig(for: source)
+                    }
+                } label: {
+                    Image(systemName: "gearshape")
+                        .font(.yy(size: 12.5, weight: .medium))
+                        .foregroundStyle(selected ? YYColor.t1 : YYColor.t2)
+                        .frame(width: 26, height: 26)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(selected ? YYColor.card : .clear)
+                                .shadow(color: selected ? .black.opacity(0.08) : .clear, radius: 1, y: 1)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .strokeBorder(selected ? YYColor.line : .clear, lineWidth: 0.5)
+                        )
+                        .contentShape(.rect)
+                }
+                .buttonStyle(HoverSquareStyle(on: false))
+                .opacity(hovering || selected ? 1 : 0)
+                .allowsHitTesting(hovering || selected)
+                .help(source.settingsLabel)
+                .accessibilityLabel(source.settingsLabel)
+            }
+
+            Button(action: openRow) {
+                SVGShape(d: VoiceGlyph.chevron, box: 8)
+                    .stroke(YYColor.t3, style: StrokeStyle(lineWidth: 1.6 * 7 / 8, lineCap: .round, lineJoin: .round))
+                    .frame(width: 7, height: 11)
+                    .padding(.leading, 2)
+                    .padding(.trailing, 12)
+                    .frame(minHeight: 58)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+        }
+        .background(selected ? YYColor.t1.opacity(0.055) : hovering ? YYColor.t1.opacity(0.035) : .clear, in: .rect(cornerRadius: 9))
         .onHover { hovering = $0 }
+        .animation(YYMotion.quick, value: hovering)
+        .contextMenu {
+            if on {
+                Button {
+                    withAnimation(YYMotion.quick) {
+                        focus.toggleConfig(for: source)
+                    }
+                } label: {
+                    Label("配置", systemImage: "gearshape")
+                }
+            }
+        }
     }
 }
 
@@ -960,33 +1024,45 @@ struct VoiceSourcePage: View {
         }
     }
 
-    private var gearLabel: String {
-        switch source {
-        case .neural: String(localized: "离线语音设置与下载")
-        case .mac: String(localized: "系统语音说明")
-        case .cloud(let p) where p.isFreeOnline: String(localized: "\(p.title)设置")
-        case .cloud(let p) where p.isLocal: String(localized: "\(p.title)连接与地址")
-        case .cloud(let p): String(localized: "\(p.title) 的 Key 和连接")
-        }
-    }
-
     @ViewBuilder private var gear: some View {
-        let on: Bool = { if case .cloud(let p) = source { focus.page == p } else { focus.macPanel } }()
+        let on = focus.isShowingConfig(for: source)
+        let label = source.settingsLabel
         Button {
-            if case .cloud(let p) = source { focus.page = on ? nil : p } else { focus.macPanel.toggle() }
+            withAnimation(YYMotion.quick) {
+                focus.toggleConfig(for: source)
+            }
         } label: {
-            ZStack {
-                let k: CGFloat = 15 / 16
-                SVGShape(d: VoiceGlyph.rays).stroke(style: StrokeStyle(lineWidth: 1.4 * k, lineCap: .round))
-                Circle().stroke(lineWidth: 1.4 * k).frame(width: 4.4 * k, height: 4.4 * k)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 5) {
+                    Image(systemName: "gearshape")
+                        .font(.yy(size: 12, weight: .medium))
+                    Text("配置")
+                        .font(.yy(size: 11.5, weight: on ? .semibold : .medium))
+                }
+                .fixedSize()
+                .padding(.horizontal, 9)
+                .frame(height: 28)
+
+                Image(systemName: "gearshape")
+                    .font(.yy(size: 13, weight: .medium))
+                    .frame(width: 28, height: 28)
+                    .fixedSize()
             }
             .foregroundStyle(on ? YYColor.t1 : YYColor.t2)
-            .frame(width: 15, height: 15)
-            .frame(width: 28, height: 28).contentShape(.rect)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(on ? YYColor.card : .clear)
+                    .shadow(color: on ? .black.opacity(0.08) : .clear, radius: 1.5, y: 1)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(on ? YYColor.line : .clear, lineWidth: 0.5)
+            )
+            .contentShape(.rect(cornerRadius: 8))
         }
-        .buttonStyle(HoverSquareStyle(on: on))
-        .help(gearLabel)
-        .accessibilityLabel(gearLabel)
+        .buttonStyle(HoverSquareStyle(on: false))
+        .help(label)
+        .accessibilityLabel(label)
     }
 
     private func send(_ text: String) {

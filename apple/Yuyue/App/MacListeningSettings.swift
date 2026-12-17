@@ -244,6 +244,8 @@ final class ListeningFocus {
     var tick = 0
     /// This Mac's panel is in the right column (⚙).
     var macPanel = false
+    /// Which local voice source (`.neural` or `.mac`) is shown when `macPanel` is true.
+    var macPanelSource: VoiceSource?
     /// What you sent, by book; none yet: the book's own line.
     private var lines: [VoiceBook: String] = [:]
     /// The voices heard since the line last changed; the others keep a red dot.
@@ -289,6 +291,7 @@ final class ListeningFocus {
             Voices.stopPreview()
             page = nil
             macPanel = false
+            macPanelSource = nil
             listening = voice.id
             KokoroDownload.shared.queueSelection(voice.id, for: book.key)
             tick &+= 1
@@ -297,6 +300,7 @@ final class ListeningFocus {
         if PreviewState.shared.voiceID == voice.id { Voices.stopPreview(); return }
         page = nil
         macPanel = false
+        macPanelSource = nil
         listening = voice.id
         heard.insert(voice.id)
         Voices.preview(voice, text: text)
@@ -350,6 +354,7 @@ final class ListeningFocus {
         source = s
         listening = nil
         macPanel = false
+        macPanelSource = nil
         if case .cloud(let p) = s, page != p { page = nil }
     }
 
@@ -358,6 +363,7 @@ final class ListeningFocus {
         source = nil
         page = nil
         macPanel = false
+        macPanelSource = nil
         highlightOpen = true
     }
 
@@ -367,6 +373,35 @@ final class ListeningFocus {
         highlightOpen = false
         listening = nil
         macPanel = false
+        macPanelSource = nil
+    }
+
+    func isShowingConfig(for target: VoiceSource) -> Bool {
+        switch target {
+        case .cloud(let p):
+            return !macPanel && page == p
+        case .neural, .mac:
+            return macPanel && (macPanelSource ?? source ?? .neural) == target
+        }
+    }
+
+    func toggleConfig(for target: VoiceSource) {
+        if isShowingConfig(for: target) {
+            page = nil
+            macPanel = false
+            macPanelSource = nil
+            return
+        }
+        switch target {
+        case .cloud(let p):
+            macPanel = false
+            macPanelSource = nil
+            page = p
+        case .neural, .mac:
+            page = nil
+            macPanelSource = target
+            macPanel = true
+        }
     }
 
     func reload() {
@@ -1052,6 +1087,7 @@ private struct OutLinkGlyph: View {
 
 struct MacVoicePanel: View {
     private var source: VoiceSource {
+        if let s = ListeningFocus.shared.macPanelSource, s == .neural || s == .mac { return s }
         if let s = ListeningFocus.shared.source, s == .neural || s == .mac { return s }
         return .neural
     }

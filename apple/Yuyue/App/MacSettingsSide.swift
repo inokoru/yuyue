@@ -204,6 +204,7 @@ struct SettingsInspector: View {
                         } else if page == .listening {
                             if ListeningFocus.shared.macPanel {
                                 MacVoicePanel()
+                                    .id(ListeningFocus.shared.macPanelSource ?? ListeningFocus.shared.source)
                             } else if ListeningFocus.shared.page != nil {
                                 ListeningInspector()
                                     .animation(.easeOut(duration: 0.18), value: ListeningFocus.shared.page)
