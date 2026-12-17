@@ -821,7 +821,7 @@ public sealed class CompanionClient
             ["stream"] = stream,
             ["messages"] = messages,
         };
-        if (stream && providerId is "openai" or "deepseek" or "openrouter" or "dashscope" or "moonshot")
+        if (stream && providerId is "openai" or "deepseek" or "openrouter" or "dashscope" or "moonshot" or "aimlapi")
             payloadObj["stream_options"] = new { include_usage = true };
 
         using var req = new HttpRequestMessage(HttpMethod.Post, endpoint);
@@ -1688,7 +1688,7 @@ public sealed class CompanionClient
             payload["tools"] = toolObjs;
             payload["tool_choice"] = "auto";
         }
-        if (stream && providerId is "openai" or "deepseek" or "openrouter" or "dashscope" or "moonshot")
+        if (stream && providerId is "openai" or "deepseek" or "openrouter" or "dashscope" or "moonshot" or "aimlapi")
             payload["stream_options"] = new Dictionary<string, object> { ["include_usage"] = true };
 
         string endpoint = baseUrl.EndsWith("/chat/completions", StringComparison.OrdinalIgnoreCase)
