@@ -2970,27 +2970,99 @@ enum YYPaperDropdownAlign {
     case center
 }
 
-/// Pure paper-porcelain floating menu card (13pt radius, 0.5pt hairline, 4.5pt inset,
-/// 8pt rounded rows with soft stone highlight and optional trailing description).
+/// Exact prototype paper-porcelain palette & geometry (light `#FFFFFF` / `#F3F2EE` / `#F9F8F7` / `#DAD7D0`,
+/// dark `#1B1C1E` / `#26272A` / `white 5%` / `white 13%`), 13pt continuous card, 4pt outer padding,
+/// 0pt row spacing, 8pt continuous rows (31pt tall), 12pt left title + 11pt right muted detail.
+private enum YYPaperDropdownPalette {
+    static func cardFill(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(yy: YYRGBA(27, 28, 30)) : Color.white
+    }
+
+    static func cardBorder(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color.white.opacity(0.13) : Color(yy: YYRGBA(218, 215, 208))
+    }
+
+    static func selectedRow(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(yy: YYRGBA(38, 39, 42)) : Color(yy: YYRGBA(243, 242, 238))
+    }
+
+    static func hoverRow(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color.white.opacity(0.05) : Color(yy: YYRGBA(249, 248, 247))
+    }
+
+    static func pillFill(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(yy: YYRGBA(38, 39, 42)) : Color(yy: YYRGBA(243, 242, 238))
+    }
+
+    static func pillHover(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(yy: YYRGBA(49, 51, 56)) : Color(yy: YYRGBA(234, 232, 227))
+    }
+
+    static func shadowColor(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color.black.opacity(0.46) : Color(yy: YYRGBA(42, 43, 46, 0.14))
+    }
+}
+
+/// Installs an `.activeAlways` tracking area so hover highlights stay responsive inside non-key `NSPanel` menus.
+private struct YYAlwaysHoverProbe: NSViewRepresentable {
+    let onHover: (Bool) -> Void
+
+    func makeNSView(context: Context) -> TrackingView {
+        let v = TrackingView()
+        v.onHover = onHover
+        return v
+    }
+
+    func updateNSView(_ nsView: TrackingView, context: Context) {
+        nsView.onHover = onHover
+    }
+
+    final class TrackingView: NSView {
+        var onHover: ((Bool) -> Void)?
+        private var tracking: NSTrackingArea?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if let tracking { removeTrackingArea(tracking) }
+            let area = NSTrackingArea(
+                rect: bounds,
+                options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                owner: self,
+                userInfo: nil
+            )
+            addTrackingArea(area)
+            tracking = area
+        }
+
+        override func mouseEntered(with event: NSEvent) {
+            onHover?(true)
+        }
+
+        override func mouseExited(with event: NSEvent) {
+            onHover?(false)
+        }
+    }
+}
+
+/// Pure paper-porcelain floating menu card matching the prototype screenshot 1:1.
 struct YYPaperDropdownCard: View {
     let entries: [YYPaperDropdownEntry]
-    var minWidth: CGFloat = 156
+    var resolvedWidth: CGFloat? = nil
+    var minWidth: CGFloat = 148
     var maxWidth: CGFloat = 268
-    var maxHeight: CGFloat = 320
+    var maxHeight: CGFloat = 310
     let onDismiss: () -> Void
 
     @Environment(\.colorScheme) private var scheme
 
-    private var borderColor: Color {
-        scheme == .dark ? Color.white.opacity(0.13) : Color(yy: YYRGBA(218, 215, 208))
-    }
-
     private var needsScroll: Bool {
-        entries.count > 8
+        entries.count > 9
     }
 
     var body: some View {
-        let list = VStack(alignment: .leading, spacing: 2) {
+        let list = VStack(alignment: .leading, spacing: 0) {
             ForEach(entries) { entry in
                 switch entry.kind {
                 case .divider:
@@ -2998,7 +3070,7 @@ struct YYPaperDropdownCard: View {
                         .fill(YYColor.line)
                         .frame(height: 0.5)
                         .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
+                        .padding(.vertical, 3.5)
                 case let .option(title, detail, mono, selected, disabled, destructive, action):
                     YYPaperDropdownRow(
                         title: title,
@@ -3014,7 +3086,7 @@ struct YYPaperDropdownCard: View {
                 }
             }
         }
-        .padding(5)
+        .padding(4)
 
         Group {
             if needsScroll {
@@ -3026,24 +3098,26 @@ struct YYPaperDropdownCard: View {
                 list
             }
         }
-        .frame(minWidth: minWidth, maxWidth: maxWidth, alignment: .leading)
-        .fixedSize(horizontal: true, vertical: !needsScroll)
-        .background(YYColor.card, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+        .frame(
+            minWidth: resolvedWidth ?? minWidth,
+            idealWidth: resolvedWidth,
+            maxWidth: resolvedWidth ?? maxWidth,
+            alignment: .leading
+        )
+        .background {
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .fill(YYPaperDropdownPalette.cardFill(scheme))
+                .shadow(
+                    color: YYPaperDropdownPalette.shadowColor(scheme),
+                    radius: scheme == .dark ? 15 : 13,
+                    y: 9
+                )
+        }
         .overlay {
             RoundedRectangle(cornerRadius: 13, style: .continuous)
-                .strokeBorder(borderColor, lineWidth: 0.5)
+                .strokeBorder(YYPaperDropdownPalette.cardBorder(scheme), lineWidth: 0.5)
                 .allowsHitTesting(false)
         }
-        .shadow(
-            color: scheme == .dark ? Color.black.opacity(0.48) : Color(yy: YYRGBA(42, 43, 46, 0.13)),
-            radius: 16,
-            y: 7
-        )
-        .shadow(
-            color: scheme == .dark ? Color.clear : Color(yy: YYRGBA(42, 43, 46, 0.05)),
-            radius: 3,
-            y: 1
-        )
     }
 }
 
@@ -3056,11 +3130,12 @@ private struct YYPaperDropdownRow: View {
     let destructive: Bool
     let action: () -> Void
 
+    @Environment(\.colorScheme) private var scheme
     @State private var hovered = false
 
     private var rowFill: Color {
-        if selected { return YYColor.inset }
-        if hovered && !disabled { return YYColor.inset.opacity(0.58) }
+        if selected { return YYPaperDropdownPalette.selectedRow(scheme) }
+        if hovered && !disabled { return YYPaperDropdownPalette.hoverRow(scheme) }
         return .clear
     }
 
@@ -3072,96 +3147,68 @@ private struct YYPaperDropdownRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 14) {
+            HStack(spacing: 10) {
                 Text(title)
                     .font(monospacedDigits
-                        ? .yy(size: rowTitleSize, weight: selected ? .semibold : .regular).monospacedDigit()
-                        : .yy(size: rowTitleSize, weight: selected ? .semibold : .regular))
+                        ? .yy(size: 12, weight: selected ? .semibold : .regular).monospacedDigit()
+                        : .yy(size: 12, weight: selected ? .semibold : .regular))
                     .foregroundStyle(titleColor)
                     .lineLimit(1)
-                Spacer(minLength: 8)
+                Spacer(minLength: 10)
                 if let detail, !detail.isEmpty {
                     Text(detail)
-                        .font(.yy(size: rowDetailSize))
-                        .foregroundStyle(disabled ? YYColor.t3.opacity(0.7) : YYColor.t3)
+                        .font(.yy(size: 11))
+                        .foregroundStyle(disabled ? YYColor.t3.opacity(0.65) : YYColor.t3)
                         .lineLimit(1)
-                } else if selected {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(YYColor.t2)
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, rowVerticalPad)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6.5)
+            .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
             .background(rowFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .background(YYAlwaysHoverProbe { over in
+                if hovered != over { hovered = over }
+            })
         }
         .buttonStyle(.plain)
         .disabled(disabled)
-        #if os(macOS)
-        .onHover { over in hovered = over }
-        #endif
-    }
-
-    private var rowTitleSize: CGFloat {
-        #if os(iOS)
-        return 13.5
-        #else
-        return 12.5
-        #endif
-    }
-
-    private var rowDetailSize: CGFloat {
-        #if os(iOS)
-        return 12
-        #else
-        return 11.5
-        #endif
-    }
-
-    private var rowVerticalPad: CGFloat {
-        #if os(iOS)
-        return 8.5
-        #else
-        return 7
-        #endif
+        .animation(.easeOut(duration: 0.11), value: hovered)
     }
 }
 
-/// Compact pill trigger matching the paper dropdown family (subtle neutral inset pill + chevrons).
+/// Compact warm-stone capsule trigger matching the prototype (`#F3F2EE` pill, height 26pt, subtle hover).
 struct YYPaperPickerLabel: View {
     let title: String
     var compact: Bool = false
     var monospacedDigits: Bool = false
+    var showChevrons: Bool = true
+    @Environment(\.colorScheme) private var scheme
     @State private var hovered = false
 
     var body: some View {
-        HStack(spacing: compact ? 4 : 5) {
+        HStack(spacing: 4) {
             Text(title)
                 .font(monospacedDigits
-                    ? .yy(size: fontSize, weight: .medium).monospacedDigit()
-                    : .yy(size: fontSize, weight: .medium))
+                    ? .yy(size: compact ? 11.5 : 12, weight: .medium).monospacedDigit()
+                    : .yy(size: compact ? 11.5 : 12, weight: .medium))
                 .foregroundStyle(YYColor.t1)
                 .lineLimit(1)
-            Image(systemName: "chevron.up.chevron.down")
-                .font(.system(size: compact ? 8 : 8.5, weight: .semibold))
-                .foregroundStyle(YYColor.t3)
+            if showChevrons {
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 7.5, weight: .semibold))
+                    .foregroundStyle(YYColor.t3)
+            }
         }
-        .padding(.horizontal, compact ? 9 : 10)
-        .frame(height: compact ? 26 : 28)
+        .padding(.horizontal, 10)
+        .frame(height: 26)
         .background(
-            hovered ? YYColor.tint.opacity(0.28) : YYColor.inset,
-            in: RoundedRectangle(cornerRadius: compact ? 13 : 8, style: .continuous)
+            hovered ? YYPaperDropdownPalette.pillHover(scheme) : YYPaperDropdownPalette.pillFill(scheme),
+            in: Capsule()
         )
-        .contentShape(RoundedRectangle(cornerRadius: compact ? 13 : 8, style: .continuous))
-        #if os(macOS)
+        .contentShape(Capsule())
         .onHover { hovered = $0 }
-        #endif
-    }
-
-    private var fontSize: CGFloat {
-        compact ? 11.5 : 12
+        .animation(.easeOut(duration: 0.13), value: hovered)
     }
 }
 
@@ -3188,6 +3235,35 @@ private final class YYPaperDropdownPanelController {
         ProcessInfo.processInfo.systemUptime - lastDismissedAt < 0.16
     }
 
+    private func measureNaturalWidth(entries: [YYPaperDropdownEntry], minWidth: CGFloat, maxWidth: CGFloat, appearance: NSAppearance?) -> CGFloat {
+        let probe = VStack(alignment: .leading, spacing: 0) {
+            ForEach(entries) { entry in
+                if case let .option(title, detail, mono, selected, _, _, _) = entry.kind {
+                    HStack(spacing: 14) {
+                        Text(title)
+                            .font(mono
+                                ? .yy(size: 12, weight: selected ? .semibold : .regular).monospacedDigit()
+                                : .yy(size: 12, weight: selected ? .semibold : .regular))
+                            .lineLimit(1)
+                            .fixedSize()
+                        if let detail, !detail.isEmpty {
+                            Text(detail)
+                                .font(.yy(size: 11))
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
+                    }
+                    .padding(.horizontal, 9)
+                }
+            }
+        }
+        .padding(.horizontal, 4)
+        let probeHost = NSHostingView(rootView: probe)
+        probeHost.appearance = appearance
+        let natural = ceil(probeHost.fittingSize.width) + 6
+        return min(maxWidth, max(minWidth, natural))
+    }
+
     func toggle(
         from anchor: NSView?,
         entries: [YYPaperDropdownEntry],
@@ -3203,10 +3279,14 @@ private final class YYPaperDropdownPanelController {
         if shouldIgnoreImmediateReopen() { return }
         guard let anchor, let win = anchor.window else { return }
 
-        let shadowPad: CGFloat = 24
+        let appearance = NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua)
+        let resolvedWidth = measureNaturalWidth(entries: entries, minWidth: minWidth, maxWidth: maxWidth, appearance: appearance)
+
+        let shadowPad: CGFloat = 44
         let state = AnimatedState()
         let content = YYPaperDropdownPanelHostView(
             entries: entries,
+            resolvedWidth: resolvedWidth,
             minWidth: minWidth,
             maxWidth: maxWidth,
             shadowPad: shadowPad,
@@ -3216,18 +3296,18 @@ private final class YYPaperDropdownPanelController {
             self?.dismiss()
         }
         let hosting = NSHostingView(rootView: content)
-        let cardSize = hosting.fittingSize
-        let contentW = max(minWidth + shadowPad * 2, cardSize.width)
-        let contentH = max(44 + shadowPad * 2, cardSize.height)
+        hosting.appearance = appearance
+        let fitted = hosting.fittingSize
+        let visibleCardW = resolvedWidth
+        let visibleCardH = max(38, ceil(fitted.height - shadowPad * 2))
+        let contentW = visibleCardW + shadowPad * 2
+        let contentH = visibleCardH + shadowPad * 2
 
         let triggerInWin = anchor.convert(anchor.bounds, to: nil)
         let triggerScreen = win.convertToScreen(triggerInWin)
         let screenFrame = (win.screen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let gap: CGFloat = 6
         let margin: CGFloat = 10
-
-        let visibleCardW = contentW - shadowPad * 2
-        let visibleCardH = contentH - shadowPad * 2
 
         let rawX: CGFloat = switch align {
         case .leading: triggerScreen.minX
@@ -3240,6 +3320,7 @@ private final class YYPaperDropdownPanelController {
         let flipAbove = belowCardY < screenFrame.minY + margin && (triggerScreen.maxY + gap + visibleCardH <= screenFrame.maxY - margin)
         let cardY = flipAbove ? (triggerScreen.maxY + gap) : max(screenFrame.minY + margin, belowCardY)
 
+        state.flipAbove = flipAbove
         state.anchor = switch (align, flipAbove) {
         case (.leading, false): .topLeading
         case (.trailing, false): .topTrailing
@@ -3261,9 +3342,11 @@ private final class YYPaperDropdownPanelController {
             backing: .buffered,
             defer: false
         )
+        p.appearance = appearance
         p.isOpaque = false
         p.backgroundColor = .clear
         p.hasShadow = false
+        p.acceptsMouseMovedEvents = true
         p.hidesOnDeactivate = true
         p.level = NSWindow.Level(rawValue: max(win.level.rawValue + 1, NSWindow.Level.popUpMenu.rawValue))
         p.collectionBehavior = [.transient, .ignoresCycle, .fullScreenAuxiliary]
@@ -3277,7 +3360,7 @@ private final class YYPaperDropdownPanelController {
         p.orderFront(nil)
 
         DispatchQueue.main.async {
-            withAnimation(YYMotion.quick) {
+            withAnimation(.timingCurve(0.23, 1, 0.32, 1, duration: 0.16)) {
                 state.shown = true
             }
         }
@@ -3297,13 +3380,11 @@ private final class YYPaperDropdownPanelController {
                     return false
                 }
                 if type == .scrollWheel {
-                    // Allow scrolling inside the dropdown itself, dismiss if scrolling outside.
                     if evWin === panel { return false }
                     self.dismiss()
                     return false
                 }
                 if evWin === panel {
-                    // Clicking inside the visible card passes through; clicking shadow padding dismisses.
                     let cardRect = NSRect(
                         x: shadowPad,
                         y: shadowPad,
@@ -3371,11 +3452,13 @@ private final class YYPaperDropdownPanelController {
     @MainActor @Observable
     final class AnimatedState {
         var shown = false
+        var flipAbove = false
         var anchor: UnitPoint = .topTrailing
     }
 
     private struct YYPaperDropdownPanelHostView: View {
         let entries: [YYPaperDropdownEntry]
+        let resolvedWidth: CGFloat
         let minWidth: CGFloat
         let maxWidth: CGFloat
         let shadowPad: CGFloat
@@ -3386,12 +3469,14 @@ private final class YYPaperDropdownPanelController {
         var body: some View {
             YYPaperDropdownCard(
                 entries: entries,
+                resolvedWidth: resolvedWidth,
                 minWidth: minWidth,
                 maxWidth: maxWidth,
                 onDismiss: onDismiss
             )
             .opacity(state.shown ? 1 : 0)
             .scaleEffect(state.shown || YYMotion.reduce ? 1 : 0.95, anchor: state.anchor)
+            .offset(y: state.shown || YYMotion.reduce ? 0 : (state.flipAbove ? 4 : -4))
             .padding(shadowPad)
             .environment(\.colorScheme, preferredScheme)
         }
@@ -3403,7 +3488,7 @@ private final class YYPaperDropdownPanelController {
 struct YYPaperDropdown<Trigger: View>: View {
     let entries: [YYPaperDropdownEntry]
     var align: YYPaperDropdownAlign = .trailing
-    var minWidth: CGFloat = 156
+    var minWidth: CGFloat = 148
     var maxWidth: CGFloat = 268
     @ViewBuilder let trigger: () -> Trigger
 
@@ -3486,8 +3571,8 @@ struct YYSpeedMenu<Label: View>: View {
                 }
             },
             align: .trailing,
-            minWidth: 158,
-            maxWidth: 196
+            minWidth: 148,
+            maxWidth: 184
         ) {
             label()
         }

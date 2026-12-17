@@ -2570,15 +2570,15 @@ struct MacShelfSelectionDock: View {
             .buttonStyle(YYPressStyle(scale: 0.96))
             .disabled(disabled)
 
-            Menu {
-                ForEach(ReadingStatus.shelfOrder) { status in
-                    Button {
+            YYPaperDropdown(
+                entries: ReadingStatus.shelfOrder.map { status in
+                    .option(id: "batch-status-\(String(describing: status))", title: status.name) {
                         onSetStatus(status)
-                    } label: {
-                        Label(status.name, systemImage: status.symbol)
                     }
-                }
-            } label: {
+                },
+                align: .center,
+                minWidth: 132
+            ) {
                 MacSelectionDockItem(
                     title: String(localized: "状态"),
                     symbol: "tag",
@@ -2586,9 +2586,6 @@ struct MacShelfSelectionDock: View {
                     disabled: disabled
                 )
             }
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .menuIndicator(.hidden)
             .fixedSize()
             .disabled(disabled)
 

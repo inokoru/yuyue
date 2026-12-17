@@ -147,15 +147,20 @@ struct MacWordsView: View {
             Segments(items: [(false, String(localized: "按时间")), (true, String(localized: "按书"))], selection: $byBook, small: true) { Text($1) }
                 .frame(minWidth: 156)
                 .fixedSize()
-            Menu {
-                Button("Anki 卡片…") { export = .anki(shown, title: source) }
-                Button("CSV 表格…") { export = .csv(shown, title: source) }
-            } label: {
+            YYPaperDropdown(
+                entries: [
+                    .option(id: "anki", title: String(localized: "Anki 卡片…"), detail: ".apkg") {
+                        export = .anki(shown, title: source)
+                    },
+                    .option(id: "csv", title: String(localized: "CSV 表格…"), detail: String(localized: "电子表格")) {
+                        export = .csv(shown, title: source)
+                    },
+                ],
+                align: .trailing,
+                minWidth: 168
+            ) {
                 ShelfMenuPill(title: "导出", systemImage: "square.and.arrow.up")
             }
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .menuIndicator(.hidden)
             .fixedSize()
             .disabled(shown.isEmpty)
             .help(showKnown ? String(localized: "导出已掌握的词") : String(localized: "导出在学的词"))

@@ -1403,6 +1403,7 @@ private struct FishModelRow: View {
                     .option(
                         id: id,
                         title: CloudVoice.fishModelDisplayName(id),
+                        detail: id == CloudVoice.defaultFishModel ? String(localized: "推荐") : nil,
                         selected: id.caseInsensitiveCompare(active) == .orderedSame
                     ) {
                         model = id

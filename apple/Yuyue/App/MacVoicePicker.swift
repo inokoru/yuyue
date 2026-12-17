@@ -136,25 +136,34 @@ struct ListeningPage: View {
         }
     }
 
-    /// The value doubles as a menu of the reading window's marks, plus wherever the slider left it.
+    /// The value doubles as a paper preset dropdown matching the prototype speed menu.
     private var rateMenu: some View {
         let current = rate == 0 ? 1 : rate
         let marks = [0.8, 1.0, 1.2, 1.5, 2.0, 2.5, 3.0]
-        let choices = marks.contains { abs($0 - current) < 0.05 } ? marks : (marks + [current]).sorted()
-        return Menu {
-            ForEach(choices, id: \.self) { r in
-                Toggle(String(format: "%.1f×", r), isOn: Binding(get: { abs(r - current) < 0.05 }, set: { _ in rate = r }))
-            }
-        } label: {
-            HStack(spacing: 4) {
-                Text(String(format: "%.1f×", current)).monospacedDigit()
-                    .font(.yy(size: 12, weight: .semibold)).foregroundStyle(YYColor.t1)
-                Image(systemName: "chevron.up.chevron.down").font(.yy(size: 8.5, weight: .semibold)).foregroundStyle(YYColor.t3)
-            }
+        let choices = marks.contains { abs($0 - current) < 0.03 } ? marks : (marks + [current]).sorted()
+        return YYPaperDropdown(
+            entries: choices.map { r in
+                .option(
+                    id: "voice-rate-\(r)",
+                    title: YYPlaybackRate.label(r),
+                    detail: YYPlaybackRate.detail(r),
+                    monospacedDigits: true,
+                    selected: abs(r - current) < 0.03
+                ) {
+                    rate = r
+                }
+            },
+            align: .trailing,
+            minWidth: 148,
+            maxWidth: 184
+        ) {
+            YYPaperPickerLabel(
+                title: YYPlaybackRate.label(current),
+                compact: true,
+                monospacedDigits: true,
+                showChevrons: false
+            )
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
         .fixedSize()
         .padding(.leading, 6)
     }
@@ -1712,7 +1721,6 @@ private struct VoiceKeys: NSViewRepresentable {
     func makeNSView(context: Context) -> Host { Host() }
     func updateNSView(_ host: Host, context: Context) { host.handle = handle }
 }
-#endif
 
 /// 顶部声音来源切换栏：
 /// 1. 常规 2–4 个来源时使用精简短名整排完整展示，绝不半字截断；
@@ -1812,10 +1820,35 @@ private struct SourceTabs: View {
         .help(Text(s.tabHelp))
     }
 
+    private func sourceDropdownEntries(_ sources: [VoiceSource]) -> [YYPaperDropdownEntry] {
+        sources.map { s in
+            let detail: String? = switch s {
+            case .neural, .mac: String(localized: "本机离线")
+            case .cloud(let p): p.isFreeOnline ? String(localized: "免密钥") : String(localized: "云端")
+            }
+            return .option(
+                id: "src-\(String(describing: s))",
+                title: s.title,
+                detail: detail,
+                selected: s == selection
+            ) {
+                focus.open(s)
+            }
+        } + [
+            .divider(id: "src-add-div"),
+            .option(id: "src-add", title: String(localized: "添加声音来源…")) {
+                focus.addingProvider = nil
+                focus.addingSheet = true
+            },
+        ]
+    }
+
     private func overflowMenu(_ sources: [VoiceSource], hiddenCount: Int) -> some View {
-        Menu {
-            sourceMenuItems(sources)
-        } label: {
+        YYPaperDropdown(
+            entries: sourceDropdownEntries(sources),
+            align: .trailing,
+            minWidth: 196
+        ) {
             HStack(spacing: 3) {
                 if hiddenCount > 0 {
                     Text("+\(hiddenCount)")
@@ -1829,17 +1862,16 @@ private struct SourceTabs: View {
             .frame(height: 26)
             .contentShape(.rect(cornerRadius: 7))
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
         .fixedSize()
         .help(Text("切换全部声音来源"))
     }
 
     private func singleMenu(_ sources: [VoiceSource]) -> some View {
-        Menu {
-            sourceMenuItems(sources)
-        } label: {
+        YYPaperDropdown(
+            entries: sourceDropdownEntries(sources),
+            align: .leading,
+            minWidth: 196
+        ) {
             HStack(spacing: 6) {
                 ServiceTile(mark: selection.mark, size: 18)
                 Text(selection.tabTitle)
@@ -1856,39 +1888,11 @@ private struct SourceTabs: View {
             .background(YYColor.card, in: .rect(cornerRadius: 8))
             .ring(YYColor.line, radius: 8)
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
         .fixedSize()
     }
-
-    @ViewBuilder
-    private func sourceMenuItems(_ sources: [VoiceSource]) -> some View {
-        ForEach(sources, id: \.self) { s in
-            Button {
-                focus.open(s)
-            } label: {
-                let label: String = switch s {
-                case .neural: String(localized: "\(s.title)（本机离线）")
-                case .mac: String(localized: "\(s.title)（本机离线）")
-                case .cloud(let p): p.isFreeOnline ? String(localized: "\(p.title)（免密钥）") : p.title
-                }
-                if s == selection {
-                    Label(label, systemImage: "checkmark")
-                } else {
-                    Text(label)
-                }
-            }
-        }
-        Divider()
-        Button {
-            focus.addingProvider = nil
-            focus.addingSheet = true
-        } label: {
-            Label(String(localized: "添加声音来源…"), systemImage: "plus")
-        }
-    }
 }
+
+#endif
 
 /// Voices as the ear hears them: 女声, 男声, then the rest. The system's say which they are; the
 /// clouds' don't, so theirs are one group.
@@ -2694,25 +2698,57 @@ private struct MacAsrSettingsSection: View {
                 .padding(.bottom, -2)
             FlatCard {
                 SettingsRow(String(localized: "识别引擎"), detail: engine.summary) {
+                    let shortEngineTitle: (AsrEnginePref) -> String = { choice in
+                        switch choice {
+                        case .auto: String(localized: "自动")
+                        case .cohere: "Cohere 2.0"
+                        case .system: String(localized: "系统识别")
+                        }
+                    }
+                    let engineDetail: (AsrEnginePref) -> String = { choice in
+                        switch choice {
+                        case .auto: String(localized: "优先 Cohere 2.0")
+                        case .cohere: String(localized: "14 语高精度")
+                        case .system: String(localized: "本机内置")
+                        }
+                    }
                     YYPaperDropdown(
                         entries: AsrEnginePref.allCases.map { choice in
-                            .option(id: choice.rawValue, title: choice.title, selected: choice == engine) {
+                            .option(
+                                id: choice.rawValue,
+                                title: shortEngineTitle(choice),
+                                detail: engineDetail(choice),
+                                selected: choice == engine
+                            ) {
                                 engineRaw = choice.rawValue
                             }
                         },
                         align: .trailing,
-                        minWidth: 176
+                        minWidth: 204
                     ) {
-                        YYPaperPickerLabel(title: engine.title, compact: true)
+                        YYPaperPickerLabel(title: shortEngineTitle(engine), compact: true)
                     }
                 }
                 Rectangle().fill(YYColor.line).frame(height: 0.5).padding(.horizontal, 9)
                 SettingsRow(String(localized: "模型档位"), detail: tier.summary) {
+                    let shortTierTitle: (AsrModelTier) -> String = { choice in
+                        switch choice {
+                        case .nano: String(localized: "轻量通用")
+                        case .full: String(localized: "高清精听")
+                        }
+                    }
+                    let tierDetail: (AsrModelTier) -> String = { choice in
+                        switch choice {
+                        case .nano: "Nano · 319 MB"
+                        case .full: "2.0 Full · 1.3 GB"
+                        }
+                    }
                     YYPaperDropdown(
                         entries: AsrModelTier.allCases.map { choice in
                             .option(
                                 id: choice.rawValue,
-                                title: choice.title,
+                                title: shortTierTitle(choice),
+                                detail: tierDetail(choice),
                                 selected: choice == tier,
                                 disabled: choice == .full && !AsrModelTier.fullSupportedOnDevice
                             ) {
@@ -2721,9 +2757,9 @@ private struct MacAsrSettingsSection: View {
                             }
                         },
                         align: .trailing,
-                        minWidth: 176
+                        minWidth: 204
                     ) {
-                        YYPaperPickerLabel(title: tier.title, compact: true)
+                        YYPaperPickerLabel(title: shortTierTitle(tier), compact: true)
                     }
                 }
                 Rectangle().fill(YYColor.line).frame(height: 0.5).padding(.horizontal, 9)

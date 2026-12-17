@@ -728,6 +728,38 @@ struct MultiTranslateView: View {
     private var headerBar: some View {
         let autoResolvedLabel = TranslateLanguageHelper.label(for: autoTarget(for: sourceText), in: languages)
         return HStack(spacing: 6) {
+            #if os(macOS)
+            let srcEntries: [YYPaperDropdownEntry] = [
+                .option(id: "src-auto", title: String(localized: "自动检测"), detail: String(localized: "智能识别"), selected: sourceLang == "auto") {
+                    sourceLang = "auto"
+                    syncLanguageRouting(for: sourceText)
+                    triggerTranslate()
+                },
+                .divider(id: "src-div"),
+            ] + languages.map { lang in
+                .option(id: "src-\(lang.code)", title: lang.nativeName, detail: lang.code.uppercased(), selected: sourceLang == lang.code) {
+                    sourceLang = lang.code
+                    detectedSourceLang = nil
+                    triggerTranslate()
+                }
+            }
+            YYPaperDropdown(entries: srcEntries, align: .leading, minWidth: 168) {
+                HStack(spacing: 4) {
+                    Text(sourcePickerTitle)
+                        .font(.yy(size: 11.5, weight: .medium))
+                        .foregroundStyle(YYColor.t2)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(YYColor.t3)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(YYColor.inset, in: .capsule)
+            }
+            .fixedSize()
+            .help(String(localized: "源语言"))
+            #else
             Menu {
                 Button {
                     sourceLang = "auto"
@@ -773,6 +805,7 @@ struct MultiTranslateView: View {
             .menuIndicator(.hidden)
             .fixedSize()
             .help(String(localized: "源语言"))
+            #endif
 
             Button(action: swapLanguages) {
                 Image(systemName: "arrow.left.arrow.right")
@@ -785,6 +818,38 @@ struct MultiTranslateView: View {
             .disabled(!canSwapLanguages)
             .help(String(localized: "互换源语言与目标语言"))
 
+            #if os(macOS)
+            let dstEntries: [YYPaperDropdownEntry] = [
+                .option(id: "dst-auto", title: String(localized: "自动选择"), detail: autoResolvedLabel, selected: targetMode == "auto") {
+                    targetMode = "auto"
+                    syncLanguageRouting(for: sourceText)
+                    triggerTranslate()
+                },
+                .divider(id: "dst-div"),
+            ] + languages.map { lang in
+                .option(id: "dst-\(lang.code)", title: lang.nativeName, detail: lang.code.uppercased(), selected: targetMode == lang.code) {
+                    targetMode = lang.code
+                    resolvedTargetLang = lang.code
+                    triggerTranslate()
+                }
+            }
+            YYPaperDropdown(entries: dstEntries, align: .leading, minWidth: 168) {
+                HStack(spacing: 4) {
+                    Text(targetPickerTitle)
+                        .font(.yy(size: 11.5, weight: .semibold))
+                        .foregroundStyle(YYColor.t1)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(YYColor.t3)
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(YYColor.inset, in: .capsule)
+            }
+            .fixedSize()
+            .help(String(localized: "目标语言"))
+            #else
             Menu {
                 Button {
                     targetMode = "auto"
@@ -831,6 +896,7 @@ struct MultiTranslateView: View {
             .menuIndicator(.hidden)
             .fixedSize()
             .help(String(localized: "目标语言"))
+            #endif
 
             Spacer(minLength: 4)
 

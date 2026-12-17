@@ -440,7 +440,43 @@ struct AudiobookScreen: View {
         .foregroundStyle(YYColor.t1)
     }
 
+    @ViewBuilder
     private var sleepMenu: some View {
+        #if os(macOS)
+        let entries: [YYPaperDropdownEntry] = {
+            var list: [YYPaperDropdownEntry] = []
+            if player.canStopAtSentence {
+                let isSentence: Bool = if case .sentence = player.sleep { true } else { false }
+                list.append(.option(id: "sleep-sentence", title: String(localized: "本句读完"), selected: isSentence) {
+                    player.sleepAtSentenceEnd()
+                })
+            }
+            list.append(.option(id: "sleep-chapter", title: String(localized: "本集完"), selected: player.sleep == .chapter) {
+                player.sleep = .chapter
+            })
+            list.append(.divider(id: "sleep-min-div"))
+            for m in [15, 30, 45, 60, 90] {
+                let isActive: Bool = if case .until(_, let n) = player.sleep { n == m } else { false }
+                list.append(.option(id: "sleep-\(m)", title: String(localized: "\(m) 分钟"), monospacedDigits: true, selected: isActive) {
+                    player.sleep = .until(Date().addingTimeInterval(Double(m) * 60), minutes: m)
+                })
+            }
+            if player.sleep != .off {
+                list.append(.divider(id: "sleep-off-div"))
+                list.append(.option(id: "sleep-off", title: String(localized: "关闭定时"), destructive: true) {
+                    player.sleep = .off
+                })
+            }
+            return list
+        }()
+        YYPaperDropdown(entries: entries, align: .trailing, minWidth: 148) {
+            Image(systemName: player.sleep == .off ? "moon.zzz" : "moon.zzz.fill")
+                .font(.system(size: 20))
+                .frame(width: 40, height: 40)
+        }
+        .fixedSize()
+        .accessibilityLabel("定时")
+        #else
         Menu {
             Section {
                 if player.canStopAtSentence {
@@ -466,6 +502,7 @@ struct AudiobookScreen: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .accessibilityLabel("定时")
+        #endif
     }
 
     private func sleepItem(_ name: LocalizedStringKey, on: @escaping (AudiobookPlayer.Sleep) -> Bool, action: @escaping () -> Void) -> some View {
