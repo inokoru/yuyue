@@ -5233,7 +5233,7 @@ private struct SpacingPanel: View {
             TextField(title, value: binding, format: .number.precision(.fractionLength(0...2)).grouping(.never))
                 .textFieldStyle(.plain).multilineTextAlignment(.center)
                 .font(.yy(size: 12, weight: .semibold)).monospacedDigit()
-                .foregroundStyle(active ? accent : YYColor.t1)
+                .foregroundStyle(YYColor.t1)
                 .frame(width: 42, height: 26)
                 .background {
                     RoundedRectangle(cornerRadius: 8).fill(YYColor.card)
@@ -5267,7 +5267,7 @@ private struct SpacingPanel: View {
                     draft.insets = nil
                 }
             }
-            .foregroundStyle(accent).font(.yy(size: 12.5, weight: .medium))
+            .foregroundStyle(YYColor.t2).font(.yy(size: 12.5, weight: .medium))
             .overlay { Text("间距微调").font(.yy(size: 14, weight: .semibold)).foregroundStyle(YYColor.t1) }
             .padding(.bottom, 4).opacity(visibility())
             adjust("line", "行距", draft.lineHeight ?? model.paperTokens.text.lineHeight, 1.3...2.6, 0.05) { draft.lineHeight = $0 }
@@ -5286,7 +5286,7 @@ private struct SpacingPanel: View {
             }
             footer.opacity(visibility())
         }
-        .font(.yy(size: 12.5)).foregroundStyle(YYColor.t1).buttonStyle(.plain).tint(accent)
+        .font(.yy(size: 12.5)).foregroundStyle(YYColor.t1).buttonStyle(.plain)
         .animation(YYMotion.quick, value: transparent)
         .onChange(of: draft) { _, value in
             if let dragging { model.previewSpacing(value, guide: dragging) } else { save() }
@@ -5301,7 +5301,7 @@ private struct SpacingPanel: View {
         HStack {
             Text(title)
             Spacer()
-            Toggle(title, isOn: isOn).labelsHidden().toggleStyle(.switch).controlSize(.small)
+            Toggle(title, isOn: isOn).labelsHidden().toggleStyle(.switch).controlSize(.small).tint(accent)
         }
         .frame(minHeight: 40)
     }
@@ -5317,7 +5317,7 @@ private struct SpacingPanel: View {
                     Button("恢复自动边距") {
                         draft.bodyWidth = 0.5
                         updateEdges { $0.left = nil; $0.right = nil }
-                    }.foregroundStyle(accent)
+                    }
                 }
             }.font(.yy(size: 11.5)).foregroundStyle(YYColor.t2).frame(minHeight: 34)
             YYColor.line.frame(height: 0.5)
@@ -5345,10 +5345,16 @@ private struct SpacingPanel: View {
                     save()
                     if let done { done() } else { dismiss() }
                 }
+                .font(.yy(size: 12.5, weight: .semibold))
+                .foregroundStyle(YYColor.t1)
             }
             .frame(minHeight: 40)
             .overlay {
-                Label("按住对比", systemImage: "eye").frame(minHeight: 38).contentShape(.rect)
+                Label("按住对比", systemImage: "rectangle.split.2x1")
+                    .labelStyle(.titleAndIcon)
+                    .padding(.horizontal, 4)
+                    .frame(minHeight: 38)
+                    .contentShape(.rect)
                     .gesture(DragGesture(minimumDistance: 0).onChanged { _ in
                         guard !comparing else { return }
                         comparing = true
@@ -5360,7 +5366,7 @@ private struct SpacingPanel: View {
                         model.previewSpacing(draft)
                     })
             }
-            .font(.yy(size: 12.5, weight: .medium)).foregroundStyle(accent)
+            .font(.yy(size: 12.5, weight: .medium)).foregroundStyle(YYColor.t2)
         }
     }
 }
