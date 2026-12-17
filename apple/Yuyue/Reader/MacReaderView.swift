@@ -606,7 +606,14 @@ struct MacReaderView: View {
             }
         }
         if d.bool(forKey: "debugImmersive") { Task { try? await Task.sleep(for: .seconds(1)); model.immersive = true } }
-        if d.bool(forKey: "debugTypeset") { Task { try? await Task.sleep(for: .seconds(1.5)); typesetShown = true } }
+        if d.bool(forKey: "debugSpacing") {
+            Task {
+                try? await Task.sleep(for: .seconds(1.5))
+                spacingOriginal = model.settings
+            }
+        } else if d.bool(forKey: "debugTypeset") {
+            Task { try? await Task.sleep(for: .seconds(1.5)); typesetShown = true }
+        }
         if d.bool(forKey: "debugRules") { Task { try? await Task.sleep(for: .seconds(1.5)); model.rulesShown = true } }
         if d.bool(forKey: "debugTxt") { Task { try? await Task.sleep(for: .seconds(1.5)); model.txtShown = true } }
         // `-debugReaderQuick 1`: the book window's ⌘K. `-debugListenOnly 1`: listen only, hide the original text.

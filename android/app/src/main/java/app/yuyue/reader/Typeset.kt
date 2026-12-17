@@ -421,13 +421,13 @@ private fun SpacingEditor(model: ReaderModel, back: () -> Unit, done: () -> Unit
     Row(Modifier.fillMaxWidth().alpha(visible), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween) {
         Row(Modifier.clickable(onClick = back).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.chevronLeft, null, tint = YY.tint.accent, modifier = Modifier.size(16.dp))
-            Text(t("排版"), color = YY.tint.accent, fontSize = 13.sp)
+            Icon(Icons.chevronLeft, null, tint = YY.c.t2, modifier = Modifier.size(16.dp))
+            Text(t("排版"), color = YY.c.t2, fontSize = 13.sp)
         }
         Text(t("间距微调"), color = YY.c.t1, fontWeight = FontWeight.SemiBold)
         Text(t("恢复默认"), Modifier.clickable {
             commit(draft.copy(lineHeight = null, paragraphSpacing = null, bodyWidth = 0.5, insets = null))
-        }.padding(vertical = 8.dp), color = YY.tint.accent)
+        }.padding(vertical = 8.dp), color = YY.c.t2)
     }
     adjust("line", t("行距"), draft.lineHeight ?: model.paperTokens.text.lineHeight.toDouble(), 1.3, 2.6, 0.05) {
         draft.copy(lineHeight = it)
@@ -454,7 +454,7 @@ private fun SpacingEditor(model: ReaderModel, back: () -> Unit, done: () -> Unit
             if (e.left == null && draft.bodyWidth == 0.5) Text(t("自动左右边距"), color = YY.c.t2, fontSize = 12.sp)
             else Text(t("恢复自动边距"), Modifier.clickable {
                 commit(draft.copy(bodyWidth = 0.5, insets = e.copy(left = null, right = null)))
-            }.padding(vertical = 8.dp), color = YY.tint.accent, fontSize = 12.sp)
+            }.padding(vertical = 8.dp), color = YY.c.t2, fontSize = 12.sp)
         }
         HorizontalDivider(color = YY.c.line, thickness = 0.5.dp)
         SwitchRow(t("分别调整左右边距"), e.splitSides) { split ->
@@ -469,8 +469,8 @@ private fun SpacingEditor(model: ReaderModel, back: () -> Unit, done: () -> Unit
         HorizontalDivider(color = YY.c.line, thickness = 0.5.dp)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(t("撤销本次"), Modifier.clickable(enabled = draft != original) { commit(original) }.padding(vertical = 10.dp),
-                color = if (draft == original) YY.c.t3 else YY.tint.accent)
-            Text(t("按住对比"), Modifier.pointerInput(model) {
+                color = if (draft == original) YY.c.t3 else YY.c.t2)
+            Row(Modifier.pointerInput(model) {
                 detectTapGestures(onPress = {
                     active = "compare"
                     focus(true)
@@ -481,8 +481,13 @@ private fun SpacingEditor(model: ReaderModel, back: () -> Unit, done: () -> Unit
                         model.previewSpacing(model.settings)
                     }
                 })
-            }.padding(vertical = 10.dp), color = YY.tint.accent)
-            Text(t("完成"), Modifier.clickable(onClick = done).padding(vertical = 10.dp), color = YY.tint.accent)
+            }.padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.splitView, contentDescription = null, modifier = Modifier.size(18.dp), tint = YY.c.t2)
+                Text(t("按住对比"), color = YY.c.t2)
+            }
+            Text(t("完成"), Modifier.clickable(onClick = done).padding(vertical = 10.dp),
+                color = YY.c.t1, fontWeight = FontWeight.SemiBold)
         }
     }
 }
@@ -525,7 +530,7 @@ private fun SpacingControl(key: String, title: String, value: Double, min: Doubl
                         editing = null
                     }
                 },
-            singleLine = true, textStyle = androidx.compose.ui.text.TextStyle(color = if (active == key) YY.tint.accent else YY.c.t1, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+            singleLine = true, textStyle = androidx.compose.ui.text.TextStyle(color = YY.c.t1, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { manager.clearFocus() }))

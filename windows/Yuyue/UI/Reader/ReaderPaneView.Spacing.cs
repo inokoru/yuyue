@@ -1,4 +1,5 @@
 using Microsoft.UI;
+using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -19,7 +20,7 @@ public sealed partial class ReaderPaneView
     {
         bool dark = CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
         var colors = ThemeHelper.Palette(dark);
-        var accent = ThemeHelper.Brush(ThemeHelper.TintColors(_library.Prefs.Tint, dark).Accent);
+        var secondary = ThemeHelper.Brush(colors.T2);
         var clear = new SolidColorBrush(Colors.Transparent);
         var paper = YYPapers.FromId(PaperAppearance.PaperCssId(PaperAppearance.Resolve(_library, _settings).Preset));
         double pitch = (BookStage.ActualWidth > 0 ? BookStage.ActualWidth : 940) / EffectiveColumnCount();
@@ -34,19 +35,32 @@ public sealed partial class ReaderPaneView
             RequestedTheme = dark ? ElementTheme.Dark : ElementTheme.Light,
         };
         ThemeHelper.ApplyControlThemeResources(root.Resources, dark, _library.Prefs.Tint);
-        var measure = new TextBlock { FontSize = 12, Foreground = ThemeHelper.Brush(colors.T2), VerticalAlignment = VerticalAlignment.Center };
+        var measure = new TextBlock { FontSize = 12, Foreground = secondary, VerticalAlignment = VerticalAlignment.Center };
         var auto = SmallButton("恢复自动边距");
         var undo = SmallButton("撤销本次");
-        var compare = SmallButton("按住对比");
+        var compare = SmallButton("按住对比", YYIcons.Make("split-view", 15, secondary));
         var done = SmallButton("完成");
+        done.Foreground = ThemeHelper.Brush(colors.T1);
+        done.FontWeight = FontWeights.SemiBold;
         bool dragging = false, comparing = false;
 
-        Button SmallButton(string label) => new()
+        Button SmallButton(string label, FrameworkElement? icon = null)
         {
-            Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
-            Foreground = accent, Background = clear, BorderThickness = new Thickness(0),
-            Content = L10n.T(label), FontSize = 12, Padding = new Thickness(8, 4, 8, 4), MinWidth = 0,
-        };
+            var title = L10n.T(label);
+            var button = new Button
+            {
+                Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
+                Foreground = secondary, Background = clear, BorderThickness = new Thickness(0),
+                FontSize = 12, Padding = new Thickness(8, 4, 8, 4), MinWidth = 0,
+                Content = icon is null ? title : new StackPanel
+                {
+                    Orientation = Orientation.Horizontal, Spacing = 5,
+                    Children = { icon, new TextBlock { Text = title, VerticalAlignment = VerticalAlignment.Center } },
+                },
+            };
+            AutomationProperties.SetName(button, title);
+            return button;
+        }
 
         static Grid Row(FrameworkElement start, FrameworkElement end)
         {
@@ -182,7 +196,7 @@ public sealed partial class ReaderPaneView
         }
 
         var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-        var goBack = new Button { Content = new SymbolIcon(Symbol.Back), MinWidth = 30, Padding = new Thickness(4) };
+        var goBack = new Button { Content = new SymbolIcon(Symbol.Back), Foreground = secondary, MinWidth = 30, Padding = new Thickness(4) };
         AutomationProperties.SetName(goBack, L10n.T("排版"));
         goBack.Click += (_, _) => back();
         header.Children.Add(goBack);

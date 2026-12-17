@@ -342,6 +342,10 @@ object Icons {
         )
     }
 
+    val splitView = sf("rectangle.split.2x1") {
+        line("M5 4.5H19A2 2 0 0 1 21 6.5V17.5A2 2 0 0 1 19 19.5H5A2 2 0 0 1 3 17.5V6.5A2 2 0 0 1 5 4.5ZM12 4.5V19.5")
+    }
+
     /** square.grid.2x2 */
     val grid = sf("square.grid.2x2") {
         line(
