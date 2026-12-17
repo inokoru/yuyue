@@ -24,6 +24,8 @@ public sealed class ReaderTabView : UserControl, ITabContent
     private readonly ReaderPaneView _primaryPane;
     private ReaderPaneView? _secondaryPane;
     private ReaderPaneView _activePane;
+    private bool _isTabActive = true;
+    private bool _hostWindowHidden;
     private bool _disposed;
 
     public string TabId { get; }
@@ -109,6 +111,9 @@ public sealed class ReaderTabView : UserControl, ITabContent
             initialSearchQuery: searchQuery,
             transferState: primaryTransfer);
         _primaryPane.SetOwnerTab(this);
+        _hostWindowHidden = ownerWindow.IsHostOccluded;
+        if (_hostWindowHidden)
+            _primaryPane.SetHostWindowHidden(true);
         _activePane = _primaryPane;
         _primaryPane.GotFocus += (_, _) => _activePane = _primaryPane;
         _primaryPane.PointerEntered += (_, _) => _activePane = _primaryPane;
@@ -164,6 +169,10 @@ public sealed class ReaderTabView : UserControl, ITabContent
                 initialSearchQuery: null,
                 transferState: transferState);
             sec.SetOwnerTab(this);
+            if (_hostWindowHidden)
+                sec.SetHostWindowHidden(true);
+            if (!_isTabActive)
+                sec.OnTabDeactivated();
             sec.GotFocus += (_, _) => _activePane = sec;
             sec.PointerEntered += (_, _) => _activePane = sec;
             sec.PaneActivated += () => _activePane = sec;
@@ -206,12 +215,14 @@ public sealed class ReaderTabView : UserControl, ITabContent
 
     public void OnTabActivated()
     {
+        _isTabActive = true;
         _primaryPane.OnTabActivated();
         _secondaryPane?.OnTabActivated();
     }
 
     public void OnTabDeactivated()
     {
+        _isTabActive = false;
         _primaryPane.OnTabDeactivated();
         _secondaryPane?.OnTabDeactivated();
     }
@@ -261,11 +272,20 @@ public sealed class ReaderTabView : UserControl, ITabContent
         _secondaryPane?.SetFullScreenChrome(isFullScreen);
     }
 
+    public void SetHostWindowHidden(bool hidden)
+    {
+        if (_hostWindowHidden == hidden) return;
+        _hostWindowHidden = hidden;
+        _primaryPane.SetHostWindowHidden(hidden);
+        _secondaryPane?.SetHostWindowHidden(hidden);
+    }
+
     public void SetOwnerWindow(MainWindow owner)
     {
         _ownerWindow = owner;
         _primaryPane.SetOwnerWindow(owner);
         _secondaryPane?.SetOwnerWindow(owner);
+        SetHostWindowHidden(owner.IsHostOccluded);
     }
 
     public Func<MainWindow, ITabContent>? PrepareWindowTransfer()

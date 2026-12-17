@@ -18,6 +18,8 @@ public sealed partial class SettingsView
 {
     private WebView2? _captionPreviewWeb;
     private bool _captionPreviewReady;
+    private bool _isTabActive = true;
+    private bool _hostWindowHidden;
     private bool? _captionLightPreview;
     private string _captionTab = "style";
     private bool _captionPickerExpanded;
@@ -47,6 +49,13 @@ public sealed partial class SettingsView
         ("梅红", "#C76B7E"),
         ("素银", "#8FA9C2"),
     ];
+
+    private void UpdateCaptionPreviewVisibility()
+    {
+        if (_captionPreviewWeb is null) return;
+        bool hidden = _hostWindowHidden || !_isTabActive;
+        _captionPreviewWeb.Visibility = hidden ? Visibility.Collapsed : Visibility.Visible;
+    }
 
     private void DisposeCaptionPreview()
     {
@@ -131,6 +140,7 @@ public sealed partial class SettingsView
         };
         _captionPreviewWeb = previewWeb;
         _captionPreviewReady = false;
+        UpdateCaptionPreviewVisibility();
 
         var previewBgImageHost = new Grid { IsHitTestVisible = false };
         var previewBgVeil = new Border { IsHitTestVisible = false };

@@ -48,6 +48,8 @@ public sealed partial class SettingsView : UserControl, ITabContent
 
     public void OnTabActivated()
     {
+        _isTabActive = true;
+        UpdateCaptionPreviewVisibility();
         if (_snapshotsDirty)
         {
             _snapshotsDirty = false;
@@ -62,7 +64,16 @@ public sealed partial class SettingsView : UserControl, ITabContent
         if (_activePage is "storage" or "data" or "sync")
             RenderActivePage();
     }
-    public void OnTabDeactivated() { }
+    public void OnTabDeactivated()
+    {
+        _isTabActive = false;
+        UpdateCaptionPreviewVisibility();
+    }
+    public void SetHostWindowHidden(bool hidden)
+    {
+        _hostWindowHidden = hidden;
+        UpdateCaptionPreviewVisibility();
+    }
     public void OnAppearanceChanged()
     {
         if (_suppressSelfAppearanceRebuild)
@@ -87,6 +98,7 @@ public sealed partial class SettingsView : UserControl, ITabContent
     {
         _ownerWindow = owner;
         _onClose = () => _ownerWindow.CloseSettings();
+        SetHostWindowHidden(owner.IsHostOccluded);
     }
     public Func<MainWindow, ITabContent>? PrepareWindowTransfer()
     {
@@ -200,6 +212,7 @@ public sealed partial class SettingsView : UserControl, ITabContent
     public SettingsView(MainWindow ownerWindow, LibraryService library, string initialPage, Action onClose)
     {
         _ownerWindow = ownerWindow;
+        _hostWindowHidden = ownerWindow.IsHostOccluded;
         _library = library;
         _onClose = onClose;
         ApplyRoute(initialPage);

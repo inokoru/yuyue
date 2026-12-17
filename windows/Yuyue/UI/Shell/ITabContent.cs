@@ -50,6 +50,7 @@ public interface ITabContent : IDisposable
     bool HandleWindowKeyDown(VirtualKey key, bool ctrl, bool shift, bool alt);
     bool HandleMouseBackForward(bool isBack);
     void SetFullScreenChrome(bool isFullScreen);
+    void SetHostWindowHidden(bool hidden) { }
     void SetOwnerWindow(MainWindow owner) { }
     /// <summary>
     /// Captures live reading/playback/UI state and returns a factory that creates a fresh tab instance
