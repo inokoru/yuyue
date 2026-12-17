@@ -67,8 +67,8 @@ public static class WindowPlacementMath
 {
     public const int DefaultMainWidthDip = 1240;
     public const int DefaultMainHeightDip = 780;
-    public const int MinMainWidthDip = 900;
-    public const int MinMainHeightDip = 600;
+    public const int MinMainWidthDip = 360;
+    public const int MinMainHeightDip = 420;
     public const int DefaultCascadeStepDip = 28;
     public const int DefaultMiniPlayerMarginDip = 20;
 

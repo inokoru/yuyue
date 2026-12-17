@@ -19,6 +19,20 @@ public sealed class WindowPlacementTests
         new(new ScreenRect(1920, 0, 1920, 1040), Dpi: 96, IsPrimary: false);
 
     [Fact]
+    public void ReaderSplitScreen_RestoresNarrowWindowAndHonorsScaledMinimum()
+    {
+        var saved = new SavedWindowPlacement(X: 1420, Y: 60, WidthDip: 380, HeightDip: 600);
+        var result = WindowPlacementMath.ResolveMainWindowBounds(saved, WindowPlacementMath.MinMainWidthDip,
+            WindowPlacementMath.MinMainHeightDip, [Primary1080At100]);
+        Assert.Equal(380, result.Bounds.Width);
+        var small = new SavedWindowPlacement(X: null, Y: null, WidthDip: 260, HeightDip: 390);
+        var scaled = WindowPlacementMath.ResolveMainWindowBounds(small, WindowPlacementMath.MinMainWidthDip,
+            WindowPlacementMath.MinMainHeightDip, [Primary1080At150]);
+        Assert.Equal(540, scaled.Bounds.Width);
+        Assert.Equal(630, scaled.Bounds.Height);
+    }
+
+    [Fact]
     public void FirstLaunch_NoSavedPosition_CentersOnPrimaryAndCapsDefaultOnHiDpiLaptop()
     {
         var defaultSaved = new SavedWindowPlacement(
@@ -38,7 +52,7 @@ public sealed class WindowPlacementTests
         Assert.Equal(new ScreenRect(340, 130, 1240, 780), res100.Bounds);
 
         // On a 1920x1080@150% laptop (1280x680 DIP work area), the default 1240x780 DIP
-        // stays capped gently (90% width, clamped to effective min height 900px) and centered.
+        // stays capped gently (90% width, 88% height) and centered.
         var res150 = WindowPlacementMath.ResolveMainWindowBounds(
             defaultSaved,
             WindowPlacementMath.MinMainWidthDip,
@@ -46,7 +60,7 @@ public sealed class WindowPlacementTests
             [Primary1080At150]);
 
         Assert.False(res150.UsedSavedPosition);
-        Assert.Equal(new ScreenRect(96, 60, 1728, 900), res150.Bounds);
+        Assert.Equal(new ScreenRect(96, 61, 1728, 897), res150.Bounds);
     }
 
     [Fact]

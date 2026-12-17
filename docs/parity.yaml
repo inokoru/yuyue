@@ -145,6 +145,7 @@ features:
           - reader:scrolled.spec.ts
           - reader:contract.spec.ts
           - reader:visual.spec.ts
+          - windows:Yuyue.Tests/WindowPlacementTests.cs::ReaderSplitScreen_RestoresNarrowWindowAndHonorsScaledMinimum
           - windows:Yuyue.Tests/ReaderBridgeContractTests.cs::ReaderBridgeContractTests
           - windows:Yuyue.Tests/PageTurnSoundTests.cs::TapTurnZone_RoutesRegionsRtlAndLeftHandedSwap
           - e2e:02-reading-and-typography.e2e.ts

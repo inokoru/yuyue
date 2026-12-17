@@ -440,7 +440,12 @@ public sealed partial class ReaderPaneView
     private void UpdateFloatingBarResponsiveLayout()
     {
         double stageW = BookStage.ActualWidth > 0 ? BookStage.ActualWidth : 900;
-        FloatProgressBtn.Width = stageW >= 580 ? 216 : (stageW >= 480 ? 164 : 122);
+        // Keep the play controls and overflow reachable in a snapped reading window.
+        bool narrow = stageW < 400;
+        FloatSep1.Visibility = FloatSep2.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
+        FloatProgressBtn.MinWidth = narrow ? 66 : 120;
+        FloatProgressBtn.Width = narrow ? Math.Clamp(stageW - 238, 66, 122)
+            : stageW >= 580 ? 216 : stageW >= 480 ? 164 : 122;
         UpdateFloatingProgressBarWidth();
     }
 

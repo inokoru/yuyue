@@ -81,19 +81,21 @@
                             Style="{StaticResource YYToolbarIconButtonStyle}"
                             ToolTipService.ToolTip="目录、书签"
                             Click="LeftPaneBtn_Click" />
-                        <Button
-                            x:Name="HistBackBtn"
-                            Style="{StaticResource YYToolbarIconButtonStyle}"
-                            IsEnabled="False"
-                            ToolTipService.ToolTip="返回跳转前位置 (Alt+← 或鼠标后退键)"
-                            Click="HistBackBtn_Click" />
-                        <Button
-                            x:Name="HistFwdBtn"
-                            Style="{StaticResource YYToolbarIconButtonStyle}"
-                            IsEnabled="False"
-                            ToolTipService.ToolTip="前进 (Alt+→ 或鼠标前进键)"
-                            Click="HistFwdBtn_Click" />
-                        <Border x:Name="TopLeftSep" Width="1" Height="14" Margin="4,0,2,0" Opacity="0.22" />
+                        <StackPanel x:Name="HistoryTools" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                            <Button
+                                x:Name="HistBackBtn"
+                                Style="{StaticResource YYToolbarIconButtonStyle}"
+                                IsEnabled="False"
+                                ToolTipService.ToolTip="返回跳转前位置 (Alt+← 或鼠标后退键)"
+                                Click="HistBackBtn_Click" />
+                            <Button
+                                x:Name="HistFwdBtn"
+                                Style="{StaticResource YYToolbarIconButtonStyle}"
+                                IsEnabled="False"
+                                ToolTipService.ToolTip="前进 (Alt+→ 或鼠标前进键)"
+                                Click="HistFwdBtn_Click" />
+                            <Border x:Name="TopLeftSep" Width="1" Height="14" Margin="4,0,2,0" Opacity="0.22" />
+                        </StackPanel>
                     </StackPanel>
 
                     <!-- 中：书名 · 当前章节面包屑 + 全书进度（点击打开 Windows 11 进度与跳页浮卡） -->
@@ -178,28 +180,30 @@
 
                     <!-- 右：高频操控区（前情 / 全文翻译 / 搜索 / 排版 / 听书 / 分屏 / 笔记·书伴·演播 / 更多） -->
                     <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
-                        <Button
-                            x:Name="RecapTopPillBtn"
-                            Visibility="Collapsed"
-                            Style="{StaticResource YYToolbarIconButtonStyle}"
-                            Padding="8,0"
-                            ToolTipService.ToolTip="前情提要"
-                            Click="RecapTopPill_Click">
-                            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                                <ContentPresenter x:Name="IconRecapPill" VerticalAlignment="Center" />
-                                <TextBlock x:Name="RecapTopPillLabel" Text="前情提要" FontSize="12" FontWeight="SemiBold" TextLineBounds="Tight" VerticalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
-                        <Button
-                            x:Name="TimerStatusPillBtn"
-                            Visibility="Collapsed"
-                            Style="{StaticResource YYToolbarIconButtonStyle}"
-                            Height="28"
-                            MinHeight="28"
-                            Padding="9,0"
-                            CornerRadius="14"
-                            ToolTipService.ToolTip="定时：睡眠定时与休息提醒"
-                            Click="TimerStatusPill_Click" />
+                        <StackPanel x:Name="ReaderPills" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                            <Button
+                                x:Name="RecapTopPillBtn"
+                                Visibility="Collapsed"
+                                Style="{StaticResource YYToolbarIconButtonStyle}"
+                                Padding="8,0"
+                                ToolTipService.ToolTip="前情提要"
+                                Click="RecapTopPill_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                    <ContentPresenter x:Name="IconRecapPill" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="RecapTopPillLabel" Text="前情提要" FontSize="12" FontWeight="SemiBold" TextLineBounds="Tight" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                            <Button
+                                x:Name="TimerStatusPillBtn"
+                                Visibility="Collapsed"
+                                Style="{StaticResource YYToolbarIconButtonStyle}"
+                                Height="28"
+                                MinHeight="28"
+                                Padding="9,0"
+                                CornerRadius="14"
+                                ToolTipService.ToolTip="定时：睡眠定时与休息提醒"
+                                Click="TimerStatusPill_Click" />
+                        </StackPanel>
                         <Button
                             x:Name="TranslateBtn"
                             Visibility="Collapsed"
@@ -227,51 +231,53 @@
                             Style="{StaticResource YYToolbarIconButtonStyle}"
                             ToolTipService.ToolTip="朗读 (空格)"
                             Click="ListenBtn_Click" />
-                        <Button
-                            x:Name="SplitViewBtn"
-                            Style="{StaticResource YYToolbarIconButtonStyle}"
-                            ToolTipService.ToolTip="左右分屏对照另一本书"
-                            Click="SplitViewBtn_Click" />
+                        <StackPanel x:Name="ExtraReaderTools" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                            <Button
+                                x:Name="SplitViewBtn"
+                                Style="{StaticResource YYToolbarIconButtonStyle}"
+                                ToolTipService.ToolTip="左右分屏对照另一本书"
+                                Click="SplitViewBtn_Click" />
 
-                        <Border x:Name="TopBarDivider" Width="1" Height="16" Margin="4,0" Opacity="0.22" VerticalAlignment="Center" />
+                            <Border x:Name="TopBarDivider" Width="1" Height="16" Margin="4,0" Opacity="0.22" VerticalAlignment="Center" />
 
-                        <Button
-                            x:Name="NotesPaneBtn"
-                            Style="{StaticResource YYToolbarIconButtonStyle}"
-                            Padding="8,0"
-                            ToolTipService.ToolTip="笔记"
-                            Click="RightPaneTab_Click"
-                            Tag="notes">
-                            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                                <ContentPresenter x:Name="IconTopNotes" VerticalAlignment="Center" />
-                                <TextBlock x:Name="LabelTopNotes" Text="笔记" FontSize="12" TextLineBounds="Tight" VerticalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
-                        <Button
-                            x:Name="CompanionPaneBtn"
-                            Style="{StaticResource YYToolbarIconButtonStyle}"
-                            Padding="8,0"
-                            ToolTipService.ToolTip="书伴 (Ctrl+J)"
-                            Click="RightPaneTab_Click"
-                            Tag="companion">
-                            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                                <ContentPresenter x:Name="IconTopCompanion" VerticalAlignment="Center" />
-                                <TextBlock x:Name="LabelTopCompanion" Text="书伴" FontSize="12" TextLineBounds="Tight" VerticalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
-                        <Button
-                            x:Name="CastPaneBtn"
-                            Style="{StaticResource YYToolbarIconButtonStyle}"
-                            Padding="8,0"
-                            ToolTipService.ToolTip="人物：谁说了话，各用什么声音"
-                            Click="RightPaneTab_Click"
-                            Tag="cast">
-                            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                                <ContentPresenter x:Name="IconTopCast" VerticalAlignment="Center" />
-                                <TextBlock x:Name="LabelTopCast" Text="人物" FontSize="12" TextLineBounds="Tight" VerticalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
+                            <Button
+                                x:Name="NotesPaneBtn"
+                                Style="{StaticResource YYToolbarIconButtonStyle}"
+                                Padding="8,0"
+                                ToolTipService.ToolTip="笔记"
+                                Click="RightPaneTab_Click"
+                                Tag="notes">
+                                <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                    <ContentPresenter x:Name="IconTopNotes" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="LabelTopNotes" Text="笔记" FontSize="12" TextLineBounds="Tight" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                            <Button
+                                x:Name="CompanionPaneBtn"
+                                Style="{StaticResource YYToolbarIconButtonStyle}"
+                                Padding="8,0"
+                                ToolTipService.ToolTip="书伴 (Ctrl+J)"
+                                Click="RightPaneTab_Click"
+                                Tag="companion">
+                                <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                    <ContentPresenter x:Name="IconTopCompanion" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="LabelTopCompanion" Text="书伴" FontSize="12" TextLineBounds="Tight" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                            <Button
+                                x:Name="CastPaneBtn"
+                                Style="{StaticResource YYToolbarIconButtonStyle}"
+                                Padding="8,0"
+                                ToolTipService.ToolTip="人物：谁说了话，各用什么声音"
+                                Click="RightPaneTab_Click"
+                                Tag="cast">
+                                <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                    <ContentPresenter x:Name="IconTopCast" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="LabelTopCast" Text="人物" FontSize="12" TextLineBounds="Tight" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
 
+                        </StackPanel>
                         <Button
                             x:Name="MoreBtn"
                             Style="{StaticResource YYToolbarIconButtonStyle}"

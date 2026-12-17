@@ -170,6 +170,17 @@ public sealed partial class ReaderPaneView
             return b;
         }
 
+        if (ExtraReaderTools.Visibility == Visibility.Collapsed)
+        {
+            root.Children.Add(ActionRow("square.and.pencil", "笔记", null, () => RightPaneTab_Click(NotesPaneBtn, new RoutedEventArgs())));
+            root.Children.Add(ActionRow("sparkle", "书伴", null, () => RightPaneTab_Click(CompanionPaneBtn, new RoutedEventArgs())));
+            root.Children.Add(ActionRow("cast", "人物", null, () => RightPaneTab_Click(CastPaneBtn, new RoutedEventArgs())));
+            if (!_isSecondarySplitPane)
+                root.Children.Add(ActionRow("list", "分屏阅读", null, () => SplitViewBtn_Click(MoreBtn, new RoutedEventArgs())));
+            if (HistBackBtn.IsEnabled) root.Children.Add(ActionRow("clock-history", "后退", null, () => NavigateHistory(true)));
+            if (HistFwdBtn.IsEnabled) root.Children.Add(ActionRow("clock-history", "前进", null, () => NavigateHistory(false)));
+        }
+
         // Section 1: Day / Night + Brightness + Eye-Care
         if (!eink)
         {

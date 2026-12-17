@@ -911,7 +911,19 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         NotesPaneBtn.Padding = compact ? new Thickness(6, 0, 6, 0) : new Thickness(8, 0, 8, 0);
         CompanionPaneBtn.Padding = compact ? new Thickness(6, 0, 6, 0) : new Thickness(8, 0, 8, 0);
         CastPaneBtn.Padding = compact ? new Thickness(6, 0, 6, 0) : new Thickness(8, 0, 8, 0);
-        TopBookTitleText.MaxWidth = compact ? 150 : 210;
+        bool narrow = e.NewSize.Width < 560;
+        TopBookTitleText.MaxWidth = narrow ? 72 : compact ? 150 : 210;
+        ExtraReaderTools.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
+        HistoryTools.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
+        ReaderPills.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
+        TopBar.ColumnSpacing = narrow ? 2 : 6;
+        TopBar.Padding = new Thickness(narrow ? 4 : 10, 0, narrow ? 4 : 10, 0);
+        if (narrow && (_leftPaneOpen || (_rightPaneOpen && !IsCompanionFloatingActive)) && e.PreviousSize.Width >= 560)
+        {
+            _leftPaneOpen = false;
+            if (!IsCompanionFloatingActive) _rightPaneOpen = false;
+            ApplyDockedPanesLayout();
+        }
     }
 
     private byte EffectiveColumnCount()
@@ -1402,14 +1414,14 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
     {
         LeftPaneHost.Visibility = _leftPaneOpen ? Visibility.Visible : Visibility.Collapsed;
         LeftSplitter.Visibility = _leftPaneOpen ? Visibility.Visible : Visibility.Collapsed;
-        LeftPaneCol.Width = _leftPaneOpen ? new GridLength(_leftPaneWidth) : new GridLength(0);
+        LeftPaneCol.Width = _leftPaneOpen ? new GridLength(Math.Min(_leftPaneWidth, Math.Max(210, RootGrid.ActualWidth - 48))) : new GridLength(0);
 
         bool companionFloating = IsCompanionFloatingActive;
         bool rightDockedVisible = _rightPaneOpen && !companionFloating;
 
         RightPaneHost.Visibility = rightDockedVisible ? Visibility.Visible : Visibility.Collapsed;
         RightSplitter.Visibility = rightDockedVisible ? Visibility.Visible : Visibility.Collapsed;
-        RightPaneCol.Width = rightDockedVisible ? new GridLength(EffectiveRightPaneWidth()) : new GridLength(0);
+        RightPaneCol.Width = rightDockedVisible ? new GridLength(Math.Min(EffectiveRightPaneWidth(), Math.Max(250, RootGrid.ActualWidth - 48))) : new GridLength(0);
         RightSplitterCol.Width = rightDockedVisible ? new GridLength(6) : new GridLength(0);
 
         // In-window float overlay stays collapsed; Floating mode runs in `CompanionFloatingWindow` outside the reader canvas.
@@ -2312,11 +2324,9 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
     private void TypographyBtn_Click(object sender, RoutedEventArgs e)
     {
         Flyout? flyoutRef = null;
-        var scroller = new ScrollViewer { MaxHeight = 560 };
+        var scroller = new ScrollViewer { MaxHeight = Math.Clamp(RootGrid.ActualHeight - 64, 220, 560) };
 
-        void RebuildTypographyKeepingScroll()
         {
-            double prevY = scroller.VerticalOffset;
             bool nextDark = CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
             var nextP = ThemeHelper.Palette(nextDark);
             var nextRoot = BuildTypographyRoot();
@@ -2347,7 +2357,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
             var root = new StackPanel
             {
                 Spacing = 12,
-                Width = 336,
+                Width = Math.Clamp(RootGrid.ActualWidth - 24, 280, 336),
                 Padding = new Thickness(16, 14, 16, 14),
                 Background = ThemeHelper.Brush(p.Card),
                 RequestedTheme = dark ? ElementTheme.Dark : ElementTheme.Light,
@@ -3017,7 +3027,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
             }
         }
         UiTypography.ApplyFlyout(menu);
-        menu.ShowAt(SplitViewBtn);
+        menu.ShowAt(ExtraReaderTools.Visibility == Visibility.Collapsed ? MoreBtn : SplitViewBtn);
     }
 
     private void CloseSplitPane_Click(object sender, RoutedEventArgs e) => RequestCloseSplitPane?.Invoke();

@@ -1182,7 +1182,9 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
 
     private void UpdateTabStripMaxWidth()
     {
-        TabStripScroller.MaxWidth = ComputeTabStripMaxWidth(TitleBarChrome.ActualWidth);
+        double width = TitleBarChrome.ActualWidth;
+        double budget = ComputeTabStripMaxWidth(width);
+        TabStripScroller.MaxWidth = width > 0 ? Math.Min(budget, Math.Max(0, width - SidebarToggleSlotWidth - 34 - 168)) : budget;
     }
 
     private void TitleBarChrome_SizeChanged(object sender, SizeChangedEventArgs e)
