@@ -464,7 +464,7 @@ final class Audiobooks {
                 var from = 0.0
                 while from < f.seconds {
                     let to = min(f.seconds, from + 600)
-                    let r = await Transcriber.words(url: URL(filePath: f.path), spans: [TimeSpan(t0: offset + from, t1: offset + to)], lang: lang, offset: offset, punctuated: true, dataDir: dataDir, vadSplit: true)
+                    let r = await Transcriber.words(url: URL(filePath: f.path), spans: [AudioSpan(t0: offset + from, t1: offset + to)], lang: lang, offset: offset, punctuated: true, dataDir: dataDir, vadSplit: true)
                     guard case let .transcribe(got) = r else {
                         job.problem = String(localized: "转写尚未完成，请重试以继续")
                         textJobs[audio.id] = nil

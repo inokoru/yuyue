@@ -180,7 +180,7 @@ extension Library {
             if let f = try? AVAudioFile(forWriting: url, settings: Speech.format.settings, commonFormat: .pcmFormatFloat32, interleaved: false) { try? f.write(from: joined.buffer) }
             NSLog("debugSeed: drama player \(played.count) sentences (\(missing) without), \(Int(joined.seconds)) s → \(url.path(percentEncoded: false))")
         }
-        if case let .transcribe(words) = await Transcriber.words(url: out, spans: [TimeSpan(t0: 0, t1: 60)], lang: "zh", offset: 0) {
+        if case let .transcribe(words) = await Transcriber.words(url: out, spans: [AudioSpan(t0: 0, t1: 60)], lang: "zh", offset: 0) {
             NSLog("debugSeed: drama heard: \(words.map { $0.text }.joined())")
         }
         let ds = try? core.dramaSection(bookId: bookID, section: section)

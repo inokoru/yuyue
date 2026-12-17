@@ -42,7 +42,7 @@ pub struct AudiobookCaps {
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
-pub struct TimeSpan {
+pub struct AudioSpan {
     pub t0: f64,
     pub t1: f64,
 }
@@ -52,14 +52,14 @@ pub enum AudiobookTask {
     /// Find speech and music in [from, to) of the whole recording (seconds).
     Vad { id: String, file: u32, from: f64, to: f64, file_offset: f64 },
     /// Transcribe these stretches, word times in the whole recording's seconds.
-    Transcribe { id: String, file: u32, spans: Vec<TimeSpan>, lang: String, careful: bool, file_offset: f64 },
+    Transcribe { id: String, file: u32, spans: Vec<AudioSpan>, lang: String, careful: bool, file_offset: f64 },
     /// Give each of these sentences its start and end inside [from, to).
     Align { id: String, file: u32, from: f64, to: f64, sentences: Vec<String>, lang: String, file_offset: f64 },
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Enum)]
 pub enum AudiobookResult {
-    Vad { speech: Vec<TimeSpan>, music: Vec<TimeSpan> },
+    Vad { speech: Vec<AudioSpan>, music: Vec<AudioSpan> },
     Transcribe { words: Vec<HeardWord> },
     Align { sentences: Vec<Refined> },
     Failed { reason: String },
@@ -824,7 +824,7 @@ impl YuyueCore {
                 }
             }
             if caps.transcribe && !w.transcribed.contains(b) && (w.vad_done.contains(b) || !caps.vad) {
-                let spans: Vec<TimeSpan> = if caps.vad { speech_units(&w.speech, from, to) } else { vec![TimeSpan { t0: from, t1: to }] };
+                let spans: Vec<AudioSpan> = if caps.vad { speech_units(&w.speech, from, to) } else { vec![AudioSpan { t0: from, t1: to }] };
                 let id = format!("asr:{book_id}:{b}");
                 if self.claim(id.clone()) {
                     return Ok(Some(AudiobookTask::Transcribe { id, file, spans, lang: lang.clone(), careful: false, file_offset: offset }));
@@ -1015,8 +1015,8 @@ impl YuyueCore {
         Ok(self.map_of(&book_id)?.and_then(|m| m.step(seconds, forward)))
     }
 
-    pub fn audiobook_sentence_bounds(&self, book_id: String, seconds: f64) -> Result<Option<TimeSpan>> {
-        Ok(self.map_of(&book_id)?.and_then(|m| m.sentence_bounds(seconds)).map(|(t0, t1)| TimeSpan { t0, t1 }))
+    pub fn audiobook_sentence_bounds(&self, book_id: String, seconds: f64) -> Result<Option<AudioSpan>> {
+        Ok(self.map_of(&book_id)?.and_then(|m| m.sentence_bounds(seconds)).map(|(t0, t1)| AudioSpan { t0, t1 }))
     }
 
     /// Where to play from after a pause of `paused` seconds at `seconds`.
@@ -1084,7 +1084,7 @@ impl YuyueCore {
 
     /// 人声检测 on the app's measure of loudness: `levels` in dB, `frame_seconds` apart, from
     /// `from` seconds into the recording. The app hands the answer back as the Vad result.
-    pub fn audiobook_speech(&self, levels: Vec<f32>, frame_seconds: f64, from: f64) -> Vec<TimeSpan> {
+    pub fn audiobook_speech(&self, levels: Vec<f32>, frame_seconds: f64, from: f64) -> Vec<AudioSpan> {
         super::vad::speech(&levels, frame_seconds, from)
     }
 
@@ -1380,14 +1380,14 @@ fn saved_slice(path: &str, file_seconds: f64, a: f64, b: f64) -> Option<(Vec<f32
 }
 
 /// Speech stretches of a block cut into units of at most 30 s, at the longest pauses.
-fn speech_units(speech: &[(f64, f64)], from: f64, to: f64) -> Vec<TimeSpan> {
+fn speech_units(speech: &[(f64, f64)], from: f64, to: f64) -> Vec<AudioSpan> {
     let mut sp: Vec<(f64, f64)> = speech.iter().filter(|s| s.1 > from && s.0 < to).map(|s| (s.0.max(from), s.1.min(to))).collect();
     sp.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut out: Vec<TimeSpan> = Vec::new();
+    let mut out: Vec<AudioSpan> = Vec::new();
     for (a, b) in sp {
         match out.last_mut() {
             Some(l) if b - l.t0 <= 30.0 && a - l.t1 < 1.0 => l.t1 = b,
-            _ => out.push(TimeSpan { t0: a, t1: b }),
+            _ => out.push(AudioSpan { t0: a, t1: b }),
         }
     }
     out

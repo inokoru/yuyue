@@ -5,6 +5,7 @@
 | Mistake | What stops it |
 |---|---|
 | 用错误文案里的子串决定失败类型 | `CoreError` 的 `Empty`、`TooLarge`、`PasswordProtected`、`PermissionDenied`、`OutOfSpace`（`core/yuyue-core/src/error.rs`）；`node scripts/check-error-kinds.mjs` |
+| UniFFI 类型占用 C# 的 `TimeSpan` | 音频区间用 `AudioSpan`（`core/yuyue-core/src/audiobook/api.rs`）；`node scripts/check-csharp-name-collisions.mjs` |
 
 ## 禁止靠猜文案与堆砌硬编码词表做控制流
 

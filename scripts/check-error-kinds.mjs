@@ -8,8 +8,9 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SOURCE_EXT = new Set(['.swift', '.kt', '.kts', '.cs', '.rs', '.ts', '.js', '.mjs']);
 const SKIP_DIRS = new Set([
   '.git', 'node_modules', 'target', 'build', 'bin', 'obj', 'Generated', 'Assets', 'dist',
@@ -141,8 +142,14 @@ if (expectIdx !== -1) {
   process.exit(0);
 }
 
-const roots = ['apple', 'android', 'windows', 'core', 'reader', 'web', 'shared'].map((r) => path.join(ROOT, r));
-const hits = roots.filter((r) => fs.existsSync(r)).flatMap(scan);
+const roots = ['apple', 'android', 'windows', 'core', 'reader', 'web', 'shared']
+  .map((r) => path.join(ROOT, r))
+  .filter((r) => fs.existsSync(r));
+if (roots.length === 0) {
+  console.error(`no source directories found under ${ROOT}`);
+  process.exit(1);
+}
+const hits = roots.flatMap(scan);
 if (hits.length === 0) {
   console.log('error-kind check passed');
   process.exit(0);

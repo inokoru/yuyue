@@ -664,7 +664,7 @@ nonisolated enum CohereListener {
     static func transcribeFileDetailed(
         _ dataDir: URL,
         url: URL,
-        spans: [TimeSpan],
+        spans: [AudioSpan],
         lang: String,
         punctuated: Bool,
         offset: Double,
@@ -747,7 +747,7 @@ nonisolated enum CohereListener {
     static func transcribeFile(
         _ dataDir: URL,
         url: URL,
-        spans: [TimeSpan],
+        spans: [AudioSpan],
         lang: String,
         punctuated: Bool,
         offset: Double,

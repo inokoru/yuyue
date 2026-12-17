@@ -147,7 +147,7 @@ struct OfflineVoiceMicButton: View {
                 let dur = max(1.0, recordedSeconds)
                 let res = await Transcriber.words(
                     url: wav,
-                    spans: [TimeSpan(t0: 0, t1: dur + 0.5)],
+                    spans: [AudioSpan(t0: 0, t1: dur + 0.5)],
                     lang: lang == "auto" ? "zh" : lang,
                     offset: 0,
                     punctuated: true,
@@ -1761,7 +1761,7 @@ struct ShadowingPracticeSheet: View {
                 let dur = max(1.0, recordedSeconds)
                 let res = await Transcriber.words(
                     url: wav,
-                    spans: [TimeSpan(t0: 0, t1: dur + 0.5)],
+                    spans: [AudioSpan(t0: 0, t1: dur + 0.5)],
                     lang: lang,
                     offset: 0,
                     punctuated: false,
