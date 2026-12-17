@@ -55,7 +55,7 @@ enum class UpdateChannel(val key: String) {
 /** Chosen APK artifact for this device's ABI (or universal fallback). */
 data class ResolvedApk(val abi: String?, val url: String, val size: Long, val sha256: String)
 
-/** A newer version and the notes of every version since this one, newest first. */
+/** A newer version and its release notes. */
 data class UpdateOffer(
     val info: UpdateInfo,
     val releases: List<Release>,
@@ -84,8 +84,8 @@ sealed interface UpdatePhase {
 /**
  * 软件更新 for the APK from GitHub (not Google Play's: there `BuildConfig.SELF_UPDATE` is off and
  * nothing here runs). `update.json` from the newest release says the version (on 测试版, from the
- * newest release that has one, pre-releases included); the notes of every
- * version since this one come from that release's `CHANGELOG.md`. The APK is downloaded, its
+ * newest release that has one, pre-releases included) and its release notes (falling back to the
+ * matching entry in `CHANGELOG.md` without listing older skipped versions). The APK is downloaded, its
  * SHA-256 and its signing certificate checked against this app's, and handed to the system's
  * installer, which asks the user. Skip, remind and the last check stay on this phone.
  *
@@ -366,8 +366,7 @@ object Updates {
         if (parsed.code.toLong() <= BuildConfig.VERSION_CODE.toLong()) return null
         val log = runCatching { if (parsed.changelog.isNotEmpty()) get(parsed.changelog) else "" }.getOrDefault("")
         val all = if (log.isNotEmpty()) uniffi.yuyue_core.parseChangelog(log) else emptyList()
-        val between = uniffi.yuyue_core.releasesAfter(log, BuildConfig.VERSION_NAME)
-        val releases = if (between.any { it.version == parsed.version }) between else listOf(uniffi.yuyue_core.updateRelease(parsed)) + between
+        val releases = listOf(UpdateVerifier.selectOfferRelease(uniffi.yuyue_core.updateRelease(parsed), all))
         val edition = UpdateVerifier.editionOf(parsed.version, all.map { it.version }) { a, b -> uniffi.yuyue_core.compareVersions(a, b) }
         val target = UpdateVerifier.selectApk(parsed, Build.SUPPORTED_ABIS?.toList().orEmpty())
         val file = apkFile(context, parsed, target)
@@ -693,6 +692,23 @@ internal object UpdateVerifier {
             }
         }
         return ResolvedApk(null, info.apk, info.size.toLong(), info.sha256)
+    }
+
+    /** Resolves the single release to present for an available update: prefers the inline notes
+     *  shipped in `update.json`, falling back to the matching version entry in `CHANGELOG.md`
+     *  without listing older skipped versions. */
+    fun selectOfferRelease(direct: Release, all: List<Release>): Release {
+        if (direct.notesZh.isNotEmpty() || direct.notesEn.isNotEmpty()) return direct
+        val base = direct.version.substringBefore('-', missingDelimiterValue = "")
+        val matched = all.firstOrNull { it.version == direct.version }
+            ?: base.takeIf { it.isNotEmpty() && it != direct.version }?.let { b -> all.firstOrNull { it.version == b } }
+            ?: return direct
+        return Release(
+            version = direct.version,
+            date = direct.date.ifEmpty { matched.date },
+            notesZh = matched.notesZh,
+            notesEn = matched.notesEn,
+        )
     }
 
     /** 1-based release ordinal (oldest = 1) for `version` in a newest-first changelog. */

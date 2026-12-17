@@ -125,6 +125,32 @@ public sealed class UpdateAndFeedbackService
         return (null, null);
     }
 
+    internal static Release SelectOfferRelease(Release direct, Release[] all)
+    {
+        if (direct.NotesZh.Length > 0 || direct.NotesEn.Length > 0)
+            return direct;
+
+        var matched = all.FirstOrDefault(r => string.Equals(r.Version, direct.Version, StringComparison.OrdinalIgnoreCase));
+        if (matched is null)
+        {
+            int dash = direct.Version.IndexOf('-');
+            if (dash > 0)
+            {
+                string baseVer = direct.Version[..dash];
+                matched = all.FirstOrDefault(r => string.Equals(r.Version, baseVer, StringComparison.OrdinalIgnoreCase));
+            }
+        }
+        if (matched is not null)
+        {
+            return new Release(
+                direct.Version,
+                string.IsNullOrWhiteSpace(direct.Date) ? matched.Date : direct.Date,
+                matched.NotesZh,
+                matched.NotesEn);
+        }
+        return direct;
+    }
+
     internal static string? ParseSha256Sums(string sumsText, string fileName)
     {
         if (string.IsNullOrWhiteSpace(sumsText) || string.IsNullOrWhiteSpace(fileName)) return null;
@@ -262,23 +288,20 @@ public sealed class UpdateAndFeedbackService
             (LatestWinInstallerUrl, LatestWinInstallerSha256) = ParseWinInstallerJson(updateJson);
             if (string.IsNullOrWhiteSpace(LatestWinInstallerUrl))
                 (LatestWinInstallerUrl, LatestWinInstallerSha256) = await TryDiscoverGitHubWinAssetAsync(info.Version, ct);
-            if (!string.IsNullOrWhiteSpace(info.Changelog))
+            var directRelease = YuyueCoreMethods.UpdateRelease(info);
+            Release[] parsedChangelog = [];
+            if (directRelease.NotesZh.Length == 0 && directRelease.NotesEn.Length == 0 && !string.IsNullOrWhiteSpace(info.Changelog))
             {
                 try
                 {
-                    if (info.Changelog.StartsWith("http", StringComparison.OrdinalIgnoreCase))
-                    {
-                        string clText = await Http.GetStringAsync(info.Changelog, ct);
-                        OfferNotes = YuyueCoreMethods.ReleasesAfter(clText, CurrentVersion);
-                    }
-                    else
-                    {
-                        OfferNotes = YuyueCoreMethods.ReleasesAfter(info.Changelog, CurrentVersion);
-                    }
+                    string clText = info.Changelog.StartsWith("http", StringComparison.OrdinalIgnoreCase)
+                        ? await Http.GetStringAsync(info.Changelog, ct)
+                        : info.Changelog;
+                    parsedChangelog = YuyueCoreMethods.ParseChangelog(clText);
                 }
-                catch { OfferNotes = [YuyueCoreMethods.UpdateRelease(info)]; }
+                catch { }
             }
-            if (OfferNotes.Length == 0) OfferNotes = [YuyueCoreMethods.UpdateRelease(info)];
+            OfferNotes = [SelectOfferRelease(directRelease, parsedChangelog)];
 
             StateChanged?.Invoke();
             return (true, info, $"发现新版本 v{info.Version}");
@@ -467,8 +490,11 @@ public sealed class UpdateAndFeedbackService
         foreach (var rel in OfferNotes)
         {
             var rStack = new StackPanel { Spacing = 4 };
-            rStack.Children.Add(new TextBlock { Text = $"v{rel.Version} · {rel.Date}", FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = ThemeHelper.Brush(tint.Accent) });
-            var bullets = L10n.IsEnglish && rel.NotesEn.Length > 0 ? rel.NotesEn : rel.NotesZh;
+            string header = string.IsNullOrWhiteSpace(rel.Date) ? $"v{rel.Version}" : $"v{rel.Version} · {rel.Date}";
+            rStack.Children.Add(new TextBlock { Text = header, FontSize = 12, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = ThemeHelper.Brush(tint.Accent) });
+            var bullets = L10n.IsEnglish
+                ? (rel.NotesEn.Length > 0 ? rel.NotesEn : rel.NotesZh)
+                : (rel.NotesZh.Length > 0 ? rel.NotesZh : rel.NotesEn);
             foreach (var line in bullets)
                 rStack.Children.Add(new TextBlock { Text = "• " + line, FontSize = 12, Foreground = ThemeHelper.Brush(p.T1), TextWrapping = TextWrapping.Wrap, LineHeight = 19 });
             notesStack.Children.Add(rStack);

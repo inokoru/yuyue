@@ -212,6 +212,23 @@ public sealed class UpstreamParityTests : IDisposable
         Assert.Equal(shaSample, UpdateAndFeedbackService.ParseSha256Sums(sums, "Yuyue-0.2.0-windows-x64-Setup.exe"));
         Assert.Null(UpdateAndFeedbackService.ParseSha256Sums(sums, "missing.exe"));
 
+        // Single-version update release selection (never dump older skipped releases)
+        var changelog = new[]
+        {
+            new Release("0.3.0", "2026-12-13", ["新版说明"], ["New notes"]),
+            new Release("0.2.5", "2026-12-08", ["旧版说明"], ["Old notes"]),
+        };
+        var inlineDirect = new Release("0.3.0", "2026-12-13", ["直接说明"], ["Inline notes"]);
+        var pickedInline = UpdateAndFeedbackService.SelectOfferRelease(inlineDirect, changelog);
+        Assert.Equal("0.3.0", pickedInline.Version);
+        Assert.Equal(["直接说明"], pickedInline.NotesZh);
+
+        var betaEmpty = new Release("0.3.0-beta.2", "", [], []);
+        var pickedBeta = UpdateAndFeedbackService.SelectOfferRelease(betaEmpty, changelog);
+        Assert.Equal("0.3.0-beta.2", pickedBeta.Version);
+        Assert.Equal("2026-12-13", pickedBeta.Date);
+        Assert.Equal(["新版说明"], pickedBeta.NotesZh);
+
         // Crash log rotation at 2 MB
         string logPath = Path.Combine(_tempDir, "yuyue.log");
         File.WriteAllText(logPath, new string('x', 2 * 1024 * 1024 + 128));

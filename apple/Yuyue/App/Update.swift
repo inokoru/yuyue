@@ -11,11 +11,11 @@ import UIKit
 ///
 /// `update.json` from the newest GitHub release says the version (`UpdateCenter.latest`); on the
 /// 测试版 channel, from the newest release that has one, pre-releases included. Newer means a higher
-/// build number, so a beta and its release can share a version. The notes of
-/// every version since this one come from that release's `CHANGELOG.md`, parsed in the core. The
-/// Mac hands the download and the swap to Sparkle (`Updates`), which checks the EdDSA signature;
-/// an iPhone that installed the `.ipa` itself (`SIDELOAD`) only shows the notes and the release's
-/// page. The App Store's build never asks.
+/// build number, so a beta and its release can share a version. The update prompt shows only that
+/// new version's notes (from `update.json`, falling back to its matching entry in `CHANGELOG.md`);
+/// full release history stays in 更新日志. The Mac hands the download and the swap to Sparkle
+/// (`Updates`), which checks the EdDSA signature; an iPhone that installed the `.ipa` itself
+/// (`SIDELOAD`) only shows the notes and the release's page. The App Store's build never asks.
 ///
 /// Skip, remind and the last check stay on this device; nothing goes into the sync log.
 ///
@@ -96,6 +96,28 @@ enum UpdateRules {
     static func signatureRemainingDays(anchor: Date, now: Date) -> Int {
         let elapsed = max(0, now.timeIntervalSince(anchor))
         return max(0, Int(signDays / 86_400) - Int(elapsed / 86_400))
+    }
+
+    /// Resolves the single release to present for an available update: prefers the inline notes
+    /// shipped in `update.json`, falling back to the matching version entry in `CHANGELOG.md`
+    /// without listing older skipped versions.
+    static func offerRelease(for info: UpdateInfo, in releases: [Release]) -> Release {
+        let direct = updateRelease(u: info)
+        if !direct.notesZh.isEmpty || !direct.notesEn.isEmpty {
+            return direct
+        }
+        let matched = releases.first { $0.version == info.version }
+            ?? info.version.split(separator: "-", maxSplits: 1).first.flatMap { base in
+                let baseVersion = String(base)
+                return baseVersion == info.version ? nil : releases.first { $0.version == baseVersion }
+            }
+        guard let matched else { return direct }
+        return Release(
+            version: direct.version,
+            date: direct.date.isEmpty ? matched.date : direct.date,
+            notesZh: matched.notesZh,
+            notesEn: matched.notesEn
+        )
     }
 
     /// 1-based release ordinal (oldest = 1) for `version` in a newest-first changelog.
@@ -395,10 +417,10 @@ final class UpdateCenter {
                         let log = info.changelog.isEmpty ? "" : ((try? await text(info.changelog)) ?? "")
                         guard checkSeq == seq, !Task.isCancelled else { return }
                         let all = log.isEmpty ? [] : parseChangelog(text: log)
-                        let between = releasesAfter(text: log, current: Self.current)
+                        let release = UpdateRules.offerRelease(for: info, in: all)
                         offer = UpdateOffer(
                             info: info,
-                            releases: between.contains { $0.version == info.version } ? between : [updateRelease(u: info)] + between,
+                            releases: [release],
                             edition: UpdateRules.edition(of: info.version, in: all)
                         )
                     } else {

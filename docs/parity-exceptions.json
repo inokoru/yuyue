@@ -246,6 +246,12 @@
       "missing": ["mac", "ios", "android", "windows"],
       "reason": "Pinyin syllable segmentation helper exported for Core tools/tests; not directly invoked by native UI."
     },
+    "releases_after": {
+      "category": "equivalent_api",
+      "missing": ["mac", "ios", "android", "windows"],
+      "alternative": "update_release",
+      "reason": "Update prompts across all four platforms now display only the target release's notes via update_release (with single-version fallback from parse_changelog) rather than listing every skipped historical version; kept exported for backward compatibility and tests."
+    },
     "translate_detect_target_lang": {
       "category": "equivalent_api",
       "missing": ["mac", "ios", "android", "windows"],

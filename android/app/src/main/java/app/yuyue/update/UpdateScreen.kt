@@ -277,7 +277,7 @@ private fun Head(kicker: String, version: String, danger: Boolean = false) {
     }
 }
 
-/** Every version since this one, newest first: skipped a few, each under its number. */
+/** Release notes for the available update. */
 @Composable
 private fun NotesCard(offer: UpdateOffer) {
     val paper = if (YY.dark) Color(0xFF1B1A17) else Color(0xFFF5F4ED)

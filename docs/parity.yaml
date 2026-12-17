@@ -1180,6 +1180,7 @@ features:
         status: done
         tests:
           - rust:yuyue-core/src/changelog.rs::versions_compare_as_numbers
+          - apple:YuyueSnapshotTests/UpdateOfferTests.swift::UpdateOfferTests
       ios:
         status: na
         note: iOS 自签/商店渠道不支持应用内自更新安装包

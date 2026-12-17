@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.yuyue_core.Notes
+import uniffi.yuyue_core.Release
 import uniffi.yuyue_core.UpdateApk
 import uniffi.yuyue_core.UpdateInfo
 import java.io.File
@@ -165,5 +166,27 @@ class UpdatesTest {
         )
         val skippedBroken = UpdateVerifier.selectApk(brokenArm64, listOf("arm64-v8a", "armeabi-v7a"))
         assertEquals("armeabi-v7a", skippedBroken.abi)
+    }
+
+    @Test
+    fun selectOfferReleaseKeepsOnlyTargetVersionAndFallsBackCleanly() {
+        val changelog = listOf(
+            Release(version = "0.3.0", date = "2026-12-13", notesZh = listOf("新版说明"), notesEn = listOf("New notes")),
+            Release(version = "0.2.5", date = "2026-12-08", notesZh = listOf("旧版说明"), notesEn = listOf("Old notes")),
+            Release(version = "0.2.4", date = "2026-12-07", notesZh = listOf("更早说明"), notesEn = listOf("Older notes")),
+        )
+
+        val inlineDirect = Release(version = "0.3.0", date = "2026-12-13", notesZh = listOf("直接说明"), notesEn = listOf("Inline notes"))
+        val pickedInline = UpdateVerifier.selectOfferRelease(inlineDirect, changelog)
+        assertEquals("0.3.0", pickedInline.version)
+        assertEquals(listOf("直接说明"), pickedInline.notesZh)
+        assertEquals(listOf("Inline notes"), pickedInline.notesEn)
+
+        val emptyBeta = Release(version = "0.3.0-beta.2", date = "", notesZh = emptyList(), notesEn = emptyList())
+        val pickedBeta = UpdateVerifier.selectOfferRelease(emptyBeta, changelog)
+        assertEquals("0.3.0-beta.2", pickedBeta.version)
+        assertEquals("2026-12-13", pickedBeta.date)
+        assertEquals(listOf("新版说明"), pickedBeta.notesZh)
+        assertEquals(listOf("New notes"), pickedBeta.notesEn)
     }
 }
