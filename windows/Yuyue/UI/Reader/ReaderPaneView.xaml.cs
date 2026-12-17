@@ -102,6 +102,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
     private CompanionFloatingWindow? _companionWindow;
     private bool _companionWindowBoundsInitialized;
     private bool _isTabActive = true;
+    private bool _hostWindowHidden;
     private bool _suppressNextCompanionActivate;
     private UIElement? _companionDragCaptureElement;
     private Win32Point _companionDragStartScreenPt;
@@ -178,11 +179,29 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
     {
         _ownerWindow = owner;
         _companionWindow?.AttachOwnerWindow(owner);
+        SetHostWindowHidden(owner.IsHostOccluded);
+    }
+
+    public void SetHostWindowHidden(bool hidden)
+    {
+        if (_disposed || _hostWindowHidden == hidden) return;
+        _hostWindowHidden = hidden;
+        _pager?.SetHostWindowHidden(hidden);
+        SyncDictEntryWebViewVisibility();
+    }
+
+    private void SyncDictEntryWebViewVisibility()
+    {
+        if (_disposed || !_dictFullExpanded) return;
+        bool shouldShow = !_hostWindowHidden && _isTabActive && WordCard.Visibility == Visibility.Visible;
+        DictEntryWebView.Visibility = shouldShow ? Visibility.Visible : Visibility.Collapsed;
     }
 
     public void OnTabActivated()
     {
         _isTabActive = true;
+        _pager?.SetTabVisible(true);
+        SyncDictEntryWebViewVisibility();
         if (CurrentPaperChrome is null)
             ApplyPaperAndChrome();
         if (IsCompanionFloatingActive)
@@ -195,6 +214,8 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
     public void OnTabDeactivated()
     {
         _isTabActive = false;
+        _pager?.SetTabVisible(false);
+        SyncDictEntryWebViewVisibility();
         _companionWindow?.HideFloating();
     }
 
@@ -396,6 +417,9 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
             _bookId,
             BuildGeometry,
             isHostWindowForeground: () => _ownerWindow?.IsForegroundWindow() ?? true);
+        _hostWindowHidden = ownerWindow.IsHostOccluded;
+        _pager.SetHostWindowHidden(_hostWindowHidden);
+        _pager.SetTabVisible(_isTabActive);
         _pager.MessageReceived += OnReaderMessage;
         _pager.CurrentNavigationFailed += msg =>
         {
@@ -3099,6 +3123,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         try
         {
             if (_ownerWindow is null) return false;
+            if (_ownerWindow.IsHostOccluded) return false;
             if (_ownerWindow.AppWindow is { IsVisible: false }) return false;
             if (_ownerWindow.AppWindow?.Presenter is OverlappedPresenter op && op.State == OverlappedPresenterState.Minimized)
                 return false;

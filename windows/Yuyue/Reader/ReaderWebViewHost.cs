@@ -286,7 +286,10 @@ public sealed class ReaderWebViewHost : IDisposable
     public static async Task<CoreWebView2> EnsureInitializedCoreWebView2Async(WebView2 webView, string dataDir)
     {
         if (webView.CoreWebView2 is { } existing)
+        {
+            RegisterCoreBrowserProcess(existing);
             return existing;
+        }
 
         if (Thread.CurrentThread.GetApartmentState() != ApartmentState.STA)
             throw new InvalidOperationException("WebView2 must be initialized on the UI (STA) thread.");
@@ -315,7 +318,11 @@ public sealed class ReaderWebViewHost : IDisposable
             if (env is not null)
             {
                 var (core, initEx) = await TryEnsureCoreWebView2Async(webView, env);
-                if (core is not null) return core;
+                if (core is not null)
+                {
+                    RegisterCoreBrowserProcess(core);
+                    return core;
+                }
                 lastEx = initEx;
             }
         }
@@ -336,7 +343,11 @@ public sealed class ReaderWebViewHost : IDisposable
                 if (freshEnv is not null)
                 {
                     var (core, initEx) = await TryEnsureCoreWebView2Async(webView, freshEnv);
-                    if (core is not null) return core;
+                    if (core is not null)
+                    {
+                        RegisterCoreBrowserProcess(core);
+                        return core;
+                    }
                     lastEx = initEx ?? lastEx;
                 }
             }
@@ -369,6 +380,7 @@ public sealed class ReaderWebViewHost : IDisposable
                     if (core is not null)
                     {
                         CacheWorkingEnvironment(dataDir, fallbackDir, fbTask);
+                        RegisterCoreBrowserProcess(core);
                         return core;
                     }
                     lastEx = initEx ?? lastEx;
@@ -384,7 +396,11 @@ public sealed class ReaderWebViewHost : IDisposable
         // leaves m_creationInProgressAsync set if CreateDefaultCoreEnvironment() fails.
         {
             var (core, initEx) = await TryEnsureCoreWebView2Async(webView, null);
-            if (core is not null) return core;
+            if (core is not null)
+            {
+                RegisterCoreBrowserProcess(core);
+                return core;
+            }
             lastEx = initEx ?? lastEx;
         }
 
@@ -406,6 +422,11 @@ public sealed class ReaderWebViewHost : IDisposable
             runtimeVersion: runtimeVersion,
             innerException: lastEx,
             diagnosticDetail: FormatInitFailureDetail(lastEx, runtimeVersion));
+    }
+
+    private static void RegisterCoreBrowserProcess(CoreWebView2 core)
+    {
+        try { WebView2VirtualDesktopGuard.RegisterBrowserProcessId(core.BrowserProcessId); } catch { }
     }
 
     private readonly WebView2 _webView;

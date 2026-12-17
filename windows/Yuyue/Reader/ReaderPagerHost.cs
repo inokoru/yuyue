@@ -41,7 +41,85 @@ public sealed class ReaderPagerHost : IDisposable
     private Slot? _current;
     private object? _lastSettingsPayload;
     private long _navigation;
+    private bool _hostWindowHidden;
+    private bool _tabHidden;
+    private uint? _deferredPreloadSection;
+    private bool _needsLayoutSyncOnRestore;
     private bool _disposed;
+
+    private bool IsSuppressed => _hostWindowHidden || _tabHidden;
+
+    internal static bool ShouldSlotBeVisible(
+        bool isCurrent,
+        bool hasSection,
+        bool hostWindowHidden,
+        bool tabHidden) =>
+        !hostWindowHidden && !tabHidden && (isCurrent || hasSection);
+
+    public void SetHostWindowHidden(bool hidden)
+    {
+        if (_disposed || _hostWindowHidden == hidden) return;
+        bool wasSuppressed = IsSuppressed;
+        _hostWindowHidden = hidden;
+        OnSuppressionChanged(wasSuppressed);
+    }
+
+    public void SetTabVisible(bool visible)
+    {
+        bool hidden = !visible;
+        if (_disposed || _tabHidden == hidden) return;
+        bool wasSuppressed = IsSuppressed;
+        _tabHidden = hidden;
+        OnSuppressionChanged(wasSuppressed);
+    }
+
+    private void OnSuppressionChanged(bool wasSuppressed)
+    {
+        bool nowSuppressed = IsSuppressed;
+        if (wasSuppressed == nowSuppressed) return;
+
+        ApplySlotVisibility();
+
+        if (!nowSuppressed)
+        {
+            if (_needsLayoutSyncOnRestore
+                && _current is { } cur
+                && cur.Host.IsInitialized
+                && cur.Section is not null)
+            {
+                _needsLayoutSyncOnRestore = false;
+                if (_lastSettingsPayload is { } payload)
+                    _ = cur.Host.ApplySettingsAsync(payload);
+            }
+
+            if (_deferredPreloadSection is uint deferredSec && _current?.Section == deferredSec)
+            {
+                _deferredPreloadSection = null;
+                _ = PreloadNeighborsAsync(deferredSec);
+            }
+
+            FocusActiveWebViewIfSafe(_current?.View);
+        }
+    }
+
+    private void ApplySlotVisibility()
+    {
+        bool suppressed = IsSuppressed;
+        foreach (var s in _pool)
+        {
+            bool isCur = ReferenceEquals(s, _current);
+            bool show = ShouldSlotBeVisible(isCur, s.Section is not null, _hostWindowHidden, _tabHidden);
+            s.View.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            s.View.Opacity = isCur && !suppressed ? 1.0 : 0.0;
+            s.View.IsHitTestVisible = isCur && !suppressed;
+            s.View.IsTabStop = isCur && !suppressed;
+            s.View.AllowFocusOnInteraction = isCur && !suppressed;
+            Canvas.SetZIndex(s.View, isCur ? 1 : -1);
+            AutomationProperties.SetAccessibilityView(
+                s.View,
+                isCur && !suppressed ? AccessibilityView.Content : AccessibilityView.Raw);
+        }
+    }
 
     public bool IsInitialized => _current is not null;
     public bool CurrentIsReady => _current?.IsReady == true;
@@ -158,28 +236,22 @@ public sealed class ReaderPagerHost : IDisposable
             host.Dispose();
             throw new ObjectDisposedException(nameof(ReaderPagerHost));
         }
-        if (_current is not null && !ReferenceEquals(slot, _current))
-            wv.Visibility = Visibility.Collapsed;
+        bool isCur = _current is null || ReferenceEquals(slot, _current);
+        wv.Visibility = ShouldSlotBeVisible(isCur, slot.Section is not null, _hostWindowHidden, _tabHidden)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
         _pool.Add(slot);
+        if (_hostWindowHidden)
+            WebView2VirtualDesktopGuard.SyncBrowserProcessShields();
         return slot;
     }
 
     private void SetActiveSlot(Slot active)
     {
         _current = active;
-        foreach (var s in _pool)
-        {
-            bool isCur = ReferenceEquals(s, active);
-            s.View.Visibility = isCur || s.Section is not null ? Visibility.Visible : Visibility.Collapsed;
-            s.View.Opacity = isCur ? 1.0 : 0.0;
-            s.View.IsHitTestVisible = isCur;
-            s.View.IsTabStop = isCur;
-            s.View.AllowFocusOnInteraction = isCur;
-            Canvas.SetZIndex(s.View, isCur ? 1 : -1);
-            AutomationProperties.SetAccessibilityView(s.View, isCur ? AccessibilityView.Content : AccessibilityView.Raw);
-        }
-
-        FocusActiveWebViewIfSafe(active.View);
+        ApplySlotVisibility();
+        if (!IsSuppressed)
+            FocusActiveWebViewIfSafe(active.View);
     }
 
     internal static bool ShouldFocusActiveWebView(
@@ -198,6 +270,7 @@ public sealed class ReaderPagerHost : IDisposable
 
     private void FocusActiveWebViewIfSafe(WebView2? view)
     {
+        if (IsSuppressed) return;
         var xamlRoot = _container.XamlRoot;
         bool isForeground = _isHostWindowForeground?.Invoke() ?? true;
         bool inTextInput = xamlRoot is not null
@@ -225,6 +298,8 @@ public sealed class ReaderPagerHost : IDisposable
     {
         if (_disposed || _current is null) return false;
         long navigation = ++_navigation;
+        if (IsSuppressed)
+            _needsLayoutSyncOnRestore = true;
 
         if (!forceReload)
         {
@@ -277,7 +352,13 @@ public sealed class ReaderPagerHost : IDisposable
 
     private async Task ActivatePreloadedAsync(Slot slot, uint section, bool joinAtEnd, int? carry, long navigation)
     {
-        slot.View.Visibility = Visibility.Visible;
+        slot.View.Visibility = ShouldSlotBeVisible(
+            isCurrent: true,
+            hasSection: true,
+            _hostWindowHidden,
+            _tabHidden)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
         try
         {
             await slot.Host.ClearTransientOverlaysAsync();
@@ -351,6 +432,12 @@ public sealed class ReaderPagerHost : IDisposable
     public async Task PreloadNeighborsAsync(uint currentSection)
     {
         if (_disposed || _current is null) return;
+        if (IsSuppressed)
+        {
+            _deferredPreloadSection = currentSection;
+            return;
+        }
+        _deferredPreloadSection = null;
         long navigation = _navigation;
         uint? prev = _library.PreviousSection(_bookId, currentSection);
         uint? next = _library.NextSection(_bookId, currentSection);
@@ -405,6 +492,11 @@ public sealed class ReaderPagerHost : IDisposable
                 catch { continue; }
             }
             if (_disposed || navigation != _navigation || free is null) return;
+            if (IsSuppressed)
+            {
+                _deferredPreloadSection = currentSection;
+                return;
+            }
 
             await PreloadSlotAsync(free, sec, atEnd);
         }
@@ -422,6 +514,13 @@ public sealed class ReaderPagerHost : IDisposable
         slot.JoinAtEnd = atEnd;
         slot.PendingSettings = _lastSettingsPayload;
         slot.View.Opacity = 0;
+        if (IsSuppressed)
+        {
+            _deferredPreloadSection = _current?.Section;
+            slot.Section = null;
+            slot.View.Visibility = Visibility.Collapsed;
+            return;
+        }
         slot.View.Visibility = Visibility.Visible;
         try
         {
@@ -453,8 +552,18 @@ public sealed class ReaderPagerHost : IDisposable
             }
             catch { }
 
-            if (_disposed || slot.Section != sec || slot.LoadReadyTcs != tcs || ReferenceEquals(slot, _current))
+            if (_disposed || IsSuppressed || slot.Section != sec || slot.LoadReadyTcs != tcs || ReferenceEquals(slot, _current))
+            {
+                if (IsSuppressed && !_disposed && slot.Section == sec && !ReferenceEquals(slot, _current))
+                {
+                    slot.Section = null;
+                    slot.HtmlReady = false;
+                    slot.IsReady = false;
+                    slot.Layout = null;
+                    _deferredPreloadSection = _current?.Section;
+                }
                 return;
+            }
 
             if (slot.Layout is not null)
                 await slot.Host.ScrollToSectionEdgeAsync(slot.JoinAtEnd);
@@ -462,7 +571,7 @@ public sealed class ReaderPagerHost : IDisposable
         }
         finally
         {
-            if (!_disposed && slot.LoadReadyTcs == tcs && !slot.IsReady && !ReferenceEquals(slot, _current))
+            if (!_disposed && slot.LoadReadyTcs == tcs && (!slot.IsReady || IsSuppressed) && !ReferenceEquals(slot, _current))
                 slot.View.Visibility = Visibility.Collapsed;
         }
     }

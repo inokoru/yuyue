@@ -169,6 +169,7 @@ public partial class App : Application
                 op.Restore();
         }
         catch { }
+        host.RequestVisibilityStateSync();
         host.Activate();
         BringWindowToFront(host);
         host.SelectTab(tab);
@@ -866,6 +867,7 @@ public partial class App : Application
         foreach (var w in _secondaryWindows.ToArray())
             try { w.ForceCloseWindow(); } catch { }
         try { _mainWindow?.ForceCloseWindow(); } catch { }
+        try { WebView2VirtualDesktopGuard.Shutdown(); } catch { }
         try { Library?.Sync.FlushBeforeExit(SyncService.ExitFlushTimeout); } catch { }
         try { Library?.Dispose(); } catch { }
 
@@ -946,6 +948,7 @@ public partial class App : Application
             Library.Analytics.TrackAppReopened();
         }
         try { win.AppWindow.Show(); } catch { }
+        win.RequestVisibilityStateSync();
         win.Activate();
         BringWindowToFront(win);
         if (_libraryView is not null) win.SelectTab(_libraryView);
@@ -1256,6 +1259,7 @@ public partial class App : Application
     {
         var win = EnsureMainWindow();
         try { win.AppWindow.Show(); } catch { }
+        win.RequestVisibilityStateSync();
         win.Activate();
         BringWindowToFront(win);
         win.ShowSettings(initialPage ?? "general");

@@ -17,6 +17,7 @@ using Windows.UI.Text;
 using WinRT.Interop;
 using Yuyue.Core;
 using Yuyue.Design;
+using Yuyue.Reader;
 using Yuyue.Shelf;
 using Yuyue.UI.Controls;
 
@@ -115,6 +116,9 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
     private IntPtr _hwnd;
     private bool _subclassAttached;
     private uint _wmTaskbarCreated;
+    private bool _isHostOccluded;
+    private int _visibilitySyncQueued;
+    private DispatcherTimer? _shieldFollowUpTimer;
     private ActiveTabSurfaceKind _lastTabSurface = ActiveTabSurfaceKind.MicaBase;
     private bool _lastTabExtendSeam;
 
@@ -140,6 +144,9 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
 
     private const uint GA_ROOT = 2;
     private const nuint ShellSubclassId = 0x5959_5348;
+    private const uint WM_SIZE = 0x0005;
+    private const uint WM_ACTIVATE = 0x0006;
+    private const uint WM_SHOWWINDOW = 0x0018;
     private const uint WM_COMMAND = 0x0111;
     private const uint WM_XBUTTONDOWN = 0x020B;
     private const uint WM_APPCOMMAND = 0x0319;
@@ -154,6 +161,7 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
     public IReadOnlyList<ITabContent> Tabs => _tabs;
     public ITabContent? ActiveTab => _activeTab;
     public bool IsSettingsOpen => _activeTab?.TabKind == "settings";
+    public bool IsHostOccluded => _isHostOccluded;
     public XamlRoot? WindowXamlRoot => RootGrid.XamlRoot;
 
     internal static bool CanTearOutTab(bool isPinned, int tabCount, bool containsTab) =>
@@ -207,8 +215,7 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
         AttachWin32Hooks();
         ApplyAppearance();
 
-        if (isPrimaryShell)
-            AppWindow.Changed += OnAppWindowChanged;
+        AppWindow.Changed += OnAppWindowChanged;
         AppWindow.Closing += OnAppWindowClosing;
         Closed += OnWindowClosed;
         Library.SystemIntegration.PlaybackStateChanged += OnPlaybackStateChanged;
@@ -291,10 +298,59 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
             _wmTaskbarCreated = RegisterWindowMessageW("TaskbarButtonCreated");
             lock (s_windowByHwnd) s_windowByHwnd[_hwnd] = this;
             _subclassAttached = SetWindowSubclass(_hwnd, s_subclassDelegate, ShellSubclassId, 0);
+            WebView2VirtualDesktopGuard.RegisterHostWindow(_hwnd, RequestVisibilityStateSync);
             _thumbToolbar = new TaskbarThumbToolbar(_hwnd);
             DispatcherQueue.TryEnqueue(UpdateTaskbarThumbToolbar);
         }
         catch { }
+    }
+
+    public void RequestVisibilityStateSync()
+    {
+        if (_hwnd == IntPtr.Zero) return;
+        if (Interlocked.Exchange(ref _visibilitySyncQueued, 1) != 0) return;
+        if (!DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.High, SyncWindowVisibilityState))
+            Volatile.Write(ref _visibilitySyncQueued, 0);
+    }
+
+    private void SyncWindowVisibilityState()
+    {
+        Volatile.Write(ref _visibilitySyncQueued, 0);
+        if (_hwnd == IntPtr.Zero) return;
+
+        bool occluded = WebView2VirtualDesktopGuard.IsWindowEffectivelyHidden(_hwnd);
+        if (occluded != _isHostOccluded)
+        {
+            _isHostOccluded = occluded;
+            foreach (var tab in _tabs.ToArray())
+            {
+                try { tab.SetHostWindowHidden(occluded); } catch { }
+            }
+
+            if (occluded)
+            {
+                if (_shieldFollowUpTimer is null)
+                {
+                    _shieldFollowUpTimer = new DispatcherTimer
+                    {
+                        Interval = System.TimeSpan.FromMilliseconds(150),
+                    };
+                    _shieldFollowUpTimer.Tick += (_, _) =>
+                    {
+                        _shieldFollowUpTimer?.Stop();
+                        WebView2VirtualDesktopGuard.SyncBrowserProcessShields();
+                    };
+                }
+                _shieldFollowUpTimer.Stop();
+                _shieldFollowUpTimer.Start();
+            }
+            else
+            {
+                _shieldFollowUpTimer?.Stop();
+            }
+        }
+
+        WebView2VirtualDesktopGuard.SyncBrowserProcessShields();
     }
 
     private static IntPtr ShellWndProc(IntPtr hWnd, uint uMsg, IntPtr wParam, IntPtr lParam, nuint uIdSubclass, nuint dwRefData)
@@ -342,8 +398,13 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
                     return new IntPtr(1);
                 }
             }
+            else if (uMsg is WM_SHOWWINDOW or WM_SIZE or WM_ACTIVATE)
+            {
+                win.RequestVisibilityStateSync();
+            }
             else if (uMsg == WM_NCDESTROY)
             {
+                WebView2VirtualDesktopGuard.UnregisterHostWindow(hWnd);
                 lock (s_windowByHwnd) s_windowByHwnd.Remove(hWnd);
                 RemoveWindowSubclass(hWnd, s_subclassDelegate, uIdSubclass);
             }
@@ -426,6 +487,9 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
             _tabs.Insert(insertIndex, content);
         else
             _tabs.Add(content);
+
+        if (_isHostOccluded)
+            content.SetHostWindowHidden(true);
 
         if (select)
             ActivateTab(content);
@@ -1692,6 +1756,9 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
 
     private void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
     {
+        if (args.DidVisibilityChange || args.DidPresenterChange || args.DidPositionChange || args.DidSizeChange)
+            RequestVisibilityStateSync();
+
         if (!IsPrimaryShell || _suppressGeometryEvents || _closingInternally || _isFullScreen)
             return;
         if (!args.DidPositionChange && !args.DidSizeChange && !args.DidPresenterChange)
@@ -1720,6 +1787,7 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
             args.Cancel = true;
             Library.SystemIntegration.EnsureTrayVisible(forceVisible: true);
             try { AppWindow.Hide(); } catch { }
+            RequestVisibilityStateSync();
             ShellWindowClosingToTray?.Invoke(this);
             return;
         }
@@ -1794,8 +1862,7 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
     {
         try
         {
-            if (IsPrimaryShell)
-                AppWindow.Changed -= OnAppWindowChanged;
+            AppWindow.Changed -= OnAppWindowChanged;
             AppWindow.Closing -= OnAppWindowClosing;
         }
         catch { }
@@ -1803,15 +1870,20 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
             try { Library.FlushPendingPrefs(); } catch { }
         Library.SystemIntegration.PlaybackStateChanged -= OnPlaybackStateChanged;
         _toastTimer?.Stop();
+        _shieldFollowUpTimer?.Stop();
+        _shieldFollowUpTimer = null;
         _dropOverlayHideTimer?.Stop();
         _dropOverlayAnim?.Stop();
         _dropOverlayAnim = null;
         _thumbToolbar?.Dispose();
+        if (_hwnd != IntPtr.Zero)
+            WebView2VirtualDesktopGuard.UnregisterHostWindow(_hwnd);
         if (_subclassAttached && _hwnd != IntPtr.Zero)
         {
             lock (s_windowByHwnd) s_windowByHwnd.Remove(_hwnd);
             try { RemoveWindowSubclass(_hwnd, s_subclassDelegate, ShellSubclassId); } catch { }
         }
+        _hwnd = IntPtr.Zero;
         foreach (var tab in _tabs.ToArray())
         {
             if (_tabMetaHandlers.Remove(tab, out var h))

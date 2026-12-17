@@ -103,6 +103,7 @@ public sealed class DesktopCaptionWindow : Window
 
     private bool _webReady;
     private string? _lastWebBgHex;
+    private IntPtr _hwnd;
     private bool _closed;
     private bool? _builtVertical;
     private bool? _builtShowCover;
@@ -1910,11 +1911,13 @@ public sealed class DesktopCaptionWindow : Window
             IntPtr hwnd = WindowNative.GetWindowHandle(this);
             if (hwnd != IntPtr.Zero)
             {
+                _hwnd = hwnd;
                 nint ex = GetWindowLongPtr(hwnd, GWL_EXSTYLE);
                 ex |= WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
                 if (_service.Locked) ex |= WS_EX_LAYERED | WS_EX_TRANSPARENT;
                 SetWindowLongPtr(hwnd, GWL_EXSTYLE, ex);
                 if (_service.Locked) SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
+                WebView2VirtualDesktopGuard.RegisterHostWindow(hwnd, null);
             }
         }
         catch { }
@@ -2301,7 +2304,11 @@ public sealed class DesktopCaptionWindow : Window
             nint next = ex;
             next = clickThrough ? (next | WS_EX_TRANSPARENT) : (next & ~WS_EX_TRANSPARENT);
             next = needLayered ? (next | WS_EX_LAYERED) : (next & ~WS_EX_LAYERED);
-            if (next != ex) SetWindowLongPtr(hwnd, GWL_EXSTYLE, next);
+            if (next != ex)
+            {
+                SetWindowLongPtr(hwnd, GWL_EXSTYLE, next);
+                WebView2VirtualDesktopGuard.SyncBrowserProcessShields();
+            }
             if (needLayered) SetLayeredWindowAttributes(hwnd, 0, alpha, LWA_ALPHA);
         }
         catch { }
@@ -2378,6 +2385,11 @@ public sealed class DesktopCaptionWindow : Window
     {
         _closed = true;
         _webReady = false;
+        if (_hwnd != IntPtr.Zero)
+        {
+            WebView2VirtualDesktopGuard.UnregisterHostWindow(_hwnd);
+            _hwnd = IntPtr.Zero;
+        }
         _service.OnRequestBookPicker = null;
         _service.SetOverlayOpen(false);
         _cursorTimer.Stop();
