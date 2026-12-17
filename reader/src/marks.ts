@@ -526,11 +526,12 @@ function pointAtViewport(clientX: number, clientY: number): Point | null {
   const h = window.innerHeight || 1;
   const rootStyle = getComputedStyle(document.documentElement);
   const margin = parseFloat(rootStyle.getPropertyValue('--yy-margin')) || 24;
+  const shift = parseFloat(rootStyle.getPropertyValue('--yy-margin-shift')) || 0;
   const cols = document.documentElement.getAttribute('data-yy-mode') === 'scrolled' ? 1 : Math.max(1, parseInt(rootStyle.getPropertyValue('--yy-cols'), 10) || 1);
   const colW = w / cols;
   const colIdx = Math.max(0, Math.min(cols - 1, Math.floor(clientX / colW)));
-  const minX = colIdx * colW + Math.min(margin, colW / 4);
-  const maxX = (colIdx + 1) * colW - Math.min(margin, colW / 4);
+  const minX = colIdx * colW + Math.min(margin + shift, colW / 2);
+  const maxX = (colIdx + 1) * colW - Math.min(margin - shift, colW / 2);
 
   const probe = (px: number, py: number): Point | null => {
     const r = caretRangeAt(px, py);
@@ -1005,7 +1006,7 @@ export function placeSource(): void {
     fromEl.style.top = Math.max(window.pageYOffset + 12, box.top + window.pageYOffset - 10) + 'px';
     return;
   }
-  const m = parseFloat(root.getPropertyValue('--yy-margin')) || 24;
+  const m = (parseFloat(root.getPropertyValue('--yy-margin')) || 24) + (parseFloat(root.getPropertyValue('--yy-margin-shift')) || 0);
   const x = box.left + window.pageXOffset;
   let left = m;
   if (document.documentElement.getAttribute('data-yy-mode') !== 'scrolled' && state.W > 0) {

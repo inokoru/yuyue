@@ -439,6 +439,7 @@ final class ReaderModel {
         }
         chapterSummaries.load()
         pager.fontSize = settings.fontSize
+        pager.readerInsets = settings.insets
         pager.bodyWidth = settings.bodyWidth
         pager.pageTurn = PageTurnPrefs.current
         pager.chapterTitle = { [weak self] section in self?.detail?.chapterTitle(for: section) }
@@ -1578,12 +1579,21 @@ final class ReaderModel {
         }
     }
 
+    func previewSpacing(_ draft: ReaderSettings, guide: String = "") {
+        pager.readerInsets = draft.insets
+        pager.bodyWidth = draft.bodyWidth
+        var script = draft.script(vertical: isVertical)
+        script["spacingGuide"] = guide
+        pager.apply(settings: script)
+    }
+
     private func applyToPager(_ new: ReaderSettings) {
         let resolved = PaperAppearance.shared.resolve(new)
         appliedPaper = resolved
         let vertical = Self.resolvesVertical(writing: new.writing, detail: detail)
         let effMode: LayoutMode = vertical ? .paginated : new.mode
         pager.fontSize = new.fontSize
+        pager.readerInsets = new.insets
         pager.bodyWidth = new.bodyWidth
         pager.isVertical = vertical
         pager.mode = effMode

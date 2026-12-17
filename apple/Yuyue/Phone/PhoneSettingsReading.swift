@@ -647,8 +647,8 @@ struct PhoneReading: View {
                     YYSegments(
                         items: TypesetCard.marginItems,
                         selection: Binding(
-                            get: { TypesetCard.normalizeBodyWidth(settings.bodyWidth) },
-                            set: { v in change { $0.bodyWidth = v } }
+                            get: { settings.insets?.left == nil ? TypesetCard.normalizeBodyWidth(settings.bodyWidth) : -1 },
+                            set: { v in change { $0.bodyWidth = v; $0.insets?.left = nil; $0.insets?.right = nil } }
                         ),
                         small: true
                     )

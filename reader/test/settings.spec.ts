@@ -962,3 +962,43 @@ test('inline rare-character glyph images match line height and blend cleanly wit
   expect(s28.red.filter).toBe('none');
   expect(s28.red.blend).toBe('normal');
 });
+
+test('independent edges preserve pitch, guide only the active side and reset without a reload', async ({ page }) => {
+  await open(page, 'hlm/s/2.html');
+  await apply(page, { margin: 32, marginShift: 16, top: 40, bottom: 54, spacingGuide: 'left' });
+  const edges = () => page.evaluate(() => {
+    const css = getComputedStyle(document.body);
+    return [css.paddingLeft, css.paddingRight, css.paddingTop, css.paddingBottom];
+  });
+  expect(await edges()).toEqual(['48px', '16px', '40px', '54px']);
+  await expect(page.locator('#yy-spacing-guide > div')).toHaveCount(1);
+  await expect(page.locator('#yy-spacing-guide > div')).toHaveCSS('width', '48px');
+  expect((await checkPaginated(page)).problems).toEqual([]);
+  await apply(page, { marginShift: -12, spacingGuide: null, cols: 2 });
+  expect(await edges()).toEqual(['20px', '44px', '40px', '54px']);
+  await expect(page.locator('#yy-spacing-guide')).toHaveCount(0);
+  expect((await checkPaginated(page)).problems).toEqual([]);
+  await apply(page, { mode: 'scrolled', marginShift: null });
+  expect((await edges()).slice(0, 2)).toEqual(['32px', '32px']);
+});
+
+test('fine adjustments and compare keep the reading anchor and clear temporary guides', async ({ page }) => {
+  await open(page, 'hlm/s/2.html');
+  await page.evaluate(() => (window as any).yy.scrollToPage(5));
+  const mark = await markPosition(page);
+  for (const next of [
+    { margin: 45, marginShift: 27, spacingGuide: 'left' },
+    { margin: 54, marginShift: 18, spacingGuide: 'right' },
+    { top: 31, bottom: 46, spacingGuide: 'both' },
+    { lineHeight: 1.85, spacingGuide: 'line' },
+    { paragraphSpacing: 0.65, spacingGuide: 'gap' },
+  ]) {
+    await apply(page, next);
+    expect(await onItsPage(page, mark.s)).toBe(true);
+    expect(await markVisible(page)).toBe(true);
+    await expect(page.locator('#yy-spacing-guide > div').first()).toBeVisible();
+  }
+  await apply(page, { margin: 24, marginShift: 0, top: 56, bottom: 88, lineHeight: null, paragraphSpacing: null, spacingGuide: '' });
+  await expect(page.locator('#yy-spacing-guide')).toHaveCount(0);
+  expect(await currentPage(page)).toBe(5);
+});

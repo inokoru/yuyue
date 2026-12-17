@@ -124,6 +124,7 @@ fn run_scenario(path: &Path) {
     let mut vars: HashMap<String, String> = HashMap::new();
 
     let geom = PageGeometry {
+        margin_shift: 0.0,
         paging: Paging::Native,
         margin: 20.0,
         top: 50.0,

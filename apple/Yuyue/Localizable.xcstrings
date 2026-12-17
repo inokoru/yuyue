@@ -13024,6 +13024,22 @@
         }
       }
     },
+    "上下边距" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vertical"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上下邊距"
+          }
+        }
+      }
+    },
     "上句与下句自然失焦，焦点停在当前句" : {
       "localizations" : {
         "en" : {
@@ -13212,6 +13228,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "上級目錄不存在"
+          }
+        }
+      }
+    },
+    "上边距" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Top"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上邊距"
           }
         }
       }
@@ -14386,6 +14418,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "下載（%lld MB）"
+          }
+        }
+      }
+    },
+    "下边距" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bottom"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下邊距"
           }
         }
       }
@@ -27115,6 +27163,22 @@
         }
       }
     },
+    "写一句短评或备注（选填）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Write a short review or note (optional)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "寫一句短評或備註（選填）"
+          }
+        }
+      }
+    },
     "写一句（可以不写）" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -27497,6 +27561,22 @@
         }
       }
     },
+    "减少" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Decrease "
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "減少"
+          }
+        }
+      }
+    },
     "凝实" : {
       "localizations" : {
         "en" : {
@@ -27721,6 +27801,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "分享書摘…"
+          }
+        }
+      }
+    },
+    "分别调整上下边距" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adjust top and bottom separately"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "分別調整上下邊距"
+          }
+        }
+      }
+    },
+    "分别调整左右边距" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adjust left and right separately"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "分別調整左右邊距"
           }
         }
       }
@@ -35136,6 +35248,22 @@
         }
       }
     },
+    "右边距" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Right"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "右邊距"
+          }
+        }
+      }
+    },
     "右键一张自己调的纸：调整颜色、重命名、复制、删除。" : {
       "localizations" : {
         "en" : {
@@ -40442,6 +40570,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "填好就自己去連，連上就加上。"
+          }
+        }
+      }
+    },
+    "增加" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Increase "
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "增加"
           }
         }
       }
@@ -46898,6 +47042,22 @@
         }
       }
     },
+    "左右边距" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sides"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "左右邊距"
+          }
+        }
+      }
+    },
     "左右错落双行" : {
       "localizations" : {
         "en" : {
@@ -46974,6 +47134,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "左邊"
+          }
+        }
+      }
+    },
+    "左边距" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Left"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "左邊距"
           }
         }
       }
@@ -56686,6 +56862,22 @@
         }
       }
     },
+    "恢复自动边距" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto margins"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "恢復自動邊距"
+          }
+        }
+      }
+    },
     "恢复自动选角" : {
       "localizations" : {
         "en" : {
@@ -60073,6 +60265,22 @@
         }
       }
     },
+    "按住对比" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hold to compare"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按住對比"
+          }
+        }
+      }
+    },
     "按列表顺序优先查词，右键可调整先后或移除" : {
       "localizations" : {
         "en" : {
@@ -62969,6 +63177,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "復原切換"
+          }
+        }
+      }
+    },
+    "撤销本次" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Undo"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "復原本次"
           }
         }
       }
@@ -80767,6 +80991,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "每行本數隨視窗寬度自動排列"
+          }
+        }
+      }
+    },
+    "每行约 %lld 字" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "≈ %lld chars per line"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "每行約 %lld 字"
           }
         }
       }
@@ -98570,6 +98810,22 @@
         }
       }
     },
+    "自动左右边距" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto margins"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動左右邊距"
+          }
+        }
+      }
+    },
     "自动并发" : {
       "localizations" : {
         "en" : {
@@ -100923,6 +101179,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "行距"
+          }
+        }
+      }
+    },
+    "行距、段距、页边距" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lines, paragraphs, margins"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "行距、段距、頁邊距"
           }
         }
       }
@@ -118960,6 +119232,22 @@
         }
       }
     },
+    "间距微调" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spacing"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "間距微調"
+          }
+        }
+      }
+    },
     "阅" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -122622,6 +122910,12 @@
             "state" : "translated",
             "value" : "Not enough Google Drive storage"
           }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Google Drive 雲端空間不足"
+          }
         }
       }
     },
@@ -122631,6 +122925,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Google Drive service is not enabled yet. Try again later or use WebDAV / S3."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Google Drive 服務尚未啟用，請稍後重試或改用 WebDAV / S3"
           }
         }
       }
@@ -122642,6 +122942,12 @@
             "state" : "translated",
             "value" : "Too many Google Drive requests. Please try again later."
           }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Google Drive 請求過於頻繁，請稍後重試"
+          }
         }
       }
     },
@@ -122651,6 +122957,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Custom image active. Adjust fit mode, opacity, and text tone."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已疊加自訂圖片，可調節鋪滿方式、濃度與文字明暗"
           }
         }
       }
@@ -122662,6 +122974,12 @@
             "state" : "translated",
             "value" : "Supports local PNG / JPG / WebP / GIF as caption card background"
           }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "支援本地 PNG / JPG / WebP / GIF 作為書詞卡片背景"
+          }
         }
       }
     },
@@ -122671,6 +122989,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Text tone"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "文字明暗"
           }
         }
       }
@@ -122682,6 +123006,12 @@
             "state" : "translated",
             "value" : "Light text"
           }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "淺色字"
+          }
         }
       }
     },
@@ -122691,6 +123021,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Dark text"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "深色字"
           }
         }
       }
@@ -122702,6 +123038,12 @@
             "state" : "translated",
             "value" : "Remove background image"
           }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移除背景圖片"
+          }
         }
       }
     },
@@ -122711,6 +123053,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Auto-detected from background luminance; override manually for bright or dark images"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動按底色亮度判斷；疊加亮圖或暗圖時可手動指定"
           }
         }
       }
@@ -122722,6 +123070,12 @@
             "state" : "translated",
             "value" : "Custom color"
           }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自選色"
+          }
         }
       }
     },
@@ -122731,6 +123085,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Sign in again"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新登錄"
           }
         }
       }
@@ -122742,6 +123102,12 @@
             "state" : "translated",
             "value" : "Sign in to Google again"
           }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新登錄 Google 帳號"
+          }
         }
       }
     },
@@ -122751,6 +123117,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Lower opacity blends with the backdrop and improves text contrast"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "降低濃度可與底色自然融合，提高讀詞對比度"
           }
         }
       }

@@ -2326,7 +2326,9 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         Flyout? flyoutRef = null;
         var scroller = new ScrollViewer { MaxHeight = Math.Clamp(RootGrid.ActualHeight - 64, 220, 560) };
 
+        void RebuildTypographyKeepingScroll(double? restoreOffset = null)
         {
+            double prevY = restoreOffset ?? scroller.VerticalOffset;
             bool nextDark = CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
             var nextP = ThemeHelper.Palette(nextDark);
             var nextRoot = BuildTypographyRoot();
@@ -2670,27 +2672,55 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
             fwHeader.Children.Add(fwSeg);
             root.Children.Add(fwHeader);
 
-            var lhHeader = new Grid { ColumnSpacing = 8 };
-            lhHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            lhHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var lhLbl = new TextBlock { Text = L10n.T("行距"), FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = ThemeHelper.Brush(p.T2), VerticalAlignment = VerticalAlignment.Center };
-            double curLh = _settings.LineHeight ?? 1.9;
-            var lhValTb = new TextBlock { Text = $"{curLh:0.0}", FontSize = 12, Foreground = ThemeHelper.Brush(p.T1), VerticalAlignment = VerticalAlignment.Center };
-            Grid.SetColumn(lhLbl, 0);
-            Grid.SetColumn(lhValTb, 1);
-            lhHeader.Children.Add(lhLbl);
-            lhHeader.Children.Add(lhValTb);
-            var lhSlider = new Slider { Minimum = 1.4, Maximum = 2.6, StepFrequency = 0.1, Value = curLh };
-            lhSlider.ValueChanged += (_, args) =>
+            root.Children.Add(MakeOptionRow("行距", YYChrome.MakeSegmentedBar(
+                [("tight", "紧凑"), ("normal", "适中"), ("loose", "宽松")],
+                _settings.LineHeight switch { 1.6 => "tight", null => "normal", 2.2 => "loose", _ => "" },
+                id =>
+                {
+                    _settings = _settings with { LineHeight = id switch { "tight" => 1.6, "loose" => 2.2, _ => null } };
+                    PushSettingsToReader(save: true);
+                }, dark, fontSize: 11.5, height: 28)));
+
+            root.Children.Add(MakeOptionRow("边距", YYChrome.MakeSegmentedBar(
+                [("1.0", "窄"), ("0.5", "适中"), ("0.0", "宽")],
+                _settings.Insets?.Left != null ? "" : _settings.BodyWidth switch { >= 0.75 => "1.0", <= 0.25 => "0.0", _ => "0.5" },
+                v =>
+                {
+                    double bw = v switch { "1.0" => 1.0, "0.0" => 0.0, _ => 0.5 };
+                    _settings = _settings with { BodyWidth = bw, Insets = _settings.Insets is { } customInsets ? customInsets with { Left = null, Right = null } : null };
+                    PushSettingsToReader(save: true);
+                },
+                dark, fontSize: 11.5, height: 28)));
+
+            root.Children.Add(MakeOptionRow("段距", YYChrome.MakeSegmentedBar(
+                [("0", "无"), ("0.5", "适中"), ("1.0", "宽")],
+                _settings.ParagraphSpacing switch { 0 => "0", 1 => "1.0", null or 0.5 => "0.5", _ => "" },
+                v => { _settings = _settings with { ParagraphSpacing = v switch { "0" => 0.0, "1.0" => 1.0, _ => 0.5 } }; PushSettingsToReader(save: true); },
+                dark, fontSize: 11.5, height: 28)));
+
+            var fine = new Button
             {
-                lhValTb.Text = $"{args.NewValue:0.0}";
-                double nextLh = Math.Round(args.NewValue, 1);
-                if (Math.Abs((_settings.LineHeight ?? 1.9) - nextLh) < 0.01) return;
-                _settings = _settings with { LineHeight = nextLh };
-                ScheduleDebouncedSettingsPush(save: true);
+                HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Content = MakeOptionRow("间距微调", new StackPanel
+                {
+                    Orientation = Orientation.Horizontal, Spacing = 8,
+                    Children =
+                    {
+                        new TextBlock { Text = L10n.T("行距、段距、页边距"), FontSize = 12, Foreground = ThemeHelper.Brush(p.T2) },
+                        new FontIcon { Glyph = "\uE76C", FontSize = 12 },
+                    },
+                }),
             };
-            root.Children.Add(lhHeader);
-            root.Children.Add(lhSlider);
+            fine.Click += (_, _) =>
+            {
+                double previous = scroller.VerticalOffset;
+                ShowSpacingEditor(scroller, () =>
+                {
+                    RebuildTypographyKeepingScroll(previous);
+                }, () => flyoutRef?.Hide(), _settings);
+                scroller.ChangeView(null, 0, null, disableAnimation: true);
+            };
+            root.Children.Add(fine);
 
             // 4. Layout mode + Columns + Paragraph spacing + Indent + Justify + Script
             Grid MakeOptionRow(string label, FrameworkElement ctrl)
@@ -2847,23 +2877,6 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
                 [("floating", "悬浮胶囊"), ("docked", "经典固定")],
                 IsFloatingBottomBar ? "floating" : "docked",
                 v => { SetBottomBarMode(v); RebuildTypographyKeepingScroll(); },
-                dark, fontSize: 11.5, height: 28)));
-
-            root.Children.Add(MakeOptionRow("边距", YYChrome.MakeSegmentedBar(
-                [("1.0", "窄"), ("0.5", "适中"), ("0.0", "宽")],
-                _settings.BodyWidth switch { >= 0.75 => "1.0", <= 0.25 => "0.0", _ => "0.5" },
-                v =>
-                {
-                    double bw = v switch { "1.0" => 1.0, "0.0" => 0.0, _ => 0.5 };
-                    _settings = _settings with { BodyWidth = bw };
-                    PushSettingsToReader(save: true);
-                },
-                dark, fontSize: 11.5, height: 28)));
-
-            root.Children.Add(MakeOptionRow("段距", YYChrome.MakeSegmentedBar(
-                [("0", "无"), ("0.5", "适中"), ("1.0", "宽")],
-                _settings.ParagraphSpacing switch { <= 0.1 => "0", >= 0.8 => "1.0", _ => "0.5" },
-                v => { _settings = _settings with { ParagraphSpacing = v switch { "0" => 0.0, "1.0" => 1.0, _ => 0.5 } }; PushSettingsToReader(save: true); },
                 dark, fontSize: 11.5, height: 28)));
 
             root.Children.Add(MakeOptionRow("首行缩进", YYChrome.MakeSegmentedBar(

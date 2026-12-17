@@ -47,6 +47,7 @@ fn snapshot_section_document_html_contract_headers() {
         core.set_reader_settings(s).unwrap();
         let geom = PageGeometry {
             paging,
+            margin_shift: 0.0,
             margin: 24.0,
             top: 56.0,
             bottom: 88.0,

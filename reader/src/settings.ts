@@ -34,6 +34,8 @@ export interface Settings {
   lineHeight?: number | string | null;
   paragraphSpacing?: number | string | null;
   font?: string | null;
+  marginShift?: number | null;
+  spacingGuide?: string | null;
   margin?: number | string | null;
   top?: number | string | null;
   bottom?: number | string | null;
@@ -68,6 +70,7 @@ const VARS: { [k: string]: [string, string, string | null] } = {
   fontSize: ['--yy-fs', 'px', '18px'],
   lineHeight: ['--yy-lh', '', null],
   paragraphSpacing: ['--yy-ps', 'em', null],
+  marginShift: ['--yy-margin-shift', 'px', '0px'],
   margin: ['--yy-margin', 'px', '24px'],
   top: ['--yy-top', 'px', '56px'],
   bottom: ['--yy-bottom', 'px', '88px'],

@@ -9,6 +9,9 @@
 html {
   --yy-fs: 18px;
   --yy-margin: 24px;
+  --yy-margin-shift: 0px;
+  --yy-left: calc(var(--yy-margin) + var(--yy-margin-shift));
+  --yy-right: calc(var(--yy-margin) - var(--yy-margin-shift));
   --yy-top: 56px;
   --yy-bottom: 88px;
   --yy-cols: 1;
@@ -137,7 +140,7 @@ html[data-yy-android="1"][data-yy-mode="paginated"] {
 html[data-yy-mode="paginated"] body {
   width: var(--yy-pw, 100vw) !important;
   height: var(--yy-ph, 100vh) !important;
-  padding: var(--yy-top) var(--yy-margin) var(--yy-bottom) var(--yy-margin) !important;
+  padding: var(--yy-top) var(--yy-right) var(--yy-bottom) var(--yy-left) !important;
   overflow: visible !important;
   -webkit-column-count: var(--yy-cols);
   column-count: var(--yy-cols) !important;
@@ -164,7 +167,7 @@ html[data-yy-mode="scrolled"] {
 }
 html[data-yy-mode="scrolled"] body {
   display: flow-root;
-  padding: var(--yy-top) var(--yy-margin) var(--yy-bottom) var(--yy-margin) !important;
+  padding: var(--yy-top) var(--yy-right) var(--yy-bottom) var(--yy-left) !important;
   -webkit-column-count: auto;
   column-count: auto !important;
 }
@@ -184,7 +187,8 @@ html[data-yy-mode="scrolled"][data-yy-continuous] body {
 }
 .yy-continuous-preview {
   height: var(--yy-ph, 100vh);
-  margin-inline: calc(-1 * var(--yy-margin));
+  margin-left: calc(-1 * var(--yy-left));
+  margin-right: calc(-1 * var(--yy-right));
   overflow: hidden;
   pointer-events: none;
 }
@@ -854,7 +858,7 @@ html[data-yy-eink="1"][data-yy-ink-style="focus"][data-yy-reading="1"] #yy-conte
   top: .5em;
   bottom: .6em;
   left: -8px;
-  left: calc(-1 * min(9px, max(0px, calc(var(--yy-margin) - 3px))));
+  left: calc(-1 * min(9px, max(0px, calc(var(--yy-left) - 3px))));
   width: 2.5px;
   border-radius: 1.25px;
   background-color: var(--yy-warn);
@@ -1325,8 +1329,8 @@ html:not([data-yy-raw]) body #yy-content .yy-bq-nm * { font-family: inherit !imp
   right: -10px;
   bottom: -10px;
   left: -10px;
-  left: max(-10px, calc(1px - var(--yy-margin)));
-  right: max(-10px, calc(1px - var(--yy-margin)));
+  left: max(-10px, calc(1px - var(--yy-left)));
+  right: max(-10px, calc(1px - var(--yy-right)));
 }
 #yy-content .yy-bq-r .yy-bq-av { grid-column: 2; }
 #yy-content .yy-bq-cont .yy-bq-av { visibility: hidden; }
@@ -2145,7 +2149,7 @@ html[data-yy-writing="vertical"][data-yy-android="1"] {
 html[data-yy-writing="vertical"] body {
   width: var(--yy-pw, 100vw) !important;
   height: var(--yy-ph, 100vh) !important;
-  padding: var(--yy-top) var(--yy-margin) var(--yy-bottom) var(--yy-margin) !important;
+  padding: var(--yy-top) var(--yy-right) var(--yy-bottom) var(--yy-left) !important;
   overflow: visible !important;
   -webkit-column-count: 1 !important;
   column-count: 1 !important;

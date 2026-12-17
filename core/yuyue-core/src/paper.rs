@@ -867,6 +867,7 @@ mod tests {
 
         // Core serves `/papers/<file>` and rejects traversal / missing.
         let geom = crate::api::PageGeometry {
+            margin_shift: 0.0,
             paging: crate::document::Paging::Snap,
             margin: 24.0,
             top: 56.0,

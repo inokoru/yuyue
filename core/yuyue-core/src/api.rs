@@ -311,6 +311,8 @@ pub struct ReaderSettings {
     /// Writing direction preference (`None` = `Auto`, following the book's own layout).
     #[uniffi(default = None)]
     pub writing: Option<WritingDirection>,
+    #[uniffi(default = None)]
+    pub insets: Option<ReaderInsets>,
 }
 
 impl Default for ReaderSettings {
@@ -333,8 +335,51 @@ impl Default for ReaderSettings {
             read_highlight_color: None,
             font_weight: None,
             writing: None,
+            insets: None,
         }
     }
+}
+
+/// Physical edges in logical pixels. None follows the current automatic body width.
+/// Top and bottom are extra space inside the device's safe area and reader controls.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase")]
+pub struct ReaderInsets {
+    pub left: Option<f64>,
+    pub right: Option<f64>,
+    pub top: f64,
+    pub bottom: f64,
+    pub split_sides: bool,
+    pub split_vertical: bool,
+}
+
+/// Keep user preferences intact when moving to a smaller display. Native callers supply
+/// their existing default geometry (including status bars, folds and control clearance).
+#[uniffi::export]
+pub fn resolve_reader_geometry(
+    mut page: PageGeometry,
+    insets: Option<ReaderInsets>,
+    width: f64,
+    height: f64,
+    side_floor: f64,
+) -> PageGeometry {
+    let Some(edges) = insets else { return page };
+    let pitch = width / f64::from(page.columns.max(1));
+    let cap = ((pitch - 196.0) / 2.0).floor().max(6.0);
+    let side = |value: Option<f64>| match value {
+        Some(v) if v.is_finite() => v.round().clamp(6.0, cap).max(side_floor),
+        _ => page.margin,
+    };
+    let left = side(edges.left);
+    let right = if edges.split_sides { side(edges.right) } else { left };
+    page.margin = (left + right) / 2.0;
+    page.margin_shift = (left - right) / 2.0;
+    // 22 is the neutral slider value. Never subtract space reserved for system chrome.
+    let cap = ((height - page.top - page.bottom - 120.0) / 2.0 + 22.0).floor().clamp(22.0, 96.0);
+    let offset = |n: f64| if n.is_finite() { n.round().clamp(0.0, cap) - 22.0 } else { 0.0 };
+    page.top = (page.top + offset(edges.top)).max(0.0);
+    page.bottom = (page.bottom + offset(if edges.split_vertical { edges.bottom } else { edges.top })).max(0.0);
+    page
 }
 
 /// What each device decides about the page itself.
@@ -346,6 +391,9 @@ pub struct PageGeometry {
     pub bottom: f64,
     pub columns: u8,
     pub reduced_motion: bool,
+    /// Half the difference, so column gap stays exactly twice the mean margin.
+    #[uniffi(default = 0.0)]
+    pub margin_shift: f64,
 }
 
 /// The answer to a request the WebView makes for a book URL.
@@ -1198,6 +1246,7 @@ impl YuyueCore {
             },
             read_highlight_color: get("readHighlightColor").as_str().and_then(crate::color_rules::normalize_color_spec),
             font_weight: get("fontWeight").as_u64().and_then(|v| u16::try_from(v).ok()).map(|w| w.clamp(100, 900)),
+            insets: serde_json::from_value(get("insets")).ok(),
             writing: match fields.get("writing") {
                 Some(v) => serde_json::from_value(v.clone()).ok(),
                 None => d.writing,
@@ -1241,6 +1290,7 @@ impl YuyueCore {
         put("readHighlight", s.read_highlight != current.read_highlight, json!(s.read_highlight));
         put("readHighlightColor", s.read_highlight_color != current.read_highlight_color, json!(s.read_highlight_color));
         put("fontWeight", s.font_weight != current.font_weight, json!(s.font_weight));
+        put("insets", s.insets != current.insets, json!(s.insets));
         put("writing", s.writing != current.writing, json!(s.writing));
         if !fields.is_empty() {
             lock(&self.store).set_fields(entity, &fields)?;
@@ -1834,6 +1884,7 @@ impl YuyueCore {
             paragraph_spacing: r.paragraph_spacing,
             font: r.font,
             margin: g.margin,
+            margin_shift: g.margin_shift,
             top: g.top,
             bottom: g.bottom,
             columns: g.columns,
@@ -2084,13 +2135,40 @@ mod tests {
     }
 
     fn geometry() -> PageGeometry {
-        PageGeometry { paging: Paging::Native, margin: 20.0, top: 50.0, bottom: 80.0, columns: 1, reduced_motion: false }
+        PageGeometry { margin_shift: 0.0, paging: Paging::Native, margin: 20.0, top: 50.0, bottom: 80.0, columns: 1, reduced_motion: false }
     }
 
     fn temp(name: &str) -> String {
         let dir = std::env::temp_dir().join(format!("yuyue-api-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn reader_spacing_survives_reopen_and_adapts_to_narrow_windows() {
+        let dir = temp("reader-insets");
+        let core = YuyueCore::open(dir.clone(), "Mac".into(), "macos".into()).unwrap();
+        let mut settings = core.reader_settings().unwrap();
+        assert_eq!(resolve_reader_geometry(geometry(), settings.insets.clone(), 360.0, 600.0, 0.0), geometry());
+        settings.insets = Some(ReaderInsets { left: Some(280.0), right: Some(16.0), top: 12.0, bottom: 32.0, split_sides: true, split_vertical: true });
+        settings.line_height = Some(1.85);
+        settings.paragraph_spacing = Some(0.65);
+        core.set_reader_settings(settings.clone()).unwrap();
+        drop(core);
+        let core = YuyueCore::open(dir.clone(), "Mac".into(), "macos".into()).unwrap();
+        assert_eq!(core.reader_settings().unwrap(), settings);
+        let wide = resolve_reader_geometry(geometry(), settings.insets.clone(), 1400.0, 600.0, 0.0);
+        assert_eq!((wide.margin, wide.margin_shift, wide.top, wide.bottom), (148.0, 132.0, 40.0, 90.0));
+        let narrow = resolve_reader_geometry(geometry(), settings.insets.clone(), 360.0, 420.0, 0.0);
+        assert_eq!((narrow.margin + narrow.margin_shift, narrow.margin - narrow.margin_shift), (82.0, 16.0));
+        let mut book = settings.clone();
+        book.insets = None;
+        let id = core.import_book(fixture("edge-cases.epub")).unwrap().id;
+        core.set_book_reader_settings(id.clone(), Some(book.clone())).unwrap();
+        assert_eq!(core.book_reader_settings(id).unwrap(), Some(book));
+        assert_eq!(core.reader_settings().unwrap(), settings);
+        drop(core);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

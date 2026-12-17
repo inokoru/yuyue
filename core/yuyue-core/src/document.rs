@@ -164,6 +164,7 @@ pub struct PageSettings {
     pub font_face: Option<String>,
     /// Left and right page margin, CSS pixels.
     pub margin: f64,
+    pub margin_shift: f64,
     pub top: f64,
     pub bottom: f64,
     /// 1, or 2 for 双栏 on wide screens.
@@ -198,6 +199,7 @@ impl Default for PageSettings {
             font: None,
             font_face: None,
             margin: 24.0,
+            margin_shift: 0.0,
             top: 56.0,
             bottom: 88.0,
             columns: 1,
@@ -302,11 +304,15 @@ fn custom_properties(s: &PageSettings) -> String {
     let mut css = format!(
         "--yy-fs:{}px;--yy-margin:{}px;--yy-top:{}px;--yy-bottom:{}px;--yy-cols:{}",
         round(clamp(s.font_size, 8.0, 96.0, 18.0)),
-        round(clamp(s.margin, 0.0, 400.0, 24.0)),
+        round(clamp(s.margin, 0.0, 8192.0, 24.0)),
         round(clamp(s.top, 0.0, 600.0, 56.0)),
         round(clamp(s.bottom, 0.0, 600.0, 88.0)),
         if s.vertical { 1 } else { s.columns.clamp(1, 2) },
     );
+    if s.margin_shift.is_finite() && s.margin_shift != 0.0 {
+        let bound = s.margin.max(0.0);
+        let _ = write!(css, ";--yy-margin-shift:{}px", round(s.margin_shift.clamp(-bound, bound)));
+    }
     if let Some(lh) = s.line_height.filter(|v| v.is_finite()) {
         let _ = write!(css, ";--yy-lh:{}", round(lh.clamp(1.0, 4.0)));
     }
@@ -435,7 +441,7 @@ mod tests {
             paragraph_spacing: Some(0.5),
             font: Some(Font::Kai),
             font_face: None,
-            margin: f64::NAN,
+            margin: f64::NAN, margin_shift: 0.0,
             top: 60.0,
             bottom: 90.0,
             columns: 3,

@@ -360,6 +360,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         val initVertical = resolvesVertical(s.writing, detail)
         pager.listener = this
         pager.fontSize = s.fontSize
+        pager.readerInsets = s.insets
         pager.bodyWidth = s.bodyWidth
         pager.isVertical = initVertical
         pager.mode = if (initVertical) LayoutMode.PAGINATED else s.mode
@@ -1439,6 +1440,12 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
 
     // MARK: Settings
 
+    fun previewSpacing(value: ReaderSettings, guide: String = "") {
+        pager.readerInsets = value.insets
+        pager.bodyWidth = value.bodyWidth
+        pager.apply(value.script(pager.geometry(), vertical = isVertical).put("spacingGuide", guide))
+    }
+
     fun update(change: (ReaderSettings) -> ReaderSettings) {
         val new = change(settings)
         if (new == settings) return
@@ -1553,6 +1560,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         val vertical = resolvesVertical(s.writing, detail)
         val effMode = if (vertical) LayoutMode.PAGINATED else s.mode
         pager.fontSize = s.fontSize
+        pager.readerInsets = s.insets
         pager.bodyWidth = s.bodyWidth
         pager.isVertical = vertical
         val modeChanged = pager.mode != effMode
@@ -2511,6 +2519,7 @@ fun ReaderSettings.script(g: uniffi.yuyue_core.PageGeometry, vertical: Boolean =
     put("compress", if (vertical) false else compress)
     put("font", cssFont() ?: JSONObject.NULL)
     put("margin", g.margin)
+    put("marginShift", g.marginShift)
     put("top", g.top)
     put("bottom", g.bottom)
     put("cols", g.columns.toInt())

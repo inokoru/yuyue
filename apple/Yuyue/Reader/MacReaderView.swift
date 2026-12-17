@@ -16,6 +16,10 @@ struct MacReaderView: View {
         nonmutating set { model.panel = newValue }
     }
     @State private var typesetShown = false
+    @State private var spacingOriginal: ReaderSettings?
+    @State private var typesetTriggerBox = YYViewBox()
+    @State private var spacingOverlayBox = YYViewBox()
+    @State private var typesetTriggerRect: CGRect = .zero
     @State private var translateShown = false
     @State private var translateTriggerBox = YYViewBox()
     @State private var translateOverlayBox = YYViewBox()
@@ -186,6 +190,32 @@ struct MacReaderView: View {
         .ignoresSafeArea(.container, edges: .top)
     }
 
+    private var spacingOverlay: some View {
+        YYInlineMenuOverlay(
+            isPresented: spacingOriginal != nil,
+            cardWidth: 374,
+            alignment: .centered,
+            gap: 9,
+            edgeMargin: 12,
+            fallbackOrigin: CGPoint(x: max(12, windowWidth - 386), y: 52),
+            respectTitlebar: true,
+            triggerBox: typesetTriggerBox,
+            overlayBox: spacingOverlayBox,
+            triggerRect: $typesetTriggerRect,
+            onDismiss: { spacingOriginal = nil }
+        ) { width in
+            if let original = spacingOriginal {
+                MacSpacingCard(model: model, original: original, width: width) {
+                    spacingOriginal = nil
+                } back: {
+                    spacingOriginal = nil
+                    typesetShown = true
+                }
+            }
+        }
+        .ignoresSafeArea(.container, edges: .top)
+    }
+
     private var translateOverlay: some View {
         YYInlineMenuOverlay(
             isPresented: translateShown,
@@ -245,6 +275,7 @@ struct MacReaderView: View {
             }
             .overlay { progressJumpOverlay }
             .overlay { translateOverlay }
+            .overlay { spacingOverlay }
             .overlay { eyeCareAndBrightnessOverlay }
             .overlay { quickSearchOverlay }
             .background(paper.bg.ignoresSafeArea())
@@ -429,16 +460,17 @@ struct MacReaderView: View {
             to: content
                 .onAppear { handleAppear() }
                 .onChange(of: model.immersive) { _, on in
-                    if on { translateShown = false; model.progressJumpShown = false }
+                    if on { spacingOriginal = nil; translateShown = false; model.progressJumpShown = false }
                     immerse(on)
                 }
                 .onChange(of: model.quickSearchShown) { _, shown in
-                    if shown { translateShown = false; model.progressJumpShown = false }
+                    if shown { spacingOriginal = nil; translateShown = false; model.progressJumpShown = false }
                 }
                 .onChange(of: model.progressJumpShown) { _, shown in
                     if shown {
                         let rect = progressTriggerBox.frameInContainer(progressOverlayBox.view)
                         if rect.width > 0 { progressTriggerRect = rect }
+                        spacingOriginal = nil
                         typesetShown = false
                         translateShown = false
                         moreShown = false
@@ -714,7 +746,7 @@ struct MacReaderView: View {
         }
         .overlay(alignment: .top) {
             ZStack {
-                if RestReminderManager.shared.bannerVisible {
+                if RestReminderManager.shared.bannerVisible, spacingOriginal == nil, !typesetShown {
                     RestReminderBanner(
                         paper: paper,
                         tint: tint,
@@ -978,14 +1010,24 @@ struct MacReaderView: View {
             tool(String(localized: "书内搜索"), "magnifyingglass", help: String(localized: "书内搜索 ⌘F"), on: model.searchShown) {
                 model.searchShown ? closeSearch() : startSearch()
             }
-            tool(String(localized: "排版"), nil, help: String(localized: "排版"), on: typesetShown) {
+            tool(String(localized: "排版"), nil, help: String(localized: "排版"), on: typesetShown || spacingOriginal != nil) {
+                if spacingOriginal != nil {
+                    spacingOriginal = nil
+                    return
+                }
                 translateShown = false
                 typesetShown.toggle()
             }
-                .popover(isPresented: $typesetShown, arrowEdge: .bottom) {
-                    TypesetCard(model: model)
-                        .presentationBackground(YYColor.card)
+            .background(YYViewAnchor(box: typesetTriggerBox))
+            .popover(isPresented: $typesetShown, arrowEdge: .bottom) {
+                TypesetCard(model: model) {
+                    let rect = typesetTriggerBox.frameInContainer(spacingOverlayBox.view)
+                    if rect.width > 0 { typesetTriggerRect = rect }
+                    typesetShown = false
+                    spacingOriginal = model.settings
                 }
+                .presentationBackground(YYColor.card)
+            }
             if model.detail?.summary.format != .podcast {
                 let translateHelp: String = switch model.translateMode {
                 case .off: String(localized: "译文：原文 / 双语对照 / 仅译文")

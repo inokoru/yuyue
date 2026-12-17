@@ -104,6 +104,7 @@ export function checkPaginated(page: Page): Promise<{ problems: string[]; pageCo
     const css = getComputedStyle(document.documentElement);
     const px = (n: string): number => parseFloat(css.getPropertyValue(n));
     const margin = px('--yy-margin');
+    const shift = px('--yy-margin-shift') || 0;
     const cols = parseInt(css.getPropertyValue('--yy-cols'), 10) || 1;
     const colH = H - px('--yy-top') - px('--yy-bottom');
     if (W !== Math.floor(innerWidth)) out.push(`pageWidth ${W} != innerWidth ${innerWidth}`);
@@ -119,7 +120,7 @@ export function checkPaginated(page: Page): Promise<{ problems: string[]; pageCo
       const p = pageOf(r);
       const l = r.left + sx - p * W;
       const rr = r.right + sx - p * W;
-      if (l < margin - 2 || rr > W - margin + 2) out.push(`${what} box ${Math.round(l)}..${Math.round(rr)} crosses the edge of page ${p}`);
+      if (l < margin + shift - 2 || rr > W - margin + shift + 2) out.push(`${what} box ${Math.round(l)}..${Math.round(rr)} crosses the edge of page ${p}`);
     };
 
     const frags = Array.from(document.querySelectorAll('#yy-content .s[data-s]'));

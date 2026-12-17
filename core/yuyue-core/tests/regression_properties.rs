@@ -57,6 +57,7 @@ fn temp_dir(tag: &str) -> std::path::PathBuf {
 
 fn geom() -> PageGeometry {
     PageGeometry {
+        margin_shift: 0.0,
         margin: 24.0,
         top: 56.0,
         bottom: 88.0,

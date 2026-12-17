@@ -100,6 +100,7 @@ fn run(args: &[String]) -> Result<(), String> {
         .map(|(_, a)| a.as_str())
         .collect();
     let geometry = PageGeometry {
+        margin_shift: 0.0,
         paging: if native { Paging::Native } else { Paging::Snap },
         margin: 24.0,
         top: 56.0,

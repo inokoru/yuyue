@@ -1287,6 +1287,7 @@ mod tests {
 
     fn geom() -> PageGeometry {
         PageGeometry {
+            margin_shift: 0.0,
             paging: Paging::Snap,
             margin: 24.0,
             top: 56.0,

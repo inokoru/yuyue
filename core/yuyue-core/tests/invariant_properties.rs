@@ -78,6 +78,7 @@ fn make_store(dev: &str, clock: &Arc<AtomicU64>) -> Store {
 
 fn geom() -> PageGeometry {
     PageGeometry {
+        margin_shift: 0.0,
         margin: 24.0,
         top: 56.0,
         bottom: 88.0,

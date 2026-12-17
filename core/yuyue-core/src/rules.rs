@@ -713,7 +713,7 @@ mod tests {
             .import_book(format!("{}/../../fixtures/books/beiying.txt", env!("CARGO_MANIFEST_DIR")))
             .unwrap();
         let before = core.sentences(b.id.clone(), 0).unwrap();
-        let geometry = crate::api::PageGeometry { paging: crate::document::Paging::Native, margin: 20.0, top: 50.0, bottom: 80.0, columns: 1, reduced_motion: false };
+        let geometry = crate::api::PageGeometry { margin_shift: 0.0, paging: crate::document::Paging::Native, margin: 20.0, top: 50.0, bottom: 80.0, columns: 1, reduced_motion: false };
         assert!(core.section_document(b.id.clone(), 0, geometry.clone()).unwrap().contains("父亲"));
 
         let mut mine = template("父亲", "爸爸", false);
@@ -761,7 +761,7 @@ mod tests {
 
         assert_eq!(core.default_script().unwrap(), None);
         assert_eq!(core.book_script(b.id.clone()).unwrap(), None);
-        let geometry = crate::api::PageGeometry { paging: crate::document::Paging::Native, margin: 20.0, top: 50.0, bottom: 80.0, columns: 1, reduced_motion: false };
+        let geometry = crate::api::PageGeometry { margin_shift: 0.0, paging: crate::document::Paging::Native, margin: 20.0, top: 50.0, bottom: 80.0, columns: 1, reduced_motion: false };
         assert!(core.section_document(b.id.clone(), 0, geometry.clone()).unwrap().contains("父亲"));
 
         core.set_default_script(Some(Script::Traditional)).unwrap();

@@ -70,11 +70,13 @@ public sealed partial class ReaderPaneView
     private bool IsPageTurnReducedMotion =>
         _library.Prefs.GlobalEinkMode || _library.Prefs.EffectivePageTurnStyle() == PageTurnStyle.None;
 
-    private PageGeometry BuildGeometry()
+    private PageGeometry BuildGeometry() => BuildGeometry(_settings);
+
+    private PageGeometry BuildGeometry(ReaderSettings settings)
     {
         double width = BookStage.ActualWidth > 0 ? BookStage.ActualWidth : 940;
         byte cols = EffectiveColumnCount();
-        double bw = Math.Clamp(_settings.BodyWidth, 0.0, 1.0);
+        double bw = Math.Clamp(settings.BodyWidth, 0.0, 1.0);
         bool scrolledCustom = EffectiveLayoutMode == LayoutMode.Scrolled && _library.Prefs.ReaderScrollWidth is > 0 and <= 100;
         if (EffectiveLayoutMode == LayoutMode.Scrolled)
             cols = 1;
@@ -98,16 +100,18 @@ public sealed partial class ReaderPaneView
             double chars = bw <= 0.5
                 ? narrowChars + (bw / 0.5) * (31.0 - narrowChars)
                 : 31.0 + ((bw - 0.5) / 0.5) * (wideChars - 31.0);
-            double measure = _settings.FontSize * chars;
+            double measure = settings.FontSize * chars;
             margin = Math.Round(Math.Max(minMargin, (width / cols - measure) / 2.0));
         }
-        return new PageGeometry(
+        var page = new PageGeometry(
             Paging: Paging.Snap,
             Margin: margin,
             Top: 28,
             Bottom: 28,
             Columns: cols,
             ReducedMotion: IsPageTurnReducedMotion);
+        return YuyueCoreMethods.ResolveReaderGeometry(page, settings.Insets, width,
+            BookStage.ActualHeight > 0 ? BookStage.ActualHeight : 720, 0);
     }
 
     private void LoadSection(uint section, bool forceReload = false, int? continuousCarry = null, bool syncAudio = false, bool keepPageTurnOverlay = false)
@@ -261,6 +265,7 @@ public sealed partial class ReaderPaneView
         _ = _pager.ApplySettingsAllAsync(new
         {
             margin = g.Margin,
+            marginShift = g.MarginShift,
             top = g.Top,
             bottom = g.Bottom,
             cols = g.Columns,
@@ -328,6 +333,7 @@ public sealed partial class ReaderPaneView
             paging = "snap",
             fontSize = _settings.FontSize,
             fontWeight = _settings.FontWeight,
+            spacingGuide = "",
             lineHeight = _settings.LineHeight,
             paragraphSpacing = _settings.ParagraphSpacing,
             justify = _settings.Justify,
@@ -338,6 +344,7 @@ public sealed partial class ReaderPaneView
             inkColors = ColorRulesDialog.InkColorsCss(_settings.ReadHighlightColor),
             motion = g.ReducedMotion ? "reduced" : "full",
             margin = g.Margin,
+            marginShift = g.MarginShift,
             top = g.Top,
             bottom = g.Bottom,
             cols = g.Columns,

@@ -710,8 +710,8 @@ fun ReadingPage(library: Library, push: (MePage) -> Unit) {
                 YYRow(t("边距"), trailing = {
                     YYSegments(
                         app.yuyue.reader.bodyWidthOptions(),
-                        app.yuyue.reader.normalizeBodyWidth(s.bodyWidth),
-                        { v -> change { it.copy(bodyWidth = v) } },
+                        if (s.insets?.left == null) app.yuyue.reader.normalizeBodyWidth(s.bodyWidth) else -1.0,
+                        { v -> change { it.copy(bodyWidth = v, insets = it.insets?.copy(left = null, right = null)) } },
                         small = true,
                     )
                 })

@@ -98,6 +98,7 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
     var fontSize = 18.0
     /** 0...1 typography 边距: 1.0 窄 (wide text), 0.5 适中, 0.0 宽 (narrow text). */
     @Volatile
+    var readerInsets: uniffi.yuyue_core.ReaderInsets? = null
     var bodyWidth = 0.5
     /** 单栏 / 双栏: two pages side by side when the viewport is wide enough. */
     @Volatile
@@ -354,7 +355,10 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         val top = (insetTop / density + 28).roundToInt().toDouble()
         val extraBottom = if (mode == LayoutMode.SCROLLED) 68.0 else 44.0
         val bottom = (insetBottom / density + extraBottom).roundToInt().toDouble()
-        return PageGeometry(Paging.NATIVE, margin, top, bottom, columns, calm)
+        return uniffi.yuyue_core.resolveReaderGeometry(
+            PageGeometry(Paging.NATIVE, margin, top, bottom, columns, calm),
+            readerInsets, widthDp, heightDp, 0.0,
+        )
     }
 
     internal fun recordGeometry(g: PageGeometry) {
@@ -387,6 +391,7 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
             apply(
                 org.json.JSONObject()
                     .put("margin", g.margin)
+                    .put("marginShift", g.marginShift)
                     .put("top", g.top)
                     .put("bottom", g.bottom)
                     .put("cols", g.columns.toInt()),

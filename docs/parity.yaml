@@ -103,7 +103,7 @@ features:
           - e2e:01-empty-shelf-and-import.e2e.ts
 
   - id: reading.pagination
-    title: 翻页与滚动排版、点击翻页区域与左右互换、目录跳转、返回原处
+    title: 翻页与滚动排版、点击翻页区域与左右互换、间距微调与独立页边距、目录跳转、返回原处
     owner_layer: reader+native
     testing_ref: 一.5
     platforms:
@@ -111,6 +111,7 @@ features:
         status: done
         tests:
           - reader:pagination.spec.ts
+          - reader:settings.spec.ts
           - reader:scrolled.spec.ts
           - reader:contract.spec.ts
           - reader:visual.spec.ts
@@ -122,6 +123,7 @@ features:
         status: done
         tests:
           - reader:pagination.spec.ts
+          - reader:settings.spec.ts
           - reader:scrolled.spec.ts
           - reader:contract.spec.ts
           - apple:YuyueSnapshotTests/ReaderBridgeContractTests.swift::ReaderBridgeContractTests
@@ -132,6 +134,7 @@ features:
         status: done
         tests:
           - reader:pagination.spec.ts
+          - reader:settings.spec.ts
           - reader:scrolled.spec.ts
           - reader:contract.spec.ts
           - android:app/src/test/java/app/yuyue/reader/ReaderBridgeContractTest.kt::ReaderBridgeContractTest
@@ -142,6 +145,7 @@ features:
         status: done
         tests:
           - reader:pagination.spec.ts
+          - reader:settings.spec.ts
           - reader:scrolled.spec.ts
           - reader:contract.spec.ts
           - reader:visual.spec.ts

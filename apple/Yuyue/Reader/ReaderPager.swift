@@ -57,6 +57,7 @@ final class ReaderPager: PlatformView {
     /// Used for the line length, which decides the side margins.
     var fontSize: Double = 18
     /// 0...1 typography 边距: 1.0 窄 (wide text), 0.5 适中, 0.0 宽 (narrow text).
+    var readerInsets: ReaderInsets?
     var bodyWidth: Double = 0.5
     var mode: LayoutMode {
         didSet { if mode != oldValue { modeChanged() } }
@@ -1605,7 +1606,7 @@ final class ReaderPager: PlatformView {
     }
 
     private static func settings(for g: PageGeometry) -> [String: Any] {
-        ["margin": g.margin, "top": g.top, "bottom": g.bottom, "cols": Int(g.columns),
+        ["margin": g.margin, "marginShift": g.marginShift, "top": g.top, "bottom": g.bottom, "cols": Int(g.columns),
          "paging": g.paging == .native ? "native" : "snap", "motion": g.reducedMotion ? "reduced" : "full",
          "eink": EInk.on, "einkGray": EInk.grayscaleImages]
     }
@@ -1747,7 +1748,13 @@ final class ReaderPager: PlatformView {
         let bottom = 96.0
         let paging = Paging.snap
         #endif
-        return PageGeometry(paging: paging, margin: margin, top: top.rounded(), bottom: bottom.rounded(), columns: columns, reducedMotion: reduceMotion)
+        let page = PageGeometry(paging: paging, margin: margin, top: top.rounded(), bottom: bottom.rounded(), columns: columns, reducedMotion: reduceMotion)
+        #if os(iOS)
+        let floor = book ? spreadMargin(width: width, measure: width) : 0
+        #else
+        let floor = 0.0
+        #endif
+        return resolveReaderGeometry(page: page, insets: readerInsets, width: width, height: height, sideFloor: floor)
     }
 
 

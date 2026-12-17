@@ -17,6 +17,69 @@ import * as summary from './summary';
 import * as continuous from './continuous';
 import { computeVisibleSpans } from './visible';
 
+// Kept outside the book so it never changes column flow, annotation offsets or hit testing.
+function showSpacingGuide(edge: string | null | undefined): void {
+  document.getElementById('yy-spacing-guide')?.remove();
+  if (!edge) return;
+  const guide = document.createElement('div');
+  guide.id = 'yy-spacing-guide';
+  guide.setAttribute('aria-hidden', 'true');
+  guide.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483646;contain:strict';
+  if (edge === 'line' || edge === 'gap') {
+    // Sample only visible blocks, after pagination has restored the anchor. Never scan
+    // the full chapter on slider movement.
+    document.documentElement.appendChild(guide);
+    requestAnimationFrame(() => {
+      if (!guide.isConnected) return;
+      const vertical = L.vertical();
+      const visited = new Set<Element>();
+      const x = innerWidth / (2 * Math.max(1, Number(getComputedStyle(document.documentElement).getPropertyValue('--yy-cols')) || 1));
+      for (let i = 1; i < 16; i++) {
+        const pos = i / 16;
+        const el = document.elementFromPoint(vertical ? innerWidth * pos : x, vertical ? innerHeight / 2 : innerHeight * pos)?.closest('.yy-m, p');
+        if (!el || visited.has(el)) continue;
+        visited.add(el);
+        const style = getComputedStyle(el);
+        const line = parseFloat(style.lineHeight);
+        const gap = edge === 'line' ? line - parseFloat(style.fontSize) : parseFloat(vertical ? style.marginLeft : style.marginBottom);
+        if (!(gap > 0)) continue;
+        const rects = el.getClientRects();
+        for (let j = 0; j < rects.length; j++) {
+          const rect = rects[j];
+          if (rect.right <= 0 || rect.left >= innerWidth || rect.bottom <= 0 || rect.top >= innerHeight) continue;
+          if (edge === 'gap' && j !== rects.length - 1) continue;
+          if (edge === 'line' && (vertical ? rect.width : rect.height) < line * 1.5) continue;
+          const bar = document.createElement('div');
+          const offset = line - gap / 2;
+          const left = vertical ? (edge === 'line' ? rect.right - offset - gap : rect.left - gap) : rect.left;
+          const top = vertical ? rect.top : (edge === 'line' ? rect.top + offset : rect.bottom);
+          if (left < 0 || top < 0 || left >= innerWidth || top >= innerHeight) continue;
+          Object.assign(bar.style, {
+            position: 'absolute', background: 'rgba(92,145,195,.17)', borderRadius: '3px',
+            left: left + 'px', top: top + 'px',
+            width: (vertical ? gap : rect.width) + 'px', height: (vertical ? rect.height : gap) + 'px',
+          });
+          guide.appendChild(bar);
+          if (edge === 'line') return;
+        }
+      }
+    });
+    return;
+  }
+  const edges = edge === 'side' ? ['left', 'right'] : edge === 'both' ? ['top', 'bottom'] : [edge];
+  for (const side of edges) {
+    if (!['left', 'right', 'top', 'bottom'].includes(side)) continue;
+    const bar = document.createElement('div');
+    const horizontal = side === 'left' || side === 'right';
+    const opposite = side === 'top' ? 'bottom' : side === 'bottom' ? 'top' : side === 'left' ? 'right' : 'left';
+    bar.style.cssText = 'position:absolute;box-sizing:border-box;background:rgba(92,145,195,.17);' +
+      (horizontal ? 'top:0;bottom:0;width:' : 'left:0;right:0;height:') + 'var(--yy-' + side + ');' +
+      side + ':0;border-' + opposite + ':1px dashed #7294b3';
+    guide.appendChild(bar);
+  }
+  if (guide.childElementCount) document.documentElement.appendChild(guide);
+}
+
 const VERSION = '0.1.0';
 
 const root = document.documentElement;
@@ -342,6 +405,7 @@ const api = {
       ? (before === 'paginated' ? L.pageTopAnchor() : L.captureAnchor())
       : anchorNow();
     const res = applyToRootDetailed(s);
+    if ('spacingGuide' in s) showSpacingGuide(s.spacingGuide);
     const mode = L.mode();
     // Already paginated but still showing a continuous neighbour strip: take it down.
     // configure() is a no-op when the strip is already gone.

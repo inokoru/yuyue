@@ -2221,6 +2221,7 @@ private extension View {
 /// immediately on open without dragging the sheet up, while smoothly resizing for `更多` and `调纸`
 /// and still scrolling when the viewport is compact or text scale is large.
 private struct PhoneTypesetSheet: View {
+    @State private var spacingFocus = false
     let model: ReaderModel
     @AppStorage(EInk.key) private var einkOn = false
     @State private var measuredHeight: CGFloat = 0
@@ -2243,7 +2244,7 @@ private struct PhoneTypesetSheet: View {
 
     var body: some View {
         ScrollView(.vertical) {
-            TypesetCard(model: model)
+            TypesetCard(model: model, spacingFocus: $spacingFocus)
                 .frame(maxWidth: .infinity)
                 .onGeometryChange(for: CGFloat.self, of: \.size.height) { h in
                     let rounded = ceil(h)
@@ -2253,11 +2254,11 @@ private struct PhoneTypesetSheet: View {
                 }
         }
         .scrollBounceBehavior(.basedOnSize)
-        .background(YYColor.card.ignoresSafeArea())
+        .background((spacingFocus ? Color.clear : YYColor.card).ignoresSafeArea())
         .presentationDetents([.height(sheetHeight)])
-        .presentationDragIndicator(.visible)
+        .presentationDragIndicator(spacingFocus ? .hidden : .visible)
         .presentationBackgroundInteraction(.enabled)
-        .presentationBackground(YYColor.card)
+        .presentationBackground(spacingFocus ? Color.clear : YYColor.card)
     }
 }
 #endif

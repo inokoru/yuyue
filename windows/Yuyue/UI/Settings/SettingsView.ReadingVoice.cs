@@ -273,14 +273,19 @@ public sealed partial class SettingsView
         };
         PageBodyStack.Children.Add(lhCard);
 
-        string bwKey = rs.BodyWidth switch { >= 0.75 => "1.0", <= 0.25 => "0.0", _ => "0.5" };
+        string bwKey = rs.Insets?.Left != null ? "" : rs.BodyWidth switch { >= 0.75 => "1.0", <= 0.25 => "0.0", _ => "0.5" };
         var bwSeg = YYChrome.MakeSegmentedBar(
             [("1.0", "窄"), ("0.5", "适中"), ("0.0", "宽")],
             bwKey,
             cap =>
             {
                 double bw = cap switch { "1.0" => 1.0, "0.0" => 0.0, _ => 0.5 };
-                _library.SaveReaderSettings(_library.GetReaderSettings() with { BodyWidth = bw });
+                var settings = _library.GetReaderSettings();
+                _library.SaveReaderSettings(settings with
+                {
+                    BodyWidth = bw,
+                    Insets = settings.Insets is { } edges ? edges with { Left = null, Right = null } : null,
+                });
                 BroadcastReaderSettingsWithoutSelfRefresh();
                 RenderPaperLivePreview(dark);
             },

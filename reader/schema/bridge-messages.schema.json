@@ -944,6 +944,18 @@
             "null"
           ]
         },
+        "marginShift": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "spacingGuide": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "margin": {
           "type": [
             "number",

@@ -16,6 +16,13 @@ struct TypesetCard: View {
     @AppStorage(PageTurnPrefs.soundKey) private var pageTurnSound = false
     @AppStorage(PageTurnPrefs.soundStyleKey) private var pageTurnSoundStyleRaw = PageTurnSoundStyle.softPaper.rawValue
     @AppStorage(PageTurnPrefs.hapticKey) private var pageTurnHaptic = false
+    #if os(macOS)
+    let openSpacing: () -> Void
+    #else
+    @State private var spacing: ReaderSettings?
+    @Binding var spacingFocus: Bool
+    private func openSpacing() { spacing = model.settings }
+    #endif
     @State private var more = false
     /// 全部纸张, when presets + 我的纸 exceed three rows.
     @State private var all = false
@@ -84,13 +91,13 @@ struct TypesetCard: View {
 
     var body: some View {
         Group {
-            if let editing {
-                PaperEditor(model: model, draft: editing) { saved in
-                    self.editing = nil
-                    if let saved { choose(saved) }
-                }
-                .id(editing.id)
-            } else if more { moreSettings } else if all { allPapers } else { main }
+            #if os(macOS)
+            settings
+            #else
+            if let spacing {
+                SpacingPanel(model: model, original: spacing, transparent: $spacingFocus) { self.spacing = nil }
+            } else { settings }
+            #endif
         }
         // 304 wide in all.
         #if os(macOS)
@@ -100,6 +107,7 @@ struct TypesetCard: View {
         .padding(.top, YYUI.sheetCardTop)
         #if os(iOS)
         .padding(.bottom, 14)
+        .animation(YYMotion.layout, value: spacing != nil)
         #else
         .padding(.bottom, more || all || editing != nil ? 16 : 6)
         #endif
@@ -113,6 +121,16 @@ struct TypesetCard: View {
             renaming = nil
         }
         .yyConfirm($confirming)
+    }
+
+    @ViewBuilder private var settings: some View {
+        if let editing {
+            PaperEditor(model: model, draft: editing) { saved in
+                self.editing = nil
+                if let saved { choose(saved) }
+            }
+            .id(editing.id)
+        } else if more { moreSettings } else if all { allPapers } else { main }
     }
 
     private var main: some View {
@@ -165,7 +183,7 @@ struct TypesetCard: View {
                     Segments(
                         items: Self.spacingItems,
                         selection: Binding(
-                            get: { Self.spacings.firstIndex(of: model.settings.lineHeight) ?? 1 },
+                            get: { Self.spacings.firstIndex(of: model.settings.lineHeight) ?? -1 },
                             set: { i in model.update { $0.lineHeight = Self.spacings[i] } }
                         ),
                         small: true
@@ -178,8 +196,8 @@ struct TypesetCard: View {
                     Segments(
                         items: Self.marginItems,
                         selection: Binding(
-                            get: { Self.normalizeBodyWidth(model.settings.bodyWidth) },
-                            set: { w in model.update { $0.bodyWidth = w } }
+                            get: { model.settings.insets?.left == nil ? Self.normalizeBodyWidth(model.settings.bodyWidth) : -1 },
+                            set: { w in model.update { $0.bodyWidth = w; $0.insets?.left = nil; $0.insets?.right = nil } }
                         ),
                         small: true
                     ) { _, title in
@@ -207,6 +225,14 @@ struct TypesetCard: View {
                 }
             }
             VStack(spacing: 0) {
+                Button(action: openSpacing) {
+                    HStack {
+                        Label("间距微调", systemImage: "slider.horizontal.3").foregroundStyle(tint.fill)
+                        Spacer()
+                        Text("行距、段距、页边距").font(.yy(size: 11)).foregroundStyle(YYColor.t2)
+                        Image(systemName: "chevron.right").foregroundStyle(YYColor.t3)
+                    }.font(.yy(size: 12.5)).frame(height: 40).contentShape(.rect)
+                }.buttonStyle(.plain)
                 switchRow(String(localized: "只用于这本书"), Binding(get: { model.ownSettings }, set: { model.setOwnSettings($0) }))
                     .frame(height: 38)
                     .overlay(alignment: .top) { Rectangle().fill(YYColor.line).frame(height: 0.5) }
@@ -5085,5 +5111,313 @@ struct ListenOnlyCover: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .environment(\.yyButtonOnPaper, paper.id == "sage")
+    }
+}
+
+
+#if os(macOS)
+// NSPopover keeps its own material and shadow even with a clear presentation background.
+// Keep the slider in place and fade only the card behind it while tracking the mouse.
+struct MacSpacingCard: View {
+    let model: ReaderModel
+    let original: ReaderSettings
+    let width: CGFloat
+    let done: () -> Void
+    let back: () -> Void
+    @State private var focused = false
+    @State private var contentHeight: CGFloat?
+
+    var body: some View {
+        ScrollView {
+            SpacingPanel(model: model, original: original, transparent: $focused, done: done, back: back)
+                .padding(16)
+                .onGeometryChange(for: CGFloat.self) { ceil($0.size.height) } action: { contentHeight = $0 }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollIndicators(.hidden)
+        .frame(width: width)
+        .frame(maxHeight: contentHeight)
+        .background {
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(YYColor.card)
+                .ring(YYColor.line, radius: 20)
+                .shadow(color: .black.opacity(model.paperTokens.isEink ? 0 : 0.14), radius: 14, y: 5)
+                .opacity(focused ? 0 : 1)
+                .animation(YYMotion.quick, value: focused)
+        }
+        .padding(.bottom, 12)
+    }
+}
+#endif
+
+// Dragging previews the page. Save the final value only, never the comparison.
+private struct SpacingPanel: View {
+    private var accent: Color { model.paperTokens.isEink ? YYColor.t1 : YYTint.standard.accent }
+    let model: ReaderModel
+    let original: ReaderSettings
+    @Binding var transparent: Bool
+    let back: () -> Void
+    private let done: (() -> Void)?
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft: ReaderSettings
+    @State private var dragging: String?
+    @State private var comparing = false
+
+    init(model: ReaderModel, original: ReaderSettings, transparent: Binding<Bool>,
+         done: (() -> Void)? = nil, back: @escaping () -> Void) {
+        self.model = model
+        self.original = original
+        self._transparent = transparent
+        self.done = done
+        self.back = back
+        self._draft = State(initialValue: original)
+    }
+
+    private var edges: ReaderInsets {
+        draft.insets ?? ReaderInsets(left: nil, right: nil, top: 22, bottom: 22, splitSides: false, splitVertical: false)
+    }
+    private var pitch: Double { max(1, Double(model.pager.bounds.width)) / Double(max(1, model.activeColumns)) }
+    private var limit: Double { max(7, floor((pitch - 196) / 2)) }
+    private var automatic: Double { Double(model.activeSideMargin) }
+    private var left: Double { min(limit, edges.left ?? automatic) }
+    private var right: Double { edges.splitSides ? min(limit, edges.right ?? automatic) : left }
+    private var chars: Int { max(1, Int((pitch - left - right) / max(1, draft.fontSize))) }
+
+    private func save() {
+        let value = draft
+        model.update {
+            $0.lineHeight = value.lineHeight
+            $0.paragraphSpacing = value.paragraphSpacing
+            $0.bodyWidth = value.bodyWidth
+            $0.insets = value.insets
+        }
+    }
+
+    private func updateEdges(_ change: (inout ReaderInsets) -> Void) {
+        var next = edges
+        change(&next)
+        draft.insets = next
+    }
+
+    private func visibility(_ key: String = "") -> Double {
+        comparing || (dragging != nil && dragging != key) ? 0 : 1
+    }
+
+    private func adjust(_ key: String, _ title: LocalizedStringKey, _ value: Double, _ range: ClosedRange<Double>,
+                        _ step: Double = 1, _ set: @escaping (Double) -> Void) -> some View {
+        let binding = Binding<Double>(get: { value }, set: { raw in
+            guard raw.isFinite else { return }
+            set(min(range.upperBound, max(range.lowerBound, (raw / step).rounded() * step)))
+        })
+        let active = dragging == key
+        return HStack(spacing: 5) {
+            Text(title).lineLimit(1).minimumScaleFactor(0.75).frame(width: 44, alignment: .leading)
+            Button { binding.wrappedValue -= step } label: {
+                Image(systemName: "minus").foregroundStyle(YYColor.t2).frame(width: 24, height: 38).contentShape(.rect)
+            }
+            .disabled(value <= range.lowerBound).accessibilityLabel(Text("减少") + Text(title))
+            SpacingSlider(value: binding, range: range, step: step, title: title, accent: accent) { on in
+                dragging = on ? key : nil
+                transparent = on
+                if on {
+                    model.previewSpacing(draft, guide: key)
+                } else {
+                    save()
+                    model.previewSpacing(model.settings)
+                }
+            }
+            Button { binding.wrappedValue += step } label: {
+                Image(systemName: "plus").foregroundStyle(YYColor.t2).frame(width: 24, height: 38).contentShape(.rect)
+            }
+            .disabled(value >= range.upperBound).accessibilityLabel(Text("增加") + Text(title))
+            TextField(title, value: binding, format: .number.precision(.fractionLength(0...2)).grouping(.never))
+                .textFieldStyle(.plain).multilineTextAlignment(.center)
+                .font(.yy(size: 12, weight: .semibold)).monospacedDigit()
+                .foregroundStyle(active ? accent : YYColor.t1)
+                .frame(width: 42, height: 26)
+                .background {
+                    RoundedRectangle(cornerRadius: 8).fill(YYColor.card)
+                        .shadow(color: .black.opacity(0.06), radius: 1, y: 1)
+                }
+        }
+        .padding(.leading, 11).padding(.trailing, 7).frame(height: 43)
+        .background {
+            RoundedRectangle(cornerRadius: 12)
+                .fill(active ? YYColor.card : YYColor.inset)
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(YYColor.line.opacity(active ? 1 : 0), lineWidth: 0.5))
+                .shadow(color: .black.opacity(active && !model.paperTokens.isEink ? 0.15 : 0), radius: 7, y: 2)
+        }
+        .opacity(visibility(key))
+    }
+
+    var body: some View {
+        VStack(spacing: 6) {
+            HStack {
+                Button(action: back) {
+                    HStack(spacing: 2) {
+                        Image(systemName: "chevron.left").font(.yy(size: 11))
+                        Text("排版")
+                    }.frame(minHeight: 32).contentShape(.rect)
+                }
+                Spacer()
+                Button("恢复默认") {
+                    draft.lineHeight = nil
+                    draft.paragraphSpacing = nil
+                    draft.bodyWidth = 0.5
+                    draft.insets = nil
+                }
+            }
+            .foregroundStyle(accent).font(.yy(size: 12.5, weight: .medium))
+            .overlay { Text("间距微调").font(.yy(size: 14, weight: .semibold)).foregroundStyle(YYColor.t1) }
+            .padding(.bottom, 4).opacity(visibility())
+            adjust("line", "行距", draft.lineHeight ?? model.paperTokens.text.lineHeight, 1.3...2.6, 0.05) { draft.lineHeight = $0 }
+            adjust("gap", "段距", draft.paragraphSpacing ?? model.paperTokens.text.paragraphSpacingEm, 0...2, 0.05) { draft.paragraphSpacing = $0 }
+            if edges.splitSides {
+                adjust("left", "左边距", left, 6...limit) { n in updateEdges { $0.left = n; $0.right = $0.right ?? right } }
+                adjust("right", "右边距", right, 6...limit) { n in updateEdges { $0.right = n; $0.left = $0.left ?? left } }
+            } else {
+                adjust("side", "左右", left, 6...limit) { n in updateEdges { $0.left = n; $0.right = n } }
+            }
+            if edges.splitVertical {
+                adjust("top", "上边距", edges.top, 0...96) { n in updateEdges { $0.top = n } }
+                adjust("bottom", "下边距", edges.bottom, 0...96) { n in updateEdges { $0.bottom = n } }
+            } else {
+                adjust("both", "上下", edges.top, 0...96) { n in updateEdges { $0.top = n; $0.bottom = n } }
+            }
+            footer.opacity(visibility())
+        }
+        .font(.yy(size: 12.5)).foregroundStyle(YYColor.t1).buttonStyle(.plain).tint(accent)
+        .animation(YYMotion.quick, value: transparent)
+        .onChange(of: draft) { _, value in
+            if let dragging { model.previewSpacing(value, guide: dragging) } else { save() }
+        }
+        .onDisappear {
+            transparent = false
+            if comparing || dragging != nil { model.previewSpacing(model.settings) }
+        }
+    }
+
+    private func splitRow(_ title: LocalizedStringKey, isOn: Binding<Bool>) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            Toggle(title, isOn: isOn).labelsHidden().toggleStyle(.switch).controlSize(.small)
+        }
+        .frame(minHeight: 40)
+    }
+
+    private var footer: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("每行约 \(chars) 字")
+                Spacer()
+                if edges.left == nil && draft.bodyWidth == 0.5 {
+                    Label("自动左右边距", systemImage: "checkmark")
+                } else {
+                    Button("恢复自动边距") {
+                        draft.bodyWidth = 0.5
+                        updateEdges { $0.left = nil; $0.right = nil }
+                    }.foregroundStyle(accent)
+                }
+            }.font(.yy(size: 11.5)).foregroundStyle(YYColor.t2).frame(minHeight: 34)
+            YYColor.line.frame(height: 0.5)
+            splitRow("分别调整左右边距", isOn: Binding(get: { edges.splitSides }, set: { split in
+                updateEdges {
+                    if !split && $0.left != nil {
+                        $0.left = ((left + right) / 2).rounded()
+                        $0.right = $0.left
+                    }
+                    $0.splitSides = split
+                }
+            }))
+            YYColor.line.frame(height: 0.5)
+            splitRow("分别调整上下边距", isOn: Binding(get: { edges.splitVertical }, set: { split in
+                updateEdges {
+                    if !split { $0.top = (($0.top + $0.bottom) / 2).rounded(); $0.bottom = $0.top }
+                    $0.splitVertical = split
+                }
+            }))
+            YYColor.line.frame(height: 0.5)
+            HStack {
+                Button("撤销本次") { draft = original }.disabled(draft == original)
+                Spacer()
+                Button("完成") {
+                    save()
+                    if let done { done() } else { dismiss() }
+                }
+            }
+            .frame(minHeight: 40)
+            .overlay {
+                Label("按住对比", systemImage: "eye").frame(minHeight: 38).contentShape(.rect)
+                    .gesture(DragGesture(minimumDistance: 0).onChanged { _ in
+                        guard !comparing else { return }
+                        comparing = true
+                        transparent = true
+                        model.previewSpacing(original)
+                    }.onEnded { _ in
+                        comparing = false
+                        transparent = false
+                        model.previewSpacing(draft)
+                    })
+            }
+            .font(.yy(size: 12.5, weight: .medium)).foregroundStyle(accent)
+        }
+    }
+}
+
+private struct SpacingSlider: View {
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    let step: Double
+    let title: LocalizedStringKey
+    let accent: Color
+    let editing: (Bool) -> Void
+    #if os(macOS)
+    @State private var tracking = false
+    #endif
+
+    private var nativeSlider: some View {
+        Slider(value: $value, in: range, step: step, onEditingChanged: editing)
+            .accessibilityLabel(Text(title))
+            .tint(accent)
+    }
+
+    var body: some View {
+        #if os(macOS)
+        GeometryReader { proxy in
+            let radius: CGFloat = 8.5
+            let travel = max(1, proxy.size.width - 2 * radius)
+            let span = range.upperBound - range.lowerBound
+            let x = travel * min(1, max(0, (value - range.lowerBound) / span))
+            ZStack(alignment: .leading) {
+                Capsule().fill(YYColor.t2.opacity(0.22)).frame(height: 5)
+                Capsule().fill(accent).frame(width: x + radius, height: 5)
+                Circle().fill(.white)
+                    .frame(width: radius * 2, height: radius * 2)
+                    .shadow(color: .black.opacity(0.18), radius: 2, y: 1)
+                    .offset(x: x)
+            }
+            .frame(maxHeight: .infinity)
+            .contentShape(.rect)
+            .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
+                if !tracking {
+                    tracking = true
+                    editing(true)
+                }
+                let fraction = min(1, max(0, (drag.location.x - radius) / travel))
+                value = range.lowerBound + fraction * span
+            }.onEnded { _ in
+                tracking = false
+                editing(false)
+            })
+        }
+        .frame(height: 34)
+        .focusable(true, interactions: .activate)
+        .onKeyPress(.leftArrow) { value -= step; return .handled }
+        .onKeyPress(.rightArrow) { value += step; return .handled }
+        .accessibilityRepresentation { nativeSlider }
+        #else
+        nativeSlider
+        #endif
     }
 }
