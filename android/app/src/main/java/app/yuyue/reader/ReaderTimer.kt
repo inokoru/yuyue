@@ -1216,28 +1216,19 @@ fun RestReminderBanner(
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                Modifier
-                    .height(28.dp)
-                    .clip(CircleShape)
-                    .background(paper.ink.copy(alpha = if (paper.isDark) 0.12f else 0.07f))
-                    .pressable(scale = 0.96f, label = t("再读 10 分"), onClick = onSnooze)
-                    .padding(horizontal = 12.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(t("再读 10 分"), fontSize = 12.sp, fontWeight = FontWeight.Medium, color = paper.ink)
-            }
-            Box(
-                Modifier
-                    .height(28.dp)
-                    .clip(CircleShape)
-                    .background(accent)
-                    .pressable(scale = 0.96f, label = t("知道了"), onClick = onAcknowledge)
-                    .padding(horizontal = 14.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(t("知道了"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (eink) paper.bg else Color.White)
-            }
+            Text(
+                t("再读 10 分"),
+                Modifier.pressable(scale = 0.96f, label = t("再读 10 分"), onClick = onSnooze)
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                fontSize = 13.sp, fontWeight = FontWeight.Medium, color = paper.ink2,
+            )
+            Spacer(Modifier.width(1.dp).height(14.dp).background(paper.line))
+            Text(
+                t("知道了"),
+                Modifier.pressable(scale = 0.96f, label = t("知道了"), onClick = onAcknowledge)
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = accent,
+            )
         }
     }
 }

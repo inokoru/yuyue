@@ -234,10 +234,14 @@ public sealed partial class ReaderPaneView
             Spacing = 8,
             HorizontalAlignment = HorizontalAlignment.Right,
         };
+        var clear = new SolidColorBrush(Colors.Transparent);
         var snoozeBtn = new Button
         {
             Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
             Content = L10n.Tr("再读 10 分", "+10 min"),
+            Background = clear,
+            BorderThickness = new Thickness(0),
+            Foreground = ThemeHelper.Brush(p.T2),
             FontSize = 12,
             Height = 28,
             MinHeight = 28,
@@ -246,10 +250,14 @@ public sealed partial class ReaderPaneView
         };
         snoozeBtn.Click += (_, _) => RestReminderService.Shared.Snooze();
         actions.Children.Add(snoozeBtn);
+        actions.Children.Add(new Border
+        {
+            Background = ThemeHelper.Brush(p.Line), Width = 1, Height = 14, VerticalAlignment = VerticalAlignment.Center,
+        });
 
         var okBtn = new Button
         {
-            Style = (Style)Application.Current.Resources["YYFluentAccentButtonStyle"],
+            Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
             Content = L10n.Tr("知道了", "Got it"),
             FontSize = 12,
             FontWeight = FontWeights.SemiBold,
@@ -257,9 +265,9 @@ public sealed partial class ReaderPaneView
             MinHeight = 28,
             Padding = new Thickness(14, 0, 14, 0),
             CornerRadius = new CornerRadius(6),
-            Background = accent,
-            BorderBrush = accent,
-            Foreground = eink ? ThemeHelper.Brush(p.Bg) : ThemeHelper.Brush(ThemeHelper.OnAccentFill(tc.Fill)),
+            Background = clear,
+            BorderThickness = new Thickness(0),
+            Foreground = accent,
         };
         okBtn.Click += (_, _) => RestReminderService.Shared.Acknowledge();
         actions.Children.Add(okBtn);

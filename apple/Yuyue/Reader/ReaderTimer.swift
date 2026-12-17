@@ -1014,28 +1014,25 @@ struct RestReminderBanner: View {
                 }
                 Spacer(minLength: 4)
             }
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 Spacer()
                 Button(action: onSnooze) {
                     Text("再读 10 分")
-                        .font(.yy(size: 12, weight: .medium))
-                        .foregroundStyle(paper.ink)
-                        .padding(.horizontal, 12)
-                        .frame(height: 28)
-                        .background(paper.ink.opacity(paper.isDark ? 0.12 : 0.07), in: Capsule())
+                        .font(.yy(size: 12.5, weight: .medium))
+                        .foregroundStyle(paper.ink2)
+                        .padding(.horizontal, 8)
+                        .frame(minHeight: 32).contentShape(.rect)
                 }
-                .buttonStyle(YYPressStyle(scale: 0.96))
-
+                paper.line.frame(width: 1, height: 13)
                 Button(action: onAcknowledge) {
                     Text("知道了")
-                        .font(.yy(size: 12, weight: .semibold))
-                        .foregroundStyle(paper.isEink ? paper.bg : .white)
-                        .padding(.horizontal, 14)
-                        .frame(height: 28)
-                        .background(accent, in: Capsule())
+                        .font(.yy(size: 12.5, weight: .semibold))
+                        .foregroundStyle(accent)
+                        .padding(.horizontal, 8)
+                        .frame(minHeight: 32).contentShape(.rect)
                 }
-                .buttonStyle(YYPressStyle(scale: 0.96))
             }
+            .buttonStyle(YYPressStyle(scale: 0.96))
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
