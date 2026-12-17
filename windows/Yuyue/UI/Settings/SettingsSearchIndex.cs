@@ -63,7 +63,7 @@ public static class SettingsSearchIndex
         new("listening", "朗读", "克隆一个声音", "录制数秒人声生成你的专属朗读声线", "clone voice 克隆 音色"),
 
         // 书伴
-        new("companion", "书伴", "模型服务", "支持 DeepSeek、OpenAI、Claude、Gemini、OpenRouter、Ollama 等 18 家", "ai llm companion deepseek openai claude gemini ollama 书伴 模型 密钥"),
+        new("companion", "书伴", "模型服务", "支持 DeepSeek、OpenAI、Claude、Gemini、OpenRouter、Ollama 等 19 家", "ai llm companion deepseek openai claude gemini ollama aimlapi 书伴 模型 密钥"),
         new("companion", "书伴", "全局提示词", "自动附在每次书伴对话的系统指令后，统一回答风格与约束", "global prompt system prompt instruction persona 全局 提示词 系统提示词 风格 约束"),
         new("companion", "书伴", "划词点「问书伴」", "选择先放入输入框或绑定一条常用提问一键发送", "selection ask companion default prompt 划词 选区 问书伴 默认提问 一键"),
         new("companion", "书伴", "查阅我的划线与想法", "允许书伴在已授权阅读范围内自动检索你写下的想法与划线", "notes thoughts highlights annotations 想法 批注 划线 笔记 检索"),

@@ -117,10 +117,11 @@ data class CompanionProvider(
             "deepseek" to R.drawable.provider_deepseek, "dashscope" to R.drawable.provider_dashscope, "moonshot" to R.drawable.provider_moonshot,
             "zhipu" to R.drawable.provider_zhipu, "volcengine" to R.drawable.provider_volcengine, "siliconflow" to R.drawable.provider_siliconflow,
             "minimax" to R.drawable.provider_minimax, "openrouter" to R.drawable.provider_openrouter, "xai" to R.drawable.provider_xai,
-            "mistral" to R.drawable.provider_mistral, "groq" to R.drawable.provider_groq, "ollama" to R.drawable.provider_ollama,
+            "mistral" to R.drawable.provider_mistral, "groq" to R.drawable.provider_groq, "aimlapi" to R.drawable.provider_aimlapi,
+            "ollama" to R.drawable.provider_ollama,
             "lmstudio" to R.drawable.provider_lmstudio, "magpie" to R.drawable.provider_magpie,
         )
-        private val TINTED = setOf("openai", "moonshot", "openrouter", "xai", "groq", "ollama", "lmstudio", "magpie")
+        private val TINTED = setOf("openai", "moonshot", "openrouter", "xai", "groq", "aimlapi", "ollama", "lmstudio", "magpie")
 
         /** One of the reader's own: any OpenAI-shaped address, under a name they give it. */
         fun custom(title: String, id: String = "custom." + java.util.UUID.randomUUID().toString().take(8)) =
@@ -650,7 +651,7 @@ object Companion {
                     if (maxTokens > 1024 || config.isDirectOpenAI) put(config.completionLimitKey, maxTokens)
                     if (shouldStream) {
                         put("stream", true)
-                        if (config.provider.id in setOf("openai", "deepseek", "openrouter", "dashscope", "moonshot")) {
+                        if (config.provider.id in setOf("openai", "deepseek", "openrouter", "dashscope", "moonshot", "aimlapi")) {
                             put("stream_options", JSONObject().put("include_usage", true))
                         }
                     }
@@ -939,7 +940,7 @@ object Companion {
             payload.put("tools", tArr)
             payload.put("tool_choice", "auto")
         }
-        if (streaming && config.provider.id in setOf("openai", "deepseek", "openrouter", "dashscope", "moonshot")) {
+        if (streaming && config.provider.id in setOf("openai", "deepseek", "openrouter", "dashscope", "moonshot", "aimlapi")) {
             payload.put("stream_options", JSONObject().put("include_usage", true))
         }
         val req = Request.Builder()

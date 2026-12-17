@@ -778,7 +778,7 @@ enum SettingsSearchIndex {
                 title: String(localized: "模型服务"),
                 detail: String(localized: "配置与切换 Claude、OpenAI、DeepSeek、Gemini、Kimi、通义、Ollama 等"),
                 section: nil,
-                keywords: ["ai", "llm", "companion", "model", "api key", "apple intelligence", "claude", "openai", "gpt", "deepseek", "gemini", "kimi", "moonshot", "qwen", "dashscope", "openrouter", "ollama", "zhipu", "glm", "doubao", "siliconflow", "minimax", "grok", "书伴", "大模型", "服务商", "密钥", "问答", "播客撰稿"],
+                keywords: ["ai", "llm", "companion", "model", "api key", "apple intelligence", "claude", "openai", "gpt", "deepseek", "gemini", "kimi", "moonshot", "qwen", "dashscope", "openrouter", "ollama", "zhipu", "glm", "doubao", "siliconflow", "minimax", "grok", "aimlapi", "书伴", "大模型", "服务商", "密钥", "问答", "播客撰稿"],
                 isPopular: true
             ),
             SettingsSearchItem(

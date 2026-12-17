@@ -921,7 +921,7 @@ enum Companion {
             "model": config.model, "temperature": 0.3, config.completionLimitKey: maxTokens, "stream": long,
             "messages": messages,
         ]
-        if long && ["openai", "deepseek", "openrouter", "dashscope", "moonshot"].contains(config.provider.id) {
+        if long && ["openai", "deepseek", "openrouter", "dashscope", "moonshot", "aimlapi"].contains(config.provider.id) {
             payload["stream_options"] = ["include_usage": true]
         }
         r.httpBody = try JSONSerialization.data(withJSONObject: payload)
@@ -1319,7 +1319,7 @@ enum Companion {
             }
             payload["tool_choice"] = "auto"
         }
-        if streaming && ["openai", "deepseek", "openrouter", "dashscope", "moonshot"].contains(config.provider.id) {
+        if streaming && ["openai", "deepseek", "openrouter", "dashscope", "moonshot", "aimlapi"].contains(config.provider.id) {
             payload["stream_options"] = ["include_usage": true]
         }
         r.httpBody = try JSONSerialization.data(withJSONObject: payload)

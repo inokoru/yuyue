@@ -387,6 +387,27 @@ const PROVIDERS: &[StaticProvider] = &[
         default_key: "",
     },
     StaticProvider {
+        id: "aimlapi",
+        title_zh: "AI/ML API",
+        title_en: "AI/ML API",
+        kind: CompanionProviderKind::OpenAi,
+        group: CompanionProviderGroup::Key,
+        account_zh: "AI/ML API",
+        account_en: "AI/ML API",
+        default_model: "openai/gpt-5.4-mini",
+        default_fast_model: "openai/gpt-5.4-mini",
+        retired_defaults: &[],
+        default_url: Some("https://api.aimlapi.com/v1/"),
+        local_port: None,
+        local_host: None,
+        key_hint_zh: "",
+        key_hint_en: "",
+        key_url: "https://aimlapi.com/app/keys",
+        aliases: "aimlapi aiml",
+        blurb: None,
+        default_key: "",
+    },
+    StaticProvider {
         id: "magpie",
         title_zh: "magpie",
         title_en: "magpie",
@@ -855,6 +876,15 @@ fn provider_family_tier(provider_id: &str, id: &str) -> u8 {
                 1
             }
         }
+        "aimlapi" => {
+            if lower.starts_with("openai/gpt-") && has_tok("mini") {
+                0
+            } else if lower.starts_with("openai/gpt-") && !has_tok("nano") {
+                1
+            } else {
+                2
+            }
+        }
         _ => 0,
     }
 }
@@ -892,12 +922,24 @@ pub fn companion_parse_model_list(
         _ => &[],
     };
 
+    // AI/ML API lists every endpoint of a model (`openai/chat-completions`, `anthropic/messages`,
+    // image/video/speech jobs, …) under the same `/models`; keep only the chat-completions rows.
+    let chat_type_only = provider_id.trim().eq_ignore_ascii_case("aimlapi");
+
     let mut seen = HashSet::new();
     let mut entries = Vec::with_capacity(items.len());
     for (idx, item) in items.iter().enumerate() {
         let (raw_id, created) = match item {
             Value::String(s) => (Some(s.as_str()), None),
             Value::Object(obj) => {
+                if chat_type_only
+                    && obj
+                        .get("type")
+                        .and_then(Value::as_str)
+                        .is_some_and(|t| t != "openai/chat-completions")
+                {
+                    continue;
+                }
                 let id = obj
                     .get("id")
                     .and_then(Value::as_str)
@@ -1072,6 +1114,90 @@ mod tests {
         let magpie = cat.iter().find(|p| p.id == "magpie").unwrap();
         assert!(magpie.default_model.is_empty());
         assert_eq!(magpie.local_port, Some(3425));
+    }
+
+    #[test]
+    fn aimlapi_is_a_key_provider_on_its_exact_https_host() {
+        let cat = companion_provider_catalog();
+        assert_eq!(cat.first().map(|p| p.id.as_str()), Some("openrouter"));
+
+        let pos = cat.iter().position(|p| p.id == "aimlapi").unwrap();
+        let groq = cat.iter().position(|p| p.id == "groq").unwrap();
+        let magpie = cat.iter().position(|p| p.id == "magpie").unwrap();
+        assert!(groq < pos && pos < magpie);
+
+        let aiml = &cat[pos];
+        assert_eq!(aiml.title, "AI/ML API");
+        assert_eq!(aiml.kind, CompanionProviderKind::OpenAi);
+        assert_eq!(aiml.group, CompanionProviderGroup::Key);
+        assert_eq!(aiml.default_model, "openai/gpt-5.4-mini");
+        assert_eq!(aiml.key_url, "https://aimlapi.com/app/keys");
+        assert!(aiml.default_key.is_empty());
+
+        let url = aiml.default_url.as_deref().unwrap();
+        let rest = url.strip_prefix("https://").unwrap();
+        let host = rest.split('/').next().unwrap();
+        assert_eq!(host, "api.aimlapi.com");
+        assert_eq!(&rest[host.len()..], "/v1/");
+
+        let spec = find_static("aimlapi").unwrap();
+        assert!(uses_default_endpoint(spec, ""));
+        assert!(uses_default_endpoint(spec, "https://api.aimlapi.com/v1"));
+        assert!(!uses_default_endpoint(
+            spec,
+            "https://api.aimlapi.com.example.net/v1/"
+        ));
+        assert!(!uses_default_endpoint(spec, "http://api.aimlapi.com/v1/"));
+        assert!(!uses_default_endpoint(spec, "https://example.net/v1/"));
+
+        let r = companion_resolve_saved_models("aimlapi".into(), "".into(), "".into(), "".into());
+        assert_eq!(r.model, "openai/gpt-5.4-mini");
+        assert_eq!(
+            companion_completion_limit_key("aimlapi".into(), "".into()),
+            "max_tokens"
+        );
+    }
+
+    #[test]
+    fn parse_model_list_keeps_only_chat_completions_rows_for_aimlapi() {
+        let raw = r#"{"object": "list", "data": [
+            {"id": "flux/schnell", "type": "openai/image-generations"},
+            {"id": "openai/gpt-5.4-nano", "type": "anthropic/messages"},
+            {"id": "openai/gpt-5.4-nano", "type": "openai/chat-completions"},
+            {"id": "openai/gpt-5.4-pro", "type": "openai/responses/submit"},
+            {"id": "google/veo-3", "type": "internal/video-generations/submit"},
+            {"id": "deepseek/deepseek-chat", "type": "openai/chat-completions"},
+            {"id": "openai/gpt-5.4-mini", "type": "openai/chat-completions"}
+        ]}"#;
+        let r = companion_parse_model_list("aimlapi".into(), raw.into());
+        assert_eq!(
+            r.models,
+            vec![
+                "openai/gpt-5.4-nano",
+                "deepseek/deepseek-chat",
+                "openai/gpt-5.4-mini"
+            ]
+        );
+        assert_eq!(r.suggested_model.as_deref(), Some("openai/gpt-5.4-mini"));
+
+        // Without the curated default, the family tier still picks a GPT mini over others.
+        let raw = r#"{"data": [
+            {"id": "deepseek/deepseek-chat", "type": "openai/chat-completions"},
+            {"id": "openai/gpt-5.4-nano", "type": "openai/chat-completions"},
+            {"id": "openai/gpt-4.1-mini", "type": "openai/chat-completions"},
+            {"id": "openai/gpt-4.1-mini", "type": "openai/image-generations"}
+        ]}"#;
+        let r = companion_parse_model_list("aimlapi".into(), raw.into());
+        assert_eq!(r.models.len(), 3);
+        assert_eq!(r.suggested_model.as_deref(), Some("openai/gpt-4.1-mini"));
+
+        // Other providers keep every row, as before.
+        let raw = r#"{"data": [
+            {"id": "flux/schnell", "type": "openai/image-generations"},
+            {"id": "gpt-5.4-mini", "type": "model"}
+        ]}"#;
+        let r = companion_parse_model_list("openai".into(), raw.into());
+        assert_eq!(r.models, vec!["flux/schnell", "gpt-5.4-mini"]);
     }
 
     #[test]
