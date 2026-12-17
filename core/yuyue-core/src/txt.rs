@@ -15,6 +15,9 @@ use crate::text::{guess_language, is_cjk, is_wide, width};
 
 pub struct TextBook {
     pub title: Option<String>,
+    /// True when `title` came from an explicit header (`书名：…`, `Title: …`, combined
+    /// `《书名》作者：…`, or a `《…》`-wrapped first line) rather than guessing a bare first line.
+    pub title_explicit: bool,
     pub author: Option<String>,
     pub language: &'static str,
     pub chapters: Vec<Chapter>,
@@ -373,12 +376,12 @@ pub fn structure(text: &str) -> TextBook {
 pub fn structure_with(text: &str, headings: &Headings) -> TextBook {
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
     let lines: Vec<&str> = text.split('\n').collect();
-    let (title, author, start) = front_matter(&lines, headings);
+    let (title, title_explicit, author, start) = front_matter(&lines, headings);
     let mut chapters = chapters_from(&lines, start, headings);
     if chapters.len() == 1 && chapters[0].title.is_none() {
         chapters[0].title = title.clone();
     }
-    TextBook { title, author, language: guess_language(&text), chapters }
+    TextBook { title, title_explicit, author, language: guess_language(&text), chapters }
 }
 
 /// Paragraphs and chapters only, for text whose title is known from elsewhere.
@@ -694,8 +697,47 @@ fn looks_like_junk_title(line: &str) -> bool {
     false
 }
 
+/// Cleans the author value after an `作者：` / `著者：` colon, stopping before trailing metadata.
+fn clean_author_value(after_colon: &str) -> Option<String> {
+    let raw_author = after_colon.split(['/', '|', '【', '『', '（', '(']).next().unwrap_or(after_colon);
+    let author = trim(raw_author.trim_end_matches(['』', '】', '」', '》', ']', '）', ')']));
+    (!author.is_empty()
+        && author.chars().count() <= 30
+        && !author.contains(['。', '！', '？', '，', '；', ',', ';'])
+        && !looks_like_junk_title(author))
+    .then(|| author.to_string())
+}
+
+/// Author-only lines: "作者：曹雪芹", "『作者:曹雪芹』", or prefixed labels like "本书作者：春溪笛"
+/// / "原著作者：…" where a short CJK modifier sits directly before `作者：` with no separator.
+fn labelled_author(line: &str) -> Option<String> {
+    if let Some(v) = labelled(line, AUTHOR_LABELS) {
+        let cleaned = strip_brackets(v);
+        if !cleaned.is_empty() {
+            return Some(cleaned.to_string());
+        }
+    }
+    let inner = strip_brackets(line);
+    if inner.is_empty() || inner.chars().count() > 80 {
+        return None;
+    }
+    let (before, after_colon) = ["作者", "著者"].iter().find_map(|label| {
+        let pos = inner.find(label)?;
+        let after_label = &inner[pos + label.len()..];
+        let after_colon = after_label.trim_start().strip_prefix([':', '：'])?;
+        Some((&inner[..pos], after_colon))
+    })?;
+    let prefix_len = before.chars().count();
+    if (1..=4).contains(&prefix_len) && before.chars().all(is_cjk) {
+        return clean_author_value(after_colon);
+    }
+    None
+}
+
 /// Parses combined title + author headers common in web-novel TXTs and filenames:
 /// "《暴风城打工实录》作者：又一个鱼雷", "『神农道君/作者:神威校尉』", "书名：三体 作者：刘慈欣".
+/// Requires a structural boundary (closing bracket, whitespace, or separator) before `作者`/`著者`
+/// so prefixed author labels like "本书作者：…" are never misread as book titles.
 pub fn parse_title_author(raw: &str) -> Option<(String, Option<String>)> {
     let inner = strip_brackets(raw);
     if inner.is_empty() || inner.chars().count() > 80 {
@@ -707,6 +749,17 @@ pub fn parse_title_author(raw: &str) -> Option<(String, Option<String>)> {
         let after_colon = after_label.trim_start().strip_prefix([':', '：'])?;
         Some((&inner[..pos], after_colon))
     })?;
+
+    let has_boundary = split.0.ends_with(|c: char| {
+        c.is_whitespace()
+            || matches!(
+                c,
+                '/' | '|' | '-' | '—' | '–' | '·' | '(' | '（' | '[' | '【' | '『' | '》' | '】' | '』' | '」' | ')' | '）' | ']'
+            )
+    });
+    if !has_boundary {
+        return None;
+    }
 
     let mut title_part = trim(split.0);
     // Drop separator characters between title and "作者：" ("/", "|", "（", "-", spaces).
@@ -725,14 +778,7 @@ pub fn parse_title_author(raw: &str) -> Option<(String, Option<String>)> {
         return None;
     }
 
-    // Stop the author value before any trailing metadata field ("/ 状态:…", "| …", "【…").
-    let raw_author = split.1.split(['/', '|', '【', '『', '（', '(']).next().unwrap_or(split.1);
-    let author = trim(raw_author.trim_end_matches(['』', '】', '」', '》', ']', '）', ')']));
-    let author = (!author.is_empty()
-        && author.chars().count() <= 30
-        && !author.contains(['。', '！', '？', '，', '；', ',', ';'])
-        && !looks_like_junk_title(author))
-    .then(|| author.to_string());
+    let author = clean_author_value(split.1);
 
     Some((title.to_string(), author))
 }
@@ -740,27 +786,35 @@ pub fn parse_title_author(raw: &str) -> Option<(String, Option<String>)> {
 /// Title and author: labelled lines near the top ("书名：…", Gutenberg's "Title: …"), combined
 /// web-novel headers ("《书名》作者：…", "『书名/作者:…』"), or a clean short first line followed by
 /// a short name. Returns the index of the first line after them.
-fn front_matter(lines: &[&str], headings: &Headings) -> (Option<String>, Option<String>, usize) {
+fn front_matter(lines: &[&str], headings: &Headings) -> (Option<String>, bool, Option<String>, usize) {
     let mut title = None;
+    let mut title_explicit = false;
     let mut author = None;
     for line in lines.iter().take(100).map(|l| trim(l)) {
         if line.is_empty() {
             continue;
         }
+        if headings.is(line) {
+            break;
+        }
         if let Some((t, a)) = parse_title_author(line) {
             if title.is_none() {
                 title = Some(t);
+                title_explicit = true;
             }
             if author.is_none() && a.is_some() {
                 author = a;
             }
             continue;
         }
-        if title.is_none() {
-            title = labelled(line, TITLE_LABELS).map(|v| strip_brackets(v).to_string()).filter(|v| !v.is_empty());
+        if title.is_none()
+            && let Some(v) = labelled(line, TITLE_LABELS).map(|v| strip_brackets(v).to_string()).filter(|v| !v.is_empty())
+        {
+            title = Some(v);
+            title_explicit = true;
         }
         if author.is_none() {
-            author = labelled(line, AUTHOR_LABELS).map(|v| strip_brackets(v).to_string()).filter(|v| !v.is_empty());
+            author = labelled_author(line);
         }
     }
     let mut start = 0;
@@ -772,7 +826,7 @@ fn front_matter(lines: &[&str], headings: &Headings) -> (Option<String>, Option<
         }
         seen += 1;
         let consumed = if labelled(line, TITLE_LABELS).is_some()
-            || labelled(line, AUTHOR_LABELS).is_some()
+            || labelled_author(line).is_some()
             || parse_title_author(line).is_some()
         {
             true
@@ -783,6 +837,7 @@ fn front_matter(lines: &[&str], headings: &Headings) -> (Option<String>, Option<
             && line.chars().count() <= 30
             && !line.ends_with(['。', '！', '？', '，', '；', '.', '!', '?', ',', ';'])
         {
+            title_explicit = strip_matching_pair(line, '《', '》').is_some();
             title = Some(strip_book_marks(line).to_string());
             true
         } else if seen == 2 && start > 0 && author.is_none() && !headings.is(line) {
@@ -803,7 +858,7 @@ fn front_matter(lines: &[&str], headings: &Headings) -> (Option<String>, Option<
             break;
         }
     }
-    (title, author, start)
+    (title, title_explicit, author, start)
 }
 
 fn looks_like_name(s: &str) -> bool {
@@ -1192,5 +1247,28 @@ mod tests {
 
         let book3 = structure("书名：《上卷》《下卷》\n\n第一章 开始\n正文。\n");
         assert_eq!(book3.title.as_deref(), Some("《上卷》《下卷》"));
+    }
+
+    #[test]
+    fn prefixed_author_label_is_not_misread_as_title() {
+        assert_eq!(parse_title_author("本书作者：春溪笛"), None);
+        assert_eq!(parse_title_author("【本书作者：春溪笛】"), None);
+        assert_eq!(parse_title_author("本文作者: 春溪笛"), None);
+        assert_eq!(parse_title_author("原著作者：春溪笛"), None);
+        assert_eq!(
+            parse_title_author("《重案现场[九零刑侦]》作者：春溪笛"),
+            Some(("重案现场[九零刑侦]".into(), Some("春溪笛".into())))
+        );
+
+        let book = structure("本书作者：春溪笛\n\n第1章 案发现场\n　　正文。\n");
+        assert_eq!(book.title, None);
+        assert_eq!(book.author.as_deref(), Some("春溪笛"));
+        assert_eq!(book.chapters.len(), 1);
+        assert_eq!(book.chapters[0].title.as_deref(), Some("第1章 案发现场"));
+
+        // Chapter body lines mentioning `作者：` must never overwrite front-matter metadata.
+        let body_author = structure("第1章 开篇\n　　《某书》作者：路人甲\n　　正文。\n");
+        assert_eq!(body_author.title, None);
+        assert_eq!(body_author.author, None);
     }
 }

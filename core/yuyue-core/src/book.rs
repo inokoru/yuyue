@@ -1905,12 +1905,13 @@ fn build_txt(
     }
     let start = start.min(built.len() - 1) as u32;
     let parsed_fallback = txt::parse_title_author(fallback_title);
-    let title = structured
-        .title
-        .clone()
-        .filter(|t| !t.is_empty())
-        .or_else(|| parsed_fallback.as_ref().map(|(t, _)| t.clone()))
-        .unwrap_or_else(|| txt::strip_book_marks(fallback_title).to_string());
+    let structured_title = structured.title.clone().filter(|t| !t.is_empty());
+    let title = if structured.title_explicit {
+        structured_title
+    } else {
+        parsed_fallback.as_ref().map(|(t, _)| t.clone()).or(structured_title)
+    }
+    .unwrap_or_else(|| txt::strip_book_marks(fallback_title).to_string());
     let authors = structured
         .author
         .clone()
@@ -2285,6 +2286,34 @@ mod tests {
                 "{prefix} should have rejoined hard-wrapped lines into paragraphs, got {p_count} <p> elements"
             );
         }
+        fs::remove_dir_all(&books).unwrap();
+    }
+
+    #[test]
+    fn txt_import_prefers_structured_filename_over_prefixed_author_or_bare_label() {
+        let books = temp_dir("txt-prefixed-author");
+
+        // Case 1: TXT header has "本书作者：春溪笛" while filename has "《书名》作者：…"
+        let prefixed = books.join("《重案现场[九零刑侦]》作者：春溪笛.txt");
+        fs::write(&prefixed, "本书作者：春溪笛\n\n第1章 案发\n　　正文第一段。\n").unwrap();
+        let imported = import(&books, &prefixed).unwrap();
+        assert_eq!(imported.title, "重案现场[九零刑侦]");
+        assert_eq!(imported.authors, vec!["春溪笛"]);
+
+        // Case 2: Unlabelled bare first line ("文案") should not override structured filename.
+        let bare = books.join("《重案现场》作者：春溪笛.txt");
+        fs::write(&bare, "文案\n\n第1章 案发\n　　正文第二段。\n").unwrap();
+        let imported_bare = import(&books, &bare).unwrap();
+        assert_eq!(imported_bare.title, "重案现场");
+        assert_eq!(imported_bare.authors, vec!["春溪笛"]);
+
+        // Case 3: Explicit "书名：…" inside the file still wins over the filename.
+        let explicit = books.join("《临时名》作者：甲.txt");
+        fs::write(&explicit, "书名：正式书名\n作者：乙\n\n第1章 开始\n　　正文第三段。\n").unwrap();
+        let imported_explicit = import(&books, &explicit).unwrap();
+        assert_eq!(imported_explicit.title, "正式书名");
+        assert_eq!(imported_explicit.authors, vec!["乙"]);
+
         fs::remove_dir_all(&books).unwrap();
     }
 }
