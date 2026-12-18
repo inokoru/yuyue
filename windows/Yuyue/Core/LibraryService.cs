@@ -903,6 +903,7 @@ public sealed class LibraryService : IDisposable
 
     public BookDetail GetBookDetail(string bookId) => Core.Book(bookId);
     public BookSummary EditBookInfo(string bookId, string title, string[] authors) => Core.EditBookInfo(bookId, title, authors);
+    public void SetComment(string bookId, string? comment) => Core.SetComment(bookId, comment);
     public BookSummary SetCover(string bookId, byte[] imageBytes) => Core.SetCover(bookId, imageBytes);
     public string? TryOriginalFile(string bookId) { try { return Core.OriginalFile(bookId); } catch { return null; } }
     public string? TrySourceFile(string bookId) { try { return Core.SourceFile(bookId); } catch { return null; } }

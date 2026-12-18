@@ -1598,23 +1598,24 @@ public sealed class AudioPlayer : IDisposable
 
     private static bool IsExplicitVoiceAvailable(LibraryService library, string rawVoiceId, out string resolvedId)
     {
-        resolvedId = DramaSynthService.NormalizeVoiceId(rawVoiceId) ?? rawVoiceId.Trim();
-        if (string.IsNullOrWhiteSpace(resolvedId)) return false;
+        string norm = DramaSynthService.NormalizeVoiceId(rawVoiceId) ?? rawVoiceId.Trim();
+        resolvedId = norm;
+        if (string.IsNullOrWhiteSpace(norm)) return false;
 
-        if (CloudVoiceService.TryParseFullId(resolvedId, out var cp, out _))
+        if (CloudVoiceService.TryParseFullId(norm, out var cp, out _))
             return library.CloudVoices.IsConfigured(cp);
 
-        if (resolvedId.StartsWith("kokoro.", StringComparison.Ordinal))
-            return library.Kokoro.IsInstalled && library.Kokoro.FindSpeaker(resolvedId) is not null;
+        if (norm.StartsWith("kokoro.", StringComparison.Ordinal))
+            return library.Kokoro.IsInstalled && library.Kokoro.FindSpeaker(norm) is not null;
 
-        if (resolvedId.StartsWith("card.", StringComparison.Ordinal) || resolvedId.StartsWith("cloned.", StringComparison.Ordinal))
+        if (norm.StartsWith("card.", StringComparison.Ordinal) || norm.StartsWith("cloned.", StringComparison.Ordinal))
         {
-            if (library.LiveVoice.IsReady && library.LiveVoice.GetBuiltinCards().Any(c => c.Id == resolvedId))
+            if (library.LiveVoice.IsReady && library.LiveVoice.GetBuiltinCards().Any(c => c.Id == norm))
                 return true;
-            return library.LiveVoice.GetClonedCards().Any(c => c.Id == resolvedId);
+            return library.LiveVoice.GetClonedCards().Any(c => c.Id == norm);
         }
 
-        string sysId = resolvedId.StartsWith("sys:", StringComparison.Ordinal) ? resolvedId[4..] : resolvedId;
+        string sysId = norm.StartsWith("sys:", StringComparison.Ordinal) ? norm[4..] : norm;
         var sysVoice = AvailableVoices.FirstOrDefault(v => v.Id == sysId);
         if (sysVoice is not null)
         {
