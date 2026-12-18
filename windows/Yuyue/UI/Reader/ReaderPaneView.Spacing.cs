@@ -1,3 +1,4 @@
+using System.Numerics;
 using Microsoft.UI;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
@@ -43,6 +44,9 @@ public sealed partial class ReaderPaneView
         done.Foreground = ThemeHelper.Brush(colors.T1);
         done.FontWeight = FontWeights.SemiBold;
         bool dragging = false, comparing = false;
+        var sliderRows = new List<Border>();
+        FlyoutPresenter? activePresenter = null;
+        List<(UIElement Element, Shadow? Shadow, Vector3 Translation)>? savedShadows = null;
 
         Button SmallButton(string label, FrameworkElement? icon = null)
         {
@@ -73,21 +77,72 @@ public sealed partial class ReaderPaneView
             return grid;
         }
 
-        void FocusRow(UIElement? row)
+        void FocusRow(UIElement? row, bool hideAll = false)
         {
-            bool focused = row != null;
+            bool focused = hideAll || row != null;
             foreach (var child in root.Children)
             {
-                child.Opacity = !focused || child == row ? 1 : 0;
-                child.IsHitTestVisible = !focused || child == row || comparing;
+                bool keepVisible = !focused || (!hideAll && child == row);
+                child.Opacity = keepVisible ? 1 : 0;
+                child.IsHitTestVisible = keepVisible || comparing;
+            }
+            foreach (var sliderRow in sliderRows)
+            {
+                bool activeRow = !hideAll && row == sliderRow;
+                sliderRow.Background = ThemeHelper.Brush(activeRow ? colors.Card : colors.Inset);
+                sliderRow.BorderBrush = activeRow ? ThemeHelper.Brush(colors.Line) : clear;
             }
             root.Background = focused ? clear : ThemeHelper.Brush(colors.Card);
-            for (DependencyObject? node = host; node != null; node = VisualTreeHelper.GetParent(node))
+
+            if (activePresenter is null)
             {
-                if (node is not FlyoutPresenter presenter) continue;
-                presenter.Background = root.Background;
-                presenter.BorderBrush = focused ? clear : ThemeHelper.Brush(colors.Line);
-                break;
+                for (DependencyObject? node = host; node != null; node = VisualTreeHelper.GetParent(node))
+                {
+                    if (node is FlyoutPresenter fp)
+                    {
+                        activePresenter = fp;
+                        break;
+                    }
+                }
+            }
+
+            if (activePresenter is not null)
+            {
+                activePresenter.Background = root.Background;
+                activePresenter.BorderBrush = focused ? clear : ThemeHelper.Brush(colors.Line);
+                if (focused)
+                {
+                    if (savedShadows is null)
+                    {
+                        savedShadows = [];
+                        for (DependencyObject? node = host; node != null; node = VisualTreeHelper.GetParent(node))
+                        {
+                            if (node is UIElement el && (el == activePresenter || el.Shadow is not null || el.Translation.Z > 0))
+                                savedShadows.Add((el, el.Shadow, el.Translation));
+                            if (node == activePresenter) break;
+                        }
+                    }
+                    activePresenter.IsDefaultShadowEnabled = false;
+                    foreach (var (el, _, _) in savedShadows)
+                    {
+                        el.Shadow = null;
+                        el.Translation = Vector3.Zero;
+                    }
+                }
+                else
+                {
+                    activePresenter.IsDefaultShadowEnabled = true;
+                    if (savedShadows is not null)
+                    {
+                        foreach (var (el, shadow, translation) in savedShadows)
+                        {
+                            if (el.Shadow is null && shadow is not null)
+                                el.Shadow = shadow;
+                            if (el.Translation != translation)
+                                el.Translation = translation;
+                        }
+                    }
+                }
             }
         }
 
@@ -144,9 +199,12 @@ public sealed partial class ReaderPaneView
             var title = new TextBlock { Text = L10n.T(label), FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
             var row = new Border
             {
-                Padding = new Thickness(8, 4, 8, 4), CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(8, 4, 8, 4), CornerRadius = new CornerRadius(8),
                 Background = ThemeHelper.Brush(colors.Inset),
+                BorderBrush = clear,
+                BorderThickness = new Thickness(1),
             };
+            sliderRows.Add(row);
             var control = new Grid { ColumnSpacing = 8 };
             control.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             control.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -245,12 +303,11 @@ public sealed partial class ReaderPaneView
             draft = draft with { Insets = Edges() with { SplitVertical = split, Top = n, Bottom = n } };
         });
         undo.Click += (_, _) => { draft = original; Commit(true); };
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
         void Compare(bool on)
         {
             if (comparing == on) return;
             comparing = on;
-            FocusRow(on ? compare : null);
+            FocusRow(null, hideAll: on);
             Preview(on ? original : draft);
         }
         compare.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, _) => Compare(true)), true);
@@ -261,12 +318,29 @@ public sealed partial class ReaderPaneView
         compare.LostFocus += (_, _) => Compare(false);
         root.Unloaded += (_, _) =>
         {
-            if (dragging || comparing) Preview(_settings);
+            if (dragging || comparing)
+            {
+                dragging = false;
+                comparing = false;
+                FocusRow(null);
+                Preview(_settings);
+            }
         };
         done.Click += (_, _) => close();
-        actions.Children.Add(undo);
-        actions.Children.Add(compare);
-        root.Children.Add(Row(actions, done));
+        var footer = new Grid { ColumnSpacing = 4 };
+        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        undo.HorizontalAlignment = HorizontalAlignment.Left;
+        compare.HorizontalAlignment = HorizontalAlignment.Center;
+        done.HorizontalAlignment = HorizontalAlignment.Right;
+        Grid.SetColumn(undo, 0);
+        Grid.SetColumn(compare, 1);
+        Grid.SetColumn(done, 2);
+        footer.Children.Add(undo);
+        footer.Children.Add(compare);
+        footer.Children.Add(done);
+        root.Children.Add(footer);
         Refresh();
         host.Content = root;
     }

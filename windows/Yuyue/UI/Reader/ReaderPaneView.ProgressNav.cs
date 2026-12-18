@@ -29,9 +29,10 @@ public sealed partial class ReaderPaneView
 
     // Lightweight TOC header progress refs updated in-place (never rebuilds _tocListStack)
     private Action<double, double?>? _tocProgressRefresh;
+    private Grid? _tocProgressReadoutRow;
     private TextBlock? _tocProgressReadoutText;
     private TextBlock? _tocProgressPageText;
-    private Border? _tocScrubPill;
+    private Grid? _tocScrubRow;
     private TextBlock? _tocScrubTitleText;
     private TextBlock? _tocScrubStatText;
     private double? _tocScrubbingFraction;
@@ -1241,9 +1242,10 @@ public sealed partial class ReaderPaneView
     private void ResetTocProgressHeaderRefs()
     {
         _tocProgressRefresh = null;
+        _tocProgressReadoutRow = null;
         _tocProgressReadoutText = null;
         _tocProgressPageText = null;
-        _tocScrubPill = null;
+        _tocScrubRow = null;
         _tocScrubTitleText = null;
         _tocScrubStatText = null;
         _tocScrubbingFraction = null;
@@ -1265,44 +1267,6 @@ public sealed partial class ReaderPaneView
             Spacing = 4,
             Margin = new Thickness(12, 4, 12, 8),
         };
-
-        // Compact floating preview badge visible above track ONLY while dragging
-        var scrubTitle = L10n.Skip(new TextBlock
-        {
-            FontSize = 11,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = ThemeHelper.Brush(p.T1),
-            MaxLines = 1,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-        });
-        var scrubStat = L10n.Skip(new TextBlock
-        {
-            FontSize = 10.5,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = ThemeHelper.Brush(accentCol),
-        });
-        var scrubRow = new Grid { ColumnSpacing = 6 };
-        scrubRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        scrubRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        Grid.SetColumn(scrubTitle, 0);
-        Grid.SetColumn(scrubStat, 1);
-        scrubRow.Children.Add(scrubTitle);
-        scrubRow.Children.Add(scrubStat);
-
-        var scrubPill = new Border
-        {
-            Visibility = Visibility.Collapsed,
-            CornerRadius = new CornerRadius(6),
-            Background = ThemeHelper.Brush(p.Card),
-            BorderBrush = ThemeHelper.Brush(p.Line),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(8, 4, 8, 4),
-            Child = scrubRow,
-        };
-        _tocScrubPill = scrubPill;
-        _tocScrubTitleText = scrubTitle;
-        _tocScrubStatText = scrubStat;
-        host.Children.Add(scrubPill);
 
         var (segBar, refreshSeg) = BuildSegmentedProgressBar(
             segments,
@@ -1330,8 +1294,16 @@ public sealed partial class ReaderPaneView
         _tocProgressRefresh = refreshSeg;
         host.Children.Add(segBar);
 
-        // Clickable readout row: "读到第X章 · Y% ›" (left) + "第 X / Y 页" (right)
-        var readoutRow = new Grid { ColumnSpacing = 6 };
+        // Fixed-height status slot below the scrubber so dragging swaps the live preview in-place
+        // without ever inserting content above segBar or shifting the thumb under the cursor.
+        var statusHost = new Grid { MinHeight = 20 };
+
+        // Resting clickable readout row: "读到第X章 · Y% ›" (left) + "第 X / Y 页" (right)
+        var readoutRow = new Grid
+        {
+            ColumnSpacing = 6,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
         readoutRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         readoutRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
@@ -1386,8 +1358,46 @@ public sealed partial class ReaderPaneView
         _tocProgressPageText = pageText;
         Grid.SetColumn(pageText, 1);
         readoutRow.Children.Add(pageText);
+        _tocProgressReadoutRow = readoutRow;
+        statusHost.Children.Add(readoutRow);
 
-        host.Children.Add(readoutRow);
+        // Live scrub readout layer sharing the exact same slot (toggled via Opacity for 0px layout shift)
+        var scrubTitle = L10n.Skip(new TextBlock
+        {
+            FontSize = 11,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = ThemeHelper.Brush(p.T1),
+            MaxLines = 1,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        var scrubStat = L10n.Skip(new TextBlock
+        {
+            FontSize = 10.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = ThemeHelper.Brush(accentCol),
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        var scrubRow = new Grid
+        {
+            ColumnSpacing = 6,
+            Margin = new Thickness(2, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Opacity = 0.0,
+            IsHitTestVisible = false,
+        };
+        scrubRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        scrubRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(scrubTitle, 0);
+        Grid.SetColumn(scrubStat, 1);
+        scrubRow.Children.Add(scrubTitle);
+        scrubRow.Children.Add(scrubStat);
+        _tocScrubRow = scrubRow;
+        _tocScrubTitleText = scrubTitle;
+        _tocScrubStatText = scrubStat;
+        statusHost.Children.Add(scrubRow);
+
+        host.Children.Add(statusHost);
         UpdateTocProgressHeader();
         return host;
     }
@@ -1396,19 +1406,40 @@ public sealed partial class ReaderPaneView
     {
         if (_disposed || _detail is null) return;
         if ((!_leftPaneOpen || _leftPaneTab != "toc") && _tocScrubbingFraction is null) return;
-        if (_tocProgressReadoutText is null && _tocProgressPageText is null && _tocProgressRefresh is null && _tocScrubPill is null) return;
+        if (_tocProgressReadoutText is null && _tocProgressPageText is null && _tocProgressRefresh is null && _tocScrubRow is null) return;
 
         double activeFrac = _tocScrubbingFraction ?? bookFracOverride ?? CalculateCurrentBookFraction();
         int totalPages = TotalEstimatedBookPages();
         int pageNum = ReaderProgressNavigation.EstimatedPage(activeFrac, totalPages);
         int pct = (int)Math.Round(activeFrac * 100.0);
 
-        if (_tocScrubbingFraction is null)
+        bool isScrubbing = _tocScrubbingFraction is not null;
+        if (!isScrubbing)
             _tocProgressRefresh?.Invoke(activeFrac, ReturnOriginFraction());
 
         string? chapTitle = _tocScrubbingFraction is double sf
             ? ChapterAtFraction(sf)?.Title
             : (chapTitleOverride ?? ResolveCurrentChapterTitle());
+
+        if (isScrubbing)
+        {
+            if (_tocScrubTitleText is not null && _tocScrubStatText is not null)
+            {
+                string scrubTitle = chapTitle ?? _detail.Summary.Title;
+                string scrubStat = L10n.Tr($"{pageNum} 页 · {pct}%", $"p. {pageNum} · {pct}%");
+                if (_tocScrubTitleText.Text != scrubTitle) _tocScrubTitleText.Text = scrubTitle;
+                if (_tocScrubStatText.Text != scrubStat) _tocScrubStatText.Text = scrubStat;
+            }
+            if (_tocScrubRow is not null && _tocScrubRow.Opacity != 1.0)
+                _tocScrubRow.Opacity = 1.0;
+            if (_tocProgressReadoutRow is not null)
+            {
+                if (_tocProgressReadoutRow.Opacity != 0.0) _tocProgressReadoutRow.Opacity = 0.0;
+                if (_tocProgressReadoutRow.IsHitTestVisible) _tocProgressReadoutRow.IsHitTestVisible = false;
+            }
+            return;
+        }
+
         string? compact = ReaderProgressNavigation.ExtractChapterNumber(chapTitle) ?? chapTitle;
 
         if (_tocProgressReadoutText is not null)
@@ -1434,20 +1465,12 @@ public sealed partial class ReaderPaneView
             if (_tocProgressPageText.Text != pageText)
                 _tocProgressPageText.Text = pageText;
         }
-        if (_tocScrubPill is not null && _tocScrubTitleText is not null && _tocScrubStatText is not null)
+        if (_tocScrubRow is not null && _tocScrubRow.Opacity != 0.0)
+            _tocScrubRow.Opacity = 0.0;
+        if (_tocProgressReadoutRow is not null)
         {
-            if (_tocScrubbingFraction is not null)
-            {
-                string scrubTitle = chapTitle ?? _detail.Summary.Title;
-                string scrubStat = L10n.Tr($"{pageNum} 页 · {pct}%", $"p. {pageNum} · {pct}%");
-                if (_tocScrubTitleText.Text != scrubTitle) _tocScrubTitleText.Text = scrubTitle;
-                if (_tocScrubStatText.Text != scrubStat) _tocScrubStatText.Text = scrubStat;
-                if (_tocScrubPill.Visibility != Visibility.Visible) _tocScrubPill.Visibility = Visibility.Visible;
-            }
-            else if (_tocScrubPill.Visibility != Visibility.Collapsed)
-            {
-                _tocScrubPill.Visibility = Visibility.Collapsed;
-            }
+            if (_tocProgressReadoutRow.Opacity != 1.0) _tocProgressReadoutRow.Opacity = 1.0;
+            if (!_tocProgressReadoutRow.IsHitTestVisible) _tocProgressReadoutRow.IsHitTestVisible = true;
         }
     }
 

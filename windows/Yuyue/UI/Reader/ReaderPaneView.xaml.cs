@@ -2308,11 +2308,14 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
             var nextRoot = BuildTypographyRoot();
             scroller.RequestedTheme = nextDark ? ElementTheme.Dark : ElementTheme.Light;
             scroller.Content = nextRoot;
-            if (VisualTreeHelper.GetParent(scroller) is FlyoutPresenter fp)
+            for (DependencyObject? node = scroller; node != null; node = VisualTreeHelper.GetParent(node))
             {
+                if (node is not FlyoutPresenter fp) continue;
                 fp.RequestedTheme = nextDark ? ElementTheme.Dark : ElementTheme.Light;
                 fp.Background = ThemeHelper.Brush(nextP.Card);
                 fp.BorderBrush = ThemeHelper.Brush(nextP.Line);
+                fp.IsDefaultShadowEnabled = true;
+                break;
             }
             if (prevY > 0.5)
             {
