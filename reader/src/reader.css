@@ -1130,6 +1130,7 @@ yy-glosses {
   width: 0;
   height: 0;
   z-index: 2;
+  contain: style;
   pointer-events: none;
   -webkit-user-select: none;
   user-select: none;

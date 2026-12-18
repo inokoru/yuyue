@@ -199,6 +199,7 @@ export function drawGlosses(): void {
   const cols = paged ? Math.max(1, parseInt(rootCs.getPropertyValue('--yy-cols'), 10) || 1) : 1;
   const pitch = paged ? state.W / cols : state.W || window.innerWidth;
   const out = document.createDocumentFragment();
+  const r = document.createRange();
   let lineTop = NaN;
   let lineCol = NaN;
   let lineRight = -Infinity;
@@ -209,7 +210,6 @@ export function drawGlosses(): void {
       for (let m = WORDS.exec(t.data); m; m = WORDS.exec(t.data)) {
         const gloss = glosses[m[0].toLowerCase().replace(/’/g, "'")];
         if (!gloss) continue;
-        const r = document.createRange();
         r.setStart(t, m.index);
         r.setEnd(t, m.index + m[0].length);
         const b = r.getClientRects()[0];

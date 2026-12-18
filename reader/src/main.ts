@@ -344,6 +344,12 @@ function onScroll(): void {
 
 function onScrollEnd(): void {
   if (!ready) return;
+  // In native paginated mode (Android/iOS), the host drives smooth drags & animations via
+  // repeated programmatic scrollTo() calls. Chromium fires `scrollend` on EVERY programmatic
+  // scrollTo() frame, which would otherwise run captureAnchor + computeVisibleSpans on every
+  // mid-swipe straddling frame (10,000+ Range.getClientRects calls per turn). Let the 120ms
+  // settleTimer debounce settle ONCE after the gesture/animation actually stops.
+  if (L.mode() === 'paginated' && L.paging() === 'native') return;
   if (settleTimer) clearTimeout(settleTimer);
   onSettle();
 }
@@ -436,10 +442,11 @@ const api = {
   },
   setContinuousNeighbors(previous: continuous.NeighborSpec, next: continuous.NeighborSpec): void {
     if (L.mode() !== 'scrolled') return;
-    const anchor = anchorNow();
+    const stayStart = pinnedToStart && isAtStart();
+    const anchor = stayStart ? null : anchorNow();
     const res = continuous.configure(content, previous, next);
     if (res.reparented) redrawHighlights();
-    if (res.changed) relayout(anchor, true);
+    if (res.changed) relayout(anchor, true, stayStart);
   },
   scrollToSectionEdge(edge: 'start' | 'end', carry?: number): number {
     if (L.mode() === 'paginated') {

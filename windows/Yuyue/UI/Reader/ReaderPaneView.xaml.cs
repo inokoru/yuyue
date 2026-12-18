@@ -52,6 +52,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
     private (uint Section, string? Anchor)? _pendingTocTarget;
     private long _tocNavigation;
     private int? _pendingContinuousCarry;
+    private bool _preloadedContinuousCarryApplied;
     private long _sectionNavigation;
     private string? _pendingSearchHighlight;
     private TextSpan? _pendingSourceSpan;

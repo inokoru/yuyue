@@ -275,15 +275,17 @@ function onUp(e: PointerEvent): void {
     mark: link ? null : markAt(e.clientX, e.clientY),
     word: link ? null : wordAt(e.clientX, e.clientY),
   };
-  // Touch taps fire at once unless foreign-language lookup is active (where double-tapping a
-  // sentence translates it). In step-by-sentence read-aloud mode (`data-yy-step="1"`), mouse clicks
-  // on sentences also fire immediately (0ms) so jumping between sentences has zero double-click lag.
+  // Touch taps fire at once unless foreign-language lookup is active AND the tap actually hit
+  // a word or sentence element (so tapping empty margin/line-tail turn zones in English books
+  // turns pages with 0ms lag instead of waiting DOUBLE_CLICK_MS). In step-by-sentence read-aloud
+  // mode (`data-yy-step="1"`), mouse clicks on sentences also fire immediately (0ms).
   const stepImmediate =
     root.getAttribute('data-yy-step') === '1' && d.type === 'mouse' && !translatesOnDoubleTap();
+  const deferTouchForeign = translatesOnDoubleTap() && (msg.word != null || sentenceOf(target) != null);
   if (!link && msg.sentence != null && stepImmediate) {
     post(msg);
     lastStepTap = { sentence: msg.sentence, x: e.clientX, y: e.clientY, at: now() };
-  } else if (!link && msg.sentence != null && (d.type === 'mouse' || translatesOnDoubleTap())) {
+  } else if (!link && msg.sentence != null && (d.type === 'mouse' || deferTouchForeign)) {
     const timer = window.setTimeout(() => {
       pending = null;
       if (!hasSelection()) post(msg);

@@ -372,6 +372,11 @@ public sealed class ReaderPagerHost : IDisposable
             await ConfigureContinuousNeighborsAsync(slot.Host, section);
             if (_disposed || navigation != _navigation) return;
             await slot.Host.ScrollToSectionEdgeAsync(joinAtEnd, carry);
+            if (carry is not null)
+            {
+                if (_disposed || navigation != _navigation) return;
+                await slot.Host.WaitForPaintAsync(frames: 1);
+            }
         }
         catch { }
         if (_disposed || navigation != _navigation || slot.Layout is not { } layout) return;

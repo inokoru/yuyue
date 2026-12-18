@@ -507,9 +507,6 @@ struct PhoneReaderChrome: View {
             restoreBrightness()
             RestReminderManager.shared.endSession(id: restSessionID)
         }
-        .onChange(of: model.section) { RestReminderManager.shared.recordActivity() }
-        .onChange(of: model.page) { RestReminderManager.shared.recordActivity() }
-        .onChange(of: model.sentence) { RestReminderManager.shared.recordActivity() }
         .onChange(of: brightnessFollow) { _, _ in applyBrightness(initial: false) }
         .onChange(of: readerBrightness) { _, _ in if !brightnessFollow { applyBrightness(initial: false) } }
         .onChange(of: scenePhase) { _, phase in

@@ -289,9 +289,6 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
             RestReminderManager.endSession(restSessionId)
         }
     }
-    LaunchedEffect(model.section, model.page, model.sentence) {
-        RestReminderManager.recordActivity()
-    }
     // A downloaded or added font arrived: the open sections load again, now with its @font-face.
     val fonts = WenKai.version + FontShelf.version
     val initialFonts = remember(model) { fonts }

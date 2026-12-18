@@ -316,3 +316,36 @@ test('rapid clicks on two different foreign words emit a tap on the second word 
   const [nextTap] = await waitMessages(page, 'tap');
   expect(nextTap.word?.text).toBe(words[0].text);
 });
+
+test('touch tap in foreign-book margin or blank line-tail fires immediately without 280ms double-tap delay', async ({ page }) => {
+  await open(page, 'pride/s/4.html');
+  await page.evaluate(() => window.yy.setLookup(true, true));
+  await clearMessages(page);
+
+  const gapPoint = await page.evaluate(() => {
+    // Pick a point in the gap between lines (inside body, not directly over a .s element) so
+    // sentenceAt() still finds a sentence while target.closest('.s') is null.
+    const boxes = Array.from(document.querySelectorAll('.s'))
+      .flatMap((el) => Array.from(el.getClientRects()))
+      .filter((r) => r.left >= 0 && r.right <= innerWidth && r.top >= 40 && r.bottom <= innerHeight - 40);
+    for (const r of boxes) {
+      const x = Math.min(innerWidth - 6, r.right + 12);
+      const y = r.top + r.height / 2;
+      const el = document.elementFromPoint(x, y);
+      if (el && !el.closest('.s')) return { x, y };
+    }
+    return { x: innerWidth - 6, y: Math.round(innerHeight / 2) };
+  });
+
+  const elapsed = await page.evaluate(({ x, y }) => {
+    const t0 = performance.now();
+    const target = document.elementFromPoint(x, y) || document.body;
+    target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: x, clientY: y, pointerId: 1, pointerType: 'touch', isPrimary: true }));
+    target.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: x, clientY: y, pointerId: 1, pointerType: 'touch', isPrimary: true }));
+    const msgs = ((window as unknown as { __yy?: Array<{ type: string }> }).__yy || []).filter((m) => m.type === 'tap');
+    return { count: msgs.length, ms: performance.now() - t0 };
+  }, gapPoint);
+
+  expect(elapsed.count).toBe(1);
+  expect(elapsed.ms).toBeLessThan(100);
+});

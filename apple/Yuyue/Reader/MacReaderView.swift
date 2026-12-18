@@ -502,9 +502,6 @@ struct MacReaderView: View {
                 cancelCapsuleHoverTasks()
                 RestReminderManager.shared.endSession(id: restSessionID)
             }
-            .onChange(of: model.section) { RestReminderManager.shared.recordActivity() }
-            .onChange(of: model.page) { RestReminderManager.shared.recordActivity() }
-            .onChange(of: model.sentence) { RestReminderManager.shared.recordActivity() }
             .onChange(of: panel) { _, new in
                 if DramaSynth.temporarilyUnavailable, new == .cast {
                     panel = nil

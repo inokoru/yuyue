@@ -1633,6 +1633,7 @@ final class ReaderModel {
     private func save(_ position: Position) {
         guard position != saved, !retired else { return }
         saved = position
+        RestReminderManager.shared.recordActivity()
         guard saving == nil else { return }
         saving = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(300))
@@ -1701,6 +1702,10 @@ final class ReaderModel {
 extension ReaderModel: ReaderPagerDelegate {
     func pagerMoved(_ pager: ReaderPager) {
         guard let current = pager.current, let layout = current.layout else { return }
+        let prevSection = section
+        let prevPage = page
+        let prevSentence = sentence
+        let wasOpened = opened
         if isOpening, current.isReady { isOpening = false }
         if section != current.section {
             flushReadCoverage()
@@ -1734,6 +1739,9 @@ extension ReaderModel: ReaderPagerDelegate {
             } else {
                 sentence = Int(position.sentence)
             }
+        }
+        if wasOpened, (section != prevSection || page != prevPage || sentence != prevSentence) {
+            RestReminderManager.shared.recordActivity()
         }
     }
 
@@ -1898,6 +1906,7 @@ extension ReaderModel: ReaderPagerDelegate {
     }
 
     func pagerTurnedByHand(_ pager: ReaderPager) {
+        RestReminderManager.shared.recordActivity()
         turnedByHand()
         #if os(iOS)
         if chromeShown { chromeShown = false }

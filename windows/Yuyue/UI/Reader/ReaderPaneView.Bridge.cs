@@ -141,6 +141,7 @@ public sealed partial class ReaderPaneView
         if (_pendingTocTarget is { } target && target.Section != section)
             _pendingTocTarget = null;
         _pendingContinuousCarry = continuousCarry;
+        _preloadedContinuousCarryApplied = false;
         _currentSection = section;
         _autoTurnTargetPage = null;
         _livePageTracker.Reset();
@@ -187,7 +188,8 @@ public sealed partial class ReaderPaneView
 
         DismissOverlays();
         UpdateHeaderAndStatus();
-        _pager.OpenSection(section, forceReload, joinAtEnd: _pendingEndOfSection, continuousCarry: continuousCarry);
+        bool activatedPreloaded = _pager.OpenSection(section, forceReload, joinAtEnd: _pendingEndOfSection, continuousCarry: continuousCarry);
+        _preloadedContinuousCarryApplied = activatedPreloaded && continuousCarry is not null;
         // Rebuilding the whole TOC tree here froze the UI on large books. Just move the current mark.
         SyncPinnedTocOnLocationChanged();
         if (_leftPaneOpen && _leftPaneTab == "toc") UpdateTocCurrentHighlight();
@@ -695,10 +697,15 @@ public sealed partial class ReaderPaneView
                             else if (_pendingContinuousCarry is int carry)
                             {
                                 _pendingContinuousCarry = null;
+                                bool alreadyApplied = _preloadedContinuousCarryApplied;
+                                _preloadedContinuousCarryApplied = false;
                                 bool fromEnd = _pendingEndOfSection;
                                 _pendingEndOfSection = false;
-                                await host.ScrollToSectionEdgeAsync(fromEnd, carry);
-                                if (_disposed || navigation != _sectionNavigation || host != _pager.Current) return;
+                                if (!alreadyApplied)
+                                {
+                                    await host.ScrollToSectionEdgeAsync(fromEnd, carry);
+                                    if (_disposed || navigation != _sectionNavigation || host != _pager.Current) return;
+                                }
                                 _currentSentence = await host.CurrentSentenceAsync() ?? 0;
                             }
                             else if (_pendingEndOfSection)

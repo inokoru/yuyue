@@ -937,11 +937,23 @@ extension ReaderModel {
         if detail?.summary.language.lowercased().hasPrefix("en") == true {
             pager.glosser = { section in
                 guard ForeignPrefs.glosses else { return [] }
-                let list = (try? core.glosses(bookId: bookID, section: section, level: ForeignPrefs.level, vocabOnly: ForeignPrefs.glossVocabOnly)) ?? []
-                return list.map { ["form": $0.form, "gloss": $0.gloss] }
+                let level = ForeignPrefs.level
+                let vocabOnly = ForeignPrefs.glossVocabOnly
+                return await Self.fetchGlosses(core: core, bookID: bookID, section: section, level: level, vocabOnly: vocabOnly)
             }
         }
         loadVocab()
+    }
+
+    @concurrent nonisolated private static func fetchGlosses(
+        core: YuyueCore,
+        bookID: String,
+        section: UInt32,
+        level: UInt8,
+        vocabOnly: Bool
+    ) async -> [[String: String]] {
+        let list = (try? core.glosses(bookId: bookID, section: section, level: level, vocabOnly: vocabOnly)) ?? []
+        return list.map { ["form": $0.form, "gloss": $0.gloss] }
     }
 
     /// Resolves the secondary MT target language used when translating Chinese books with a machine-translation engine.

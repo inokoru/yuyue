@@ -152,4 +152,49 @@ test.describe('visibleTextRanges & setSourceSpan', () => {
     });
     expect(occludedCount).toBe(0);
   });
+
+  test('native paginated smooth scrollTo frames do not trigger mid-turn visibleTextRanges storm', async ({ page }) => {
+    await open(page, 'pride/s/4.html');
+    await page.evaluate(() => {
+      document.documentElement.setAttribute('data-yy-paging', 'native');
+    });
+    await clearMessages(page);
+
+    const midTurn = await page.evaluate(
+      () =>
+        new Promise<{ rangeReads: number; midMessages: number }>((resolve) => {
+          let rangeReads = 0;
+          const orig = Range.prototype.getClientRects;
+          Range.prototype.getClientRects = function () {
+            rangeReads++;
+            return orig.call(this);
+          };
+          const w = window.innerWidth;
+          let frame = 0;
+          const step = () => {
+            frame++;
+            window.scrollTo(Math.round((frame / 16) * w), 0);
+            if (frame < 16) {
+              requestAnimationFrame(step);
+            } else {
+              Range.prototype.getClientRects = orig;
+              const msgs = ((window as unknown as { __yy?: Array<{ type: string }> }).__yy || []).filter(
+                (m) => m.type === 'visibleTextRanges',
+              );
+              resolve({ rangeReads, midMessages: msgs.length });
+            }
+          };
+          requestAnimationFrame(step);
+        }),
+    );
+
+    expect(midTurn.midMessages).toBe(0);
+    expect(midTurn.rangeReads).toBeLessThan(100);
+
+    // Once the turn stops, the debounced settle timer still reports the landed page's visible ranges once.
+    await page.waitForTimeout(220);
+    const settled = await messages(page, 'visibleTextRanges');
+    expect(settled.length).toBe(1);
+    expect(settled[0].spans.length).toBeGreaterThan(0);
+  });
 });

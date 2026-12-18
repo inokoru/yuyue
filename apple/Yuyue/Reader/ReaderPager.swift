@@ -155,6 +155,7 @@ final class ReaderPager: PlatformView {
     private var appliedGeometry: PageGeometry?
     private var verticalTransitioning = false
     private var continuousSwitching = false
+    private var continuousTarget: SectionPage?
     private var pendingContinuousEdge: (forward: Bool, carry: Double)?
 
     #if os(iOS)
@@ -475,16 +476,19 @@ final class ReaderPager: PlatformView {
         return urls
     }
 
+    private func continuousNeighborArgs(for section: UInt32) -> (Any, Any) {
+        let prevChain = continuousNeighborChain(from: section, forward: false)
+        let nextChain = continuousNeighborChain(from: section, forward: true)
+        return (prevChain.isEmpty ? NSNull() : prevChain, nextChain.isEmpty ? NSNull() : nextChain)
+    }
+
     private func syncContinuousNeighbors(for page: SectionPage) {
         guard page.isReady, let section = page.section else { return }
         guard mode == .scrolled else {
             page.call("yy.setContinuousNeighbors(null, null)")
             return
         }
-        let prevChain = continuousNeighborChain(from: section, forward: false)
-        let nextChain = continuousNeighborChain(from: section, forward: true)
-        let pArg: Any = prevChain.isEmpty ? NSNull() : prevChain
-        let nArg: Any = nextChain.isEmpty ? NSNull() : nextChain
+        let (pArg, nArg) = continuousNeighborArgs(for: section)
         page.call("yy.setContinuousNeighbors(p, n)", ["p": pArg, "n": nArg])
     }
 
@@ -502,7 +506,7 @@ final class ReaderPager: PlatformView {
         }
     }
 
-    private func handleContinuousEdge(forward: Bool, carry: Double) {
+    private func handleContinuousEdge(forward: Bool, carry: Double, fromOverflow: Bool = false) {
         guard !continuousSwitching, !verticalTransitioning, mode == .scrolled,
               let cur = current, let i = slots.firstIndex(where: { $0 === cur })
         else { return }
@@ -512,29 +516,102 @@ final class ReaderPager: PlatformView {
             return
         }
         let target = slots[j]
-        guard target.isReady else {
+        guard target.isReady, let targetSection = target.section else {
             pendingContinuousEdge = (forward, carry)
             return
         }
         pendingContinuousEdge = nil
         continuousSwitching = true
+        continuousTarget = target
         let edge = forward ? "start" : "end"
+        let (pArg, nArg) = continuousNeighborArgs(for: targetSection)
         Task { [weak self] in
             guard let self else { return }
-            let overflow = (await target.ask("yy.scrollToSectionEdge(e, c)", ["e": edge, "c": carry]) as? Int) ?? 0
-            guard self.current === cur, self.mode == .scrolled,
-                  let idx = self.slots.firstIndex(where: { $0 === target })
-            else {
-                self.continuousSwitching = false
-                return
+            var swapped = false
+            defer {
+                if !swapped {
+                    if self.continuousTarget === target {
+                        self.continuousTarget = nil
+                        self.continuousSwitching = false
+                    }
+                    #if os(iOS)
+                    if self.slots.contains(where: { $0 === target }) { self.arrange() }
+                    #else
+                    if target !== self.current { target.webView.isHidden = true }
+                    #endif
+                }
             }
+
+            // Freeze outgoing momentum immediately and read its exact stopped carry offset
+            // so the incoming chapter lands pixel-aligned with the visible preview.
             #if os(iOS)
             let oldScroll = cur.webView.scrollView
             oldScroll.panGestureRecognizer.isEnabled = false
             oldScroll.panGestureRecognizer.isEnabled = true
+            oldScroll.setContentOffset(oldScroll.contentOffset, animated: false)
+            #endif
+            let effectiveCarry: Double
+            if !fromOverflow {
+                let diffExpr = forward ? "y - fe" : "s - y"
+                let liveCarryJS = """
+                    (function(){
+                        var ch = document.getElementById('yy-continuous-chapter');
+                        if (!ch) return -1;
+                        var s = ch.offsetTop, e = s + ch.offsetHeight;
+                        var se = document.scrollingElement, maxY = (se ? se.scrollHeight : 0) - window.innerHeight;
+                        var y = window.scrollY, fe = maxY > s ? Math.min(e, maxY) : e;
+                        return Math.max(0, Math.round(\(diffExpr)));
+                    })()
+                    """
+                let live = (await cur.ask(liveCarryJS) as? Int) ?? -1
+                effectiveCarry = live >= 0 ? max(carry, Double(live)) : carry
+            } else {
+                effectiveCarry = carry
+            }
+            guard self.current === cur, self.continuousTarget === target, self.mode == .scrolled,
+                  self.slots.contains(where: { $0 === target })
+            else { return }
+
+            // Stage the incoming WebView directly behind the visible outgoing WebView so WebKit
+            // lays out and rasterizes its scrolled frame while cur masks the seam.
+            #if os(iOS)
+            target.webView.frame = cur.webView.frame
+            self.outer.insertSubview(target.webView, belowSubview: cur.webView)
+            #else
+            target.webView.frame = self.bounds
+            self.addSubview(target.webView, positioned: .below, relativeTo: cur.webView)
+            target.webView.isHidden = false
+            #endif
+
+            // Mount continuous neighbors and position target in ONE synchronous JS turn before
+            // revealing it, preventing a post-swap 100vh reparent/relayout flash.
+            let prepJS = "(function(){ yy.setContinuousNeighbors(p, n); return yy.scrollToSectionEdge(e, c); })()"
+            let overflow = (await target.ask(prepJS, ["p": pArg, "n": nArg, "e": edge, "c": effectiveCarry]) as? Int) ?? 0
+            guard self.current === cur, self.continuousTarget === target, self.mode == .scrolled,
+                  self.slots.contains(where: { $0 === target })
+            else { return }
+
+            _ = await target.ask("""
+                new Promise(resolve => {
+                    const fallback = setTimeout(() => resolve(0), 120);
+                    requestAnimationFrame(() => requestAnimationFrame(() => {
+                        clearTimeout(fallback);
+                        resolve(0);
+                    }));
+                })
+                """)
+            guard self.current === cur, self.continuousTarget === target, self.mode == .scrolled,
+                  let idx = self.slots.firstIndex(where: { $0 === target })
+            else { return }
+
+            swapped = true
+            self.continuousTarget = nil
+            #if os(iOS)
             self.current = target
             self.arranging = true
-            self.outer.contentOffset = CGPoint(x: CGFloat(idx) * self.bounds.width, y: 0)
+            let w = self.bounds.width, h = self.bounds.height
+            target.webView.frame = CGRect(x: CGFloat(idx) * w, y: 0, width: w, height: h)
+            self.outer.contentOffset = CGPoint(x: CGFloat(idx) * w, y: 0)
             self.arranging = false
             self.barsLastY = target.webView.scrollView.contentOffset.y
             self.barsTravel = 0
@@ -548,7 +625,7 @@ final class ReaderPager: PlatformView {
             #endif
             self.continuousSwitching = false
             if overflow > 0 {
-                self.handleContinuousEdge(forward: forward, carry: Double(overflow))
+                self.handleContinuousEdge(forward: forward, carry: Double(overflow), fromOverflow: true)
             }
         }
     }
@@ -556,7 +633,7 @@ final class ReaderPager: PlatformView {
     /// Puts a neighbour on the page that joins the current section: its last page when it comes
     /// before, its first when it comes after. Turning or swiping into it then arrives there.
     private func join(_ page: SectionPage) {
-        guard page !== current, page.isReady,
+        guard page !== current, page !== continuousTarget, page.isReady,
               let i = slots.firstIndex(where: { $0 === page }),
               let c = slots.firstIndex(where: { $0 === current })
         else { return }
@@ -1423,8 +1500,10 @@ final class ReaderPager: PlatformView {
     private var inFlight: Set<UInt32> = []
 
     /// 难词注释: the harder words of a section and their meanings, from the core.
-    var glosser: ((UInt32) -> [[String: String]])?
+    var glosser: ((UInt32) async -> [[String: String]])?
     private var glossed: [UInt32: [[String: String]]] = [:]
+    private var glossing: Set<UInt32> = []
+    private var glossRevision = 0
 
     func displayedGloss(for word: String, section: UInt32) -> String? {
         guard !glossesHidden else { return nil }
@@ -1435,7 +1514,9 @@ final class ReaderPager: PlatformView {
     /// The level or the 生词本 changed: work the meanings out again.
     func refreshGlosses() {
         guard glosser != nil else { return }
+        glossRevision += 1
         glossed = [:]
+        glossing = []
         slots.forEach(sendGlosses)
     }
 
@@ -1447,9 +1528,21 @@ final class ReaderPager: PlatformView {
         ]
         page.call("yy.applySettings(s)", ["s": glossStyle])
         if glossesHidden { return page.call("yy.setGlosses(null)") }
-        let list = glossed[section] ?? glosser(section)
-        glossed[section] = list
-        page.call("yy.setGlosses(g)", ["g": list])
+        if let cached = glossed[section] {
+            return page.call("yy.setGlosses(g)", ["g": cached])
+        }
+        guard glossing.insert(section).inserted else { return }
+        let rev = glossRevision
+        Task { [weak self] in
+            let list = await glosser(section)
+            guard let self, rev == self.glossRevision else { return }
+            self.glossing.remove(section)
+            self.glossed[section] = list
+            guard !self.glossesHidden else { return }
+            for slot in self.slots where slot.section == section {
+                slot.call("yy.setGlosses(g)", ["g": list])
+            }
+        }
     }
 
     func setVocab(_ words: [String]) {
@@ -1849,6 +1942,7 @@ final class ReaderPager: PlatformView {
         verticalTransitioning = false
         pendingContinuousEdge = nil
         continuousSwitching = false
+        continuousTarget = nil
         #if os(iOS)
         pullEdge = nil
         pullArmed = false

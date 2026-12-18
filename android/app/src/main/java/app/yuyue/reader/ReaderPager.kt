@@ -30,12 +30,14 @@ import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import uniffi.yuyue_core.LayoutMode
 import uniffi.yuyue_core.PageGeometry
 import uniffi.yuyue_core.Paging
 import uniffi.yuyue_core.Position
 import uniffi.yuyue_core.YuyueCore
+import kotlin.coroutines.resume
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.floor
@@ -215,6 +217,7 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
 
     // Cover transition overlay (single recycled viewport snapshot + trailing edge shadow).
     private var coverBitmap: android.graphics.Bitmap? = null
+    private var coverDrawable: android.graphics.drawable.BitmapDrawable? = null
     private var coverActive = false
     private var coverForward = true
     private var coverFromPos = 0f
@@ -233,6 +236,8 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         visibility = View.GONE
         isClickable = false
         isFocusable = false
+        outlineProvider = null
+        translationZ = Z_COVER_OVER
     }
     private val coverShadowDrawable = GradientDrawable(
         GradientDrawable.Orientation.LEFT_RIGHT,
@@ -243,6 +248,8 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         visibility = View.GONE
         isClickable = false
         isFocusable = false
+        outlineProvider = null
+        translationZ = Z_COVER_SHADOW
     }
 
     // Realistic page-curl overlay (recycled bitmaps + single-slot backward cache).
@@ -265,13 +272,18 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
     private var curlProgress = 0f
     private var curlTouchPoint = CurlPt(0f, 0f)
     private var dragStartY = 0f
-    private val curlView = PageCurlView(context)
+    private val curlView = PageCurlView(context).apply {
+        outlineProvider = null
+        translationZ = Z_CURL_VIEW
+    }
     /** Solid paper-colored mask shown while a freshly loaded section jumps to its target,
      *  keeping every WebView at alpha=1 so Android never skips drawing/painting Chromium. */
     private val loadingCurtain = BookOpeningCurtain(context).apply {
         visibility = View.GONE
         isClickable = false
         isFocusable = false
+        outlineProvider = null
+        translationZ = Z_LOADING_CURTAIN
     }
     private var curtainWatchdog: Job? = null
     private var firstPageReady = false
@@ -293,6 +305,8 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
     private var pullArmed = false
     private var verticalTransitioning = false
     private var continuousSwitching = false
+    private var continuousTarget: SectionPage? = null
+    private var continuousPaintToken = 0L
     private var pendingContinuousEdge: Pair<Boolean, Int>? = null
 
     private val pullCueBg = GradientDrawable()
@@ -325,6 +339,8 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         visibility = View.GONE
         isClickable = false
         isFocusable = false
+        outlineProvider = null
+        translationZ = Z_PULL_CUE
     }
 
     init {
@@ -407,8 +423,7 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         loadingCurtain.setBackgroundColor(background)
         loadingCurtain.visibility = View.VISIBLE
         if (!firstPageReady) loadingCurtain.showBook()
-        bringChildToFront(loadingCurtain)
-        bringChildToFront(pullCue)
+        loadingCurtain.translationZ = Z_LOADING_CURTAIN
         curtainWatchdog = scope.launch {
             // Give the first document's WebView startup time. Later jumps keep the short fallback.
             delay(if (firstPageReady) 1500L else 6000L)
@@ -577,6 +592,14 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         return urls
     }
 
+    private fun continuousNeighborArgs(section: Int): Pair<String, String> {
+        val prevChain = continuousNeighborChain(section, forward = false)
+        val nextChain = continuousNeighborChain(section, forward = true)
+        val pArg = if (prevChain.isEmpty()) "null" else "[${prevChain.joinToString(",")}]"
+        val nArg = if (nextChain.isEmpty()) "null" else "[${nextChain.joinToString(",")}]"
+        return pArg to nArg
+    }
+
     private fun syncContinuousNeighbors(page: SectionPage) {
         if (!page.isReady) return
         val section = page.section ?: return
@@ -584,33 +607,113 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
             page.call("yy.setContinuousNeighbors(null, null)")
             return
         }
-        val prevChain = continuousNeighborChain(section, forward = false)
-        val nextChain = continuousNeighborChain(section, forward = true)
-        val pArg = if (prevChain.isEmpty()) "null" else "[${prevChain.joinToString(",")}]"
-        val nArg = if (nextChain.isEmpty()) "null" else "[${nextChain.joinToString(",")}]"
+        val (pArg, nArg) = continuousNeighborArgs(section)
         page.call("yy.setContinuousNeighbors($pArg, $nArg)")
     }
 
-    private fun handleContinuousEdge(forward: Boolean, carry: Int) {
+    private suspend fun awaitVisualPaint(view: ReaderWebView) = suspendCancellableCoroutine<Unit> { cont ->
+        if (closed) {
+            cont.resume(Unit)
+            return@suspendCancellableCoroutine
+        }
+        var finished = false
+        val reqId = ++continuousPaintToken
+        val fallback = Runnable {
+            if (!finished && cont.isActive) {
+                finished = true
+                cont.resume(Unit)
+            }
+        }
+        fun finish() {
+            if (finished) return
+            finished = true
+            removeCallbacks(fallback)
+            if (cont.isActive) cont.resume(Unit)
+        }
+        cont.invokeOnCancellation {
+            finished = true
+            removeCallbacks(fallback)
+        }
+        postDelayed(fallback, CONTINUOUS_PAINT_FALLBACK_MS)
+        view.invalidate()
+        runCatching {
+            view.postVisualStateCallback(reqId, object : android.webkit.WebView.VisualStateCallback() {
+                override fun onComplete(requestId: Long) {
+                    if (finished || requestId != reqId || closed) return
+                    view.invalidate()
+                    postOnAnimation { finish() }
+                }
+            })
+        }.onFailure {
+            finish()
+        }
+    }
+
+    private fun handleContinuousEdge(forward: Boolean, carry: Int, fromOverflow: Boolean = false) {
         if (continuousSwitching || verticalTransitioning || mode != LayoutMode.SCROLLED) return
         val cur = current ?: return
         val target = (if (forward) nextSlot else previousSlot) ?: return
+        val targetSection = target.section ?: return
         if (!target.isReady) {
             pendingContinuousEdge = forward to carry
             return
         }
         pendingContinuousEdge = null
         continuousSwitching = true
+        continuousTarget = target
         val edge = if (forward) "start" else "end"
+        val (pArg, nArg) = continuousNeighborArgs(targetSection)
         scope.launch {
             var overflow = 0
             var swapped = false
             try {
-                overflow = (target.ask("yy.scrollToSectionEdge('$edge', $carry)") as? Number)?.toInt() ?: 0
-                if (current !== cur || mode != LayoutMode.SCROLLED) return@launch
-                if (target !== (if (forward) nextSlot else previousSlot)) return@launch
+                // Stop active scroll/momentum on the outgoing WebView first, then read its
+                // exact stopped carry offset so target lands pixel-aligned with the visible preview.
                 cur.webView.cancelTouch()
                 cur.webView.flingScroll(0, 0)
+                val effectiveCarry = if (!fromOverflow) {
+                    val liveCarryExpr = "(function(){" +
+                        "var ch=document.getElementById('yy-continuous-chapter');" +
+                        "if(!ch)return -1;" +
+                        "var s=ch.offsetTop,e=s+ch.offsetHeight;" +
+                        "var se=document.scrollingElement,maxY=(se?se.scrollHeight:0)-window.innerHeight;" +
+                        "var y=window.scrollY,fe=maxY>s?Math.min(e,maxY):e;" +
+                        "return Math.max(0,Math.round(${if (forward) "y-fe" else "s-y"}));" +
+                        "})()"
+                    val live = (cur.ask(liveCarryExpr) as? Number)?.toInt() ?: -1
+                    if (live >= 0) maxOf(carry, live) else carry
+                } else {
+                    carry
+                }
+                if (closed || current !== cur || continuousTarget !== target || mode != LayoutMode.SCROLLED) return@launch
+                if (target !== (if (forward) nextSlot else previousSlot)) return@launch
+
+                // Stage the incoming WebView directly behind the visible outgoing WebView (which
+                // is already painting the seamless preview of the incoming chapter) so Chromium
+                // actively lays out and GPU-rasterizes its tiles before we swap Z-order.
+                target.webView.visibility = View.VISIBLE
+                target.webView.translationX = 0f
+                target.webView.translationY = 0f
+                cur.webView.translationZ = Z_COVER_OVER
+                target.webView.translationZ = Z_ACTIVE_PAGE
+
+                // Mount continuous neighbors and position the target chapter in ONE synchronous JS
+                // turn before revealing it, eliminating the post-swap 100vh reparent/relayout flash.
+                val prepExpr = "(function(){" +
+                    "yy.setContinuousNeighbors($pArg,$nArg);" +
+                    "return yy.scrollToSectionEdge('$edge',$effectiveCarry);" +
+                    "})()"
+                overflow = (target.ask(prepExpr) as? Number)?.toInt() ?: 0
+                if (closed || current !== cur || continuousTarget !== target || mode != LayoutMode.SCROLLED) return@launch
+                if (target !== (if (forward) nextSlot else previousSlot)) return@launch
+
+                // Wait for Chromium to commit & rasterize the positioned destination frame while
+                // `cur` still masks the seam seamlessly on top.
+                awaitVisualPaint(target.webView)
+                if (closed || current !== cur || continuousTarget !== target || mode != LayoutMode.SCROLLED) return@launch
+                if (target !== (if (forward) nextSlot else previousSlot)) return@launch
+
+                continuousTarget = null
                 pinnedPosition = null
                 current = target
                 val last = maxOf(0, (target.layout?.pageCount ?: 1) - 1)
@@ -622,10 +725,16 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
                 listener?.moved(this@ReaderPager)
                 swapped = true
             } finally {
-                continuousSwitching = false
+                if (continuousTarget === target) {
+                    continuousTarget = null
+                    continuousSwitching = false
+                } else if (swapped) {
+                    continuousSwitching = false
+                }
+                if (!swapped && !closed) render()
             }
             if (swapped && overflow > 0) {
-                handleContinuousEdge(forward = forward, carry = overflow)
+                handleContinuousEdge(forward = forward, carry = overflow, fromOverflow = true)
             }
         }
     }
@@ -647,9 +756,9 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
                 }
             }
             it.onRendererGone = ::handleRendererGone
+            it.webView.outlineProvider = null
+            it.webView.translationZ = Z_OFFSCREEN_PAGE
             addView(it.webView, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-            bringChildToFront(loadingCurtain)
-            bringChildToFront(pullCue)
             it.webView.scrolled = { dy -> trackBars(it, dy) }
         }
         p.webView.translationY = 0f
@@ -745,6 +854,7 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
     /** Puts every slot where `position` says. */
     private fun render() {
         val cur = current ?: return
+        val stagedContinuous = continuousTarget
         val w = width.toFloat()
         val n = (cur.layout?.pageCount ?: 1)
         val inside = position.coerceIn(0f, (n - 1).toFloat())
@@ -753,24 +863,40 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         if (paged) scrollToPageOffset(cur, inside)
         cur.webView.translationX = if (isVertical) (position - inside) * w else (inside - position) * w
         if (!pulling && !verticalTransitioning) cur.webView.translationY = 0f
+        cur.webView.translationZ = if (stagedContinuous != null) Z_COVER_OVER else Z_ACTIVE_PAGE
         // Park neighbours just outside the viewport. Their transforms only change during a
         // chapter crossing, even when the current WebView scrolls on every animation frame.
         val previous = previousSlot
         val next = nextSlot
         previous?.let { prev ->
-            val last = (prev.layout?.pageCount ?: 1) - 1
-            if (paged) scrollToPageOffset(prev, last.toFloat())
-            prev.webView.translationX = if (isVertical) (1f + position).coerceAtMost(1f) * w else (-1 - position).coerceAtLeast(-1f) * w
-            if (!verticalTransitioning) prev.webView.translationY = 0f
+            if (prev === stagedContinuous) {
+                prev.webView.translationX = 0f
+                prev.webView.translationY = 0f
+                prev.webView.translationZ = Z_ACTIVE_PAGE
+            } else {
+                val last = (prev.layout?.pageCount ?: 1) - 1
+                if (paged) scrollToPageOffset(prev, last.toFloat())
+                prev.webView.translationX = if (isVertical) (1f + position).coerceAtMost(1f) * w else (-1 - position).coerceAtLeast(-1f) * w
+                if (!verticalTransitioning) prev.webView.translationY = 0f
+                prev.webView.translationZ = Z_ACTIVE_UNDER
+            }
         }
         next?.let { nx ->
-            if (paged) scrollToPageOffset(nx, 0f)
-            nx.webView.translationX = if (isVertical) (position - n).coerceAtLeast(-1f) * w else (n - position).coerceAtMost(1f) * w
-            if (!verticalTransitioning) nx.webView.translationY = 0f
+            if (nx === stagedContinuous) {
+                nx.webView.translationX = 0f
+                nx.webView.translationY = 0f
+                nx.webView.translationZ = Z_ACTIVE_PAGE
+            } else {
+                if (paged) scrollToPageOffset(nx, 0f)
+                nx.webView.translationX = if (isVertical) (position - n).coerceAtLeast(-1f) * w else (n - position).coerceAtMost(1f) * w
+                if (!verticalTransitioning) nx.webView.translationY = 0f
+                nx.webView.translationZ = Z_ACTIVE_UNDER
+            }
         }
         for (s in slots) if (s !== cur && s !== previous && s !== next) {
             s.webView.translationX = 10f * w
             s.webView.translationY = 0f
+            s.webView.translationZ = Z_OFFSCREEN_PAGE
         }
     }
 
@@ -949,32 +1075,24 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
             landed()
             return
         }
-        // Critically damped spring x(t) = to + (d0 + (v0 + omega * d0) * t) * exp(-omega * t).
-        // Raise omega >= -v0/d0 on fast toward-target flings so x(t) never overshoots into a neighbour slot.
-        val v0 = if (d0 < 0f) initialVelocity.coerceIn(0f, 25f) else initialVelocity.coerceIn(-25f, 0f)
-        val omega = maxOf(18f, if (v0 * d0 < 0f) -v0 / d0 else 18f)
-        val c2 = v0 + omega * d0
-        var totalSec = 0.32f
-        for (ms in 120..360 step 10) {
-            val t = ms / 1000f
-            if (abs((d0 + c2 * t) * exp(-omega * t)) < 0.001f) {
-                totalSec = t
-                break
-            }
-        }
-        val anim = ValueAnimator.ofFloat(0f, totalSec).apply {
-            duration = (totalSec * 1000f).roundToInt().toLong()
+        val spring = PagerSettleMath.createSpring(
+            start = position,
+            target = to,
+            initialVelocity = initialVelocity,
+            maxVelocity = 25f,
+            minSec = 0.14f,
+            maxSec = 0.28f,
+        )
+        val anim = ValueAnimator.ofFloat(0f, spring.totalSec).apply {
+            duration = (spring.totalSec * 1000f).roundToInt().toLong()
             interpolator = LinearInterpolator()
             addUpdateListener {
-                val t = it.animatedValue as Float
-                position = to + (d0 + c2 * t) * exp(-omega * t)
+                position = spring.sample(it.animatedValue as Float)
                 render()
             }
             addListener(object : android.animation.AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animation: android.animation.Animator) {
                     if (animator === animation) {
-                        // Critically damped decay stops slightly short of `to` at `totalSec`; snap exact
-                        // so forward chapter crossings (`to == pageCount`) always commit to `nextSlot`.
                         position = to
                         landed()
                     }
@@ -1051,9 +1169,18 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
 
     private fun bringInstantHoldToFront() {
         if (!instantHoldActive) return
-        bringChildToFront(coverOverlay)
-        if (loadingCurtain.visibility == View.VISIBLE) bringChildToFront(loadingCurtain)
-        bringChildToFront(pullCue)
+        coverOverlay.translationZ = Z_INSTANT_HOLD
+    }
+
+    private fun presentCoverSnapshot(bmp: android.graphics.Bitmap) {
+        val existing = coverDrawable
+        if (existing != null && existing.bitmap === bmp) {
+            coverOverlay.invalidate()
+        } else {
+            val fresh = android.graphics.drawable.BitmapDrawable(resources, bmp)
+            coverDrawable = fresh
+            coverOverlay.setImageDrawable(fresh)
+        }
     }
 
     private fun beginInstantHoldSnapshot(): Boolean {
@@ -1064,7 +1191,7 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         }
         val bmp = captureCurrentPage() ?: return false
         coverShadow.visibility = View.GONE
-        coverOverlay.setImageBitmap(bmp)
+        presentCoverSnapshot(bmp)
         coverOverlay.translationX = 0f
         coverOverlay.translationY = 0f
         coverOverlay.alpha = 1f
@@ -1146,8 +1273,12 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         val bmp = if (existing != null && !existing.isRecycled && existing.width == width && existing.height == height) {
             existing
         } else {
+            coverOverlay.setImageDrawable(null)
+            coverDrawable = null
             existing?.recycle()
-            runCatching { android.graphics.Bitmap.createBitmap(width, height, android.graphics.Bitmap.Config.ARGB_8888) }.getOrNull()
+            // Page capture is fully opaque (filled with paper background first); RGB_565 halves
+            // memory & GPU texture upload bandwidth on high-DPI displays without blurring text.
+            runCatching { android.graphics.Bitmap.createBitmap(width, height, android.graphics.Bitmap.Config.RGB_565) }.getOrNull()
         } ?: return null
         coverBitmap = bmp
         return runCatching {
@@ -1178,12 +1309,13 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         coverFromPos = cur.page.toFloat()
         coverTargetPos = target.toFloat()
         coverProgress = 0f
-        coverOverlay.setImageBitmap(bmp)
+        presentCoverSnapshot(bmp)
 
         val w = width.toFloat()
         for (s in slots) {
             s.webView.translationX = 10f * w
             s.webView.translationY = 0f
+            s.webView.translationZ = Z_OFFSCREEN_PAGE
         }
 
         val slide = coverUsesSlide
@@ -1198,10 +1330,8 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
                 destView = nx.webView
             }
             destView.translationX = if (slide) -w else 0f
-            bringChildToFront(destView)
-            bringChildToFront(coverOverlay)
-            if (!slide) bringChildToFront(coverShadow)
-            bringChildToFront(pullCue)
+            destView.translationZ = Z_ACTIVE_PAGE
+            coverOverlay.translationZ = Z_COVER_OVER
             coverTargetWebView = if (slide) destView else null
         } else {
             val incoming: View
@@ -1214,10 +1344,8 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
                 scrollToPageOffset(prev, last.toFloat())
                 incoming = prev.webView
             }
-            bringChildToFront(coverOverlay)
-            bringChildToFront(incoming)
-            if (!slide) bringChildToFront(coverShadow)
-            bringChildToFront(pullCue)
+            coverOverlay.translationZ = if (slide) Z_COVER_OVER else Z_ACTIVE_UNDER
+            incoming.translationZ = Z_ACTIVE_PAGE
             coverTargetWebView = incoming
         }
 
@@ -1230,6 +1358,7 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
             } else {
                 GradientDrawable.Orientation.LEFT_RIGHT
             }
+            coverShadow.translationZ = Z_COVER_SHADOW
             coverShadow.visibility = View.VISIBLE
         }
         renderCover(0f)
@@ -1288,23 +1417,19 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
             finishCover(commit)
             return
         }
-        val v0 = if (d0 < 0f) initialVelocity.coerceIn(0f, 20f) else initialVelocity.coerceIn(-20f, 0f)
-        val omega = maxOf(18f, if (v0 * d0 < 0f) -v0 / d0 else 18f)
-        val c2 = v0 + omega * d0
-        var totalSec = 0.28f
-        for (ms in 110..340 step 10) {
-            val t = ms / 1000f
-            if (abs((d0 + c2 * t) * exp(-omega * t)) < 0.001f) {
-                totalSec = t
-                break
-            }
-        }
-        val anim = ValueAnimator.ofFloat(0f, totalSec).apply {
-            duration = (totalSec * 1000f).roundToInt().toLong()
+        val spring = PagerSettleMath.createSpring(
+            start = coverProgress,
+            target = target,
+            initialVelocity = initialVelocity,
+            maxVelocity = 20f,
+            minSec = 0.12f,
+            maxSec = 0.26f,
+        )
+        val anim = ValueAnimator.ofFloat(0f, spring.totalSec).apply {
+            duration = (spring.totalSec * 1000f).roundToInt().toLong()
             interpolator = LinearInterpolator()
             addUpdateListener {
-                val t = it.animatedValue as Float
-                renderCover(target + (d0 + c2 * t) * exp(-omega * t))
+                renderCover(spring.sample(it.animatedValue as Float))
             }
             addListener(object : android.animation.AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animation: android.animation.Animator) {
@@ -1401,6 +1526,7 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
             for (s in slots) {
                 s.webView.translationX = 10f * w
                 s.webView.translationY = 0f
+                s.webView.translationZ = Z_OFFSCREEN_PAGE
             }
             val destView: View
             val destScrollX: Int
@@ -1415,9 +1541,8 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
                 destView = nx.webView
             }
             destView.translationX = 0f
-            bringChildToFront(destView)
-            bringChildToFront(curlView)
-            bringChildToFront(pullCue)
+            destView.translationZ = Z_ACTIVE_PAGE
+            curlView.translationZ = Z_CURL_VIEW
 
             val backBmp: android.graphics.Bitmap? = if (twoPage) {
                 val b = obtainReusableBitmap(curlBackBitmap)
@@ -1487,11 +1612,11 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
             for (s in slots) {
                 s.webView.translationX = 10f * w
                 s.webView.translationY = 0f
+                s.webView.translationZ = Z_OFFSCREEN_PAGE
             }
             destView.translationX = 0f
-            bringChildToFront(destView)
-            bringChildToFront(curlView)
-            bringChildToFront(pullCue)
+            destView.translationZ = Z_ACTIVE_PAGE
+            curlView.translationZ = Z_CURL_VIEW
 
             curlActive = true
             curlForward = false
@@ -2136,7 +2261,7 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         val wantVis = if (progress > 0.01f) View.VISIBLE else View.GONE
         if (pullCue.visibility != wantVis) {
             pullCue.visibility = wantVis
-            if (wantVis == View.VISIBLE) bringChildToFront(pullCue)
+            if (wantVis == View.VISIBLE) pullCue.translationZ = Z_PULL_CUE
         }
         pullCue.alpha = progress
     }
@@ -2210,7 +2335,9 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         target.webView.visibility = View.VISIBLE
         target.webView.translationX = 0f
         target.webView.translationY = startTargetY
+        target.webView.translationZ = Z_ACTIVE_PAGE
         cur.webView.translationY = startCurY
+        cur.webView.translationZ = Z_ACTIVE_UNDER
         verticalAnimator?.let { verticalAnimator = null; it.cancel() }
         val anim = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 260
@@ -2236,6 +2363,7 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         verticalAnimator?.let { verticalAnimator = null; it.cancel() }
         verticalTransitioning = false
         continuousSwitching = false
+        continuousTarget = null
         pendingContinuousEdge = null
         pulling = false
         pullDir = 0
@@ -2283,16 +2411,23 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
                             rendererCrashRetries = 0
                             hideLoadingCurtain()
                             if (shown || m.type == "layout") cancelInstantHold(flushMoved = false)
-                            position = page.page.toFloat()
+                            if (shown || (!dragging && animator == null && !coverActive && !curlActive)) {
+                                position = page.page.toFloat()
+                                render()
+                            }
                             if (shown || m.type == "layout") listener?.moved(this@ReaderPager)
                             if (slots.size == 1) loadNeighbours()
                             else if (mode == LayoutMode.SCROLLED) syncContinuousNeighbors(page)
                         }
                     } else if (mode == LayoutMode.SCROLLED && page.isReady) {
-                        if (page === previousSlot) page.call("yy.scrollToSectionEdge('end')")
-                        else if (page === nextSlot) page.call("yy.scrollToSectionEdge('start')")
+                        if (page !== continuousTarget) {
+                            if (page === previousSlot) page.call("yy.scrollToSectionEdge('end')")
+                            else if (page === nextSlot) page.call("yy.scrollToSectionEdge('start')")
+                        }
+                        render()
+                    } else {
+                        render()
                     }
-                    render()
                     val pendingEdge = pendingContinuousEdge
                     if (pendingEdge != null && mode == LayoutMode.SCROLLED && page.isReady &&
                         ((pendingEdge.first && page === nextSlot) || (!pendingEdge.first && page === previousSlot))
@@ -2933,6 +3068,8 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         verticalAnimator?.cancel()
         cancelCover()
         cancelCurl()
+        coverOverlay.setImageDrawable(null)
+        coverDrawable = null
         coverBitmap?.recycle()
         coverBitmap = null
         curlBitmap?.recycle()
@@ -2949,6 +3086,19 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         slots.clear()
         spare.clear()
         toDestroy.forEach { it.destroy() }
+    }
+
+    private companion object {
+        const val Z_OFFSCREEN_PAGE = 0f
+        const val Z_ACTIVE_UNDER = 1f
+        const val Z_ACTIVE_PAGE = 2f
+        const val Z_COVER_OVER = 3f
+        const val Z_COVER_SHADOW = 4f
+        const val Z_CURL_VIEW = 5f
+        const val Z_INSTANT_HOLD = 6f
+        const val Z_LOADING_CURTAIN = 7f
+        const val Z_PULL_CUE = 8f
+        const val CONTINUOUS_PAINT_FALLBACK_MS = 180L
     }
 }
 
@@ -3041,12 +3191,60 @@ internal object RendererRecoveryPolicy {
         attemptsSoFar < maxRetries
 }
 
-/** Pure landing resolver for paginated horizontal strip settles (unit-tested on JVM). */
+/** Pure landing resolver & exact-endpoint settle spring for paginated horizontal turns (unit-tested on JVM). */
 internal object PagerSettleMath {
     sealed interface Landing {
         data object PreviousSection : Landing
         data object NextSection : Landing
         data class Page(val page: Int) : Landing
+    }
+
+    /** Critically damped spring normalized with a cubic end-closure term so `sample(0) == start`,
+     *  `sample'(0) == initialVelocity`, the path is strictly monotonic without overshoot, and
+     *  `sample(totalSec) == target` with zero pixel snap at animation end. */
+    class SettleSpring(
+        val target: Float,
+        val d0: Float,
+        val v0: Float,
+        val omega: Float,
+        val totalSec: Float,
+    ) {
+        private val c2 = v0 + omega * d0
+        private val endResidual = (d0 + c2 * totalSec) * exp(-omega * totalSec)
+
+        fun sample(tSec: Float): Float {
+            if (totalSec <= 0f || tSec >= totalSec) return target
+            val t = tSec.coerceAtLeast(0f)
+            val raw = (d0 + c2 * t) * exp(-omega * t)
+            val u = t / totalSec
+            return target + raw - (u * u * u) * endResidual
+        }
+    }
+
+    fun createSpring(
+        start: Float,
+        target: Float,
+        initialVelocity: Float,
+        maxVelocity: Float = 25f,
+        minSec: Float = 0.14f,
+        maxSec: Float = 0.28f,
+        minOmega: Float = 22f,
+    ): SettleSpring {
+        val d0 = start - target
+        val v0 = if (d0 < 0f) initialVelocity.coerceIn(0f, maxVelocity) else initialVelocity.coerceIn(-maxVelocity, 0f)
+        val omega = maxOf(minOmega, if (v0 * d0 < 0f) -v0 / d0 else minOmega)
+        val c2 = v0 + omega * d0
+        val minMs = (minSec * 1000f).roundToInt()
+        val maxMs = maxOf(minMs, (maxSec * 1000f).roundToInt())
+        var totalSec = maxSec
+        for (ms in minMs..maxMs step 10) {
+            val t = ms / 1000f
+            if (abs((d0 + c2 * t) * exp(-omega * t)) < 0.005f) {
+                totalSec = t
+                break
+            }
+        }
+        return SettleSpring(target = target, d0 = d0, v0 = v0, omega = omega, totalSec = totalSec)
     }
 
     fun resolveLanding(position: Float, pageCount: Int, hasPrev: Boolean, hasNext: Boolean): Landing {

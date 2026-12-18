@@ -233,4 +233,40 @@ class PagerSettleMathTest {
         assertEquals(0, InstantTurnPolicy.resolveInstantSwipeStep(dx = -80f, velocityX = -100f, width = 1000, minFlingVelocity = 150, isVertical = false))
         assertEquals(0, InstantTurnPolicy.resolveInstantSwipeStep(dx = -200f, velocityX = -500f, width = 0, minFlingVelocity = 150, isVertical = false))
     }
+
+    @Test
+    fun settleSpringReachesExactTargetMonotonicallyWithoutEndSnap() {
+        val cases = listOf(
+            Triple(0f, 1f, 0f),       // Slide forward tap
+            Triple(1f, 0f, 0f),       // Slide backward tap
+            Triple(2.3f, 3f, 4.5f),   // Slide forward fling
+            Triple(2.7f, 2f, -6.0f),  // Slide backward fling
+            Triple(0f, 1f, 0f),       // Cover forward tap
+            Triple(0.38f, 1f, 3.2f),  // Cover forward release
+            Triple(0.22f, 0f, -2.5f), // Cover cancel release
+        )
+        for ((start, target, vel) in cases) {
+            val spring = PagerSettleMath.createSpring(start = start, target = target, initialVelocity = vel)
+            assertEquals("start mismatch", start, spring.sample(0f), 1e-5f)
+            assertEquals("end must land at exact target with zero snap", target, spring.sample(spring.totalSec), 1e-6f)
+            val forward = target > start
+            var prev = spring.sample(0f)
+            val steps = 80
+            for (i in 1..steps) {
+                val t = spring.totalSec * i / steps
+                val cur = spring.sample(t)
+                if (forward) {
+                    assertTrue("must move monotonically forward ($prev -> $cur)", cur >= prev - 1e-5f)
+                    assertTrue("must not overshoot target ($cur > $target)", cur <= target + 1e-5f)
+                } else {
+                    assertTrue("must move monotonically backward ($prev -> $cur)", cur <= prev + 1e-5f)
+                    assertTrue("must not overshoot target ($cur < $target)", cur >= target - 1e-5f)
+                }
+                prev = cur
+            }
+            // Penultimate sample (98% of duration) must already be very close to target (no sudden alignment snap).
+            val nearEndGap = kotlin.math.abs(target - spring.sample(spring.totalSec * 0.98f))
+            assertTrue("near-end gap too large: $nearEndGap", nearEndGap < 0.006f)
+        }
+    }
 }

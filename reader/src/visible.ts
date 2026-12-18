@@ -166,9 +166,10 @@ function visibleRunsInTextNode(t: Text, vp: ViewportBox, occluded: DOMRect[], pr
   }
 
   function scan(lo: number, hi: number): void {
-    // A single text node can span dozens of pages. Discard offscreen halves and accept fully
-    // onscreen halves with one range read each (avoids O(N_chars) Range.getClientRects probing).
-    if (hi - lo > 32) {
+    // A single text node can span dozens of pages (especially in English novels). Discard
+    // offscreen halves and accept fully onscreen halves with one range read each, narrowing
+    // straddling edges in O(log N) instead of O(32) per-character Range.getClientRects calls.
+    if (hi - lo > 6) {
       probe.setStart(t, lo);
       probe.setEnd(t, hi);
       const box = probe.getBoundingClientRect();

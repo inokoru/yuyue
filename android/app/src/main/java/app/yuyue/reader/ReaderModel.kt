@@ -1814,6 +1814,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         if (closed) return
         if (p == saved && !dirtyProgress) return
         saved = p
+        RestReminderManager.recordActivity()
         dirtyProgress = true
         if (saving != null) return
         saving = library.scope.launch {
@@ -2172,11 +2173,18 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
             it.section == section && ((isPlaying && following) || (player.state == app.yuyue.speech.Player.State.Paused && isOnScreen(it)))
         }
         val p = activeSpot?.position ?: pager.here() ?: return
-        if (opened) save(p) else { opened = true; saved = p }
+        if (opened) {
+            save(p)
+            RestReminderManager.recordActivity()
+        } else {
+            opened = true
+            saved = p
+        }
         sentence = p.sentence.toInt()
     }
 
     override fun turnedByHand(pager: ReaderPager) {
+        RestReminderManager.recordActivity()
         pendingCoverageReturn = null
         lastTurn = android.os.SystemClock.elapsedRealtime()
         followFrom = System.currentTimeMillis() + 8000
