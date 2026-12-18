@@ -26,9 +26,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.semantics.Role
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntOffset
 
 /**
@@ -44,10 +44,8 @@ object YYMotion {
             Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
 
     @Composable
-    fun isReduceMotion(): Boolean {
-        val eink = if (Prefs.isReady) rememberPref("eink.on", false).value else false
-        return eink || reduceMotion(LocalContext.current)
-    }
+    @ReadOnlyComposable
+    fun isReduceMotion(): Boolean = LocalReduceMotion.current
 
     private fun isEink(): Boolean = Prefs.isReady && Prefs.bool("eink.on", false)
 

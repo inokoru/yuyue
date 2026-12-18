@@ -1149,7 +1149,7 @@ impl YuyueCore {
     pub fn book_reader_settings(&self, book_id: String) -> Result<Option<ReaderSettings>> {
         self.book_dir(&book_id)?;
         let entity = format!("settings/book/{book_id}");
-        if lock(&self.store).get(&entity, "own")? != Some(json!(true)) {
+        if self.read_store()?.get(&entity, "own")? != Some(json!(true)) {
             return Ok(None);
         }
         self.settings_at(&entity).map(Some)

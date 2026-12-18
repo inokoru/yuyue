@@ -940,10 +940,11 @@ struct FeedbackForm: View {
                 .disabled(!withInfo)
                 Toggle(String(localized: "附带设备信息"), isOn: $withInfo.animation(.easeOut(duration: YYMotion.reduce ? 0.01 : 0.18)))
                     .labelsHidden()
+                    #if os(macOS)
+                    .toggleStyle(YYMacSwitchToggleStyle(tint: tint.accent))
+                    #else
                     .toggleStyle(.switch)
                     .tint(tint.accent)
-                    #if os(macOS)
-                    .controlSize(.small)
                     #endif
                     .onChange(of: withInfo) { _, on in
                         if !on { infoExpanded = false }

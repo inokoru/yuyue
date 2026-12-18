@@ -79,11 +79,12 @@ struct CaptionSettingsNavRow: View {
                 set: { on in engine.setEnabledFromUI(on) }
             ))
             .labelsHidden()
-            .toggleStyle(.switch)
             #if os(macOS)
-            .controlSize(.small)
-            #endif
+            .toggleStyle(YYMacSwitchToggleStyle(tint: CaptionChromePalette.fill))
+            #else
+            .toggleStyle(.switch)
             .tint(CaptionChromePalette.fill)
+            #endif
 
             if let onOpen {
                 Button(action: onOpen) {
@@ -1698,25 +1699,18 @@ struct CaptionSettingsSections: View {
             }
         }
 
-        let horizontal = HStack(alignment: .center, spacing: 0) {
-            header
-            Spacer(minLength: 14)
-            trailing()
-        }
-
-        let vertical = VStack(alignment: .leading, spacing: 8) {
-            header.frame(maxWidth: .infinity, alignment: .leading)
-            trailing()
-        }
-
         return Group {
             if stackWhenNarrow {
-                ViewThatFits(in: .horizontal) {
-                    horizontal
-                    vertical
+                YYAdaptiveRowLayout(horizontalSpacing: 14, verticalSpacing: 8) {
+                    header
+                    trailing()
                 }
             } else {
-                horizontal
+                HStack(alignment: .center, spacing: 0) {
+                    header
+                    Spacer(minLength: 14)
+                    trailing()
+                }
             }
         }
         .padding(.horizontal, 16)
@@ -1727,11 +1721,12 @@ struct CaptionSettingsSections: View {
     private func captionSwitch(_ binding: Binding<Bool>) -> some View {
         Toggle("", isOn: binding)
             .labelsHidden()
-            .toggleStyle(.switch)
             #if os(macOS)
-            .controlSize(.small)
-            #endif
+            .toggleStyle(YYMacSwitchToggleStyle(tint: CaptionChromePalette.fill))
+            #else
+            .toggleStyle(.switch)
             .tint(CaptionChromePalette.fill)
+            #endif
     }
 
     private func sliderControl(

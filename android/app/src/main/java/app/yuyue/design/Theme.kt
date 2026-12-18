@@ -6,6 +6,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences
+import android.provider.Settings
 import android.view.View
 import android.view.ViewParent
 import android.view.Window
@@ -41,6 +42,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 
 /** The palette for the appearance in effect: 浅色, 深色 or 跟随系统 (设置 · 外观). */
 val LocalPalette = staticCompositionLocalOf { YYColors.Light }
@@ -52,6 +56,8 @@ val LocalBaseDensity = staticCompositionLocalOf<Density?> { null }
 /** Hoisted 墨水屏 preferences so shelf/cover items avoid per-item SharedPreferences listeners. */
 val LocalEInkOn = compositionLocalOf { false }
 val LocalEInkGrayscale = compositionLocalOf { true }
+/** Hoisted reduce-motion state (e-ink OR system animator scale == 0), refreshed on resume to avoid per-item Binder IPC. */
+val LocalReduceMotion = compositionLocalOf { false }
 /** Shared immutable monochrome ColorFilter for e-ink grayscale covers. */
 val GrayscaleColorFilter: ColorFilter = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
 
@@ -181,6 +187,28 @@ fun YuyueTheme(content: @Composable () -> Unit) {
     val navBarDark = override.navBarDark ?: dark
     val view = LocalView.current
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var systemReduceMotion by remember(context, view.isInEditMode) {
+        mutableStateOf(
+            if (view.isInEditMode) false
+            else Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f,
+        )
+    }
+    if (!view.isInEditMode) {
+        DisposableEffect(lifecycleOwner, context) {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    systemReduceMotion = Settings.Global.getFloat(
+                        context.contentResolver,
+                        Settings.Global.ANIMATOR_DURATION_SCALE,
+                        1f,
+                    ) == 0f
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        }
+    }
     val baseDensity = LocalDensity.current
     val clampedScale = Appearance.clampTextScale(uiTextScale.value)
     val scaledDensity = remember(baseDensity, clampedScale, followSystemScale.value) {
@@ -232,6 +260,7 @@ fun YuyueTheme(content: @Composable () -> Unit) {
         LocalTextStyle provides themedTextStyle,
         LocalEInkOn provides einkOn.value,
         LocalEInkGrayscale provides einkGrayscale.value,
+        LocalReduceMotion provides (einkOn.value || systemReduceMotion),
         content = content,
     )
 }

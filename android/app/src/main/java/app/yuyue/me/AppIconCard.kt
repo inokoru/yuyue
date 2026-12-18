@@ -26,6 +26,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,7 +59,10 @@ import app.yuyue.design.YY
 import app.yuyue.design.YYGroup
 import app.yuyue.design.pressable
 import app.yuyue.t
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** 外观 › 应用图标: lets Android readers switch between 蓝鱼 and the six original 阅 icons. */
 @Composable
@@ -70,16 +74,20 @@ internal fun AppIconCard() {
     val wide = LocalConfiguration.current.screenWidthDp >= 600
     val columns = if (wide) AppIconChoice.entries.size else 3
 
-    var activeIcon by remember {
-        mutableStateOf(if (inspection) AppIconChoice.Fish else AppIcon.current(context))
-    }
+    val scope = rememberCoroutineScope()
+    var activeIcon by remember { mutableStateOf(AppIconChoice.Fish) }
     var iconError by remember { mutableStateOf(false) }
 
     if (!inspection) {
+        LaunchedEffect(context) {
+            activeIcon = withContext(Dispatchers.IO) { AppIcon.current(context) }
+        }
         DisposableEffect(lifecycleOwner, context) {
             val observer = LifecycleEventObserver { _, event ->
                 if (event == Lifecycle.Event.ON_RESUME) {
-                    activeIcon = AppIcon.current(context)
+                    scope.launch {
+                        activeIcon = withContext(Dispatchers.IO) { AppIcon.current(context) }
+                    }
                 }
             }
             lifecycleOwner.lifecycle.addObserver(observer)

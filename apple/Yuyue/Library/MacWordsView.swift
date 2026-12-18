@@ -46,8 +46,9 @@ struct MacWordsView: View {
                                 .font(.yy(size: 12)).foregroundStyle(YYColor.t3)
                                 .frame(maxWidth: .infinity).padding(.top, 60)
                         }
+                        let grouped = groups
                         LazyVStack(alignment: .leading, spacing: 18) {
-                            ForEach(groups, id: \.id) { group in
+                            ForEach(grouped, id: \.id) { group in
                                 HStack(alignment: .top, spacing: ShelfNotesLayout.columnSpacing) {
                                     VStack(alignment: .leading, spacing: 3) {
                                         Text(group.title).font(.yy(size: 13, weight: .bold)).foregroundStyle(YYColor.t1)
@@ -67,7 +68,7 @@ struct MacWordsView: View {
                                 }
                             }
                         }
-                        .animation(YYMotion.layout, value: groups.map(\.id))
+                        .animation(YYMotion.layout, value: grouped.map(\.id))
                     }
                     .padding(.leading, 22)
                     .padding(.trailing, 28)

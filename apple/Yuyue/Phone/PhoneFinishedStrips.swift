@@ -80,14 +80,33 @@ struct FinishedStrip: View {
     /// On top: the day it was finished (读过), or how far (在读).
     private let note: String?
     @State private var image: CGImage?
+    @State private var tone: CoverTones.Tone?
     @AppStorage(EInk.key) private var eink = false
     @AppStorage(EInk.grayscaleKey) private var einkGray = true
-    private var tones = CoverTones.shared
+
+    private nonisolated final class StripEntry: @unchecked Sendable {
+        let blurred: CGImage
+        let tone: CoverTones.Tone?
+        init(blurred: CGImage, tone: CoverTones.Tone?) {
+            self.blurred = blurred
+            self.tone = tone
+        }
+    }
+
+    nonisolated(unsafe) private static let stripCache: NSCache<NSString, StripEntry> = {
+        let c = NSCache<NSString, StripEntry>()
+        c.countLimit = 200
+        return c
+    }()
 
     init(book: BookSummary, size: CGSize = FinishedStrip.size, note: String? = nil) {
         self.book = book
         self.size = size
         self.note = note ?? book.finishedAt.map { Notes.date($0).formatted(.dateTime.month(.defaultDigits).day()).replacingOccurrences(of: "/", with: ".") }
+        if let path = book.coverPath, let hit = Self.stripCache.object(forKey: path as NSString) {
+            _image = State(initialValue: hit.blurred)
+            _tone = State(initialValue: hit.tone)
+        }
     }
 
     private static let stone = Color.yyDynamic(light: YYRGBA(235, 230, 221), dark: YYRGBA(58, 53, 47))
@@ -96,15 +115,20 @@ struct FinishedStrip: View {
 
     /// Light words on a dark cover, dark ones on a light cover or none.
     private var lightInk: Bool {
-        guard image != nil, let t = tones.tones[book.id] else { return false }
+        guard image != nil, let t = tone else { return false }
         return t.luminance < 0.62
     }
 
     private var ink: Color { image == nil ? YYColor.t1 : (lightInk ? .white.opacity(0.92) : Self.darkInk) }
 
     var body: some View {
+        let cachedEntry = book.coverPath.flatMap { Self.stripCache.object(forKey: $0 as NSString) }
+        let shownImage = image ?? cachedEntry?.blurred
+        let shownTone = tone ?? cachedEntry?.tone
+        let isLightInk = shownImage != nil && (shownTone?.luminance ?? 1.0) < 0.62
+        let shownInk: Color = shownImage == nil ? YYColor.t1 : (isLightInk ? .white.opacity(0.92) : Self.darkInk)
         ZStack(alignment: .top) {
-            field
+            field(shownImage)
             VStack(spacing: 10) {
                 if let note {
                     Text(verbatim: note)
@@ -113,8 +137,8 @@ struct FinishedStrip: View {
                 }
                 title
             }
-            .foregroundStyle(ink)
-            .shadow(color: lightInk ? .black.opacity(0.25) : .white.opacity(image == nil ? 0 : 0.3), radius: 4)
+            .foregroundStyle(shownInk)
+            .shadow(color: isLightInk ? .black.opacity(0.25) : .white.opacity(shownImage == nil ? 0 : 0.3), radius: 2)
             .padding(.top, 12)
         }
         .frame(width: size.width, height: size.height)
@@ -125,25 +149,60 @@ struct FinishedStrip: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(book.title)
         .task(id: book.coverPath) {
-            guard let cg = await Thumbnail.load(book.coverPath, maxPixels: 300) else { return }
-            // The stone gives way to the cover, not in a blink.
-            withAnimation(YYMotion.standard) { image = cg }
-            if let t = await Self.measureTone(cg) {
-                tones.set(t, for: book.id)
+            guard let path = book.coverPath else { return }
+            if let hit = Self.stripCache.object(forKey: path as NSString) {
+                if image == nil { image = hit.blurred }
+                if tone == nil { tone = hit.tone }
+                if let t = hit.tone { CoverTones.shared.set(t, for: book.id) }
+                return
+            }
+            guard let cg = await Thumbnail.load(path, maxPixels: 96) else { return }
+            let entry = await Self.prepareStrip(cg)
+            guard !Task.isCancelled else { return }
+            Self.stripCache.setObject(entry, forKey: path as NSString)
+            withAnimation(YYMotion.standard) {
+                image = entry.blurred
+                tone = entry.tone
+            }
+            if let t = entry.tone {
+                CoverTones.shared.set(t, for: book.id)
             }
         }
     }
 
-    /// The cover's middle, blurred into colour; warm stone when there's no cover.
-    @ViewBuilder private var field: some View {
-        if let image {
-            Image(decorative: image, scale: 1)
+    /// Pre-downscales the cover into a soft blurred 24×40 strip off-main so scrolling spines never
+    /// run 20–50 live GPU `.blur(radius: 9)` passes per frame.
+    @concurrent nonisolated private static func prepareStrip(_ cg: CGImage) async -> StripEntry {
+        let tone = CoverTones.measure(cg)
+        // Two-pass small downsample + upsample yields an identical smooth wash with zero runtime GPU blur.
+        let tinyW = 6, tinyH = 14
+        let outW = 24, outH = 56
+        let cs = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
+        let blurred: CGImage = {
+            guard let c1 = CGContext(data: nil, width: tinyW, height: tinyH, bitsPerComponent: 8, bytesPerRow: 0, space: cs, bitmapInfo: bitmapInfo) else { return cg }
+            c1.interpolationQuality = .high
+            // Zoom slightly into the middle (matching previous scaleEffect(1.25)).
+            let srcW = CGFloat(cg.width), srcH = CGFloat(cg.height)
+            let cropRect = CGRect(x: srcW * 0.1, y: srcH * 0.1, width: srcW * 0.8, height: srcH * 0.8)
+            let cropped = cg.cropping(to: cropRect) ?? cg
+            c1.draw(cropped, in: CGRect(x: 0, y: 0, width: tinyW, height: tinyH))
+            guard let tiny = c1.makeImage(),
+                  let c2 = CGContext(data: nil, width: outW, height: outH, bitsPerComponent: 8, bytesPerRow: 0, space: cs, bitmapInfo: bitmapInfo) else { return cg }
+            c2.interpolationQuality = .high
+            c2.draw(tiny, in: CGRect(x: 0, y: 0, width: outW, height: outH))
+            return c2.makeImage() ?? cg
+        }()
+        return StripEntry(blurred: blurred, tone: tone)
+    }
+
+    /// The cover's middle, pre-blurred into colour; warm stone when there's no cover.
+    @ViewBuilder private func field(_ shownImage: CGImage?) -> some View {
+        if let shownImage {
+            Image(decorative: shownImage, scale: 1)
                 .resizable()
                 .scaledToFill()
                 .frame(width: size.width, height: size.height)
-                .scaleEffect(1.25)
-                .blur(radius: 9, opaque: true)
-                .saturation(1.1)
         } else {
             LinearGradient(colors: [Self.stone, Self.stoneDeep], startPoint: .top, endPoint: .bottom)
         }

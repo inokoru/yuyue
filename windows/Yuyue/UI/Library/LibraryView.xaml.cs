@@ -72,6 +72,7 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
     private DispatcherTimer? _highlightTimer;
     private DispatcherTimer? _importCardAutoHideTimer;
     private double _lastRenderWidth;
+    private int _podcastCount;
     private int _lastCatalogFilteredCount;
     private int _lastCatalogReadingCount;
     private string? _lastClickedBookId;
@@ -158,8 +159,9 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
         };
 
         ApplyNavCompactState();
-        ApplyAppearance();
+        ApplyAppearance(rebuildContent: false);
         RefreshBooks();
+        L10n.ApplyTree(RootGrid);
     }
 
     public void SwitchTab(string section)
@@ -176,7 +178,7 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
         if (!string.Equals(_library.Prefs.LastShelfSection, section, StringComparison.Ordinal))
         {
             _library.Prefs.LastShelfSection = section;
-            _library.SavePrefs();
+            _library.SavePrefsDebounced();
         }
         CancelMarqueeSelection(restoreInitialSelection: false);
         _selectedBookIds.Clear();
@@ -225,8 +227,9 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
 
     public void OnSnapshotRestored()
     {
-        ApplyAppearance();
+        ApplyAppearance(rebuildContent: false);
         RefreshBooks();
+        L10n.ApplyTree(RootGrid);
     }
 
     public void SetFullScreenChrome(bool isFullScreen) { }
@@ -338,7 +341,9 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
         return false;
     }
 
-    public void ApplyAppearance()
+    public void ApplyAppearance() => ApplyAppearance(rebuildContent: true);
+
+    private void ApplyAppearance(bool rebuildContent)
     {
         bool dark = ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
         var p = ThemeHelper.Palette(dark);
@@ -360,8 +365,9 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
         SortBtnIcon.Content = YYIcons.Make(_sortAsc ? "sort-asc" : "sort-desc", 13, ThemeHelper.Brush(p.T2));
 
         _statusPillsSignature = null;
-        RebuildNavItems();
         UpdateViewToggleButtons();
+        if (!rebuildContent) return;
+        RebuildNavItems();
         UpdateClickModePill();
         UpdateSyncFooter();
         UpdateGlobalNowPlayingDock();
@@ -550,8 +556,7 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
 
         int totalBooks = _shelfBooks.Count;
         int audioCount = _shelfBooks.Count(b => b.Format == BookFormat.Audio);
-        int podcastCount = 0;
-        try { podcastCount = _library.Core.PodcastIssues(null).Length; } catch { }
+        int podcastCount = _podcastCount;
         int notesCount = 0;
         foreach (var kv in _markCounts) notesCount += (int)kv.Value;
 
@@ -597,8 +602,16 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
             ctrl.Indicator.Opacity = active ? 1.0 : 0.0;
             ctrl.Label.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
             ctrl.Label.Foreground = ThemeHelper.Brush(active ? p.T1 : p.T2);
-            bool filledIcon = active && string.Equals(ctrl.IconName, "shelf", StringComparison.OrdinalIgnoreCase);
-            ctrl.Icon.Content = YYIcons.Make(ctrl.IconName, 15, ThemeHelper.Brush(active ? p.T1 : p.T2), filled: filledIcon);
+            bool isShelf = string.Equals(ctrl.IconName, "shelf", StringComparison.OrdinalIgnoreCase);
+            var iconBrush = ThemeHelper.Brush(active ? p.T1 : p.T2);
+            if (!isShelf && ctrl.Icon.Content is FrameworkElement existingIcon && YYIcons.SetBrush(existingIcon, iconBrush))
+            {
+                // Updated stroke/fill brush in place without rebuilding the icon Path.
+            }
+            else
+            {
+                ctrl.Icon.Content = YYIcons.Make(ctrl.IconName, 15, iconBrush, filled: active && isShelf);
+            }
         }
     }
 
@@ -610,7 +623,7 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
     {
         _navCompact = !_navCompact;
         _library.Prefs.NavPaneCompact = _navCompact;
-        _library.SavePrefs();
+        _library.SavePrefsDebounced();
         ApplyNavCompactState();
         RebuildNavItems();
     }
@@ -649,6 +662,7 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
             _collections = _library.GetCollections();
             _markCounts = _library.GetMarkCounts();
             _words = _library.GetWords();
+            try { _podcastCount = _library.Core.PodcastIssues(null).Length; } catch { _podcastCount = 0; }
             _pairedBookIds = [];
             try
             {

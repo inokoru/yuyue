@@ -126,16 +126,15 @@ impl YuyueCore {
             .filter(|(_, f)| f.get("deleted") != Some(&json!(true)) && f.contains_key("name"))
             .filter_map(|(e, f)| Some((e.strip_prefix("collection/")?.to_string(), f)))
             .collect();
-        let books: BTreeMap<String, bool> = store
-            .entities("book/")?
+        let books: std::collections::HashSet<String> = store
+            .live_entities("book/", &[])?
             .into_iter()
-            .filter_map(|(e, f)| Some((e.strip_prefix("book/")?.to_string(), f.get("deleted") != Some(&json!(true)))))
+            .filter_map(|e| e.strip_prefix("book/").map(str::to_string))
             .collect();
         let mut counts: BTreeMap<&str, u32> = BTreeMap::new();
-        for (entity, f) in store.entities("member/")? {
+        for entity in store.entities_with_true("member/", "in")? {
             let Some((c, b)) = entity.strip_prefix("member/").and_then(|r| r.split_once('/')) else { continue };
-            if f.get("in") == Some(&json!(true))
-                && books.get(b) == Some(&true)
+            if books.contains(b)
                 && let Some((key, _)) = live_fields.get_key_value(c)
             {
                 *counts.entry(key.as_str()).or_default() += 1;

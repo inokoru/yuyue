@@ -90,10 +90,15 @@ function raster(c: CanvasRenderingContext2D, ch: string, w: number): Ink | null 
 // loading (the same font list can then draw differently). Not kept while fonts are loading.
 type Memo = { [k: string]: Ink | null };
 let cache: Memo = {};
+let fontGen = 0;
+let lastFitKey = '';
+let lastFitContent: HTMLElement | null = null;
 const fonts = (document as unknown as { fonts?: EventTarget & { status?: string } }).fonts;
 if (fonts && fonts.addEventListener) {
   fonts.addEventListener('loadingdone', () => {
     cache = {};
+    fontGen += 1;
+    lastFitKey = '';
   });
 }
 
@@ -114,11 +119,32 @@ function nextChar(el: Element, walker: TreeWalker): string {
 }
 
 export function fitCompression(content: HTMLElement): void {
-  if (document.documentElement.getAttribute('data-yy-compress') !== '1') return;
-  if (document.documentElement.getAttribute('data-yy-writing') === 'vertical') return;
+  const root = document.documentElement;
+  if (root.getAttribute('data-yy-compress') !== '1') {
+    lastFitKey = '';
+    return;
+  }
+  if (root.getAttribute('data-yy-writing') === 'vertical') return;
+  const fontsLoading = !!(fonts && fonts.status === 'loading');
+  const fitKey = [
+    root.getAttribute('data-yy-font') || '',
+    root.getAttribute('data-yy-fw') || '',
+    root.getAttribute('data-yy-paper') || '',
+    root.style.getPropertyValue('--yy-font'),
+    root.style.getPropertyValue('--yy-fw'),
+    fontGen,
+    content.childElementCount,
+  ].join('|');
+  if (!fontsLoading && lastFitContent === content && lastFitKey === fitKey) return;
   const els = content.querySelectorAll('.pz-r, .pz-l');
-  if (!els.length) return;
-  const memo: Memo = fonts && fonts.status === 'loading' ? {} : cache;
+  if (!els.length) {
+    if (!fontsLoading) {
+      lastFitContent = content;
+      lastFitKey = fitKey;
+    }
+    return;
+  }
+  const memo: Memo = fontsLoading ? {} : cache;
   const inkOf = (font: string, ch: string): Ink | null => {
     const k = font + '|' + ch;
     return k in memo ? memo[k] : (memo[k] = measure(font, ch));
@@ -164,4 +190,8 @@ export function fitCompression(content: HTMLElement): void {
   }
   // Finish reading the fonts before changing any letter spacing in the chapter.
   for (const el of changes) el.classList.toggle('yy-pz-keep');
+  if (!fontsLoading) {
+    lastFitContent = content;
+    lastFitKey = fitKey;
+  }
 }

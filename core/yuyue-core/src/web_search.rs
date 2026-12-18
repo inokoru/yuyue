@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use crate::api::{YuyueCore, lock, new_hex_id};
 use crate::error::{CoreError, Result};
 use crate::s3::uri_encode;
-use crate::store::Store;
+use crate::store::{Store, StoreReader};
 
 const ENTITY_PREFIX: &str = "settings/web_search/";
 
@@ -705,7 +705,7 @@ fn next_engine_order(store: &Store) -> Result<f64> {
     Ok(max_order + 1.0)
 }
 
-fn live_engines(store: &Store) -> Result<Vec<WebSearchEngine>> {
+fn live_engines(store: &StoreReader) -> Result<Vec<WebSearchEngine>> {
     let entities = store.entities(ENTITY_PREFIX)?;
     if entities.is_empty() {
         return Ok(default_engines());
@@ -725,7 +725,8 @@ fn live_engines(store: &Store) -> Result<Vec<WebSearchEngine>> {
 impl YuyueCore {
     /// Configured web search engines in user-defined order (curated defaults before first edit).
     pub fn web_search_engines(&self) -> Result<Vec<WebSearchEngine>> {
-        live_engines(&lock(&self.store))
+        let store = self.read_store()?;
+        live_engines(&store)
     }
 
     /// Creates (empty `id`) or updates a web search engine, persisting it to synced settings.

@@ -260,5 +260,133 @@ struct MacSettingsSearchTests {
             }
         }
     }
+
+    @Test func `non-sandboxed macOS snapshots folder stays inside library data dir`() throws {
+        let scratch = FileManager.default.temporaryDirectory.appending(path: "yuyue-snap-folder-\(UUID().uuidString)", directoryHint: .isDirectory)
+        let prevDebugLib = UserDefaults.standard.string(forKey: "debugLibrary")
+        defer {
+            if let prevDebugLib { UserDefaults.standard.set(prevDebugLib, forKey: "debugLibrary") }
+            else { UserDefaults.standard.removeObject(forKey: "debugLibrary") }
+            try? FileManager.default.removeItem(at: scratch)
+        }
+        UserDefaults.standard.set(scratch.path(percentEncoded: false), forKey: "debugLibrary")
+        let library = try Library()
+
+        // Clear debugLibrary so Snapshots.folder evaluates the real macOS sandbox check.
+        UserDefaults.standard.removeObject(forKey: "debugLibrary")
+        let folder = Snapshots(library: library).folder.standardizedFileURL
+        let expected = library.dataDir.appending(path: "snapshots", directoryHint: .isDirectory).standardizedFileURL
+        if !Snapshots.isSandboxedMac {
+            #expect(folder == expected)
+            #expect(folder != URL.documentsDirectory.standardizedFileURL)
+        }
+    }
+
+    @Test func `settings sidebar clicks switch to reading and data without leaking scroll views`() throws {
+        let scratch = FileManager.default.temporaryDirectory.appending(path: "yuyue-settings-perf-\(UUID().uuidString)", directoryHint: .isDirectory)
+        let prevDebugLib = UserDefaults.standard.string(forKey: "debugLibrary")
+        let prevPage = UserDefaults.standard.string(forKey: "settings.page")
+        defer {
+            if let prevDebugLib { UserDefaults.standard.set(prevDebugLib, forKey: "debugLibrary") }
+            else { UserDefaults.standard.removeObject(forKey: "debugLibrary") }
+            if let prevPage { UserDefaults.standard.set(prevPage, forKey: "settings.page") }
+            else { UserDefaults.standard.removeObject(forKey: "settings.page") }
+            try? FileManager.default.removeItem(at: scratch)
+        }
+        UserDefaults.standard.set(scratch.path(percentEncoded: false), forKey: "debugLibrary")
+        let library = try Library()
+        UserDefaults.standard.set(SettingsPage.general.rawValue, forKey: "settings.page")
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1020, height: 640),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        let hosting = NSHostingView(rootView: MacSettings(library: library).environment(library))
+        hosting.frame = NSRect(x: 0, y: 0, width: 1020, height: 640)
+        window.contentView = hosting
+        window.makeKeyAndOrderFront(nil)
+        window.layoutIfNeeded()
+        hosting.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        defer {
+            window.orderOut(nil)
+            window.contentView = nil
+        }
+
+        func countSubviews(_ v: NSView) -> Int {
+            1 + v.subviews.reduce(0) { $0 + countSubviews($1) }
+        }
+
+        // Cycle through every tab twice and verify persistent ScrollView prevents NSView accumulation.
+        var peakViews = 0
+        for _ in 1...2 {
+            for p in SettingsPage.allCases {
+                UserDefaults.standard.set(p.rawValue, forKey: "settings.page")
+                RunLoop.main.run(until: Date().addingTimeInterval(0.005))
+                window.layoutIfNeeded()
+                hosting.layoutSubtreeIfNeeded()
+                window.displayIfNeeded()
+                peakViews = max(peakViews, countSubviews(hosting))
+            }
+        }
+        #expect(peakViews < 130)
+
+        // Verify real mouse clicks on sidebar rows (especially 阅读 and 数据).
+        UserDefaults.standard.set(SettingsPage.general.rawValue, forKey: "settings.page")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        let clickTargets: [(SettingsPage, CGFloat)] = [
+            (.appearance, 93),
+            (.reading, 153),
+            (.foreign, 185),
+            (.listening, 217),
+            (.reading, 153),
+            (.data, 460),
+            (.reading, 153),
+        ]
+        for (expected, topY) in clickTargets {
+            let winPt = NSPoint(x: 92, y: 640 - topY)
+            let down = try #require(NSEvent.mouseEvent(
+                with: .leftMouseDown,
+                location: winPt,
+                modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber,
+                context: nil,
+                eventNumber: 1,
+                clickCount: 1,
+                pressure: 1
+            ))
+            let up = try #require(NSEvent.mouseEvent(
+                with: .leftMouseUp,
+                location: winPt,
+                modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime + 0.01,
+                windowNumber: window.windowNumber,
+                context: nil,
+                eventNumber: 2,
+                clickCount: 1,
+                pressure: 0
+            ))
+            window.sendEvent(down)
+            window.sendEvent(up)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            window.layoutIfNeeded()
+            window.displayIfNeeded()
+            let nowPage = UserDefaults.standard.string(forKey: "settings.page")
+            #expect(nowPage == expected.rawValue)
+        }
+    }
+
+    @Test func `system voice queries on main thread do not block`() {
+        let t0 = CFAbsoluteTimeGetCurrent()
+        _ = SystemVoice.all(for: "zh")
+        _ = SystemVoice.all(for: "en")
+        _ = SystemVoice.best(for: "zh")
+        let elapsedMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000
+        #expect(elapsedMs < 250)
+    }
 }
 #endif

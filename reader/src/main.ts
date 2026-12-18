@@ -6,7 +6,7 @@ import * as L from './layout';
 import { classify, fitInlineGlyphs } from './typography';
 import { fitFontWeight } from './weight';
 import * as ink from './ink';
-import { applyToRoot, applyToRootDetailed, currentSettings, normalizeRoot, Settings } from './settings';
+import { applyToRoot, applyToRootDetailed, currentSettings, mightChangeLayout, normalizeRoot, Settings } from './settings';
 import { initTaps, canScrollTableAt } from './taps';
 import { fitCompression } from './compress';
 import * as marks from './marks';
@@ -403,10 +403,14 @@ const api = {
     const nextVert = 'writing' in s ? s.writing === 'vertical' : beforeVert;
     const nextScrolled = !nextVert && ('mode' in s ? s.mode === 'scrolled' : before === 'scrolled');
     const changingMode = nextScrolled !== (before === 'scrolled');
-    const anchor = changingMode
-      ? (before === 'paginated' ? L.pageTopAnchor() : L.captureAnchor())
-      : anchorNow();
+    const willDetachContinuous = !nextScrolled && document.documentElement.hasAttribute('data-yy-continuous');
+    const anchor = mightChangeLayout(s) || willDetachContinuous
+      ? (changingMode
+          ? (before === 'paginated' ? L.pageTopAnchor() : L.captureAnchor())
+          : anchorNow())
+      : null;
     const res = applyToRootDetailed(s);
+    if ('top' in s || 'bottom' in s) L.invalidateInsets();
     if ('spacingGuide' in s) showSpacingGuide(s.spacingGuide);
     const mode = L.mode();
     // Already paginated but still showing a continuous neighbour strip: take it down.

@@ -547,7 +547,7 @@ fun ReadingPage(library: Library, push: (MePage) -> Unit) {
     var status by rememberPref(ImmersivePrefs.STATUS, true)
     var progress by rememberPref(ImmersivePrefs.PROGRESS, true)
     var quiet by rememberPref(ImmersivePrefs.QUIET, true)
-    val eink by rememberPref(EInk.KEY, false)
+    val eink = app.yuyue.design.LocalEInkOn.current
     var pageTurnRaw by rememberPref(app.yuyue.reader.PageTurnPrefs.KEY, app.yuyue.reader.PageTurn.SLIDE.key)
     val tapTurnZoneRaw by rememberPref(
         app.yuyue.reader.PageTurnPrefs.TAP_ZONE_KEY,
@@ -1312,7 +1312,7 @@ object SettingsLog {
                             is Long -> putLong(u.key, v)
                             else -> putString(u.key, "$v")
                         }
-                    }.commit()
+                    }.apply()
                     if (u.key == app.yuyue.reader.PaperAppearance.FOLLOW_KEY) app.yuyue.reader.PaperAppearance.reloadFromPrefs()
                     snapshot = read()
                     Undo.Pref(u.key, now)

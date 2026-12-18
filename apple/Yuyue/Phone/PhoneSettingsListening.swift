@@ -9,9 +9,21 @@ struct PhoneListening: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @AppStorage("player.rate") private var rate = 1.0
     @State private var tick = 0
+    @State private var lastVoiceFingerprint = Self.voiceDefaultsFingerprint()
     @State private var addingSheet = false
     @State private var pickedProvider: CloudVoice.Provider?
     private var shownRate: Double { rate == 0 ? 1 : rate }
+
+    private static func voiceDefaultsFingerprint() -> String {
+        let d = UserDefaults.standard
+        let books = VoiceBook.allCases.map { b in
+            "\(b.rawValue):\(d.string(forKey: b.key) ?? "")"
+        }.joined(separator: "|")
+        let providers = CloudVoice.Provider.allCases.map { p in
+            "\(p.rawValue):\(d.bool(forKey: p.dismissedName)):\(d.string(forKey: "voice.cloud.\(p.rawValue).endpoint") ?? ""):\(d.string(forKey: "voice.cloud.\(p.rawValue).model") ?? "")"
+        }.joined(separator: "|")
+        return "\(books)#\(providers)#\(d.double(forKey: "player.rate"))"
+    }
 
     var body: some View {
         let _ = tick
@@ -114,7 +126,13 @@ struct PhoneListening: View {
             CohereDownload.shared.refresh()
             tick &+= 1
         }
-        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).receive(on: RunLoop.main)) { _ in tick &+= 1 }
+        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification, object: UserDefaults.standard).receive(on: RunLoop.main)) { _ in
+            let next = Self.voiceDefaultsFingerprint()
+            if next != lastVoiceFingerprint {
+                lastVoiceFingerprint = next
+                tick &+= 1
+            }
+        }
     }
 
     private func row(_ source: VoiceSource) -> some View {
@@ -708,6 +726,7 @@ private struct PhoneFishModelRow: View {
 /// 添加服务商 is the picker; a service picked is typed into and tried on its own.
 struct PhoneCompanionSettings: View {
     @State private var sheet: CompanionProviderSheet.Start?
+    @State private var lastDefaultsFingerprint = CompanionFocus.defaultsFingerprint()
     private var focus: CompanionFocus { .shared }
 
     var body: some View {
@@ -780,8 +799,12 @@ struct PhoneCompanionSettings: View {
             }
             #endif
         }
-        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).receive(on: RunLoop.main)) { _ in
-            focus.tick &+= 1
+        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification, object: UserDefaults.standard).receive(on: RunLoop.main)) { _ in
+            let next = CompanionFocus.defaultsFingerprint()
+            if next != lastDefaultsFingerprint {
+                lastDefaultsFingerprint = next
+                focus.tick &+= 1
+            }
         }
     }
 

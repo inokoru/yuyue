@@ -250,15 +250,16 @@ struct PhoneNotes: View {
     /// The list as the phone shows it; in the split, the sidebar (a book list picks the right side).
     /// `fold`: iPhone Duo's left pane, where the rows pick the book on the right as buttons.
     private func page(split: Bool, fold: Bool = false) -> some View {
-        Group {
+        let visible = kind == .words ? [] : shown
+        return Group {
             if kind == .words {
                 PhoneWords(library: library, byBook: byBook)
-            } else if shown.isEmpty {
+            } else if visible.isEmpty {
                 if !split { empty }
             } else if byBook {
-                bookList(selection: split && !fold ? chosenBinding : nil, fold: fold)
+                bookList(visible, selection: split && !fold ? chosenBinding : nil, fold: fold)
             } else {
-                timeline
+                timeline(visible)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -306,11 +307,11 @@ struct PhoneNotes: View {
                             } else {
                                 PageTitle(symbol: "note.text", title: "笔记")
                             }
-                            if kind != .words, !shown.isEmpty {
+                            if kind != .words, !visible.isEmpty {
                                 TopButtons {
                                     NoteExportMenu(sender: library.noteSender,
-                                                   markdown: NotedBook.markdown(shown, title: kind == .thoughts ? String(localized: "语阅 · 想法") : String(localized: "语阅笔记")),
-                                                   name: String(localized: "语阅笔记.md"), books: { shown.map(\.export) }) {
+                                                   markdown: NotedBook.markdown(visible, title: kind == .thoughts ? String(localized: "语阅 · 想法") : String(localized: "语阅笔记")),
+                                                   name: String(localized: "语阅笔记.md"), books: { visible.map(\.export) }) {
                                         Image(systemName: "square.and.arrow.up").frame(width: 40, height: 40).contentShape(.rect)
                                     }
                                     .accessibilityLabel("导出")
@@ -330,14 +331,14 @@ struct PhoneNotes: View {
             }
         }
         .toolbar {
-            if kind != .words, !shown.isEmpty {
+            if kind != .words, !visible.isEmpty {
                 if selecting {
                     ToolbarItem(placement: .confirmationAction) { Button("完成") { stopSelecting() } }
                 } else if split {
                     ToolbarItem(placement: .primaryAction) {
                         NoteExportMenu(sender: library.noteSender,
-                                       markdown: NotedBook.markdown(shown, title: kind == .thoughts ? String(localized: "语阅 · 想法") : String(localized: "语阅笔记")),
-                                       name: String(localized: "语阅笔记.md"), books: { shown.map(\.export) }) {
+                                       markdown: NotedBook.markdown(visible, title: kind == .thoughts ? String(localized: "语阅 · 想法") : String(localized: "语阅笔记")),
+                                       name: String(localized: "语阅笔记.md"), books: { visible.map(\.export) }) {
                             Label("导出", systemImage: "square.and.arrow.up")
                         }
                     }
@@ -408,10 +409,10 @@ struct PhoneNotes: View {
         var items: [NoteItem]
     }
 
-    private var days: [Day] {
+    private func days(from visible: [NotedBook]) -> [Day] {
         let cal = Calendar.current
         var out: [Day] = []
-        let items = shown.flatMap { n in n.marks.map { NoteItem(noted: n, mark: $0) } }.sorted { $0.mark.at > $1.mark.at }
+        let items = visible.flatMap { n in n.marks.map { NoteItem(noted: n, mark: $0) } }.sorted { $0.mark.at > $1.mark.at }
         for item in items {
             let day = cal.startOfDay(for: Notes.date(item.mark.at))
             if out.last?.id == day { out[out.count - 1].items.append(item) } else { out.append(Day(id: day, items: [item])) }
@@ -419,14 +420,14 @@ struct PhoneNotes: View {
         return out
     }
 
-    private var timeline: some View {
+    private func timeline(_ visible: [NotedBook]) -> some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 20) {
                 if let deck, !selecting, kind == .all, !deck.items.isEmpty || deck.doneToday > 0 {
                     PhoneDeckCard(review: deck, library: library) { openDrawerID = nil; reviewing = deck }
                         .padding(.horizontal, 20)
                 }
-                ForEach(days) { day in
+                ForEach(days(from: visible)) { day in
                     let dayIDs = day.items.map(\.id)
                     let dayAllSelected = !dayIDs.isEmpty && dayIDs.allSatisfy { selected.contains($0) }
                     LazyVStack(alignment: .leading, spacing: 10) {
@@ -512,10 +513,10 @@ struct PhoneNotes: View {
 
     /// `selection` only in the split, where a tap shows the book on the right instead of pushing it.
     /// `fold`: iPhone Duo's left pane; the row is a button that picks the book on the right.
-    private func bookList(selection: Binding<String?>?, fold: Bool = false) -> some View {
+    private func bookList(_ visible: [NotedBook], selection: Binding<String?>?, fold: Bool = false) -> some View {
         List(selection: selection) {
             Section {
-                ForEach(shown) { n in
+                ForEach(visible) { n in
                     if fold {
                         let on = chosenID == n.id
                         Button { chosen = n.id } label: { bookRow(n).contentShape(.rect) }
@@ -527,7 +528,7 @@ struct PhoneNotes: View {
                     }
                 }
             } header: {
-                Text("\(shown.count) 本书 · \(shown.reduce(0) { $0 + $1.marks.count }) 条")
+                Text("\(visible.count) 本书 · \(visible.reduce(0) { $0 + $1.marks.count }) 条")
                     .font(.yy(size: 12))
                     .monospacedDigit()
                     .foregroundStyle(YYColor.t3)
@@ -984,12 +985,66 @@ struct PhoneBookNotes: View {
     /// 回顾这本书 · 导出, side by side under the book; one per row, full width and 40 high,
     /// when the column is too narrow for both titles (iPhone Duo's notes pane).
     private func actions(_ n: NotedBook) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: YYUI.s(8)) { actionButtons(n) }
-            VStack(spacing: YYUI.s(8)) { actionButtons(n).frame(minHeight: 40) }
+        AdaptiveActionRowLayout(spacing: YYUI.s(8), stackedMinHeight: 40) {
+            actionButtons(n)
         }
         .buttonStyle(YYButtonStyle(kind: .raised, size: .regular, wide: true))
         .labelStyle(.titleAndIcon)
+    }
+
+    private nonisolated struct AdaptiveActionRowLayout: Layout {
+        var spacing: CGFloat
+        var stackedMinHeight: CGFloat
+
+        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+            guard !subviews.isEmpty else { return .zero }
+            let ideals = subviews.map { $0.sizeThatFits(.unspecified) }
+            let totalGap = spacing * CGFloat(max(0, subviews.count - 1))
+            let totalIdealWidth = ideals.reduce(0) { $0 + $1.width } + totalGap
+            let maxWidth = proposal.width ?? .infinity
+            if totalIdealWidth <= maxWidth + 0.5 {
+                let width = maxWidth.isFinite ? maxWidth : totalIdealWidth
+                let cellWidth = max(0, (width - totalGap) / CGFloat(subviews.count))
+                let height = subviews.map { $0.sizeThatFits(ProposedViewSize(width: cellWidth, height: nil)).height }.max() ?? 0
+                return CGSize(width: width, height: height)
+            } else {
+                let width = maxWidth.isFinite ? maxWidth : (ideals.map(\.width).max() ?? 0)
+                let heights = subviews.map {
+                    max(stackedMinHeight, $0.sizeThatFits(ProposedViewSize(width: width, height: nil)).height)
+                }
+                return CGSize(width: width, height: heights.reduce(0, +) + totalGap)
+            }
+        }
+
+        func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+            guard !subviews.isEmpty else { return }
+            let ideals = subviews.map { $0.sizeThatFits(.unspecified) }
+            let totalGap = spacing * CGFloat(max(0, subviews.count - 1))
+            let totalIdealWidth = ideals.reduce(0) { $0 + $1.width } + totalGap
+            if totalIdealWidth <= bounds.width + 0.5 {
+                let cellWidth = max(0, (bounds.width - totalGap) / CGFloat(subviews.count))
+                var x = bounds.minX
+                for subview in subviews {
+                    subview.place(
+                        at: CGPoint(x: x, y: bounds.minY),
+                        anchor: .topLeading,
+                        proposal: ProposedViewSize(width: cellWidth, height: bounds.height)
+                    )
+                    x += cellWidth + spacing
+                }
+            } else {
+                var y = bounds.minY
+                for subview in subviews {
+                    let h = max(stackedMinHeight, subview.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil)).height)
+                    subview.place(
+                        at: CGPoint(x: bounds.minX, y: y),
+                        anchor: .topLeading,
+                        proposal: ProposedViewSize(width: bounds.width, height: h)
+                    )
+                    y += h + spacing
+                }
+            }
+        }
     }
 
     @ViewBuilder private func actionButtons(_ n: NotedBook) -> some View {

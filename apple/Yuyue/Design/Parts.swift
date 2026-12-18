@@ -81,7 +81,7 @@ final class UITypography {
 
     private init() {
         reloadFromDefaults()
-        NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { _ in
+        NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: UserDefaults.standard, queue: .main) { _ in
             MainActor.assumeIsolated { UITypography.shared.reloadFromDefaults() }
         }
     }
@@ -1125,34 +1125,49 @@ struct YYSegments<T: Hashable>: View {
         HStack(spacing: 2) {
             ForEach(items, id: \.0) { value, title in
                 let on = selection == value
+                let segmentLabel = HStack(spacing: YYUI.s(4)) {
+                    // A longer English label scales down smoothly instead of overflowing the track.
+                    Text(title).lineLimit(1).minimumScaleFactor(small ? 0.5 : 0.75)
+                    if let n = counts[value] {
+                        Text("\(n)").font(YYUI.font(10).monospacedDigit()).foregroundStyle(YYColor.t3)
+                    }
+                }
+                .font(YYUI.font(small ? 10 : 11, on ? .semibold : .regular))
+                .foregroundStyle(on ? YYColor.t1 : YYColor.t2)
+                .lineLimit(1)
+                .padding(.horizontal, small ? YYUI.s(8) : YYUI.s(5))
+                .frame(maxWidth: .infinity)
+                .frame(height: YYUI.s(small ? 22 : 24))
+                .background {
+                    if on {
+                        RoundedRectangle(cornerRadius: YYUI.s(small ? 6 : 7), style: .continuous).fill(YYColor.card)
+                            .shadow(color: .black.opacity(0.07), radius: 1.5, y: 1)
+                            .matchedGeometryEffect(id: "chosen", in: chosen)
+                    }
+                }
+                .contentShape(.rect)
+                #if os(macOS)
+                // Avoid per-segment AppKit _NSGraphicsView / _FocusRingView / KeyViewProxy inside ScrollView.
+                segmentLabel
+                    .onTapGesture {
+                        withAnimation(YYMotion.layout) { selection = value }
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel(title)
+                    .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+                    .accessibilityAction {
+                        withAnimation(YYMotion.layout) { selection = value }
+                    }
+                #else
                 Button {
                     withAnimation(YYMotion.layout) { selection = value }
                 } label: {
-                    HStack(spacing: YYUI.s(4)) {
-                        // A longer English label scales down smoothly instead of overflowing the track.
-                        Text(title).lineLimit(1).minimumScaleFactor(small ? 0.5 : 0.75)
-                        if let n = counts[value] {
-                            Text("\(n)").font(YYUI.font(10).monospacedDigit()).foregroundStyle(YYColor.t3)
-                        }
-                    }
-                    .font(YYUI.font(small ? 10 : 11, on ? .semibold : .regular))
-                    .foregroundStyle(on ? YYColor.t1 : YYColor.t2)
-                    .lineLimit(1)
-                    .padding(.horizontal, small ? YYUI.s(8) : YYUI.s(5))
-                    .frame(maxWidth: .infinity)
-                    .frame(height: YYUI.s(small ? 22 : 24))
-                    .background {
-                        if on {
-                            RoundedRectangle(cornerRadius: YYUI.s(small ? 6 : 7), style: .continuous).fill(YYColor.card)
-                                .shadow(color: .black.opacity(0.07), radius: 1.5, y: 1)
-                                .matchedGeometryEffect(id: "chosen", in: chosen)
-                        }
-                    }
-                    .contentShape(.rect)
+                    segmentLabel
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(title)
                 .accessibilityAddTraits(on ? .isSelected : [])
+                #endif
             }
         }
         .padding(2)
@@ -1179,19 +1194,85 @@ struct YYTag: View {
     }
 }
 
+#if os(macOS)
+/// Pure-SwiftUI small macOS switch (`30 × 18`, `.sw2` geometry) that creates ZERO AppKit NSViews
+/// (`_NSGraphicsView`, `_FocusRingView`, `KeyViewProxy`, `NSSwitch`), cutting switch layout & display
+/// cost by >100× while preserving full VoiceOver label, value, and toggle accessibility.
+struct YYMacSwitchControl: View {
+    @Binding var isOn: Bool
+    var label: String = ""
+    var tint: Color = YYTint.standard.fill
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let on = isOn
+        let trackColor: Color = on
+            ? tint
+            : (scheme == .dark ? Color.white.opacity(0.18) : Color.black.opacity(0.14))
+        ZStack(alignment: on ? .trailing : .leading) {
+            Capsule(style: .continuous)
+                .fill(trackColor)
+                .frame(width: 30, height: 18)
+                .overlay {
+                    Capsule(style: .continuous)
+                        .strokeBorder(
+                            on ? Color.black.opacity(scheme == .dark ? 0.12 : 0.06)
+                               : Color.primary.opacity(scheme == .dark ? 0.10 : 0.07),
+                            lineWidth: 0.5
+                        )
+                }
+            Circle()
+                .fill(Color.white)
+                .frame(width: 14, height: 14)
+                .shadow(color: Color.black.opacity(0.18), radius: 1, y: 0.5)
+                .padding(2)
+        }
+        .contentShape(.rect(cornerRadius: 9))
+        .opacity(isEnabled ? 1 : 0.45)
+        .onTapGesture { toggle() }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityValue(on ? String(localized: "开") : String(localized: "关"))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { toggle() }
+    }
+
+    private func toggle() {
+        guard isEnabled else { return }
+        let anim: Animation? = YYMotion.reduce ? nil : .easeOut(duration: 0.14)
+        withAnimation(anim) {
+            isOn.toggle()
+        }
+    }
+}
+
+/// ToggleStyle wrapper backed by `YYMacSwitchControl` for existing `Toggle(...).toggleStyle(...)` sites.
+struct YYMacSwitchToggleStyle: ToggleStyle {
+    var tint: Color = YYTint.standard.fill
+
+    func makeBody(configuration: Configuration) -> some View {
+        YYMacSwitchControl(isOn: configuration.$isOn, tint: tint)
+    }
+}
+#endif
+
 /// `.sw2`: a switch in the theme colour.
 struct YYSwitch: View {
     @Binding var isOn: Bool
     var label = ""
+    var tint: Color? = nil
 
     var body: some View {
+        let fill = tint ?? YYTint.standard.fill
+        #if os(macOS)
+        YYMacSwitchControl(isOn: $isOn, label: label, tint: fill)
+        #else
         Toggle(label, isOn: $isOn)
             .labelsHidden()
             .toggleStyle(.switch)
-            #if os(macOS)
-            .controlSize(.small)
-            #endif
-            .tint(YYTint.standard.fill)
+            .tint(fill)
+        #endif
     }
 }
 

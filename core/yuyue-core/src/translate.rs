@@ -21,7 +21,7 @@ use crate::error::{CoreError, Result};
 use crate::s3::{
     format_amz_timestamps, format_utc_date_ymd, hex_lower, hmac_sha256, sha256_hex_slice, uri_encode,
 };
-use crate::store::Store;
+use crate::store::{Store, StoreReader};
 use crate::web_search::check_slug_id;
 
 const ENTITY_PREFIX: &str = "settings/translate_provider/";
@@ -2791,7 +2791,7 @@ fn next_provider_order(store: &Store) -> Result<f64> {
     Ok(max_order + 1.0)
 }
 
-fn live_providers(store: &Store) -> Result<Vec<TranslateProviderConfig>> {
+fn live_providers(store: &StoreReader) -> Result<Vec<TranslateProviderConfig>> {
     let entities = store.entities(ENTITY_PREFIX)?;
     if entities.is_empty() {
         return Ok(default_providers());
@@ -2815,7 +2815,7 @@ impl YuyueCore {
         ui_chinese: bool,
         ui_traditional: bool,
     ) -> Result<TranslateLanguagePrefs> {
-        let store = lock(&self.store);
+        let store = self.read_store()?;
         let fields = store.fields(PREFS_ENTITY)?;
         let default_primary = if ui_chinese {
             if ui_traditional { "zh-Hant" } else { "zh-Hans" }
@@ -2884,7 +2884,8 @@ impl YuyueCore {
 
     /// Configured translation providers in user-defined priority order.
     pub fn translate_providers(&self) -> Result<Vec<TranslateProviderConfig>> {
-        live_providers(&lock(&self.store))
+        let store = self.read_store()?;
+        live_providers(&store)
     }
 
     /// Creates (empty `id`) or updates a translation provider configuration (without secrets).

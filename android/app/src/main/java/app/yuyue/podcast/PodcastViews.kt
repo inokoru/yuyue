@@ -113,7 +113,7 @@ fun PodcastStationeryCard(
     cornerRadius: Dp = 15.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val eink = if (Prefs.isReady) rememberPref("eink.on", false).value else false
+    val eink = app.yuyue.design.LocalEInkOn.current
     val shape = RoundedCornerShape(cornerRadius)
     Column(
         modifier = modifier

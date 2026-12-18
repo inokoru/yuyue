@@ -112,9 +112,8 @@ fn entity_prefix(book_id: &str) -> String {
     format!("chapter_summary/{book_id}/")
 }
 
-fn display_section_label(text: &BookTextSnapshot, section: u32, ui_lang: &str) -> String {
-    if let Some(title) = text
-        .manifest
+fn display_section_label_from_manifest(manifest: &crate::book::Manifest, section: u32, ui_lang: &str) -> String {
+    if let Some(title) = manifest
         .sections
         .get(section as usize)
         .and_then(|s| s.title.as_deref())
@@ -129,6 +128,10 @@ fn display_section_label(text: &BookTextSnapshot, section: u32, ui_lang: &str) -
         "zh-Hant" => format!("第 {idx} 節"),
         _ => format!("第 {idx} 节"),
     }
+}
+
+fn display_section_label(text: &BookTextSnapshot, section: u32, ui_lang: &str) -> String {
+    display_section_label_from_manifest(&text.manifest, section, ui_lang)
 }
 
 fn clean_summary_text(raw: &str) -> String {
@@ -152,7 +155,7 @@ fn clean_summary_text(raw: &str) -> String {
 
 fn read_raw_summaries(core: &YuyueCore, book_id: &str) -> Result<Vec<RawChapterSummary>> {
     let prefix = entity_prefix(book_id);
-    let rows = lock(&core.store).entities(&prefix)?;
+    let rows = core.read_store()?.entities(&prefix)?;
     let mut out = Vec::new();
     for (entity, fields) in rows {
         if fields.get("deleted") == Some(&json!(true)) {
@@ -241,18 +244,16 @@ pub(crate) fn load_authorized_chapter_summaries(
     map
 }
 
-fn build_record(
-    text: &BookTextSnapshot,
+fn build_record_parts(
+    book_id: &str,
+    manifest: &crate::book::Manifest,
+    rev_digest: &str,
+    sents: &[String],
     read_by_sec: &BTreeMap<u32, Vec<TextSpan>>,
     raw: RawChapterSummary,
     ui_lang: &str,
 ) -> ChapterSummaryRecord {
-    let sents = text
-        .sentences
-        .get(raw.section as usize)
-        .map(Vec::as_slice)
-        .unwrap_or(&[]);
-    let rev_ok = raw.revision_digest == text.revision.digest;
+    let rev_ok = raw.revision_digest == rev_digest;
     let norm_covered = if rev_ok && !sents.is_empty() {
         normalize_spans(raw.section, raw.covered_spans, sents)
     } else {
@@ -262,7 +263,7 @@ fn build_record(
     let covers_full_section = rev_ok
         && full_opt.is_some_and(|full| norm_covered.len() == 1 && norm_covered[0] == full);
     let is_read_covered = rev_ok && summary_spans_authorized(&norm_covered, read_by_sec, false);
-    let section_label = display_section_label(text, raw.section, ui_lang);
+    let section_label = display_section_label_from_manifest(manifest, raw.section, ui_lang);
 
     let covered_chars: u32 = if rev_ok {
         norm_covered.iter().map(|sp| span_char_count(sents, sp)).sum()
@@ -273,7 +274,7 @@ fn build_record(
     let can_refresh = !rev_ok || (!covers_full_section && full_chars > covered_chars);
 
     ChapterSummaryRecord {
-        book_id: text.revision.book_id.clone(),
+        book_id: book_id.to_string(),
         section: raw.section,
         section_label,
         summary: raw.summary,
@@ -286,6 +287,28 @@ fn build_record(
         can_refresh,
         updated_at_ms: raw.updated_at_ms,
     }
+}
+
+fn build_record(
+    text: &BookTextSnapshot,
+    read_by_sec: &BTreeMap<u32, Vec<TextSpan>>,
+    raw: RawChapterSummary,
+    ui_lang: &str,
+) -> ChapterSummaryRecord {
+    let sents = text
+        .sentences
+        .get(raw.section as usize)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    build_record_parts(
+        &text.revision.book_id,
+        &text.manifest,
+        &text.revision.digest,
+        sents,
+        read_by_sec,
+        raw,
+        ui_lang,
+    )
 }
 
 #[uniffi::export]
@@ -305,11 +328,32 @@ impl YuyueCore {
             self.manifest(&book_id)?;
             return Ok(Vec::new());
         }
-        let text = load_book_text(self, &book_id)?;
-        let cov = load_effective_coverage(self, &text)?;
+        let (revision, _has_text, manifest, cache_key) =
+            crate::companion::coverage::load_book_revision(self, &book_id)?;
+        let sections: Vec<u32> = raws.iter().map(|r| r.section).collect();
+        let section_sents = crate::companion::coverage::load_section_sentences_subset(
+            self, &book_id, &manifest, &cache_key, &sections,
+        )?;
+        let read_by_sec = crate::companion::coverage::load_effective_coverage_subset(
+            self, &book_id, &revision.digest, &section_sents,
+        )?;
         Ok(raws
             .into_iter()
-            .map(|raw| build_record(&text, &cov.by_section, raw, &ui_lang))
+            .map(|raw| {
+                let sents = section_sents
+                    .get(&raw.section)
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]);
+                build_record_parts(
+                    &book_id,
+                    &manifest,
+                    &revision.digest,
+                    sents,
+                    &read_by_sec,
+                    raw,
+                    &ui_lang,
+                )
+            })
             .collect())
     }
 

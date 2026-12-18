@@ -37,6 +37,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
@@ -136,7 +137,7 @@ fun MeScreen(library: Library, pop: Int = 0, isForeground: Boolean = true, onOpe
     }
     val open: (MePage, String) -> Unit = { page, arg -> stack += MeRoute(page, arg) }
     val back: () -> Unit = { stack.removeAt(stack.lastIndex) }
-    BackHandler(enabled = stack.isNotEmpty()) { back() }
+    BackHandler(enabled = isForeground && stack.isNotEmpty()) { back() }
     // Deeper slides in a short way from the right, back from the left.
     val reduce = app.yuyue.design.YYMotion.isReduceMotion()
     androidx.compose.animation.AnimatedContent(
@@ -343,19 +344,32 @@ private fun Main(library: Library, push: (MePage) -> Unit) {
     val provider by rememberPref("companion.provider", "")
     val added by rememberPref("companion.added", "")
     val current = remember(provider, added) { app.yuyue.companion.CompanionConfig.current }
-    var used by remember { mutableStateOf<Long?>(null) }
-    var lastSnapshot by remember { mutableStateOf<Long?>(null) }
-    LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) {
-            used = usedBytes(library)
-            lastSnapshot = lastSnapshotAt()
+    var used by remember { mutableStateOf(MeStorageCache.cachedUsed) }
+    var lastSnapshot by remember { mutableStateOf(MeStorageCache.cachedLastSnapshot) }
+    LaunchedEffect(library.books.size, library.notesVersion) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        val key = "${library.books.size}:${library.notesVersion}"
+        if (MeStorageCache.cachedKey == key && MeStorageCache.cachedUsed != null && now - MeStorageCache.cachedAtMs < 30_000L) {
+            used = MeStorageCache.cachedUsed
+            lastSnapshot = MeStorageCache.cachedLastSnapshot
+            return@LaunchedEffect
         }
+        val (u, s) = withContext(Dispatchers.IO) {
+            usedBytes(library) to lastSnapshotAt()
+        }
+        MeStorageCache.cachedKey = key
+        MeStorageCache.cachedAtMs = android.os.SystemClock.elapsedRealtime()
+        MeStorageCache.cachedUsed = u
+        MeStorageCache.cachedLastSnapshot = s
+        used = u
+        lastSnapshot = s
     }
     val context = LocalContext.current
     val scroll = androidx.compose.foundation.rememberScrollState()
     val density = androidx.compose.ui.platform.LocalDensity.current
+    val pinThresholdPx = with(density) { 50.dp.toPx() }
     // Scrolled past 我的: the small title pinned at the top.
-    val pinned = scroll.value > with(density) { 50.dp.toPx() }
+    val pinned by remember(scroll, pinThresholdPx) { derivedStateOf { scroll.value > pinThresholdPx } }
     Box(Modifier.fillMaxSize().background(YY.c.bg).windowInsetsPadding(WindowInsets.statusBars)) {
         YYPage(scroll = scroll) {
             // The title is the page's own, as on the shelf.
@@ -416,6 +430,13 @@ private fun Main(library: Library, push: (MePage) -> Unit) {
 
 private fun app.yuyue.design.GroupScope.link(page: MePage, value: String?, push: (MePage) -> Unit) {
     row { YYRow(page.title, page.icon, value, chevron = true) { push(page) } }
+}
+
+private object MeStorageCache {
+    @Volatile var cachedKey: String? = null
+    @Volatile var cachedAtMs: Long = 0L
+    @Volatile var cachedUsed: Long? = null
+    @Volatile var cachedLastSnapshot: Long? = null
 }
 
 private fun usedBytes(library: Library): Long {
@@ -591,7 +612,7 @@ internal fun AppearancePage(push: (MePage) -> Unit = {}) {
     var liquidGlass by rememberPref(app.yuyue.design.LiquidGlass.KEY, false)
     var showNowPlayingBar by rememberPref(app.yuyue.design.NowPlayingBarPrefs.KEY, true)
     val bottomTabsRaw by rememberPref(app.yuyue.design.BottomNav.KEY, app.yuyue.design.BottomNav.DEFAULT_RAW)
-    val eink by rememberPref(app.yuyue.reader.EInk.KEY, false)
+    val eink = app.yuyue.design.LocalEInkOn.current
     val hostFontScale = app.yuyue.design.LocalBaseDensity.current?.fontScale ?: 1f
     val activeStopIndex = Appearance.stopIndex(if (followSystemScale) hostFontScale else uiTextScale)
     YYPage {

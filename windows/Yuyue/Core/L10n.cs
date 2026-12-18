@@ -619,6 +619,7 @@ public static partial class L10n
 
     private static void ApplyNode(DependencyObject node)
     {
+        if (node is Microsoft.UI.Xaml.Shapes.Shape or Image or IconElement) return;
         if (node.GetValue(XamlProps.SkipProperty) is true) return;
 
         if (node is TextBlock tb)

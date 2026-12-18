@@ -60,11 +60,6 @@ struct MacPodcastView: View {
     @State private var drawerTab: PodcastDrawerTab = .clips
     @State private var hasNewClipDot = false
 
-    // Hover feedback
-    @State private var hoveredIssueID: String?
-    @State private var hoveredStarterKind: StudioKind?
-    @State private var hoveredDrawerTrigger: PodcastDrawerTab?
-
     private var hub: PodcastHub { library.podcastHub }
 
     private var looksLikeURL: Bool {
@@ -661,7 +656,7 @@ struct MacPodcastView: View {
                     if section.id == "studio" && section.issues.isEmpty {
                         studioStarterRows
                     } else {
-                        VStack(spacing: 0) {
+                        LazyVStack(spacing: 0) {
                             ForEach(Array(section.issues.enumerated()), id: \.element.id) { idx, issue in
                                 let isCurrent = hub.activeIssueID == issue.id
                                 let prevIsCurrent = idx > 0 && hub.activeIssueID == section.issues[idx - 1].id
@@ -715,7 +710,6 @@ struct MacPodcastView: View {
     private func episodeRow(_ issue: PodcastIssue, showProgress: Bool) -> some View {
         let isCurrent = hub.activeIssueID == issue.id
         let isPlaying = isCurrent && hub.isPlaying
-        let isHovered = hoveredIssueID == issue.id
         let dur = isCurrent && hub.duration > 0 ? hub.duration : Double(issue.durationSec)
         let isSavedLater = issue.placement == .archive
 
@@ -735,116 +729,115 @@ struct MacPodcastView: View {
             return [len, d].filter { !$0.isEmpty && $0 != "—" }.joined(separator: " · ")
         }()
 
-        return HStack(spacing: 11) {
-            Button {
-                hub.selectAndPlay(issue)
-            } label: {
-                Group {
-                    if isPlaying {
-                        PodcastEqualizerBars(active: true)
-                    } else {
-                        Image(systemName: "play.fill")
-                            .font(.system(size: 8.5, weight: .semibold))
-                            .foregroundStyle(isCurrent || isHovered ? tint.accent : YYColor.t3.opacity(0.55))
+        return PodcastHoverScope { isHovered in
+            HStack(spacing: 11) {
+                Button {
+                    hub.selectAndPlay(issue)
+                } label: {
+                    Group {
+                        if isPlaying {
+                            PodcastEqualizerBars(active: true)
+                        } else {
+                            Image(systemName: "play.fill")
+                                .font(.system(size: 8.5, weight: .semibold))
+                                .foregroundStyle(isCurrent || isHovered ? tint.accent : YYColor.t3.opacity(0.55))
+                        }
                     }
+                    .frame(width: 14, height: 22, alignment: .leading)
+                    .contentShape(.rect)
                 }
-                .frame(width: 14, height: 22, alignment: .leading)
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
+                .buttonStyle(.plain)
 
-            PodcastShowMark(
-                title: issue.studioKind != nil ? String(localized: "书房电台") : issue.showTitle,
-                artworkURL: issue.artworkUrl,
-                isStudio: issue.studioKind != nil,
-                size: 22
-            )
+                PodcastShowMark(
+                    title: issue.studioKind != nil ? String(localized: "书房电台") : issue.showTitle,
+                    artworkURL: issue.artworkUrl,
+                    isStudio: issue.studioKind != nil,
+                    size: 22
+                )
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text(issue.title)
-                    .font(.yy(size: 13.5, weight: isCurrent ? .medium : .regular))
-                    .foregroundStyle(isCurrent ? tint.accent : YYColor.t1)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(issue.title)
+                        .font(.yy(size: 13.5, weight: isCurrent ? .medium : .regular))
+                        .foregroundStyle(isCurrent ? tint.accent : YYColor.t1)
+                        .lineLimit(1)
+
+                    HStack(spacing: 5) {
+                        if showProgress {
+                            Text(issue.showTitle)
+                                .foregroundStyle(YYColor.t3)
+                            Text("·").foregroundStyle(YYColor.t3)
+                        }
+                        Text(noteText)
+                            .fontWeight(.regular)
+                            .foregroundStyle(YYColor.t2)
+                        if showProgress && dur > 0 {
+                            PodcastHomeLiveTimeScope(hub: hub, isActive: isCurrent, fallbackTime: issue.positionSec) { pos in
+                                let rem = PodcastFormat.remaining(position: pos, duration: dur)
+                                if !rem.isEmpty {
+                                    Text("·").foregroundStyle(YYColor.t3)
+                                    Text(rem).foregroundStyle(YYColor.t3)
+                                }
+                            }
+                        } else if !staticTailMeta.isEmpty {
+                            Text("·").foregroundStyle(YYColor.t3)
+                            Text(staticTailMeta)
+                                .foregroundStyle(YYColor.t3)
+                        }
+                    }
+                    .font(.yy(size: 11.5))
+                    .monospacedDigit()
                     .lineLimit(1)
 
-                HStack(spacing: 5) {
-                    if showProgress {
-                        Text(issue.showTitle)
-                            .foregroundStyle(YYColor.t3)
-                        Text("·").foregroundStyle(YYColor.t3)
-                    }
-                    Text(noteText)
-                        .fontWeight(.regular)
-                        .foregroundStyle(YYColor.t2)
                     if showProgress && dur > 0 {
                         PodcastHomeLiveTimeScope(hub: hub, isActive: isCurrent, fallbackTime: issue.positionSec) { pos in
-                            let rem = PodcastFormat.remaining(position: pos, duration: dur)
-                            if !rem.isEmpty {
-                                Text("·").foregroundStyle(YYColor.t3)
-                                Text(rem).foregroundStyle(YYColor.t3)
+                            let frac = min(1, max(0.04, pos / dur))
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(YYColor.inset).frame(width: 108, height: 2)
+                                Capsule().fill(tint.accent).frame(width: 108 * frac, height: 2)
                             }
+                            .padding(.top, 4)
                         }
-                    } else if !staticTailMeta.isEmpty {
-                        Text("·").foregroundStyle(YYColor.t3)
-                        Text(staticTailMeta)
-                            .foregroundStyle(YYColor.t3)
                     }
                 }
-                .font(.yy(size: 11.5))
-                .monospacedDigit()
-                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
 
-                if showProgress && dur > 0 {
-                    PodcastHomeLiveTimeScope(hub: hub, isActive: isCurrent, fallbackTime: issue.positionSec) { pos in
-                        let frac = min(1, max(0.04, pos / dur))
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(YYColor.inset).frame(width: 108, height: 2)
-                            Capsule().fill(tint.accent).frame(width: 108 * frac, height: 2)
-                        }
-                        .padding(.top, 4)
+                HStack(spacing: 3) {
+                    rowGlyphButton(
+                        glyph: .transcriptLines,
+                        active: false,
+                        help: String(localized: "展开访谈书页")
+                    ) {
+                        withAnimation(YYMotion.standard) { openedIssueID = issue.id }
+                    }
+                    rowGlyphButton(
+                        glyph: isSavedLater ? .bookmarkFilled : .bookmark,
+                        active: isSavedLater,
+                        help: isSavedLater ? String(localized: "已在稍后听") : String(localized: "存入稍后听")
+                    ) {
+                        hub.toggleSavedLater(issue)
+                        if let msg = hub.lastNotice { showToast(msg) }
                     }
                 }
+                .opacity(isHovered || isCurrent || isSavedLater ? 1 : 0.28)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            HStack(spacing: 3) {
-                rowGlyphButton(
-                    glyph: .transcriptLines,
-                    active: false,
-                    help: String(localized: "展开访谈书页")
-                ) {
-                    withAnimation(YYMotion.standard) { openedIssueID = issue.id }
-                }
-                rowGlyphButton(
-                    glyph: isSavedLater ? .bookmarkFilled : .bookmark,
-                    active: isSavedLater,
-                    help: isSavedLater ? String(localized: "已在稍后听") : String(localized: "存入稍后听")
-                ) {
-                    hub.toggleSavedLater(issue)
-                    if let msg = hub.lastNotice { showToast(msg) }
-                }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 10)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(isCurrent ? PodcastStyle.rowTintWash(tint, scheme) : (isHovered ? YYColor.inset.opacity(0.55) : Color.clear))
+            )
+            .padding(.horizontal, -10)
+            .contentShape(.rect)
+            .onTapGesture {
+                withAnimation(YYMotion.standard) { openedIssueID = issue.id }
             }
-            .opacity(isHovered || isCurrent || isSavedLater ? 1 : 0.28)
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 10)
-        .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(isCurrent ? PodcastStyle.rowTintWash(tint, scheme) : (isHovered ? YYColor.inset.opacity(0.55) : Color.clear))
-        )
-        .padding(.horizontal, -10)
-        .contentShape(.rect)
-        .onHover { over in
-            hoveredIssueID = over ? issue.id : (hoveredIssueID == issue.id ? nil : hoveredIssueID)
-        }
-        .onTapGesture {
-            withAnimation(YYMotion.standard) { openedIssueID = issue.id }
-        }
-        .contextMenu {
-            Button(String(localized: "展开访谈书页")) { openedIssueID = issue.id }
-            Button(isPlaying ? String(localized: "暂停") : String(localized: "播放")) { hub.selectAndPlay(issue) }
-            Button(isSavedLater ? String(localized: "移回在听") : String(localized: "存入稍后听")) { hub.toggleSavedLater(issue) }
-            Divider()
-            Button(String(localized: "删除"), role: .destructive) { hub.delete(issue) }
+            .contextMenu {
+                Button(String(localized: "展开访谈书页")) { openedIssueID = issue.id }
+                Button(isPlaying ? String(localized: "暂停") : String(localized: "播放")) { hub.selectAndPlay(issue) }
+                Button(isSavedLater ? String(localized: "移回在听") : String(localized: "存入稍后听")) { hub.toggleSavedLater(issue) }
+                Divider()
+                Button(String(localized: "删除"), role: .destructive) { hub.delete(issue) }
+            }
         }
     }
 
@@ -895,61 +888,59 @@ struct MacPodcastView: View {
 
         return VStack(spacing: 0) {
             ForEach(Array(items.enumerated()), id: \.element.kind) { idx, item in
-                let isHovered = hoveredStarterKind == item.kind
                 if idx > 0 {
                     Rectangle().fill(scheme == .dark ? Color.white.opacity(0.05) : YYColor.line.opacity(0.65)).frame(height: 0.5)
                 }
-                HStack(spacing: 11) {
-                    Image(systemName: "play.fill")
-                        .font(.system(size: 8.5, weight: .semibold))
-                        .foregroundStyle(isHovered ? YYColor.t1 : YYColor.t3.opacity(0.5))
-                        .frame(width: 14, height: 22, alignment: .leading)
+                PodcastHoverScope { isHovered in
+                    HStack(spacing: 11) {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 8.5, weight: .semibold))
+                            .foregroundStyle(isHovered ? YYColor.t1 : YYColor.t3.opacity(0.5))
+                            .frame(width: 14, height: 22, alignment: .leading)
 
-                    PodcastShowMark(title: String(localized: "书房电台"), isStudio: true, size: 22)
+                        PodcastShowMark(title: String(localized: "书房电台"), isStudio: true, size: 22)
 
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(item.title)
-                            .font(.yy(size: 13.5, weight: .regular))
-                            .foregroundStyle(YYColor.t1)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.title)
+                                .font(.yy(size: 13.5, weight: .regular))
+                                .foregroundStyle(YYColor.t1)
+                                .lineLimit(1)
+
+                            HStack(spacing: 5) {
+                                Text(item.accent)
+                                    .fontWeight(.regular)
+                                    .foregroundStyle(YYColor.t2)
+                                Text("·").foregroundStyle(YYColor.t3)
+                                Text(item.tail)
+                                    .foregroundStyle(YYColor.t3)
+                            }
+                            .font(.yy(size: 11.5))
                             .lineLimit(1)
-
-                        HStack(spacing: 5) {
-                            Text(item.accent)
-                                .fontWeight(.regular)
-                                .foregroundStyle(YYColor.t2)
-                            Text("·").foregroundStyle(YYColor.t3)
-                            Text(item.tail)
-                                .foregroundStyle(YYColor.t3)
                         }
-                        .font(.yy(size: 11.5))
-                        .lineLimit(1)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
 
-                    HStack(spacing: 3) {
-                        PodcastGlyphView(glyph: .transcriptLines, size: 13.5, lineWidth: 1.45)
-                            .foregroundStyle(YYColor.t3)
-                            .frame(width: 26, height: 26)
-                        PodcastGlyphView(glyph: .bookmark, size: 13.5, lineWidth: 1.45)
-                            .foregroundStyle(YYColor.t3)
-                            .frame(width: 26, height: 26)
+                        HStack(spacing: 3) {
+                            PodcastGlyphView(glyph: .transcriptLines, size: 13.5, lineWidth: 1.45)
+                                .foregroundStyle(YYColor.t3)
+                                .frame(width: 26, height: 26)
+                            PodcastGlyphView(glyph: .bookmark, size: 13.5, lineWidth: 1.45)
+                                .foregroundStyle(YYColor.t3)
+                                .frame(width: 26, height: 26)
+                        }
+                        .opacity(isHovered ? 0.85 : 0.25)
                     }
-                    .opacity(isHovered ? 0.85 : 0.25)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 10)
-                .background(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(isHovered ? YYColor.inset.opacity(0.55) : Color.clear)
-                )
-                .padding(.horizontal, -10)
-                .contentShape(.rect)
-                .onHover { over in
-                    hoveredStarterKind = over ? item.kind : (hoveredStarterKind == item.kind ? nil : hoveredStarterKind)
-                }
-                .onTapGesture {
-                    let ids = (item.kind == .bookGuide || item.kind == .weeklyDigest) ? (readingBook.map { [$0.id] } ?? []) : []
-                    studioSheet = StudioLaunch(kind: item.kind, bookIDs: ids)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 10)
+                    .background(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(isHovered ? YYColor.inset.opacity(0.55) : Color.clear)
+                    )
+                    .padding(.horizontal, -10)
+                    .contentShape(.rect)
+                    .onTapGesture {
+                        let ids = (item.kind == .bookGuide || item.kind == .weeklyDigest) ? (readingBook.map { [$0.id] } ?? []) : []
+                        studioSheet = StudioLaunch(kind: item.kind, bookIDs: ids)
+                    }
                 }
             }
         }
@@ -1836,35 +1827,32 @@ struct MacPodcastView: View {
         tooltip: String,
         showDot: Bool
     ) -> some View {
-        PodcastCircleIconButton(
-            glyph: glyph,
-            size: 36,
-            iconSize: 15.5,
-            showDot: showDot,
-            accessibilityLabel: tooltip
-        ) {
-            openDrawer(target)
-        }
-        .onHover { over in
-            withAnimation(YYMotion.quick) {
-                hoveredDrawerTrigger = over ? target : (hoveredDrawerTrigger == target ? nil : hoveredDrawerTrigger)
+        PodcastHoverScope(animated: true) { isHovered in
+            PodcastCircleIconButton(
+                glyph: glyph,
+                size: 36,
+                iconSize: 15.5,
+                showDot: showDot,
+                accessibilityLabel: tooltip
+            ) {
+                openDrawer(target)
             }
-        }
-        .overlay(alignment: .trailing) {
-            if hoveredDrawerTrigger == target {
-                Text(tooltip)
-                    .font(.yy(size: 11, weight: .medium))
-                    .foregroundStyle(YYColor.t1)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(YYColor.card, in: Capsule())
-                    .overlay(Capsule().strokeBorder(YYColor.line, lineWidth: 0.5))
-                    .shadow(color: PodcastStyle.pillShadow(scheme), radius: 8, y: 2)
-                    .padding(.trailing, 44)
-                    .allowsHitTesting(false)
-                    .transition(.opacity.combined(with: .offset(x: 4)))
+            .overlay(alignment: .trailing) {
+                if isHovered {
+                    Text(tooltip)
+                        .font(.yy(size: 11, weight: .medium))
+                        .foregroundStyle(YYColor.t1)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(YYColor.card, in: Capsule())
+                        .overlay(Capsule().strokeBorder(YYColor.line, lineWidth: 0.5))
+                        .shadow(color: PodcastStyle.pillShadow(scheme), radius: 8, y: 2)
+                        .padding(.trailing, 44)
+                        .allowsHitTesting(false)
+                        .transition(.opacity.combined(with: .offset(x: 4)))
+                }
             }
         }
     }
@@ -1967,6 +1955,29 @@ private struct PodcastHomeLiveTimeScope<Content: View>: View {
 
     var body: some View {
         content(isActive ? hub.currentTime : fallbackTime)
+    }
+}
+
+/// Isolates hover state to a single row/control so pointer movement never rebuilds `MacPodcastView`.
+private struct PodcastHoverScope<Content: View>: View {
+    @State private var isHovered = false
+    let animated: Bool
+    @ViewBuilder let content: (Bool) -> Content
+
+    init(animated: Bool = false, @ViewBuilder content: @escaping (Bool) -> Content) {
+        self.animated = animated
+        self.content = content
+    }
+
+    var body: some View {
+        content(isHovered)
+            .onHover { over in
+                if animated {
+                    withAnimation(YYMotion.quick) { isHovered = over }
+                } else {
+                    isHovered = over
+                }
+            }
     }
 }
 #endif

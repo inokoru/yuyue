@@ -940,8 +940,15 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
         double totalRem = Math.Max(0, _recording.Seconds - globalSec);
         if (_skipSettings.ShortenPauses)
         {
-            try { totalRem = Math.Max(0, totalRem - _library.Core.AudiobookPauseSavings(_bookId, globalSec)); }
-            catch { }
+            long nowMs = Environment.TickCount64;
+            if (chapChanged || _cachedPauseSavingsAtMs == 0 || nowMs - _cachedPauseSavingsAtMs >= 5000 || Math.Abs(globalSec - _cachedPauseSavingsPosSec) >= 15.0)
+            {
+                _cachedPauseSavingsAtMs = nowMs;
+                _cachedPauseSavingsPosSec = globalSec;
+                try { _cachedPauseSavingsSec = _library.Core.AudiobookPauseSavings(_bookId, globalSec); }
+                catch { _cachedPauseSavingsSec = 0; }
+            }
+            totalRem = Math.Max(0, totalRem - _cachedPauseSavingsSec);
         }
         int remH = (int)(totalRem / 3600);
         int remM = (int)((totalRem % 3600) / 60);
@@ -987,10 +994,16 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
         catch { }
     }
 
+    private long _cachedPauseSavingsAtMs;
+    private double _cachedPauseSavingsPosSec;
+    private double _cachedPauseSavingsSec;
+    private (bool Dark, YYTint Tint, int L10nRev, int TypoRev)? _appliedAppearanceKey;
+
     public void ApplyAppearance()
     {
         if (_disposed) return;
         bool dark = ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
+        _appliedAppearanceKey = (dark, _library.Prefs.Tint, L10n.Revision, UiTypography.Revision);
         var p = ThemeHelper.Palette(dark);
         var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
 
@@ -1612,7 +1625,12 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
     }
 
     // ITabContent
-    public void OnTabActivated() => ApplyAppearance();
+    public void OnTabActivated()
+    {
+        bool dark = ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
+        var key = (dark, _library.Prefs.Tint, L10n.Revision, UiTypography.Revision);
+        if (_appliedAppearanceKey != key) ApplyAppearance();
+    }
     public void OnTabDeactivated() { }
     public void OnAppearanceChanged() => ApplyAppearance();
     public void OnReaderSettingsChanged() { }

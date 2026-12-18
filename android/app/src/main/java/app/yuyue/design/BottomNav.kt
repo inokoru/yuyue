@@ -407,7 +407,7 @@ fun BottomNavPage(collectionCount: Int = 0) {
     var rawTabs by rememberPref(BottomNav.KEY, BottomNav.DEFAULT_RAW)
     var rawHiddenSubs by rememberPref(BottomNav.SHELF_HIDDEN_KEY, BottomNav.DEFAULT_HIDDEN_SHELF_RAW)
     val liquidChosen by rememberPref(LiquidGlass.KEY, false)
-    val eink by rememberPref("eink.on", false)
+    val eink = LocalEInkOn.current
     val previewLiquid = LiquidGlass.supported && liquidChosen && !eink
     val reduce = YYMotion.isReduceMotion()
 

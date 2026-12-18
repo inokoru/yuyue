@@ -147,7 +147,12 @@ public sealed class FluentSettingsCard : UserControl
                     ? Windows.UI.Color.FromArgb(255, 42, 40, 37)
                     : Windows.UI.Color.FromArgb(255, 250, 248, 244));
             };
-            _shell.PointerExited += (_, _) => ApplyTheme(_dark);
+            _shell.PointerExited += (_, _) =>
+            {
+                _shell.Background = ThemeHelper.Brush(_dark
+                    ? Windows.UI.Color.FromArgb(255, 36, 34, 32)
+                    : Windows.UI.Color.FromArgb(255, 255, 255, 255));
+            };
             _shell.PointerPressed += (_, e) =>
             {
                 if (e.GetCurrentPoint(_shell).Properties.IsLeftButtonPressed)
@@ -170,7 +175,11 @@ public sealed class FluentSettingsCard : UserControl
         _headerText.Foreground = ThemeHelper.Brush(p.T1);
         _descText.Foreground = ThemeHelper.Brush(p.T2);
         if (_onClick is not null)
-            _chevronHost.Content = YYIcons.Make("chevron-right", 13, ThemeHelper.Brush(p.T3));
+        {
+            var chevronBrush = ThemeHelper.Brush(p.T3);
+            if (_chevronHost.Content is not FrameworkElement existing || !YYIcons.SetBrush(existing, chevronBrush))
+                _chevronHost.Content = YYIcons.Make("chevron-right", 13, chevronBrush);
+        }
     }
 
 

@@ -157,17 +157,16 @@ impl YuyueCore {
 
     /// Every tag in use, the most used first: what to offer when tagging another book.
     pub fn all_tags(&self) -> Result<Vec<String>> {
-        let store = lock(&self.store);
+        let store = self.read_store()?;
         let live: std::collections::HashSet<String> = store
-            .entities("book/")?
+            .live_entities("book/", &[])?
             .into_iter()
-            .filter(|(_, f)| f.get("deleted") != Some(&json!(true)))
-            .filter_map(|(e, _)| e.strip_prefix("book/").map(str::to_string))
+            .filter_map(|e| e.strip_prefix("book/").map(str::to_string))
             .collect();
         let mut counts: BTreeMap<String, u32> = BTreeMap::new();
-        for (entity, f) in store.entities("tag/")? {
+        for entity in store.entities_with_true("tag/", "on")? {
             let Some((book, tag)) = entity.strip_prefix("tag/").and_then(|r| r.split_once('/')) else { continue };
-            if f.get("on") == Some(&json!(true)) && live.contains(book) {
+            if live.contains(book) {
                 *counts.entry(tag.to_string()).or_default() += 1;
             }
         }

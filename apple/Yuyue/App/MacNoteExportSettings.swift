@@ -14,6 +14,7 @@ import UIKit
 /// what a book looks like there.
 struct NoteExportSettings: View {
     private var focus: NotesFocus { .shared }
+    @State private var lastDefaultsFingerprint = NotesFocus.defaultsFingerprint()
 
     var body: some View {
         let _ = focus.tick
@@ -28,8 +29,12 @@ struct NoteExportSettings: View {
             SettingsNote(String(localized: "开启的项目会显示在笔记页「导出」菜单中。令牌与目录仅保存在本机，不同步、不上传。"))
             Spacer(minLength: 0)
         }
-        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).receive(on: RunLoop.main)) { _ in
-            focus.tick &+= 1
+        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification, object: UserDefaults.standard).receive(on: RunLoop.main)) { _ in
+            let next = NotesFocus.defaultsFingerprint()
+            if next != lastDefaultsFingerprint {
+                lastDefaultsFingerprint = next
+                focus.tick &+= 1
+            }
         }
     }
 
@@ -52,6 +57,14 @@ final class NotesFocus {
     var target: NoteExport.Target = NoteExport.offered.first ?? .obsidian
     /// Bumped when the defaults change (a switch, an undo), so both columns read them again.
     var tick = 0
+
+    static func defaultsFingerprint() -> String {
+        let d = UserDefaults.standard
+        let perTarget = NoteExport.Target.allCases.map { t in
+            "\(t.rawValue):\(NoteExport.isOn(t)):\(d.data(forKey: "export.\(t.rawValue).last")?.count ?? -1)"
+        }.joined(separator: "|")
+        return "\(perTarget)|\(d.string(forKey: NoteExport.notionPageKey) ?? "")|\(d.string(forKey: NoteExport.notionTitleKey) ?? "")|\(d.data(forKey: NoteExport.obsidianKey)?.count ?? -1)"
+    }
     /// iPhone: 选一个文件夹… asks the page to show the files picker.
     var pickingFolder = false
 
@@ -101,7 +114,7 @@ private struct ExportRow: View {
                 guard ready else { NotesFocus.shared.target = target; return }
                 NoteExport.setOn(target, on)
             }))
-            .labelsHidden().toggleStyle(.switch).controlSize(.small).tint(YYTint.standard.fill)
+            .labelsHidden().toggleStyle(YYMacSwitchToggleStyle(tint: YYTint.standard.fill))
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)

@@ -97,8 +97,22 @@ function margin(): number {
   return cssPx('--yy-margin', 24);
 }
 
+let cachedTopInset = -1;
+let cachedBottomInset = -1;
+
+export function invalidateInsets(): void {
+  cachedTopInset = -1;
+  cachedBottomInset = -1;
+}
+
 function topInset(): number {
-  return cssPx('--yy-top', 56);
+  if (cachedTopInset < 0) cachedTopInset = cssPx('--yy-top', 56);
+  return cachedTopInset;
+}
+
+function bottomInset(): number {
+  if (cachedBottomInset < 0) cachedBottomInset = cssPx('--yy-bottom', 88);
+  return cachedBottomInset;
 }
 
 const scroller = (): Element => document.scrollingElement || document.documentElement;
@@ -275,6 +289,7 @@ function fitTables(): void {
 /** Measures the page box, counts pages, places the markers and computes the geometry. */
 export function measure(): void {
   forgetSteps();
+  invalidateInsets();
   // Whole CSS pixels (contract §6). Using px rather than 100vw keeps the pitch an integer
   // on Android devices whose CSS viewport is fractional.
   const W = Math.max(1, Math.floor(window.innerWidth));
@@ -516,7 +531,7 @@ export function prevPage(animated: boolean): boolean {
 export function band(): { top: number; bottom: number } {
   const H = state.H || window.innerHeight;
   const top = topInset();
-  const bottom = H - cssPx('--yy-bottom', 88);
+  const bottom = H - bottomInset();
   // Insets that leave less than this were meant for a taller screen: use the whole viewport.
   return bottom - top >= H * 0.3 ? { top, bottom } : { top: 0, bottom: H };
 }
@@ -746,7 +761,13 @@ const skipText = (t: Node): boolean => {
 
 function textNodesOf(els: HTMLElement[]): Text[] {
   const out: Text[] = [];
-  for (const el of els) {
+  for (let i = 0; i < els.length; i++) {
+    const el = els[i];
+    if (el.childNodes.length === 1 && el.firstChild!.nodeType === Node.TEXT_NODE) {
+      const t = el.firstChild as Text;
+      if (t.data.length && !skipText(t)) out.push(t);
+      continue;
+    }
     const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, null);
     for (let t = w.nextNode(); t; t = w.nextNode()) {
       if ((t as Text).data.length && !skipText(t)) out.push(t as Text);

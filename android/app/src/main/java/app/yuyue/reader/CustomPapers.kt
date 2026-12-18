@@ -722,7 +722,7 @@ internal val paperPresets = listOf(Paper.PLAIN, Paper.DARK, Paper.KAMI, Paper.KA
 fun PaperRow(model: ReaderModel, edit: (CustomPaper) -> Unit) {
     var asking by remember { mutableStateOf<app.yuyue.me.Confirm?>(null) }
     app.yuyue.me.ConfirmHost(asking) { asking = null }
-    val einkOn by rememberPref(EInk.KEY, false)
+    val einkOn = app.yuyue.design.LocalEInkOn.current
     val resolved = PaperAppearance.resolve(model.settings)
     val choice = resolved.choiceID
     val follow = PaperAppearance.follow

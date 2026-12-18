@@ -273,6 +273,7 @@ struct ColorRulesView: View {
     @State private var editFromCommon = false
     @State private var mine: [ColorRule] = []
     @State private var shared: [ColorRule] = []
+    @State private var commonPresets: [CommonColorRule] = []
     @State private var failure: String?
     @State private var confirming: YYConfirm?
     @State private var toast: Library.Toast?
@@ -789,6 +790,9 @@ struct ColorRulesView: View {
     // MARK: - Persistence & Undo
 
     private func load() {
+        if commonPresets.isEmpty {
+            commonPresets = core.commonColorRules()
+        }
         if let bookID {
             mine = (try? core.colorRules(book: bookID)) ?? []
         } else {
@@ -925,7 +929,7 @@ struct ColorRulesView: View {
     private var commonList: some View {
         let dark = scheme == .dark
         return YYGroup {
-            ForEach(core.commonColorRules(), id: \.title) { c in
+            ForEach(commonPresets, id: \.title) { c in
                 let existingRule = rules.first { $0.kind == c.rule.kind && $0.pattern == c.rule.pattern && $0.close == c.rule.close }
                 let added = existingRule != nil
                 let pair = resolveColorPair(spec: c.rule.color, darkOverride: c.rule.darkColor)

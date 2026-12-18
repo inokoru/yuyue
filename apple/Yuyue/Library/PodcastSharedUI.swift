@@ -873,11 +873,12 @@ struct PodcastDrawerContentView: View {
                                 set: { hub.setVoiceRemembered(item.id, $0) }
                             ))
                             .labelsHidden()
-                            .toggleStyle(.switch)
                             #if os(macOS)
-                            .controlSize(.small)
-                            #endif
+                            .toggleStyle(YYMacSwitchToggleStyle(tint: tint.fill))
+                            #else
+                            .toggleStyle(.switch)
                             .tint(tint.fill)
+                            #endif
                             .help(String(localized: "跨期记住声纹"))
                         }
                     }

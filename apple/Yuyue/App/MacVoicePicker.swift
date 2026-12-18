@@ -852,6 +852,7 @@ struct VoiceSourcePage: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
+                        Color.clear.frame(height: 0).id("voice-picker-top")
                         if source == .neural {
                             HStack {
                                 Button {
@@ -904,8 +905,10 @@ struct VoiceSourcePage: View {
                 }
                 .yyScrollOffsetContainer()
                 .scrollIndicators(.never)
-                .id(scrollKey(book))
                 .yyOnScrollOffsetPast(2) { scrolled = $0 }
+                .onChange(of: scrollKey(book)) { _, _ in
+                    proxy.scrollTo("voice-picker-top", anchor: .top)
+                }
                 .onChange(of: source) { _, _ in
                     scrolled = false
                     resetFishState()

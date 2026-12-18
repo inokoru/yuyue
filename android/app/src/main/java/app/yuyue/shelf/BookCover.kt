@@ -35,6 +35,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -68,9 +69,10 @@ fun BookCover(book: BookSummary, modifier: Modifier = Modifier, saturation: Floa
         }
         return
     }
-    var bitmap by remember(book.coverPath) { mutableStateOf(book.coverPath?.let(Thumbnails::cached)) }
+    val initialCached = remember(book.coverPath) { book.coverPath?.let(Thumbnails::cachedImage) }
+    var image by remember(book.coverPath) { mutableStateOf(initialCached) }
     LaunchedEffect(book.coverPath) {
-        if (bitmap == null) bitmap = book.coverPath?.let { Thumbnails.load(it, 420) }
+        if (image == null) image = book.coverPath?.let { Thumbnails.loadImage(it, 420) }
     }
     // 墨水屏模式: read hoisted CompositionLocal instead of per-cover SharedPreferences listener.
     val eink = LocalEInkOn.current
@@ -84,17 +86,27 @@ fun BookCover(book: BookSummary, modifier: Modifier = Modifier, saturation: Floa
             .clip(shape)
             .border(0.5.dp, YY.c.line, shape),
     ) {
-        // The title page gives way to the cover in a quick fade (one already loaded is simply there).
-        androidx.compose.animation.Crossfade(bitmap, animationSpec = app.yuyue.design.YYMotion.quick(), label = "cover") { b ->
-            if (b != null) {
-                Image(
-                    b.asImageBitmap(), null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                    colorFilter = colorFilter,
-                )
-            } else {
-                Placeholder(book)
+        // One already in memory renders directly without a Crossfade transition wrapper.
+        val ready = image
+        if (initialCached != null && ready != null) {
+            Image(
+                ready, null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+                colorFilter = colorFilter,
+            )
+        } else {
+            androidx.compose.animation.Crossfade(ready, animationSpec = app.yuyue.design.YYMotion.quick(), label = "cover") { b ->
+                if (b != null) {
+                    Image(
+                        b, null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                        colorFilter = colorFilter,
+                    )
+                } else {
+                    Placeholder(book)
+                }
             }
         }
     }
@@ -192,9 +204,9 @@ internal fun CoverPlate(title: String, author: String?, pdf: Boolean, modifier: 
 /** A recording's cover, square; the headphones on grey when it has none. */
 @Composable
 fun SquareCover(book: BookSummary, modifier: Modifier = Modifier, radius: Dp = 10.dp, shadow: Dp = 14.dp, saturation: Float = 1f) {
-    var bitmap by remember(book.coverPath) { mutableStateOf(book.coverPath?.let(Thumbnails::cached)) }
+    var image by remember(book.coverPath) { mutableStateOf(book.coverPath?.let(Thumbnails::cachedImage)) }
     LaunchedEffect(book.coverPath) {
-        if (bitmap == null) bitmap = book.coverPath?.let { Thumbnails.load(it, 420) }
+        if (image == null) image = book.coverPath?.let { Thumbnails.loadImage(it, 420) }
     }
     val eink = LocalEInkOn.current
     val einkGray = LocalEInkGrayscale.current
@@ -209,10 +221,10 @@ fun SquareCover(book: BookSummary, modifier: Modifier = Modifier, radius: Dp = 1
             .border(0.5.dp, Color.Black.copy(alpha = 0.12f), shape),
         contentAlignment = Alignment.Center,
     ) {
-        val b = bitmap
+        val b = image
         if (b != null) {
             Image(
-                b.asImageBitmap(), null,
+                b, null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
                 colorFilter = colorFilter,
@@ -232,14 +244,22 @@ fun AudioBadge(modifier: Modifier = Modifier) {
 }
 
 object Thumbnails {
-    private val cache = object : LruCache<String, Bitmap>(48 * 1024 * 1024) {
-        override fun sizeOf(key: String, value: Bitmap) = value.byteCount
+    private class Entry(val bitmap: Bitmap, val image: ImageBitmap)
+
+    private val cache = object : LruCache<String, Entry>(48 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Entry) = value.bitmap.byteCount
     }
 
-    fun cached(path: String): Bitmap? = synchronized(cache) { cache.get(path) }
+    fun cached(path: String): Bitmap? = synchronized(cache) { cache.get(path)?.bitmap }
+
+    fun cachedImage(path: String): ImageBitmap? = synchronized(cache) { cache.get(path)?.image }
 
     /** Decodes a small version of an image file off the main thread. */
-    suspend fun load(path: String, maxPixels: Int): Bitmap? = withContext(Dispatchers.IO) {
+    suspend fun load(path: String, maxPixels: Int): Bitmap? = loadEntry(path, maxPixels)?.bitmap
+
+    suspend fun loadImage(path: String, maxPixels: Int): ImageBitmap? = loadEntry(path, maxPixels)?.image
+
+    private suspend fun loadEntry(path: String, maxPixels: Int): Entry? = withContext(Dispatchers.IO) {
         synchronized(cache) { cache.get(path) }?.let { return@withContext it }
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(path, bounds)
@@ -247,7 +267,8 @@ object Thumbnails {
         var sample = 1
         while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= maxPixels) sample *= 2
         val bitmap = BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return@withContext null
-        synchronized(cache) { cache.put(path, bitmap) }
-        bitmap
+        val entry = Entry(bitmap, bitmap.asImageBitmap())
+        synchronized(cache) { cache.put(path, entry) }
+        entry
     }
 }

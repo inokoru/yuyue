@@ -90,6 +90,7 @@ struct PhoneCompanion: View {
     }
 
     private var slashMenuOpen: Bool { !slashMatches.isEmpty }
+    @State private var lastCompanionFingerprint = CompanionFocus.defaultsFingerprint()
 
     var body: some View {
         NavigationStack {
@@ -244,8 +245,12 @@ struct PhoneCompanion: View {
         .onReceive(NotificationCenter.default.publisher(for: CompanionPrompts.changed)) { _ in
             promptTick &+= 1
         }
-        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).receive(on: RunLoop.main)) { _ in
-            focus.tick &+= 1
+        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification, object: UserDefaults.standard).receive(on: RunLoop.main)) { _ in
+            let next = CompanionFocus.defaultsFingerprint()
+            if next != lastCompanionFingerprint {
+                lastCompanionFingerprint = next
+                focus.tick &+= 1
+            }
         }
         .onAppear {
             if contextBookIDs.isEmpty {

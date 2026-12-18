@@ -74,9 +74,13 @@ class ChapterTitle(title: String) {
     val number: String?
     val name: String
 
+    companion object {
+        private val PATTERN = Regex("""^(第[〇零一二三四五六七八九十百千两\d]+[回章节卷部篇集])[\s　:：、.]*(.*)$""")
+    }
+
     init {
         val t = title.trim()
-        val m = Regex("""^(第[〇零一二三四五六七八九十百千两\d]+[回章节卷部篇集])[\s　:：、.]*(.*)$""").find(t)
+        val m = PATTERN.find(t)
         if (m != null && m.groupValues[2].isNotEmpty()) {
             number = m.groupValues[1]
             name = m.groupValues[2]

@@ -92,7 +92,7 @@ impl YuyueCore {
 
     /// How each of the cast that has settings is read. Anyone not here reads with the narrator.
     pub fn book_roles(&self, book_id: String) -> Result<Vec<Role>> {
-        let fields = lock(&self.store).fields(&format!("roles/book/{book_id}"))?;
+        let fields = self.read_store()?.fields(&format!("roles/book/{book_id}"))?;
         let mut roles: Vec<Role> = fields
             .iter()
             .filter(|(_, v)| !v.is_null())

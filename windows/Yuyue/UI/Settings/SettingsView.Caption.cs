@@ -76,7 +76,7 @@ public sealed partial class SettingsView
     {
         DisposeCaptionPreview();
         var service = DesktopCaptionService.Shared;
-        service.RefreshCatalog();
+        service.RefreshCatalogInBackground();
         var p = ThemeHelper.Palette(dark);
         var accent = service.AppAccent(dark);
         bool lightPreview = _captionLightPreview ?? !dark;

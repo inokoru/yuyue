@@ -295,3 +295,97 @@ private nonisolated struct YYDividedVStackLayout: Layout {
         onDividers(ys)
     }
 }
+
+/// Adaptive two-child row layout (leading header + trailing control) that places them side-by-side
+/// when their natural widths fit in the proposed width, and stacks them vertically otherwise.
+/// Unlike `ViewThatFits`, this instantiates each child once instead of duplicating heavy controls
+/// such as `YYSegments` or `Slider`.
+nonisolated struct YYAdaptiveRowLayout: Layout {
+    var horizontalSpacing: CGFloat = 16
+    var verticalSpacing: CGFloat = 8
+
+    struct Cache {
+        var headerIdeal: CGSize?
+        var trailingIdeal: CGSize?
+    }
+
+    func makeCache(subviews: Subviews) -> Cache { Cache() }
+
+    func updateCache(_ cache: inout Cache, subviews: Subviews) {
+        cache.headerIdeal = nil
+        cache.trailingIdeal = nil
+    }
+
+    private func idealSizes(subviews: Subviews, cache: inout Cache) -> (header: CGSize, trailing: CGSize) {
+        let headerIdeal = cache.headerIdeal ?? {
+            let s = subviews[0].sizeThatFits(.unspecified)
+            cache.headerIdeal = s
+            return s
+        }()
+        let trailingIdeal = cache.trailingIdeal ?? {
+            let s = subviews[1].sizeThatFits(.unspecified)
+            cache.trailingIdeal = s
+            return s
+        }()
+        return (headerIdeal, trailingIdeal)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
+        guard !subviews.isEmpty else { return .zero }
+        guard subviews.count >= 2 else {
+            return subviews[0].sizeThatFits(proposal)
+        }
+        let (headerIdeal, trailingIdeal) = idealSizes(subviews: subviews, cache: &cache)
+        guard let width = proposal.width, width.isFinite else {
+            return CGSize(
+                width: headerIdeal.width + horizontalSpacing + trailingIdeal.width,
+                height: max(headerIdeal.height, trailingIdeal.height)
+            )
+        }
+        if headerIdeal.width + horizontalSpacing + trailingIdeal.width <= width {
+            return CGSize(width: width, height: max(headerIdeal.height, trailingIdeal.height))
+        }
+        let headerSize = subviews[0].sizeThatFits(ProposedViewSize(width: width, height: nil))
+        let trailingSize = trailingIdeal.width <= width
+            ? trailingIdeal
+            : subviews[1].sizeThatFits(ProposedViewSize(width: width, height: nil))
+        return CGSize(width: width, height: headerSize.height + verticalSpacing + trailingSize.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
+        guard !subviews.isEmpty else { return }
+        guard subviews.count >= 2 else {
+            subviews[0].place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(bounds.size))
+            return
+        }
+        let (headerIdeal, trailingIdeal) = idealSizes(subviews: subviews, cache: &cache)
+        if headerIdeal.width + horizontalSpacing + trailingIdeal.width <= bounds.width {
+            let maxHeaderWidth = max(0, bounds.width - trailingIdeal.width - horizontalSpacing)
+            subviews[0].place(
+                at: CGPoint(x: bounds.minX, y: bounds.midY),
+                anchor: .leading,
+                proposal: ProposedViewSize(width: maxHeaderWidth, height: headerIdeal.height)
+            )
+            subviews[1].place(
+                at: CGPoint(x: bounds.maxX, y: bounds.midY),
+                anchor: .trailing,
+                proposal: ProposedViewSize(width: trailingIdeal.width, height: trailingIdeal.height)
+            )
+        } else {
+            let headerSize = subviews[0].sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
+            let trailingSize = trailingIdeal.width <= bounds.width
+                ? trailingIdeal
+                : subviews[1].sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
+            subviews[0].place(
+                at: CGPoint(x: bounds.minX, y: bounds.minY),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(width: bounds.width, height: headerSize.height)
+            )
+            subviews[1].place(
+                at: CGPoint(x: bounds.minX, y: bounds.minY + headerSize.height + verticalSpacing),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(width: min(trailingSize.width, bounds.width), height: trailingSize.height)
+            )
+        }
+    }
+}

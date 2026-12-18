@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
 import android.provider.Settings
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -150,10 +151,10 @@ class Library(private val context: Context) {
     val watched = WatchedFolder(context)
     /** A 数据快照 opened from another app, waiting to be looked at before it's brought back. */
     var openedSnapshot by mutableStateOf<Pair<File, uniffi.yuyue_core.SnapshotInfo>?>(null)
-    /** Where a book stands chapter by chapter, loaded off the main thread and cached per position. */
-    private val chapterCache = mutableMapOf<String, Pair<Double, List<ChapterRow>>>()
+    /** Where a book stands chapter by chapter, loaded off the main thread and cached per-book so
+     *  loading one book only recomposes that single card (O(1) instead of O(N²)). */
+    private val chapterStates = mutableMapOf<String, MutableState<Pair<Double, List<ChapterRow>>?>>()
     private val chapterLoadsInFlight = mutableSetOf<String>()
-    private var chapterCacheVersion by mutableIntStateOf(0)
     /** Cached `BookDetail` map for global Search so switching tabs avoids rescanning the entire library. */
     @Volatile private var searchDetailCache: Pair<List<String>, Map<String, uniffi.yuyue_core.BookDetail?>>? = null
     /** Bumped when highlights change outside the book, so 笔记 loads again. */
@@ -302,11 +303,11 @@ class Library(private val context: Context) {
     fun keepRecordOnly(book: BookSummary) = run { core.keepRecordOnly(book.id) }
 
     fun chapters(book: BookSummary): List<ChapterRow> {
-        @Suppress("UNUSED_VARIABLE")
-        val rev = chapterCacheVersion
         if (!book.available || book.record || book.format == uniffi.yuyue_core.BookFormat.AUDIO || book.format == uniffi.yuyue_core.BookFormat.PODCAST) return emptyList()
-        chapterCache[book.id]?.let { (at, rows) -> if (at == book.progress) return rows }
-        val staleRows = chapterCache[book.id]?.second.orEmpty()
+        val slot = chapterStates.getOrPut(book.id) { mutableStateOf(null) }
+        val current = slot.value
+        if (current != null && current.first == book.progress) return current.second
+        val staleRows = current?.second.orEmpty()
         val key = "${book.id}#${book.progress}"
         if (chapterLoadsInFlight.add(key)) {
             scope.launch(Dispatchers.IO) {
@@ -318,8 +319,7 @@ class Library(private val context: Context) {
                 }
                 withContext(Dispatchers.Main) {
                     chapterLoadsInFlight.remove(key)
-                    chapterCache[book.id] = book.progress to rows
-                    chapterCacheVersion++
+                    slot.value = book.progress to rows
                 }
             }
         }

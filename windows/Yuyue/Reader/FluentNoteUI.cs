@@ -1176,84 +1176,90 @@ internal static class FluentNoteUI
         Func<Point?>? stylePositionProvider = null,
         FlyoutPlacementMode stylePlacement = FlyoutPlacementMode.BottomEdgeAlignedRight)
     {
-        var p = ThemeHelper.Palette(dark);
         var menu = new MenuFlyout();
-
-        var editItem = new MenuFlyoutItem { Text = L10n.T(string.IsNullOrWhiteSpace(mark.Note) ? "写想法…" : "编辑想法…") };
-        editItem.Click += (_, _) => onEdit();
-        menu.Items.Add(editItem);
-
-        if (onStartMultiSelect is not null)
+        bool populated = false;
+        menu.Opening += (_, _) =>
         {
-            var multiItem = new MenuFlyoutItem { Text = L10n.T("多选…") };
-            multiItem.Click += (_, _) => onStartMultiSelect();
-            menu.Items.Add(multiItem);
-        }
+            if (populated) return;
+            populated = true;
+            var p = ThemeHelper.Palette(dark);
 
-        if (onJumpToBook is not null)
-        {
-            var jumpItem = new MenuFlyoutItem { Text = L10n.T("跳转至原书页面") };
-            jumpItem.Click += (_, _) => onJumpToBook();
-            menu.Items.Add(jumpItem);
-        }
+            var editItem = new MenuFlyoutItem { Text = L10n.T(string.IsNullOrWhiteSpace(mark.Note) ? "写想法…" : "编辑想法…") };
+            editItem.Click += (_, _) => onEdit();
+            menu.Items.Add(editItem);
 
-        if (onAdjustRange is not null)
-        {
-            var rangeItem = new MenuFlyoutItem { Text = L10n.T("在正文调整划线范围") };
-            rangeItem.Click += (_, _) => onAdjustRange();
-            menu.Items.Add(rangeItem);
-        }
+            if (onStartMultiSelect is not null)
+            {
+                var multiItem = new MenuFlyoutItem { Text = L10n.T("多选…") };
+                multiItem.Click += (_, _) => onStartMultiSelect();
+                menu.Items.Add(multiItem);
+            }
 
-        var shareItem = new MenuFlyoutItem { Text = L10n.T("分享书摘…") };
-        shareItem.Click += (_, _) => onShare();
-        menu.Items.Add(shareItem);
+            if (onJumpToBook is not null)
+            {
+                var jumpItem = new MenuFlyoutItem { Text = L10n.T("跳转至原书页面") };
+                jumpItem.Click += (_, _) => onJumpToBook();
+                menu.Items.Add(jumpItem);
+            }
 
-        menu.Items.Add(new MenuFlyoutSeparator());
+            if (onAdjustRange is not null)
+            {
+                var rangeItem = new MenuFlyoutItem { Text = L10n.T("在正文调整划线范围") };
+                rangeItem.Click += (_, _) => onAdjustRange();
+                menu.Items.Add(rangeItem);
+            }
 
-        var copyQuote = new MenuFlyoutItem { Text = L10n.T("复制原文") };
-        copyQuote.Click += (_, _) => onCopy(mark.Text, "已复制原文");
-        menu.Items.Add(copyQuote);
+            var shareItem = new MenuFlyoutItem { Text = L10n.T("分享书摘…") };
+            shareItem.Click += (_, _) => onShare();
+            menu.Items.Add(shareItem);
 
-        if (!string.IsNullOrWhiteSpace(mark.Note))
-        {
-            string trimmed = mark.Note.Trim();
-            var copyNote = new MenuFlyoutItem { Text = L10n.T("复制想法") };
-            copyNote.Click += (_, _) => onCopy(trimmed, L10n.T($"已复制想法（{trimmed.Length} 字）"));
-            menu.Items.Add(copyNote);
+            menu.Items.Add(new MenuFlyoutSeparator());
 
-            var copyBoth = new MenuFlyoutItem { Text = L10n.T("原文 + 想法") };
-            copyBoth.Click += (_, _) => onCopy(FormatQuoteAndNote(mark.Text, mark.Note, bookTitle, mark.Section, chapterTitle), "已复制原文与想法");
-            menu.Items.Add(copyBoth);
-        }
+            var copyQuote = new MenuFlyoutItem { Text = L10n.T("复制原文") };
+            copyQuote.Click += (_, _) => onCopy(mark.Text, "已复制原文");
+            menu.Items.Add(copyQuote);
 
-        AddStylePickerMenuItem(
-            menu,
-            mark.Style,
-            dark,
-            tint,
-            onChangeStyle,
-            anchor: styleAnchor,
-            positionProvider: stylePositionProvider,
-            placement: stylePlacement);
+            if (!string.IsNullOrWhiteSpace(mark.Note))
+            {
+                string trimmed = mark.Note.Trim();
+                var copyNote = new MenuFlyoutItem { Text = L10n.T("复制想法") };
+                copyNote.Click += (_, _) => onCopy(trimmed, L10n.T($"已复制想法（{trimmed.Length} 字）"));
+                menu.Items.Add(copyNote);
 
-        menu.Items.Add(new MenuFlyoutSeparator());
+                var copyBoth = new MenuFlyoutItem { Text = L10n.T("原文 + 想法") };
+                copyBoth.Click += (_, _) => onCopy(FormatQuoteAndNote(mark.Text, mark.Note, bookTitle, mark.Section, chapterTitle), "已复制原文与想法");
+                menu.Items.Add(copyBoth);
+            }
 
-        if (!string.IsNullOrWhiteSpace(mark.Note))
-        {
-            var clearItem = new MenuFlyoutItem { Text = L10n.T("仅清空想法（留划线）") };
-            clearItem.Click += (_, _) => onClearThought();
-            menu.Items.Add(clearItem);
-        }
+            AddStylePickerMenuItem(
+                menu,
+                mark.Style,
+                dark,
+                tint,
+                onChangeStyle,
+                anchor: styleAnchor,
+                positionProvider: stylePositionProvider,
+                placement: stylePlacement);
 
-        var deleteItem = new MenuFlyoutItem
-        {
-            Text = L10n.T("删除划线"),
-            Foreground = ThemeHelper.Brush(p.Danger),
+            menu.Items.Add(new MenuFlyoutSeparator());
+
+            if (!string.IsNullOrWhiteSpace(mark.Note))
+            {
+                var clearItem = new MenuFlyoutItem { Text = L10n.T("仅清空想法（留划线）") };
+                clearItem.Click += (_, _) => onClearThought();
+                menu.Items.Add(clearItem);
+            }
+
+            var deleteItem = new MenuFlyoutItem
+            {
+                Text = L10n.T("删除划线"),
+                Foreground = ThemeHelper.Brush(p.Danger),
+            };
+            deleteItem.Click += (_, _) => onDelete();
+            menu.Items.Add(deleteItem);
+
+            UiTypography.ApplyFlyout(menu);
         };
-        deleteItem.Click += (_, _) => onDelete();
-        menu.Items.Add(deleteItem);
-
-        UiTypography.ApplyFlyout(menu);
         return menu;
     }
 

@@ -34,6 +34,8 @@ public sealed class BookRecordPageBuilder
     private bool _tocExpanded;
     private readonly Dictionary<string, int> _sectionCountCache = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (float Progress, long? OpenedAt, int CurSection)> _curSectionCache = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _prefetchingBooks = new(StringComparer.Ordinal);
+    private readonly List<BookSummary> _pendingPrefetchBooks = [];
 
     public BookRecordPageBuilder(UI.Shell.ILibraryHost shelf, LibraryService library)
     {
@@ -57,8 +59,66 @@ public sealed class BookRecordPageBuilder
             OpenBookId = null;
         }
 
+        _pendingPrefetchBooks.Clear();
         RenderStatusList(host, keptBooks, dark);
+        ScheduleChapterProgressPrefetch();
         L10n.ApplyTree(host);
+    }
+
+    private void ScheduleChapterProgressPrefetch()
+    {
+        if (_pendingPrefetchBooks.Count == 0) return;
+        var batch = new List<(string Id, float Progress, long? OpenedAt, bool NeedSections)>();
+        foreach (var b in _pendingPrefetchBooks)
+        {
+            if (!_prefetchingBooks.Add(b.Id)) continue;
+            batch.Add((b.Id, (float)b.Progress, b.OpenedAt, !_sectionCountCache.ContainsKey(b.Id)));
+        }
+        _pendingPrefetchBooks.Clear();
+        if (batch.Count == 0) return;
+
+        var library = _library;
+        var dq = _shelf.DispatcherQueue;
+        _ = Task.Run(() =>
+        {
+            var results = new List<(string Id, int? Sections, float Progress, long? OpenedAt, int CurSection)>(batch.Count);
+            foreach (var item in batch)
+            {
+                try
+                {
+                    int? secCount = null;
+                    if (item.NeedSections)
+                    {
+                        var det = library.GetBookDetail(item.Id);
+                        secCount = Math.Max(1, det.Sections.Length);
+                    }
+                    var prog = library.GetProgress(item.Id);
+                    int curSec = prog is not null ? (int)prog.Position.Section : -1;
+                    results.Add((item.Id, secCount, item.Progress, item.OpenedAt, curSec));
+                }
+                catch { }
+            }
+            dq.TryEnqueue(() =>
+            {
+                bool anyUpdated = false;
+                foreach (var item in batch) _prefetchingBooks.Remove(item.Id);
+                foreach (var r in results)
+                {
+                    if (r.Sections is int sc)
+                    {
+                        _sectionCountCache[r.Id] = sc;
+                        anyUpdated = true;
+                    }
+                    int count = _sectionCountCache.TryGetValue(r.Id, out var c) ? c : 1;
+                    int clamped = r.CurSection >= 0
+                        ? Math.Clamp(r.CurSection, 0, count - 1)
+                        : (int)Math.Floor(r.Progress * count);
+                    _curSectionCache[r.Id] = (r.Progress, r.OpenedAt, clamped);
+                    anyUpdated = true;
+                }
+                if (anyUpdated) _shelf.RefreshCurrentSubPage();
+            });
+        });
     }
 
     // ---------- 1. 进度列表（MacBooksView.swift + BookRecordCard） ----------
@@ -289,28 +349,21 @@ public sealed class BookRecordPageBuilder
         int curSection = 0;
         if (!book.Record && book.Format is BookFormat.Epub or BookFormat.Txt or BookFormat.Markdown or BookFormat.Mobi)
         {
-            try
+            bool hasCount = _sectionCountCache.TryGetValue(book.Id, out sectionCount);
+            if (!hasCount) sectionCount = 1;
+            bool hasCur = _curSectionCache.TryGetValue(book.Id, out var cachedSec)
+                && Math.Abs(cachedSec.Progress - book.Progress) < 0.0001f
+                && cachedSec.OpenedAt == book.OpenedAt;
+            if (hasCur)
             {
-                if (!_sectionCountCache.TryGetValue(book.Id, out sectionCount))
-                {
-                    var det = _library.GetBookDetail(book.Id);
-                    sectionCount = Math.Max(1, det.Sections.Length);
-                    _sectionCountCache[book.Id] = sectionCount;
-                }
-                if (_curSectionCache.TryGetValue(book.Id, out var cachedSec)
-                    && Math.Abs(cachedSec.Progress - book.Progress) < 0.0001f
-                    && cachedSec.OpenedAt == book.OpenedAt)
-                {
-                    curSection = Math.Clamp(cachedSec.CurSection, 0, sectionCount - 1);
-                }
-                else
-                {
-                    var prog = _library.GetProgress(book.Id);
-                    curSection = prog is not null ? Math.Clamp((int)prog.Position.Section, 0, sectionCount - 1) : (int)Math.Floor(book.Progress * sectionCount);
-                    _curSectionCache[book.Id] = ((float)book.Progress, book.OpenedAt, curSection);
-                }
+                curSection = Math.Clamp(cachedSec.CurSection, 0, sectionCount - 1);
             }
-            catch { }
+            else
+            {
+                curSection = (int)Math.Floor(book.Progress * sectionCount);
+            }
+            if (!hasCount || !hasCur)
+                _pendingPrefetchBooks.Add(book);
         }
 
         var root = new Grid { ColumnSpacing = 12, MinHeight = 94, Padding = new Thickness(12, 11, 10, 11) };

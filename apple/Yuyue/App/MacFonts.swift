@@ -101,36 +101,37 @@ struct FontTile: View {
     private var shelf: FontShelf { FontShelf.shared }
 
     var body: some View {
-        Button {
+        let trigger: () -> Void = {
             if compact, shelf.progress[id] != nil { shelf.cancel(id) } else { pick() }
-        } label: {
-            VStack(spacing: compact ? 3 : 6) {
-                InkGlyph(id: id, size: compact ? 20 : 26).frame(height: compact ? 24 : 30)
-                Text(compact ? (shelf.progress[id].map { "\(Int($0 * 100))%" } ?? shelf.name(id)) : shelf.name(id))
-                    .font(.yy(size: compact ? 10 : 11.5, weight: selected ? .semibold : .regular).monospacedDigit())
-                    .foregroundStyle(selected ? YYColor.t1 : YYColor.t2)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-            }
-            .padding(.horizontal, compact ? 4 : 6)
-            .padding(.top, compact ? 8 : 12)
-            .padding(.bottom, compact ? 7 : 10)
-            .frame(maxWidth: .infinity)
-            .overlay(alignment: .topTrailing) {
-                badge.padding(.top, compact ? 4 : 6).padding(.trailing, compact ? 4 : 7)
-            }
-            .overlay(RoundedRectangle(cornerRadius: compact ? 9 : 11).strokeBorder(selected ? YYTint.standard.accent : YYColor.line, lineWidth: selected ? 1.5 : 0.5))
-            .contentShape(.rect(cornerRadius: compact ? 9 : 11))
-            .animation(.easeOut(duration: 0.15), value: selected)
         }
-        .buttonStyle(.plain)
+        VStack(spacing: compact ? 3 : 6) {
+            InkGlyph(id: id, size: compact ? 20 : 26).frame(height: compact ? 24 : 30)
+            Text(compact ? (shelf.progress[id].map { "\(Int($0 * 100))%" } ?? shelf.name(id)) : shelf.name(id))
+                .font(.yy(size: compact ? 10 : 11.5, weight: selected ? .semibold : .regular).monospacedDigit())
+                .foregroundStyle(selected ? YYColor.t1 : YYColor.t2)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+        }
+        .padding(.horizontal, compact ? 4 : 6)
+        .padding(.top, compact ? 8 : 12)
+        .padding(.bottom, compact ? 7 : 10)
+        .frame(maxWidth: .infinity)
+        .overlay(alignment: .topTrailing) {
+            badge.padding(.top, compact ? 4 : 6).padding(.trailing, compact ? 4 : 7)
+        }
+        .overlay(RoundedRectangle(cornerRadius: compact ? 9 : 11).strokeBorder(selected ? YYTint.standard.accent : YYColor.line, lineWidth: selected ? 1.5 : 0.5))
+        .contentShape(.rect(cornerRadius: compact ? 9 : 11))
+        .animation(.easeOut(duration: 0.15), value: selected)
+        .onTapGesture(perform: trigger)
         .onHover { hover = $0 }
         .contextMenu {
             if let remove { Button("从列表中移除", action: remove) }
         }
+        .accessibilityElement(children: .combine)
         .accessibilityLabel(Text(shelf.name(id)))
         .accessibilityValue(Text(shelf.progress[id].map { "\(Int($0 * 100))%" } ?? ""))
-        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { trigger() }
     }
 
     @ViewBuilder private var badge: some View {
@@ -169,28 +170,29 @@ struct MoreFontsTile: View {
 
     var body: some View {
         let fan = hover && !YYMotion.reduce
-        Button(action: open) {
-            VStack(spacing: compact ? 3 : 6) {
-                ZStack {
-                    card("Kaiti SC").rotationEffect(.degrees(fan ? -16 : -10)).offset(x: fan ? (compact ? -7 : -9) : (compact ? -4 : -5))
-                    card("PingFang SC").rotationEffect(.degrees(fan ? 14 : 8)).offset(x: fan ? (compact ? 7 : 9) : (compact ? 4 : 5))
-                    card("Songti SC")
-                }
-                .frame(height: compact ? 24 : 30)
-                Text(compact ? "更多" : "更多字体").font(.yy(size: compact ? 10 : 11.5)).foregroundStyle(YYColor.t2).lineLimit(1)
+        VStack(spacing: compact ? 3 : 6) {
+            ZStack {
+                card("Kaiti SC").rotationEffect(.degrees(fan ? -16 : -10)).offset(x: fan ? (compact ? -7 : -9) : (compact ? -4 : -5))
+                card("PingFang SC").rotationEffect(.degrees(fan ? 14 : 8)).offset(x: fan ? (compact ? 7 : 9) : (compact ? 4 : 5))
+                card("Songti SC")
             }
-            .padding(.horizontal, compact ? 4 : 6)
-            .padding(.top, compact ? 8 : 12)
-            .padding(.bottom, compact ? 7 : 10)
-            .frame(maxWidth: .infinity)
-            .background(hover ? YYColor.card.opacity(0.6) : .clear, in: .rect(cornerRadius: compact ? 9 : 11))
-            .overlay(RoundedRectangle(cornerRadius: compact ? 9 : 11).strokeBorder(YYColor.line, lineWidth: 0.8))
-            .contentShape(.rect(cornerRadius: compact ? 9 : 11))
+            .frame(height: compact ? 24 : 30)
+            Text(compact ? "更多" : "更多字体").font(.yy(size: compact ? 10 : 11.5)).foregroundStyle(YYColor.t2).lineLimit(1)
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, compact ? 4 : 6)
+        .padding(.top, compact ? 8 : 12)
+        .padding(.bottom, compact ? 7 : 10)
+        .frame(maxWidth: .infinity)
+        .background(hover ? YYColor.card.opacity(0.6) : .clear, in: .rect(cornerRadius: compact ? 9 : 11))
+        .overlay(RoundedRectangle(cornerRadius: compact ? 9 : 11).strokeBorder(YYColor.line, lineWidth: 0.8))
+        .contentShape(.rect(cornerRadius: compact ? 9 : 11))
+        .onTapGesture(perform: open)
         .onHover { h in withAnimation(YYMotion.reduce ? nil : .snappy(duration: 0.22)) { hover = h } }
         .help(Text("更多字体"))
+        .accessibilityElement(children: .combine)
         .accessibilityLabel(Text("更多字体"))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { open() }
     }
 
     private func card(_ family: String) -> some View {
@@ -455,10 +457,8 @@ struct FontBook: View {
         .padding(.horizontal, 26).padding(.top, 24).padding(.bottom, 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Self.paperColor)
-        .id(id)
-        .transition(.opacity)
-        .animation(.easeOut(duration: 0.18), value: id)
-        .onAppear {
+        .task(id: id) {
+            guard !ready else { return }
             FontPreview.shared.load(id, text: "永")
             FontPreview.shared.load(id, text: text)
         }

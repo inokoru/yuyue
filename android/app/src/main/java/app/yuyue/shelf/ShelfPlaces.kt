@@ -171,7 +171,7 @@ fun PlaceMark(icon: ImageVector, size: Dp = 56.dp, round: Boolean = false, bare:
 /** The buttons at the top right of a tab that draws its own title: icons in one white capsule. */
 @Composable
 fun TopButtons(content: @Composable () -> Unit) {
-    val eink = if (app.yuyue.design.Prefs.isReady) app.yuyue.design.rememberPref("eink.on", false).value else false
+    val eink = app.yuyue.design.LocalEInkOn.current
     Row(
         Modifier.height(40.dp).shadow(if (eink) 0.dp else 3.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.05f), spotColor = Color.Black.copy(alpha = 0.08f))
             .clip(CircleShape).background(YY.c.card).border(0.5.dp, YY.c.line, CircleShape).padding(horizontal = 6.dp),
@@ -233,7 +233,7 @@ fun PlacePanel(
     current: PlaceInfo, kinds: List<PlaceInfo>, collections: List<PlaceInfo>,
     go: (ShelfPlace) -> Unit, newCollection: () -> Unit, rename: (BookCollection) -> Unit, icon: (BookCollection) -> Unit, delete: (BookCollection) -> Unit,
 ) {
-    val eink = if (app.yuyue.design.Prefs.isReady) app.yuyue.design.rememberPref("eink.on", false).value else false
+    val eink = app.yuyue.design.LocalEInkOn.current
     val shape = RoundedCornerShape(28.dp)
     Column(
         Modifier.widthIn(max = 520.dp).fillMaxWidth()
@@ -345,7 +345,7 @@ private fun PlaceRow(
  *  and your 合集 above them. A tap goes there; anywhere else, or 书架 again, puts it away. */
 @Composable
 fun PlaceStack(current: ShelfPlace, kinds: List<PlaceInfo>, collections: List<PlaceInfo>, go: (ShelfPlace) -> Unit) {
-    val eink = if (app.yuyue.design.Prefs.isReady) app.yuyue.design.rememberPref("eink.on", false).value else false
+    val eink = app.yuyue.design.LocalEInkOn.current
     val shape = RoundedCornerShape(24.dp)
     Column(
         Modifier.widthIn(min = 220.dp, max = 264.dp).shadow(if (eink) 0.dp else 20.dp, shape, ambientColor = Color.Black.copy(alpha = 0.16f), spotColor = Color.Black.copy(alpha = 0.2f))
@@ -365,7 +365,7 @@ fun PlaceStack(current: ShelfPlace, kinds: List<PlaceInfo>, collections: List<Pl
  *  line under it, and ⌃⌄ in a small grey circle. A tap opens the panel from here. */
 @Composable
 fun PlaceChip(info: PlaceInfo, open: () -> Unit) {
-    val eink = if (app.yuyue.design.Prefs.isReady) app.yuyue.design.rememberPref("eink.on", false).value else false
+    val eink = app.yuyue.design.LocalEInkOn.current
     val press = remember { MutableInteractionSource() }
     Row(
         Modifier.pressScale(press, 0.97f).heightIn(min = 45.dp)

@@ -1465,7 +1465,10 @@ fun ShadowingPracticeSheet(
                 val saved = items.indices.filter { items[it].id in pinned }
                 LazyColumn(Modifier.heightIn(max = 330.dp).padding(horizontal = 16.dp),
                     state = rememberLazyListState(if (saved.isEmpty()) currentIndex else 0)) {
-                    items(saved.size + items.size) { position ->
+                    items(saved.size + items.size, key = { pos ->
+                        val idx = saved.getOrNull(pos) ?: (pos - saved.size)
+                        if (pos < saved.size) "saved:${items[idx].id}" else "item:${items[idx].id}"
+                    }) { position ->
                         val index = saved.getOrNull(position) ?: (position - saved.size)
                         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(9.dp))
                             .background(if (index == currentIndex) pal.inset else Color.Transparent)

@@ -638,11 +638,15 @@ fun SnapshotPage(library: Library) {
     var deleting by remember { mutableStateOf<File?>(null) }
 
     LaunchedEffect(version) {
-        withContext(Dispatchers.IO) {
-            counts = runCatching { library.core.snapshotCounts() }.getOrNull()
-            saved = (snapshotsDir().listFiles() ?: emptyArray()).filter { it.extension == "yuyue" }
+        launch(Dispatchers.IO) {
+            val loaded = (snapshotsDir().listFiles() ?: emptyArray()).filter { it.extension == "yuyue" }
                 .mapNotNull { f -> runCatching { Saved(f, library.core.peekSnapshot(f.path)) }.getOrNull() }
                 .sortedByDescending { it.about.madeAt }
+            withContext(Dispatchers.Main) { saved = loaded }
+        }
+        launch(Dispatchers.IO) {
+            val loaded = runCatching { library.core.snapshotCounts() }.getOrNull()
+            withContext(Dispatchers.Main) { counts = loaded }
         }
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->

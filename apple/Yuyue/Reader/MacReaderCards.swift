@@ -428,11 +428,7 @@ struct TypesetCard: View {
 
     private func switchRow(_ title: String, _ on: Binding<Bool>) -> some View {
         row(title) {
-            Toggle(title, isOn: on)
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .tint(YYTint.standard.fill)
+            YYSwitch(isOn: on, label: title)
         }
     }
 
@@ -5301,7 +5297,15 @@ private struct SpacingPanel: View {
         HStack {
             Text(title)
             Spacer()
-            Toggle(title, isOn: isOn).labelsHidden().toggleStyle(.switch).controlSize(.small).tint(accent)
+            Toggle(title, isOn: isOn)
+                .labelsHidden()
+                #if os(macOS)
+                .toggleStyle(YYMacSwitchToggleStyle(tint: accent))
+                #else
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .tint(accent)
+                #endif
         }
         .frame(minHeight: 40)
     }

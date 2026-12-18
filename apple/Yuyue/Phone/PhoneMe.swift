@@ -101,7 +101,7 @@ struct PhoneMe: View {
             let dir = library.dataDir
             used = await StorageUsage.measure(dir: dir, active: [:]).total
             let snapshots = Snapshots(library: library)
-            await snapshots.load()
+            await snapshots.loadSavedOnly()
             lastSnapshot = snapshots.saved.first?.about.madeAt
         }
         .onReceive(NotificationCenter.default.publisher(for: .notesChanged)) { _ in load() }
@@ -109,7 +109,7 @@ struct PhoneMe: View {
         .onReceive(NotificationCenter.default.publisher(for: .snapshotsChanged)) { _ in
             Task {
                 let snapshots = Snapshots(library: library)
-                await snapshots.load()
+                await snapshots.loadSavedOnly()
                 lastSnapshot = snapshots.saved.first?.about.madeAt
             }
         }

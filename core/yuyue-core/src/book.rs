@@ -1068,6 +1068,51 @@ pub(crate) fn original_byte_len(dir: &Path, format: Format) -> Option<u64> {
     }
 }
 
+/// Fast, non-intrusive original size estimate for passive UI counts (`snapshot_counts`):
+/// avoids parsing `book.json` or opening external ZIP archives (which could trigger OS
+/// folder permission prompts or scan large archives on disk).
+pub(crate) fn estimated_linked_original_bytes(dir: &Path) -> u64 {
+    let books_dir = dir.parent().unwrap_or(dir);
+    match read_local_source(dir) {
+        Some(LocalSource::LegacyPath(p)) => {
+            if p.is_absolute() {
+                fs::metadata(&p).ok().filter(|m| m.is_file()).map(|m| m.len()).unwrap_or(0)
+            } else {
+                0
+            }
+        }
+        Some(LocalSource::Structured(StructuredSource::File { path, relative })) => {
+            resolve_disk_path(books_dir, &path, relative.as_deref())
+                .and_then(|p| fs::metadata(p).ok())
+                .map(|m| m.len())
+                .unwrap_or(0)
+        }
+        Some(LocalSource::Structured(StructuredSource::ZipEntry { .. }))
+        | Some(LocalSource::Structured(StructuredSource::External { .. })) => {
+            // If already materialized inside our own cache dir, stat that without touching external files.
+            if let Some(id) = book_id_from_dir(dir) {
+                let cache_dir = materialized_dir(books_dir);
+                let prefix = format!("{id}.");
+                if let Ok(entries) = fs::read_dir(cache_dir) {
+                    for e in entries.flatten() {
+                        let name = e.file_name();
+                        let name = name.to_string_lossy();
+                        if name.starts_with(&prefix) && !name.ends_with(".meta") {
+                            if let Ok(m) = e.metadata() {
+                                if m.is_file() {
+                                    return m.len();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            0
+        }
+        None => 0,
+    }
+}
+
 /// Rebuilds a book from its original file, after the importer changed, or to read a TXT in
 /// another encoding or with another chapter rule (`txt`; none keeps how it was read).
 pub fn reimport(books_dir: &Path, id: &str, txt: Option<&TxtOptions>) -> Result<Manifest> {

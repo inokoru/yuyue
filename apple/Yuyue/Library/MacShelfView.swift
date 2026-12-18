@@ -239,9 +239,9 @@ struct MacShelfView: View {
             guard isAppActive else { return }
             await library.sync.keepUp()
         }
-        .task(id: library.books.map(\.id)) { countNotes() }
-        .onReceive(NotificationCenter.default.publisher(for: .notesChanged)) { _ in countNotes() }
-        .onReceive(NotificationCenter.default.publisher(for: .vocabChanged)) { _ in countNotes() }
+        .task(id: library.books.map(\.id)) { await countNotesAsync() }
+        .onReceive(NotificationCenter.default.publisher(for: .notesChanged)) { _ in Task { await countNotesAsync() } }
+        .onReceive(NotificationCenter.default.publisher(for: .vocabChanged)) { _ in Task { await countNotesAsync() } }
     }
 
     var body: some View {
@@ -440,9 +440,6 @@ struct MacShelfView: View {
                 default: main
                 }
             }
-            .id(filter)
-            .transition(YYMotion.swap)
-            .animation(YYMotion.standard, value: filter)
             .environment(\.shelfHeaderInset, headerInset)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipShape(.rect(cornerRadius: ShelfDesk.paperRadius))
@@ -876,10 +873,23 @@ struct MacShelfView: View {
     @State private var noteCount = 0
     @State private var wordCount = 0
 
-    private func countNotes() {
-        let counts = (try? library.core.markCounts()) ?? [:]
-        noteCount = library.books.filter(\.available).reduce(0) { $0 + Int(counts[$1.id] ?? 0) }
-        wordCount = (try? library.core.words().count) ?? 0
+    private func countNotesAsync() async {
+        let core = library.core
+        let availableIDs = Set(library.books.filter(\.available).map(\.id))
+        let (notes, words) = await Self.fetchSidebarCounts(core: core, availableBookIDs: availableIDs)
+        guard !Task.isCancelled else { return }
+        if noteCount != notes { noteCount = notes }
+        if wordCount != words { wordCount = words }
+    }
+
+    @concurrent nonisolated private static func fetchSidebarCounts(
+        core: YuyueCore,
+        availableBookIDs: Set<String>
+    ) async -> (Int, Int) {
+        let counts = (try? core.markCounts()) ?? [:]
+        let notes = availableBookIDs.reduce(0) { $0 + Int(counts[$1] ?? 0) }
+        let words = (try? core.words().count) ?? 0
+        return (notes, words)
     }
 
     // MARK: Main
@@ -956,6 +966,16 @@ struct MacShelfView: View {
         }
     }
 
+    private var hasShownBooks: Bool {
+        switch filter ?? .all {
+        case .all, .books: return !library.shelfBooks.isEmpty
+        case .audio: return library.shelfBooks.contains(where: library.hasAudio)
+        case .status(let s): return library.shelfBooks.contains { $0.status == s }
+        case .collection(let id): return library.shelfBooks.contains { $0.collections.contains(id) }
+        case .notes, .words, .collections, .podcasts, .remote: return !library.shelfBooks.isEmpty
+        }
+    }
+
     private var shown: [BookSummary] {
         var books = library.shelfBooks
         switch filter ?? .all {
@@ -1018,8 +1038,8 @@ struct MacShelfView: View {
     private var mainHeader: some View {
         let col = activeCollection
         let showBack = col.map { c in cameFromWall || !pinnedCollections.contains(where: { $0.id == c.id }) } ?? false
-        let items = pickedShelfBooks
-        let visibleCount = orderedVisibleShelfBookIDs.count
+        let items = isShelfSelecting ? pickedShelfBooks : []
+        let visibleCount = isShelfSelecting ? orderedVisibleShelfBookIDs.count : 0
         let allSelected = visibleCount > 0 && items.count == visibleCount
         return HStack(spacing: 8) {
             if let col, showBack {
@@ -1070,13 +1090,13 @@ struct MacShelfView: View {
                 .transition(.opacity)
             }
             Spacer()
-            if isBooksShelfFilter && !shown.isEmpty {
+            if isBooksShelfFilter && hasShownBooks {
                 shelfViewModePicker
             }
             if let col {
                 collectionHeaderMenu(col)
             }
-            if isBooksShelfFilter && !shown.isEmpty {
+            if isBooksShelfFilter && hasShownBooks {
                 Button {
                     if isShelfSelecting {
                         clearShelfSelection()
@@ -1425,7 +1445,7 @@ struct MacShelfView: View {
         }
         // The title sits level with the window's buttons, as in the shelf's design.
         .ignoresSafeArea(.container, edges: .top)
-        .blur(radius: dropCount != nil ? 5 : 0)
+        .opacity(dropCount != nil ? 0.55 : 1)
         .background(YYColor.bg)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { rect in
             mainOriginBox.origin = rect.origin

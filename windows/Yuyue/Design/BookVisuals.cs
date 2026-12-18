@@ -158,6 +158,40 @@ public static class BookVisuals
 
     [ThreadStatic]
     private static CoverLruCache<CachedCoverBitmap>? s_coverBitmapCache;
+    [ThreadStatic]
+    private static Dictionary<(string FullPath, int DecodeWidth), CachedCoverBitmap>? s_coverFastLookup;
+    [ThreadStatic]
+    private static LinearGradientBrush? s_placeholderSpineBrush;
+    [ThreadStatic]
+    private static LinearGradientBrush? s_coverSpineBrush;
+
+    private static LinearGradientBrush GetPlaceholderSpineBrush() =>
+        s_placeholderSpineBrush ??= new LinearGradientBrush
+        {
+            StartPoint = new Windows.Foundation.Point(0, 0.5),
+            EndPoint = new Windows.Foundation.Point(1, 0.5),
+            GradientStops =
+            {
+                new GradientStop { Color = Color.FromArgb(20, 0, 0, 0), Offset = 0.0 },
+                new GradientStop { Color = Color.FromArgb(56, 255, 255, 255), Offset = 0.35 },
+                new GradientStop { Color = Color.FromArgb(14, 0, 0, 0), Offset = 0.68 },
+                new GradientStop { Color = Color.FromArgb(0, 0, 0, 0), Offset = 1.0 },
+            },
+        };
+
+    private static LinearGradientBrush GetCoverSpineBrush() =>
+        s_coverSpineBrush ??= new LinearGradientBrush
+        {
+            StartPoint = new Windows.Foundation.Point(0, 0.5),
+            EndPoint = new Windows.Foundation.Point(1, 0.5),
+            GradientStops =
+            {
+                new GradientStop { Color = Color.FromArgb(34, 0, 0, 0), Offset = 0.0 },
+                new GradientStop { Color = Color.FromArgb(40, 255, 255, 255), Offset = 0.35 },
+                new GradientStop { Color = Color.FromArgb(18, 0, 0, 0), Offset = 0.72 },
+                new GradientStop { Color = Color.FromArgb(0, 0, 0, 0), Offset = 1.0 },
+            },
+        };
 
     internal static int ComputeCoverDecodePixelWidth(double displayWidth)
     {
@@ -191,14 +225,32 @@ public static class BookVisuals
 
     internal static CachedCoverBitmap? GetOrCreateCachedCover(string? coverPath, double displayWidth)
     {
-        if (TryCreateCoverCacheKey(coverPath, displayWidth) is not { } key)
+        if (string.IsNullOrWhiteSpace(coverPath))
+            return null;
+
+        int decodeWidth = ComputeCoverDecodePixelWidth(displayWidth);
+        string? normalizedPath = null;
+        try { normalizedPath = System.IO.Path.GetFullPath(coverPath); } catch { return null; }
+
+        var cache = s_coverBitmapCache ??= new CoverLruCache<CachedCoverBitmap>(MaxCachedCovers);
+        var fast = s_coverFastLookup ??= new Dictionary<(string, int), CachedCoverBitmap>(CoverFastKeyComparer.Instance);
+        if (fast.TryGetValue((normalizedPath, decodeWidth), out var fastHit))
+        {
+            if (fastHit.State != CoverLoadState.Failed && cache.TryGet(fastHit.Key, out var live))
+                return live;
+            fast.Remove((normalizedPath, decodeWidth));
+        }
+
+        if (TryCreateCoverCacheKey(normalizedPath, displayWidth) is not { } key)
             return null;
 
         try
         {
-            var cache = s_coverBitmapCache ??= new CoverLruCache<CachedCoverBitmap>(MaxCachedCovers);
             if (cache.TryGet(key, out var existing))
+            {
+                fast[(key.FullPath, key.DecodePixelWidth)] = existing;
                 return existing;
+            }
 
             bool hadStale = cache.HasStaleVersion(key);
             var bmp = new BitmapImage
@@ -219,18 +271,29 @@ public static class BookVisuals
             {
                 entry.State = CoverLoadState.Failed;
                 cache.Remove(key);
+                fast.Remove((key.FullPath, key.DecodePixelWidth));
             };
             bmp.UriSource = new Uri(key.FullPath);
             if (bmp.PixelWidth > 0)
                 entry.State = CoverLoadState.Opened;
 
             cache.Set(key, entry);
+            fast[(key.FullPath, key.DecodePixelWidth)] = entry;
             return entry;
         }
         catch
         {
             return null;
         }
+    }
+
+    private sealed class CoverFastKeyComparer : IEqualityComparer<(string FullPath, int DecodeWidth)>
+    {
+        public static readonly CoverFastKeyComparer Instance = new();
+        public bool Equals((string FullPath, int DecodeWidth) x, (string FullPath, int DecodeWidth) y) =>
+            x.DecodeWidth == y.DecodeWidth && string.Equals(x.FullPath, y.FullPath, StringComparison.OrdinalIgnoreCase);
+        public int GetHashCode((string FullPath, int DecodeWidth) obj) =>
+            HashCode.Combine(StringComparer.OrdinalIgnoreCase.GetHashCode(obj.FullPath), obj.DecodeWidth);
     }
 
     internal static BitmapImage? GetCachedCoverBitmap(string? coverPath, double displayWidth) =>
@@ -243,6 +306,19 @@ public static class BookVisuals
         {
             string fullPath = System.IO.Path.GetFullPath(coverPath);
             s_coverBitmapCache?.InvalidatePath(fullPath);
+            if (s_coverFastLookup is not null)
+            {
+                List<(string, int)>? stale = null;
+                foreach (var k in s_coverFastLookup.Keys)
+                {
+                    if (string.Equals(k.FullPath, fullPath, StringComparison.OrdinalIgnoreCase))
+                        (stale ??= []).Add(k);
+                }
+                if (stale is not null)
+                {
+                    foreach (var k in stale) s_coverFastLookup.Remove(k);
+                }
+            }
         }
         catch { }
     }
@@ -540,19 +616,27 @@ public static class BookVisuals
                     dotCanvas.Children.Clear();
                     double effLineHeight = tb.LineHeight > 0 ? tb.LineHeight : lineHeight;
                     int lines = ComputeQuoteLineCount(h, 5, effLineHeight);
-                    const double pitch = 7.6;
-                    const double radius = 1.05;
+                    var group = new GeometryGroup();
                     for (int li = 0; li < lines; li++)
                     {
                         double y = Math.Clamp((li + 1) * effLineHeight - 0.8, 1.5, Math.Max(1.5, h - 1.5));
-                        for (double x = pitch / 2.0; x <= w - radius; x += pitch)
+                        group.Children.Add(new LineGeometry
                         {
-                            var dot = new Microsoft.UI.Xaml.Shapes.Ellipse { Width = radius * 2, Height = radius * 2, Fill = dotBrush };
-                            Canvas.SetLeft(dot, x - radius);
-                            Canvas.SetTop(dot, y - radius);
-                            dotCanvas.Children.Add(dot);
-                        }
+                            StartPoint = new Windows.Foundation.Point(2.5, y),
+                            EndPoint = new Windows.Foundation.Point(Math.Max(2.5, w - 1.5), y),
+                        });
                     }
+                    dotCanvas.Children.Add(new Microsoft.UI.Xaml.Shapes.Path
+                    {
+                        Data = group,
+                        Stroke = dotBrush,
+                        StrokeThickness = 2.1,
+                        StrokeDashCap = PenLineCap.Round,
+                        StrokeStartLineCap = PenLineCap.Round,
+                        StrokeEndLineCap = PenLineCap.Round,
+                        StrokeDashArray = new DoubleCollection { 0.01, 3.6 },
+                        IsHitTestVisible = false,
+                    });
                 };
                 container.Children.Add(L10n.Skip(tb));
                 container.Children.Add(dotCanvas);
@@ -678,18 +762,7 @@ public static class BookVisuals
                     Width = Math.Max(3, 8 * unit),
                     HorizontalAlignment = HorizontalAlignment.Left,
                     IsHitTestVisible = false,
-                    Background = new LinearGradientBrush
-                    {
-                        StartPoint = new Windows.Foundation.Point(0, 0.5),
-                        EndPoint = new Windows.Foundation.Point(1, 0.5),
-                        GradientStops =
-                        {
-                            new GradientStop { Color = Color.FromArgb(20, 0, 0, 0), Offset = 0.0 },
-                            new GradientStop { Color = Color.FromArgb(56, 255, 255, 255), Offset = 0.35 },
-                            new GradientStop { Color = Color.FromArgb(14, 0, 0, 0), Offset = 0.68 },
-                            new GradientStop { Color = Color.FromArgb(0, 0, 0, 0), Offset = 1.0 },
-                        },
-                    },
+                    Background = GetPlaceholderSpineBrush(),
                 });
 
                 var face = L10n.Skip(new Grid { Padding = new Thickness((isPaper ? 14 : 12) * unit, 11 * unit, 10 * unit, 10 * unit) });
@@ -802,18 +875,7 @@ public static class BookVisuals
                     Width = Math.Max(4, width * 0.065),
                     HorizontalAlignment = HorizontalAlignment.Left,
                     IsHitTestVisible = false,
-                    Background = new LinearGradientBrush
-                    {
-                        StartPoint = new Windows.Foundation.Point(0, 0.5),
-                        EndPoint = new Windows.Foundation.Point(1, 0.5),
-                        GradientStops =
-                        {
-                            new GradientStop { Color = Color.FromArgb(34, 0, 0, 0), Offset = 0.0 },
-                            new GradientStop { Color = Color.FromArgb(40, 255, 255, 255), Offset = 0.35 },
-                            new GradientStop { Color = Color.FromArgb(18, 0, 0, 0), Offset = 0.72 },
-                            new GradientStop { Color = Color.FromArgb(0, 0, 0, 0), Offset = 1.0 },
-                        },
-                    },
+                    Background = GetCoverSpineBrush(),
                 });
             }
         }

@@ -25,6 +25,14 @@ final class Snapshots {
 
     nonisolated static let fileExtension = "yuyue"
 
+    #if os(macOS)
+    /// True only when running inside a macOS App Sandbox container where `URL.documentsDirectory`
+    /// resolves to the app's own container rather than the TCC-protected `~/Documents`.
+    nonisolated static var isSandboxedMac: Bool {
+        ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] != nil
+    }
+    #endif
+
     var folder: URL {
         #if DEBUG
         // A scratch library keeps its snapshots to itself.
@@ -32,22 +40,48 @@ final class Snapshots {
             return library.dataDir.appending(path: "snapshots", directoryHint: .isDirectory)
         }
         #endif
+        #if os(macOS)
+        if !Self.isSandboxedMac {
+            return library.dataDir.appending(path: "snapshots", directoryHint: .isDirectory)
+        }
+        #endif
         return URL.documentsDirectory
     }
 
     func load() async {
-        let (counts, saved) = await Self.loadSnapshots(library.core, folder: folder)
-        self.counts = counts
+        let core = library.core
+        let dir = folder
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask {
+                let saved = await Self.listSaved(core, folder: dir)
+                guard !Task.isCancelled else { return }
+                await MainActor.run { self.saved = saved }
+            }
+            group.addTask {
+                let counts = await Self.fetchCounts(core)
+                guard !Task.isCancelled else { return }
+                await MainActor.run { self.counts = counts }
+            }
+        }
+    }
+
+    /// Lists saved snapshot files without computing full library counts (for summary cards).
+    func loadSavedOnly() async {
+        let saved = await Self.listSaved(library.core, folder: folder)
+        guard !Task.isCancelled else { return }
         self.saved = saved
     }
 
-    @concurrent nonisolated private static func loadSnapshots(_ core: YuyueCore, folder: URL) async -> (SnapshotCounts?, [Saved]) {
-        let counts = try? core.snapshotCounts()
+    @concurrent nonisolated private static func fetchCounts(_ core: YuyueCore) async -> SnapshotCounts? {
+        try? core.snapshotCounts()
+    }
+
+    @concurrent nonisolated private static func listSaved(_ core: YuyueCore, folder: URL) async -> [Saved] {
+        guard FileManager.default.fileExists(atPath: folder.path(percentEncoded: false)) else { return [] }
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-        let saved = files.filter { $0.pathExtension == fileExtension }
+        return files.filter { $0.pathExtension == fileExtension }
             .compactMap { url in (try? core.peekSnapshot(path: url.path(percentEncoded: false))).map { Saved(url: url, about: $0) } }
             .sorted { $0.about.madeAt > $1.about.madeAt }
-        return (counts, saved)
     }
 
     /// What a snapshot of the chosen parts comes to, roughly: the registers compress well.

@@ -767,7 +767,7 @@ private fun ChapterSheet(player: AudiobookPlayer, page: Int, select: (Int) -> Un
             val now = player.chapter
             LazyColumn(Modifier.fillMaxWidth().yyCard()) {
                 if (page == 0) {
-                    itemsIndexed(player.chapters) { i, c ->
+                    itemsIndexed(player.chapters, key = { i, c -> "$i:${c.start}" }) { i, c ->
                         Row(
                             Modifier.fillMaxWidth()
                                 .combinedClickable(onLongClickLabel = t("重命名"), onLongClick = { renaming = i; newName = c.title ?: "" }) { player.goToChapter(i); dismiss() }

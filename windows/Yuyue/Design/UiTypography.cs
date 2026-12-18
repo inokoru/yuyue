@@ -463,7 +463,7 @@ public static class UiTypography
         bool preserveSize,
         bool insideScaledControl)
     {
-        if (node is IconElement) return;
+        if (node is IconElement or Microsoft.UI.Xaml.Shapes.Shape or Image) return;
 
         bool keepFont = preserveFont || node.GetValue(XamlProps.PreserveFontProperty) is true;
         bool keepSize = preserveSize || node.GetValue(XamlProps.PreserveSizeProperty) is true;

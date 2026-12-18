@@ -134,6 +134,7 @@ public sealed partial class LibraryView
     private void ToggleNoteSelection(string key, bool extendRange)
     {
         ClearNotesDockNotice();
+        bool wasSelecting = _notesSelecting;
         _notesSelecting = true;
         if (extendRange && !string.IsNullOrEmpty(_notesSelectAnchorKey))
         {
@@ -145,14 +146,20 @@ public sealed partial class LibraryView
                 int hi = Math.Max(a, b);
                 for (int i = lo; i <= hi; i++)
                     _selectedNoteKeys.Add(NoteKey(_notesVisibleEntries[i].BookId, _notesVisibleEntries[i].Mark.Id));
-                RerenderNotesIfMounted();
+                if (wasSelecting && _noteSelectionVisualUpdaters.Count > 0)
+                    UpdateNotesMarqueeVisualsAndChrome();
+                else
+                    RerenderNotesIfMounted();
                 return;
             }
         }
         if (!_selectedNoteKeys.Add(key))
             _selectedNoteKeys.Remove(key);
         _notesSelectAnchorKey = key;
-        RerenderNotesIfMounted();
+        if (wasSelecting && _noteSelectionVisualUpdaters.Count > 0)
+            UpdateNotesMarqueeVisualsAndChrome();
+        else
+            RerenderNotesIfMounted();
     }
 
     private void ToggleNoteGroupSelection(IEnumerable<string> keys)
@@ -160,6 +167,7 @@ public sealed partial class LibraryView
         var list = keys.ToList();
         if (list.Count == 0) return;
         ClearNotesDockNotice();
+        bool wasSelecting = _notesSelecting;
         _notesSelecting = true;
         bool allSelected = list.All(k => _selectedNoteKeys.Contains(k));
         if (allSelected)
@@ -170,7 +178,10 @@ public sealed partial class LibraryView
         {
             foreach (var k in list) _selectedNoteKeys.Add(k);
         }
-        RerenderNotesIfMounted();
+        if (wasSelecting && _noteSelectionVisualUpdaters.Count > 0)
+            UpdateNotesMarqueeVisualsAndChrome();
+        else
+            RerenderNotesIfMounted();
     }
 
     private void ToggleSelectAllVisibleNotes()
@@ -2467,78 +2478,85 @@ public sealed partial class LibraryView
 
     private MenuFlyout BuildCollectionContextMenu(BookCollection col, bool dark, int indexInList, int totalCount)
     {
-        var p = ThemeHelper.Palette(dark);
-        bool isPinned = _library.Prefs.PinnedCollectionIds.Contains(col.Id, StringComparer.OrdinalIgnoreCase);
-
         var menu = new MenuFlyout();
-        var openMi = new MenuFlyoutItem { Text = L10n.T("打开合集") };
-        openMi.Click += (_, _) => SwitchTab($"col:{col.Id}");
-
-        var pinMi = new MenuFlyoutItem { Text = L10n.T(isPinned ? "取消固定" : "固定到侧栏") };
-        pinMi.Click += (_, _) => TogglePinCollection(col.Id);
-
-        var renameMi = new MenuFlyoutItem { Text = L10n.T("重命名") };
-        renameMi.Click += async (_, _) =>
+        bool populated = false;
+        menu.Opening += (_, _) =>
         {
-            try { await RenameCollectionDialogAsync(col); }
-            catch (Exception ex) { ShowToast(UserErrorFormatter.Format(ex, "重命名合集失败，请重试")); }
-        };
+            if (populated) return;
+            populated = true;
+            var p = ThemeHelper.Palette(dark);
+            bool isPinned = _library.Prefs.PinnedCollectionIds.Contains(col.Id, StringComparer.OrdinalIgnoreCase);
 
-        var iconSub = new MenuFlyoutSubItem { Text = L10n.T("换图标") };
-        foreach (var (icId, icLbl) in new (string?, string)[]
-        {
-            (null, "按名称自动匹配"), ("book", "书"), ("stack", "书堆"), ("star", "最爱"),
-            ("heart", "喜欢"), ("bookmark", "书签"), ("sparkle", "精选"), ("globe", "外文"),
-        })
-        {
-            string? capIc = icId;
-            var imi = new MenuFlyoutItem { Text = L10n.T(icLbl) };
-            imi.Click += (_, _) => { _library.Core.SetCollectionIcon(col.Id, capIc); RefreshBooks(); };
-            iconSub.Items.Add(imi);
-        }
+            var openMi = new MenuFlyoutItem { Text = L10n.T("打开合集") };
+            openMi.Click += (_, _) => SwitchTab($"col:{col.Id}");
 
-        menu.Items.Add(openMi);
-        menu.Items.Add(pinMi);
-        menu.Items.Add(renameMi);
-        menu.Items.Add(iconSub);
+            var pinMi = new MenuFlyoutItem { Text = L10n.T(isPinned ? "取消固定" : "固定到侧栏") };
+            pinMi.Click += (_, _) => TogglePinCollection(col.Id);
 
-        if (_library.Prefs.CollectionSort == "custom" && totalCount > 1)
-        {
+            var renameMi = new MenuFlyoutItem { Text = L10n.T("重命名") };
+            renameMi.Click += async (_, _) =>
+            {
+                try { await RenameCollectionDialogAsync(col); }
+                catch (Exception ex) { ShowToast(UserErrorFormatter.Format(ex, "重命名合集失败，请重试")); }
+            };
+
+            var iconSub = new MenuFlyoutSubItem { Text = L10n.T("换图标") };
+            foreach (var (icId, icLbl) in new (string?, string)[]
+            {
+                (null, "按名称自动匹配"), ("book", "书"), ("stack", "书堆"), ("star", "最爱"),
+                ("heart", "喜欢"), ("bookmark", "书签"), ("sparkle", "精选"), ("globe", "外文"),
+            })
+            {
+                string? capIc = icId;
+                var imi = new MenuFlyoutItem { Text = L10n.T(icLbl) };
+                imi.Click += (_, _) => { _library.Core.SetCollectionIcon(col.Id, capIc); RefreshBooks(); };
+                iconSub.Items.Add(imi);
+            }
+
+            menu.Items.Add(openMi);
+            menu.Items.Add(pinMi);
+            menu.Items.Add(renameMi);
+            menu.Items.Add(iconSub);
+
+            if (_library.Prefs.CollectionSort == "custom" && totalCount > 1)
+            {
+                menu.Items.Add(new MenuFlyoutSeparator());
+                var upMi = new MenuFlyoutItem { Text = L10n.T("前移"), IsEnabled = indexInList > 0 };
+                upMi.Click += (_, _) => MoveCollectionOrder(col.Id, -1);
+                var dnMi = new MenuFlyoutItem { Text = L10n.T("后移"), IsEnabled = indexInList + 1 < totalCount };
+                dnMi.Click += (_, _) => MoveCollectionOrder(col.Id, +1);
+                menu.Items.Add(upMi);
+                menu.Items.Add(dnMi);
+            }
+
             menu.Items.Add(new MenuFlyoutSeparator());
-            var upMi = new MenuFlyoutItem { Text = L10n.T("前移"), IsEnabled = indexInList > 0 };
-            upMi.Click += (_, _) => MoveCollectionOrder(col.Id, -1);
-            var dnMi = new MenuFlyoutItem { Text = L10n.T("后移"), IsEnabled = indexInList + 1 < totalCount };
-            dnMi.Click += (_, _) => MoveCollectionOrder(col.Id, +1);
-            menu.Items.Add(upMi);
-            menu.Items.Add(dnMi);
-        }
-
-        menu.Items.Add(new MenuFlyoutSeparator());
-        var delMi = new MenuFlyoutItem { Text = L10n.T("删除合集"), Foreground = ThemeHelper.Brush(p.Danger) };
-        delMi.Click += (_, _) =>
-        {
-            bool wasPinned = _library.Prefs.PinnedCollectionIds.RemoveAll(id => string.Equals(id, col.Id, StringComparison.OrdinalIgnoreCase)) > 0;
-            if (wasPinned) _library.SavePrefs();
-            string removedId = col.Id;
-            string removedName = col.Name;
-            _library.DeleteCollection(removedId);
-            RefreshBooks();
-            ShowToast(
-                $"已删除合集「{removedName}」",
-                canUndo: true,
-                isDelete: true,
-                undo: () =>
-                {
-                    try { _library.RestoreCollection(removedId); } catch { }
-                    if (wasPinned && !_library.Prefs.PinnedCollectionIds.Contains(removedId, StringComparer.OrdinalIgnoreCase))
+            var delMi = new MenuFlyoutItem { Text = L10n.T("删除合集"), Foreground = ThemeHelper.Brush(p.Danger) };
+            delMi.Click += (_, _) =>
+            {
+                bool wasPinned = _library.Prefs.PinnedCollectionIds.RemoveAll(id => string.Equals(id, col.Id, StringComparison.OrdinalIgnoreCase)) > 0;
+                if (wasPinned) _library.SavePrefs();
+                string removedId = col.Id;
+                string removedName = col.Name;
+                _library.DeleteCollection(removedId);
+                RefreshBooks();
+                ShowToast(
+                    $"已删除合集「{removedName}」",
+                    canUndo: true,
+                    isDelete: true,
+                    undo: () =>
                     {
-                        _library.Prefs.PinnedCollectionIds.Insert(0, removedId);
-                        _library.SavePrefs();
-                    }
-                    RefreshBooks();
-                });
+                        try { _library.RestoreCollection(removedId); } catch { }
+                        if (wasPinned && !_library.Prefs.PinnedCollectionIds.Contains(removedId, StringComparer.OrdinalIgnoreCase))
+                        {
+                            _library.Prefs.PinnedCollectionIds.Insert(0, removedId);
+                            _library.SavePrefs();
+                        }
+                        RefreshBooks();
+                    });
+            };
+            menu.Items.Add(delMi);
+            UiTypography.ApplyFlyout(menu);
         };
-        menu.Items.Add(delMi);
         return menu;
     }
 

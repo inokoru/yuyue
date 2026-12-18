@@ -12,7 +12,7 @@
 //! newer than this device's; 覆盖 takes all of them, and removes the highlights, bookmarks, words,
 //! rules and collections the snapshot doesn't have. Books are never removed, either way.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
@@ -305,6 +305,37 @@ fn book_file_bytes(dir: &Path) -> u64 {
     cache.saturating_sub(local.metadata().map(|m| m.len()).unwrap_or(0)) + original
 }
 
+fn book_file_bytes_fast(dir: &Path) -> u64 {
+    let cache = dir_size(dir);
+    let local = dir.join(crate::book::LOCAL_SOURCE);
+    if !local.is_file() {
+        return cache;
+    }
+    let original = crate::book::estimated_linked_original_bytes(dir);
+    cache.saturating_sub(local.metadata().map(|m| m.len()).unwrap_or(0)) + original
+}
+
+fn json_string_byte_len(s: &str) -> u64 {
+    let mut len = 2u64; // opening & closing quotes
+    for b in s.bytes() {
+        len += match b {
+            b'"' | b'\\' | 0x08 | 0x0c | b'\n' | b'\r' | b'\t' => 2,
+            0x00..=0x1f => 6,
+            _ => 1,
+        };
+    }
+    len
+}
+
+fn decimal_u64_len(mut n: u64) -> u64 {
+    let mut digits = 1u64;
+    while n >= 10 {
+        n /= 10;
+        digits += 1;
+    }
+    digits
+}
+
 /// `books/<id>/<path>` inside the zip, checked so it can't land outside that book's folder.
 fn book_entry(name: &Path) -> Option<(String, PathBuf)> {
     let mut parts = name.components();
@@ -405,12 +436,106 @@ impl YuyueCore {
 impl YuyueCore {
     /// How much of each kind the library holds, for choosing what goes into a snapshot.
     pub fn snapshot_counts(&self) -> Result<SnapshotCounts> {
-        let all = SnapshotParts { progress: true, notes: true, words: true, settings: true, files: false };
-        let ops = self.snapshot_ops(&all)?;
-        let mut counts = counts_of(&state_of(&ops));
-        counts.data_bytes = serde_json::to_vec(&ops)?.len() as u64;
-        counts.file_bytes = self.live_books()?.iter().map(|id| book_file_bytes(&self.books_dir.join(id))).sum();
-        Ok(counts)
+        let mut books: HashSet<String> = HashSet::new();
+        let mut deleted_books: HashSet<String> = HashSet::new();
+        let mut record_books: HashSet<String> = HashSet::new();
+        let mut progress_books: HashSet<String> = HashSet::new();
+        let mut marks: HashSet<String> = HashSet::new();
+        let mut deleted_marks: HashSet<String> = HashSet::new();
+        let mut words: HashSet<String> = HashSet::new();
+        let mut deleted_words: HashSet<String> = HashSet::new();
+        let mut rules: HashSet<String> = HashSet::new();
+        let mut deleted_rules: HashSet<String> = HashSet::new();
+        let mut op_count = 0u64;
+        let mut op_bytes = 0u64;
+
+        self.read_store()?.visit_all_raw_ops(|device, seq, hlc, entity, field, value_raw| {
+            let Some((prefix, _)) = kind_of(entity) else { return };
+            op_count += 1;
+            // Serialized size of `{"device":...,"seq":...,"hlc":...,"entity":...,"field":...,"value":...}`
+            op_bytes += 53
+                + json_string_byte_len(device)
+                + decimal_u64_len(seq)
+                + json_string_byte_len(hlc)
+                + json_string_byte_len(entity)
+                + json_string_byte_len(field)
+                + value_raw.len() as u64;
+
+            let is_true = value_raw.trim() == "true";
+            match prefix {
+                "book/" => {
+                    if let Some(id) = entity.strip_prefix("book/") {
+                        if !books.contains(id) {
+                            books.insert(id.to_string());
+                        }
+                        if field == "deleted" && is_true {
+                            deleted_books.insert(id.to_string());
+                        } else if field == "record" && is_true {
+                            record_books.insert(id.to_string());
+                        }
+                    }
+                }
+                "progress/" => {
+                    if let Some(book_id) = entity.strip_prefix("progress/").and_then(|s| s.split('/').next()) {
+                        if !progress_books.contains(book_id) {
+                            progress_books.insert(book_id.to_string());
+                        }
+                    }
+                }
+                "mark/" => {
+                    if !marks.contains(entity) {
+                        marks.insert(entity.to_string());
+                    }
+                    if field == "deleted" && is_true {
+                        deleted_marks.insert(entity.to_string());
+                    }
+                }
+                "word/" => {
+                    if !words.contains(entity) {
+                        words.insert(entity.to_string());
+                    }
+                    if field == "deleted" && is_true {
+                        deleted_words.insert(entity.to_string());
+                    }
+                }
+                "rule/" | "color_rule/" => {
+                    if !rules.contains(entity) {
+                        rules.insert(entity.to_string());
+                    }
+                    if field == "deleted" && is_true {
+                        deleted_rules.insert(entity.to_string());
+                    }
+                }
+                _ => {}
+            }
+        })?;
+
+        let live_book_count = books.iter().filter(|id| !deleted_books.contains(*id)).count() as u32;
+        let read_count = progress_books
+            .iter()
+            .filter(|id| books.contains(*id) && !deleted_books.contains(*id))
+            .count() as u32;
+        let notes_count = marks.iter().filter(|e| !deleted_marks.contains(*e)).count() as u32;
+        let words_count = words.iter().filter(|e| !deleted_words.contains(*e)).count() as u32;
+        let rules_count = rules.iter().filter(|e| !deleted_rules.contains(*e)).count() as u32;
+        let data_bytes = 2 + op_bytes + op_count.saturating_sub(1);
+        let file_bytes: u64 = books
+            .iter()
+            .filter(|id| !deleted_books.contains(*id) && !record_books.contains(*id))
+            .map(|id| self.books_dir.join(id))
+            .filter(|dir| dir.join("book.json").is_file())
+            .map(|dir| book_file_bytes_fast(&dir))
+            .sum();
+
+        Ok(SnapshotCounts {
+            books: live_book_count,
+            read: read_count,
+            notes: notes_count,
+            words: words_count,
+            rules: rules_count,
+            file_bytes,
+            data_bytes,
+        })
     }
 
     /// Writes a snapshot of `parts` to `path`. Returns its size in bytes.
@@ -918,5 +1043,55 @@ mod tests {
         assert!(paper_entry(Path::new("papers/a1b2c3d4.png")).is_some());
         assert!(paper_entry(Path::new("papers/../escape.png")).is_none());
         assert!(paper_entry(Path::new("papers/nested/a.png")).is_none());
+    }
+
+    #[test]
+    fn streaming_snapshot_counts_matches_full_export_counts_and_bytes() {
+        let dir = temp("streaming-counts");
+        let a = core(&dir, "a");
+        let book = a.import_book(fixture("beiying.epub")).unwrap();
+        a.save_progress(book.id.clone(), crate::api::Position { section: 0, sentence: 1 }).unwrap();
+        let m1 = mark(&a, &book.id, 0, Some("保留的批注"));
+        let m2 = mark(&a, &book.id, 1, None);
+        a.delete_mark(book.id.clone(), m2).unwrap();
+        let _ = m1;
+        a.add_word("ephemeral".into(), Some("短暂的".into()), None, book.id.clone(), 0, 0, "ephemeral life".into()).unwrap();
+        a.save_replace_rule(crate::rules::ReplaceRule {
+            id: String::new(),
+            book: None,
+            find: "foo".into(),
+            replace: "bar".into(),
+            regex: false,
+            speech_only: false,
+            enabled: true,
+            order: 0.0,
+        }).unwrap();
+        a.save_color_rule(crate::color_rules::ColorRule {
+            id: String::new(),
+            book: None,
+            name: "对话".into(),
+            kind: crate::color_rules::ColorRuleKind::Pair,
+            pattern: "“".into(),
+            close: "”".into(),
+            include_delimiters: true,
+            color: "#336699".into(),
+            dark_color: None,
+            style: crate::color_rules::ColorRuleStyle::Text,
+            enabled: true,
+            order: 0.0,
+        }).unwrap();
+
+        let fast = a.snapshot_counts().unwrap();
+        let ops = a.snapshot_ops(&ALL).unwrap();
+        let expected_counts = counts_of(&state_of(&ops));
+        let expected_data_bytes = serde_json::to_vec(&ops).unwrap().len() as u64;
+
+        assert_eq!(fast.books, expected_counts.books);
+        assert_eq!(fast.read, expected_counts.read);
+        assert_eq!(fast.notes, expected_counts.notes);
+        assert_eq!(fast.words, expected_counts.words);
+        assert_eq!(fast.rules, expected_counts.rules);
+        assert_eq!(fast.data_bytes, expected_data_bytes);
+        assert!(fast.file_bytes > 0);
     }
 }

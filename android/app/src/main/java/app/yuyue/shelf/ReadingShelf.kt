@@ -1,6 +1,7 @@
 package app.yuyue.shelf
 
 import android.graphics.Bitmap
+import android.util.LruCache
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
@@ -203,37 +204,55 @@ private fun Strip(book: BookSummary, on: Boolean, downloading: Boolean, index: I
 /** The cover edge to edge; its title on paper when it has none. */
 @Composable
 internal fun CoverFill(book: BookSummary) {
-    var bitmap by remember(book.coverPath) { mutableStateOf(book.coverPath?.let(Thumbnails::cached)) }
-    LaunchedEffect(book.coverPath) { if (bitmap == null) bitmap = book.coverPath?.let { Thumbnails.load(it, 600) } }
-    val b = bitmap
+    var image by remember(book.coverPath) { mutableStateOf(book.coverPath?.let(Thumbnails::cachedImage)) }
+    LaunchedEffect(book.coverPath) { if (image == null) image = book.coverPath?.let { Thumbnails.loadImage(it, 600) } }
+    val b = image
     when {
-        b != null -> Image(b.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        b != null -> Image(b, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         // A recording without a cover: its square, filling the place.
         book.format == BookFormat.AUDIO -> SquareCover(book, Modifier.fillMaxSize(), radius = 0.dp, shadow = 0.dp)
         else -> BookCover(book, Modifier.fillMaxSize())
     }
 }
 
+private val coverStripCache = LruCache<String, Pair<androidx.compose.ui.graphics.ImageBitmap, Float>>(128)
+
 /** A strip: the cover shrunk to a few pixels and grown back, so it reads as its colours alone;
  *  `note` on top (how far on 在读, the day finished on 读过), the title down it. */
 @Composable
 internal fun CoverStrip(book: BookSummary, note: String?, width: androidx.compose.ui.unit.Dp, height: androidx.compose.ui.unit.Dp, modifier: Modifier) {
-    var field by remember(book.coverPath) { mutableStateOf<Pair<Bitmap, Float>?>(null) }
-    LaunchedEffect(book.coverPath) {
+    val cacheKey = book.coverPath?.let { "$it|${width.value.toInt()}x${height.value.toInt()}" }
+    var field by remember(cacheKey) {
+        mutableStateOf(cacheKey?.let { synchronized(coverStripCache) { coverStripCache.get(it) } })
+    }
+    LaunchedEffect(cacheKey) {
+        if (field != null || cacheKey == null) return@LaunchedEffect
         val full = book.coverPath?.let { Thumbnails.cached(it) ?: Thumbnails.load(it, 300) } ?: return@LaunchedEffect
-        field = withContext(Dispatchers.Default) {
+        val computed = withContext(Dispatchers.Default) {
             // The middle of the cover, the strip's shape, made a few pixels and grown back smooth.
             val w = minOf(full.width, (full.height * width.value / height.value).toInt().coerceAtLeast(1))
             val middle = Bitmap.createBitmap(full, (full.width - w) / 2, 0, w, full.height)
-            val small = Bitmap.createScaledBitmap(Bitmap.createScaledBitmap(middle, 2, 5, true), 42, 204, true)
+            val tiny = Bitmap.createScaledBitmap(middle, 2, 5, true)
+            val small = Bitmap.createScaledBitmap(tiny, 42, 204, true)
             // Light or dark words by the part the words are written over: the top three fifths.
-            val one = Bitmap.createScaledBitmap(Bitmap.createBitmap(middle, 0, 0, middle.width, (middle.height * 0.6f).toInt().coerceAtLeast(1)), 1, 1, true).getPixel(0, 0)
+            val topCrop = Bitmap.createBitmap(middle, 0, 0, middle.width, (middle.height * 0.6f).toInt().coerceAtLeast(1))
+            val onePx = Bitmap.createScaledBitmap(topCrop, 1, 1, true)
+            val one = onePx.getPixel(0, 0)
             val lum = (0.2126f * android.graphics.Color.red(one) + 0.7152f * android.graphics.Color.green(one) + 0.0722f * android.graphics.Color.blue(one)) / 255f
             // Its one colour, for 按颜色.
-            val hsl = FloatArray(3).also { androidx.core.graphics.ColorUtils.colorToHSL(Bitmap.createScaledBitmap(full, 1, 1, true).getPixel(0, 0), it) }
+            val fullOne = Bitmap.createScaledBitmap(full, 1, 1, true)
+            val hsl = FloatArray(3).also { androidx.core.graphics.ColorUtils.colorToHSL(fullOne.getPixel(0, 0), it) }
             app.yuyue.library.CoverColors.set(book.id, hsl)
-            small to lum
+            val img = small.asImageBitmap()
+            if (middle !== full) middle.recycle()
+            if (tiny !== middle && tiny !== small) tiny.recycle()
+            if (topCrop !== middle) topCrop.recycle()
+            if (onePx !== topCrop) onePx.recycle()
+            if (fullOne !== full) fullOne.recycle()
+            img to lum
         }
+        synchronized(coverStripCache) { coverStripCache.put(cacheKey, computed) }
+        field = computed
     }
     val eink = LocalEInkOn.current
     val einkGray = LocalEInkGrayscale.current
@@ -248,7 +267,7 @@ internal fun CoverStrip(book: BookSummary, note: String?, width: androidx.compos
     Box(modifier) {
         if (f != null) {
             Image(
-                f.first.asImageBitmap(), null, contentScale = ContentScale.FillBounds, filterQuality = FilterQuality.Low,
+                f.first, null, contentScale = ContentScale.FillBounds, filterQuality = FilterQuality.Low,
                 modifier = Modifier.fillMaxSize(),
                 colorFilter = if (eink && einkGray) GrayscaleColorFilter else null,
             )

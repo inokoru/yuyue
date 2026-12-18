@@ -229,7 +229,9 @@ fn new_generation_id(device: &str, existing: &[String]) -> String {
 
 /// Returns true if `book_id` is currently marked deleted in the library store.
 pub(crate) fn is_book_deleted(core: &YuyueCore, book_id: &str) -> bool {
-    let store = lock(&core.store);
+    let Ok(store) = core.read_store() else {
+        return false;
+    };
     store
         .get(&format!("book/{book_id}"), "deleted")
         .ok()
@@ -242,6 +244,22 @@ pub(crate) fn is_book_deleted(core: &YuyueCore, book_id: &str) -> bool {
 /// Deliberately excludes reading progress / `openedAt` / `startedAt` / status fields so
 /// `save_progress()` never invalidates the cache on page turns or TTS sentences.
 fn text_cache_key(core: &YuyueCore, book_id: &str, manifest: &Manifest) -> Result<String> {
+    let gen_sig = (
+        core.rules_gen(),
+        core.script_gen(),
+        manifest.version,
+        manifest.format as u8,
+        manifest.sections.len(),
+        manifest.units as u64,
+    );
+    {
+        let cache = lock(&core.companion.text_key_cache);
+        if let Some((sig, key)) = cache.get(book_id) {
+            if *sig == gen_sig {
+                return Ok(key.clone());
+            }
+        }
+    }
     let store = core.read_store()?;
     let book_entity = format!("book/{book_id}");
     let book_script_stamp = store.stamp_of(&book_entity, "script")?.unwrap_or_default();
@@ -293,7 +311,15 @@ fn text_cache_key(core: &YuyueCore, book_id: &str, manifest: &Manifest) -> Resul
         }
     })?;
     flush(&mut hasher, &cur_entity, &cur_target, &cur_max_hlc);
-    Ok(hasher.finalize().to_hex()[..16].to_string())
+    let key = hasher.finalize().to_hex()[..16].to_string();
+    {
+        let mut cache = lock(&core.companion.text_key_cache);
+        if cache.len() >= 64 && !cache.contains_key(book_id) {
+            cache.clear();
+        }
+        cache.insert(book_id.to_string(), (gen_sig, key.clone()));
+    }
+    Ok(key)
 }
 
 fn load_section_sentences_fast(
@@ -384,7 +410,7 @@ pub(crate) fn load_book_revision(core: &YuyueCore, book_id: &str) -> Result<(Tex
             }
         }
     }
-    if let Ok(Some(val)) = lock(&core.store).local_get(&rev_local_key(book_id)) {
+    if let Ok(Some(val)) = core.read_store().and_then(|s| s.local_get(&rev_local_key(book_id))) {
         if let Ok(hit) = serde_json::from_value::<CachedBookRevision>(val) {
             if hit.cache_key == cache_key
                 && hit.revision.book_id == book_id
@@ -512,14 +538,14 @@ fn write_generation(heads: &[GenerationNode], this_device: &str) -> String {
 }
 
 pub(crate) fn current_write_generation(core: &YuyueCore, book_id: &str, revision: &str) -> Result<String> {
-    let store = lock(&core.store);
+    let store = core.read_store()?;
     let heads = read_active_head_nodes(&store, book_id, revision)?;
-    Ok(write_generation(&heads, store.device()))
+    Ok(write_generation(&heads, &core.device_id))
 }
 
 /// Reads all DAG calibration nodes and returns the active heads (nodes with no successor).
 fn read_active_head_nodes(
-    store: &crate::store::Store,
+    store: &crate::store::StoreReader,
     book_id: &str,
     digest: &str,
 ) -> Result<Vec<GenerationNode>> {
@@ -590,7 +616,7 @@ fn read_active_head_nodes(
 }
 
 fn resolve_branch_spans(
-    store: &crate::store::Store,
+    store: &crate::store::StoreReader,
     text: &BookTextSnapshot,
     node: &GenerationNode,
 ) -> Result<BTreeMap<u32, Vec<TextSpan>>> {
@@ -635,8 +661,8 @@ pub(crate) fn load_effective_coverage(core: &YuyueCore, text: &BookTextSnapshot)
     let digest = &text.revision.digest;
 
     let (heads, branches, this_device, legacy_pos) = {
-        let store = lock(&core.store);
-        let me = store.device().to_string();
+        let store = core.read_store()?;
+        let me = core.device_id.clone();
         let heads = read_active_head_nodes(&store, book_id, digest)?;
         let mut resolved = Vec::with_capacity(heads.len());
         for h in &heads {
@@ -702,6 +728,99 @@ pub(crate) fn load_effective_coverage(core: &YuyueCore, text: &BookTextSnapshot)
         has_conflict,
         branches,
     })
+}
+
+/// Loads normalized sentences ONLY for the requested `sections`, reusing `text_cache` when warm
+/// and avoiding decompressing/hashing untouched sections of the book.
+pub(crate) fn load_section_sentences_subset(
+    core: &YuyueCore,
+    book_id: &str,
+    manifest: &Manifest,
+    cache_key: &str,
+    sections: &[u32],
+) -> Result<BTreeMap<u32, Vec<String>>> {
+    let cached_snap = {
+        let cache = lock(&core.companion.text_cache);
+        cache.get(book_id).filter(|s| s.cache_key == cache_key).cloned()
+    };
+    let mut out: BTreeMap<u32, Vec<String>> = BTreeMap::new();
+    if let Some(snap) = cached_snap {
+        for &sec in sections {
+            if let Some(sents) = snap.sentences.get(sec as usize) {
+                out.insert(sec, sents.clone());
+            }
+        }
+        return Ok(out);
+    }
+    let rules = core.rules_for(book_id, false)?;
+    let mut reader = match core.book_dir(book_id) {
+        Ok(dir) => Some(book::SectionReader::open(&dir)?),
+        Err(_) => None,
+    };
+    for &sec in sections {
+        if out.contains_key(&sec) {
+            continue;
+        }
+        let sents = load_section_sentences_fast(&mut reader, manifest, &rules, sec as usize)?;
+        out.insert(sec, sents);
+    }
+    Ok(out)
+}
+
+/// Resolves effective read coverage ONLY for sections present in `section_sents`, without loading
+/// the full book text into RAM.
+pub(crate) fn load_effective_coverage_subset(
+    core: &YuyueCore,
+    book_id: &str,
+    digest: &str,
+    section_sents: &BTreeMap<u32, Vec<String>>,
+) -> Result<BTreeMap<u32, Vec<TextSpan>>> {
+    let store = core.read_store()?;
+    let heads = read_active_head_nodes(&store, book_id, digest)?;
+    let mut branch_maps: Vec<BTreeMap<u32, Vec<TextSpan>>> = Vec::with_capacity(heads.len());
+    for h in &heads {
+        let prefix = coverage_prefix(book_id, digest, &h.generation);
+        let raw_device_entities = store.entities(&prefix)?;
+        let mut per_section_raw: BTreeMap<u32, Vec<TextSpan>> = BTreeMap::new();
+        for (sec, val) in &h.baseline {
+            if let Some(sents) = section_sents.get(sec) {
+                let norm = normalize_spans(*sec, decode_spans_json(*sec, val), sents);
+                if !norm.is_empty() {
+                    per_section_raw.entry(*sec).or_default().extend(norm);
+                }
+            }
+        }
+        for (entity, fields) in raw_device_entities {
+            let Some(sec_str) = entity.rsplit('/').next() else { continue };
+            let Ok(sec) = sec_str.parse::<u32>() else { continue };
+            if !section_sents.contains_key(&sec) {
+                continue;
+            }
+            let Some(val) = fields.get("spans") else { continue };
+            per_section_raw.entry(sec).or_default().extend(decode_spans_json(sec, val));
+        }
+        let mut by_sec = BTreeMap::new();
+        for (sec, spans) in per_section_raw {
+            if let Some(sents) = section_sents.get(&sec) {
+                let norm = normalize_spans(sec, spans, sents);
+                if !norm.is_empty() {
+                    by_sec.insert(sec, norm);
+                }
+            }
+        }
+        branch_maps.push(by_sec);
+    }
+    if branch_maps.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let mut inter = branch_maps.remove(0);
+    for map in &branch_maps {
+        inter = intersect_section_maps(&inter, map);
+        if inter.is_empty() {
+            break;
+        }
+    }
+    Ok(inter)
 }
 
 /// Records read or heard spans for this device under the active generation.

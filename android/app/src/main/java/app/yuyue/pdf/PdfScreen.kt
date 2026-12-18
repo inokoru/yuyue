@@ -1239,7 +1239,7 @@ private fun PdfPagesHost(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(model.pageCount) { i -> Page(model, i, viewport, renderZoom, onToggleChrome) }
+                    items(model.pageCount, key = { it }) { i -> Page(model, i, viewport, renderZoom, onToggleChrome) }
                 }
             }
             PdfModel.Layout.Single, PdfModel.Layout.Double -> {

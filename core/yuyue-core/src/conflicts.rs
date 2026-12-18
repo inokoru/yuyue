@@ -55,8 +55,8 @@ impl YuyueCore {
     /// Thoughts that differ between two devices, waiting for a choice. Ones on highlights since
     /// deleted are left out.
     pub fn note_conflicts(&self) -> Result<Vec<NoteConflict>> {
-        let store = lock(&self.store);
-        let me = store.device().to_string();
+        let store = self.read_store()?;
+        let me = &self.device_id;
         let mut out = Vec::new();
         for c in store.conflicts()? {
             let Some(rest) = c.entity.strip_prefix("mark/") else { continue };
@@ -69,7 +69,7 @@ impl YuyueCore {
                 let (at, device) = split_stamp(hlc);
                 let info = store.fields(&format!("device/{device}"))?;
                 let text = |k: &str| info.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-                Ok(ConflictSide { device_name: text("name"), platform: text("platform"), this_device: device == me, at, note: note_of(value) })
+                Ok(ConflictSide { device_name: text("name"), platform: text("platform"), this_device: device == me.as_str(), at, note: note_of(value) })
             };
             let title = store.get(&format!("book/{book}"), "title")?.and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
             out.push(NoteConflict {

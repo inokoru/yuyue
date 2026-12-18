@@ -303,6 +303,7 @@ fun NotesScreen(
     library: Library,
     pop: Int = 0,
     titleContent: (@Composable () -> Unit)? = null,
+    isForeground: Boolean = true,
 ) {
     var kind by rememberPref("phone.notes.kind", "all")
     var byBook by rememberPref("notes.byBook", false)
@@ -316,13 +317,15 @@ fun NotesScreen(
         notes = loadedNotes
         deck = loadedDeck
     }
-    val shown = notes.mapNotNull { n ->
-        val marks = when (kind) {
-            "thoughts" -> n.marks.filter { it.hasThought() }
-            "plain" -> n.marks.filter { !it.hasThought() }
-            else -> n.marks
+    val shown = remember(notes, kind) {
+        notes.mapNotNull { n ->
+            val marks = when (kind) {
+                "thoughts" -> n.marks.filter { it.hasThought() }
+                "plain" -> n.marks.filter { !it.hasThought() }
+                else -> n.marks
+            }
+            if (marks.isEmpty()) null else n.copy(marks = marks)
         }
-        if (marks.isEmpty()) null else n.copy(marks = marks)
     }
     var writing by remember { mutableStateOf<Pair<NotedBook, Mark>?>(null) }
     var sharing by remember { mutableStateOf<QuoteShare?>(null) }
@@ -338,7 +341,7 @@ fun NotesScreen(
         selected = if (keys.all { it in selected }) selected - keys.toSet() else selected + keys
     }
     androidx.compose.runtime.LaunchedEffect(pop) { if (pop > 0) { opened = null; stopSelecting() } }
-    androidx.activity.compose.BackHandler(enabled = selecting && opened == null) { stopSelecting() }
+    androidx.activity.compose.BackHandler(enabled = isForeground && selecting && opened == null) { stopSelecting() }
 
     fun act(action: String, n: NotedBook, m: Mark) {
         when (action) {
@@ -355,7 +358,7 @@ fun NotesScreen(
     Box(Modifier.fillMaxSize().background(YY.c.bg)) {
         val open = opened?.let { id -> notes.firstOrNull { it.id == id } }
         if (open != null) {
-            BookNotes(library, open, kind, back = { opened = null }, review = { review(Review(library.core, open.book)) }) { a, m -> act(a, open, m) }
+            BookNotes(library, open, kind, isForeground = isForeground, back = { opened = null }, review = { review(Review(library.core, open.book)) }) { a, m -> act(a, open, m) }
         } else Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars)) {
             // The title is the page's own, as on the shelf: the mark and 笔记 in 宋体, 导出 and 选择 beside it.
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -473,8 +476,10 @@ private fun Timeline(
     selected: Set<String>?, toggle: (String) -> Unit, onToggleGroup: (List<String>) -> Unit,
     onStartSelect: (String) -> Unit, act: (String, NotedBook, Mark) -> Unit,
 ) {
-    val items = shown.flatMap { n -> n.marks.map { n to it } }.sortedByDescending { it.second.at }
-    val days = items.groupBy { Notes.date(it.second.at) }.toList()
+    val days = remember(shown) {
+        val items = shown.flatMap { n -> n.marks.map { n to it } }.sortedByDescending { it.second.at }
+        items.groupBy { Notes.date(it.second.at) }.toList()
+    }
     LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = app.yuyue.LocalTabBarHeight.current + 16.dp)) {
         if (deck != null) item(key = "deck") { Box(Modifier.padding(top = 8.dp)) { DeckCard(deck, library, startReview) } }
         for ((d, list) in days) {
@@ -758,6 +763,7 @@ private fun BookNotes(
     library: Library,
     n: NotedBook,
     initialKind: String,
+    isForeground: Boolean = true,
     back: () -> Unit,
     review: () -> Unit,
     act: (String, Mark) -> Unit,
@@ -781,16 +787,19 @@ private fun BookNotes(
         selected = if (keys.all { it in selected }) selected - keys.toSet() else selected + keys
     }
 
-    val allByFilter = when (noteFilter) {
-        "thoughts" -> n.marks.filter { it.hasThought() }
-        "plain" -> n.marks.filter { !it.hasThought() }
-        else -> n.marks
+    val allByFilter = remember(n.marks, noteFilter) {
+        when (noteFilter) {
+            "thoughts" -> n.marks.filter { it.hasThought() }
+            "plain" -> n.marks.filter { !it.hasThought() }
+            else -> n.marks
+        }
     }
-    val marks = allByFilter.filter { only == null || it.style == only }
+    val marks = remember(allByFilter, only) { allByFilter.filter { only == null || it.style == only } }
+    val chapters = remember(n, marks) { n.chapters(marks) }
     val shownBook = remember(n, marks) { listOf(n.copy(marks = marks)) }
 
     androidx.compose.runtime.LaunchedEffect(noteFilter, only) { stopSelecting() }
-    androidx.activity.compose.BackHandler {
+    androidx.activity.compose.BackHandler(enabled = isForeground) {
         if (selecting) stopSelecting() else back()
     }
 
@@ -867,7 +876,7 @@ private fun BookNotes(
                     }
                 }
             }
-            for ((chapter, list) in n.chapters(marks)) {
+            for ((chapter, list) in chapters) {
                 val chapterKeys = list.map { key(n, it) }
                 val allInChapter = selecting && chapterKeys.isNotEmpty() && chapterKeys.all { it in selected }
                 item(key = "h$chapter") {

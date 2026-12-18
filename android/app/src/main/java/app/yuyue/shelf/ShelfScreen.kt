@@ -123,6 +123,7 @@ fun ShelfScreen(
     openFeedback: () -> Unit = {},
     openRecord: (String) -> Unit = {},
     fixedPlace: ShelfPlace? = null,
+    isForeground: Boolean = true,
 ) {
     val bottomTabsRaw by rememberPref(app.yuyue.design.BottomNav.KEY, app.yuyue.design.BottomNav.DEFAULT_RAW)
     val shelfHiddenRaw by rememberPref(app.yuyue.design.BottomNav.SHELF_HIDDEN_KEY, app.yuyue.design.BottomNav.DEFAULT_HIDDEN_SHELF_RAW)
@@ -307,10 +308,14 @@ fun ShelfScreen(
                         interactive = hasSwitcher,
                     ) { if (hasSwitcher) panel = PanelFrom.Title }
                 },
+                isForeground = isForeground,
             )
         } else {
             val spineRows = remember(viewStyle, shown, innerWidth, coverSize) {
                 if (viewStyle == ShelfViewStyle.SPINE) packSpineRows(shown, innerWidth, coverSize / 100f) else emptyList()
+            }
+            val coverRows = remember(viewStyle, woodLedge, shown, gridCols) {
+                if (viewStyle == ShelfViewStyle.GRID && woodLedge) shown.chunked(gridCols) else emptyList()
             }
             LazyVerticalGrid(
             columns = GridCells.Adaptive((96 * coverSize / 100f).dp),
@@ -432,7 +437,6 @@ fun ShelfScreen(
                         }
                     }
                 } else if (woodLedge) {
-                    val coverRows = shown.chunked(gridCols)
                     items(coverRows.size, key = { idx -> "wood-row-$idx-${coverRows[idx].firstOrNull()?.id}" }, span = { GridItemSpan(maxLineSpan) }) { idx ->
                         val rowBooks = coverRows[idx]
                         Column(Modifier.fillMaxWidth()) {
@@ -559,7 +563,7 @@ fun ShelfScreen(
                     )
                 }
             }
-            BackHandler(enabled = panel != null || chrome.switching) { panel = null; chrome.switching = false }
+            BackHandler(enabled = isForeground && (panel != null || chrome.switching)) { panel = null; chrome.switching = false }
         }
 
         Column(Modifier.align(Alignment.BottomCenter).padding(bottom = app.yuyue.LocalTabBarHeight.current).padding(horizontal = 8.dp, vertical = 8.dp)) {

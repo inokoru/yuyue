@@ -13,6 +13,7 @@ import UIKit
 struct CompanionSettings: View {
     let library: Library
     private var focus: CompanionFocus { .shared }
+    @State private var lastDefaultsFingerprint = CompanionFocus.defaultsFingerprint()
 
     var body: some View {
         let choice = focus.choice
@@ -73,8 +74,12 @@ struct CompanionSettings: View {
             CompanionUsageAndCostSection()
             Spacer(minLength: 0)
         }
-        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).receive(on: RunLoop.main)) { _ in
-            focus.tick &+= 1
+        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification, object: UserDefaults.standard).receive(on: RunLoop.main)) { _ in
+            let next = CompanionFocus.defaultsFingerprint()
+            if next != lastDefaultsFingerprint {
+                lastDefaultsFingerprint = next
+                focus.tick &+= 1
+            }
         }
         .sheet(item: Binding(get: { focus.sheet }, set: { focus.sheet = $0 }), onDismiss: { focus.reload() }) {
             CompanionProviderSheet(start: $0).buttonStyle(.automatic).paperWindow()
@@ -113,6 +118,14 @@ final class CompanionFocus {
     let choice = CompanionChoice()
     /// Bumped when the defaults change (an undo, a sheet), so both columns read them again.
     var tick = 0
+
+    static func defaultsFingerprint() -> String {
+        let d = UserDefaults.standard
+        let current = d.string(forKey: "companion.provider") ?? ""
+        let added = (d.stringArray(forKey: "companion.added") ?? []).joined(separator: ",")
+        let model = d.string(forKey: "companion.model.\(current)") ?? ""
+        return "\(current)|\(added)|\(model)|\(CompanionUsage.tierRoutingEnabled)|\(CompanionUsage.dailyTokenLimit)|\(CompanionUsage.dailyTtsCharLimit)|\(CompanionUsage.cloudSaveNarrator)"
+    }
 
     func reload() {
         choice.reload()
@@ -243,7 +256,12 @@ struct ServicePanel: View {
                             CompanionConfig.current = CompanionConfig.saved(provider)
                             focus.reload()
                         }))
-                        .labelsHidden().toggleStyle(.switch).controlSize(.small).tint(YYTint.standard.fill)
+                        .labelsHidden()
+                        #if os(macOS)
+                        .toggleStyle(YYMacSwitchToggleStyle(tint: YYTint.standard.fill))
+                        #else
+                        .toggleStyle(.switch).tint(YYTint.standard.fill)
+                        #endif
                         .disabled(inUse)
                     }
                     #if os(iOS)

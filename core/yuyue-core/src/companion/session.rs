@@ -376,6 +376,7 @@ struct FrozenTurnScope {
 pub(crate) struct CompanionState {
     pub(crate) text_cache: Mutex<HashMap<String, Arc<BookTextSnapshot>>>,
     pub(crate) rev_cache: Mutex<HashMap<String, CachedBookRevision>>,
+    pub(crate) text_key_cache: Mutex<HashMap<String, ((u64, u64, u32, u8, usize, u64), String)>>,
     pub(crate) turns: Mutex<HashMap<String, ActiveTurn>>,
     turn_scope_history: Mutex<HashMap<String, FrozenTurnScope>>,
     pub(crate) search_cache: Mutex<HashMap<String, ScopedSearchSummary>>,
@@ -387,6 +388,7 @@ impl CompanionState {
     pub(crate) fn clear_caches(&self) {
         lock(&self.text_cache).clear();
         lock(&self.rev_cache).clear();
+        lock(&self.text_key_cache).clear();
         lock(&self.search_cache).clear();
         lock(&self.term_index_cache).clear();
     }
@@ -394,6 +396,7 @@ impl CompanionState {
     pub(crate) fn clear_book_caches(&self, book_id: &str) {
         lock(&self.text_cache).remove(book_id);
         lock(&self.rev_cache).remove(book_id);
+        lock(&self.text_key_cache).remove(book_id);
         let prefix = format!("{book_id}|");
         lock(&self.search_cache).retain(|k, _| !k.starts_with(&prefix));
         let idx_prefix = format!("term_index/{book_id}/");

@@ -131,6 +131,22 @@ final class Library {
     }
     /// What to do when a book's window opens: from the shelf's 听 / 从头听.
     @ObservationIgnored private var intents: [String: OpenIntent] = [:]
+    /// Cached global `ReaderSettings` so Settings › 阅读 and its inspector render with real values on Frame 1
+    /// without a synchronous double-render in `.onAppear`.
+    @ObservationIgnored private var cachedGlobalReaderSettings: ReaderSettings?
+    @ObservationIgnored private var readerSettingsObserver: NSObjectProtocol?
+
+    /// Returns cached global reader settings, loading once on first access and staying in sync via `.readerSettingsChanged`.
+    func cachedReaderSettings(refresh: Bool = false) -> ReaderSettings {
+        if !refresh, let cached = cachedGlobalReaderSettings { return cached }
+        let fresh = (try? core.readerSettings()) ?? .standard
+        cachedGlobalReaderSettings = fresh
+        return fresh
+    }
+
+    func updateCachedReaderSettings(_ settings: ReaderSettings) {
+        cachedGlobalReaderSettings = settings
+    }
 
     init() throws {
         var dir = try FileManager.default
@@ -202,11 +218,22 @@ final class Library {
         watched.syncWatchedScope(into: self)
         #endif
         reload()
+        readerSettingsObserver = NotificationCenter.default.addObserver(
+            forName: .readerSettingsChanged, object: nil, queue: nil
+        ) { [weak self] note in
+            if (note.object as AnyObject?) === self { return }
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { self?.cachedGlobalReaderSettings = nil }
+            } else {
+                Task { @MainActor [weak self] in self?.cachedGlobalReaderSettings = nil }
+            }
+        }
         // Deferred post-launch maintenance & Bonjour discovery so cold-start Frame 1 renders immediately.
         let coreRef = core
         let dataDirRef = dir
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(350))
+            SystemVoice.watch()
             ShareStream.shared.resume(core: coreRef)
             #if os(macOS)
             RecordingServer.shared.start(core: coreRef, dataDir: dataDirRef)
@@ -239,6 +266,7 @@ final class Library {
     }
 
     func reload() {
+        cachedGlobalReaderSettings = nil
         do {
             books = try core.books()
             collections = try core.collections()
@@ -634,6 +662,7 @@ final class Library {
     private var chapterCacheRevision = 0
     @ObservationIgnored private var chapterCache: [String: (Double, [ChapterRow])] = [:]
     @ObservationIgnored private var chapterLoadsInFlight: Set<String> = []
+    @ObservationIgnored private var chapterRevisionFlushTask: Task<Void, Never>?
 
     func chapters(of book: BookSummary) -> [ChapterRow] {
         _ = chapterCacheRevision
@@ -651,10 +680,20 @@ final class Library {
                 self.chapterLoadsInFlight.remove(loadKey)
                 let rows = loaded.detail.map { Chapters.rows($0, at: loaded.position) } ?? []
                 self.chapterCache[bookID] = (progress, rows)
-                self.chapterCacheRevision &+= 1
+                self.scheduleChapterRevisionFlush()
             }
         }
         return cachedRows
+    }
+
+    private func scheduleChapterRevisionFlush() {
+        guard chapterRevisionFlushTask == nil else { return }
+        chapterRevisionFlushTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(16))
+            guard let self else { return }
+            self.chapterRevisionFlushTask = nil
+            self.chapterCacheRevision &+= 1
+        }
     }
 
     @concurrent nonisolated private static func fetchBookProgress(core: YuyueCore, bookID: String) async -> (detail: BookDetail?, position: Position?) {

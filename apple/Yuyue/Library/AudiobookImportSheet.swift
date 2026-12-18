@@ -65,6 +65,19 @@ struct AudiobookImportSheet: View {
                 }
             }
             if let match = pending.match {
+                #if os(macOS)
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("书架上有《\(match.title)》电子书").font(YYUI.font(12))
+                        Text("导入后合成听读书：听到哪句，书页就走到哪句").font(YYUI.font(10)).foregroundStyle(YYColor.t3)
+                    }
+                    Spacer()
+                    YYMacSwitchControl(isOn: $pair, label: String(localized: "与电子书配对"), tint: YYTint.standard.accent)
+                }
+                .padding(YYUI.s(12))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .yyCard()
+                #else
                 Toggle(isOn: $pair) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("书架上有《\(match.title)》电子书").font(YYUI.font(12))
@@ -76,6 +89,7 @@ struct AudiobookImportSheet: View {
                 .padding(YYUI.s(12))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .yyCard()
+                #endif
             }
         }
         .padding(.horizontal, YYUI.s(16))

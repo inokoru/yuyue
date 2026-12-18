@@ -1627,15 +1627,23 @@ fun VoiceSourceSettings(id: String, back: () -> Unit) {
     }
     LaunchedEffect(id, book, chosenID, version, resumeTick, kokoroState::class, liveState::class) {
         if (id == SYSTEM) {
-            if (resumeTick > 0) SystemVoice.Engine.refresh(context) else SystemVoice.Engine.init(context)
-            count = SystemVoice.Engine.voices().size
-            engineLabel = SystemVoice.Engine.defaultEngineLabel()
+            val (c, label) = withContext(Dispatchers.IO) {
+                if (resumeTick > 0) SystemVoice.Engine.refresh(context) else SystemVoice.Engine.init(context)
+                SystemVoice.Engine.voices().size to SystemVoice.Engine.defaultEngineLabel()
+            }
+            count = c
+            engineLabel = label
         } else if (id == NEURAL) {
-            SystemVoice.Engine.init(context)
-            val kokoro = app.yuyue.speech.KokoroModel.voices(lib.core, lib.dataDir)
-            count = kokoro.size
-            current = (if (chosenID.isNotEmpty()) Voices.find(chosenID)?.takeIf { it.speaks(book.tag) } else null) ?: Voices.best(book.tag)
-            defaultOffline = Voices.defaultNarrator(book.tag) ?: kokoro.firstOrNull { it.speaks(book.tag) } ?: kokoro.firstOrNull()
+            val loaded = withContext(Dispatchers.IO) {
+                SystemVoice.Engine.init(context)
+                val kokoro = app.yuyue.speech.KokoroModel.voices(lib.core, lib.dataDir)
+                val cur = (if (chosenID.isNotEmpty()) Voices.find(chosenID)?.takeIf { it.speaks(book.tag) } else null) ?: Voices.best(book.tag)
+                val def = Voices.defaultNarrator(book.tag) ?: kokoro.firstOrNull { it.speaks(book.tag) } ?: kokoro.firstOrNull()
+                Triple(kokoro.size, cur, def)
+            }
+            count = loaded.first
+            current = loaded.second
+            defaultOffline = loaded.third
         }
     }
     YYPage {

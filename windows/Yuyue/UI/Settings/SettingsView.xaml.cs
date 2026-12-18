@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text.Json;
 using Microsoft.UI;
 using Microsoft.UI.Text;
@@ -165,6 +166,7 @@ public sealed partial class SettingsView : UserControl, ITabContent
     private int _storageLoadGen;
     private DispatcherTimer? _savedPillTimer;
     private DispatcherTimer? _searchDebounceTimer;
+    private readonly Dictionary<string, object?> _prefsRawSnapshot = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _prefsPropSnapshot = new(StringComparer.Ordinal);
     private ReaderSettings? _readerSettingsSnapshot;
     private string _readerSettingsJsonSnapshot = "";
@@ -192,6 +194,8 @@ public sealed partial class SettingsView : UserControl, ITabContent
     private WindowsFontPicker.FontTilesCardHandle? _fontTilesCard;
     private string? _readingPreviewFontId;
     private bool _readingPreviewFontReady;
+    private readonly Dictionary<string, (Button Btn, Border Indicator, ContentControl IconHost, TextBlock Label, string Icon)> _navItems = new(StringComparer.Ordinal);
+    private string? _highlightedNavId;
 
     private static readonly (string? Group, string Id, string Title, string Subtitle, string Icon)[] NavSpec =
     [
@@ -271,7 +275,6 @@ public sealed partial class SettingsView : UserControl, ITabContent
             _readingPreviewFontId = activeReadingFont;
             _readingPreviewFontReady = readyNow;
             RenderPaperLivePreview(dark);
-            UiTypography.ApplyTree(InspectorStack);
             L10n.ApplyTree(InspectorStack);
         }
     }
@@ -375,10 +378,16 @@ public sealed partial class SettingsView : UserControl, ITabContent
 
     public void NavigateTo(string pageId)
     {
+        string prevPage = _activePage;
+        string? prevSubpage = _toolsSubpage;
+        bool hadSearch = !string.IsNullOrEmpty(_searchQuery) || !string.IsNullOrEmpty(GlobalSearchBox.Text);
         ApplyRoute(pageId);
+        if (!hadSearch && prevPage == _activePage && prevSubpage == _toolsSubpage)
+            return;
         _searchQuery = "";
-        GlobalSearchBox.Text = "";
-        RebuildNav();
+        if (!string.IsNullOrEmpty(GlobalSearchBox.Text))
+            GlobalSearchBox.Text = "";
+        UpdateNavSelection();
         RenderActivePage();
     }
 
@@ -430,6 +439,8 @@ public sealed partial class SettingsView : UserControl, ITabContent
             : Windows.UI.Color.FromArgb(16, 42, 43, 46);
 
         NavStack.Children.Clear();
+        _navItems.Clear();
+        _highlightedNavId = string.IsNullOrEmpty(_searchQuery) ? _activePage : null;
         foreach (var (group, id, title, _, icon) in NavSpec)
         {
             if (group is not null)
@@ -444,7 +455,7 @@ public sealed partial class SettingsView : UserControl, ITabContent
                 });
             }
 
-            bool active = string.IsNullOrEmpty(_searchQuery) && _activePage == id;
+            bool active = _highlightedNavId == id;
             var ind = new Border
             {
                 Width = 3,
@@ -459,7 +470,13 @@ public sealed partial class SettingsView : UserControl, ITabContent
             var row = new Grid { ColumnSpacing = 10 };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            row.Children.Add(YYIcons.Make(icon, 14.5, ThemeHelper.Brush(active ? tc.Accent : p.T2)));
+            var iconHost = new ContentControl
+            {
+                IsTabStop = false,
+                Content = YYIcons.Make(icon, 14.5, ThemeHelper.Brush(active ? tc.Accent : p.T2)),
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            row.Children.Add(iconHost);
             var lbl = new TextBlock
             {
                 Text = L10n.T(title),
@@ -484,9 +501,46 @@ public sealed partial class SettingsView : UserControl, ITabContent
                 Content = host,
             };
             btn.Click += (_, _) => NavigateTo(capId);
+            _navItems[id] = (btn, ind, iconHost, lbl, icon);
             NavStack.Children.Add(btn);
         }
         UiTypography.ApplyTree(NavStack);
+    }
+
+    private void UpdateNavSelection()
+    {
+        if (_navItems.Count == 0)
+        {
+            RebuildNav();
+            return;
+        }
+        string? nextActive = string.IsNullOrEmpty(_searchQuery) ? _activePage : null;
+        if (string.Equals(_highlightedNavId, nextActive, StringComparison.Ordinal))
+            return;
+
+        bool dark = ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
+        var p = ThemeHelper.Palette(dark);
+        var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
+        Windows.UI.Color selBg = dark
+            ? Windows.UI.Color.FromArgb(24, 255, 255, 255)
+            : Windows.UI.Color.FromArgb(16, 42, 43, 46);
+
+        void ApplyState(string? id, bool active)
+        {
+            if (id is null || !_navItems.TryGetValue(id, out var item)) return;
+            item.Btn.Background = active ? ThemeHelper.Brush(selBg) : new SolidColorBrush(Colors.Transparent);
+            item.Indicator.Background = ThemeHelper.Brush(tc.Accent);
+            item.Indicator.Opacity = active ? 1.0 : 0.0;
+            var iconBrush = ThemeHelper.Brush(active ? tc.Accent : p.T2);
+            if (item.IconHost.Content is not FrameworkElement iconEl || !YYIcons.SetBrush(iconEl, iconBrush))
+                item.IconHost.Content = YYIcons.Make(item.Icon, 14.5, iconBrush);
+            item.Label.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
+            item.Label.Foreground = ThemeHelper.Brush(active ? p.T1 : p.T2);
+        }
+
+        ApplyState(_highlightedNavId, false);
+        ApplyState(nextActive, true);
+        _highlightedNavId = nextActive;
     }
 
     private void RenderActivePage()
@@ -808,7 +862,7 @@ public sealed partial class SettingsView : UserControl, ITabContent
         if (string.IsNullOrWhiteSpace(_searchQuery))
         {
             _searchDebounceTimer?.Stop();
-            RebuildNav();
+            UpdateNavSelection();
             RenderActivePage();
             return;
         }
@@ -819,7 +873,7 @@ public sealed partial class SettingsView : UserControl, ITabContent
             {
                 _searchDebounceTimer.Stop();
                 if (_disposed) return;
-                RebuildNav();
+                UpdateNavSelection();
                 RenderActivePage();
             };
         }
@@ -889,15 +943,35 @@ public sealed partial class SettingsView : UserControl, ITabContent
         [nameof(DevicePrefs.AnalyticsEnabled)] = "匿名使用统计",
     };
 
+    private static readonly (string Name, string Label, PropertyInfo Prop)[] TrackedPrefProps =
+        TrackedPrefLabels
+            .Select(kv => (kv.Key, kv.Value, typeof(DevicePrefs).GetProperty(kv.Key)))
+            .Where(t => t.Item3 is not null)
+            .Select(t => (t.Key, t.Value, t.Item3!))
+            .ToArray();
+
+    private static bool PrefValueEquals(object? a, object? b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a is null || b is null) return false;
+        if (a is string || a.GetType().IsValueType) return Equals(a, b);
+        return false;
+    }
+
     private void CaptureSettingsSnapshots()
     {
+        _prefsRawSnapshot.Clear();
         _prefsPropSnapshot.Clear();
-        var prefsType = typeof(DevicePrefs);
-        foreach (var propName in TrackedPrefLabels.Keys)
+        foreach (var (propName, _, pi) in TrackedPrefProps)
         {
-            var pi = prefsType.GetProperty(propName);
-            if (pi is null) continue;
-            try { _prefsPropSnapshot[propName] = JsonSerializer.Serialize(pi.GetValue(_library.Prefs), pi.PropertyType); }
+            try
+            {
+                object? val = pi.GetValue(_library.Prefs);
+                if (val is null || val is string || val.GetType().IsValueType)
+                    _prefsRawSnapshot[propName] = val;
+                else
+                    _prefsPropSnapshot[propName] = JsonSerializer.Serialize(val, pi.PropertyType);
+            }
             catch { }
         }
         try
@@ -952,30 +1026,49 @@ public sealed partial class SettingsView : UserControl, ITabContent
             _snapshotsDirty = true;
             return;
         }
-        var prefsType = typeof(DevicePrefs);
         bool anyRecorded = false;
-        foreach (var (propName, label) in TrackedPrefLabels)
+        foreach (var (propName, label, pi) in TrackedPrefProps)
         {
-            var pi = prefsType.GetProperty(propName);
-            if (pi is null) continue;
-            string newJson;
             object? newVal;
-            try
-            {
-                newVal = pi.GetValue(_library.Prefs);
-                newJson = JsonSerializer.Serialize(newVal, pi.PropertyType);
-            }
+            try { newVal = pi.GetValue(_library.Prefs); }
             catch { continue; }
 
-            if (_prefsPropSnapshot.TryGetValue(propName, out var oldJson) && string.Equals(oldJson, newJson, StringComparison.Ordinal))
+            bool isSimple = newVal is null || newVal is string || newVal.GetType().IsValueType;
+            if (isSimple && _prefsRawSnapshot.TryGetValue(propName, out var cachedOld) && PrefValueEquals(cachedOld, newVal))
                 continue;
 
+            string newJson;
+            try { newJson = JsonSerializer.Serialize(newVal, pi.PropertyType); }
+            catch { continue; }
+
+            string? oldJson = null;
             object? oldVal = null;
-            if (!string.IsNullOrEmpty(oldJson))
+            if (isSimple && _prefsRawSnapshot.TryGetValue(propName, out var rawOld))
             {
-                try { oldVal = JsonSerializer.Deserialize(oldJson, pi.PropertyType); } catch { }
+                oldVal = rawOld;
+                try { oldJson = JsonSerializer.Serialize(rawOld, pi.PropertyType); } catch { }
             }
-            _prefsPropSnapshot[propName] = newJson;
+            else if (_prefsPropSnapshot.TryGetValue(propName, out var prevJson))
+            {
+                if (string.Equals(prevJson, newJson, StringComparison.Ordinal))
+                    continue;
+                oldJson = prevJson;
+                if (!string.IsNullOrEmpty(oldJson))
+                {
+                    try { oldVal = JsonSerializer.Deserialize(oldJson, pi.PropertyType); } catch { }
+                }
+            }
+
+            if (isSimple)
+            {
+                _prefsPropSnapshot.Remove(propName);
+                _prefsRawSnapshot[propName] = newVal;
+            }
+            else
+            {
+                _prefsRawSnapshot.Remove(propName);
+                _prefsPropSnapshot[propName] = newJson;
+            }
 
             _library.SettingsHistory.Record(
                 _activePage,

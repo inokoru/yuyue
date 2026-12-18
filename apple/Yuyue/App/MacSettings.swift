@@ -36,6 +36,7 @@ struct MacSettings: View {
     @State private var searchInitialQuery = ""
     @State private var pendingReveal: SettingsReveal?
     @State private var highlightedAnchor: SettingsAnchor?
+    private static let scrollTopID = "__settings_scroll_top__"
 
     var body: some View {
         HStack(spacing: 0) {
@@ -67,33 +68,31 @@ struct MacSettings: View {
                     MacUpdateSettings(reveal: pendingReveal)
                         .buttonStyle(SettingsActionStyle())
                         .ignoresSafeArea(.container, edges: .top)
-                        .id(page)
-                        .transition(YYMotion.swap)
                 } else {
                     SettingsPageHeader(page: page)
-                    ZStack(alignment: .top) {
-                        ScrollViewReader { scrollProxy in
-                            ScrollView {
-                                content(page)
-                            }
-                            .scrollBounceBehavior(.basedOnSize)
-                            // The scroller keeps clear of the line by the right column.
-                            .padding(.trailing, 6)
-                            .task(id: pendingReveal?.id) {
-                                guard let reveal = pendingReveal, reveal.anchor.page == page else { return }
-                                try? await Task.sleep(for: .milliseconds(60))
-                                guard !Task.isCancelled else { return }
-                                withAnimation(YYMotion.standard) {
-                                    scrollProxy.scrollTo(reveal.anchor, anchor: .center)
-                                }
+                    ScrollViewReader { scrollProxy in
+                        ScrollView {
+                            Color.clear
+                                .frame(height: 0)
+                                .id(Self.scrollTopID)
+                            content(page)
+                        }
+                        .scrollBounceBehavior(.basedOnSize)
+                        // The scroller keeps clear of the line by the right column.
+                        .padding(.trailing, 6)
+                        .onChange(of: page) { _, _ in
+                            scrollProxy.scrollTo(Self.scrollTopID, anchor: .top)
+                        }
+                        .task(id: pendingReveal?.id) {
+                            guard let reveal = pendingReveal, reveal.anchor.page == page else { return }
+                            try? await Task.sleep(for: .milliseconds(30))
+                            guard !Task.isCancelled else { return }
+                            withAnimation(YYMotion.standard) {
+                                scrollProxy.scrollTo(reveal.anchor, anchor: .center)
                             }
                         }
-                        // A new page starts at its top, and comes in a few points lower with a fade.
-                        .id(page)
-                        .transition(YYMotion.swap)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                    .animation(YYMotion.standard, value: page)
                     // Rows slide under the header softly instead of being cut at its edge.
                     // Lightweight top fade overlay over solid YYColor.bg avoids full-ScrollView offscreen .mask passes.
                     .overlay(alignment: .top) {
@@ -112,8 +111,6 @@ struct MacSettings: View {
             }
         }
         .environment(\.settingsHighlightedAnchor, highlightedAnchor)
-        .onKeyPress(.upArrow) { stepPage(-1) }
-        .onKeyPress(.downArrow) { stepPage(1) }
         // Nothing for the right column: the page takes the width, the corner stays where it was.
         .overlay(alignment: .topTrailing) {
             if !page.hasInspector {
@@ -180,9 +177,10 @@ struct MacSettings: View {
                 highlightedAnchor = nil
             }
         }
-        .background(SettingsWindowKeys {
-            openSearch()
-        })
+        .background(SettingsWindowKeys(
+            onSearch: { openSearch() },
+            onStepPage: { delta in stepPage(delta) }
+        ))
         // Opened again in the new language: the old words swept away.
         .overlay(alignment: .top) {
             if let note = library.toast {
@@ -287,18 +285,18 @@ struct MacSettings: View {
         .buttonStyle(SettingsActionStyle())
     }
 
-    private func stepPage(_ delta: Int) -> KeyPress.Result {
-        if searchOpen { return .ignored }
-        if NSApp.keyWindow?.firstResponder is NSTextView { return .ignored }
+    private func stepPage(_ delta: Int) -> Bool {
+        if searchOpen { return false }
+        if NSApp.keyWindow?.firstResponder is NSTextView { return false }
         let all = SettingsPage.allCases
-        guard let i = all.firstIndex(of: page) else { return .ignored }
+        guard let i = all.firstIndex(of: page) else { return false }
         let nextIndex = i + delta
-        guard all.indices.contains(nextIndex) else { return .handled }
+        guard all.indices.contains(nextIndex) else { return true }
         let next = all[nextIndex]
         var t = Transaction()
         t.disablesAnimations = true
         withTransaction(t) { page = next }
-        return .handled
+        return true
     }
 
     private func openSearch() {
@@ -485,12 +483,15 @@ struct SettingsActionStyle: ButtonStyle {
 }
 
 /// ⌘Z in 设置 takes back the last change in 最近改过 (unless a text field is being typed in);
-/// ⌘F and ⌘K open Settings Search inside this window instead of leaking to the background shelf.
+/// ⌘F and ⌘K open Settings Search inside this window instead of leaking to the background shelf;
+/// ↑ and ↓ step between sidebar pages when no text field is active.
 private struct SettingsWindowKeys: NSViewRepresentable {
     var onSearch: () -> Void
+    var onStepPage: (Int) -> Bool
 
     final class Host: NSView {
         var onSearch: (() -> Void)?
+        var onStepPage: ((Int) -> Bool)?
         nonisolated(unsafe) private var monitor: Any?
 
         override func viewDidMoveToWindow() {
@@ -499,7 +500,20 @@ private struct SettingsWindowKeys: NSViewRepresentable {
             monitor = nil
             guard window != nil else { return }
             monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                guard event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+                let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+                // Arrow-key page stepping without needing `.focusable()` on the sidebar container.
+                let nonArrowMods = mods.subtracting([.numericPad, .function])
+                if nonArrowMods.isEmpty, (event.keyCode == 126 || event.keyCode == 125) {
+                    let delta = event.keyCode == 126 ? -1 : 1
+                    let handled = MainActor.assumeIsolated { () -> Bool in
+                        guard let window = self?.window, event.window === window,
+                              window.attachedSheet == nil,
+                              !(window.firstResponder is NSText) else { return false }
+                        return self?.onStepPage?(delta) ?? false
+                    }
+                    return handled ? nil : event
+                }
+                guard mods == .command,
                       let key = event.charactersIgnoringModifiers?.lowercased() else { return event }
                 if key == "f" || key == "k" {
                     let handled = MainActor.assumeIsolated { () -> Bool in
@@ -528,11 +542,13 @@ private struct SettingsWindowKeys: NSViewRepresentable {
     func makeNSView(context: Context) -> Host {
         let host = Host()
         host.onSearch = onSearch
+        host.onStepPage = onStepPage
         return host
     }
 
     func updateNSView(_ host: Host, context: Context) {
         host.onSearch = onSearch
+        host.onStepPage = onStepPage
     }
 }
 
@@ -608,7 +624,9 @@ private struct SettingsTitlebar: NSViewRepresentable {
         host.onWindow = onWindow
         if let window = host.window {
             onWindow?(window)
-            host.tidy(window)
+            if window.toolbar != nil || window.titleVisibility != .hidden {
+                host.tidy(window)
+            }
         }
     }
 }
@@ -749,9 +767,12 @@ private struct TrafficLights: NSViewRepresentable {
     }
 
     func updateNSView(_ host: Host, context: Context) {
+        let changed = host.close != close || host.lightsHidden != hidden
         host.close = close
         host.lightsHidden = hidden
-        host.window.map(host.place)
+        if changed {
+            host.window.map(host.place)
+        }
     }
 }
 
@@ -793,9 +814,11 @@ struct SettingsRow<Trailing: View>: View {
         // 12.5 over 10.5, at least 46 high.
         Group {
             if stackWhenNarrow {
-                ViewThatFits(in: .horizontal) {
-                    horizontal
-                    vertical
+                YYAdaptiveRowLayout(horizontalSpacing: 16, verticalSpacing: 8) {
+                    header
+                    trailing
+                        // A switch on the right says what it switches to VoiceOver: the row's title.
+                        .environment(\.settingsRowTitle, title)
                 }
             } else {
                 horizontal
@@ -859,12 +882,7 @@ struct SettingsSwitch: View {
     @Environment(\.settingsRowTitle) private var title
 
     var body: some View {
-        Toggle(title, isOn: $isOn)
-            .labelsHidden()
-            .toggleStyle(.switch)
-            // `.sw2` is 30 × 18: the small switch.
-            .controlSize(.small)
-            .tint(YYTint.standard.fill)
+        YYMacSwitchControl(isOn: $isOn, label: title, tint: YYTint.standard.fill)
     }
 }
 
@@ -1124,9 +1142,8 @@ struct AppearanceSettings: View {
     private var tint: YYTint { YYTint.resolve(tintID) }
     private var activeIcon: AppIconChoice { AppIconChoice(rawValue: iconID) ?? .fish }
     @Environment(\.colorScheme) private var scheme
-    @State private var hoverMode: AppAppearance?
-    @State private var hoverIcon: AppIconChoice?
     @State private var customTintColor: Color = Color(hex: YYTint.defaultCustomHex)
+    @State private var customTintOpen = false
     @State private var fontRow = UIFontRow.ids()
     @State private var fontBook = false
     private var typography: UITypography { UITypography.shared }
@@ -1178,10 +1195,6 @@ struct AppearanceSettings: View {
                 .padding(16)
             }
             .settingsAnchor(.appearanceTint, card: true)
-            .onAppear {
-                let hex = tint.isCustom ? tint.id : lastCustomTint
-                customTintColor = Color(hex: hex)
-            }
             .onChange(of: tintID) { _, next in
                 let resolved = YYTint.resolve(next)
                 if resolved.isCustom {
@@ -1292,7 +1305,6 @@ struct AppearanceSettings: View {
             }
             Spacer(minLength: 0)
         }
-        .onAppear { fontRow = UIFontRow.ids() }
         .onReceive(NotificationCenter.default.publisher(for: UIFontRow.changed)) { _ in fontRow = UIFontRow.ids() }
         .onChange(of: mode) { AppAppearance.apply() }
         .onChange(of: iconID) { AppIconChoice.applyMacDockIcon() }
@@ -1307,75 +1319,26 @@ struct AppearanceSettings: View {
     }
 
     private func iconChoice(_ option: AppIconChoice) -> some View {
-        let on = activeIcon == option
-        let hovered = !on && hoverIcon == option
-        let strokeColor: Color = on ? tint.accent : (hovered ? YYColor.line : .clear)
-        let strokeWidth: CGFloat = on ? 1.75 : 1
-
-        return Button {
+        AppearanceIconTile(
+            option: option,
+            selected: activeIcon == option,
+            accent: tint.accent,
+            dark: scheme == .dark
+        ) {
             guard option != activeIcon else { return }
             iconID = option.id
             AppIconChoice.applyMacDockIcon(for: option)
-        } label: {
-            VStack(spacing: 6) {
-                Image(option.previewAssetName)
-                    .resizable()
-                    .interpolation(.high)
-                    .aspectRatio(1, contentMode: .fit)
-                    .frame(width: 52, height: 52)
-                    .shadow(
-                        color: scheme == .dark ? .clear : Color.black.opacity(0.14),
-                        radius: 1,
-                        x: 0,
-                        y: 0.5
-                    )
-                    .padding(3)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 16.5, style: .continuous)
-                            .strokeBorder(strokeColor, lineWidth: strokeWidth)
-                    )
-                    .animation(YYMotion.quick, value: on)
-                    .animation(YYMotion.quick, value: hovered)
-                Text(option.title)
-                    .font(.yy(size: 11.5, weight: on ? .semibold : .regular))
-                    .foregroundStyle(on || hovered ? YYColor.t1 : YYColor.t2)
-                    .lineLimit(1)
-            }
-            .frame(maxWidth: .infinity)
-            .contentShape(.rect)
-            .animation(YYMotion.quick, value: hovered)
         }
-        .buttonStyle(YYPressStyle(scale: 0.97))
-        .onHover { hoverIcon = $0 ? option : (hoverIcon == option ? nil : hoverIcon) }
-        .accessibilityLabel(option.title)
-        .accessibilityHint(on ? String(localized: "当前正在使用的应用图标") : String(localized: "点击切换应用图标"))
-        .accessibilityAddTraits(on ? .isSelected : [])
-        .accessibilityIdentifier("appearance.icon.\(option.id)")
     }
 
     private func modeChoice(_ m: AppAppearance) -> some View {
-        let on = mode == m
-        let hovered = !on && hoverMode == m
-        let strokeColor: Color = on ? tint.accent : (hovered ? YYColor.line : .clear)
-        let strokeWidth: CGFloat = on ? 1.75 : 1
-        return Button { mode = m } label: {
-            VStack(spacing: 6) {
-                ModeThumbnail(mode: m, accent: tint.accent)
-                    .frame(width: 84, height: 54)
-                    .padding(2.5)
-                    .overlay(RoundedRectangle(cornerRadius: 9.5, style: .continuous).strokeBorder(strokeColor, lineWidth: strokeWidth))
-                    .animation(YYMotion.quick, value: on)
-                    .animation(YYMotion.quick, value: hovered)
-                Text(m.title)
-                    .font(.yy(size: 11.5, weight: on ? .semibold : .regular))
-                    .foregroundStyle(on || hovered ? YYColor.t1 : YYColor.t2)
-                    // 跟随系统 on one line, not broken in two under its picture.
-                    .fixedSize()
-            }
-            .animation(YYMotion.quick, value: hovered)
+        AppearanceModeTile(
+            mode: m,
+            selected: mode == m,
+            accent: tint.accent
+        ) {
+            mode = m
         }
-        .buttonStyle(YYPressStyle(scale: 0.97))
-        .onHover { hoverMode = $0 ? m : (hoverMode == m ? nil : hoverMode) }
     }
 
     private static let lightEnv: EnvironmentValues = EnvironmentValues().with(\.colorScheme, .light)
@@ -1383,52 +1346,66 @@ struct AppearanceSettings: View {
     private func tintChoice(_ t: YYTint) -> some View {
         let on = tintID == t.id
         let swatchColor = Color(t.accent.resolve(in: Self.lightEnv))
-        return Button { tintID = t.id } label: {
-            VStack(spacing: 6) {
-                Circle()
-                    .fill(swatchColor)
-                    .frame(width: 26, height: 26).padding(3)
-                    .overlay(Circle().strokeBorder(on ? t.accent : .clear, lineWidth: 2))
-                    .animation(YYMotion.quick, value: on)
-                Text(t.name).font(.yy(size: 11.5, weight: on ? .semibold : .regular))
-                    .foregroundStyle(on ? YYColor.t1 : YYColor.t2)
-            }
-        }.buttonStyle(.plain)
+        return VStack(spacing: 6) {
+            Circle()
+                .fill(swatchColor)
+                .frame(width: 26, height: 26).padding(3)
+                .overlay(Circle().strokeBorder(on ? t.accent : .clear, lineWidth: 2))
+                .animation(YYMotion.quick, value: on)
+            Text(t.name).font(.yy(size: 11.5, weight: on ? .semibold : .regular))
+                .foregroundStyle(on ? YYColor.t1 : YYColor.t2)
+        }
+        .contentShape(.rect)
+        .onTapGesture { tintID = t.id }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(t.name)
+        .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { tintID = t.id }
     }
 
     private func customTintChoice() -> some View {
         let on = tint.isCustom
         let activeSwatch = Color(tint.accent.resolve(in: Self.lightEnv))
         return VStack(spacing: 6) {
-            ZStack {
-                Circle()
-                    .fill(
-                        AngularGradient(
-                            colors: [
-                                Color(hex: "#E86A5E"), Color(hex: "#E8B05C"), Color(hex: "#5DBB88"),
-                                Color(hex: "#4B9CE2"), Color(hex: "#9B72CF"), Color(hex: "#E86A5E"),
-                            ],
-                            center: .center
-                        )
+            Circle()
+                .fill(
+                    AngularGradient(
+                        colors: [
+                            Color(hex: "#E86A5E"), Color(hex: "#E8B05C"), Color(hex: "#5DBB88"),
+                            Color(hex: "#4B9CE2"), Color(hex: "#9B72CF"), Color(hex: "#E86A5E"),
+                        ],
+                        center: .center
                     )
-                    .frame(width: 26, height: 26)
-                    .overlay {
-                        if on {
-                            Circle()
-                                .fill(activeSwatch)
-                                .frame(width: 15, height: 15)
-                                .overlay(Circle().strokeBorder(Color.white, lineWidth: 1.5))
-                        } else {
-                            Image(systemName: "plus")
-                                .font(.system(size: 11, weight: .bold))
-                                .foregroundStyle(.white)
-                        }
+                )
+                .frame(width: 26, height: 26)
+                .overlay {
+                    if on {
+                        Circle()
+                            .fill(activeSwatch)
+                            .frame(width: 15, height: 15)
+                            .overlay(Circle().strokeBorder(Color.white, lineWidth: 1.5))
+                    } else {
+                        Image(systemName: "plus")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(.white)
                     }
-                    .padding(3)
-                    .overlay(Circle().strokeBorder(on ? tint.accent : .clear, lineWidth: 2))
-                    .animation(YYMotion.quick, value: on)
-                    .allowsHitTesting(false)
-
+                }
+                .padding(3)
+                .overlay(Circle().strokeBorder(on ? tint.accent : .clear, lineWidth: 2))
+                .animation(YYMotion.quick, value: on)
+            Text("自选")
+                .font(.yy(size: 11.5, weight: on ? .semibold : .regular))
+                .foregroundStyle(on ? YYColor.t1 : YYColor.t2)
+        }
+        .contentShape(.rect)
+        .onTapGesture {
+            let hex = tint.isCustom ? tint.id : lastCustomTint
+            customTintColor = Color(hex: hex)
+            customTintOpen = true
+        }
+        .popover(isPresented: $customTintOpen, arrowEdge: .bottom) {
+            HStack(spacing: 10) {
+                Text("自定义主题色").font(.yy(size: 12, weight: .medium)).foregroundStyle(YYColor.t1)
                 ColorPicker("", selection: Binding(
                     get: { customTintColor },
                     set: { next in
@@ -1439,16 +1416,141 @@ struct AppearanceSettings: View {
                     }
                 ), supportsOpacity: false)
                 .labelsHidden()
-                .opacity(0.02)
-                .frame(width: 32, height: 32)
             }
-            Text("自选")
-                .font(.yy(size: 11.5, weight: on ? .semibold : .regular))
-                .foregroundStyle(on ? YYColor.t1 : YYColor.t2)
+            .padding(12)
         }
         .help(on ? "\(String(localized: "自定义主题色")) \(tint.id)" : String(localized: "自定义主题色"))
+        .accessibilityElement(children: .combine)
         .accessibilityLabel(Text("自定义主题色"))
-        .accessibilityAddTraits(on ? .isSelected : [])
+        .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction {
+            let hex = tint.isCustom ? tint.id : lastCustomTint
+            customTintColor = Color(hex: hex)
+            customTintOpen = true
+        }
+    }
+}
+
+/// Isolated tile so hovering an icon only invalidates that tile and reuses a cached 104px bitmap
+/// instead of synchronously decoding 512×512 16-bit PNGs on MainActor.
+private struct AppearanceIconTile: View {
+    let option: AppIconChoice
+    let selected: Bool
+    let accent: Color
+    let dark: Bool
+    let action: () -> Void
+    @State private var hovered = false
+    @State private var thumb: CGImage?
+
+    private static let cache = NSCache<NSString, CGImage>()
+
+    private static func cachedThumb(for assetName: String) -> CGImage? {
+        cache.object(forKey: assetName as NSString)
+    }
+
+    @concurrent nonisolated private static func decodeThumb(assetName: String) async -> CGImage? {
+        guard let nsImage = NSImage(named: assetName) else { return nil }
+        let px = 104
+        guard let ctx = CGContext(
+            data: nil,
+            width: px,
+            height: px,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        var rect = CGRect(x: 0, y: 0, width: px, height: px)
+        guard let cg = nsImage.cgImage(forProposedRect: &rect, context: nil, hints: nil) else { return nil }
+        ctx.interpolationQuality = .medium
+        ctx.draw(cg, in: rect)
+        return ctx.makeImage()
+    }
+
+    var body: some View {
+        let strokeColor: Color = selected ? accent : (hovered ? YYColor.line : .clear)
+        let strokeWidth: CGFloat = selected ? 1.75 : 1
+        let shownThumb = thumb ?? Self.cachedThumb(for: option.previewAssetName)
+        VStack(spacing: 6) {
+            Group {
+                if let shownThumb {
+                    Image(decorative: shownThumb, scale: 2)
+                        .resizable()
+                        .aspectRatio(1, contentMode: .fit)
+                } else {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(YYColor.inset)
+                }
+            }
+            .frame(width: 52, height: 52)
+            .shadow(
+                color: dark ? .clear : Color.black.opacity(0.14),
+                radius: 1,
+                x: 0,
+                y: 0.5
+            )
+            .padding(3)
+            .overlay(
+                RoundedRectangle(cornerRadius: 16.5, style: .continuous)
+                    .strokeBorder(strokeColor, lineWidth: strokeWidth)
+            )
+            Text(option.title)
+                .font(.yy(size: 11.5, weight: selected ? .semibold : .regular))
+                .foregroundStyle(selected || hovered ? YYColor.t1 : YYColor.t2)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity)
+        .contentShape(.rect)
+        .onTapGesture(perform: action)
+        .onHover { hovered = $0 }
+        .task(id: option.previewAssetName) {
+            let name = option.previewAssetName
+            if let hit = Self.cachedThumb(for: name) {
+                thumb = hit
+                return
+            }
+            if let decoded = await Self.decodeThumb(assetName: name) {
+                Self.cache.setObject(decoded, forKey: name as NSString)
+                thumb = decoded
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(option.title)
+        .accessibilityHint(selected ? String(localized: "当前正在使用的应用图标") : String(localized: "点击切换应用图标"))
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { action() }
+        .accessibilityIdentifier("appearance.icon.\(option.id)")
+    }
+}
+
+private struct AppearanceModeTile: View {
+    let mode: AppAppearance
+    let selected: Bool
+    let accent: Color
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        let strokeColor: Color = selected ? accent : (hovered ? YYColor.line : .clear)
+        let strokeWidth: CGFloat = selected ? 1.75 : 1
+        VStack(spacing: 6) {
+            ModeThumbnail(mode: mode, accent: accent)
+                .frame(width: 84, height: 54)
+                .padding(2.5)
+                .overlay(RoundedRectangle(cornerRadius: 9.5, style: .continuous).strokeBorder(strokeColor, lineWidth: strokeWidth))
+            Text(mode.title)
+                .font(.yy(size: 11.5, weight: selected ? .semibold : .regular))
+                .foregroundStyle(selected || hovered ? YYColor.t1 : YYColor.t2)
+                // 跟随系统 on one line, not broken in two under its picture.
+                .fixedSize()
+        }
+        .contentShape(.rect)
+        .onTapGesture(perform: action)
+        .onHover { hovered = $0 }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(mode.title)
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction { action() }
     }
 }
 
@@ -1562,8 +1664,13 @@ private nonisolated struct DiagonalSplitRule: Shape {
 /// The settings every book uses unless it keeps its own (只用于这本书 under Aa).
 private struct ReadingSettings: View {
     let library: Library
-    @State private var settings = ReaderSettings.standard
+    @State private var settings: ReaderSettings
     @State private var defaultScript: Script?
+
+    init(library: Library) {
+        self.library = library
+        _settings = State(initialValue: library.cachedReaderSettings())
+    }
     @AppStorage("reader.twoColumns") private var twoColumns = true
     @AppStorage(PageTurnPrefs.key) private var pageTurnRaw = PageTurn.slide.rawValue
     @AppStorage(PageTurnPrefs.tapZoneKey) private var tapTurnZoneRaw = TapTurnZone.horizontal.rawValue
@@ -1609,7 +1716,7 @@ private struct ReadingSettings: View {
                     }
                     ForEach(Papers.shared.list, id: \.id) { mine in
                         SettingsPaperTile(
-                            paper: YYPaper(custom: mine),
+                            paper: Papers.shared.tokens(for: mine.id) ?? YYPaper(custom: mine),
                             texture: mine.texture,
                             bgImage: mine.bgImage,
                             bgImageMode: mine.bgImageMode ?? .cover,
@@ -1859,14 +1966,19 @@ private struct ReadingSettings: View {
             }
             Spacer(minLength: 0)
         }
-        .onAppear {
-            settings = (try? library.core.readerSettings()) ?? .standard
-            defaultScript = try? library.core.defaultScript()
-            row = FontRow.ids()
-            colorRuleCount = ((try? library.core.colorRules(book: nil)) ?? []).filter(\.enabled).count
+        .task {
+            let core = library.core
+            let (loadedScript, loadedColorRules) = await Self.loadReadingExtras(core)
+            guard !Task.isCancelled else { return }
+            if defaultScript != loadedScript { defaultScript = loadedScript }
+            if colorRuleCount != loadedColorRules { colorRuleCount = loadedColorRules }
         }
         .onReceive(NotificationCenter.default.publisher(for: .colorRulesChanged)) { _ in
-            colorRuleCount = ((try? library.core.colorRules(book: nil)) ?? []).filter(\.enabled).count
+            let core = library.core
+            Task {
+                let count = await Self.countActiveColorRules(core)
+                if colorRuleCount != count { colorRuleCount = count }
+            }
         }
         .sheet(isPresented: $colorRulesShown) {
             ColorRulesView(core: library.core, bookID: nil, bookTitle: nil, done: {
@@ -1876,8 +1988,9 @@ private struct ReadingSettings: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: FontRow.changed)) { _ in row = FontRow.ids() }
         // 撤销 in 最近改过 writes the old value back.
-        .onReceive(NotificationCenter.default.publisher(for: .readerSettingsChanged)) { _ in
-            settings = (try? library.core.readerSettings()) ?? settings
+        .onReceive(NotificationCenter.default.publisher(for: .readerSettingsChanged)) { note in
+            let next = library.cachedReaderSettings(refresh: (note.object as AnyObject?) !== library)
+            if settings != next { settings = next }
         }
         .sheet(item: $editingPaper, onDismiss: { previewPaper = nil }) { draft in
             VStack(alignment: .leading, spacing: 12) {
@@ -1960,14 +2073,25 @@ private struct ReadingSettings: View {
         NotificationCenter.default.post(name: .replaceRulesChanged, object: nil)
     }
 
+    @concurrent nonisolated private static func loadReadingExtras(_ core: YuyueCore) async -> (Script?, Int) {
+        let script = try? core.defaultScript()
+        let colorCount = ((try? core.colorRules(book: nil)) ?? []).filter(\.enabled).count
+        return (script, colorCount)
+    }
+
+    @concurrent nonisolated private static func countActiveColorRules(_ core: YuyueCore) async -> Int {
+        ((try? core.colorRules(book: nil)) ?? []).filter(\.enabled).count
+    }
+
     private func change(_ edit: (inout ReaderSettings) -> Void) {
         var new = settings
         edit(&new)
         guard new != settings else { return }
         SettingsLog.shared.reader(from: settings, to: new)
         settings = new
+        library.updateCachedReaderSettings(new)
         try? library.core.setReaderSettings(settings: new)
-        NotificationCenter.default.post(name: .readerSettingsChanged, object: nil)
+        NotificationCenter.default.post(name: .readerSettingsChanged, object: library)
     }
 }
 

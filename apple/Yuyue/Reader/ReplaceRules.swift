@@ -84,6 +84,7 @@ struct ReplaceRulesView: View {
     @State private var editFromCommon = false
     @State private var mine: [ReplaceRule] = []
     @State private var shared: [ReplaceRule] = []
+    @State private var commonPresets: [CommonRule] = []
     @State private var failure: String?
     @State private var confirming: YYConfirm?
     @State private var toast: Library.Toast?
@@ -122,7 +123,7 @@ struct ReplaceRulesView: View {
     }
 
     var body: some View {
-        let presets = core.commonReplaceRules()
+        let presets = commonPresets
         #if os(macOS)
         Group {
             if let done {
@@ -527,6 +528,9 @@ struct ReplaceRulesView: View {
     // MARK: - Persistence & Undo
 
     private func load() {
+        if commonPresets.isEmpty {
+            commonPresets = core.commonReplaceRules()
+        }
         mine = (try? core.replaceRules(book: bookID)) ?? []
         shared = (try? core.replaceRules(book: nil)) ?? []
     }
@@ -658,7 +662,7 @@ struct ReplaceRulesView: View {
     private var commonList: some View {
         let dark = scheme == .dark
         return YYGroup {
-            ForEach(core.commonReplaceRules(), id: \.title) { c in
+            ForEach(commonPresets, id: \.title) { c in
                 let existingRule = rules.first { $0.find == c.rule.find && $0.regex == c.rule.regex }
                 let added = existingRule != nil
                 HStack(spacing: YYUI.s(10)) {

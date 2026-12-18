@@ -512,8 +512,13 @@ struct PhoneAppearance: View {
 struct PhoneReading: View {
     let library: Library
     @Environment(\.colorScheme) private var scheme
-    @State private var settings = ReaderSettings.standard
+    @State private var settings: ReaderSettings
     @State private var defaultScript: Script?
+
+    init(library: Library) {
+        self.library = library
+        _settings = State(initialValue: library.cachedReaderSettings())
+    }
     @AppStorage(ImmersivePrefs.alwaysKey) private var immersiveAlways = false
     @AppStorage(ImmersivePrefs.lineKey) private var immersiveLine = true
     @AppStorage(ImmersivePrefs.marksKey) private var immersiveMarks = false
@@ -575,7 +580,7 @@ struct PhoneReading: View {
                         }
                         ForEach(Papers.shared.list, id: \.id) { mine in
                             SettingsPaperTile(
-                                paper: YYPaper(custom: mine),
+                                paper: Papers.shared.tokens(for: mine.id) ?? YYPaper(custom: mine),
                                 texture: mine.texture,
                                 bgImage: mine.bgImage,
                                 bgImageMode: mine.bgImageMode ?? .cover,
@@ -866,16 +871,23 @@ struct PhoneReading: View {
         }
         .navigationTitle("阅读")
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear {
-            settings = (try? library.core.readerSettings()) ?? .standard
-            defaultScript = try? library.core.defaultScript()
-            colorRuleCount = ((try? library.core.colorRules(book: nil)) ?? []).filter(\.enabled).count
+        .task {
+            let core = library.core
+            let (loadedScript, loadedColorRules) = await Self.loadReadingExtras(core)
+            guard !Task.isCancelled else { return }
+            if defaultScript != loadedScript { defaultScript = loadedScript }
+            if colorRuleCount != loadedColorRules { colorRuleCount = loadedColorRules }
         }
         .onReceive(NotificationCenter.default.publisher(for: .colorRulesChanged)) { _ in
-            colorRuleCount = ((try? library.core.colorRules(book: nil)) ?? []).filter(\.enabled).count
+            let core = library.core
+            Task {
+                let count = await Self.countActiveColorRules(core)
+                if colorRuleCount != count { colorRuleCount = count }
+            }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .readerSettingsChanged)) { _ in
-            settings = (try? library.core.readerSettings()) ?? settings
+        .onReceive(NotificationCenter.default.publisher(for: .readerSettingsChanged)) { note in
+            let next = library.cachedReaderSettings(refresh: (note.object as AnyObject?) !== library)
+            if settings != next { settings = next }
         }
         .sheet(item: $editingPaper, onDismiss: { previewPaper = nil }) { draft in
             ScrollView {
@@ -1004,14 +1016,25 @@ struct PhoneReading: View {
         NotificationCenter.default.post(name: .replaceRulesChanged, object: nil)
     }
 
+    @concurrent nonisolated private static func loadReadingExtras(_ core: YuyueCore) async -> (Script?, Int) {
+        let script = try? core.defaultScript()
+        let colorCount = ((try? core.colorRules(book: nil)) ?? []).filter(\.enabled).count
+        return (script, colorCount)
+    }
+
+    @concurrent nonisolated private static func countActiveColorRules(_ core: YuyueCore) async -> Int {
+        ((try? core.colorRules(book: nil)) ?? []).filter(\.enabled).count
+    }
+
     private func change(_ edit: (inout ReaderSettings) -> Void) {
         var new = settings
         edit(&new)
         guard new != settings else { return }
         SettingsLog.shared.reader(from: settings, to: new)
         settings = new
+        library.updateCachedReaderSettings(new)
         try? library.core.setReaderSettings(settings: new)
-        NotificationCenter.default.post(name: .readerSettingsChanged, object: nil)
+        NotificationCenter.default.post(name: .readerSettingsChanged, object: library)
     }
 }
 

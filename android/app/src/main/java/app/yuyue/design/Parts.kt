@@ -187,7 +187,7 @@ fun Modifier.yyCard(dark: Boolean, card: Color, line: Color, radius: Dp = YY.s(1
 
 @Composable
 fun Modifier.yyCard(radius: Dp = YY.s(16)): Modifier {
-    val eink = if (Prefs.isReady) rememberPref("eink.on", false).value else false
+    val eink = LocalEInkOn.current
     return yyCard(YY.dark, YY.c.card, YY.c.line, radius, eink)
 }
 
@@ -620,7 +620,7 @@ fun YYButton(
     }
     val tintId = LocalTint.current.id
     val dark = YY.dark
-    val eink = if (Prefs.isReady) rememberPref("eink.on", false).value else false
+    val eink = LocalEInkOn.current
     val instant = eink || YYMotion.isReduceMotion()
     val p = yyButtonPalette(tintId, dark, eink)
 

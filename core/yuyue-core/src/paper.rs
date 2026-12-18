@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use crate::api::{YuyueCore, check_hex_id, lock, new_hex_id, now_ms};
 use crate::document::Paper;
 use crate::error::{CoreError, Result};
-use crate::store::Store;
+use crate::store::{Store, StoreReader};
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct CustomPaper {
@@ -513,7 +513,7 @@ pub(crate) fn referenced_paper_images(store: &Store) -> Result<Vec<String>> {
     Ok(set.into_iter().collect())
 }
 
-pub(crate) fn live_papers(store: &Store) -> Result<Vec<CustomPaper>> {
+pub(crate) fn live_papers(store: &StoreReader) -> Result<Vec<CustomPaper>> {
     let mut out: Vec<(f64, CustomPaper)> = store
         .entities("settings/paper/")?
         .into_iter()
@@ -547,7 +547,8 @@ impl YuyueCore {
 impl YuyueCore {
     /// 我的纸, in the order they were made.
     pub fn custom_papers(&self) -> Result<Vec<CustomPaper>> {
-        live_papers(&lock(&self.store))
+        let store = self.read_store()?;
+        live_papers(&store)
     }
 
     /// Imports raw image bytes (PNG / JPEG / WebP / GIF, up to 20 MiB) into `<library>/papers/`

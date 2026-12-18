@@ -260,6 +260,10 @@ export function classify(content: HTMLElement): void {
   for (let i = 0; i < all.length; i++) {
     const el = all[i] as HTMLElement;
     const tag = el.nodeName.toUpperCase();
+    if (tag === 'SPAN') {
+      const cl = el.classList;
+      if (cl.contains('s') || cl.contains('pz-r') || cl.contains('pz-l')) continue;
+    }
     if (INLINE.test(tag)) {
       if (isPublisherInline(el, tag)) styled.push(el);
       continue;
@@ -274,10 +278,11 @@ export function classify(content: HTMLElement): void {
     if (!len && !isWrapperCandidate) continue;
     const cs = getComputedStyle(el);
     if (cs.display === 'none' || cs.display.indexOf('inline') === 0) continue;
+    const boxed = hasBoxDecoration(cs);
     if (
       isWrapperCandidate
       && !el.closest('pre, table')
-      && !hasBoxDecoration(cs)
+      && !boxed
       && (px(cs.marginLeft) > 0.5 || px(cs.marginRight) > 0.5 || px(cs.paddingLeft) > 0.5 || px(cs.paddingRight) > 0.5)
     ) {
       wrappers.push(el);
@@ -306,7 +311,7 @@ export function classify(content: HTMLElement): void {
       mr: round(px(cs.marginRight) / size),
       pl: round(px(cs.paddingLeft) / size),
       pr: round(px(cs.paddingRight) / size),
-      boxed: hasBoxDecoration(cs),
+      boxed,
       align,
       ls: round((cs.letterSpacing === 'normal' ? 0 : px(cs.letterSpacing)) / size),
       color: cs.color,

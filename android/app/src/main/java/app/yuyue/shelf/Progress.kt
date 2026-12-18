@@ -1,5 +1,6 @@
 package app.yuyue.shelf
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -51,6 +52,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -139,10 +141,12 @@ fun LazyGridScope.progressItems(
     item(span = { GridItemSpan(maxLineSpan) }) {
         var sortKey by rememberPref("books.sort", "recent")
         val sort = BookSort.of(sortKey)
-        val counts = library.keptBooks.groupingBy { it.status }.eachCount()
-        val these = library.keptBooks.filter { it.status == status }
-        // 颜色 is 读过's own; elsewhere a stored 颜色 reads as 最近读过.
-        val books = (if (sort == BookSort.Color && status != ReadingStatus.FINISHED) BookSort.Recent else sort).sorted(these)
+        val counts = remember(library.keptBooks) { library.keptBooks.groupingBy { it.status }.eachCount() }
+        val books = remember(library.keptBooks, status, sort) {
+            val these = library.keptBooks.filter { it.status == status }
+            // 颜色 is 读过's own; elsewhere a stored 颜色 reads as 最近读过.
+            (if (sort == BookSort.Color && status != ReadingStatus.FINISHED) BookSort.Recent else sort).sorted(these)
+        }
         var deleting by remember { mutableStateOf<BookSummary?>(null) }
         val delete = { b: BookSummary -> if (b.hasRecord || b.record) deleting = b else library.delete(b) }
         Column(Modifier.padding(top = 18.dp)) {
@@ -160,7 +164,9 @@ fun LazyGridScope.progressItems(
             androidx.compose.animation.AnimatedContent(status, transitionSpec = { app.yuyue.design.YYMotion.swap(reduce) }, label = "status") { shownStatus ->
             // The list of the status being shown, so the one going keeps its own books as it fades.
             val status = shownStatus
-            val books = (if (sort == BookSort.Color && status != ReadingStatus.FINISHED) BookSort.Recent else sort).sorted(library.keptBooks.filter { it.status == status })
+            val books = remember(library.keptBooks, status, sort) {
+                (if (sort == BookSort.Color && status != ReadingStatus.FINISHED) BookSort.Recent else sort).sorted(library.keptBooks.filter { it.status == status })
+            }
             when {
                 books.isEmpty() -> Text(
                     when (status) {
@@ -459,19 +465,34 @@ internal fun DeleteRecordDialog(library: Library, book: BookSummary, dismiss: ()
 internal fun ChapterBar(rows: List<ChapterRow>, progress: Double, modifier: Modifier = Modifier) {
     val empty = if (YY.dark) Color(0xFF36373A) else Color(0xFFEBE9E5)
     val fill = YY.tint.fill
-    if (rows.size in 2..40) {
-        Row(modifier.fillMaxWidth().height(5.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            for (r in rows) BoxWithConstraints(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(empty)) {
+    Canvas(modifier.fillMaxWidth().height(5.dp)) {
+        val h = size.height
+        val w = size.width
+        if (w <= 0f || h <= 0f) return@Canvas
+        if (rows.size in 2..40) {
+            val gap = 2.dp.toPx()
+            val radius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
+            val count = rows.size
+            val segW = ((w - gap * (count - 1)) / count).coerceAtLeast(1f)
+            var x = 0f
+            for (r in rows) {
+                drawRoundRect(empty, topLeft = Offset(x, 0f), size = Size(segW, h), cornerRadius = radius)
                 when (val s = r.state) {
-                    ChapterRow.State.Read -> Box(Modifier.fillMaxSize().background(fill))
-                    is ChapterRow.State.Current -> Box(Modifier.width(maxWidth * maxOf(0.15, s.fraction).toFloat()).fillMaxHeight().background(fill))
-                    ChapterRow.State.Unread -> {}
+                    ChapterRow.State.Read ->
+                        drawRoundRect(fill, topLeft = Offset(x, 0f), size = Size(segW, h), cornerRadius = radius)
+                    is ChapterRow.State.Current -> {
+                        val fw = (segW * maxOf(0.15, s.fraction).toFloat()).coerceIn(0f, segW)
+                        drawRoundRect(fill, topLeft = Offset(x, 0f), size = Size(fw, h), cornerRadius = radius)
+                    }
+                    ChapterRow.State.Unread -> Unit
                 }
+                x += segW + gap
             }
-        }
-    } else {
-        BoxWithConstraints(modifier.fillMaxWidth().height(5.dp).clip(CircleShape).background(empty)) {
-            Box(Modifier.width(maxOf(5.dp, maxWidth * minOf(1.0, progress).toFloat())).fillMaxHeight().clip(CircleShape).background(fill))
+        } else {
+            val pill = CornerRadius(h / 2f, h / 2f)
+            drawRoundRect(empty, topLeft = Offset.Zero, size = Size(w, h), cornerRadius = pill)
+            val fw = maxOf(5.dp.toPx(), w * minOf(1.0, progress).toFloat()).coerceIn(0f, w)
+            drawRoundRect(fill, topLeft = Offset.Zero, size = Size(fw, h), cornerRadius = pill)
         }
     }
 }

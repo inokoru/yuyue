@@ -321,13 +321,17 @@ struct QuickSearchPanel: View {
     private var results: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
+                LazyVStack(alignment: .leading, spacing: 0) {
                     let rows = search.rows
-                    row(0) { askRow }
+                    let titleOffset = 1
+                    let lineOffset = titleOffset + search.titles.count
+                    let noteOffset = lineOffset + search.lines.count
+                    row(0, id: rows.first?.id ?? "0") { askRow }
                     if !search.titles.isEmpty {
                         group(search.query.isEmpty ? String(localized: "最近读过") : String(localized: "书名和篇目"), search.query.isEmpty ? "" : "\(search.titles.count)")
                         ForEach(Array(search.titles.enumerated()), id: \.element.id) { i, t in
-                            row(1 + i) { titleRow(t) }
+                            let idx = titleOffset + i
+                            row(idx, id: rows.indices.contains(idx) ? rows[idx].id : "\(idx)") { titleRow(t) }
                         }
                     }
                     if !search.lines.isEmpty {
@@ -335,13 +339,15 @@ struct QuickSearchPanel: View {
                               ? String(localized: "\(search.lineCount)+ 处 · \(search.lineBooks) 本书")
                               : String(localized: "\(search.lineCount) 处 · \(search.lineBooks) 本书"))
                         ForEach(Array(search.lines.enumerated()), id: \.element.id) { i, l in
-                            row(1 + search.titles.count + i) { lineRow(l) }
+                            let idx = lineOffset + i
+                            row(idx, id: rows.indices.contains(idx) ? rows[idx].id : "\(idx)") { lineRow(l) }
                         }
                     }
                     if !search.notes.isEmpty {
                         group(String(localized: "笔记"), String(localized: "\(search.noteCount) 条"))
                         ForEach(Array(search.notes.enumerated()), id: \.element.id) { i, n in
-                            row(1 + search.titles.count + search.lines.count + i) { noteRow(n) }
+                            let idx = noteOffset + i
+                            row(idx, id: rows.indices.contains(idx) ? rows[idx].id : "\(idx)") { noteRow(n) }
                         }
                     }
                     if !search.query.isEmpty && rows.count == 1 {
@@ -362,9 +368,8 @@ struct QuickSearchPanel: View {
         }
     }
 
-    private func row(_ i: Int, @ViewBuilder content: () -> some View) -> some View {
+    private func row(_ i: Int, id rowID: String, @ViewBuilder content: () -> some View) -> some View {
         let on = search.selected == i
-        let rows = search.rows
         return HStack(spacing: 12) {
             content()
             if on, i > 0 {
@@ -382,7 +387,7 @@ struct QuickSearchPanel: View {
         .contentShape(.rect)
         .onTapGesture { choose(i) }
         .onHover { if $0 { search.selected = i } }
-        .id(rows.indices.contains(i) ? rows[i].id : "\(i)")
+        .id(rowID)
     }
 
     private func group(_ title: String, _ count: String) -> some View {

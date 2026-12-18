@@ -69,15 +69,12 @@ struct BookRecordPage: View {
                             default: notes(book)
                             }
                         }
-                        .id(tab)
-                        .transition(YYMotion.swap)
                         .padding(.top, 14)
                     }
                     .frame(maxWidth: wide ? 760 : .infinity, alignment: .leading)
                     .padding(.leading, wide ? 22 : 16)
                     .padding(.trailing, wide ? 28 : 16)
                     .padding(.bottom, 40)
-                    .animation(YYMotion.standard, value: tab)
                 }
                 .scrollIndicators(.never)
                 .coordinateSpace(.named("recordPage"))

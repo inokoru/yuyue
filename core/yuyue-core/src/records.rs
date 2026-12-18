@@ -2,7 +2,7 @@
 //! "import" page — 想读, 在读, 读完 and when. Neither offers an interface to write to directly, so
 //! a file is the whole of it.
 
-use crate::api::{YuyueCore, lock};
+use crate::api::YuyueCore;
 use crate::error::Result;
 use crate::shelf::ReadingStatus;
 
@@ -104,7 +104,7 @@ impl YuyueCore {
 impl YuyueCore {
     /// The ISBN the shelf remembers for a book whose files are elsewhere.
     fn stored_isbn(&self, id: &str) -> Option<String> {
-        lock(&self.store).get(&format!("book/{id}"), "isbn").ok().flatten()?.as_str().map(str::to_string)
+        self.read_store().ok()?.get(&format!("book/{id}"), "isbn").ok().flatten()?.as_str().map(str::to_string)
     }
 }
 

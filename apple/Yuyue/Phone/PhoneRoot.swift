@@ -310,6 +310,8 @@ struct PhoneRoot: View {
     }
 
     private static func padded(_ name: String, ink: Color, dark: Bool) -> Image {
+        let key = "\(name)|\(dark ? "d" : "l")|\(YYTint.standard.id)"
+        if let hit = paddedIcons[key] { return hit }
         let renderer = ImageRenderer(content:
             // As the system's pad under the other chosen tabs: almost the whole circle, a soft
             // grey lit a little from above, a hairline of light round the top.
@@ -322,8 +324,11 @@ struct PhoneRoot: View {
             .frame(width: 54, height: 54)
         )
         renderer.scale = 3
-        return renderer.uiImage.map { Image(uiImage: $0.withRenderingMode(.alwaysOriginal)) } ?? Image(name)
+        let image = renderer.uiImage.map { Image(uiImage: $0.withRenderingMode(.alwaysOriginal)) } ?? Image(name)
+        paddedIcons[key] = image
+        return image
     }
+    @MainActor private static var paddedIcons: [String: Image] = [:]
 
     /// 书架, or where the shelf is now (进度, 有声, 播客, a 合集) with its symbol. Chosen, the
     /// icon carries a small ⌃⌄ when any folded places or collections exist; otherwise stays clean.
@@ -406,6 +411,8 @@ struct PhoneRoot: View {
     /// Pre-renders a tab icon with an update red dot into a single `.alwaysOriginal` UIImage so
     /// iOS 17 `.tabItem` displays the dot instead of stripping SwiftUI `.overlay` modifiers.
     private static func badgedTabIcon(_ name: String, ink: Color, scheme: ColorScheme) -> Image {
+        let key = "\(name)|\(scheme == .dark ? "d" : "l")|\(YYTint.standard.id)"
+        if let hit = badgedIcons[key] { return hit }
         let renderer = ImageRenderer(content:
             Image(name)
                 .renderingMode(.template)
@@ -418,8 +425,11 @@ struct PhoneRoot: View {
                 .environment(\.colorScheme, scheme)
         )
         renderer.scale = 3
-        return renderer.uiImage.map { Image(uiImage: $0.withRenderingMode(.alwaysOriginal)) } ?? Image(name)
+        let image = renderer.uiImage.map { Image(uiImage: $0.withRenderingMode(.alwaysOriginal)) } ?? Image(name)
+        badgedIcons[key] = image
+        return image
     }
+    @MainActor private static var badgedIcons: [String: Image] = [:]
 
     @available(iOS 18.0, *)
     private static var searchRole: TabRole {

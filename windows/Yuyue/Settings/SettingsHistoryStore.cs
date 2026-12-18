@@ -218,16 +218,51 @@ public sealed class SettingsHistoryStore
         catch { }
     }
 
+    private readonly object _saveLock = new();
+    private string? _pendingSaveJson;
+    private int _saveWorkerActive;
+
     private void Save()
     {
+        string json;
         try
         {
-            string? dir = Path.GetDirectoryName(_filePath);
-            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            string tmp = _filePath + ".tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(_entries));
-            File.Move(tmp, _filePath, overwrite: true);
+            json = JsonSerializer.Serialize(_entries);
         }
-        catch { }
+        catch { return; }
+
+        lock (_saveLock)
+        {
+            _pendingSaveJson = json;
+            if (_saveWorkerActive != 0) return;
+            _saveWorkerActive = 1;
+        }
+
+        _ = Task.Run(() =>
+        {
+            while (true)
+            {
+                string? payload;
+                lock (_saveLock)
+                {
+                    payload = _pendingSaveJson;
+                    _pendingSaveJson = null;
+                    if (payload is null)
+                    {
+                        _saveWorkerActive = 0;
+                        return;
+                    }
+                }
+                try
+                {
+                    string? dir = Path.GetDirectoryName(_filePath);
+                    if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                    string tmp = _filePath + ".tmp";
+                    File.WriteAllText(tmp, payload);
+                    File.Move(tmp, _filePath, overwrite: true);
+                }
+                catch { }
+            }
+        });
     }
 }

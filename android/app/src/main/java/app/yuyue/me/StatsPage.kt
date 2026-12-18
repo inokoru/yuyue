@@ -45,6 +45,8 @@ import app.yuyue.library.percent
 import app.yuyue.library.remaining
 import app.yuyue.shelf.BookCover
 import app.yuyue.t
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import uniffi.yuyue_core.BookSummary
 import uniffi.yuyue_core.DayTime
 import uniffi.yuyue_core.ReadingStatus
@@ -65,16 +67,25 @@ fun StatsPage(library: Library) {
     val days = period.days(anchor)
     val today = LocalDate.now()
     val current = today in days
-    val times = remember(period, anchor, library.notesVersion) {
-        runCatching { library.core.dayTimes(days.first().toString(), days.last().toString()) }.getOrDefault(emptyList())
+    var times by remember(period, anchor, library.notesVersion) { mutableStateOf<List<DayTime>>(emptyList()) }
+    LaunchedEffect(period, anchor, library.notesVersion) {
+        val from = days.first().toString()
+        val to = days.last().toString()
+        times = withContext(Dispatchers.IO) {
+            runCatching { library.core.dayTimes(from, to) }.getOrDefault(emptyList())
+        }
     }
     val word = period.word(current)
-    val finished = library.books.filter { b ->
-        b.status == ReadingStatus.FINISHED && b.finishedAt?.let { date(it) in days.first()..days.last() } == true
+    val finished = remember(library.books, days) {
+        library.books.filter { b ->
+            b.status == ReadingStatus.FINISHED && b.finishedAt?.let { date(it) in days.first()..days.last() } == true
+        }
     }
-    val perBook = times.groupBy { it.book }.mapNotNull { (id, ts) ->
-        library.books.firstOrNull { it.id == id }?.let { Triple(it, ts.sumOf { t -> t.readSeconds.toInt() }, ts.sumOf { t -> t.listenSeconds.toInt() }) }
-    }.filter { it.second + it.third >= 60 }.sortedByDescending { it.second + it.third }
+    val perBook = remember(times, library.books) {
+        times.groupBy { it.book }.mapNotNull { (id, ts) ->
+            library.books.firstOrNull { it.id == id }?.let { Triple(it, ts.sumOf { t -> t.readSeconds.toInt() }, ts.sumOf { t -> t.listenSeconds.toInt() }) }
+        }.filter { it.second + it.third >= 60 }.sortedByDescending { it.second + it.third }
+    }
 
     YYPage {
         YYSegments(Period.entries.map { it to it.title }, period, { period = it; anchor = LocalDate.now() }, modifier = Modifier.padding(top = YY.s(10)).fillMaxWidth())

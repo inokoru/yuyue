@@ -338,7 +338,7 @@ fn sanitize_settings(mut s: CaptionSettings) -> CaptionSettings {
 impl YuyueCore {
     /// Loads the synced Desktop Book-Lyrics settings (`settings/caption`).
     pub fn caption_settings(&self) -> Result<CaptionSettings> {
-        let fields = lock(&self.store).fields(CAPTION_ENTITY)?;
+        let fields = self.read_store()?.fields(CAPTION_ENTITY)?;
         let d = CaptionSettings::default();
         let get = |k: &str| fields.get(k).cloned().unwrap_or(Value::Null);
         let bool_or = |k: &str, default: bool| fields.get(k).and_then(Value::as_bool).unwrap_or(default);

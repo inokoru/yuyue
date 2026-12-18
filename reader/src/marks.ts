@@ -267,12 +267,22 @@ function draw(place = true): void {
 let fillsEl: HTMLElement | null = null;
 let linesEl: HTMLElement | null = null;
 const markNodes = new Map<string, HTMLElement[]>();
+const markHitBoxes = new Map<string, { left: number; right: number; top: number; bottom: number }[]>();
 
 function buildMarkNodes(m: MarkSpec, dx: number, dy: number): { isFill: boolean; nodes: HTMLElement[] } {
   const boxes = lineBoxesForPoints(m.start, m.end);
   const isFill = FILLS.indexOf(m.style) >= 0;
   const nodes: HTMLElement[] = [];
-  if (!boxes.length) return { isFill, nodes };
+  if (!boxes.length) {
+    markHitBoxes.delete(m.id);
+    return { isFill, nodes };
+  }
+  const docBoxes: { left: number; right: number; top: number; bottom: number }[] = [];
+  for (let k = 0; k < boxes.length; k++) {
+    const b = boxes[k];
+    docBoxes.push({ left: b.left + dx, right: b.right + dx, top: b.top + dy, bottom: b.bottom + dy });
+  }
+  markHitBoxes.set(m.id, docBoxes);
   if (isFill) {
     for (const b of boxes) {
       const i = document.createElement('i');
@@ -348,6 +358,7 @@ export function placeFills(): void {
   const dx = window.pageXOffset;
   const dy = window.pageYOffset;
   markNodes.clear();
+  markHitBoxes.clear();
   for (const m of marks) {
     const { isFill, nodes } = buildMarkNodes(m, dx, dy);
     markNodes.set(m.id, nodes);
@@ -808,11 +819,18 @@ export function expandMarkToSentence(id: string): boolean {
 export function markAt(x: number, y: number): string | null {
   if (!marks.length) return null;
   const vert = vertical();
+  const dx = window.pageXOffset;
+  const dy = window.pageYOffset;
+  const docX = x + dx;
+  const docY = y + dy;
   let paddedHit: string | null = null;
   for (let i = marks.length - 1; i >= 0; i--) {
     const m = marks[i];
-    const boxes = lineBoxesForPoints(m.start, m.end);
+    const cached = markHitBoxes.get(m.id);
+    const boxes = cached ?? lineBoxesForPoints(m.start, m.end);
     if (!boxes.length) continue;
+    const tx = cached ? docX : x;
+    const ty = cached ? docY : y;
     const isLine = FILLS.indexOf(m.style) < 0;
     const padLeft = isLine && vert ? 7 : 3;
     const padRight = 3;
@@ -820,15 +838,15 @@ export function markAt(x: number, y: number): string | null {
     const padBottom = isLine && !vert ? 7 : 4;
     for (let k = 0; k < boxes.length; k++) {
       const b = boxes[k];
-      if (x >= b.left - 1 && x <= b.right + 1 && y >= b.top - 2 && y <= b.bottom + 2) {
+      if (tx >= b.left - 1 && tx <= b.right + 1 && ty >= b.top - 2 && ty <= b.bottom + 2) {
         return m.id;
       }
       if (
         paddedHit === null &&
-        x >= b.left - padLeft &&
-        x <= b.right + padRight &&
-        y >= b.top - padTop &&
-        y <= b.bottom + padBottom
+        tx >= b.left - padLeft &&
+        tx <= b.right + padRight &&
+        ty >= b.top - padTop &&
+        ty <= b.bottom + padBottom
       ) {
         paddedHit = m.id;
       }

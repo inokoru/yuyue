@@ -175,6 +175,7 @@ extension EnvironmentValues {
 }
 
 /// Marks a setting row or card as a scroll target and draws a soft warm-paper focus pulse when jumped to.
+/// Keeps inactive rows lightweight: only resolves tint and colorScheme when actually highlighted.
 private struct SettingsAnchorModifier: ViewModifier {
     let anchor: SettingsAnchor
     let cornerRadius: CGFloat
@@ -182,30 +183,45 @@ private struct SettingsAnchorModifier: ViewModifier {
     let insetVertical: CGFloat
 
     @Environment(\.settingsHighlightedAnchor) private var highlighted
-    @Environment(\.colorScheme) private var scheme
-    @AppStorage("appearance.tint") private var tintID = YYTint.byDefault.id
 
-    private var tint: YYTint { YYTint.resolve(tintID) }
     private var isHighlighted: Bool { highlighted == anchor }
 
     func body(content: Content) -> some View {
         content
             .overlay {
                 if isHighlighted {
-                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .fill(tint.accent.opacity(scheme == .dark ? 0.14 : 0.08))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                                .strokeBorder(tint.accent.opacity(scheme == .dark ? 0.72 : 0.55), lineWidth: 1.5)
-                        )
-                        .padding(.horizontal, insetHorizontal)
-                        .padding(.vertical, insetVertical)
-                        .allowsHitTesting(false)
-                        .transition(.opacity)
+                    SettingsAnchorHighlightOverlay(
+                        cornerRadius: cornerRadius,
+                        insetHorizontal: insetHorizontal,
+                        insetVertical: insetVertical
+                    )
+                    .transition(.opacity)
                 }
             }
-            .animation(YYMotion.standard, value: isHighlighted)
             .id(anchor)
+    }
+}
+
+private struct SettingsAnchorHighlightOverlay: View {
+    let cornerRadius: CGFloat
+    let insetHorizontal: CGFloat
+    let insetVertical: CGFloat
+
+    @Environment(\.colorScheme) private var scheme
+    @AppStorage("appearance.tint") private var tintID = YYTint.byDefault.id
+
+    private var tint: YYTint { YYTint.resolve(tintID) }
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            .fill(tint.accent.opacity(scheme == .dark ? 0.14 : 0.08))
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .strokeBorder(tint.accent.opacity(scheme == .dark ? 0.72 : 0.55), lineWidth: 1.5)
+            )
+            .padding(.horizontal, insetHorizontal)
+            .padding(.vertical, insetVertical)
+            .allowsHitTesting(false)
     }
 }
 

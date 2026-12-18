@@ -154,6 +154,35 @@ const VISUAL_ONLY_ATTRS: ReadonlySet<string> = new Set([
 ]);
 const INK_ATTRS: ReadonlySet<string> = new Set(['motion', 'eink', 'inkStyle', 'writing']);
 
+const LAYOUT_KEYS: ReadonlySet<string> = new Set([
+  'paper',
+  'mode',
+  'writing',
+  'paging',
+  'justify',
+  'indent',
+  'compress',
+  'fontSize',
+  'fontWeight',
+  'lineHeight',
+  'paragraphSpacing',
+  'font',
+  'marginShift',
+  'margin',
+  'top',
+  'bottom',
+  'cols',
+]);
+
+/** Fast pre-check so visual-only setting payloads skip capturing a DOM anchor before apply. */
+export function mightChangeLayout(s: Settings): boolean {
+  const src = s as { [k: string]: unknown };
+  for (const key in src) {
+    if (LAYOUT_KEYS.has(key)) return true;
+  }
+  return false;
+}
+
 /** Applies the settings to <html> and classifies whether layout geometry or read-aloud ink changed. */
 export function applyToRootDetailed(s: Settings): ApplyResult {
   const root = document.documentElement;

@@ -20,6 +20,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextOverflow
 import kotlin.math.roundToInt
 import androidx.compose.foundation.clickable
@@ -297,7 +298,7 @@ fun Root(library: Library) {
         }
         app.yuyue.shelf.ShelfChrome(initial)
     }
-    val eink by rememberPref("eink.on", false)
+    val eink = app.yuyue.design.LocalEInkOn.current
     val liquidChosen by rememberPref(app.yuyue.design.LiquidGlass.KEY, false)
     val useLiquid = app.yuyue.design.LiquidGlass.supported && liquidChosen && !eink
     val shelfHasSwitcher = remember(navConfig, library.collections.size) {
@@ -400,53 +401,59 @@ fun Root(library: Library) {
         activeScreen?.let { app.yuyue.analytics.AirTraffic.screen(it) }
     }
     Box(Modifier.fillMaxSize().background(YY.c.bg)) {
+        val coveredByOpaqueReader = presentedBook != null || openPodcastID != null
+        val rootTabForeground = pages.isEmpty() && !captionSettingsOpen && !coveredByOpaqueReader
         // The page runs under the tab bar (and 播放条), which blurs/refracts what scrolls beneath it.
+        // Pause backdrop/haze capture while full-screen opaque Reader/PDF/Audiobook/Podcast covers the shelf.
         val backdropCaptureMod = when {
+            coveredByOpaqueReader -> Modifier
             useLiquid -> Modifier.layerBackdrop(pageBackdrop)
             !eink -> Modifier.hazeSource(haze)
             else -> Modifier
         }
+        val visitedTabs = remember { mutableStateListOf(tab) }
+        if (tab !in visitedTabs) visitedTabs += tab
         CompositionLocalProvider(LocalTabBarHeight provides barHeight) {
             Box(Modifier.fillMaxSize().then(backdropCaptureMod)) {
-                // A page going deeper comes a short way from the right; back, from the left. Switching
-                // tabs snaps immediately with zero transition even when clearing pushed sub-pages.
+                // Keep visited bottom-bar tabs mounted (measuring/placing ONLY the active tab) so
+                // switching tabs is instant with zero disposal/SQLite re-query, while pushed sub-pages
+                // animate cleanly over the preserved root tab.
                 val reducePages = app.yuyue.design.YYMotion.isReduceMotion()
-                val tabStateHolder = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+                PersistentTabHost(activeTab = tab, visitedTabs = visitedTabs) { currentTab ->
+                    val isTabForeground = rootTabForeground && tab == currentTab
+                    when (currentTab) {
+                        BottomTab.Shelf -> ShelfScreen(library, chrome, openWifi = { pages += Page.Wifi }, openRemote = { pages += Page.Remote }, openWatched = { pages += Page.Watched }, openFeedback = { pages += Page.Feedback }, openRecord = { pages += Page.Record(it) }, isForeground = isTabForeground)
+                        BottomTab.Podcasts -> ShelfScreen(library, chrome, openWifi = { pages += Page.Wifi }, openRemote = { pages += Page.Remote }, openWatched = { pages += Page.Watched }, openFeedback = { pages += Page.Feedback }, openRecord = { pages += Page.Record(it) }, fixedPlace = app.yuyue.shelf.ShelfPlace.Podcasts, isForeground = isTabForeground)
+                        BottomTab.Audio -> ShelfScreen(library, chrome, openWifi = { pages += Page.Wifi }, openRemote = { pages += Page.Remote }, openWatched = { pages += Page.Watched }, openFeedback = { pages += Page.Feedback }, openRecord = { pages += Page.Record(it) }, fixedPlace = app.yuyue.shelf.ShelfPlace.Audio, isForeground = isTabForeground)
+                        BottomTab.Progress -> ShelfScreen(library, chrome, openWifi = { pages += Page.Wifi }, openRemote = { pages += Page.Remote }, openWatched = { pages += Page.Watched }, openFeedback = { pages += Page.Feedback }, openRecord = { pages += Page.Record(it) }, fixedPlace = app.yuyue.shelf.ShelfPlace.Progress, isForeground = isTabForeground)
+                        BottomTab.Notes -> app.yuyue.notes.NotesScreen(library, notesPop, isForeground = isTabForeground)
+                        BottomTab.Me -> app.yuyue.me.MeScreen(
+                            library = library,
+                            pop = mePop,
+                            isForeground = isTabForeground,
+                            onOpenCaption = { captionSettingsOpen = true },
+                        )
+                        BottomTab.Search -> app.yuyue.search.SearchScreen(library)
+                    }
+                }
                 androidx.compose.animation.AnimatedContent(
-                    Triple(tab, pages.lastOrNull(), pages.size),
+                    pages.lastOrNull() to pages.size,
                     transitionSpec = {
-                        if (targetState.first != initialState.first) {
-                            androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
-                        } else {
-                            app.yuyue.design.YYMotion.push(targetState.third > initialState.third, reducePages)
-                        }
+                        app.yuyue.design.YYMotion.push(targetState.second > initialState.second, reducePages)
                     },
                     label = "page",
-                ) { (currentTab, page, _) ->
-                when (page) {
-                    // Instant switch on core high-frequency bottom navigation, preserving scroll & saveable state per tab.
-                    null -> tabStateHolder.SaveableStateProvider(currentTab) {
-                        when (currentTab) {
-                            BottomTab.Shelf -> ShelfScreen(library, chrome, openWifi = { pages += Page.Wifi }, openRemote = { pages += Page.Remote }, openWatched = { pages += Page.Watched }, openFeedback = { pages += Page.Feedback }, openRecord = { pages += Page.Record(it) })
-                            BottomTab.Podcasts -> ShelfScreen(library, chrome, openWifi = { pages += Page.Wifi }, openRemote = { pages += Page.Remote }, openWatched = { pages += Page.Watched }, openFeedback = { pages += Page.Feedback }, openRecord = { pages += Page.Record(it) }, fixedPlace = app.yuyue.shelf.ShelfPlace.Podcasts)
-                            BottomTab.Audio -> ShelfScreen(library, chrome, openWifi = { pages += Page.Wifi }, openRemote = { pages += Page.Remote }, openWatched = { pages += Page.Watched }, openFeedback = { pages += Page.Feedback }, openRecord = { pages += Page.Record(it) }, fixedPlace = app.yuyue.shelf.ShelfPlace.Audio)
-                            BottomTab.Progress -> ShelfScreen(library, chrome, openWifi = { pages += Page.Wifi }, openRemote = { pages += Page.Remote }, openWatched = { pages += Page.Watched }, openFeedback = { pages += Page.Feedback }, openRecord = { pages += Page.Record(it) }, fixedPlace = app.yuyue.shelf.ShelfPlace.Progress)
-                            BottomTab.Notes -> app.yuyue.notes.NotesScreen(library, notesPop)
-                            BottomTab.Me -> app.yuyue.me.MeScreen(
-                                library = library,
-                                pop = mePop,
-                                isForeground = tab == BottomTab.Me && pages.isEmpty() && !captionSettingsOpen && presentedBook == null && openPodcastID == null,
-                                onOpenCaption = { captionSettingsOpen = true },
-                            )
-                            BottomTab.Search -> app.yuyue.search.SearchScreen(library)
+                ) { (page, _) ->
+                    if (page != null) {
+                        Box(Modifier.fillMaxSize().pointerInput(Unit) {}) {
+                            when (page) {
+                                Page.Wifi -> app.yuyue.me.SubPage(t("Wi‑Fi 传书"), { pages.removeAt(pages.lastIndex) }) { app.yuyue.shelf.WifiPage(library) }
+                                Page.Remote -> app.yuyue.shelf.RemotePage(library) { pages.removeAt(pages.lastIndex) }
+                                Page.Watched -> app.yuyue.me.SubPage(t("自动导入文件夹"), { pages.removeAt(pages.lastIndex) }) { app.yuyue.shelf.WatchedPage(library) }
+                                Page.Feedback -> app.yuyue.me.SubPage(t("反馈"), { pages.removeAt(pages.lastIndex) }) { app.yuyue.feedback.FeedbackPage { pages.removeAt(pages.lastIndex) } }
+                                is Page.Record -> app.yuyue.shelf.BookRecordPage(library, page.book) { pages.removeAt(pages.lastIndex) }
+                            }
                         }
                     }
-                    Page.Wifi -> app.yuyue.me.SubPage(t("Wi‑Fi 传书"), { pages.removeAt(pages.lastIndex) }) { app.yuyue.shelf.WifiPage(library) }
-                    Page.Remote -> app.yuyue.shelf.RemotePage(library) { pages.removeAt(pages.lastIndex) }
-                    Page.Watched -> app.yuyue.me.SubPage(t("自动导入文件夹"), { pages.removeAt(pages.lastIndex) }) { app.yuyue.shelf.WatchedPage(library) }
-                    Page.Feedback -> app.yuyue.me.SubPage(t("反馈"), { pages.removeAt(pages.lastIndex) }) { app.yuyue.feedback.FeedbackPage { pages.removeAt(pages.lastIndex) } }
-                    is Page.Record -> app.yuyue.shelf.BookRecordPage(library, page.book) { pages.removeAt(pages.lastIndex) }
-                }
                 }
             }
             // Rendered outside `hazeSource` / `layerBackdrop` so the live Caption WebView composites cleanly.
@@ -461,7 +468,7 @@ fun Root(library: Library) {
             }
         }
         val onPodcastShelf = pages.isEmpty() && ((tab == BottomTab.Shelf && chrome.place == app.yuyue.shelf.ShelfPlace.Podcasts) || tab == BottomTab.Podcasts)
-        val capsuleHaze = if (!useLiquid && !eink && !captionSettingsOpen) haze else null
+        val capsuleHaze = if (!useLiquid && !eink && !captionSettingsOpen && !coveredByOpaqueReader) haze else null
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().onSizeChanged { barHeight = with(density) { it.height.toDp() } }) {
             TabBar(navTabs, tab, chrome, haze, pageBackdrop, useLiquid, eink, { NowPlayingBar(library, onPodcastShelf, capsuleHaze) }) {
                 // 书架 tapped while already there: the shelf's folded places stand up over it (only when switcher is active).
@@ -947,6 +954,37 @@ private fun AudioPlayingBar(
             } else {
                 app.yuyue.shelf.SquareCover(book, Modifier.size(30.dp), radius = 7.dp, shadow = 0.dp)
             }
+        }
+    }
+}
+
+/**
+ * Keeps visited root tabs mounted in composition while measuring/placing ONLY [activeTab], so
+ * switching tabs is instant with zero disposal/SQLite reload and inactive tabs incur zero layout,
+ * draw, touch, or accessibility cost.
+ */
+@Composable
+private fun PersistentTabHost(
+    activeTab: BottomTab,
+    visitedTabs: List<BottomTab>,
+    content: @Composable (BottomTab) -> Unit,
+) {
+    val activeIndex = visitedTabs.indexOf(activeTab)
+    androidx.compose.ui.layout.Layout(
+        content = {
+            for (t in visitedTabs) {
+                androidx.compose.runtime.key(t) {
+                    Box(Modifier.fillMaxSize()) {
+                        content(t)
+                    }
+                }
+            }
+        },
+        modifier = Modifier.fillMaxSize(),
+    ) { measurables, constraints ->
+        val placeable = measurables.getOrNull(activeIndex)?.measure(constraints)
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            placeable?.placeRelative(0, 0)
         }
     }
 }

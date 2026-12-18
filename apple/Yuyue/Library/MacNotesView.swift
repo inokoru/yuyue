@@ -340,8 +340,8 @@ struct MacNotesView: View {
     // MARK: Header
 
     private var header: some View {
-        let items = pickedEntries
-        let visibleCount = visibleEntries.count
+        let items: [(BookNotes, Mark)] = isSelectionActive ? pickedEntries : []
+        let visibleCount: Int = isSelectionActive ? visibleEntries.count : 0
         let allSelected = visibleCount > 0 && items.count == visibleCount
         return HStack(spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
@@ -525,7 +525,7 @@ struct MacNotesView: View {
                     .padding(.leading, 4)
                     // The card holds the rows only, scrolling once they outgrow the window.
                     ScrollView {
-                        VStack(spacing: 1) {
+                        LazyVStack(spacing: 1) {
                             ForEach(notes) { bookRow($0) }
                         }
                         .padding(5)
@@ -587,7 +587,7 @@ struct MacNotesView: View {
             ColumnSwitch(coversOnly: $coversOnly)
                 .frame(height: 22)
             ScrollView {
-                VStack(spacing: 10) {
+                LazyVStack(spacing: 10) {
                     ForEach(notes) { n in
                         let on = chosen == n.id
                         Button { chosen = n.id; only = .all } label: {

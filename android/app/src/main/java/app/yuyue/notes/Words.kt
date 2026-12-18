@@ -300,18 +300,28 @@ private fun WordRow(w: VocabWord, source: String, detail: BookDetail?, library: 
                     }
                 }
             }
-            Vocab.split(w.meaning)?.let { (pos, text) ->
-                Text(buildAnnotatedString {
-                    pos?.let { withStyle(SpanStyle(fontFamily = serif, fontStyle = FontStyle.Italic, color = YY.c.t3)) { append("$it ") } }
-                    append(text)
-                }, fontSize = 14.sp, color = YY.c.t1, modifier = Modifier.padding(top = 4.dp))
+            val t1Color = YY.c.t1
+            val t3Color = YY.c.t3
+            val meaningAnnotated = remember(w.meaning, serif, t3Color) {
+                Vocab.split(w.meaning)?.let { (pos, text) ->
+                    buildAnnotatedString {
+                        pos?.let { withStyle(SpanStyle(fontFamily = serif, fontStyle = FontStyle.Italic, color = t3Color)) { append("$it ") } }
+                        append(text)
+                    }
+                }
+            }
+            meaningAnnotated?.let {
+                Text(it, fontSize = 14.sp, color = t1Color, modifier = Modifier.padding(top = 4.dp))
             }
             if (w.context.isNotEmpty()) {
-                val text = Vocab.excerpt(w.context, w.word, 200)
-                Text(buildAnnotatedString {
-                    append(text)
-                    for (r in Vocab.ranges(w.word, text)) addStyle(SpanStyle(color = YY.c.t1, textDecoration = TextDecoration.Underline), r.first, r.last + 1)
-                }, fontFamily = serif, fontSize = 14.5.sp, lineHeight = 22.sp, color = YY.c.t2, modifier = Modifier.padding(top = 9.dp))
+                val contextAnnotated = remember(w.context, w.word, t1Color) {
+                    val text = Vocab.excerpt(w.context, w.word, 200)
+                    buildAnnotatedString {
+                        append(text)
+                        for (r in Vocab.ranges(w.word, text)) addStyle(SpanStyle(color = t1Color, textDecoration = TextDecoration.Underline), r.first, r.last + 1)
+                    }
+                }
+                Text(contextAnnotated, fontFamily = serif, fontSize = 14.5.sp, lineHeight = 22.sp, color = YY.c.t2, modifier = Modifier.padding(top = 9.dp))
             }
             Text(source, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = YY.c.t3, maxLines = 1, modifier = Modifier.padding(top = 10.dp))
         }

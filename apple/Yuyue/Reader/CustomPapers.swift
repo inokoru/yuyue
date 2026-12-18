@@ -1165,49 +1165,87 @@ nonisolated enum PaperImageProcessor {
 }
 
 /// Renders a custom paper background image for native tiles, thumbnails, and reading samples.
+/// Checks the in-memory `NSCache` synchronously and decodes misses off the main actor.
 struct PaperBackgroundImageView: View {
     let file: String?
     var mode: PaperImageMode = .cover
     var opacity: Double = 1.0
     var maxPixel: Int = 360
+    @State private var loaded: CGImage?
+    @State private var loadedKey: String?
 
     var body: some View {
-        if let file, let path = Papers.shared.imagePath(for: file),
-           let cg = Self.image(path: path, maxPixel: maxPixel) {
-            Group {
-                switch mode {
-                case .cover:
-                    Image(decorative: cg, scale: 2)
-                        .resizable()
-                        .scaledToFill()
-                case .stretch:
-                    Image(decorative: cg, scale: 2)
-                        .resizable()
-                case .tile:
-                    Image(decorative: cg, scale: 2)
-                        .resizable(resizingMode: .tile)
+        let path = file.flatMap { Papers.shared.imagePath(for: $0) }
+        let cacheKey = path.map { "\($0)|\(maxPixel)" }
+        let cg: CGImage? = if let cacheKey {
+            Self.cached(key: cacheKey) ?? (loadedKey == cacheKey ? loaded : nil)
+        } else {
+            nil
+        }
+        Group {
+            if let cg {
+                Group {
+                    switch mode {
+                    case .cover:
+                        Image(decorative: cg, scale: 2)
+                            .resizable()
+                            .scaledToFill()
+                    case .stretch:
+                        Image(decorative: cg, scale: 2)
+                            .resizable()
+                    case .tile:
+                        Image(decorative: cg, scale: 2)
+                            .resizable(resizingMode: .tile)
+                    }
                 }
+                .opacity(min(max(opacity, 0.05), 1.0))
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
             }
-            .opacity(min(max(opacity, 0.05), 1.0))
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
+        }
+        .task(id: cacheKey) {
+            guard let path, let cacheKey else {
+                loaded = nil
+                loadedKey = nil
+                return
+            }
+            if let hit = Self.cached(key: cacheKey) {
+                if loadedKey != cacheKey {
+                    loaded = hit
+                    loadedKey = cacheKey
+                }
+                return
+            }
+            let decoded = await Self.decode(path: path, maxPixel: maxPixel)
+            guard !Task.isCancelled else { return }
+            if let decoded {
+                Self.store(decoded, key: cacheKey)
+                loaded = decoded
+                loadedKey = cacheKey
+            }
         }
     }
 
-    private final class Box {
+    private nonisolated final class Box: @unchecked Sendable {
         let image: CGImage
         init(_ image: CGImage) { self.image = image }
     }
 
-    private static let cache: NSCache<NSString, Box> = {
+    nonisolated(unsafe) private static let cache: NSCache<NSString, Box> = {
         let c = NSCache<NSString, Box>()
         c.countLimit = 48
         return c
     }()
 
-    private static func image(path: String, maxPixel: Int) -> CGImage? {
-        let key = "\(path)|\(maxPixel)" as NSString
-        if let hit = cache.object(forKey: key) { return hit.image }
+    nonisolated private static func cached(key: String) -> CGImage? {
+        cache.object(forKey: key as NSString)?.image
+    }
+
+    nonisolated private static func store(_ image: CGImage, key: String) {
+        cache.setObject(Box(image), forKey: key as NSString)
+    }
+
+    @concurrent nonisolated private static func decode(path: String, maxPixel: Int) async -> CGImage? {
         let url = URL(filePath: path)
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         let opts: [CFString: Any] = [
@@ -1216,9 +1254,7 @@ struct PaperBackgroundImageView: View {
             kCGImageSourceShouldCacheImmediately: true,
             kCGImageSourceThumbnailMaxPixelSize: maxPixel,
         ]
-        guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, opts as CFDictionary) else { return nil }
-        cache.setObject(Box(cg), forKey: key)
-        return cg
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, opts as CFDictionary)
     }
 }
 

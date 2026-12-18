@@ -106,7 +106,7 @@ impl YuyueCore {
         if let Some(b) = self.clip_store_arc(book_id).ok().and_then(|s| s.borrowed.clone()) {
             return Some(b.plan);
         }
-        lock(&self.store).get(&format!("drama/{book_id}/plan"), "plan").ok().flatten().and_then(|v| serde_json::from_value(v).ok())
+        self.read_store().ok().and_then(|s| s.get(&format!("drama/{book_id}/plan"), "plan").ok().flatten()).and_then(|v| serde_json::from_value(v).ok())
     }
 
     /// Each scene of a section laid out with the clips made so far, and whether all its clips
@@ -172,7 +172,7 @@ impl YuyueCore {
         if let Some(b) = self.clip_store_arc(book).ok().and_then(|s| s.borrowed.clone()) {
             return b.acting.into_iter().collect();
         }
-        lock(&self.store).get(&format!("drama/{book}/plan"), "acting").ok().flatten().and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
+        self.read_store().ok().and_then(|s| s.get(&format!("drama/{book}/plan"), "acting").ok().flatten()).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
     }
 
     pub(super) fn section_clips(&self, book: &str, ds: &DramaSection) -> Result<Vec<ClipAsk>> {
@@ -190,9 +190,10 @@ impl YuyueCore {
         let b = self.book_drama(book)?;
         let store = self.clip_store_arc(book)?;
         let borrowed = store.borrowed.as_ref();
+        let rstore = self.read_store()?;
         let plan: Option<CastingPlan> = match borrowed {
             Some(x) => Some(x.plan.clone()),
-            None => lock(&self.store).get(&format!("drama/{book}/plan"), "plan").ok().flatten().and_then(|v| serde_json::from_value(v).ok()),
+            None => rstore.get(&format!("drama/{book}/plan"), "plan").ok().flatten().and_then(|v| serde_json::from_value(v).ok()),
         };
         let Some(plan) = plan else { return Ok(Arc::new(vec![])) };
         let user_voices: HashMap<String, String> = self
@@ -201,7 +202,7 @@ impl YuyueCore {
             .into_iter()
             .filter_map(|r| r.voice.voice.map(|v| (r.name, v)))
             .collect();
-        let designed_voices: HashMap<String, String> = lock(&self.store)
+        let designed_voices: HashMap<String, String> = rstore
             .fields(&format!("drama/{book}/designed"))
             .unwrap_or_default()
             .into_iter()
@@ -219,7 +220,8 @@ impl YuyueCore {
                 .or_else(|| plan_voices.get(&id).map(|v| (*v).to_string()))
         };
         let v = Voices { narrator: &narrator, dialogue: &dialogue, of: &of };
-        let mode = lock(&self.store).get(&entity(book), "drama_mode").ok().flatten().and_then(|v| v.as_bool()).unwrap_or(false);
+        let mode = rstore.get(&entity(book), "drama_mode").ok().flatten().and_then(|v| v.as_bool()).unwrap_or(false);
+        drop(rstore);
         let engine = match engine_override {
             Some(e) => e.to_string(),
             None => borrowed.map(|x| x.engine.clone()).unwrap_or_else(|| lock(&self.drama).caps.engine.clone()),
@@ -322,8 +324,10 @@ impl YuyueCore {
                 }
             }
         }
-        let designed: HashMap<String, String> = lock(&self.store)
-            .fields(&format!("drama/{book_id}/designed"))
+        let designed: HashMap<String, String> = self
+            .read_store()
+            .ok()
+            .and_then(|s| s.fields(&format!("drama/{book_id}/designed")).ok())
             .unwrap_or_default()
             .into_iter()
             .filter_map(|(k, v)| v.as_str().map(|s| (k, s.to_string())))
@@ -376,7 +380,7 @@ impl YuyueCore {
 
     /// 声剧开关 (per book, synced): plays the book with multi-voice drama pipeline on demand.
     pub fn drama_enabled(&self, book_id: String) -> bool {
-        lock(&self.store).get(&entity(&book_id), "drama_enabled").ok().flatten().and_then(|v| v.as_bool()).unwrap_or(false)
+        self.read_store().ok().and_then(|s| s.get(&entity(&book_id), "drama_enabled").ok().flatten()).and_then(|v| v.as_bool()).unwrap_or(false)
     }
 
     pub fn drama_set_enabled(&self, book_id: String, enabled: bool) -> Result<()> {
@@ -385,7 +389,7 @@ impl YuyueCore {
 
     /// 剧化: whether speech tags that only say who speaks are left out.
     pub fn drama_mode(&self, book_id: String) -> bool {
-        lock(&self.store).get(&entity(&book_id), "drama_mode").ok().flatten().and_then(|v| v.as_bool()).unwrap_or(false)
+        self.read_store().ok().and_then(|s| s.get(&entity(&book_id), "drama_mode").ok().flatten()).and_then(|v| v.as_bool()).unwrap_or(false)
     }
 
     /// 剧化: speech tags that only say who speaks are left out.
@@ -402,7 +406,7 @@ impl YuyueCore {
 
     /// 环境音 / 音效 / 带语气: this book's settings.
     pub fn drama_sound(&self, book_id: String) -> Result<DramaSound> {
-        Ok(lock(&self.store).get(&entity(&book_id), "sound")?.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default())
+        Ok(self.read_store()?.get(&entity(&book_id), "sound")?.and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default())
     }
 
     pub fn drama_set_sound(&self, book_id: String, sound: DramaSound) -> Result<()> {
@@ -654,7 +658,7 @@ impl YuyueCore {
         let (plan, acting, engine) = match &store.borrowed {
             Some(b) => (Some(b.plan.clone()), b.acting.clone(), b.engine.clone()),
             None => (
-                lock(&self.store).get(&format!("drama/{book_id}/plan"), "plan").ok().flatten().and_then(|v| serde_json::from_value(v).ok()),
+                self.read_store().ok().and_then(|s| s.get(&format!("drama/{book_id}/plan"), "plan").ok().flatten()).and_then(|v| serde_json::from_value(v).ok()),
                 self.acting_voices(&book_id).into_iter().collect(),
                 lock(&self.drama).caps.engine.clone(),
             ),

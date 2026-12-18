@@ -12,6 +12,7 @@ import YuyueCore
 struct SettingsSidebar: View {
     @Binding var page: SettingsPage
     let tint: YYTint
+    @State private var hovered: SettingsPage?
     @Namespace private var selection
 
     /// The sidebar, the right column and the title bar over them are one colour, a little lighter
@@ -47,19 +48,20 @@ struct SettingsSidebar: View {
         .frame(maxHeight: .infinity, alignment: .top)
         .background(Color(nsColor: Self.header))
         .overlay(alignment: .trailing) { Rectangle().fill(YYColor.line).frame(width: 0.5) }
-        .focusable()
-        .focusEffectDisabled()
     }
 
     private func row(_ p: SettingsPage) -> some View {
         let on = page == p
+        let isHover = !on && hovered == p
         return Button {
             if p == .listening, page == .listening {
                 withAnimation(YYMotion.standard) { ListeningFocus.shared.close() }
             } else if p == .tools, page == .tools {
                 withAnimation(YYMotion.standard) { ToolsFocus.shared.close() }
             }
-            page = p
+            if page != p {
+                page = p
+            }
         } label: {
             HStack(spacing: 9) {
                 Image(systemName: p.symbol)
@@ -76,16 +78,21 @@ struct SettingsSidebar: View {
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
-            .frame(minHeight: 30)
+            .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
             .background {
                 if on {
                     RoundedRectangle(cornerRadius: 8).fill(ShelfDesk.on)
                         .matchedGeometryEffect(id: "on", in: selection)
+                } else if isHover {
+                    RoundedRectangle(cornerRadius: 8).fill(ShelfDesk.on.opacity(0.5))
                 }
             }
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        .onHover { inside in
+            hovered = inside ? p : (hovered == p ? nil : hovered)
+        }
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
@@ -154,6 +161,7 @@ struct SettingsInspector: View {
         self.library = library
         self.windowWidth = windowWidth
         _searchOpen = searchOpen
+        _reader = State(initialValue: library.cachedReaderSettings())
     }
 
     private static let minWidth: Double = 252
@@ -247,11 +255,11 @@ struct SettingsInspector: View {
             )
             .offset(x: -4)
         }
-        .onAppear { load() }
-        .onReceive(NotificationCenter.default.publisher(for: .readerSettingsChanged)) { _ in load() }
+        .onReceive(NotificationCenter.default.publisher(for: .readerSettingsChanged)) { note in
+            let next = library.cachedReaderSettings(refresh: (note.object as AnyObject?) !== library)
+            if reader != next { reader = next }
+        }
     }
-
-    private func load() { reader = (try? library.core.readerSettings()) ?? .standard }
 
     /// Under the 样张: while the face comes down, what stands in for it.
     private var sampleNote: String {
@@ -310,10 +318,10 @@ private struct SnapshotCard: View {
             .padding(.top, 5)
         }
         .statusCard()
-        .task { await snapshots.load() }
+        .task { await snapshots.loadSavedOnly() }
         // The page beside makes and deletes them with its own list.
         .onReceive(NotificationCenter.default.publisher(for: .snapshotsChanged)) { note in
-            if (note.object as AnyObject?) !== snapshots { Task { await snapshots.load() } }
+            if (note.object as AnyObject?) !== snapshots { Task { await snapshots.loadSavedOnly() } }
         }
     }
 }
@@ -484,11 +492,17 @@ private struct PageText: NSViewRepresentable {
         return field
     }
 
-    func updateNSView(_ field: NSTextField, context: Context) { field.attributedStringValue = string }
+    func updateNSView(_ field: NSTextField, context: Context) {
+        if !field.attributedStringValue.isEqual(to: string) {
+            field.attributedStringValue = string
+        }
+    }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView field: NSTextField, context: Context) -> CGSize? {
         let width = proposal.width ?? 200
-        field.preferredMaxLayoutWidth = width
+        if abs(field.preferredMaxLayoutWidth - width) > 0.5 {
+            field.preferredMaxLayoutWidth = width
+        }
         let box = string.boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading])
         return CGSize(width: width, height: ceil(box.height))
     }
@@ -699,7 +713,7 @@ final class SettingsLog {
             entries = saved
         }
         snapshot = Self.read()
-        NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { _ in
+        NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: UserDefaults.standard, queue: .main) { _ in
             MainActor.assumeIsolated { SettingsLog.shared.defaultsChanged() }
         }
     }
@@ -1124,38 +1138,46 @@ struct SettingsPaperTile: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        Button(action: pick) {
-            VStack(spacing: 6) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Capsule().fill(paper.ink.opacity(0.5)).frame(width: 28, height: 2)
-                    Capsule().fill(paper.ink.opacity(0.5)).frame(width: 20, height: 2)
-                }
-                .padding(.horizontal, 9)
-                .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
-                .background {
-                    paper.bg
-                        .overlay { PaperTextureView(texture: texture, dark: paper.isDark) }
-                        .overlay {
-                            PaperBackgroundImageView(
-                                file: bgImage,
-                                mode: bgImageMode,
-                                opacity: bgImageOpacity,
-                                maxPixel: 140
-                            )
-                        }
-                }
-                .clipShape(.rect(cornerRadius: 5))
-                .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(scheme == .dark ? Color.white.opacity(0.14) : .black.opacity(0.12), lineWidth: 0.5))
-                Text(name)
-                    .font(.yy(size: 11.5, weight: selected ? .semibold : .regular))
-                    .foregroundStyle(selected ? YYColor.t1 : YYColor.t2)
-                    .lineLimit(1)
+        let tile = VStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: 4) {
+                Capsule().fill(paper.ink.opacity(0.5)).frame(width: 28, height: 2)
+                Capsule().fill(paper.ink.opacity(0.5)).frame(width: 20, height: 2)
             }
-            .settingsTile(selected: selected)
+            .padding(.horizontal, 9)
+            .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+            .background {
+                paper.bg
+                    .overlay { PaperTextureView(texture: texture, dark: paper.isDark) }
+                    .overlay {
+                        PaperBackgroundImageView(
+                            file: bgImage,
+                            mode: bgImageMode,
+                            opacity: bgImageOpacity,
+                            maxPixel: 140
+                        )
+                    }
+            }
+            .clipShape(.rect(cornerRadius: 5))
+            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(scheme == .dark ? Color.white.opacity(0.14) : .black.opacity(0.12), lineWidth: 0.5))
+            Text(name)
+                .font(.yy(size: 11.5, weight: selected ? .semibold : .regular))
+                .foregroundStyle(selected ? YYColor.t1 : YYColor.t2)
+                .lineLimit(1)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(Text(name))
-        .accessibilityAddTraits(selected ? .isSelected : [])
+        .settingsTile(selected: selected)
+        #if os(macOS)
+        tile
+            .onTapGesture(perform: pick)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(Text(name))
+            .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+            .accessibilityAction(named: Text(name), pick)
+        #else
+        Button(action: pick) { tile }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(name))
+            .accessibilityAddTraits(selected ? .isSelected : [])
+        #endif
     }
 }
 
@@ -1164,23 +1186,32 @@ struct SettingsNewPaperTile: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            VStack(spacing: 6) {
-                Image(systemName: "plus")
-                    .font(.yy(size: 13, weight: .medium))
-                    .foregroundStyle(YYColor.t2)
-                    .frame(maxWidth: .infinity, minHeight: 30)
-                    .background(YYColor.inset, in: .rect(cornerRadius: 5))
-                Text("新建")
-                    .font(.yy(size: 11.5))
-                    .foregroundStyle(YYColor.t2)
-                    .lineLimit(1)
-            }
-            .settingsTile(selected: false)
+        let tile = VStack(spacing: 6) {
+            Image(systemName: "plus")
+                .font(.yy(size: 13, weight: .medium))
+                .foregroundStyle(YYColor.t2)
+                .frame(maxWidth: .infinity, minHeight: 30)
+                .background(YYColor.inset, in: .rect(cornerRadius: 5))
+            Text("新建")
+                .font(.yy(size: 11.5))
+                .foregroundStyle(YYColor.t2)
+                .lineLimit(1)
         }
-        .buttonStyle(.plain)
-        .help(Text("自定义纸张"))
-        .accessibilityLabel(Text("自定义纸张"))
+        .settingsTile(selected: false)
+        #if os(macOS)
+        tile
+            .onTapGesture(perform: action)
+            .help(Text("自定义纸张"))
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(Text("自定义纸张"))
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction(named: Text("自定义纸张"), action)
+        #else
+        Button(action: action) { tile }
+            .buttonStyle(.plain)
+            .help(Text("自定义纸张"))
+            .accessibilityLabel(Text("自定义纸张"))
+        #endif
     }
 }
 

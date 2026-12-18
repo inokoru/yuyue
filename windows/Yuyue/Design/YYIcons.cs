@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Globalization;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Markup;
@@ -210,13 +212,21 @@ public static class YYIcons
             _ => ("M8,2 A6,6 0 1,1 7.99,2 Z", 16.0, false),
         };
 
+        double scale = size / viewBox;
+        double baseThickness = viewBox > 20 ? 1.75 : (name == "a-wen" ? 1.25 : 1.45);
         var geometry = ParseGeometry(data);
+        if (Math.Abs(scale - 1.0) > 0.0001)
+            geometry.Transform = new ScaleTransform { ScaleX = scale, ScaleY = scale };
+
         var path = new Microsoft.UI.Xaml.Shapes.Path
         {
             Data = geometry,
-            // Stretch.None preserves the exact 0..16 / 0..24 SVG viewBox coordinates inside the viewBox Grid!
+            Width = size,
+            Height = size,
             Stretch = Stretch.None,
-            StrokeThickness = viewBox > 20 ? 1.75 : (name == "a-wen" ? 1.25 : 1.45),
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            StrokeThickness = baseThickness * scale,
             StrokeStartLineCap = PenLineCap.Round,
             StrokeEndLineCap = PenLineCap.Round,
             StrokeLineJoin = PenLineJoin.Round,
@@ -228,35 +238,49 @@ public static class YYIcons
             if (name == "shelf")
             {
                 path.Stroke = brush;
-                path.StrokeThickness = 1.2;
+                path.StrokeThickness = 1.2 * scale;
             }
             else if (name == "pin")
             {
                 path.Stroke = brush;
-                path.StrokeThickness = 1.35;
+                path.StrokeThickness = 1.35 * scale;
             }
         }
         else
         {
             path.Stroke = brush;
             if (name == "shelf")
-                path.StrokeThickness = 1.6;
+                path.StrokeThickness = 1.6 * scale;
         }
 
-        return new Viewbox
+        return path;
+    }
+
+    /// <summary>
+    /// Updates the stroke/fill brush of an icon created by <see cref="Make"/> in place without
+    /// rebuilding UI elements or re-parsing geometry.
+    /// </summary>
+    public static bool SetBrush(FrameworkElement? icon, Brush brush)
+    {
+        if (icon is Microsoft.UI.Xaml.Shapes.Path single)
         {
-            Width = size,
-            Height = size,
-            Stretch = Stretch.Uniform,
-            VerticalAlignment = VerticalAlignment.Center,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            Child = new Grid
+            if (single.Fill is not null) single.Fill = brush;
+            if (single.Stroke is not null) single.Stroke = brush;
+            return true;
+        }
+        if (icon is Viewbox vb && vb.Child is Panel panel)
+        {
+            foreach (var child in panel.Children)
             {
-                Width = viewBox,
-                Height = viewBox,
-                Children = { path },
-            },
-        };
+                if (child is Microsoft.UI.Xaml.Shapes.Shape shape)
+                {
+                    if (shape.Fill is not null) shape.Fill = brush;
+                    if (shape.Stroke is not null) shape.Stroke = brush;
+                }
+            }
+            return true;
+        }
+        return false;
     }
 
     /// <summary>
@@ -366,8 +390,170 @@ public static class YYIcons
         };
     }
 
-    public static Geometry ParseGeometry(string data) =>
-        (Geometry)XamlBindingHelper.ConvertValue(typeof(Geometry), data);
+    private enum PathOp : byte { Move, Line, Cubic, Arc, Close }
+
+    private readonly struct PathCommand
+    {
+        public readonly PathOp Op;
+        public readonly double A, B, C, D, E, F;
+        public readonly bool LargeArc, SweepCw;
+
+        public PathCommand(PathOp op, double a = 0, double b = 0, double c = 0, double d = 0, double e = 0, double f = 0, bool largeArc = false, bool sweepCw = false)
+        {
+            Op = op; A = a; B = b; C = c; D = d; E = e; F = f; LargeArc = largeArc; SweepCw = sweepCw;
+        }
+    }
+
+    private static readonly ConcurrentDictionary<string, PathCommand[]?> s_parsedPathCache = new(StringComparer.Ordinal);
+
+    private static PathCommand[]? TryParseFastSvgPath(string data)
+    {
+        var cmds = new List<PathCommand>(16);
+        int i = 0;
+        int n = data.Length;
+        double curX = 0, curY = 0, startX = 0, startY = 0;
+        char activeCmd = '\0';
+
+        static void SkipSep(string s, ref int idx)
+        {
+            while (idx < s.Length && (s[idx] == ' ' || s[idx] == ',' || s[idx] == '\t' || s[idx] == '\r' || s[idx] == '\n'))
+                idx++;
+        }
+
+        static bool TryReadDouble(string s, ref int idx, out double val)
+        {
+            SkipSep(s, ref idx);
+            int start = idx;
+            if (idx < s.Length && (s[idx] == '+' || s[idx] == '-')) idx++;
+            bool hasDigit = false;
+            while (idx < s.Length && s[idx] >= '0' && s[idx] <= '9') { idx++; hasDigit = true; }
+            if (idx < s.Length && s[idx] == '.')
+            {
+                idx++;
+                while (idx < s.Length && s[idx] >= '0' && s[idx] <= '9') { idx++; hasDigit = true; }
+            }
+            if (!hasDigit) { idx = start; val = 0; return false; }
+            if (idx < s.Length && (s[idx] == 'e' || s[idx] == 'E'))
+            {
+                int eIdx = idx++;
+                if (idx < s.Length && (s[idx] == '+' || s[idx] == '-')) idx++;
+                bool expDigit = false;
+                while (idx < s.Length && s[idx] >= '0' && s[idx] <= '9') { idx++; expDigit = true; }
+                if (!expDigit) idx = eIdx;
+            }
+            return double.TryParse(s.AsSpan(start, idx - start), NumberStyles.Float, CultureInfo.InvariantCulture, out val);
+        }
+
+        while (true)
+        {
+            SkipSep(data, ref i);
+            if (i >= n) break;
+            char ch = data[i];
+            if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z'))
+            {
+                activeCmd = ch;
+                i++;
+            }
+            else if (activeCmd == '\0')
+            {
+                return null;
+            }
+
+            switch (activeCmd)
+            {
+                case 'M':
+                    if (!TryReadDouble(data, ref i, out double mx) || !TryReadDouble(data, ref i, out double my)) return null;
+                    curX = startX = mx; curY = startY = my;
+                    cmds.Add(new PathCommand(PathOp.Move, mx, my));
+                    activeCmd = 'L';
+                    break;
+                case 'L':
+                    if (!TryReadDouble(data, ref i, out double lx) || !TryReadDouble(data, ref i, out double ly)) return null;
+                    curX = lx; curY = ly;
+                    cmds.Add(new PathCommand(PathOp.Line, lx, ly));
+                    break;
+                case 'H':
+                    if (!TryReadDouble(data, ref i, out double hx)) return null;
+                    curX = hx;
+                    cmds.Add(new PathCommand(PathOp.Line, curX, curY));
+                    break;
+                case 'V':
+                    if (!TryReadDouble(data, ref i, out double vy)) return null;
+                    curY = vy;
+                    cmds.Add(new PathCommand(PathOp.Line, curX, curY));
+                    break;
+                case 'C':
+                    if (!TryReadDouble(data, ref i, out double x1) || !TryReadDouble(data, ref i, out double y1)
+                        || !TryReadDouble(data, ref i, out double x2) || !TryReadDouble(data, ref i, out double y2)
+                        || !TryReadDouble(data, ref i, out double cx) || !TryReadDouble(data, ref i, out double cy)) return null;
+                    curX = cx; curY = cy;
+                    cmds.Add(new PathCommand(PathOp.Cubic, x1, y1, x2, y2, cx, cy));
+                    break;
+                case 'A':
+                    if (!TryReadDouble(data, ref i, out double rx) || !TryReadDouble(data, ref i, out double ry)
+                        || !TryReadDouble(data, ref i, out double rot) || !TryReadDouble(data, ref i, out double la)
+                        || !TryReadDouble(data, ref i, out double sw) || !TryReadDouble(data, ref i, out double ax)
+                        || !TryReadDouble(data, ref i, out double ay)) return null;
+                    curX = ax; curY = ay;
+                    cmds.Add(new PathCommand(PathOp.Arc, rx, ry, rot, ax, ay, 0, la != 0, sw != 0));
+                    break;
+                case 'Z':
+                case 'z':
+                    curX = startX; curY = startY;
+                    cmds.Add(new PathCommand(PathOp.Close));
+                    activeCmd = '\0';
+                    break;
+                default:
+                    return null;
+            }
+        }
+        return cmds.ToArray();
+    }
+
+    public static Geometry ParseGeometry(string data)
+    {
+        var parsed = s_parsedPathCache.GetOrAdd(data, static d => TryParseFastSvgPath(d));
+        if (parsed is null)
+            return (Geometry)XamlBindingHelper.ConvertValue(typeof(Geometry), data);
+
+        var geom = new PathGeometry();
+        PathFigure? fig = null;
+        foreach (ref readonly var c in parsed.AsSpan())
+        {
+            switch (c.Op)
+            {
+                case PathOp.Move:
+                    fig = new PathFigure { StartPoint = new Windows.Foundation.Point(c.A, c.B), IsFilled = true, IsClosed = false };
+                    geom.Figures.Add(fig);
+                    break;
+                case PathOp.Line:
+                    fig?.Segments.Add(new LineSegment { Point = new Windows.Foundation.Point(c.A, c.B) });
+                    break;
+                case PathOp.Cubic:
+                    fig?.Segments.Add(new BezierSegment
+                    {
+                        Point1 = new Windows.Foundation.Point(c.A, c.B),
+                        Point2 = new Windows.Foundation.Point(c.C, c.D),
+                        Point3 = new Windows.Foundation.Point(c.E, c.F),
+                    });
+                    break;
+                case PathOp.Arc:
+                    fig?.Segments.Add(new ArcSegment
+                    {
+                        Size = new Windows.Foundation.Size(c.A, c.B),
+                        RotationAngle = c.C,
+                        IsLargeArc = c.LargeArc,
+                        SweepDirection = c.SweepCw ? SweepDirection.Clockwise : SweepDirection.Counterclockwise,
+                        Point = new Windows.Foundation.Point(c.D, c.E),
+                    });
+                    break;
+                case PathOp.Close:
+                    if (fig is not null) fig.IsClosed = true;
+                    break;
+            }
+        }
+        return geom;
+    }
 
     /// <summary>
     /// 1:1 <c>Shelf.swift (CollectionIcon.choices)</c> — uses identical SF Symbol identifiers stored in shared SQLite so macOS/iOS/Windows stay synced.

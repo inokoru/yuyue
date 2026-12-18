@@ -46,7 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -84,7 +84,7 @@ object NowPlayingBarPrefs {
  */
 private fun Modifier.capsuleGlassShadow(dark: Boolean, eink: Boolean): Modifier {
     if (eink) return this
-    return this.drawBehind {
+    return this.drawWithCache {
         val r = size.height / 2f
         val wideDy = (if (dark) 6.dp else 4.5.dp).toPx()
         val wideBlur = (if (dark) 16.dp else 13.dp).toPx()
@@ -95,21 +95,23 @@ private fun Modifier.capsuleGlassShadow(dark: Boolean, eink: Boolean): Modifier 
         }
         val wideRect = RectF(0f, wideDy, size.width, size.height + wideDy)
         val contactRect = RectF(0f, contactDy, size.width, size.height + contactDy)
-        drawIntoCanvas { canvas ->
-            val native = canvas.nativeCanvas
-            val widePaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
-                color = (if (dark) Color(0x6E000000) else Color(0x16000000)).toArgb()
-                maskFilter = BlurMaskFilter(wideBlur, BlurMaskFilter.Blur.NORMAL)
+        val widePaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+            color = (if (dark) Color(0x6E000000) else Color(0x16000000)).toArgb()
+            maskFilter = BlurMaskFilter(wideBlur, BlurMaskFilter.Blur.NORMAL)
+        }
+        val contactPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+            color = (if (dark) Color(0x42000000) else Color(0x0D000000)).toArgb()
+            maskFilter = BlurMaskFilter(contactBlur, BlurMaskFilter.Blur.NORMAL)
+        }
+        onDrawBehind {
+            drawIntoCanvas { canvas ->
+                val native = canvas.nativeCanvas
+                native.save()
+                native.clipOutPath(pillPath)
+                native.drawRoundRect(wideRect, r, r, widePaint)
+                native.drawRoundRect(contactRect, r, r, contactPaint)
+                native.restore()
             }
-            val contactPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
-                color = (if (dark) Color(0x42000000) else Color(0x0D000000)).toArgb()
-                maskFilter = BlurMaskFilter(contactBlur, BlurMaskFilter.Blur.NORMAL)
-            }
-            native.save()
-            native.clipOutPath(pillPath)
-            native.drawRoundRect(wideRect, r, r, widePaint)
-            native.drawRoundRect(contactRect, r, r, contactPaint)
-            native.restore()
         }
     }
 }
@@ -140,7 +142,7 @@ fun SlimNowPlayingCapsule(
     haze: HazeState? = null,
     cover: @Composable (mini: Boolean) -> Unit,
 ) {
-    val eink by rememberPref(app.yuyue.reader.EInk.KEY, false)
+    val eink = LocalEInkOn.current
     val dark = YY.dark
     val tint = YY.tint
     val reduce = YYMotion.isReduceMotion()

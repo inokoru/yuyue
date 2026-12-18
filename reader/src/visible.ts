@@ -135,31 +135,25 @@ function visibleRunsInTextNode(t: Text, vp: ViewportBox, occluded: DOMRect[], pr
 
   probe.setStart(t, 0);
   probe.setEnd(t, len);
-  const bbox = probe.getBoundingClientRect();
-  if (!rectIntersects(bbox, vp)) return [];
-
-  // Fast path: accept the whole text node in O(1) ONLY when every non-empty line box lies
-  // strictly inside the viewport and does not intersect any occluded overlay (otherwise fall
-  // through to character-level calibration so partially off-screen / occluded text is never marked read).
+  // Single getClientRects() query checks both viewport intersection and full-containment fast path.
   const rects = probe.getClientRects();
-  if (rects.length > 0) {
-    let allStrictlyIn = true;
-    let anyHit = false;
-    for (let k = 0; k < rects.length; k++) {
-      const r = rects[k];
-      if (r.width <= 0.25 || r.height <= 0.25) continue;
-      if (rectIntersects(r, vp)) anyHit = true;
-      const strictlyInside =
-        r.left >= vp.left &&
-        r.right <= vp.right &&
-        r.top >= vp.top &&
-        r.bottom <= vp.bottom &&
-        (occluded.length === 0 || !occluded.some((o) => rectIntersects(r, o)));
-      if (!strictlyInside) allStrictlyIn = false;
-    }
-    if (anyHit && allStrictlyIn) return [[0, len]];
-    if (!anyHit) return [];
+  if (rects.length === 0) return [];
+  let allStrictlyIn = true;
+  let anyHit = false;
+  for (let k = 0; k < rects.length; k++) {
+    const r = rects[k];
+    if (r.width <= 0.25 || r.height <= 0.25) continue;
+    if (rectIntersects(r, vp)) anyHit = true;
+    const strictlyInside =
+      r.left >= vp.left &&
+      r.right <= vp.right &&
+      r.top >= vp.top &&
+      r.bottom <= vp.bottom &&
+      (occluded.length === 0 || !occluded.some((o) => rectIntersects(r, o)));
+    if (!strictlyInside) allStrictlyIn = false;
   }
+  if (!anyHit) return [];
+  if (allStrictlyIn) return [[0, len]];
 
   // Character-level calibration for partially visible text nodes (cross-page long sentences,
   // scrolled top/bottom clipped lines, 2-column breaks). Never splits surrogate pairs.

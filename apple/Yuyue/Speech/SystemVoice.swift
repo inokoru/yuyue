@@ -1,4 +1,17 @@
 import AVFoundation
+import Observation
+
+/// Notifies SwiftUI views once background `AVSpeechSynthesisVoice.speechVoices()` loading finishes,
+/// so views never stall the main thread enumerating system voices.
+@MainActor @Observable
+final class SystemVoiceCatalog {
+    static let shared = SystemVoiceCatalog()
+    private(set) var version = 0
+
+    func markUpdated() {
+        version &+= 1
+    }
+}
 
 /// A voice that comes with the system. AVSpeechSynthesizer renders it into buffers instead of
 /// playing it, so it plays through the same player as every other voice.
@@ -64,18 +77,45 @@ nonisolated final class SystemVoice: Voice, Sendable {
     }
 
     /// The system voices worth offering, best first within each language. Asking the system is
-    /// slow (a hundred and more voices), and a page asks often, so the list is kept until the
-    /// system says its voices changed (one downloaded in 系统设置).
+    /// slow (up to several seconds on a cold macOS/iOS launch), so UI callers on the main thread
+    /// never block: if the cache is cold, we kick off `prewarm()` off the main thread and record an
+    /// observation dependency on `SystemVoiceCatalog.shared.version` so views refresh automatically
+    /// as soon as loading completes. Background callers load synchronously as before.
     static func all() -> [SystemVoice] {
-        cached.withLock { slot in
-            if let slot { return slot }
-            let fresh = load()
-            slot = fresh
-            return fresh
+        if Thread.isMainThread {
+            MainActor.assumeIsolated {
+                _ = SystemVoiceCatalog.shared.version
+            }
         }
+        if let hit = cached.withLock({ $0 }) {
+            return hit
+        }
+        if Thread.isMainThread {
+            watch()
+            return []
+        }
+        let fresh = load()
+        cached.withLock { if $0 == nil { $0 = fresh } }
+        Task { @MainActor in SystemVoiceCatalog.shared.markUpdated() }
+        return cached.withLock { $0 } ?? fresh
+    }
+
+    /// Returns cached voices without ever blocking, or `nil` if not loaded yet.
+    static func cachedIfReady() -> [SystemVoice]? {
+        cached.withLock { $0 }
+    }
+
+    /// O(1) direct lookup by voice identifier without enumerating all system voices.
+    static func find(id: String) -> SystemVoice? {
+        if let hit = cached.withLock({ $0 })?.first(where: { $0.id == id }) {
+            return hit
+        }
+        guard !id.isEmpty, let voice = AVSpeechSynthesisVoice(identifier: id) else { return nil }
+        return SystemVoice(voice)
     }
 
     private static let cached = Mutex<[SystemVoice]?>(nil)
+    private static let prewarming = Mutex<Bool>(false)
     nonisolated(unsafe) private static let voicesChanged: NSObjectProtocol = NotificationCenter.default.addObserver(
         forName: AVSpeechSynthesizer.availableVoicesDidChangeNotification, object: nil, queue: nil
     ) { _ in
@@ -86,14 +126,25 @@ nonisolated final class SystemVoice: Voice, Sendable {
     /// Starts listening for voices being added or removed, and warms the cache off the main thread.
     static func watch() {
         _ = voicesChanged
+        guard cached.withLock({ $0 == nil }) else { return }
+        let shouldStart = prewarming.withLock { busy -> Bool in
+            if busy { return false }
+            busy = true
+            return true
+        }
+        guard shouldStart else { return }
         Task { await prewarm() }
     }
 
     /// Loads `AVSpeechSynthesisVoice.speechVoices()` off the main thread so the first voice picker open doesn't stall.
     @concurrent static func prewarm() async {
+        defer { prewarming.withLock { $0 = false } }
         guard cached.withLock({ $0 == nil }) else { return }
         let fresh = load()
         cached.withLock { if $0 == nil { $0 = fresh } }
+        await MainActor.run {
+            SystemVoiceCatalog.shared.markUpdated()
+        }
     }
 
     private static func load() -> [SystemVoice] {
@@ -162,6 +213,14 @@ nonisolated final class SystemVoice: Voice, Sendable {
         for language in SpokenLanguage.voiceLanguages(for: tag) {
             let matching = voices.filter { $0.language.lowercased().hasPrefix(language.lowercased()) }
             if let best = matching.max(by: { $0.quality.rawValue < $1.quality.rawValue }) { return best }
+        }
+        if voices.isEmpty {
+            // Fast O(1) fallback while the full voice catalog is warming off the main thread.
+            for language in SpokenLanguage.voiceLanguages(for: tag) {
+                if let direct = AVSpeechSynthesisVoice(language: language) {
+                    return SystemVoice(direct)
+                }
+            }
         }
         return nil
     }

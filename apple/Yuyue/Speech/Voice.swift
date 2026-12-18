@@ -218,7 +218,7 @@ enum Voices {
         if id.hasPrefix("cloned.") { return ClonedVoices.resolveVoice(id, bookID: bookID) }
         if id.hasPrefix("cloud.") { return CloudVoice.all().first(where: { $0.id == id }) }
         if id.hasPrefix("actor.") { return ActorVoice.all().first { $0.id == id } }
-        return SystemVoice.all().first { $0.id == id }
+        return SystemVoice.find(id: id)
     }
 
     /// "名字 · 高级"

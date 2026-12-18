@@ -191,8 +191,38 @@ impl YuyueCore {
     /// The book's highlights in reading order.
     pub fn marks(&self, book: String) -> Result<Vec<Mark>> {
         self.book_dir(&book)?;
+        let store = self.read_store()?;
+        if store.mark_index_is_ready()? && store.get(&format!("book/{book}"), "deleted")? != Some(json!(true)) {
+            let mut stmt = store.conn().prepare_cached(
+                "SELECT mark_id, section, start_sentence, start_offset, end_sentence, end_offset, \
+                 text, note, style, at, heard \
+                 FROM mark_index WHERE book_id = ?1 \
+                 ORDER BY section, start_sentence, start_offset, at",
+            )?;
+            let rows = stmt.query_map([&book], |r| {
+                let style_s: String = r.get(8)?;
+                Ok(Mark {
+                    id: r.get(0)?,
+                    section: r.get::<_, i64>(1)?.max(0) as u32,
+                    start: TextPoint {
+                        sentence: r.get::<_, i64>(2)?.max(0) as u32,
+                        offset: r.get::<_, i64>(3)?.max(0) as u32,
+                    },
+                    end: TextPoint {
+                        sentence: r.get::<_, i64>(4)?.max(0) as u32,
+                        offset: r.get::<_, i64>(5)?.max(0) as u32,
+                    },
+                    text: r.get(6)?,
+                    note: r.get(7)?,
+                    style: MarkStyle::from_name(&style_s),
+                    at: r.get(9)?,
+                    heard: r.get::<_, i64>(10)? != 0,
+                })
+            })?;
+            return Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?);
+        }
         let prefix = format!("mark/{book}/");
-        let entities = self.read_store()?.entities(&prefix)?;
+        let entities = store.entities(&prefix)?;
         let mut out: Vec<Mark> = entities
             .into_iter()
             .filter(|(_, f)| live(f))
@@ -488,10 +518,13 @@ impl YuyueCore {
     /// 书内搜索: every place `query` turns up, in reading order, ignoring case.
     pub fn search_book(&self, book: String, query: String) -> Result<Vec<SearchHit>> {
         let dir = self.book_dir(&book)?;
-        let query: Vec<char> = query.trim().to_lowercase().chars().collect();
+        let query_lower = query.trim().to_lowercase();
+        let query: Vec<char> = query_lower.chars().collect();
         if query.is_empty() {
             return Ok(Vec::new());
         }
+        let query_has_case = query.iter().any(|&c| c.is_alphabetic() && c.to_uppercase().ne(std::iter::once(c)));
+        let query_ascii_bytes = if query_lower.is_ascii() { Some(query_lower.as_bytes()) } else { None };
         let rules = self.rules_for(&book, false)?;
         let manifest = self.manifest(&book)?;
         let Ok(mut reader) = crate::book::SectionReader::open(&dir) else {
@@ -505,6 +538,21 @@ impl YuyueCore {
             let Ok(sentences) = reader.sentences(i as u32) else { continue };
             for (s, text) in sentences.into_iter().enumerate() {
                 let text = if rules.is_empty() { text } else { rules.apply(&text) };
+                // Zero-allocation fast reject for non-matching sentences (>99% of a book).
+                if !query_has_case {
+                    if !text.contains(&query_lower) {
+                        continue;
+                    }
+                } else if let Some(qbytes) = query_ascii_bytes {
+                    if text.is_ascii()
+                        && !text
+                            .as_bytes()
+                            .windows(qbytes.len())
+                            .any(|w| w.eq_ignore_ascii_case(qbytes))
+                    {
+                        continue;
+                    }
+                }
                 let chars: Vec<char> = text.chars().collect();
                 let lower: Vec<char> = chars.iter().map(|c| c.to_lowercase().next().unwrap_or(*c)).collect();
                 let mut nth = 0;

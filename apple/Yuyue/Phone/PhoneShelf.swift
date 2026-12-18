@@ -381,22 +381,25 @@ struct PhoneShelf: View {
                         PhoneBooks(library: library, status: $bookStatus, deleting: $deletingRecord) { showing = $0 } read: { open($0, nil) } pick: { picking = $0 }
                     } else if library.shelfBooks.isEmpty, place == .books {
                         welcome
-                    } else if shown.isEmpty {
-                        Color.clear.frame(height: 18)
-                        empty
                     } else {
-                        Color.clear.frame(height: 18)
-                        // 全部, how many, view style, and their order — as 在读's own row above.
-                        HStack(spacing: 12) {
-                            Text("全部").font(.subheadline.weight(.semibold)).foregroundStyle(YYColor.t1)
-                            Text(String(localized: "\(shown.count) 本")).font(.footnote).foregroundStyle(YYColor.t3)
-                            Spacer()
-                            shelfStyleMenu
-                            sortMenu
+                        let visibleBooks = shown
+                        if visibleBooks.isEmpty {
+                            Color.clear.frame(height: 18)
+                            empty
+                        } else {
+                            Color.clear.frame(height: 18)
+                            // 全部, how many, view style, and their order — as 在读's own row above.
+                            HStack(spacing: 12) {
+                                Text("全部").font(.subheadline.weight(.semibold)).foregroundStyle(YYColor.t1)
+                                Text(String(localized: "\(visibleBooks.count) 本")).font(.footnote).foregroundStyle(YYColor.t3)
+                                Spacer()
+                                shelfStyleMenu
+                                sortMenu
+                            }
+                            .padding(.horizontal, inset)
+                            .padding(.bottom, 12)
+                            grid(visibleBooks)
                         }
-                        .padding(.horizontal, inset)
-                        .padding(.bottom, 12)
-                        grid
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -420,8 +423,7 @@ struct PhoneShelf: View {
     }
 
     /// The covers (or list rows / spine rows when 列表视图 / 书脊排列 is active, with optional 浅木层板).
-    @ViewBuilder private var grid: some View {
-        let books = shown
+    @ViewBuilder private func grid(_ books: [BookSummary]) -> some View {
         if viewStyle == .list {
             LazyVStack(spacing: 0) {
                 ForEach(Array(books.enumerated()), id: \.element.id) { idx, book in

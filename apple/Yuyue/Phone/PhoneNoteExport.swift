@@ -33,6 +33,7 @@ struct PhoneSettingsHeading: View {
 /// writes and 断开; then a sample of a book there.
 struct PhoneNoteExport: View {
     @State private var opening: NoteExport.Target?
+    @State private var lastDefaultsFingerprint = NotesFocus.defaultsFingerprint()
     #if DEBUG
     /// DEBUG: opens that target's page on appearing.
     var debugTarget: NoteExport.Target?
@@ -59,8 +60,12 @@ struct PhoneNoteExport: View {
         #if DEBUG
         .onAppear { if let debugTarget, opening == nil { opening = debugTarget } }
         #endif
-        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).receive(on: RunLoop.main)) { _ in
-            focus.tick &+= 1
+        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification, object: UserDefaults.standard).receive(on: RunLoop.main)) { _ in
+            let next = NotesFocus.defaultsFingerprint()
+            if next != lastDefaultsFingerprint {
+                lastDefaultsFingerprint = next
+                focus.tick &+= 1
+            }
         }
     }
 

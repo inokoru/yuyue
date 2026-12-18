@@ -26,6 +26,7 @@ struct PhoneBooks: View {
     }
 
     var body: some View {
+        let visibleBooks = books
         VStack(alignment: .leading, spacing: 0) {
             ScrollView(.horizontal, showsIndicators: false) {
                 StatusTabs(status: $status, counts: counts, size: 13.5, sort: $sort, showsSort: false)
@@ -33,9 +34,9 @@ struct PhoneBooks: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             // How many in this one, and their order: the shelf's 全部 row.
-            if !books.isEmpty {
+            if !visibleBooks.isEmpty {
                 HStack {
-                    Text(String(localized: "\(books.count) 本")).font(.footnote).foregroundStyle(YYColor.t3)
+                    Text(String(localized: "\(visibleBooks.count) 本")).font(.footnote).foregroundStyle(YYColor.t3)
                     Spacer()
                     Menu {
                         Picker("排序", selection: $sort) {
@@ -53,7 +54,7 @@ struct PhoneBooks: View {
                 .padding(.horizontal, 20)
                 .padding(.top, 10)
             }
-            if books.isEmpty {
+            if visibleBooks.isEmpty {
                 Text(emptyLine)
                     .font(.yy(size: 13))
                     .foregroundStyle(YYColor.t3)
@@ -61,12 +62,12 @@ struct PhoneBooks: View {
                     .padding(.top, 60)
                     .transition(.opacity)
             } else if status == .finished {
-                PhoneFinishedStrips(books: books, library: library, show: show, read: read, pick: pick) { book in
+                PhoneFinishedStrips(books: visibleBooks, library: library, show: show, read: read, pick: pick) { book in
                     if book.hasRecord || book.record { deleting = book } else { library.delete(book) }
                 }
             } else {
                 LazyVStack(spacing: 10) {
-                    ForEach(books) { book in
+                    ForEach(visibleBooks) { book in
                         BookRecordCard(book: book, library: library) {
                             show(book.id)
                         } read: {
@@ -83,7 +84,7 @@ struct PhoneBooks: View {
             }
         }
         // Rows re-sort and close up; another tab, or its last book going, crossfades.
-        .animation(YYMotion.layout, value: books.map(\.id))
+        .animation(YYMotion.layout, value: visibleBooks.map(\.id))
         .animation(YYMotion.quick, value: status)
     }
 

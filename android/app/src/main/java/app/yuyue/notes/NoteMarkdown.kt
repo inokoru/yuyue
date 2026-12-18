@@ -746,7 +746,7 @@ fun NoteRichText(
     color: Color = YY.c.t1,
     clamped: Boolean = false,
 ) {
-    val blocks = NoteMarkdown.parse(text)
+    val blocks = remember(text) { NoteMarkdown.parse(text) }
     if (blocks.isEmpty()) {
         Text(
             NoteMarkdown.normalizeNewlines(text),
@@ -760,7 +760,7 @@ fun NoteRichText(
     }
     if (clamped) {
         Text(
-            noteRichAnnotated(text, fontSize),
+            noteRichAnnotated(blocks, text, fontSize),
             style = YY.font(fontSize),
             color = color,
             maxLines = 4,
@@ -1041,14 +1041,23 @@ private fun tableTextAlign(a: NoteMarkdown.TableAlign): TextAlign = when (a) {
 
 @Composable
 fun noteRichAnnotated(rawText: String, fontSize: Float = 12.5f): AnnotatedString {
+    val blocks = remember(rawText) { NoteMarkdown.parse(rawText) }
+    return noteRichAnnotated(blocks, rawText, fontSize)
+}
+
+@Composable
+private fun noteRichAnnotated(
+    blocks: List<NoteMarkdown.Block>,
+    rawText: String,
+    fontSize: Float = 12.5f,
+): AnnotatedString {
     val accent = YY.tint.accent
     val t1 = YY.c.t1
     val t3 = YY.c.t3
     val inset = YY.c.inset
     val mkY = YY.c.mkY
-    val blocks = NoteMarkdown.parse(rawText)
     if (blocks.isEmpty()) return AnnotatedString(NoteMarkdown.normalizeNewlines(rawText))
-    return buildAnnotatedString {
+    return remember(blocks, fontSize, accent, t1, t3, inset, mkY) { buildAnnotatedString {
         var needBreak = false
         fun appendBlock(block: NoteMarkdown.Block) {
             if (block is NoteMarkdown.Block.HorizontalRule) return
@@ -1095,7 +1104,7 @@ fun noteRichAnnotated(rawText: String, fontSize: Float = 12.5f): AnnotatedString
             }
         }
         for (b in blocks) appendBlock(b)
-    }
+    } }
 }
 
 private fun renderNoteInlines(

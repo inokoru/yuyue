@@ -991,20 +991,15 @@ private struct TocList: View {
             YYSegments(items: segmentItems, selection: $tab,
                        counts: [.bookmarks: model.bookmarks.count, .notes: model.marks.count].filter { $0.value > 0 })
                 .padding(.horizontal, YYUI.s(14))
-            ZStack(alignment: .top) {
-                Group {
-                    switch tab {
-                    case .toc: toc(chapters, current)
-                    case .summaries: ChapterSummaryTocView(model: model, isMobile: true, onJump: { dismiss() })
-                    case .bookmarks: bookmarks
-                    case .notes: notes
-                    }
+            Group {
+                switch tab {
+                case .toc: toc(chapters, current)
+                case .summaries: ChapterSummaryTocView(model: model, isMobile: true, onJump: { dismiss() })
+                case .bookmarks: bookmarks
+                case .notes: notes
                 }
-                .id(tab)
-                .transition(YYMotion.swap)
             }
             .frame(maxHeight: .infinity, alignment: .top)
-            .animation(YYMotion.standard, value: tab)
         }
         #if os(iOS)
         .padding(.top, YYUI.sheetGrabberTop)

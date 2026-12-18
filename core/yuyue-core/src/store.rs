@@ -578,6 +578,28 @@ impl StoreReader {
         Ok(stmt.query_row([entity], |r| r.get(0))?)
     }
 
+    /// Scans all winning operations in `ops` without parsing JSON values, yielding
+    /// `(device, seq, hlc, entity, field, raw_value)` directly from SQLite row buffers.
+    pub(crate) fn visit_all_raw_ops(
+        &self,
+        mut visit: impl FnMut(&str, u64, &str, &str, &str, &str),
+    ) -> Result<()> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT device, seq, hlc, entity, field, value FROM ops",
+        )?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let device = row.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?;
+            let seq = row.get_ref(1)?.as_i64().map_err(rusqlite::Error::from)? as u64;
+            let hlc = row.get_ref(2)?.as_str().map_err(rusqlite::Error::from)?;
+            let entity = row.get_ref(3)?.as_str().map_err(rusqlite::Error::from)?;
+            let field = row.get_ref(4)?.as_str().map_err(rusqlite::Error::from)?;
+            let value_raw = row.get_ref(5)?.as_str().map_err(rusqlite::Error::from)?;
+            visit(device, seq, hlc, entity, field, value_raw);
+        }
+        Ok(())
+    }
+
     /// Scans registers under `prefix`, yielding `(entity, field, parsed_value, hlc)` in entity order
     /// without extra `stamp_of` queries.
     pub(crate) fn visit_prefix_rows(
@@ -681,6 +703,23 @@ impl StoreReader {
         params.extend(required.iter().map(|(f, _)| *f));
         let rows = stmt.query_map(rusqlite::params_from_iter(params), |r| r.get::<_, String>(0))?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Entity names under `prefix` where `field` is JSON `true` — single indexed scan, zero JSON parsing.
+    pub(crate) fn entities_with_true(&self, prefix: &str, field: &str) -> Result<Vec<String>> {
+        if let Some(upper) = prefix_upper(prefix) {
+            let mut stmt = self.conn.prepare_cached(
+                "SELECT entity FROM registers WHERE entity >= ?1 AND entity < ?2 AND field = ?3 AND value = 'true'",
+            )?;
+            let rows = stmt.query_map(params![prefix, upper, field], |r| r.get::<_, String>(0))?;
+            Ok(rows.collect::<std::result::Result<_, _>>()?)
+        } else {
+            let mut stmt = self.conn.prepare_cached(
+                "SELECT entity FROM registers WHERE entity >= ?1 AND field = ?2 AND value = 'true'",
+            )?;
+            let rows = stmt.query_map(params![prefix, field], |r| r.get::<_, String>(0))?;
+            Ok(rows.collect::<std::result::Result<_, _>>()?)
+        }
     }
 
     /// All entities whose name starts with `prefix` ("book/"), with their fields.
@@ -879,7 +918,9 @@ impl GenDelta {
         if entity.starts_with("color_rule/") {
             self.color_rules = true;
         }
-        if (entity == "settings/script" && field == "default") || (entity.starts_with("book/") && field == "script") {
+        if (entity == "settings/script" && field == "default")
+            || (entity.starts_with("book/") && matches!(field, "script" | "txtEncoding" | "txtRule"))
+        {
             self.script = true;
         }
         if affects_mark_index(entity, field) {

@@ -149,7 +149,7 @@ internal fun UndoToastPlate(
     detail: String = "",
     icon: Library.Toast.Icon = if (error) Library.Toast.Icon.Error else Library.Toast.Icon.Check,
 ) {
-    val eink = if (app.yuyue.design.Prefs.isReady) app.yuyue.design.rememberPref("eink.on", false).value else false
+    val eink = app.yuyue.design.LocalEInkOn.current
     val b = button.coerceIn(0f, 1f)
     val hasDetail = detail.isNotBlank()
     val shape = RoundedCornerShape(YY.s(20))

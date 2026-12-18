@@ -1032,10 +1032,13 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
             toggleMute: () => _audio.ToggleMute());
     }
 
+    private (bool Dark, YYTint Tint, int L10nRev, int TypoRev)? _appliedAppearanceKey;
+
     public void ApplyAppearance()
     {
         if (_disposed) return;
         bool dark = IsEffectiveDark;
+        _appliedAppearanceKey = (dark, _library.Prefs.Tint, L10n.Revision, UiTypography.Revision);
         var p = ThemeHelper.Palette(dark);
         var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
 
@@ -1836,7 +1839,11 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
     private void Detach_Click(object sender, RoutedEventArgs e) => App.CurrentApp.TearOutTabToNewWindow(_ownerWindow, this);
 
     // ITabContent methods
-    public void OnTabActivated() => ApplyAppearance();
+    public void OnTabActivated()
+    {
+        var key = (IsEffectiveDark, _library.Prefs.Tint, L10n.Revision, UiTypography.Revision);
+        if (_appliedAppearanceKey != key) ApplyAppearance();
+    }
     public void OnTabDeactivated() { }
     public void OnAppearanceChanged() => ApplyAppearance();
     public void OnReaderSettingsChanged() { }
