@@ -1131,11 +1131,26 @@ object SettingsLog {
         "player.voice.zh" to Watched({ t("中文声音") }, MePage.Listening, "", look = "voice") { voiceName(it) },
         "player.voice.en" to Watched({ t("英文声音") }, MePage.Listening, "", look = "voice") { voiceName(it) },
         ForeignPrefs.SPEAK to Watched({ t("查词时自动发音") }, MePage.Foreign, true),
+        ForeignPrefs.VOICE to Watched({ t("查词发音音色") }, MePage.Foreign, "", look = "voice") { v ->
+            val id = v as? String ?: ""
+            when (id.trim()) {
+                "" -> t("跟随朗读设置")
+                ForeignPrefs.SYSTEM_VOICE_SENTINEL -> t("系统自带语音")
+                else -> voiceName(id)
+            }
+        },
         ForeignPrefs.ACCENT to Watched({ t("英文发音") }, MePage.Foreign, "en-GB") { if (it == "en-US") t("美音") else t("英音") },
         ForeignPrefs.MARK to Watched({ t("标出生词") }, MePage.Foreign, true),
         ForeignPrefs.GLOSS to Watched({ t("难词释义") }, MePage.Foreign, true),
         ForeignPrefs.LEVEL to Watched({ t("词汇难度") }, MePage.Foreign, 3) { v -> GLOSS_LEVELS.firstOrNull { it.first == v }?.second?.let { t(it) } ?: "$v" },
         ForeignPrefs.GLOSS_VOCAB to Watched({ t("只标生词本里的") }, MePage.Foreign, false),
+        ForeignPrefs.GLOSS_SIZE to Watched({ t("注释大小") }, MePage.Foreign, ForeignPrefs.GlossSize.MD.key) { v ->
+            t(ForeignPrefs.GlossSize.of(v as? String).labelZh)
+        },
+        ForeignPrefs.GLOSS_COLOR to Watched({ t("注释颜色") }, MePage.Foreign, "") { v ->
+            val spec = (v as? String).orEmpty()
+            if (spec.isBlank()) t("跟随纸色") else spec.uppercase()
+        },
     )
 
     private fun voiceName(v: Any?): String {

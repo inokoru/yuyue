@@ -68,6 +68,7 @@ public sealed class DevicePrefs
     // 外文阅读偏好（对齐 MacForeignSettings 默认值）
     public bool ForeignLookup { get; set; } = true;
     public bool ForeignSpeakOnLookup { get; set; } = true;
+    public string ForeignVoiceId { get; set; } = ""; // "" = follow reading voice | "system" = OS system TTS | explicit voice ID
     public bool ForeignExpandDefinition { get; set; } = true;
     public int ForeignDefinitionHeightPx { get; set; } = 0; // 0 = adaptive default clamp(240, 45%, 480)
     public string ForeignAccent { get; set; } = "uk"; // uk | us
@@ -75,6 +76,8 @@ public sealed class DevicePrefs
     public bool ForeignGlossEnabled { get; set; } = true;
     public byte GlossLevel { get; set; } = 3; // 2=四级, 3=六级, 4=考研, 5=雅思, 6=GRE
     public bool GlossVocabOnly { get; set; } = false;
+    public string GlossSize { get; set; } = "md"; // sm | md | lg | xl | xxl
+    public string GlossColor { get; set; } = ""; // "" = paper default | palette id | #RRGGBB
     public Dictionary<string, string> BookTranslateModes { get; set; } = new(); // off | bilingual | only（对齐 macOS TranslateMode）
 
     // 自定义搜索引擎查词偏好（引擎列表存储在 Rust Core CRDT 跨端同步）
@@ -900,6 +903,7 @@ public sealed class LibraryService : IDisposable
 
     public BookDetail GetBookDetail(string bookId) => Core.Book(bookId);
     public BookSummary EditBookInfo(string bookId, string title, string[] authors) => Core.EditBookInfo(bookId, title, authors);
+    public void SetComment(string bookId, string? comment) => Core.SetComment(bookId, comment);
     public BookSummary SetCover(string bookId, byte[] imageBytes) => Core.SetCover(bookId, imageBytes);
     public string? TryOriginalFile(string bookId) { try { return Core.OriginalFile(bookId); } catch { return null; } }
     public string? TrySourceFile(string bookId) { try { return Core.SourceFile(bookId); } catch { return null; } }

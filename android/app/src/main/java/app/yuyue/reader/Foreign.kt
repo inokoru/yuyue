@@ -56,6 +56,7 @@ import app.yuyue.design.YY
 import app.yuyue.library.Library
 import app.yuyue.t
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import java.util.UUID
@@ -72,13 +73,34 @@ import app.yuyue.design.YYMotion
 /** 设置 · 外文, as on Apple. */
 object ForeignPrefs {
     const val SPEAK = "foreign.speak"
+    const val VOICE = "foreign.voice"
     const val ACCENT = "foreign.accent"
     const val MARK = "foreign.mark"
     const val GLOSS = "foreign.gloss"
     const val LEVEL = "foreign.glossLevel"
     const val GLOSS_VOCAB = "foreign.glossVocab"
+    const val GLOSS_SIZE = "foreign.glossSize"
+    const val GLOSS_COLOR = "foreign.glossColor"
     const val EXPAND_DEFINITION = "foreign.expandDefinition"
     const val DEFINITION_TALL = "foreign.definitionTall"
+
+    /** Explicit sentinel stored under [VOICE] to force Android system TTS; empty string follows reading voice settings. */
+    const val SYSTEM_VOICE_SENTINEL = "system"
+
+    enum class GlossSize(val key: String, val labelZh: String, val previewScale: Float) {
+        SM("sm", "偏小", 0.85f),
+        MD("md", "标准", 1.0f),
+        LG("lg", "偏大", 1.14f),
+        XL("xl", "大号", 1.28f),
+        XXL("xxl", "特大", 1.44f),
+        ;
+
+        val cssValue: String? get() = if (this == MD) null else key
+
+        companion object {
+            fun of(raw: String?): GlossSize = entries.firstOrNull { it.key.equals(raw?.trim(), ignoreCase = true) } ?: MD
+        }
+    }
 
     fun definitionHeight(readerHeight: Dp, tall: Boolean): Dp {
         val hardMax = (readerHeight - 150.dp).coerceAtLeast(120.dp)
@@ -87,14 +109,37 @@ object ForeignPrefs {
 
     /** 点词时读出来. */
     val speaks get() = Prefs.bool(SPEAK, true)
+    /** 查词发音音色：空字符串跟随朗读设置，"system" 强制系统语音，其余为指定音色 ID。 */
+    val voice: String get() = Prefs.string(VOICE, "")
     /** 生词在所有书里标出来. */
     val marks get() = Prefs.bool(MARK, true)
     /** 在难词上方写释义. */
     val glosses get() = Prefs.bool(GLOSS, true)
     val level: Int get() = Prefs.int(LEVEL, 3)
     val glossVocabOnly get() = Prefs.bool(GLOSS_VOCAB, false)
+    val glossSize: GlossSize get() = GlossSize.of(if (Prefs.isReady) Prefs.string(GLOSS_SIZE, GlossSize.MD.key) else GlossSize.MD.key)
+    val glossColor: String get() = if (Prefs.isReady) Prefs.string(GLOSS_COLOR, "") else ""
     /** en-GB or en-US. */
     val accent get() = Prefs.string(ACCENT, "en-GB")
+
+    fun effectiveLanguage(language: String?): String {
+        val lang = language?.trim()?.takeIf { it.isNotEmpty() } ?: "en"
+        return if (lang.lowercase().startsWith("en")) accent else lang
+    }
+
+    fun glossColorsCss(spec: String = glossColor): String? {
+        val trimmed = spec.trim()
+        if (trimmed.isEmpty()) return null
+        val p = uniffi.yuyue_core.resolveColorPair(trimmed, null)
+        return "--yy-gl-l:${p.light};--yy-gl-d:${p.dark}"
+    }
+
+    fun glossPreviewColor(spec: String, dark: Boolean, fallback: androidx.compose.ui.graphics.Color): androidx.compose.ui.graphics.Color {
+        val trimmed = spec.trim()
+        if (trimmed.isEmpty()) return fallback
+        val p = uniffi.yuyue_core.resolveColorPair(trimmed, null)
+        return hexColor(if (dark) p.dark else p.light)
+    }
 }
 
 /** 书伴逐段译文对照（含外文译中、文言译现代白话）与按章本地缓存. */
@@ -350,35 +395,179 @@ data class WordLookup(
     }
 }
 
-/** The book's words are read out in the book's language, English in the accent chosen. */
+/**
+ * Speaks a looked-up or saved word using [ForeignPrefs.VOICE]:
+ * - `""` (default): follows the reading voice configured for the language (never silently falling back when a saved reading voice is unavailable).
+ * - `"system"`: uses Android system TTS in the selected accent.
+ * - explicit voice ID: uses that exact voice (never silently falling back).
+ */
 object WordVoice {
+    private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.Main.immediate)
+    private var activeJob: kotlinx.coroutines.Job? = null
     private var tts: TextToSpeech? = null
 
-    fun say(context: Context, text: String, language: String) {
+    sealed interface Resolution {
+        data class System(val languageTag: String) : Resolution
+        data class Voice(val voice: app.yuyue.speech.BookVoice, val languageTag: String) : Resolution
+        data class Unavailable(val message: String) : Resolution
+    }
+
+    internal enum class PreferenceKind { FOLLOW_READING, SYSTEM, EXPLICIT }
+
+    internal fun classifyPreference(pref: String): PreferenceKind = when (pref.trim()) {
+        "" -> PreferenceKind.FOLLOW_READING
+        ForeignPrefs.SYSTEM_VOICE_SENTINEL -> PreferenceKind.SYSTEM
+        else -> PreferenceKind.EXPLICIT
+    }
+
+    suspend fun resolve(language: String, prefOverride: String? = null): Resolution {
+        val effLang = ForeignPrefs.effectiveLanguage(language)
+        val pref = (prefOverride ?: ForeignPrefs.voice).trim()
+        return when (classifyPreference(pref)) {
+            PreferenceKind.SYSTEM -> Resolution.System(effLang)
+            PreferenceKind.EXPLICIT -> {
+                val chosen = app.yuyue.speech.Voices.find(pref)
+                    ?: return Resolution.Unavailable(t("当前所选查词声音不可用，请在「设置 · 外文」中重新选择"))
+                Resolution.Voice(chosen, effLang)
+            }
+            PreferenceKind.FOLLOW_READING -> {
+                val savedReading = app.yuyue.speech.Player.savedVoiceId(effLang)
+                if (savedReading.isNotEmpty()) {
+                    val chosen = app.yuyue.speech.Voices.find(savedReading)
+                    if (chosen == null || !chosen.speaks(effLang)) {
+                        return Resolution.Unavailable(t("当前朗读声音不可用或不支持该语言，请在「设置 · 朗读」或「设置 · 外文」中重新选择"))
+                    }
+                    Resolution.Voice(chosen, effLang)
+                } else {
+                    val best = app.yuyue.speech.Voices.best(effLang)
+                    if (best == null || best is app.yuyue.speech.SystemVoice) {
+                        Resolution.System(effLang)
+                    } else {
+                        Resolution.Voice(best, effLang)
+                    }
+                }
+            }
+        }
+    }
+
+    suspend fun displayTitle(pref: String): String {
+        val trimmed = pref.trim()
+        return when (classifyPreference(trimmed)) {
+            PreferenceKind.FOLLOW_READING -> t("跟随朗读设置")
+            PreferenceKind.SYSTEM -> t("系统自带语音")
+            PreferenceKind.EXPLICIT -> app.yuyue.speech.Voices.find(trimmed)?.let { app.yuyue.speech.Voices.title(it) } ?: trimmed
+        }
+    }
+
+    suspend fun followReadingDetail(language: String = "en"): String {
+        val effLang = ForeignPrefs.effectiveLanguage(language)
+        val savedReading = app.yuyue.speech.Player.savedVoiceId(effLang)
+        if (savedReading.isNotEmpty()) {
+            val found = app.yuyue.speech.Voices.find(savedReading)
+            return if (found != null) t("当前跟随：%@", app.yuyue.speech.Voices.title(found)) else t("当前朗读声音不可用")
+        }
+        val best = app.yuyue.speech.Voices.best(effLang)
+        return if (best == null || best is app.yuyue.speech.SystemVoice) {
+            t("当前跟随：系统自带语音")
+        } else {
+            t("当前跟随：%@", app.yuyue.speech.Voices.title(best))
+        }
+    }
+
+    fun stop() {
+        activeJob?.cancel()
+        activeJob = null
+        runCatching { tts?.stop() }
+        app.yuyue.speech.SystemVoice.Engine.stopPreview()
+    }
+
+    fun say(
+        context: Context,
+        text: String,
+        language: String,
+        prefOverride: String? = null,
+        onFinished: (() -> Unit)? = null,
+        onError: ((String) -> Unit)? = null,
+    ) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) {
+            onFinished?.invoke()
+            return
+        }
+        stop()
+        val appCtx = context.applicationContext
+        activeJob = scope.launch {
+            val res = withContext(Dispatchers.IO) { resolve(language, prefOverride) }
+            when (res) {
+                is Resolution.Unavailable -> {
+                    onFinished?.invoke()
+                    onError?.invoke(res.message)
+                }
+                is Resolution.System -> {
+                    speakSystem(appCtx, trimmed, res.languageTag, onFinished)
+                }
+                is Resolution.Voice -> {
+                    if (res.voice is app.yuyue.speech.SystemVoice) {
+                        val started = res.voice.preview(trimmed, res.languageTag) { onFinished?.invoke() }
+                        if (!started) {
+                            onFinished?.invoke()
+                            onError?.invoke(t("系统语音暂不可用，请重试或切换其他声音"))
+                        }
+                        return@launch
+                    }
+                    try {
+                        val speech = withContext(Dispatchers.IO) { res.voice.render(trimmed, res.languageTag) }
+                        if (speech == null) {
+                            onFinished?.invoke()
+                            return@launch
+                        }
+                        val started = app.yuyue.speech.SystemVoice.Engine.preview(speech) { onFinished?.invoke() }
+                        if (!started) {
+                            onFinished?.invoke()
+                            onError?.invoke(t("试听失败，请重试或切换其他声音"))
+                        }
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        onFinished?.invoke()
+                        val msg = e.message?.takeIf { it.isNotBlank() } ?: t("发声失败，请重试或切换其他声音")
+                        onError?.invoke(msg)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun speakSystem(context: Context, text: String, languageTag: String, onFinished: (() -> Unit)?) {
         val existing = tts
         if (existing == null) {
             lateinit var created: TextToSpeech
-            created = TextToSpeech(context.applicationContext) { status ->
+            created = TextToSpeech(context) { status ->
                 if (status == TextToSpeech.SUCCESS) {
                     tts = created
-                    speak(text, language)
+                    speakWithEngine(created, text, languageTag, onFinished)
                 } else {
                     runCatching { created.shutdown() }
                     if (tts === created) tts = null
+                    onFinished?.invoke()
                 }
             }
             tts = created
             return
         }
         existing.stop()
-        speak(text, language)
+        speakWithEngine(existing, text, languageTag, onFinished)
     }
 
-    private fun speak(text: String, language: String) {
-        val engine = tts ?: return
-        val tag = if (language.lowercase().startsWith("en")) ForeignPrefs.accent else language
-        engine.language = Locale.forLanguageTag(tag)
+    private fun speakWithEngine(engine: TextToSpeech, text: String, languageTag: String, onFinished: (() -> Unit)?) {
+        engine.language = Locale.forLanguageTag(languageTag)
         engine.setSpeechRate(0.9f)
+        engine.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) = Unit
+            override fun onDone(utteranceId: String?) { scope.launch { onFinished?.invoke() } }
+            @Deprecated("Deprecated in Java")
+            override fun onError(utteranceId: String?) { scope.launch { onFinished?.invoke() } }
+        })
         engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "word")
     }
 }
@@ -760,7 +949,12 @@ fun ReaderModel.closeLookup() {
 }
 
 fun ReaderModel.say(text: String) =
-    WordVoice.say(context, text, languageAt(section)?.takeIf(::isForeignLanguage) ?: "en")
+    WordVoice.say(
+        context,
+        text,
+        languageAt(section)?.takeIf(::isForeignLanguage) ?: "en",
+        onError = { msg -> show(Library.Toast(Library.Toast.Icon.Error, msg, "")) },
+    )
 
 /** 加入生词本, or out of it again. */
 fun ReaderModel.keep(on: Boolean) {

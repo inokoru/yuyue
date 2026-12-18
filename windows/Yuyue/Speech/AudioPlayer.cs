@@ -351,6 +351,7 @@ public sealed class AudioPlayer : IDisposable
             var s when s.StartsWith("zh-hk") || s.StartsWith("zh-mo") || s == "yue" => ["zh-hk", "zh-tw", "zh"],
             var s when s.StartsWith("zh-tw") || s.StartsWith("zh-hant") => ["zh-tw", "zh-cn", "zh"],
             var s when s.StartsWith("zh") || s == "cmn" => ["zh-cn", "zh-hans", "zh"],
+            var s when s.StartsWith("en-gb") => ["en-gb", "en-us", "en"],
             var s when s.StartsWith("en") => ["en-us", "en-gb", "en"],
             var s when s.StartsWith("ja") => ["ja-jp", "ja"],
             var s when s.StartsWith("ko") => ["ko-kr", "ko"],
@@ -465,9 +466,11 @@ public sealed class AudioPlayer : IDisposable
 
     public AudioPlayer(string? preferredVoiceId = null) : this(null, preferredVoiceId) { }
 
-    internal AudioPlayer(LibraryService? library, string? preferredVoiceId)
+    internal AudioPlayer(LibraryService? library, string? preferredVoiceId, string? language = null)
     {
         _library = library;
+        if (!string.IsNullOrWhiteSpace(language))
+            _language = language.Trim();
         _uiQueue = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
         _synth = new SpeechSynthesizer();
         SetVoice(preferredVoiceId);
@@ -1569,11 +1572,95 @@ public sealed class AudioPlayer : IDisposable
         }
     }
 
-    public static async Task<bool> PlayPreviewToEndAsync(LibraryService library, string? voiceId, double rate, string sampleText, int timeoutMs = 90000)
+    public const string ForeignVoiceSystemSentinel = "system";
+
+    public enum ForeignWordVoiceMode
+    {
+        FollowReading,
+        System,
+        Explicit,
+    }
+
+    internal static ForeignWordVoiceMode ClassifyForeignWordVoicePref(string? pref) => (pref ?? "").Trim() switch
+    {
+        "" => ForeignWordVoiceMode.FollowReading,
+        ForeignVoiceSystemSentinel => ForeignWordVoiceMode.System,
+        _ => ForeignWordVoiceMode.Explicit,
+    };
+
+    internal static string EffectiveForeignWordLanguage(string? language, string? foreignAccent)
+    {
+        string lang = string.IsNullOrWhiteSpace(language) ? "en" : language.Trim();
+        if (lang.StartsWith("en", StringComparison.OrdinalIgnoreCase))
+            return string.Equals(foreignAccent, "us", StringComparison.OrdinalIgnoreCase) ? "en-US" : "en-GB";
+        return lang;
+    }
+
+    private static bool IsExplicitVoiceAvailable(LibraryService library, string rawVoiceId, out string resolvedId)
+    {
+        string norm = DramaSynthService.NormalizeVoiceId(rawVoiceId) ?? rawVoiceId.Trim();
+        resolvedId = norm;
+        if (string.IsNullOrWhiteSpace(norm)) return false;
+
+        if (CloudVoiceService.TryParseFullId(norm, out var cp, out _))
+            return library.CloudVoices.IsConfigured(cp);
+
+        if (norm.StartsWith("kokoro.", StringComparison.Ordinal))
+            return library.Kokoro.IsInstalled && library.Kokoro.FindSpeaker(norm) is not null;
+
+        if (norm.StartsWith("card.", StringComparison.Ordinal) || norm.StartsWith("cloned.", StringComparison.Ordinal))
+        {
+            if (library.LiveVoice.IsReady && library.LiveVoice.GetBuiltinCards().Any(c => c.Id == norm))
+                return true;
+            return library.LiveVoice.GetClonedCards().Any(c => c.Id == norm);
+        }
+
+        string sysId = norm.StartsWith("sys:", StringComparison.Ordinal) ? norm[4..] : norm;
+        var sysVoice = AvailableVoices.FirstOrDefault(v => v.Id == sysId);
+        if (sysVoice is not null)
+        {
+            resolvedId = $"sys:{sysVoice.Id}";
+            return true;
+        }
+        return false;
+    }
+
+    public static string FormatForeignWordVoiceLabel(LibraryService library, string? prefOverride = null)
+    {
+        string pref = (prefOverride ?? library.Prefs.ForeignVoiceId ?? "").Trim();
+        return ClassifyForeignWordVoicePref(pref) switch
+        {
+            ForeignWordVoiceMode.FollowReading => L10n.T("跟随朗读设置"),
+            ForeignWordVoiceMode.System => L10n.T("系统自带语音"),
+            ForeignWordVoiceMode.Explicit => FormatExplicitVoiceName(library, pref),
+            _ => L10n.T("跟随朗读设置"),
+        };
+    }
+
+    private static string FormatExplicitVoiceName(LibraryService library, string rawVoiceId)
+    {
+        string norm = DramaSynthService.NormalizeVoiceId(rawVoiceId) ?? rawVoiceId.Trim();
+        var hit = GetAllVoiceOptions(library).FirstOrDefault(v =>
+            string.Equals(v.Id, rawVoiceId, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(DramaSynthService.NormalizeVoiceId(v.Id) ?? v.Id, norm, StringComparison.OrdinalIgnoreCase));
+        if (hit is not null) return hit.Label.TrimStart('✦', '☁', ' ');
+        if (CloudVoiceService.TryParseFullId(norm, out var cp, out var cvId))
+            return $"{cvId}（{CloudVoiceService.ProviderDisplayName(cp, library.Prefs)}）";
+        return norm;
+    }
+
+    public static async Task<bool> PlayPreviewToEndAsync(
+        LibraryService library,
+        string? voiceId,
+        double rate,
+        string sampleText,
+        int timeoutMs = 90000,
+        string? language = null,
+        Action<string>? onError = null)
     {
         StopActivePreview();
         var cts = new CancellationTokenSource();
-        var preview = new AudioPlayer(library, voiceId);
+        var preview = new AudioPlayer(library, voiceId, language);
         lock (PreviewGate)
         {
             ActivePreviewCts = cts;
@@ -1587,7 +1674,11 @@ public sealed class AudioPlayer : IDisposable
             var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             preview.SectionFinished += () => tcs.TrySetResult(true);
             preview.SentenceFinished += () => tcs.TrySetResult(true);
-            preview.SynthesisError += _ => tcs.TrySetResult(false);
+            preview.SynthesisError += err =>
+            {
+                onError?.Invoke(err);
+                tcs.TrySetResult(false);
+            };
             using var reg = cts.Token.Register(() => tcs.TrySetResult(false));
             preview.Start([sampleText], 0);
             var ended = await Task.WhenAny(tcs.Task, Task.Delay(timeoutMs, cts.Token));
@@ -1612,20 +1703,61 @@ public sealed class AudioPlayer : IDisposable
     public static Task PreviewVoiceAsync(string? voiceId, double rate, string sampleText) =>
         PreviewVoiceRawAsync(voiceId, rate, sampleText);
 
-    public static async Task SpeakForeignWordAsync(LibraryService library, string word, string? language = null)
+    public static async Task SpeakForeignWordAsync(
+        LibraryService library,
+        string word,
+        string? language = null,
+        string? prefOverride = null,
+        Action<string>? onError = null)
     {
         if (string.IsNullOrWhiteSpace(word)) return;
-        string lang = string.IsNullOrWhiteSpace(language) ? "en" : language.Trim();
-        string wantLang = lang.StartsWith("en", StringComparison.OrdinalIgnoreCase)
-            ? (library.Prefs.ForeignAccent == "us" ? "en-US" : "en-GB")
-            : lang;
+        string wantLang = EffectiveForeignWordLanguage(language, library.Prefs.ForeignAccent);
+        string pref = (prefOverride ?? library.Prefs.ForeignVoiceId ?? "").Trim();
 
-        var voices = AvailableVoices;
-        var chosen = voices.FirstOrDefault(v => string.Equals(v.Language, wantLang, StringComparison.OrdinalIgnoreCase))
-            ?? BestSystemVoice(lang);
-
-        string? sysId = chosen is not null ? "sys:" + chosen.Id : null;
-        await PreviewVoiceRawAsync(sysId, 0.9, word);
+        switch (ClassifyForeignWordVoicePref(pref))
+        {
+            case ForeignWordVoiceMode.System:
+            {
+                var chosen = AvailableVoices.FirstOrDefault(v => string.Equals(v.Language, wantLang, StringComparison.OrdinalIgnoreCase))
+                    ?? BestSystemVoice(wantLang);
+                if (chosen is null)
+                {
+                    onError?.Invoke(L10n.T("系统语音暂不可用，请重试或切换其他声音"));
+                    return;
+                }
+                await PlayPreviewToEndAsync(library, "sys:" + chosen.Id, 0.9, word, timeoutMs: 12000, language: wantLang, onError: onError);
+                return;
+            }
+            case ForeignWordVoiceMode.Explicit:
+            {
+                if (!IsExplicitVoiceAvailable(library, pref, out string resolvedId))
+                {
+                    onError?.Invoke(L10n.T("当前所选查词声音不可用，请在「设置 · 外文」中重新选择"));
+                    return;
+                }
+                await PlayPreviewToEndAsync(library, resolvedId, 0.9, word, timeoutMs: 12000, language: wantLang, onError: onError);
+                return;
+            }
+            case ForeignWordVoiceMode.FollowReading:
+            default:
+            {
+                string savedReading = (library.Prefs.GetVoiceForLanguage(wantLang) ?? "").Trim();
+                if (!string.IsNullOrEmpty(savedReading))
+                {
+                    if (!IsExplicitVoiceAvailable(library, savedReading, out string resolvedId))
+                    {
+                        onError?.Invoke(L10n.T("当前朗读声音不可用，请在「设置 · 朗读」或「设置 · 外文」中重新选择"));
+                        return;
+                    }
+                    await PlayPreviewToEndAsync(library, resolvedId, 0.9, word, timeoutMs: 12000, language: wantLang, onError: onError);
+                }
+                else
+                {
+                    await PlayPreviewToEndAsync(library, "", 0.9, word, timeoutMs: 12000, language: wantLang, onError: onError);
+                }
+                return;
+            }
+        }
     }
 
     private static async Task PreviewVoiceRawAsync(string? voiceId, double rate, string sampleText)

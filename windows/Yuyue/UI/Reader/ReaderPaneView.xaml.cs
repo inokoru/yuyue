@@ -712,6 +712,14 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
 
     public void ReloadForeignPrefs()
     {
+        if (_pager.IsInitialized)
+        {
+            _ = _pager.ApplySettingsAllAsync(new
+            {
+                glossSize = ColorRulesDialog.GlossSizeCss(_library.Prefs.GlossSize),
+                glossColors = ColorRulesDialog.GlossColorsCss(_library.Prefs.GlossColor),
+            });
+        }
         _ = RefreshSectionOverlaysAsync();
     }
 

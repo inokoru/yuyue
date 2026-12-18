@@ -1539,7 +1539,12 @@ object Voices {
         }
         val freeList = CloudVoice.all().filter { it.provider == CloudVoice.Provider.Free && it.speaks(tag) }
         if (freeList.isNotEmpty()) {
-            val preferred = if (tag.lowercase().startsWith("en")) "cloud.free.en_us" else "cloud.free.zh_baidu"
+            val lower = tag.lowercase()
+            val preferred = when {
+                lower.startsWith("en-gb") -> "cloud.free.en_uk"
+                lower.startsWith("en") -> "cloud.free.en_us"
+                else -> "cloud.free.zh_baidu"
+            }
             return freeList.firstOrNull { it.id == preferred } ?: freeList.first()
         }
         return systemBest(tag)

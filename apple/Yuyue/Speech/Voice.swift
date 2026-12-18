@@ -89,6 +89,7 @@ nonisolated enum SpokenLanguage {
         if t == "yue" || t.hasPrefix("zh-hk") || t.hasPrefix("zh-mo") || t.hasPrefix("zh-yue") { return ["zh-HK", "zh-TW", "zh-CN"] }
         if t.hasPrefix("zh-hant") || t.hasPrefix("zh-tw") { return ["zh-TW", "zh-HK", "zh-CN"] }
         if t == "zh" || t.hasPrefix("zh-") || t == "cmn" || t.hasPrefix("cmn-") { return ["zh-CN", "zh-TW", "zh-HK"] }
+        if t.hasPrefix("en-gb") { return ["en-GB", "en-US", "en"] }
         if t == "en" || t.hasPrefix("en-") { return ["en-US", "en-GB", "en"] }
         return [String(t.split(separator: "-").first ?? "")]
     }
@@ -256,7 +257,13 @@ enum Voices {
     }
 
     /// 试听: system voices speak straight away; a cloud voice is fetched, then played.
-    @MainActor static func preview(_ voice: any Voice, text: String, failed: @escaping (String) -> Void = { _ in }) {
+    @MainActor static func preview(
+        _ voice: any Voice,
+        text: String,
+        language: String? = nil,
+        onFinished: (@MainActor () -> Void)? = nil,
+        failed: @escaping (String) -> Void = { _ in }
+    ) {
         previewing?.cancel()
         if let v = voice as? SystemVoice {
             Previewer.shared.stop()
@@ -265,22 +272,28 @@ enum Voices {
         claimPreviewAudio()
         SystemVoice.stopPreview()
         PreviewState.shared.began(voice.id, seconds: nil)
-        let lang = (voice as? CloudVoice)?.language
+        let lang = language
+            ?? (voice as? CloudVoice)?.language
             ?? (voice as? KokoroVoice)?.speaker.lang
             ?? ""
         previewing = Task {
             do {
                 guard let speech = try await voice.render(text, language: lang), !Task.isCancelled else {
                     PreviewState.shared.ended(voice.id)
+                    onFinished?()
                     return
                 }
-                Previewer.shared.play(speech, id: voice.id)
+                Previewer.shared.play(speech, id: voice.id, onFinished: onFinished)
             } catch is CancellationError {
                 // Pointed at another row, or stopped: not a failure.
                 PreviewState.shared.ended(voice.id)
+                onFinished?()
             } catch {
                 PreviewState.shared.ended(voice.id)
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled else {
+                    onFinished?()
+                    return
+                }
                 let msg = Library.userMessage(for: error, fallback: String(localized: "试听失败，请重试或切换其他声音"))
                 PreviewState.shared.failed(voice.id, message: msg)
                 failed(msg)
@@ -359,7 +372,7 @@ final class PreviewState {
         engine.connect(node, to: engine.mainMixerNode, format: Speech.format)
     }
 
-    func play(_ speech: Speech, id: String) {
+    func play(_ speech: Speech, id: String, onFinished: (@MainActor () -> Void)? = nil) {
         #if os(iOS)
         Voices.activatePreviewSession()
         #endif
@@ -380,6 +393,7 @@ final class PreviewState {
             Task { @MainActor in
                 guard Previewer.shared.generation == mine else { return }
                 PreviewState.shared.ended(id)
+                onFinished?()
             }
         }
         node.play()

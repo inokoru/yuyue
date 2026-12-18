@@ -157,6 +157,35 @@ public static class UiTypography
     public static string FormatScaleLabel(double scale) =>
         Yuyue.Core.L10n.T(StopNameZh(scale));
 
+    /// <summary>
+    /// Resolves the XAML <c>FrameworkElement.Language</c> tag for top-level windows so DirectWrite CJK
+    /// fallback uses Simplified/Traditional Chinese fonts instead of unpackaged WinUI 3's <c>en-US</c>
+    /// default (which falls back to Japanese <c>Yu Gothic UI</c> and causes mixed Hanzi stroke weights).
+    /// </summary>
+    public static string ResolveWindowLanguageTag(bool isTraditional, bool isEnglish) =>
+        isTraditional ? "zh-Hant" : (isEnglish ? "en-US" : "zh-Hans");
+
+    public static string ResolveWindowLanguageTag() =>
+        ResolveWindowLanguageTag(Yuyue.Core.L10n.IsTraditional, Yuyue.Core.L10n.IsEnglish);
+
+    /// <summary>
+    /// Explicit CJK-first font stack for AI Book Companion rich text so all Simplified/Traditional Hanzi
+    /// and Latin glyphs share a single font family with uniform Regular (400) and Bold (700) weights.
+    /// </summary>
+    public static string ResolveCompanionFontFamily(bool isTraditional) =>
+        isTraditional
+            ? "Microsoft JhengHei UI, Microsoft YaHei UI, Segoe UI Variable, Segoe UI"
+            : YYFontFamily.Sans.WindowsFamily();
+
+    public static string ResolveCompanionFontFamily() =>
+        ResolveCompanionFontFamily(Yuyue.Core.L10n.IsTraditional);
+
+    public static string ResolveCompanionLanguageTag(bool isTraditional) =>
+        isTraditional ? "zh-Hant" : "zh-Hans";
+
+    public static string ResolveCompanionLanguageTag() =>
+        ResolveCompanionLanguageTag(Yuyue.Core.L10n.IsTraditional);
+
     public static bool IsProtectedFontSource(string? source)
     {
         if (string.IsNullOrWhiteSpace(source)) return false;

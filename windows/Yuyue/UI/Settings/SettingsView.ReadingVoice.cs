@@ -619,6 +619,8 @@ public sealed partial class SettingsView
 
     private void BuildForeignPage(bool dark)
     {
+        var fp = ThemeHelper.Palette(dark);
+        var ftc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
         PageBodyStack.Children.Add(MakeSectionHeader("查词", dark, first: true));
 
         var lookupSw = new ToggleSwitch { IsOn = _library.Prefs.ForeignLookup };
@@ -629,6 +631,145 @@ public sealed partial class SettingsView
         speakLookupSw.Toggled += (_, _) => { _library.Prefs.ForeignSpeakOnLookup = speakLookupSw.IsOn; _library.SavePrefs(); BroadcastForeignPrefsWithoutSelfRefresh(); };
         PageBodyStack.Children.Add(new FluentSettingsCard("查词自动发音", "点击单词查词时自动朗读一遍标准读音", "wave", speakLookupSw, dark: dark));
 
+        // 查词发音音色（跟随朗读设置 / 系统自带语音 / 指定音色，带试听）
+        var enFollowInfo = ResolveBookVoiceDisplay(_library.Prefs.VoiceIdEn, isEnglish: true);
+        string foreignVoicePref = (_library.Prefs.ForeignVoiceId ?? "").Trim();
+        var foreignVoiceMode = AudioPlayer.ClassifyForeignWordVoicePref(foreignVoicePref);
+        string foreignVoiceDesc = foreignVoiceMode switch
+        {
+            AudioPlayer.ForeignWordVoiceMode.FollowReading =>
+                $"{L10n.T("跟随朗读设置")} · {enFollowInfo.DisplayLabel}",
+            AudioPlayer.ForeignWordVoiceMode.System =>
+                $"{L10n.T("系统自带语音")}（{L10n.T(string.Equals(_library.Prefs.ForeignAccent, "us", StringComparison.OrdinalIgnoreCase) ? "美音 (US)" : "英音 (UK)")}）",
+            _ => AudioPlayer.FormatForeignWordVoiceLabel(_library, foreignVoicePref),
+        };
+
+        var foreignVoiceActs = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+        bool isForeignPrev = _settingsPreviewingLang == "foreign";
+        var foreignOnAccent = ThemeHelper.OnAccentFill(ftc.Fill);
+        var foreignPrevInner = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+        foreignPrevInner.Children.Add(YYIcons.Make(isForeignPrev ? "stop" : "play", 10, ThemeHelper.Brush(isForeignPrev ? foreignOnAccent : fp.T1), filled: true));
+        foreignPrevInner.Children.Add(L10n.Skip(new TextBlock
+        {
+            Text = L10n.T(isForeignPrev ? "停止" : "试听"),
+            FontSize = 11.5,
+            Foreground = ThemeHelper.Brush(isForeignPrev ? foreignOnAccent : fp.T1),
+            VerticalAlignment = VerticalAlignment.Center,
+        }));
+        var foreignPrevBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources[isForeignPrev ? "YYFluentAccentButtonStyle" : "YYFluentButtonStyle"],
+            Height = 28,
+            MinHeight = 28,
+            Padding = new Thickness(10, 0, 10, 0),
+            Content = foreignPrevInner,
+        };
+        foreignPrevBtn.Click += async (_, _) =>
+        {
+            if (_settingsPreviewingLang == "foreign")
+            {
+                _settingsPreviewSeq++;
+                _settingsPreviewingLang = null;
+                AudioPlayer.StopActivePreview();
+                RenderActivePage();
+                return;
+            }
+            int mySeq = ++_settingsPreviewSeq;
+            _settingsPreviewingLang = "foreign";
+            RenderActivePage();
+            try
+            {
+                string wantLang = string.Equals(_library.Prefs.ForeignAccent, "us", StringComparison.OrdinalIgnoreCase) ? "en-US" : "en-GB";
+                await AudioPlayer.SpeakForeignWordAsync(
+                    _library,
+                    "acknowledged",
+                    wantLang,
+                    onError: msg => DispatcherQueue?.TryEnqueue(() => _ownerWindow.ShowToast(msg)));
+            }
+            catch { }
+            finally
+            {
+                if (!_disposed && _settingsPreviewSeq == mySeq && _settingsPreviewingLang == "foreign")
+                {
+                    _settingsPreviewingLang = null;
+                    if (_activePage == "foreign") RenderActivePage();
+                }
+            }
+        };
+        foreignVoiceActs.Children.Add(foreignPrevBtn);
+
+        var foreignVoiceMenu = new MenuFlyout();
+        var followItem = new ToggleMenuFlyoutItem
+        {
+            Text = L10n.T("跟随朗读设置"),
+            IsChecked = foreignVoiceMode == AudioPlayer.ForeignWordVoiceMode.FollowReading,
+        };
+        followItem.Click += (_, _) =>
+        {
+            _library.Prefs.ForeignVoiceId = "";
+            _library.SavePrefs();
+            BroadcastForeignPrefsWithoutSelfRefresh();
+            RenderActivePage();
+        };
+        foreignVoiceMenu.Items.Add(followItem);
+
+        var systemItem = new ToggleMenuFlyoutItem
+        {
+            Text = L10n.T("系统自带语音"),
+            IsChecked = foreignVoiceMode == AudioPlayer.ForeignWordVoiceMode.System,
+        };
+        systemItem.Click += (_, _) =>
+        {
+            _library.Prefs.ForeignVoiceId = AudioPlayer.ForeignVoiceSystemSentinel;
+            _library.SavePrefs();
+            BroadcastForeignPrefsWithoutSelfRefresh();
+            RenderActivePage();
+        };
+        foreignVoiceMenu.Items.Add(systemItem);
+        foreignVoiceMenu.Items.Add(new MenuFlyoutSeparator());
+
+        var pickSpecificItem = new MenuFlyoutItem
+        {
+            Text = L10n.T("指定其他音色…"),
+        };
+        pickSpecificItem.Click += async (_, _) =>
+        {
+            if (RootGrid.XamlRoot is not { } xr) return;
+            _settingsPreviewSeq++;
+            _settingsPreviewingLang = null;
+            AudioPlayer.StopActivePreview();
+            await Yuyue.UI.Reader.ReaderPaneView.ShowVoicePickerDialogAsync(
+                xr,
+                _library,
+                L10n.T("查词发音音色"),
+                foreignVoiceMode == AudioPlayer.ForeignWordVoiceMode.Explicit ? foreignVoicePref : "",
+                vid =>
+                {
+                    _library.Prefs.ForeignVoiceId = DramaSynthService.NormalizeVoiceId(vid) ?? vid;
+                    _library.SavePrefs();
+                    BroadcastForeignPrefsWithoutSelfRefresh();
+                    RenderActivePage();
+                },
+                darkOverride: dark,
+                languageFilter: "en");
+        };
+        foreignVoiceMenu.Items.Add(pickSpecificItem);
+        UiTypography.ApplyFlyout(foreignVoiceMenu);
+
+        var foreignVoiceBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
+            Height = 28,
+            MinHeight = 28,
+            Content = $"{L10n.T("换声音")} ▾",
+            Flyout = foreignVoiceMenu,
+        };
+        foreignVoiceActs.Children.Add(foreignVoiceBtn);
+
+        var foreignVoiceCard = new FluentSettingsCard("查词发音音色", foreignVoiceDesc, "headphones", foreignVoiceActs, dark: dark);
+        L10n.Skip(foreignVoiceCard);
+        PageBodyStack.Children.Add(foreignVoiceCard);
+
         var accentSeg = YYChrome.MakeSegmentedBar(
             [("uk", "英音 (UK)"), ("us", "美音 (US)")],
             string.Equals(_library.Prefs.ForeignAccent, "us", StringComparison.OrdinalIgnoreCase) ? "us" : "uk",
@@ -637,6 +778,7 @@ public sealed partial class SettingsView
                 _library.Prefs.ForeignAccent = val;
                 _library.SavePrefs();
                 BroadcastForeignPrefsWithoutSelfRefresh();
+                RenderActivePage();
             },
             dark,
             fontSize: 12,
@@ -645,8 +787,25 @@ public sealed partial class SettingsView
 
         PageBodyStack.Children.Add(MakeSectionHeader("难词注释", dark));
 
+        TextBlock? previewGlossTb = null;
+        void RefreshGlossPreview()
+        {
+            if (previewGlossTb is null) return;
+            bool showGloss = _library.Prefs.ForeignGlossEnabled && !_library.Prefs.GlossVocabOnly && _library.Prefs.GlossLevel <= 4;
+            previewGlossTb.FontSize = ColorRulesDialog.GlossPreviewFontSize(_library.Prefs.GlossSize);
+            var glossColor = ColorRulesDialog.ResolveGlossPreviewColor(_library.Prefs.GlossColor, dark, fp.T2);
+            previewGlossTb.Foreground = ThemeHelper.Brush(glossColor);
+            previewGlossTb.Opacity = showGloss ? 1.0 : 0.0;
+        }
+
         var glossSw = new ToggleSwitch { IsOn = _library.Prefs.ForeignGlossEnabled };
-        glossSw.Toggled += (_, _) => { _library.Prefs.ForeignGlossEnabled = glossSw.IsOn; _library.SavePrefs(); BroadcastForeignPrefsWithoutSelfRefresh(); };
+        glossSw.Toggled += (_, _) =>
+        {
+            _library.Prefs.ForeignGlossEnabled = glossSw.IsOn;
+            _library.SavePrefs();
+            BroadcastForeignPrefsWithoutSelfRefresh();
+            RefreshGlossPreview();
+        };
         PageBodyStack.Children.Add(new FluentSettingsCard("难词行间释义", "阅读英文书时，在较难词汇上方标注简短中文词义", "translate", glossSw, dark: dark));
 
         var levelCombo = new ComboBox { Width = 140 };
@@ -660,13 +819,169 @@ public sealed partial class SettingsView
                 _library.Prefs.GlossLevel = levels[levelCombo.SelectedIndex].Val;
                 _library.SavePrefs();
                 BroadcastForeignPrefsWithoutSelfRefresh();
+                RefreshGlossPreview();
             }
         };
         PageBodyStack.Children.Add(new FluentSettingsCard("词汇难度", "等级越高，仅标注更生僻的词", "filter", levelCombo, dark: dark));
 
         var glossVocabSw = new ToggleSwitch { IsOn = _library.Prefs.GlossVocabOnly };
-        glossVocabSw.Toggled += (_, _) => { _library.Prefs.GlossVocabOnly = glossVocabSw.IsOn; _library.SavePrefs(); BroadcastForeignPrefsWithoutSelfRefresh(); };
+        glossVocabSw.Toggled += (_, _) =>
+        {
+            _library.Prefs.GlossVocabOnly = glossVocabSw.IsOn;
+            _library.SavePrefs();
+            BroadcastForeignPrefsWithoutSelfRefresh();
+            RefreshGlossPreview();
+        };
         PageBodyStack.Children.Add(new FluentSettingsCard("仅标注生词本中的词", "减少页面干扰，只为收藏过的生词显示行间提示", "filter", glossVocabSw, dark: dark));
+
+        var glossSizeSeg = YYChrome.MakeSegmentedBar(
+            [("sm", "偏小"), ("md", "标准"), ("lg", "偏大"), ("xl", "大号"), ("xxl", "特大")],
+            ColorRulesDialog.NormalizeGlossSize(_library.Prefs.GlossSize),
+            val =>
+            {
+                _library.Prefs.GlossSize = val;
+                _library.SavePrefs();
+                BroadcastForeignPrefsWithoutSelfRefresh();
+                RefreshGlossPreview();
+            },
+            dark,
+            fontSize: 11.5,
+            height: 30);
+        PageBodyStack.Children.Add(new FluentSettingsCard("注释大小", "调整单词上方释义文字的大小", "a-wen", glossSizeSeg, dark: dark));
+
+        // 注释颜色（预设色板 + 原生自定义取色器 + 自动跟随纸色）
+        var glossColorCard = new Border
+        {
+            CornerRadius = new CornerRadius(6),
+            Background = ThemeHelper.Brush(fp.Card),
+            BorderBrush = ThemeHelper.Brush(fp.Line),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(16, 13, 16, 13),
+        };
+        var glossColorRoot = new StackPanel { Spacing = 10 };
+        var glossColorTop = new Grid { ColumnSpacing = 14 };
+        glossColorTop.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
+        glossColorTop.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        glossColorTop.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var glossColorIcon = YYIcons.Make("highlighter", 17, ThemeHelper.Brush(fp.T2));
+        glossColorIcon.HorizontalAlignment = HorizontalAlignment.Center;
+        glossColorIcon.VerticalAlignment = VerticalAlignment.Center;
+        glossColorTop.Children.Add(glossColorIcon);
+        var glossColorText = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        glossColorText.Children.Add(new TextBlock
+        {
+            Text = L10n.T("注释颜色"),
+            FontSize = 13.5,
+            FontWeight = FontWeights.Medium,
+            Foreground = ThemeHelper.Brush(fp.T1),
+        });
+        glossColorText.Children.Add(new TextBlock
+        {
+            Text = L10n.T("自定义单词上方注释文字颜色，深色纸张自动适配亮度"),
+            FontSize = 11.5,
+            Foreground = ThemeHelper.Brush(fp.T2),
+            TextWrapping = TextWrapping.Wrap,
+        });
+        Grid.SetColumn(glossColorText, 1);
+        glossColorTop.Children.Add(glossColorText);
+        var glossColorValueTb = L10n.Skip(new TextBlock
+        {
+            Text = ColorRulesDialog.ReadHighlightColorLabel(_library.Prefs.GlossColor),
+            FontSize = 12,
+            FontWeight = FontWeights.Medium,
+            Foreground = ThemeHelper.Brush(fp.T2),
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        Grid.SetColumn(glossColorValueTb, 2);
+        glossColorTop.Children.Add(glossColorValueTb);
+        glossColorRoot.Children.Add(glossColorTop);
+
+        var glossPalette = YuyueCoreMethods.ColorPalette();
+        var glossSwatchHost = new Grid { Margin = new Thickness(36, 0, 0, 0) };
+        void RebuildGlossSwatches()
+        {
+            glossSwatchHost.Children.Clear();
+            glossSwatchHost.Children.Add(ColorRulesDialog.BuildColorSwatchStrip(
+                glossPalette,
+                string.IsNullOrWhiteSpace(_library.Prefs.GlossColor) ? null : _library.Prefs.GlossColor,
+                allowAuto: true,
+                dark: dark,
+                tint: _library.Prefs.Tint,
+                onPick: picked =>
+                {
+                    _library.Prefs.GlossColor = picked ?? "";
+                    _library.SavePrefs();
+                    glossColorValueTb.Text = ColorRulesDialog.ReadHighlightColorLabel(_library.Prefs.GlossColor);
+                    BroadcastForeignPrefsWithoutSelfRefresh();
+                    RebuildGlossSwatches();
+                    RefreshGlossPreview();
+                }));
+        }
+        RebuildGlossSwatches();
+        glossColorRoot.Children.Add(glossSwatchHost);
+        glossColorCard.Child = glossColorRoot;
+        PageBodyStack.Children.Add(glossColorCard);
+
+        // 实时预览卡片
+        var previewCard = new Border
+        {
+            CornerRadius = new CornerRadius(6),
+            Background = ThemeHelper.Brush(fp.Inset),
+            BorderBrush = ThemeHelper.Brush(fp.Line),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(16, 12, 16, 12),
+        };
+        var previewStack = new StackPanel { Spacing = 6 };
+        previewStack.Children.Add(new TextBlock
+        {
+            Text = L10n.T("预览"),
+            FontSize = 11,
+            Foreground = ThemeHelper.Brush(fp.T3),
+        });
+        var previewLine = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Bottom };
+        var latinSerif = new FontFamily(YYFontFamily.LatinSerif.WindowsFamily());
+        previewLine.Children.Add(L10n.Skip(new TextBlock
+        {
+            Text = "It is a truth universally ",
+            FontFamily = latinSerif,
+            FontSize = 15,
+            Foreground = ThemeHelper.Brush(fp.T1),
+            VerticalAlignment = VerticalAlignment.Bottom,
+        }));
+        var glossCol = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Spacing = 1 };
+        previewGlossTb = new TextBlock
+        {
+            Text = L10n.T("公认"),
+            FontFamily = new FontFamily(UiTypography.ResolveCompanionFontFamily()),
+            Language = UiTypography.ResolveCompanionLanguageTag(),
+            FontSize = ColorRulesDialog.GlossPreviewFontSize(_library.Prefs.GlossSize),
+            HorizontalAlignment = HorizontalAlignment.Center,
+        };
+        glossCol.Children.Add(previewGlossTb);
+        glossCol.Children.Add(L10n.Skip(new TextBlock
+        {
+            Text = "acknowledged",
+            FontFamily = latinSerif,
+            FontSize = 15,
+            Foreground = ThemeHelper.Brush(fp.T1),
+            HorizontalAlignment = HorizontalAlignment.Center,
+        }));
+        previewLine.Children.Add(glossCol);
+        previewLine.Children.Add(L10n.Skip(new TextBlock
+        {
+            Text = ", that a single man in possession of a good fortune…",
+            FontFamily = latinSerif,
+            FontSize = 15,
+            Foreground = ThemeHelper.Brush(fp.T1),
+            VerticalAlignment = VerticalAlignment.Bottom,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxLines = 1,
+        }));
+        UiTypography.PreserveAll(previewLine);
+        previewStack.Children.Add(previewLine);
+        previewCard.Child = previewStack;
+        RefreshGlossPreview();
+        PageBodyStack.Children.Add(previewCard);
 
         PageBodyStack.Children.Add(MakeSectionHeader("生词", dark));
 

@@ -1134,14 +1134,33 @@ yy-glosses {
   -webkit-user-select: none;
   user-select: none;
 }
+html {
+  --yy-gl-scale: .56;
+  --yy-gl-min: 9px;
+  --yy-gl-fg: var(--yy-gl-l, color-mix(in srgb, var(--yy-p-ink) 45%, var(--yy-p-ink-2)));
+}
+html[data-yy-gl-size="sm"] { --yy-gl-scale: .48; --yy-gl-min: 8.5px; }
+html[data-yy-gl-size="md"] { --yy-gl-scale: .56; --yy-gl-min: 9px; }
+html[data-yy-gl-size="lg"] { --yy-gl-scale: .64; --yy-gl-min: 10px; }
+html[data-yy-gl-size="xl"] { --yy-gl-scale: .72; --yy-gl-min: 11px; }
+html[data-yy-gl-size="xxl"] { --yy-gl-scale: .82; --yy-gl-min: 12px; }
+html[data-yy-paper="dark"],
+html[data-yy-paper="kaminight"] {
+  --yy-gl-fg: var(--yy-gl-d, color-mix(in srgb, var(--yy-p-ink) 45%, var(--yy-p-ink-2)));
+}
+html[data-yy-paper="eink"] {
+  --yy-gl-fg: #333333;
+}
+html[data-yy-eink="1"] {
+  --yy-gl-fg: #222222 !important;
+}
 yy-gl {
   position: absolute !important;
   transform: translateX(-50%);
   white-space: nowrap;
-  font: 400 max(9px, calc(var(--yy-base-en) * .56))/1 var(--yy-sans) !important;
+  font: 400 max(var(--yy-gl-min, 9px), calc(var(--yy-base-en) * var(--yy-gl-scale, .56)))/1 var(--yy-sans) !important;
   letter-spacing: 0 !important;
-  /* As the preview in 设置 · 外文 draws it: small and in the paper's second ink, not the accent. */
-  color: var(--yy-p-ink-2);
+  color: var(--yy-gl-fg);
 }
 /* 译: the translation under a paragraph (foreign.ts). */
 yy-tr {

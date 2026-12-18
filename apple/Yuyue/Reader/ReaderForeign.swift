@@ -21,13 +21,49 @@ nonisolated private final class LookupBox: @unchecked Sendable {
 /// 设置 · 外文.
 enum ForeignPrefs {
     static let speakKey = "foreign.speak"
+    static let voiceKey = "foreign.voice"
     static let accentKey = "foreign.accent"
     static let markKey = "foreign.mark"
     static let glossKey = "foreign.gloss"
     static let levelKey = "foreign.glossLevel"
     static let glossVocabKey = "foreign.glossVocab"
+    static let glossSizeKey = "foreign.glossSize"
+    static let glossColorKey = "foreign.glossColor"
     static let expandDefinitionKey = "foreign.expandDefinition"
     static let definitionTallKey = "foreign.definitionTall"
+
+    /// Explicit sentinel stored under `voiceKey` to force the OS system voice; empty string follows reading voice settings.
+    static let systemVoiceSentinel = "system"
+
+    enum GlossSize: String, CaseIterable, Identifiable {
+        case sm, md, lg, xl, xxl
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .sm: String(localized: "偏小")
+            case .md: String(localized: "标准")
+            case .lg: String(localized: "偏大")
+            case .xl: String(localized: "大号")
+            case .xxl: String(localized: "特大")
+            }
+        }
+
+        /// CSS value passed to `yy.applySettings({ glossSize })`; nil uses the default (`md`).
+        var cssValue: String? { self == .md ? nil : rawValue }
+
+        /// Preview font size in Settings samples (pt).
+        func previewPointSize(base: CGFloat) -> CGFloat {
+            let scale: CGFloat = switch self {
+            case .sm: 0.85
+            case .md: 1.0
+            case .lg: 1.14
+            case .xl: 1.28
+            case .xxl: 1.44
+            }
+            return (base * scale).rounded(.toNearestOrAwayFromZero)
+        }
+    }
 
     static func definitionHeight(tall: Bool, in readerHeight: CGFloat, isPhone: Bool) -> CGFloat {
         let hardMax = max(120, readerHeight - 150)
@@ -49,6 +85,9 @@ enum ForeignPrefs {
 
     /// 点词时读出来.
     static var speaks: Bool { UserDefaults.standard.object(forKey: speakKey) as? Bool ?? true }
+    /// 查词发音音色：空字符串表示跟随朗读设置，`"system"` 表示强制使用系统语音，其余为指定音色 ID。
+    static var voiceID: String { UserDefaults.standard.string(forKey: voiceKey) ?? "" }
+    static var accent: Accent { UserDefaults.standard.string(forKey: accentKey).flatMap(Accent.init) ?? .british }
     /// 生词在所有书里标出来.
     static var marks: Bool { UserDefaults.standard.object(forKey: markKey) as? Bool ?? true }
     /// 在难词上方写释义.
@@ -56,17 +95,223 @@ enum ForeignPrefs {
     static var level: UInt8 { UserDefaults.standard.object(forKey: levelKey) == nil ? 3 : UInt8(clamping: UserDefaults.standard.integer(forKey: levelKey)) }
     /// 只标生词本里的词.
     static var glossVocabOnly: Bool { UserDefaults.standard.bool(forKey: glossVocabKey) }
+    /// 难词注释大小.
+    static var glossSize: GlossSize {
+        UserDefaults.standard.string(forKey: glossSizeKey).flatMap(GlossSize.init) ?? .md
+    }
+    /// 难词注释颜色规格（空为默认跟随纸色，否则为色板 ID 或 `#RRGGBB`）.
+    static var glossColorSpec: String { UserDefaults.standard.string(forKey: glossColorKey) ?? "" }
+    /// CSS 变量串，传给 `yy.applySettings({ glossColors })`.
+    static var glossColorsCSS: String? {
+        let spec = glossColorSpec.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !spec.isEmpty else { return nil }
+        let pair = resolveColorPair(spec: spec, darkOverride: nil)
+        return "--yy-gl-l:\(pair.light);--yy-gl-d:\(pair.dark)"
+    }
+    static func glossPreviewColor(spec: String, dark: Bool, fallback: Color) -> Color {
+        let trimmed = spec.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return fallback }
+        let pair = resolveColorPair(spec: trimmed, darkOverride: nil)
+        return Color(hex: dark ? pair.dark : pair.light)
+    }
     /// 点词时展开完整释义.
     static var expandsDefinition: Bool { UserDefaults.standard.object(forKey: expandDefinitionKey) as? Bool ?? true }
 
-    /// The voice for a book in `language`: English in the accent chosen.
-    static func voice(for language: String?) -> AVSpeechSynthesisVoice? {
-        let language = language ?? "en"
+    /// The effective BCP-47 language tag for word pronunciation (honoring UK/US accent for English).
+    static func effectiveLanguage(for language: String?) -> String {
+        let language = (language?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? "en"
         if language.lowercased().hasPrefix("en") {
-            let accent = UserDefaults.standard.string(forKey: accentKey).flatMap(Accent.init) ?? .british
-            return AVSpeechSynthesisVoice(language: accent.rawValue)
+            return accent.rawValue
         }
-        return AVSpeechSynthesisVoice(language: language)
+        return language
+    }
+
+    /// The system voice for a book in `language`: English in the accent chosen.
+    static func voice(for language: String?) -> AVSpeechSynthesisVoice? {
+        AVSpeechSynthesisVoice(language: effectiveLanguage(for: language))
+    }
+}
+
+/// Speaks a looked-up or saved word using `ForeignPrefs.voiceID`:
+/// - `""` (default): follows the reading voice configured for the language (never silently falling back when a saved reading voice is unavailable).
+/// - `"system"`: uses the OS system voice in the selected accent.
+/// - explicit voice ID: uses that exact voice (never silently falling back).
+@MainActor
+enum ForeignWordVoice {
+    private static let systemSynthesizer = AVSpeechSynthesizer()
+    private static let systemDelegate = SystemDelegate()
+
+    private final class SystemDelegate: NSObject, AVSpeechSynthesizerDelegate {
+        var currentID: ObjectIdentifier?
+        var onFinished: (@MainActor () -> Void)?
+
+        nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+            let id = ObjectIdentifier(utterance)
+            Task { @MainActor in
+                guard self.currentID == id else { return }
+                self.currentID = nil
+                let cb = self.onFinished
+                self.onFinished = nil
+                cb?()
+            }
+        }
+
+        nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+            let id = ObjectIdentifier(utterance)
+            Task { @MainActor in
+                guard self.currentID == id else { return }
+                self.currentID = nil
+                let cb = self.onFinished
+                self.onFinished = nil
+                cb?()
+            }
+        }
+    }
+
+    enum Resolution {
+        case system(AVSpeechSynthesisVoice?, language: String)
+        case voice(any Voice, language: String)
+        case unavailable(String)
+    }
+
+    static func defaultReadingVoice(for language: String) -> (any Voice)? {
+        if KokoroModel.isInstalled, let def = KokoroModel.defaultNarrator(for: language) {
+            return def
+        }
+        if LiveVoiceModel.isInstalled, let def = VoicePack.defaultNarrator(for: language) {
+            return def
+        }
+        if CloudVoice.Provider.free.isSetUp, CardVoice.supportsLanguage(language) {
+            let freeVoices = CloudVoice.all().filter { $0.provider == .free && $0.speaks(language) }
+            let lower = language.lowercased()
+            let preferredID: String? = lower.hasPrefix("en-gb") ? "en_uk" : (lower.hasPrefix("en") ? "en_us" : nil)
+            if let preferredID, let exact = freeVoices.first(where: { $0.voiceID == preferredID }) {
+                return exact
+            }
+            if let first = freeVoices.first { return first }
+        }
+        return SystemVoice.best(for: language)
+    }
+
+    static func resolve(for language: String?, prefOverride: String? = nil) -> Resolution {
+        let effLang = ForeignPrefs.effectiveLanguage(for: language)
+        let pref = (prefOverride ?? ForeignPrefs.voiceID).trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if pref == ForeignPrefs.systemVoiceSentinel {
+            return .system(ForeignPrefs.voice(for: effLang), language: effLang)
+        }
+
+        if !pref.isEmpty {
+            guard let chosen = Voices.find(pref) else {
+                return .unavailable(String(localized: "当前所选查词声音不可用，请在「设置 · 外文」中重新选择"))
+            }
+            return .voice(chosen, language: effLang)
+        }
+
+        // Empty preference: follow reading voice settings for this language.
+        if let savedReadingID = Player.savedVoiceID(for: effLang) {
+            guard let chosen = Voices.find(savedReadingID), chosen.speaks(effLang) else {
+                return .unavailable(String(localized: "当前朗读声音不可用或不支持该语言，请在「设置 · 朗读」或「设置 · 外文」中重新选择"))
+            }
+            return .voice(chosen, language: effLang)
+        }
+
+        if let def = defaultReadingVoice(for: effLang) {
+            if def is SystemVoice {
+                return .system(ForeignPrefs.voice(for: effLang), language: effLang)
+            }
+            return .voice(def, language: effLang)
+        }
+        return .system(ForeignPrefs.voice(for: effLang), language: effLang)
+    }
+
+    static func displayTitle(for pref: String) -> String {
+        let trimmed = pref.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return String(localized: "跟随朗读设置") }
+        if trimmed == ForeignPrefs.systemVoiceSentinel { return String(localized: "系统自带语音") }
+        if let v = Voices.find(trimmed) { return Voices.title(v) }
+        return trimmed
+    }
+
+    static func followReadingDetail(for language: String = "en") -> String {
+        let effLang = ForeignPrefs.effectiveLanguage(for: language)
+        if let savedID = Player.savedVoiceID(for: effLang) {
+            if let v = Voices.find(savedID) {
+                return String(localized: "当前跟随：\(Voices.title(v))")
+            }
+            return String(localized: "当前朗读声音不可用")
+        }
+        if let def = defaultReadingVoice(for: effLang) {
+            if def is SystemVoice {
+                return String(localized: "当前跟随：系统自带语音")
+            }
+            return String(localized: "当前跟随：\(Voices.title(def))")
+        }
+        return String(localized: "当前跟随：系统自带语音")
+    }
+
+    static func stop() {
+        systemSynthesizer.stopSpeaking(at: .immediate)
+        Voices.stopPreview()
+    }
+
+    static func speak(
+        _ text: String,
+        language: String?,
+        prefOverride: String? = nil,
+        onFinished: (@MainActor () -> Void)? = nil,
+        onError: (@MainActor (String) -> Void)? = nil
+    ) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            onFinished?()
+            return
+        }
+        switch resolve(for: language, prefOverride: prefOverride) {
+        case .unavailable(let message):
+            onFinished?()
+            onError?(message)
+        case .system(let avVoice, _):
+            Voices.stopPreview()
+            Voices.claimPreviewAudio()
+            #if os(iOS)
+            Voices.activatePreviewSession()
+            systemSynthesizer.usesApplicationAudioSession = true
+            #endif
+            systemSynthesizer.stopSpeaking(at: .immediate)
+            let u = AVSpeechUtterance(string: trimmed)
+            u.voice = avVoice
+            u.rate = AVSpeechUtteranceDefaultSpeechRate * 0.9
+            u.prefersAssistiveTechnologySettings = false
+            systemDelegate.currentID = ObjectIdentifier(u)
+            systemDelegate.onFinished = onFinished
+            systemSynthesizer.delegate = systemDelegate
+            systemSynthesizer.speak(u)
+        case .voice(let chosen, let effLang):
+            if let sys = chosen as? SystemVoice {
+                Voices.stopPreview()
+                Voices.claimPreviewAudio()
+                #if os(iOS)
+                Voices.activatePreviewSession()
+                systemSynthesizer.usesApplicationAudioSession = true
+                #endif
+                systemSynthesizer.stopSpeaking(at: .immediate)
+                let u = AVSpeechUtterance(string: trimmed)
+                u.voice = AVSpeechSynthesisVoice(identifier: sys.id)
+                u.rate = AVSpeechUtteranceDefaultSpeechRate * 0.9
+                u.prefersAssistiveTechnologySettings = false
+                systemDelegate.currentID = ObjectIdentifier(u)
+                systemDelegate.onFinished = onFinished
+                systemSynthesizer.delegate = systemDelegate
+                systemSynthesizer.speak(u)
+                return
+            }
+            systemSynthesizer.stopSpeaking(at: .immediate)
+            Voices.preview(chosen, text: trimmed, language: effLang, onFinished: onFinished) { msg in
+                onFinished?()
+                onError?(msg)
+            }
+        }
     }
 }
 
@@ -945,15 +1190,11 @@ extension ReaderModel {
         pager.clearLooking()
     }
 
-    /// The word, read in the book's language.
+    /// The word, read in the book's language using the configured lookup voice.
     func say(_ text: String) {
-        let speaker = speaker ?? AVSpeechSynthesizer()
-        self.speaker = speaker
-        speaker.stopSpeaking(at: .immediate)
-        let u = AVSpeechUtterance(string: text)
-        u.voice = ForeignPrefs.voice(for: detail?.summary.language)
-        u.rate = AVSpeechUtteranceDefaultSpeechRate * 0.9
-        speaker.speak(u)
+        ForeignWordVoice.speak(text, language: detail?.summary.language, onError: { [weak self] msg in
+            self?.show(Library.Toast(icon: "exclamationmark.circle", title: msg, detail: ""))
+        })
     }
 
     /// 加入生词本, or out of it again.

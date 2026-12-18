@@ -2528,6 +2528,8 @@ fun ReaderSettings.script(g: uniffi.yuyue_core.PageGeometry, vertical: Boolean =
     put("einkGray", EInk.grayscaleImages)
     put("inkStyle", readHighlight?.cssName() ?: JSONObject.NULL)
     put("inkColors", inkColorsCss(readHighlightColor) ?: JSONObject.NULL)
+    put("glossSize", ForeignPrefs.glossSize.cssValue ?: JSONObject.NULL)
+    put("glossColors", ForeignPrefs.glossColorsCss() ?: JSONObject.NULL)
 }
 
 /** Matches `document.rs` + `fonts.rs`: `fontFace` CSS family first (when set), followed by the

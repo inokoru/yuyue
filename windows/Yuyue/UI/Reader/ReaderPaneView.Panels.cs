@@ -5486,6 +5486,8 @@ public sealed partial class ReaderPaneView
     {
         var container = new StackPanel { Spacing = 4 };
         L10n.Skip(container);
+        var companionFont = new FontFamily(UiTypography.ResolveCompanionFontFamily());
+        string companionLang = UiTypography.ResolveCompanionLanguageTag();
 
         var segments = CompanionClient.ParseRichSegments(rawText, streaming);
         if (segments.Count == 0)
@@ -5493,6 +5495,8 @@ public sealed partial class ReaderPaneView
             container.Children.Add(new TextBlock
             {
                 Text = rawText,
+                FontFamily = companionFont,
+                Language = companionLang,
                 FontSize = 12.5,
                 LineHeight = 20,
                 Foreground = ThemeHelper.Brush(p.T1),
@@ -5530,6 +5534,8 @@ public sealed partial class ReaderPaneView
         {
             var rtb = new RichTextBlock
             {
+                FontFamily = companionFont,
+                Language = companionLang,
                 FontSize = 12.5,
                 LineHeight = 20,
                 Foreground = ThemeHelper.Brush(fgColor),
@@ -5545,7 +5551,12 @@ public sealed partial class ReaderPaneView
                         para.Inlines.Add(new Run { Text = seg.Text });
                         break;
                     case CompanionClient.CompanionRichKind.Bold:
-                        para.Inlines.Add(new Run { Text = seg.Text, FontWeight = FontWeights.SemiBold });
+                        // Use Bold (700) rather than SemiBold (600): Microsoft YaHei UI / JhengHei UI ship
+                        // Regular (400) and Bold (700) faces, so 700 renders uniform strokes across all CJK & Latin glyphs.
+                        para.Inlines.Add(new Run { Text = seg.Text, FontWeight = FontWeights.Bold });
+                        break;
+                    case CompanionClient.CompanionRichKind.BoldItalic:
+                        para.Inlines.Add(new Run { Text = seg.Text, FontWeight = FontWeights.Bold, FontStyle = FontStyle.Italic });
                         break;
                     case CompanionClient.CompanionRichKind.Italic:
                         para.Inlines.Add(new Run { Text = seg.Text, FontStyle = FontStyle.Italic });
@@ -5616,8 +5627,10 @@ public sealed partial class ReaderPaneView
                 container.Children.Add(new TextBlock
                 {
                     Text = lineSegs[0].Text,
+                    FontFamily = companionFont,
+                    Language = companionLang,
                     FontSize = 13.5,
-                    FontWeight = FontWeights.SemiBold,
+                    FontWeight = FontWeights.Bold,
                     Foreground = ThemeHelper.Brush(p.T1),
                     TextWrapping = TextWrapping.Wrap,
                     Margin = new Thickness(0, container.Children.Count > 0 ? 4 : 0, 0, 1),
@@ -5634,6 +5647,8 @@ public sealed partial class ReaderPaneView
                 row.Children.Add(new TextBlock
                 {
                     Text = "•",
+                    FontFamily = companionFont,
+                    Language = companionLang,
                     FontSize = 12.5,
                     LineHeight = 20,
                     FontWeight = FontWeights.Bold,

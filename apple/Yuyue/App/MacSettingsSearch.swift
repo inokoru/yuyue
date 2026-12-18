@@ -56,11 +56,14 @@ enum SettingsAnchor: String, CaseIterable, Hashable, Identifiable, Sendable {
     // 外文
     case foreignSystemDict
     case foreignAutoSpeak
+    case foreignVoice
     case foreignAccent
     case foreignMDict
     case foreignGloss
     case foreignLevel
     case foreignGlossVocabOnly
+    case foreignGlossSize
+    case foreignGlossColor
     case foreignMarkVocab
 
     // 工具
@@ -135,8 +138,8 @@ enum SettingsAnchor: String, CaseIterable, Hashable, Identifiable, Sendable {
              .readingImmersiveLine, .readingImmersiveMarks, .readingImmersiveHints, .readingImmersiveStill,
              .readingFocusMode:
             .reading
-        case .foreignSystemDict, .foreignAutoSpeak, .foreignAccent, .foreignMDict, .foreignGloss,
-             .foreignLevel, .foreignGlossVocabOnly, .foreignMarkVocab:
+        case .foreignSystemDict, .foreignAutoSpeak, .foreignVoice, .foreignAccent, .foreignMDict, .foreignGloss,
+             .foreignLevel, .foreignGlossVocabOnly, .foreignGlossSize, .foreignGlossColor, .foreignMarkVocab:
             .foreign
         case .toolsTranslate, .toolsSearch, .toolsCaption:
             .tools
@@ -597,6 +600,14 @@ enum SettingsSearchIndex {
                 isPopular: false
             ),
             SettingsSearchItem(
+                anchor: .foreignVoice,
+                title: String(localized: "查词发音音色"),
+                detail: String(localized: "可跟随朗读设置或单独指定查词发声的音色"),
+                section: String(localized: "查词"),
+                keywords: ["voice", "tts", "pronunciation", "lookup voice", "音色", "查词发音", "单词发音", "朗读音色"],
+                isPopular: false
+            ),
+            SettingsSearchItem(
                 anchor: .foreignAccent,
                 title: String(localized: "英文发音"),
                 detail: String(localized: "切换英音或美音"),
@@ -634,6 +645,22 @@ enum SettingsSearchIndex {
                 detail: String(localized: "难词行间释义仅显示已加入生词本的词"),
                 section: String(localized: "难词注释"),
                 keywords: ["vocab only", "wordbook", "生词本", "仅标注"],
+                isPopular: false
+            ),
+            SettingsSearchItem(
+                anchor: .foreignGlossSize,
+                title: String(localized: "注释大小"),
+                detail: String(localized: "调整单词上方释义文字的大小"),
+                section: String(localized: "难词注释"),
+                keywords: ["gloss size", "word lens", "annotation size", "注释大小", "提示大小", "释义字号", "难词大小"],
+                isPopular: false
+            ),
+            SettingsSearchItem(
+                anchor: .foreignGlossColor,
+                title: String(localized: "注释颜色"),
+                detail: String(localized: "自定义单词上方注释文字颜色"),
+                section: String(localized: "难词注释"),
+                keywords: ["gloss color", "word lens", "annotation color", "注释颜色", "提示颜色", "难词颜色", "配色"],
                 isPopular: false
             ),
             SettingsSearchItem(

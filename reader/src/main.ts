@@ -388,9 +388,11 @@ const api = {
   applySettings(s: Settings): void {
     if (!s || typeof s !== 'object') return;
     if (continuous.isPreview) {
-      if (applyToRoot(s)) {
+      const res = applyToRootDetailed(s);
+      if (res.changed) {
         fitFontWeight(content);
         fitCompression(content);
+        if (res.glossChanged) foreign.drawGlosses();
       }
       return;
     }
@@ -420,6 +422,7 @@ const api = {
     // visual/color/ink attributes changed (geometry is identical).
     if (!needsRelayout) {
       if (res.inkChanged) ink.refresh();
+      if (res.glossChanged) foreign.drawGlosses();
       return;
     }
     relayout(anchor, true);

@@ -259,7 +259,12 @@ private fun WordRow(w: VocabWord, source: String, detail: BookDetail?, library: 
     var menu by remember { mutableStateOf(false) }
     val available = library.books.any { it.id == w.book && it.available }
     fun open() { if (available) library.open(w.book, Position(w.section, w.sentence)) }
-    fun say() = WordVoice.say(context, w.word, detail?.summary?.language ?: "en")
+    fun say() = WordVoice.say(
+        context,
+        w.word,
+        detail?.summary?.language ?: "en",
+        onError = { msg -> library.show(Library.Toast(Library.Toast.Icon.Error, msg, "")) },
+    )
     fun setKnown(on: Boolean) { runCatching { library.core.setWordKnown(w.word, on) }; library.notesChanged() }
     val serif = FontFamily.Serif
     // Right for 掌握了 (or 再学一遍), left to delete; slides off smoothly before committing.

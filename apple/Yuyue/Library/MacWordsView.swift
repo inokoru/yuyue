@@ -333,7 +333,7 @@ struct MacWordsView: View {
     }
 
     private func say(_ w: VocabWord) {
-        voice.say(w.word, voice: ForeignPrefs.voice(for: chapters[w.book]?.summary.language))
+        voice.say(w.word, language: chapters[w.book]?.summary.language)
     }
 
     private var empty: some View {
@@ -387,41 +387,21 @@ private struct ExportFile: FileDocument {
 /// Reads one word aloud and remembers which, so its speaker button can show it's playing
 /// until the voice finishes or is cut off.
 @MainActor @Observable
-private final class WordVoice: NSObject, AVSpeechSynthesizerDelegate {
+private final class WordVoice {
     private(set) var word: String?
-    @ObservationIgnored private var currentID: ObjectIdentifier?
-    @ObservationIgnored private let synthesizer = AVSpeechSynthesizer()
+    @ObservationIgnored private var generation = 0
 
-    override init() {
-        super.init()
-        synthesizer.delegate = self
-    }
-
-    func say(_ text: String, voice: AVSpeechSynthesisVoice?) {
-        synthesizer.stopSpeaking(at: .immediate)
-        let u = AVSpeechUtterance(string: text)
-        u.voice = voice
-        u.rate = AVSpeechUtteranceDefaultSpeechRate * 0.9
-        currentID = ObjectIdentifier(u)
+    func say(_ text: String, language: String?) {
+        generation &+= 1
+        let mine = generation
         word = text
-        synthesizer.speak(u)
-    }
-
-    /// Only the reading still current clears the button; an older one cut off by a new press doesn't.
-    private func ended(_ id: ObjectIdentifier) {
-        guard id == currentID else { return }
-        currentID = nil
-        word = nil
-    }
-
-    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        let id = ObjectIdentifier(utterance)
-        Task { @MainActor in self.ended(id) }
-    }
-
-    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
-        let id = ObjectIdentifier(utterance)
-        Task { @MainActor in self.ended(id) }
+        ForeignWordVoice.speak(text, language: language, onFinished: { [weak self] in
+            guard let self, self.generation == mine else { return }
+            self.word = nil
+        }, onError: { [weak self] _ in
+            guard let self, self.generation == mine else { return }
+            self.word = nil
+        })
     }
 }
 #endif

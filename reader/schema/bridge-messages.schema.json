@@ -995,6 +995,18 @@
             "string",
             "null"
           ]
+        },
+        "glossSize": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "glossColors": {
+          "type": [
+            "string",
+            "null"
+          ]
         }
       }
     },

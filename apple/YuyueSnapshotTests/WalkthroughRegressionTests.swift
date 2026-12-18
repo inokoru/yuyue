@@ -2348,6 +2348,59 @@ struct WalkthroughRegressionTests {
         #expect(!clock.bannerVisible)
         #expect(clock.elapsedSeconds == 0)
     }
+
+    @MainActor @Test func foreignGlossStyleAndWordVoiceResolution() {
+        let d = UserDefaults.standard
+        let oldSize = d.object(forKey: ForeignPrefs.glossSizeKey)
+        let oldColor = d.object(forKey: ForeignPrefs.glossColorKey)
+        let oldVoice = d.object(forKey: ForeignPrefs.voiceKey)
+        let oldReading = d.object(forKey: Player.voiceKey("en"))
+        defer {
+            if let oldSize { d.set(oldSize, forKey: ForeignPrefs.glossSizeKey) } else { d.removeObject(forKey: ForeignPrefs.glossSizeKey) }
+            if let oldColor { d.set(oldColor, forKey: ForeignPrefs.glossColorKey) } else { d.removeObject(forKey: ForeignPrefs.glossColorKey) }
+            if let oldVoice { d.set(oldVoice, forKey: ForeignPrefs.voiceKey) } else { d.removeObject(forKey: ForeignPrefs.voiceKey) }
+            if let oldReading { d.set(oldReading, forKey: Player.voiceKey("en")) } else { d.removeObject(forKey: Player.voiceKey("en")) }
+        }
+
+        d.removeObject(forKey: ForeignPrefs.glossSizeKey)
+        d.removeObject(forKey: ForeignPrefs.glossColorKey)
+        #expect(ForeignPrefs.glossSize == .md)
+        #expect(ForeignPrefs.glossSize.cssValue == nil)
+        #expect(ForeignPrefs.glossColorsCSS == nil)
+
+        d.set(ForeignPrefs.GlossSize.xxl.rawValue, forKey: ForeignPrefs.glossSizeKey)
+        d.set("indigo", forKey: ForeignPrefs.glossColorKey)
+        #expect(ForeignPrefs.glossSize == .xxl)
+        #expect(ForeignPrefs.glossSize.cssValue == "xxl")
+        let css = ForeignPrefs.glossColorsCSS ?? ""
+        #expect(css.contains("--yy-gl-l:#1F5CC4"))
+        #expect(css.contains("--yy-gl-d:#7BB6FA"))
+
+        // Explicit missing word voice must report unavailable instead of silently falling back.
+        d.set("cloud.nonexistent.voice", forKey: ForeignPrefs.voiceKey)
+        if case .unavailable(let msg) = ForeignWordVoice.resolve(for: "en") {
+            #expect(!msg.isEmpty)
+        } else {
+            Issue.record("Expected unavailable for missing explicit foreign voice")
+        }
+
+        // Following an unavailable saved reading voice must also report unavailable without silent fallback.
+        d.set("", forKey: ForeignPrefs.voiceKey)
+        d.set("cloud.nonexistent.reading", forKey: Player.voiceKey("en"))
+        if case .unavailable(let msg) = ForeignWordVoice.resolve(for: "en") {
+            #expect(!msg.isEmpty)
+        } else {
+            Issue.record("Expected unavailable for missing saved reading voice")
+        }
+
+        // Explicit system sentinel resolves to system voice.
+        d.set(ForeignPrefs.systemVoiceSentinel, forKey: ForeignPrefs.voiceKey)
+        if case .system(_, let lang) = ForeignWordVoice.resolve(for: "en") {
+            #expect(lang == "en-GB" || lang == "en-US")
+        } else {
+            Issue.record("Expected system voice for system sentinel")
+        }
+    }
 }
 
 #if os(macOS)

@@ -744,7 +744,7 @@ features:
 
   # ==================== 五、外文阅读与书伴 ====================
   - id: foreign.lookup_and_vocab
-    title: 外文点词查释义、整句/逐段翻译、生词本与难词简注
+    title: 外文点词查释义、查词音色、整句/逐段翻译、生词本与难词简注（含大小/颜色）
     owner_layer: core+reader+native
     testing_ref: 一.9
     platforms:
@@ -753,19 +753,23 @@ features:
         tests:
           - rust:yuyue-core/src/words.rs::words_keep_count_and_forget
           - apple:YuyueSnapshotTests/WalkthroughRegressionTests.swift::paragraph translation detects classical Chinese
+          - apple:YuyueSnapshotTests/WalkthroughRegressionTests.swift::foreignGlossStyleAndWordVoiceResolution
       ios:
         status: done
         tests:
           - rust:yuyue-core/src/words.rs::words_keep_count_and_forget
           - apple:YuyueSnapshotTests/WalkthroughRegressionTests.swift::paragraph translation detects classical Chinese
+          - apple:YuyueSnapshotTests/WalkthroughRegressionTests.swift::foreignGlossStyleAndWordVoiceResolution
       android:
         status: done
         tests:
           - rust:yuyue-core/src/words.rs::words_keep_count_and_forget
+          - android:app/src/test/java/app/yuyue/reader/ForeignEnhancementTest.kt::glossSizeDefaultsToMdAndMapsCssValues
       windows:
         status: done
         tests:
           - windows:Yuyue.Tests/CoreServicesTests.cs::BuiltInEcdict_LooksUpExactAndInflectedEnglishWords
+          - windows:Yuyue.Tests/ForeignAndCompanionTests.cs::GlossSize_NormalizesAndMapsCssStops
 
   - id: foreign.full_definition_prefs
     title: 查词默认展开（MDict 按需显示）与完整释义原位调高

@@ -1086,6 +1086,7 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
     {
         var theme = Library.Prefs.ToElementTheme();
         RootGrid.RequestedTheme = theme;
+        RootGrid.Language = UiTypography.ResolveWindowLanguageTag();
         bool dark = ThemeHelper.IsDark(theme);
 
         ThemeHelper.ConfigureWindowBackdrop(this, Library.Prefs.UseWarmMica);
