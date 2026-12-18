@@ -224,6 +224,7 @@ public sealed partial class MiniPlayerWindow : Window
         Title = L10n.T("语阅 · 迷你听书");
         var theme = _library.Prefs.ToElementTheme();
         RootGrid.RequestedTheme = theme;
+        RootGrid.Language = UiTypography.ResolveWindowLanguageTag();
         bool dark = ThemeHelper.IsDark(theme);
         ThemeHelper.ApplyControlThemeResources(RootGrid.Resources, dark, _library.Prefs.Tint);
         UiTypography.ApplyThemeFontResource(RootGrid.Resources);

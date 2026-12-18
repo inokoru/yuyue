@@ -1664,7 +1664,6 @@ struct PhoneWords: View {
     @State private var words: [VocabWord] = []
     @State private var details: [String: BookDetail] = [:]
     @State private var showKnown = false
-    @State private var speaker = AVSpeechSynthesizer()
     @AppStorage("appearance.tint") private var tintID = YYTint.byDefault.id
     private var tint: YYTint { YYTint.resolve(tintID) }
 
@@ -1909,11 +1908,7 @@ struct PhoneWords: View {
     }
 
     private func say(_ w: VocabWord) {
-        speaker.stopSpeaking(at: .immediate)
-        let u = AVSpeechUtterance(string: w.word)
-        u.voice = ForeignPrefs.voice(for: details[w.book]?.summary.language)
-        u.rate = AVSpeechUtteranceDefaultSpeechRate * 0.9
-        speaker.speak(u)
+        ForeignWordVoice.speak(w.word, language: details[w.book]?.summary.language)
     }
 }
 

@@ -69,6 +69,23 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.luminance
+import app.yuyue.design.YYSheetDragHandle
+import app.yuyue.reader.ColorSwatchStrip
+import app.yuyue.reader.WordVoice
+import app.yuyue.reader.swatchLabel
+import app.yuyue.speech.BookVoice
+import app.yuyue.speech.Voices
+import uniffi.yuyue_core.colorPalette
+
 @Composable
 private fun Toggle(on: Boolean, change: (Boolean) -> Unit, enabled: Boolean = true) {
     Switch(on, change, enabled = enabled, colors = SwitchDefaults.colors(checkedTrackColor = YY.tint.fill, checkedThumbColor = YY.c.card, uncheckedTrackColor = YY.c.inset, uncheckedBorderColor = YY.c.line))
@@ -85,19 +102,60 @@ private fun TwoLines(title: String, detail: String?, modifier: Modifier = Modifi
 // MARK: 外文
 
 /** 外文, as the Mac's: saying a word aloud, MDict dictionaries, 难词注释, and 生词 marks. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ForeignPage(core: uniffi.yuyue_core.YuyueCore) {
+    val context = LocalContext.current
+    val dark = YY.c.t1.luminance() > 0.5f
     var speak by rememberPref(ForeignPrefs.SPEAK, true)
+    var voiceId by rememberPref(ForeignPrefs.VOICE, "")
     var accent by rememberPref(ForeignPrefs.ACCENT, "en-GB")
     var mark by rememberPref(ForeignPrefs.MARK, true)
     var gloss by rememberPref(ForeignPrefs.GLOSS, true)
     var level by rememberPref(ForeignPrefs.LEVEL, 3)
     var glossVocab by rememberPref(ForeignPrefs.GLOSS_VOCAB, false)
+    var glossSizeKey by rememberPref(ForeignPrefs.GLOSS_SIZE, ForeignPrefs.GlossSize.MD.key)
+    var glossColor by rememberPref(ForeignPrefs.GLOSS_COLOR, "")
+    val glossSize = ForeignPrefs.GlossSize.of(glossSizeKey)
+    val palette = remember { colorPalette() }
+
+    var voiceSheetOpen by remember { mutableStateOf(false) }
+    var voiceLabel by remember { mutableStateOf(t("跟随朗读设置")) }
+    var followDetail by remember { mutableStateOf("") }
+    var voiceChoices by remember { mutableStateOf<List<BookVoice>>(emptyList()) }
+    var previewingKey by remember { mutableStateOf<String?>(null) }
+    var previewError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(voiceId, accent) {
+        withContext(Dispatchers.IO) {
+            voiceLabel = WordVoice.displayTitle(voiceId)
+            followDetail = WordVoice.followReadingDetail(accent)
+        }
+    }
+    LaunchedEffect(voiceSheetOpen, accent) {
+        if (voiceSheetOpen) {
+            voiceChoices = withContext(Dispatchers.IO) { Voices.all(accent) }
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { WordVoice.stop() }
+    }
+
     YYPage {
         SettingsLead(t("查词、MDict 词典、难词注释与生词"))
         YYLabel(t("查词"))
         YYGroup {
             row { YYRow(t("查词时自动发音"), trailing = { Toggle(speak, { speak = it }) }) }
+            row {
+                YYRow(
+                    title = t("查词发音音色"),
+                    value = voiceLabel,
+                    chevron = true,
+                ) {
+                    previewError = null
+                    voiceSheetOpen = true
+                }
+            }
             row {
                 YYRow(t("英文发音"), trailing = {
                     YYSegments(listOf("en-GB" to t("英音"), "en-US" to t("美音")), accent, { accent = it }, small = true, modifier = Modifier.widthIn(min = YY.s(110)))
@@ -123,13 +181,57 @@ fun ForeignPage(core: uniffi.yuyue_core.YuyueCore) {
             }
             row { YYRow(t("仅标注生词本中的词"), trailing = { Toggle(glossVocab, { glossVocab = it }, enabled = gloss) }) }
             row {
+                Column(Modifier.fillMaxWidth().padding(vertical = YY.s(8)), verticalArrangement = Arrangement.spacedBy(YY.s(6))) {
+                    Row {
+                        Text(t("注释大小"), style = YY.font(11.5f), color = YY.c.t1, modifier = Modifier.weight(1f).alignByBaseline())
+                        Text(t("调整单词上方释义文字的大小"), style = YY.font(10f), color = YY.c.t3, modifier = Modifier.alignByBaseline())
+                    }
+                    YYSegments(
+                        ForeignPrefs.GlossSize.entries.map { it.key to t(it.labelZh) },
+                        glossSize.key,
+                        { if (gloss) glossSizeKey = it },
+                        small = true,
+                        modifier = Modifier.fillMaxWidth().alpha(if (gloss) 1f else 0.5f),
+                    )
+                }
+            }
+            row {
+                Column(
+                    Modifier.fillMaxWidth().padding(vertical = YY.s(8)).alpha(if (gloss) 1f else 0.5f),
+                    verticalArrangement = Arrangement.spacedBy(YY.s(8)),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(YY.s(1))) {
+                            Text(t("注释颜色"), style = YY.font(11.5f), color = YY.c.t1)
+                            Text(t("自定义单词上方注释文字颜色，深色纸张自动适配亮度"), style = YY.font(10f), color = YY.c.t3)
+                        }
+                        Text(
+                            swatchLabel(glossColor.ifBlank { null }, palette),
+                            style = YY.font(10f, FontWeight.Medium),
+                            color = YY.c.t2,
+                        )
+                    }
+                    ColorSwatchStrip(
+                        selectedSpec = glossColor.ifBlank { null },
+                        allowAuto = true,
+                        dark = dark,
+                        onSelect = { picked -> if (gloss) glossColor = picked.orEmpty() },
+                    )
+                }
+            }
+            row {
+                val glossInk = ForeignPrefs.glossPreviewColor(glossColor, dark, YY.c.t2)
                 Column(Modifier.padding(vertical = YY.s(6))) {
                     Text(t("预览"), style = YY.font(10f), color = YY.c.t3)
                     Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.padding(top = YY.s(4))) {
                         val serif = FontFamily.Serif
                         Text("It is a truth universally ", style = YY.font(12f, family = serif), color = YY.c.t1)
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(t("公认"), style = YY.font(9f), color = if (gloss && !glossVocab && level <= 4) YY.c.t2 else YY.c.card.copy(alpha = 0f))
+                            Text(
+                                t("公认"),
+                                style = YY.font(9f * glossSize.previewScale),
+                                color = if (gloss && !glossVocab && level <= 4) glossInk else YY.c.card.copy(alpha = 0f),
+                            )
                             Text("acknowledged", style = YY.font(12f, family = serif), color = YY.c.t1)
                         }
                         Text(", that a…", style = YY.font(12f, family = serif), color = YY.c.t1, maxLines = 1)
@@ -154,6 +256,121 @@ fun ForeignPage(core: uniffi.yuyue_core.YuyueCore) {
             }
         }
         YYNote(t("「在学」生词在所有书中以虚线标出，标为「已掌握」后不再标记。"))
+    }
+
+    if (voiceSheetOpen) {
+        ModalBottomSheet(
+            onDismissRequest = {
+                WordVoice.stop()
+                previewingKey = null
+                voiceSheetOpen = false
+            },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = YY.c.bg,
+            dragHandle = { YYSheetDragHandle() },
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 520.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(t("查词发音音色"), style = YY.font(15f, FontWeight.SemiBold), color = YY.c.t1)
+                previewError?.takeIf { it.isNotBlank() }?.let { err ->
+                    Text(err, style = YY.font(11f), color = YY.c.danger)
+                }
+
+                @Composable
+                fun VoiceOptionRow(id: String, title: String, detail: String?) {
+                    val selected = voiceId.trim() == id
+                    val pKey = id.ifEmpty { "__follow__" }
+                    val playing = previewingKey == pKey
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                voiceId = id
+                                previewError = null
+                            }
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                title,
+                                style = YY.font(13f, if (selected) FontWeight.SemiBold else FontWeight.Normal),
+                                color = YY.c.t1,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            detail?.takeIf { it.isNotBlank() }?.let {
+                                Text(it, style = YY.font(11f), color = YY.c.t3, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        if (selected) {
+                            Icon(Icons.check, null, tint = YY.tint.accent, modifier = Modifier.size(16.dp))
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .background(YY.c.inset)
+                                .clickable {
+                                    if (playing) {
+                                        WordVoice.stop()
+                                        previewingKey = null
+                                    } else {
+                                        previewError = null
+                                        previewingKey = pKey
+                                        WordVoice.say(
+                                            context = context,
+                                            text = "acknowledged",
+                                            language = accent,
+                                            prefOverride = id,
+                                            onFinished = { if (previewingKey == pKey) previewingKey = null },
+                                            onError = { msg ->
+                                                if (previewingKey == pKey) previewingKey = null
+                                                previewError = msg
+                                            },
+                                        )
+                                    }
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                if (playing) Icons.stop else Icons.play,
+                                if (playing) t("停止") else t("试听"),
+                                tint = if (playing) YY.tint.accent else YY.c.t2,
+                                modifier = Modifier.size(13.dp),
+                            )
+                        }
+                    }
+                }
+
+                YYGroup {
+                    row { VoiceOptionRow("", t("跟随朗读设置"), followDetail) }
+                    row {
+                        VoiceOptionRow(
+                            ForeignPrefs.SYSTEM_VOICE_SENTINEL,
+                            t("系统自带语音"),
+                            if (accent == "en-US") t("美音 (en-US)") else t("英音 (en-GB)"),
+                        )
+                    }
+                }
+                if (voiceChoices.isNotEmpty()) {
+                    YYLabel(t("指定音色"))
+                    YYGroup {
+                        voiceChoices.forEach { v ->
+                            row { VoiceOptionRow(v.id, v.name, v.qualityName) }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

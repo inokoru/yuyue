@@ -67,6 +67,7 @@ internal sealed class CompanionFloatingWindow : Window
         {
             HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Stretch,
+            Language = UiTypography.ResolveWindowLanguageTag(),
         };
         RootGrid.PreviewKeyDown += OnRootKeyDown;
 
@@ -251,7 +252,9 @@ internal sealed class CompanionFloatingWindow : Window
     public void ApplyPaperTheme(Color paneBg, Color borderColor, bool dark, YYTint tint)
     {
         RootGrid.RequestedTheme = dark ? ElementTheme.Dark : ElementTheme.Light;
+        RootGrid.Language = UiTypography.ResolveWindowLanguageTag();
         ThemeHelper.ApplyControlThemeResources(RootGrid.Resources, dark, tint);
+        UiTypography.ApplyThemeFontResource(RootGrid.Resources);
         _surfaceBorder.Background = ThemeHelper.Brush(paneBg);
         _surfaceBorder.BorderBrush = ThemeHelper.Brush(borderColor);
 

@@ -177,7 +177,12 @@ export function drawGlosses(): void {
     document.documentElement.appendChild(glossLayer);
   }
   const rootCs = getComputedStyle(document.documentElement);
-  const probeKey = rootCs.getPropertyValue('--yy-size') + '|' + rootCs.getPropertyValue('--yy-font');
+  const probeKey =
+    rootCs.getPropertyValue('--yy-fs') +
+    '|' +
+    rootCs.getPropertyValue('--yy-font') +
+    '|' +
+    (document.documentElement.getAttribute('data-yy-gl-size') || '');
   let size = cachedGlossProbeKey === probeKey ? cachedGlossProbeSize : 0;
   if (!(size > 0)) {
     const probe = document.createElement('yy-gl');

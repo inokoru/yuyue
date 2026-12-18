@@ -2747,6 +2747,10 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
     private fun sendGlosses(page: SectionPage) {
         val section = page.section ?: return
         val g = glosser ?: return
+        val styleObj = org.json.JSONObject()
+            .put("glossSize", ForeignPrefs.glossSize.cssValue ?: org.json.JSONObject.NULL)
+            .put("glossColors", ForeignPrefs.glossColorsCss() ?: org.json.JSONObject.NULL)
+        page.call("yy.applySettings($styleObj)")
         if (glossesHidden) return page.call("yy.setGlosses(null)")
         val list = glossed[section]
         if (list == null) {

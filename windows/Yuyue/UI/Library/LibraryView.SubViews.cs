@@ -2241,6 +2241,33 @@ public sealed partial class LibraryView
                     Margin = new Thickness(0, 0, 0, 2),
                 }));
             }
+            string speakWordCap = w.Word;
+            string speakLangCap = booksById.TryGetValue(w.Book, out var speakBook) && !string.IsNullOrWhiteSpace(speakBook.Language)
+                ? speakBook.Language
+                : "en";
+            var speakBtn = new Button
+            {
+                Style = (Style)Application.Current.Resources["YYToolbarIconButtonStyle"],
+                Width = 26,
+                Height = 26,
+                Padding = new Thickness(0),
+                Content = YYIcons.Make("wave", 13, ThemeHelper.Brush(p.T2)),
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            ToolTipService.SetToolTip(speakBtn, L10n.T("朗读单词"));
+            speakBtn.Click += async (_, _) =>
+            {
+                try
+                {
+                    await Yuyue.Speech.AudioPlayer.SpeakForeignWordAsync(
+                        _library,
+                        speakWordCap,
+                        speakLangCap,
+                        onError: msg => DispatcherQueue?.TryEnqueue(() => ShowToast(msg)));
+                }
+                catch { }
+            };
+            headRow.Children.Add(speakBtn);
 
             var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, HorizontalAlignment = HorizontalAlignment.Right };
             Grid.SetColumn(actions, 1);

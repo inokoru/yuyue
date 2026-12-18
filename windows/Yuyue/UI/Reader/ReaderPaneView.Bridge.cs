@@ -342,6 +342,8 @@ public sealed partial class ReaderPaneView
             compress = !IsVertical && _settings.Compress,
             inkStyle = ColorRulesDialog.ReadHighlightCss(_settings.ReadHighlight),
             inkColors = ColorRulesDialog.InkColorsCss(_settings.ReadHighlightColor),
+            glossSize = ColorRulesDialog.GlossSizeCss(_library.Prefs.GlossSize),
+            glossColors = ColorRulesDialog.GlossColorsCss(_library.Prefs.GlossColor),
             motion = g.ReducedMotion ? "reduced" : "full",
             margin = g.Margin,
             marginShift = g.MarginShift,
@@ -2765,7 +2767,15 @@ public sealed partial class ReaderPaneView
 
     private async Task SpeakForeignWordSafeAsync(string word)
     {
-        try { await AudioPlayer.SpeakForeignWordAsync(_library, word, _detail.Summary.Language); }
+        try
+        {
+            await AudioPlayer.SpeakForeignWordAsync(
+                _library,
+                word,
+                _detail.Summary.Language,
+                onError: msg => DispatcherQueue?.TryEnqueue(() =>
+                    ShowReaderAlert(msg, "去设置", () => _ownerWindow.ShowSettings("foreign"), seconds: 6)));
+        }
         catch { }
     }
 

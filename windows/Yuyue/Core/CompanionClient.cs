@@ -199,6 +199,7 @@ public sealed class CompanionClient
     {
         Text,
         Bold,
+        BoldItalic,
         Italic,
         Code,
         Strike,
@@ -402,13 +403,17 @@ public sealed class CompanionClient
 
     private static string StripInlineMarkdownSimple(string line)
     {
-        string s = Regex.Replace(line, @"\*\*(.+?)\*\*", "$1");
+        string s = Regex.Replace(line, @"\*\*\*(.+?)\*\*\*", "$1");
+        s = Regex.Replace(s, @"\*\*(.+?)\*\*", "$1");
         s = Regex.Replace(s, @"__(.+?)__", "$1");
         s = Regex.Replace(s, @"`([^`\n]+)`", "$1");
         s = Regex.Replace(s, @"~~(.+?)~~", "$1");
         s = Regex.Replace(s, @"(?<!\*)\*(?!\s)(.+?)(?<!\s)\*(?!\*)", "$1");
         return s;
     }
+
+    private static bool IsAsciiWordChar(char ch) =>
+        (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_';
 
     /// <summary>
     /// 1:1 port of <c>BookCompanion.richSegments</c>: parses headings, bullets, blockquotes, bold (CJK-safe),
@@ -490,12 +495,68 @@ public sealed class CompanionClient
                 }
             }
 
-            // 2. Bold `**...**`
+            // 2a. Bold+Italic `***...***`
+            if (i + 2 < input.Length && input[i] == '*' && input[i + 1] == '*' && input[i + 2] == '*')
+            {
+                int innerStart = i + 3;
+                int close = input.IndexOf("***", innerStart, StringComparison.Ordinal);
+                if (close > innerStart)
+                {
+                    FlushPlain(i);
+                    string inner = input[innerStart..close];
+                    if (CitationRx.IsMatch(inner))
+                    {
+                        var sub = new List<CompanionRichSegment>();
+                        ParseInlineSegments(inner, sub);
+                        foreach (var seg in sub)
+                            output.Add(seg.Kind == CompanionRichKind.Text ? new CompanionRichSegment(CompanionRichKind.BoldItalic, seg.Text) : seg);
+                    }
+                    else
+                    {
+                        output.Add(new CompanionRichSegment(CompanionRichKind.BoldItalic, inner));
+                    }
+                    i = close + 3;
+                    plainStart = i;
+                    continue;
+                }
+            }
+
+            // 2b. Bold `**...**`
             if (i + 1 < input.Length && input[i] == '*' && input[i + 1] == '*')
             {
                 int innerStart = i + 2;
                 int close = input.IndexOf("**", innerStart, StringComparison.Ordinal);
                 if (close > innerStart)
+                {
+                    FlushPlain(i);
+                    string inner = input[innerStart..close];
+                    if (CitationRx.IsMatch(inner))
+                    {
+                        var sub = new List<CompanionRichSegment>();
+                        ParseInlineSegments(inner, sub);
+                        foreach (var seg in sub)
+                            output.Add(seg.Kind == CompanionRichKind.Text ? new CompanionRichSegment(CompanionRichKind.Bold, seg.Text) : seg);
+                    }
+                    else
+                    {
+                        output.Add(new CompanionRichSegment(CompanionRichKind.Bold, inner));
+                    }
+                    i = close + 2;
+                    plainStart = i;
+                    continue;
+                }
+            }
+
+            // 2c. Underscore bold `__...__` (skip ASCII snake_case identifiers)
+            if (i + 1 < input.Length && input[i] == '_' && input[i + 1] == '_'
+                && (i == 0 || !IsAsciiWordChar(input[i - 1])))
+            {
+                int innerStart = i + 2;
+                int close = input.IndexOf("__", innerStart, StringComparison.Ordinal);
+                if (close > innerStart
+                    && !char.IsWhiteSpace(input[innerStart])
+                    && !char.IsWhiteSpace(input[close - 1])
+                    && (close + 2 >= input.Length || !IsAsciiWordChar(input[close + 2])))
                 {
                     FlushPlain(i);
                     string inner = input[innerStart..close];

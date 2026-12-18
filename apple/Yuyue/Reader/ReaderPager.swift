@@ -1441,6 +1441,10 @@ final class ReaderPager: PlatformView {
 
     private func sendGlosses(to page: SectionPage) {
         guard let section = page.section, let glosser else { return }
+        page.call("yy.applySettings(s)", ["s": [
+            "glossSize": ForeignPrefs.glossSize.cssValue ?? NSNull(),
+            "glossColors": ForeignPrefs.glossColorsCSS ?? NSNull(),
+        ]])
         if glossesHidden { return page.call("yy.setGlosses(null)") }
         let list = glossed[section] ?? glosser(section)
         glossed[section] = list

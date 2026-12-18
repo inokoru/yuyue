@@ -44,6 +44,10 @@ export interface Settings {
   inkStyle?: string | null;
   /** Read-aloud highlight colours: `--yy-read-l:#…;--yy-read-d:#…;--yy-read-bg-l:…;--yy-read-bg-d:…` (null: paper default). */
   inkColors?: string | null;
+  /** Difficult-word gloss size: 'sm' | 'md' | 'lg' | 'xl' | 'xxl' (null: 'md'). */
+  glossSize?: string | null;
+  /** Difficult-word gloss colours: `--yy-gl-l:#…;--yy-gl-d:#…` (null: paper default). */
+  glossColors?: string | null;
 }
 
 type Kind = 'tri' | 'bool' | 'enum';
@@ -63,6 +67,7 @@ const ATTRS: { [k: string]: { attr: string; kind: Kind; values?: string[]; def: 
   einkGray: { attr: 'data-yy-eink-gray', kind: 'bool', def: '0' },
   tint: { attr: 'data-yy-tint', kind: 'enum', values: ['camel', 'sage', 'mist', 'blush', 'blue', 'ink', 'custom'], def: null },
   inkStyle: { attr: 'data-yy-ink-style', kind: 'enum', values: ['line', 'fill', 'sweep', 'focus'], def: null },
+  glossSize: { attr: 'data-yy-gl-size', kind: 'enum', values: ['sm', 'md', 'lg', 'xl', 'xxl'], def: null },
 };
 
 // [custom property, unit, template default (null: remove so the paper default applies)]
@@ -81,6 +86,7 @@ const VARS: { [k: string]: [string, string, string | null] } = {
 const PAPER_PROPS = ['--yy-p-bg', '--yy-p-ink', '--yy-p-ink-2', '--yy-p-line', '--yy-p-accent', '--yy-p-hl', '--yy-p-wave',
   '--yy-p-glass', '--yy-p-main', '--yy-p-on-main', '--yy-p-pa', 'color-scheme'];
 const INK_PROPS = ['--yy-read-l', '--yy-read-d', '--yy-read-bg-l', '--yy-read-bg-d'];
+const GLOSS_PROPS = ['--yy-gl-l', '--yy-gl-d'];
 const TINT_PROPS = [
   '--yy-tc-accent-l', '--yy-tc-accent-d',
   '--yy-tc-accent-soft-l', '--yy-tc-accent-soft-d',
@@ -133,6 +139,7 @@ export interface ApplyResult {
   changed: boolean;
   layoutChanged: boolean;
   inkChanged: boolean;
+  glossChanged: boolean;
 }
 
 const VISUAL_ONLY_ATTRS: ReadonlySet<string> = new Set([
@@ -143,6 +150,7 @@ const VISUAL_ONLY_ATTRS: ReadonlySet<string> = new Set([
   'einkGray',
   'tint',
   'inkStyle',
+  'glossSize',
 ]);
 const INK_ATTRS: ReadonlySet<string> = new Set(['motion', 'eink', 'inkStyle', 'writing']);
 
@@ -152,7 +160,8 @@ export function applyToRootDetailed(s: Settings): ApplyResult {
   let changed = false;
   let layoutChanged = false;
   let inkChanged = false;
-  const setAttr = (name: string, value: string | null, affectsLayout: boolean, affectsInk = false): void => {
+  let glossChanged = false;
+  const setAttr = (name: string, value: string | null, affectsLayout: boolean, affectsInk = false, affectsGloss = false): void => {
     const prev = root.getAttribute(name);
     if (prev === value) return;
     if (value == null) root.removeAttribute(name);
@@ -160,6 +169,7 @@ export function applyToRootDetailed(s: Settings): ApplyResult {
     changed = true;
     if (affectsLayout) layoutChanged = true;
     if (affectsInk) inkChanged = true;
+    if (affectsGloss) glossChanged = true;
   };
   const setVar = (name: string, value: string | null, affectsLayout: boolean, affectsInk = false): void => {
     if ((root.style.getPropertyValue(name).trim() || null) === value) return;
@@ -184,7 +194,7 @@ export function applyToRootDetailed(s: Settings): ApplyResult {
       const metricsChanged = paperMetricsGroup(prevPaper) !== paperMetricsGroup(value);
       setAttr(a.attr, value, metricsChanged, true);
     } else {
-      setAttr(a.attr, value, !VISUAL_ONLY_ATTRS.has(key), INK_ATTRS.has(key));
+      setAttr(a.attr, value, !VISUAL_ONLY_ATTRS.has(key), INK_ATTRS.has(key), key === 'glossSize');
     }
   }
 
@@ -238,6 +248,17 @@ export function applyToRootDetailed(s: Settings): ApplyResult {
     for (const name of INK_PROPS) setVar(name, own[name] || null, false, true);
   }
 
+  if ('glossColors' in src) {
+    const own: { [name: string]: string } = {};
+    for (const part of String(src.glossColors || '').split(';')) {
+      const i = part.indexOf(':');
+      const name = part.slice(0, i).trim();
+      const val = part.slice(i + 1).trim();
+      if (i > 0 && GLOSS_PROPS.indexOf(name) >= 0 && SAFE_CSS_COLOR.test(val)) own[name] = val;
+    }
+    for (const name of GLOSS_PROPS) setVar(name, own[name] || null, false, false);
+  }
+
   if ('tintStyle' in src) {
     const own: { [name: string]: string } = {};
     for (const part of String(src.tintStyle || '').split(';')) {
@@ -284,7 +305,7 @@ export function applyToRootDetailed(s: Settings): ApplyResult {
       setAttr('data-yy-font', '1', true);
     }
   }
-  return { changed, layoutChanged, inkChanged };
+  return { changed, layoutChanged, inkChanged, glossChanged };
 }
 
 /** Applies the settings to <html>. Returns true when anything changed. */

@@ -2158,6 +2158,8 @@ extension ReaderSettings {
             "compress": vertical ? false : compress,
             "inkStyle": js(readHighlight?.css),
             "inkColors": js(YYHexColor.inkColorsCSS(for: readHighlightColor)),
+            "glossSize": js(ForeignPrefs.glossSize.cssValue),
+            "glossColors": js(ForeignPrefs.glossColorsCSS),
         ]
     }
 

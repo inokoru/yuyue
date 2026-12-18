@@ -254,6 +254,56 @@ public static class ColorRulesDialog
         }
     }
 
+    public static string NormalizeGlossSize(string? size) => (size ?? "").Trim().ToLowerInvariant() switch
+    {
+        "sm" => "sm",
+        "lg" => "lg",
+        "xl" => "xl",
+        "xxl" => "xxl",
+        _ => "md",
+    };
+
+    public static string? GlossSizeCss(string? size)
+    {
+        string norm = NormalizeGlossSize(size);
+        return norm == "md" ? null : norm;
+    }
+
+    public static string GlossSizeLabel(string? size) => NormalizeGlossSize(size) switch
+    {
+        "sm" => L10n.T("偏小"),
+        "lg" => L10n.T("偏大"),
+        "xl" => L10n.T("大号"),
+        "xxl" => L10n.T("特大"),
+        _ => L10n.T("标准"),
+    };
+
+    public static double GlossPreviewFontSize(string? size) => NormalizeGlossSize(size) switch
+    {
+        "sm" => 9.0,
+        "lg" => 12.0,
+        "xl" => 13.5,
+        "xxl" => 15.0,
+        _ => 10.5,
+    };
+
+    public static string? GlossColorsCss(string? colorSpec)
+    {
+        if (string.IsNullOrWhiteSpace(colorSpec)) return null;
+        try
+        {
+            var pair = YuyueCoreMethods.ResolveColorPair(colorSpec.Trim(), null);
+            return $"--yy-gl-l:{pair.Light};--yy-gl-d:{pair.Dark}";
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public static Color ResolveGlossPreviewColor(string? colorSpec, bool dark, Color fallback) =>
+        ResolvePreviewInk(colorSpec, null, dark, fallback);
+
     private static Color WithAlpha(Color c, byte alpha) => Color.FromArgb(alpha, c.R, c.G, c.B);
 
     private static Color ResolvePreviewInk(string? spec, string? darkOverride, bool previewDark, Color autoFallback)
@@ -309,7 +359,7 @@ public static class ColorRulesDialog
     // 1. Shared Swatch Strip (Auto + 8 curated swatches + native ColorPicker)
     // =========================================================================
 
-    private static UIElement BuildColorSwatchStrip(
+    internal static UIElement BuildColorSwatchStrip(
         ColorSwatch[] palette,
         string? selected,
         bool allowAuto,

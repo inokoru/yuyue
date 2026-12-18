@@ -503,6 +503,8 @@ struct ForeignSample: View {
     @AppStorage(ForeignPrefs.glossKey) private var gloss = true
     @AppStorage(ForeignPrefs.levelKey) private var level = 3
     @AppStorage(ForeignPrefs.glossVocabKey) private var vocabOnly = false
+    @AppStorage(ForeignPrefs.glossSizeKey) private var glossSizeRaw = ForeignPrefs.GlossSize.md.rawValue
+    @AppStorage(ForeignPrefs.glossColorKey) private var glossColor = ""
     @AppStorage(ForeignPrefs.markKey) private var mark = true
 
     /// Word, meaning, the easiest list that has it, and whether it's in the 生词本.
@@ -526,15 +528,16 @@ struct ForeignSample: View {
     }
 
     var body: some View {
+        let gSize = ForeignPrefs.GlossSize(rawValue: glossSizeRaw) ?? .md
+        let glossInk = ForeignPrefs.glossPreviewColor(spec: glossColor, dark: paper.isDark, fallback: paper.ink2)
         VStack(alignment: .leading, spacing: 8) {
             WordFlow(lineSpacing: 5) {
                 ForEach(Array(Self.words.enumerated()), id: \.offset) { _, w in
                     let shown = gloss && w.1 != nil && (vocabOnly ? w.3 : w.2 >= level)
                     VStack(alignment: .leading, spacing: 0) {
                         Text(shown ? w.1! : " ")
-                            .font(.yy(size: 8.5))
-                            // As the book draws it (reader.css yy-gl): the paper's second ink.
-                            .foregroundStyle(paper.ink2)
+                            .font(.yy(size: gSize.previewPointSize(base: 8.5)))
+                            .foregroundStyle(glossInk)
                         Text(w.0)
                             .font(.custom("Georgia", size: 13))
                             .foregroundStyle(paper.ink)
@@ -555,7 +558,7 @@ struct ForeignSample: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(paper.bg, in: .rect(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(scheme == .dark ? Color.white.opacity(0.14) : YYColor.line, lineWidth: 0.5))
-            .animation(.snappy(duration: 0.2), value: "\(gloss)\(level)\(vocabOnly)\(mark)")
+            .animation(.snappy(duration: 0.2), value: "\(gloss)\(level)\(vocabOnly)\(mark)\(glossSizeRaw)\(glossColor)")
             Text(caption).font(.yy(size: 11)).foregroundStyle(YYColor.t3).fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -763,6 +766,9 @@ final class SettingsLog {
             if case .double(let d) = $0 { String(format: "%.1f×", d == 0 ? 1 : d) } else { "" }
         },
         ForeignPrefs.speakKey: Watched(title: String(localized: "查词时自动发音"), kind: .bool, standard: .bool(true)),
+        ForeignPrefs.voiceKey: Watched(title: String(localized: "查词发音音色"), kind: .string, standard: .string("")) {
+            if case .string(let s) = $0 { ForeignWordVoice.displayTitle(for: s) } else { "" }
+        },
         ForeignPrefs.accentKey: Watched(title: String(localized: "英文发音"), kind: .string, standard: .string(ForeignPrefs.Accent.british.rawValue)) {
             if case .string(let s) = $0 { s == ForeignPrefs.Accent.american.rawValue ? String(localized: "美音") : String(localized: "英音") } else { "" }
         },
@@ -772,6 +778,12 @@ final class SettingsLog {
             if case .int(let i) = $0 { ForeignPrefs.levels.first { Int($0.level) == i }?.name ?? "\(i)" } else { "" }
         },
         ForeignPrefs.glossVocabKey: Watched(title: String(localized: "只标生词本里的"), kind: .bool, standard: .bool(false)),
+        ForeignPrefs.glossSizeKey: Watched(title: String(localized: "注释大小"), kind: .string, standard: .string(ForeignPrefs.GlossSize.md.rawValue)) {
+            if case .string(let s) = $0 { (ForeignPrefs.GlossSize(rawValue: s) ?? .md).title } else { "" }
+        },
+        ForeignPrefs.glossColorKey: Watched(title: String(localized: "注释颜色"), kind: .string, standard: .string("")) {
+            if case .string(let s) = $0 { YYHexColor.swatchLabel(for: s.isEmpty ? nil : s, palette: colorPalette()) } else { "" }
+        },
     ]
 
     /// The page each preference is on, and how its value is drawn.
@@ -784,8 +796,9 @@ final class SettingsLog {
         ImmersivePrefs.marksKey: (.reading, .toggle), ImmersivePrefs.hintsKey: (.reading, .toggle), ImmersivePrefs.stillKey: (.reading, .toggle),
         "companion.provider": (.companion, nil),
         "player.rate": (.listening, nil), "player.voice.zh": (.listening, .voice), "player.voice.en": (.listening, .voice),
-        ForeignPrefs.speakKey: (.foreign, .toggle), ForeignPrefs.accentKey: (.foreign, nil), ForeignPrefs.markKey: (.foreign, .toggle),
+        ForeignPrefs.speakKey: (.foreign, .toggle), ForeignPrefs.voiceKey: (.foreign, .voice), ForeignPrefs.accentKey: (.foreign, nil), ForeignPrefs.markKey: (.foreign, .toggle),
         ForeignPrefs.glossKey: (.foreign, .toggle), ForeignPrefs.levelKey: (.foreign, nil), ForeignPrefs.glossVocabKey: (.foreign, .toggle),
+        ForeignPrefs.glossSizeKey: (.foreign, nil), ForeignPrefs.glossColorKey: (.foreign, nil),
     ]
 
     private static func raw(_ v: Value, _ w: Watched) -> String {

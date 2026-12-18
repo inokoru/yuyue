@@ -480,12 +480,82 @@ struct ForeignInspector: View {
 /// 设置 · 外文: looking a word up, MDict dictionaries, difficult-word glosses, and vocabulary marks.
 struct ForeignSettings: View {
     let library: Library
+    @Environment(\.colorScheme) private var scheme
     @AppStorage(ForeignPrefs.speakKey) private var speak = true
+    @AppStorage(ForeignPrefs.voiceKey) private var voiceID = ""
     @AppStorage(ForeignPrefs.accentKey) private var accent = ForeignPrefs.Accent.british
     @AppStorage(ForeignPrefs.markKey) private var mark = true
     @AppStorage(ForeignPrefs.glossKey) private var gloss = true
     @AppStorage(ForeignPrefs.levelKey) private var level = 3
     @AppStorage(ForeignPrefs.glossVocabKey) private var glossVocab = false
+    @AppStorage(ForeignPrefs.glossSizeKey) private var glossSizeRaw = ForeignPrefs.GlossSize.md.rawValue
+    @AppStorage(ForeignPrefs.glossColorKey) private var glossColor = ""
+    @State private var voicePreviewing = false
+    @State private var voiceError: String?
+    @State private var voiceTick = 0
+
+    private var glossSizeBinding: Binding<ForeignPrefs.GlossSize> {
+        Binding(
+            get: { ForeignPrefs.GlossSize(rawValue: glossSizeRaw) ?? .md },
+            set: { glossSizeRaw = $0.rawValue }
+        )
+    }
+
+    private var voiceDetailText: String {
+        let _ = voiceTick
+        if let voiceError, !voiceError.isEmpty { return voiceError }
+        let trimmed = voiceID.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            return ForeignWordVoice.followReadingDetail(for: accent.rawValue)
+        }
+        if trimmed == ForeignPrefs.systemVoiceSentinel {
+            return String(localized: "始终使用本机系统语音朗读单词")
+        }
+        return String(localized: "查词与生词本发声使用此音色")
+    }
+
+    private var voiceDropdownEntries: [YYPaperDropdownEntry] {
+        let _ = voiceTick
+        let trimmed = voiceID.trimmingCharacters(in: .whitespacesAndNewlines)
+        var entries: [YYPaperDropdownEntry] = [
+            .option(
+                id: "follow",
+                title: String(localized: "跟随朗读设置"),
+                detail: String(localized: "推荐"),
+                selected: trimmed.isEmpty
+            ) {
+                voiceID = ""
+                voiceError = nil
+            },
+            .option(
+                id: ForeignPrefs.systemVoiceSentinel,
+                title: String(localized: "系统自带语音"),
+                detail: accent == .american ? "en-US" : "en-GB",
+                selected: trimmed == ForeignPrefs.systemVoiceSentinel
+            ) {
+                voiceID = ForeignPrefs.systemVoiceSentinel
+                voiceError = nil
+            },
+        ]
+        let available = Voices.all(for: accent.rawValue)
+        if !available.isEmpty {
+            entries.append(.divider(id: "div-voices"))
+            for v in available {
+                entries.append(
+                    .option(
+                        id: "voice-\(v.id)",
+                        title: v.name,
+                        detail: v.qualityName,
+                        selected: trimmed == v.id
+                    ) {
+                        voiceID = v.id
+                        voiceError = nil
+                    }
+                )
+            }
+        }
+        return entries
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -498,7 +568,58 @@ struct ForeignSettings: View {
                 .settingsAnchor(.foreignSystemDict)
                 SettingsRow(String(localized: "查词时自动发音")) { SettingsSwitch(isOn: $speak) }
                     .settingsAnchor(.foreignAutoSpeak)
-                SettingsRow(String(localized: "英文发音"), stackWhenNarrow: true) {
+                SettingsRow(String(localized: "查词发音音色"), detail: voiceDetailText, stackWhenNarrow: true) {
+                    HStack(spacing: 6) {
+                        Button {
+                            if voicePreviewing {
+                                ForeignWordVoice.stop()
+                                voicePreviewing = false
+                            } else {
+                                voiceError = nil
+                                voicePreviewing = true
+                                ForeignWordVoice.speak("acknowledged", language: accent.rawValue, onFinished: {
+                                    voicePreviewing = false
+                                }, onError: { msg in
+                                    voicePreviewing = false
+                                    voiceError = msg
+                                })
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: voicePreviewing ? "stop.fill" : "play.fill")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                Text(voicePreviewing ? String(localized: "停止") : String(localized: "试听"))
+                                    .font(.yy(size: 11.5, weight: .medium))
+                            }
+                            .foregroundStyle(YYColor.t1)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5)
+                            .background(YYColor.inset, in: .capsule)
+                        }
+                        .buttonStyle(YYPressStyle(scale: 0.96))
+                        .fixedSize()
+
+                        YYPaperDropdown(entries: voiceDropdownEntries, align: .trailing, minWidth: 210, maxWidth: 280) {
+                            HStack(spacing: 5) {
+                                Text(ForeignWordVoice.displayTitle(for: voiceID))
+                                    .font(.yy(size: 12, weight: .medium))
+                                    .foregroundStyle(YYColor.t1)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 8.5, weight: .semibold))
+                                    .foregroundStyle(YYColor.t3)
+                            }
+                            .frame(maxWidth: 190, alignment: .trailing)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(YYColor.inset, in: .capsule)
+                        }
+                        .fixedSize()
+                    }
+                }
+                .settingsAnchor(.foreignVoice)
+                SettingsRow(String(localized: "英文发音"), detail: String(localized: "用于系统语音与免密钥在线语音的口音偏好"), stackWhenNarrow: true) {
                     YYSegments(items: [(ForeignPrefs.Accent.british, String(localized: "英音")), (.american, String(localized: "美音"))], selection: $accent, small: true)
                         .frame(width: 120)
                 }
@@ -522,8 +643,39 @@ struct ForeignSettings: View {
                 SettingsRow(String(localized: "仅标注生词本中的词")) { SettingsSwitch(isOn: $glossVocab) }
                     .disabled(!gloss)
                     .settingsAnchor(.foreignGlossVocabOnly)
+                SettingsRow(String(localized: "注释大小"), detail: String(localized: "调整单词上方释义文字的大小"), stackWhenNarrow: true) {
+                    YYSegments(items: ForeignPrefs.GlossSize.allCases.map { ($0, $0.title) }, selection: glossSizeBinding, small: true)
+                        .frame(minWidth: 230, idealWidth: 250, maxWidth: 260)
+                }
+                .disabled(!gloss)
+                .settingsAnchor(.foreignGlossSize)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .firstTextBaseline) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("注释颜色").font(.yy(size: 13)).foregroundStyle(YYColor.t1)
+                            Text("自定义单词上方注释文字颜色，深色纸张自动适配亮度")
+                                .font(.yy(size: 11)).foregroundStyle(YYColor.t3)
+                        }
+                        Spacer(minLength: 8)
+                        Text(YYHexColor.swatchLabel(for: glossColor.isEmpty ? nil : glossColor, palette: colorPalette()))
+                            .font(.yy(size: 11, weight: .medium))
+                            .foregroundStyle(YYColor.t2)
+                    }
+                    ColorSwatchStrip(
+                        selectedSpec: glossColor.isEmpty ? nil : glossColor,
+                        allowAuto: true,
+                        dark: scheme == .dark
+                    ) { picked in
+                        glossColor = picked ?? ""
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .disabled(!gloss)
+                .opacity(gloss ? 1 : 0.45)
+                .settingsAnchor(.foreignGlossColor)
             }
-            .onChange(of: "\(gloss)\(level)\(glossVocab)") { NotificationCenter.default.post(name: .vocabChanged, object: nil) }
+            .onChange(of: "\(gloss)\(level)\(glossVocab)\(glossSizeRaw)\(glossColor)") { NotificationCenter.default.post(name: .vocabChanged, object: nil) }
             SettingsHeading(String(localized: "生词"))
             SettingsCard {
                 SettingsRow(String(localized: "在书中标记生词"), detail: String(localized: "「在学」生词在所有书中以虚线标出，标为「已掌握」后不再标记")) {
@@ -533,6 +685,15 @@ struct ForeignSettings: View {
             }
             .onChange(of: mark) { NotificationCenter.default.post(name: .vocabChanged, object: nil) }
             Spacer(minLength: 0)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: Player.voicePreferenceChanged)) { _ in voiceTick &+= 1 }
+        .onReceive(NotificationCenter.default.publisher(for: KokoroModel.ready)) { _ in voiceTick &+= 1 }
+        .onReceive(NotificationCenter.default.publisher(for: LiveVoiceModel.ready)) { _ in voiceTick &+= 1 }
+        .onDisappear {
+            if voicePreviewing {
+                ForeignWordVoice.stop()
+                voicePreviewing = false
+            }
         }
     }
 

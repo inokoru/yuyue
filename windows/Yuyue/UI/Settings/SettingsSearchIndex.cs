@@ -46,8 +46,8 @@ public static class SettingsSearchIndex
         new("reading", "阅读", "替换规则", "按词句或正则净化正文，或只改朗读读音（支持导入 JSON）", "replace rules purify regex speech pronunciation legado 替换 规则 净化 正则 朗读 读音 导入"),
 
         // 外文
-        new("foreign", "外文", "点词查词与自动发音", "内置简明英汉词典，支持查词自动发音与英音/美音口音切换", "lookup dictionary english ecdict speak accent uk us 查词 外文 词典 发音 口音 英音 美音"),
-        new("foreign", "外文", "难词行间释义与生词标记", "按四级/六级/考研/雅思/GRE 自动显示词义提示", "gloss vocab cet4 cet6 gre 生词 释义 行间"),
+        new("foreign", "外文", "点词查词、发音音色与口音", "内置简明英汉词典，支持查词自动发音、跟随朗读音色或自选查词音色与英音/美音口音切换", "lookup dictionary english ecdict speak voice tts accent uk us 查词 外文 词典 发音 音色 声音 朗读 口音 英音 美音"),
+        new("foreign", "外文", "难词行间释义、大小与颜色", "按四级/六级/考研/雅思/GRE 显示释义，支持自定义注释大小（偏小至特大）与注释颜色", "gloss vocab cet4 cet6 gre size color 生词 释义 行间 注释 大小 字号 颜色 配色"),
         new("foreign", "外文", "MDict 词典", "导入、启用或排序离线 .mdx 词典", "mdict mdx 离线词典"),
 
         // 工具

@@ -1002,3 +1002,62 @@ test('fine adjustments and compare keep the reading anchor and clear temporary g
   await expect(page.locator('#yy-spacing-guide')).toHaveCount(0);
   expect(await currentPage(page)).toBe(5);
 });
+
+test('glossSize and glossColors customize difficult-word glosses across light, dark, and e-ink without relayout', async ({ page }) => {
+  await open(page, 'pride/s/4.html', { paper: 'sage' });
+  await page.evaluate(() => {
+    (window as any).yy.setGlosses([
+      { form: 'acknowledged', gloss: '公认' },
+      { form: 'possession', gloss: '拥有' },
+    ]);
+  });
+  await expect(page.locator('yy-gl').first()).toBeVisible();
+  const readGloss = () => page.evaluate(() => {
+    const el = document.querySelector('yy-gl') as HTMLElement | null;
+    if (!el) return null;
+    const cs = getComputedStyle(el);
+    return {
+      attr: document.documentElement.getAttribute('data-yy-gl-size'),
+      fontSize: parseFloat(cs.fontSize),
+      color: cs.color,
+      top: parseFloat(el.style.top),
+      evil: document.documentElement.style.getPropertyValue('--yy-evil').trim(),
+    };
+  });
+
+  const base = await readGloss();
+  expect(base).not.toBeNull();
+  expect(base!.attr).toBeNull();
+
+  await clearMessages(page);
+  await apply(page, {
+    glossSize: 'xxl',
+    glossColors: '--yy-gl-l:#1F5CC4;--yy-gl-d:#7BB6FA;--yy-evil:url(x)',
+  });
+  expect((await messages(page, 'layout')).length).toBe(0);
+  const large = await readGloss();
+  expect(large!.attr).toBe('xxl');
+  expect(large!.fontSize).toBeGreaterThan(base!.fontSize + 2);
+  expect(large!.top).toBeLessThan(base!.top);
+  expect(large!.color).toBe('rgb(31, 92, 196)');
+  expect(large!.evil).toBe('');
+
+  await apply(page, { paper: 'kaminight' });
+  const dark = await readGloss();
+  expect(dark!.color).toBe('rgb(123, 182, 250)');
+
+  await apply(page, { paper: 'eink' });
+  const einkPaper = await readGloss();
+  expect(einkPaper!.color).toBe('rgb(51, 51, 51)');
+
+  await apply(page, { paper: 'sage', eink: true });
+  const einkMode = await readGloss();
+  expect(einkMode!.color).toBe('rgb(34, 34, 34)');
+
+  await apply(page, { eink: false, glossSize: null, glossColors: null });
+  const reset = await readGloss();
+  expect(reset!.attr).toBeNull();
+  expect(reset!.fontSize).toBeCloseTo(base!.fontSize, 1);
+  expect(reset!.color).toBe(base!.color);
+});
+
