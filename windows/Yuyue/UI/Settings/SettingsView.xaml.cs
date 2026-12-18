@@ -930,6 +930,7 @@ public sealed partial class SettingsView : UserControl, ITabContent
         [nameof(DevicePrefs.CompanionQuickPrompts)] = "书伴常用提问",
         [nameof(DevicePrefs.CompanionGlobalPrompt)] = "书伴全局提示词",
         [nameof(DevicePrefs.CompanionSelectionAction)] = "划词问书伴默认行为",
+        [nameof(DevicePrefs.CompanionIncludeNotes)] = "书伴查阅划线与想法",
         [nameof(DevicePrefs.SyncMethod)] = "同步方式",
         [nameof(DevicePrefs.WebDavUrl)] = "WebDAV 地址",
         [nameof(DevicePrefs.WebDavUser)] = "WebDAV 账号",

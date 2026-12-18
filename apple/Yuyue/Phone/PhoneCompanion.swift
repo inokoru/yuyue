@@ -244,6 +244,7 @@ struct PhoneCompanion: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: CompanionPrompts.changed)) { _ in
             promptTick &+= 1
+            companion.refreshIncludeNotes()
         }
         .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification, object: UserDefaults.standard).receive(on: RunLoop.main)) { _ in
             let next = CompanionFocus.defaultsFingerprint()
@@ -292,6 +293,15 @@ struct PhoneCompanion: View {
                         companion.selectScope(.whole)
                     } label: {
                         Label(String(localized: "本书总是查全书（可能剧透）"), systemImage: companion.scope == .whole ? "checkmark" : "book")
+                    }
+                    Divider()
+                    Button {
+                        companion.setIncludeNotes(!companion.includeNotes)
+                    } label: {
+                        Label(
+                            String(localized: "查阅我的划线与想法"),
+                            systemImage: companion.includeNotes ? "checkmark" : "pencil.and.outline"
+                        )
                     }
                     if companion.scope == .read, let sum = summary, sum.coveredSections > 0 {
                         Divider()
@@ -456,6 +466,23 @@ struct PhoneCompanion: View {
                             .foregroundStyle(YYColor.t1)
                             .lineSpacing(4)
                             .lineLimit(5)
+                    }
+                    if let note = preview.noteText, !note.isEmpty {
+                        HStack(alignment: .top, spacing: 6) {
+                            Image(systemName: "pencil.line")
+                                .font(.yy(size: 11, weight: .semibold))
+                                .foregroundStyle(tint.accent)
+                                .padding(.top, 2)
+                            Text(String(localized: "你的想法：\(note)"))
+                                .font(.yy(size: 12))
+                                .foregroundStyle(YYColor.t2)
+                                .lineSpacing(3)
+                                .lineLimit(4)
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 7)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(YYColor.inset, in: .rect(cornerRadius: 8))
                     }
                 }
                 .padding(10)
@@ -1158,6 +1185,7 @@ struct PhoneCompanion: View {
         if let ranges = context.coveredRanges, !ranges.isEmpty { detailParts.append(ranges) }
         if let calls = context.toolCallsUsed, calls > 0 { detailParts.append(String(localized: "翻书 \(calls) 次")) }
         if context.excerptCount > 0 { detailParts.append(String(localized: "原文 \(context.excerptCount) 段 / \(context.excerptChars) 字")) }
+        if let notes = context.noteCount, notes > 0 { detailParts.append(String(localized: "含想法 \(notes) 条")) }
         if context.quoteChars > 0 { detailParts.append(String(localized: "选文 \(context.quoteChars) 字")) }
         if context.historyTurns > 0 { detailParts.append(String(localized: "对话历史 \(context.historyTurns) 轮")) }
         if context.hasGlobalPrompt { detailParts.append(String(localized: "已附全局提示词")) }
@@ -1203,7 +1231,11 @@ struct PhoneCompanion: View {
                                         section: ex.section,
                                         sentence: ex.sentence,
                                         page: ex.page,
-                                        later: ex.later
+                                        later: ex.later,
+                                        sectionLabel: ex.chapter,
+                                        quoteText: ex.text,
+                                        markID: ex.markID,
+                                        noteText: ex.noteText
                                     ))
                                 } label: {
                                     VStack(alignment: .leading, spacing: 3) {
@@ -1234,6 +1266,13 @@ struct PhoneCompanion: View {
                                             .foregroundStyle(YYColor.t3)
                                             .lineLimit(2)
                                             .multilineTextAlignment(.leading)
+                                        if let note = ex.noteText, !note.isEmpty {
+                                            Text(String(localized: "想法：\(note)"))
+                                                .font(.yy(size: 11))
+                                                .foregroundStyle(tint.accent)
+                                                .lineLimit(2)
+                                                .multilineTextAlignment(.leading)
+                                        }
                                     }
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 7)
@@ -1701,7 +1740,7 @@ struct PhoneCompanion: View {
                 }
             }
             if companion.needsCloudDisclosure {
-                Text(String(localized: "首次使用云端模型说明：发送时会将问题、当前对话记录和本轮引用的原文片段发给所选服务商。"))
+                Text(String(localized: "首次使用云端模型说明：发送时会将问题、当前对话记录、本轮引用的原文片段及获准查阅的划线与想法发给所选服务商。"))
                     .font(.yy(size: 11))
                     .foregroundStyle(YYColor.t3)
                     .padding(.horizontal, 4)
@@ -1835,7 +1874,7 @@ struct PhoneCompanion: View {
     private func executeCommand(_ command: CompanionCommand, argument: String) {
         let arg = argument.trimmingCharacters(in: .whitespacesAndNewlines)
         switch command.action {
-        case .recap, .chapter, .characters, .explain, .quote, .quiz, .custom:
+        case .recap, .chapter, .characters, .explain, .quote, .quiz, .notes, .custom:
             guard !companion.busy else { return }
             if let q = command.question(argument: arg, hasQuote: model.companionQuote != nil, chapterTitle: model.chapterTitle) {
                 slashManualOpen = false

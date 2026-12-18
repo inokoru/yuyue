@@ -514,6 +514,111 @@ struct BookCompanionRedesignTests {
         #expect(CompanionMention.activeQuery(in: "user@example") == nil)
     }
 
+    @MainActor
+    @Test func `BookCompanion searches reader thoughts via search_notes tool and surfaces noteText on cited sources`() async throws {
+        let (core, dir) = try Self.makeTempCore("search-notes")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let bookPath = Self.repoRoot().appending(path: "fixtures/companion/novel-sample.txt").path
+        let book = try core.importBook(path: bookPath)
+        let here = Position(section: 1, sentence: 2)
+        _ = try core.confirmReadUpTo(bookId: book.id, position: here, uiLang: "zh")
+
+        let s0 = try core.sentences(bookId: book.id, section: 0)
+        let mark = try core.addMark(
+            book: book.id,
+            section: 0,
+            start: TextPoint(sentence: 1, offset: 0),
+            end: TextPoint(sentence: 1, offset: UInt32((s0[1] as NSString).length)),
+            text: s0[1],
+            style: .yellow,
+            note: "这把铜钥匙一定是后续剧情的关键伏笔。"
+        )
+        let s2 = try core.sentences(bookId: book.id, section: 2)
+        _ = try core.addMark(
+            book: book.id,
+            section: 2,
+            start: TextPoint(sentence: 1, offset: 0),
+            end: TextPoint(sentence: 1, offset: UInt32((s2[1] as NSString).length)),
+            text: s2[1],
+            style: .pink,
+            note: "CANARY_UNREAD_APPLE_THOUGHT"
+        )
+
+        final class Box: @unchecked Sendable {
+            var round = 0
+            var sawSearchNotesTool = false
+        }
+        let box = Box()
+
+        let transport: Companion.ChatTurnTransport = { _, messages, tools, _, _ in
+            for m in messages {
+                #expect(!m.content.contains("CANARY_UNREAD_APPLE_THOUGHT"))
+            }
+            box.round += 1
+            if box.round == 1 {
+                box.sawSearchNotesTool = tools.contains(where: { $0.name == "search_notes" })
+                return CompanionTurnStepResult(
+                    text: "",
+                    toolCalls: [CompanionToolCall(callID: "sn1", name: "search_notes", argumentsJSON: #"{"query":"伏笔"}"#)],
+                    finishReason: "tool_calls",
+                    inputTokens: 100, outputTokens: 20, cachedTokens: 0, estimated: false
+                )
+            }
+            let toolMsg = try #require(messages.last(where: { $0.role == .tool }))
+            let json = try JSONSerialization.jsonObject(with: Data(toolMsg.content.utf8)) as? [String: Any]
+            let notes = try #require(json?["notes"] as? [[String: Any]])
+            let eid = try #require(notes.first?["evidenceId"] as? String)
+            return CompanionTurnStepResult(
+                text: "你在前文写过关于关键伏笔的想法 [\(eid)]。",
+                toolCalls: [],
+                finishReason: "stop",
+                inputTokens: 140, outputTokens: 32, cachedTokens: 0, estimated: false
+            )
+        }
+
+        let answer = try await BookCompanion.executeTurn(
+            core: core,
+            config: Self.testConfig(),
+            makeRequest: { cap in
+                CompanionTurnRequest(
+                    bookId: book.id,
+                    attemptId: "apple-notes-1",
+                    question: "我之前关于伏笔写过什么想法？",
+                    actionKind: "notes",
+                    scope: .readOnly,
+                    capability: cap,
+                    selectionSpan: nil,
+                    selectionText: nil,
+                    anchor: here,
+                    strictTextOnlyInherited: false,
+                    priorTurns: [],
+                    uiLang: "zh",
+                    globalPrompt: nil,
+                    contextCharBudget: nil,
+                    isCloudModel: true,
+                    retryOfTurnId: nil,
+                    anchorMarkId: nil,
+                    includeNotes: true
+                )
+            },
+            initialCapability: .toolCalling,
+            detail: nil,
+            estimatePage: { _, _ in nil },
+            here: here,
+            transport: transport
+        )
+
+        #expect(box.sawSearchNotesTool)
+        #expect(answer.sources[1]?.markID == mark.id)
+        #expect(answer.sources[1]?.noteText?.contains("关键伏笔") == true)
+        #expect(answer.context?.noteCount == 1)
+
+        let parsedNotes = try #require(CompanionCommand.parse("/notes 铜钥匙"))
+        #expect(parsedNotes.command.action == .notes)
+        #expect(parsedNotes.argument == "铜钥匙")
+    }
+
     #if os(macOS)
     @Test func `CompanionGeometry clamps floating, sidebar, rubber-band, and 8-direction resize bounds`() {
         let container = CGSize(width: 1100, height: 760)

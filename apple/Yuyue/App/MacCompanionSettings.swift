@@ -1793,6 +1793,7 @@ struct CompanionQuickPromptsSection: View {
     @State private var items = CompanionPrompts.items
     @State private var globalPrompt = CompanionPrompts.globalPrompt
     @State private var selectionAction = CompanionPrompts.selectionAction
+    @State private var includeNotes = CompanionPrompts.includeNotes
     private var focus: CompanionFocus { .shared }
     private let tint = YYTint.standard
 
@@ -1857,6 +1858,22 @@ struct CompanionQuickPromptsSection: View {
                 .fixedSize()
             }
             .settingsAnchor(.companionSelectionAction)
+
+            SettingsRow(
+                String(localized: "查阅我的划线与想法"),
+                detail: String(localized: "允许书伴在已授权阅读范围内自动检索你写下的想法与划线")
+            ) {
+                Toggle("", isOn: Binding(
+                    get: { includeNotes },
+                    set: { next in
+                        includeNotes = next
+                        CompanionPrompts.includeNotes = next
+                    }
+                ))
+                .labelsHidden()
+                .toggleStyle(.switch)
+            }
+            .settingsAnchor(.companionIncludeNotes)
         }
         SettingsNote(String(localized: "全局提示词会自动附在每次书伴对话的系统指令后，不占聊天气泡版面。"))
 
@@ -1905,6 +1922,7 @@ struct CompanionQuickPromptsSection: View {
                 items = CompanionPrompts.items
                 globalPrompt = CompanionPrompts.globalPrompt
                 selectionAction = CompanionPrompts.selectionAction
+                includeNotes = CompanionPrompts.includeNotes
                 focus.tick &+= 1
             }
         #else
@@ -1981,6 +1999,25 @@ struct CompanionQuickPromptsSection: View {
                 }
             }
             .padding(.vertical, YYUI.s(9))
+
+            Toggle(isOn: Binding(
+                get: { includeNotes },
+                set: { next in
+                    includeNotes = next
+                    CompanionPrompts.includeNotes = next
+                }
+            )) {
+                VStack(alignment: .leading, spacing: YYUI.s(2)) {
+                    Text(String(localized: "查阅我的划线与想法"))
+                        .font(YYUI.font(11.5, .medium))
+                        .foregroundStyle(YYColor.t1)
+                    Text(String(localized: "允许书伴在已授权阅读范围内自动检索你的想法与划线"))
+                        .font(YYUI.font(10))
+                        .foregroundStyle(YYColor.t3)
+                }
+            }
+            .tint(tint.accent)
+            .padding(.vertical, YYUI.s(8))
         }
         YYNote(String(localized: "全局提示词会自动附在每次书伴对话的系统指令后，不占聊天气泡版面。"))
 
@@ -2054,6 +2091,7 @@ struct CompanionQuickPromptsSection: View {
                 items = CompanionPrompts.items
                 globalPrompt = CompanionPrompts.globalPrompt
                 selectionAction = CompanionPrompts.selectionAction
+                includeNotes = CompanionPrompts.includeNotes
                 focus.tick &+= 1
             }
         #endif

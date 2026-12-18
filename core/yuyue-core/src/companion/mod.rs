@@ -5,6 +5,7 @@
 
 pub mod coverage;
 pub mod index;
+pub mod notes;
 pub mod prompt;
 pub mod providers;
 pub mod research;

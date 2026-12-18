@@ -117,6 +117,7 @@ private fun CompanionQuickPromptsSection() {
     val items = remember(promptVersion) { CompanionPrompts.items }
     val globalPrompt = remember(promptVersion) { CompanionPrompts.globalPrompt }
     val selectionAction = remember(promptVersion) { CompanionPrompts.selectionAction }
+    val includeNotes = remember(promptVersion) { CompanionPrompts.includeNotes }
     val isDefault = remember(items) { items == CompanionPrompts.defaults }
     var editingID by remember { mutableStateOf<String?>(null) }
     var editingGlobalPrompt by remember { mutableStateOf(false) }
@@ -169,6 +170,15 @@ private fun CompanionQuickPromptsSection() {
                     )
                 }
                 Icon(Icons.chevronRight, null, tint = YY.c.t3, modifier = Modifier.size(YY.s(12)))
+            }
+        }
+        row {
+            app.yuyue.me.DetailSwitch(
+                t("查阅我的划线与想法"),
+                t("允许书伴在已授权阅读范围内自动检索你写下的想法与划线"),
+                includeNotes,
+            ) { next ->
+                CompanionPrompts.includeNotes = next
             }
         }
     }

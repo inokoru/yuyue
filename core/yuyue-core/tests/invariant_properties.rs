@@ -728,6 +728,8 @@ fn counterexample_companion_cjk_search_returns_canonical_span_and_forward_skips_
             context_char_budget: None,
             is_cloud_model: true,
             retry_of_turn_id: None,
+            anchor_mark_id: None,
+            include_notes: true,
         })
         .unwrap();
     let hit = core

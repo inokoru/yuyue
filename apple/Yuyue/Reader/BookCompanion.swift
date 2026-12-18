@@ -43,6 +43,8 @@ final class BookCompanion {
         var quoteText: String? = nil
         var bookID: String? = nil
         var bookTitle: String? = nil
+        var markID: String? = nil
+        var noteText: String? = nil
 
         nonisolated var textSpan: TextSpan? {
             guard let s0 = startSentence, let o0 = startOffset, let s1 = endSentence, let o1 = endOffset else { return nil }
@@ -63,6 +65,8 @@ final class BookCompanion {
         let chapter: String?
         let text: String
         var later: Bool? = nil
+        var markID: String? = nil
+        var noteText: String? = nil
     }
 
     struct ContextInfo: Codable, Equatable, Sendable {
@@ -82,6 +86,7 @@ final class BookCompanion {
         var toolCallsUsed: Int? = nil
         var coverageNote: String? = nil
         var strictTextOnly: Bool? = nil
+        var noteCount: Int? = nil
 
         var totalInputTokens: Int { inputTokens + cachedTokens }
     }
@@ -166,6 +171,8 @@ final class BookCompanion {
     private(set) var coverageSummary: ReadCoverageSummary?
     /// Strict text-only requirement ("只据原文"), independent of scope and inherited by follow-ups.
     private(set) var strictTextOnly: Bool = false
+    /// Whether 书伴 is allowed to read/search this reader's highlights and written thoughts.
+    private(set) var includeNotes: Bool = CompanionPrompts.includeNotes
 
     @ObservationIgnored weak var model: ReaderModel?
     @ObservationIgnored private var asking: Task<Void, Never>?
@@ -194,9 +201,19 @@ final class BookCompanion {
 
     /// Loads the saved scope at open. The companion panel requests coverage when shown.
     func loadBookState() {
+        includeNotes = CompanionPrompts.includeNotes
         guard let model else { return }
         let whole = (try? model.core.companionWholeBook(bookId: model.bookID)) ?? false
         scope = whole ? .whole : .read
+    }
+
+    func refreshIncludeNotes() {
+        includeNotes = CompanionPrompts.includeNotes
+    }
+
+    func setIncludeNotes(_ enabled: Bool) {
+        CompanionPrompts.includeNotes = enabled
+        includeNotes = enabled
     }
 
     @ObservationIgnored private var coverageRefreshEpoch = 0
@@ -516,7 +533,9 @@ final class BookCompanion {
                             globalPrompt: globalPrompt.isEmpty ? nil : globalPrompt,
                             contextCharBudget: config.provider.group == .local ? 1600 : nil,
                             isCloudModel: config.provider.isPaidCloud,
-                            retryOfTurnId: retryOfTurnID
+                            retryOfTurnId: retryOfTurnID,
+                            anchorMarkId: resolvedAnchor?.markID,
+                            includeNotes: CompanionPrompts.includeNotes
                         )
                     }
                     outcome = try await Self.executeTurn(
@@ -854,7 +873,9 @@ final class BookCompanion {
                     endSentence: ev.span.end.sentence,
                     endOffset: ev.span.end.offset,
                     sectionLabel: ev.sectionLabel,
-                    quoteText: ev.text
+                    quoteText: ev.text,
+                    markID: ev.markId,
+                    noteText: ev.noteText
                 )
             }
 
@@ -867,10 +888,13 @@ final class BookCompanion {
                     page: estimatePage(ev.span.section, Int(ev.span.start.sentence)),
                     chapter: ev.sectionLabel,
                     text: ev.text,
-                    later: later ? true : nil
+                    later: later ? true : nil,
+                    markID: ev.markId,
+                    noteText: ev.noteText
                 )
             }
 
+            let noteCount = sentExcerpts.filter { !($0.noteText?.isEmpty ?? true) }.count
             let ctx = ContextInfo(
                 scope: plan.scopeLabel,
                 queryKind: Self.routeTag(plan.route),
@@ -887,7 +911,8 @@ final class BookCompanion {
                 coveredRanges: plan.coveredRangesSummary,
                 toolCallsUsed: Int(report.toolCallsUsed),
                 coverageNote: report.coverageNote,
-                strictTextOnly: plan.strictTextOnly
+                strictTextOnly: plan.strictTextOnly,
+                noteCount: noteCount > 0 ? noteCount : nil
             )
 
             return Answer(
@@ -1197,6 +1222,7 @@ final class BookCompanion {
         case .explain: "explain"
         case .quote: "quote"
         case .quiz: "quiz"
+        case .notes: "notes"
         case .custom: "custom"
         default: nil
         }
@@ -1773,6 +1799,7 @@ nonisolated enum CompanionPrompts {
     static let key = "companion.customPrompts"
     static let globalPromptKey = "companion.globalPrompt"
     static let selectionActionKey = "companion.selectionAction"
+    static let includeNotesKey = "companion.includeNotes"
     static let selectionActionExplain = "explain"
     static let selectionActionPromptPrefix = "prompt:"
 
@@ -1784,7 +1811,7 @@ nonisolated enum CompanionPrompts {
     static let changed = Notification.Name("yuyue.companionPromptsChanged")
 
     static let reservedCommands: Set<String> = [
-        "recap", "chapter", "characters", "explain", "quote", "quiz",
+        "recap", "chapter", "characters", "explain", "quote", "quiz", "notes",
         "read", "whole", "model", "clear", "settings",
     ]
 
@@ -1834,6 +1861,18 @@ nonisolated enum CompanionPrompts {
             } else {
                 UserDefaults.standard.set(clean, forKey: selectionActionKey)
             }
+            NotificationCenter.default.post(name: changed, object: nil)
+        }
+    }
+
+    /// Whether 书伴 is allowed to automatically search and read the reader's authorized highlights and thoughts (default: on).
+    static var includeNotes: Bool {
+        get {
+            guard UserDefaults.standard.object(forKey: includeNotesKey) != nil else { return true }
+            return UserDefaults.standard.bool(forKey: includeNotesKey)
+        }
+        set {
+            UserDefaults.standard.set(newValue, forKey: includeNotesKey)
             NotificationCenter.default.post(name: changed, object: nil)
         }
     }
@@ -2035,6 +2074,7 @@ nonisolated struct CompanionCommand: Identifiable, Hashable, Sendable {
         case explain
         case quote
         case quiz
+        case notes
         case custom(String)
         case scope(BookCompanion.Scope)
         case model
@@ -2129,6 +2169,17 @@ nonisolated struct CompanionCommand: Identifiable, Hashable, Sendable {
                 action: .quiz,
                 takesArgument: true,
                 keywords: ["考考我", "测验", "提问", "思考", "test"]
+            ),
+            CompanionCommand(
+                id: "notes",
+                name: "notes",
+                title: String(localized: "我的想法"),
+                subtitle: String(localized: "检索并梳理我在本书写过的想法与划线"),
+                icon: "pencil.and.outline",
+                category: .ask,
+                action: .notes,
+                takesArgument: true,
+                keywords: ["想法", "笔记", "批注", "划线", "notes", "thoughts", "annotations"]
             ),
         ] + customCommands(from: CompanionPrompts.items) + [
             CompanionCommand(
@@ -2280,6 +2331,9 @@ nonisolated struct CompanionCommand: Identifiable, Hashable, Sendable {
         case .quiz:
             if !arg.isEmpty { return String(localized: "围绕「\(arg)」，根据我已读的内容出两道思考题考考我。") }
             return String(localized: "根据我目前读过的内容，出两道有意思的思考题考考我。")
+        case .notes:
+            if !arg.isEmpty { return String(localized: "结合我在本书里写过的想法与划线，帮我梳理与「\(arg)」相关的内容，并对照书中原文点评。") }
+            return String(localized: "帮我检索并梳理我在本书已读范围内写过的想法与划线，提炼重点并对照原文给出延伸思考。")
         case .custom(let prompt):
             return arg.isEmpty ? prompt : "\(prompt)\n\(arg)"
         case .scope, .model, .clear, .settings:

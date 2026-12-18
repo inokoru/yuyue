@@ -895,4 +895,85 @@ public sealed class CompanionAndCloudVoiceTests : IDisposable
         Assert.Equal("正文内容。", CompanionClient.FormatStreamingPreview("正文内容。\nFollow-up: What happened next?").Visible);
         Assert.Equal("Step 1.\nNext: he leaves the city.", CompanionClient.FormatStreamingPreview("Step 1.\nNext: he leaves the city.").Visible);
     }
+
+    [Fact]
+    public async Task BookCompanionSearchNotesTool_RespectsSpoilerFenceAndSurfacesNoteText()
+    {
+        string coreDir = Path.Combine(_tempDir, "companion-notes-core");
+        using var core = YuyueCore.Open(coreDir, "TestWin", "windows");
+        var book = core.ImportBook(TestPaths.Fixture("companion", "novel-sample.txt"));
+        core.ConfirmReadUpTo(book.Id, new Position(1u, 2u), "zh");
+
+        var s0 = core.Sentences(book.Id, 0u);
+        var mark = core.AddMark(
+            book.Id,
+            0u,
+            new TextPoint(1u, 0u),
+            new TextPoint(1u, (uint)s0[1].Length),
+            s0[1],
+            MarkStyle.Yellow,
+            "这把铜钥匙一定是后续剧情的关键伏笔。");
+        var s2 = core.Sentences(book.Id, 2u);
+        core.AddMark(
+            book.Id,
+            2u,
+            new TextPoint(1u, 0u),
+            new TextPoint(1u, (uint)s2[1].Length),
+            s2[1],
+            MarkStyle.Pink,
+            "CANARY_UNREAD_WIN_THOUGHT");
+
+        int round = 0;
+        bool sawSearchNotes = false;
+        var ans = await CompanionClient.ExecuteTurnAsync(
+            core: core,
+            makeRequest: cap => new CompanionTurnRequest(
+                BookId: book.Id,
+                AttemptId: "win-notes-1",
+                Question: "我之前关于伏笔写过什么想法？",
+                ActionKind: "notes",
+                Scope: CompanionScope.ReadOnly,
+                Capability: cap,
+                SelectionSpan: null,
+                SelectionText: null,
+                Anchor: new Position(1u, 2u),
+                StrictTextOnlyInherited: false,
+                PriorTurns: [],
+                UiLang: "zh",
+                GlobalPrompt: null,
+                ContextCharBudget: null,
+                IsCloudModel: true,
+                RetryOfTurnId: null,
+                AnchorMarkId: null,
+                IncludeNotes: true),
+            initialCapability: CompanionCapability.ToolCalling,
+            here: new Position(1u, 2u),
+            providerLabel: "Test · model",
+            hasGlobalPrompt: false,
+            sendTurn: (msgs, tools, _, _, _) =>
+            {
+                foreach (var m in msgs)
+                    Assert.DoesNotContain("CANARY_UNREAD_WIN_THOUGHT", m.Content, StringComparison.Ordinal);
+                round++;
+                if (round == 1)
+                {
+                    sawSearchNotes = tools.Any(t => t.Name == "search_notes");
+                    return Task.FromResult(new CompanionClient.CompanionTurnStepResult(
+                        "", [new CompanionClient.CompanionToolCall("sn1", "search_notes", """{"query":"伏笔"}""")],
+                        "tool_calls", 100, 20, 0, false));
+                }
+                var toolMsg = msgs.Last(m => m.Role == "tool");
+                using var td = JsonDocument.Parse(toolMsg.Content);
+                string eid = td.RootElement.GetProperty("notes")[0].GetProperty("evidenceId").GetString()!;
+                return Task.FromResult(new CompanionClient.CompanionTurnStepResult(
+                    $"你在前文记过关于关键伏笔的想法 [{eid}]。", [],
+                    "stop", 140, 30, 0, false));
+            });
+
+        Assert.True(sawSearchNotes);
+        Assert.Single(ans.Sources);
+        Assert.Equal(mark.Id, ans.Sources[0].MarkId);
+        Assert.Contains("关键伏笔", ans.Sources[0].NoteText ?? "", StringComparison.Ordinal);
+        Assert.Equal(1, ans.Context?.NoteCount);
+    }
 }

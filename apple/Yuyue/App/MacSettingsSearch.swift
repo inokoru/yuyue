@@ -84,6 +84,7 @@ enum SettingsAnchor: String, CaseIterable, Hashable, Identifiable, Sendable {
     case companionAddProvider
     case companionGlobalPrompt
     case companionSelectionAction
+    case companionIncludeNotes
     case companionQuickPrompts
     case companionUsage
     case companionTierRouting
@@ -146,7 +147,7 @@ enum SettingsAnchor: String, CaseIterable, Hashable, Identifiable, Sendable {
         case .listeningSources, .listeningAddSource, .listeningCloneVoice, .listeningRate, .listeningHighlight, .listeningAsr:
             .listening
         case .companionProviders, .companionAddProvider, .companionGlobalPrompt, .companionSelectionAction,
-             .companionQuickPrompts, .companionUsage, .companionTierRouting, .companionDailyLimit:
+             .companionIncludeNotes, .companionQuickPrompts, .companionUsage, .companionTierRouting, .companionDailyLimit:
             .companion
         case .syncStatus, .syncICloud, .syncWebDAV, .syncS3, .syncGoogleDrive, .syncContent:
             .sync
@@ -802,6 +803,14 @@ enum SettingsSearchIndex {
                 detail: String(localized: "选择先放入输入框或绑定一条常用提问一键发送"),
                 section: nil,
                 keywords: ["selection", "ask companion", "default prompt", "划词", "选区", "问书伴", "默认提问", "一键触发"],
+                isPopular: false
+            ),
+            SettingsSearchItem(
+                anchor: .companionIncludeNotes,
+                title: String(localized: "查阅我的划线与想法"),
+                detail: String(localized: "允许书伴在已授权阅读范围内自动检索你写下的想法与划线"),
+                section: nil,
+                keywords: ["notes", "thoughts", "highlights", "annotations", "想法", "批注", "划线", "笔记", "检索"],
                 isPopular: false
             ),
             SettingsSearchItem(

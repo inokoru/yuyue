@@ -119,6 +119,7 @@ pub(crate) struct SectionSkeleton {
     pub subheadings: Vec<String>,
     pub keywords: Vec<String>,
     pub mark_count: u32,
+    pub thought_count: u32,
     /// Optional spoiler-verified chapter summary ("人话梗概") saved by the reader/LLM.
     pub summary: Option<String>,
 }
@@ -1283,25 +1284,31 @@ pub(crate) fn extract_authorized_keywords(
     kept
 }
 
-/// Counts marks strictly inside `authorized_spans` for `section`.
-pub(crate) fn count_authorized_marks(
+/// Counts highlights and highlights-with-thoughts strictly inside `authorized_spans` for `section`.
+pub(crate) fn count_authorized_marks_and_thoughts(
     marks: &[Mark],
     section: u32,
     authorized_spans: &[TextSpan],
-) -> u32 {
+) -> (u32, u32) {
     if marks.is_empty() || authorized_spans.is_empty() {
-        return 0;
+        return (0, 0);
     }
-    marks
-        .iter()
-        .filter(|m| {
-            m.section == section
-                && span_covered_by_list(
-                    authorized_spans,
-                    &TextSpan::new(m.section, m.start, m.end),
-                )
-        })
-        .count() as u32
+    let mut mark_count = 0u32;
+    let mut thought_count = 0u32;
+    for m in marks {
+        if m.section == section
+            && span_covered_by_list(
+                authorized_spans,
+                &TextSpan::new(m.section, m.start, m.end),
+            )
+        {
+            mark_count += 1;
+            if m.note.as_deref().is_some_and(|n| !n.trim().is_empty()) {
+                thought_count += 1;
+            }
+        }
+    }
+    (mark_count, thought_count)
 }
 
 /// Builds a spoiler-safe `SectionSkeleton` for one authorized section.
@@ -1329,7 +1336,7 @@ pub(crate) fn build_section_skeleton(
         .map(|s| truncate_chars(s.trim(), 140))
         .filter(|s| !s.is_empty());
     let keywords = extract_authorized_keywords(sents, authorized_spans, 5);
-    let mark_count = count_authorized_marks(marks, section, authorized_spans);
+    let (mark_count, thought_count) = count_authorized_marks_and_thoughts(marks, section, authorized_spans);
 
     SectionSkeleton {
         section,
@@ -1340,6 +1347,7 @@ pub(crate) fn build_section_skeleton(
         subheadings,
         keywords,
         mark_count,
+        thought_count,
         summary,
     }
 }
@@ -1428,9 +1436,19 @@ pub(crate) fn build_book_outline_block(
         }
         if sk.mark_count > 0 {
             meta_parts.push(if is_en {
-                format!("{} notes", sk.mark_count)
+                if sk.thought_count > 0 {
+                    format!("{} highlights · {} thoughts", sk.mark_count, sk.thought_count)
+                } else {
+                    format!("{} highlights", sk.mark_count)
+                }
             } else if is_hant {
-                format!("劃線{}處", sk.mark_count)
+                if sk.thought_count > 0 {
+                    format!("劃線{}處·想法{}條", sk.mark_count, sk.thought_count)
+                } else {
+                    format!("劃線{}處", sk.mark_count)
+                }
+            } else if sk.thought_count > 0 {
+                format!("划线{}处·想法{}条", sk.mark_count, sk.thought_count)
             } else {
                 format!("划线{}处", sk.mark_count)
             });

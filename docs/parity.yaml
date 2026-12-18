@@ -910,6 +910,32 @@ features:
           - windows:Yuyue.Tests/CompanionAndCloudVoiceTests.cs::CompanionAndCloudVoiceTests
           - e2e:07-companion-voices-and-about.e2e.ts
 
+  - id: companion.notes_retrieval
+    title: 书伴自动检索读者划线与想法（search_notes 工具、直连当前划线想法、防剧透围栏、隐私开关与 /notes 指令）
+    owner_layer: core+native
+    testing_ref: 六.7
+    platforms:
+      mac:
+        status: done
+        tests:
+          - rust:yuyue-core/tests/companion_properties.rs::companion_notes_search_anchor_thought_spoiler_fence_and_opt_out
+          - apple:YuyueSnapshotTests/BookCompanionRedesignTests.swift::BookCompanionRedesignTests
+      ios:
+        status: done
+        tests:
+          - rust:yuyue-core/tests/companion_properties.rs::companion_notes_search_anchor_thought_spoiler_fence_and_opt_out
+          - apple:YuyueSnapshotTests/BookCompanionRedesignTests.swift::BookCompanionRedesignTests
+      android:
+        status: done
+        tests:
+          - rust:yuyue-core/tests/companion_properties.rs::companion_notes_search_anchor_thought_spoiler_fence_and_opt_out
+          - android:app/src/test/java/app/yuyue/companion/BookCompanionRedesignTest.kt::BookCompanionRedesignTest
+      windows:
+        status: done
+        tests:
+          - rust:yuyue-core/tests/companion_properties.rs::companion_notes_search_anchor_thought_spoiler_fence_and_opt_out
+          - windows:Yuyue.Tests/CompanionAndCloudVoiceTests.cs::BookCompanionSearchNotesTool_RespectsSpoilerFenceAndSurfacesNoteText
+
   # ==================== 六、笔记与导出 ====================
   - id: notes.highlights_and_thoughts
     title: 多样式划线、想法、今日回顾与书摘卡片（支持拖点重划、专注长文编辑、多模式复制与撤销）

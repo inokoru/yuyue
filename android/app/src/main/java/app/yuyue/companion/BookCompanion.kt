@@ -80,6 +80,8 @@ class BookCompanion(private val model: ReaderModel) {
         val quoteText: String? = null,
         val bookId: String? = null,
         val bookTitle: String? = null,
+        val markId: String? = null,
+        val noteText: String? = null,
     ) {
         fun toTextSpan(): TextSpan? {
             val s0 = startSentence ?: return null
@@ -102,6 +104,8 @@ class BookCompanion(private val model: ReaderModel) {
         val chapter: String?,
         val text: String,
         val later: Boolean = false,
+        val markId: String? = null,
+        val noteText: String? = null,
     )
 
     data class ContextInfo(
@@ -121,6 +125,7 @@ class BookCompanion(private val model: ReaderModel) {
         val toolCallsUsed: Int? = null,
         val coverageNote: String? = null,
         val strictTextOnly: Boolean = false,
+        val noteCount: Int? = null,
     ) {
         val totalInputTokens: Int get() = inputTokens + cachedTokens
     }
@@ -184,6 +189,16 @@ class BookCompanion(private val model: ReaderModel) {
     /** Strict text-only mode ("只据原文"), independent of scope and inherited by follow-ups. */
     var strictTextOnly by mutableStateOf(false)
         private set
+    /** Whether 书伴 is allowed to read/search the reader's authorized highlights and thoughts. */
+    val includeNotes: Boolean
+        get() {
+            CompanionPrompts.version // subscribe Compose readers to changes
+            return CompanionPrompts.includeNotes
+        }
+
+    fun setIncludeNotes(enabled: Boolean) {
+        CompanionPrompts.includeNotes = enabled
+    }
     /** Optional transport injection for unit tests. */
     var customTransport: CompanionChatTurnTransport? = null
 
@@ -513,6 +528,8 @@ class BookCompanion(private val model: ReaderModel) {
                             contextCharBudget = if (activeConfig.provider.group == CompanionProvider.Group.Local) 1600u else null,
                             isCloudModel = activeConfig.provider.isPaidCloud,
                             retryOfTurnId = retryOfTurnId,
+                            anchorMarkId = resolvedAnchor?.markID,
+                            includeNotes = CompanionPrompts.includeNotes,
                         )
                     }
                     executeTurn(
@@ -1070,6 +1087,8 @@ class BookCompanion(private val model: ReaderModel) {
                         endOffset = ev.span.end.offset.toInt(),
                         sectionLabel = ev.sectionLabel,
                         quoteText = ev.text,
+                        markId = ev.markId,
+                        noteText = ev.noteText,
                     )
                 }
 
@@ -1085,9 +1104,12 @@ class BookCompanion(private val model: ReaderModel) {
                         chapter = ev.sectionLabel,
                         text = ev.text,
                         later = later,
+                        markId = ev.markId,
+                        noteText = ev.noteText,
                     )
                 }
 
+                val noteCount = sentExcerpts.count { !it.noteText.isNullOrEmpty() }
                 val ctx = ContextInfo(
                     scope = plan.scopeLabel,
                     queryKind = routeTag(plan.route),
@@ -1105,6 +1127,7 @@ class BookCompanion(private val model: ReaderModel) {
                     toolCallsUsed = report.toolCallsUsed.toInt(),
                     coverageNote = report.coverageNote,
                     strictTextOnly = plan.strictTextOnly,
+                    noteCount = noteCount.takeIf { it > 0 },
                 )
 
                 return Answer(
@@ -1433,6 +1456,7 @@ class BookCompanion(private val model: ReaderModel) {
             CompanionCommand.Action.Explain -> "explain"
             CompanionCommand.Action.Quote -> "quote"
             CompanionCommand.Action.Quiz -> "quiz"
+            CompanionCommand.Action.Notes -> "notes"
             is CompanionCommand.Action.Custom -> "custom"
             else -> null
         }
@@ -1707,6 +1731,7 @@ object CompanionPrompts {
     const val KEY = "companion.customPrompts"
     const val GLOBAL_PROMPT_KEY = "companion.globalPrompt"
     const val SELECTION_ACTION_KEY = "companion.selectionAction"
+    const val INCLUDE_NOTES_KEY = "companion.includeNotes"
     const val SELECTION_ACTION_EXPLAIN = "explain"
     const val SELECTION_ACTION_PROMPT_PREFIX = "prompt:"
 
@@ -1717,7 +1742,7 @@ object CompanionPrompts {
     const val MAX_COMMAND_LENGTH = 20
 
     val reservedCommands = setOf(
-        "recap", "chapter", "characters", "explain", "quote", "quiz",
+        "recap", "chapter", "characters", "explain", "quote", "quiz", "notes",
         "read", "whole", "model", "clear", "settings",
     )
 
@@ -1770,6 +1795,15 @@ object CompanionPrompts {
         set(value) {
             if (!app.yuyue.design.Prefs.isReady) return
             app.yuyue.design.Prefs.set(SELECTION_ACTION_KEY, value.trim())
+            version++
+        }
+
+    /** Whether 书伴 is allowed to automatically search and read the reader's authorized highlights and thoughts (default: on). */
+    var includeNotes: Boolean
+        get() = if (!app.yuyue.design.Prefs.isReady) true else app.yuyue.design.Prefs.bool(INCLUDE_NOTES_KEY, true)
+        set(value) {
+            if (!app.yuyue.design.Prefs.isReady) return
+            app.yuyue.design.Prefs.set(INCLUDE_NOTES_KEY, value)
             version++
         }
 
@@ -1962,6 +1996,7 @@ data class CompanionCommand(
         data object Explain : Action
         data object Quote : Action
         data object Quiz : Action
+        data object Notes : Action
         data class Custom(val prompt: String) : Action
         data class Scope(val scope: BookCompanion.Scope) : Action
         data object Model : Action
@@ -1990,6 +2025,7 @@ data class CompanionCommand(
             }
             Action.Quote -> if (arg.isNotEmpty()) t("从已读内容里挑几句和「%@」相关的精彩句子，并标出出处。", arg) else t("从目前读过的内容里，挑两三句值得回味的句子并简短点评。")
             Action.Quiz -> if (arg.isNotEmpty()) t("围绕「%@」，根据我已读的内容出两道思考题考考我。", arg) else t("根据我目前读过的内容，出两道有意思的思考题考考我。")
+            Action.Notes -> if (arg.isNotEmpty()) t("结合我在本书里写过的想法与划线，帮我梳理与「%@」相关的内容，并对照书中原文点评。", arg) else t("帮我检索并梳理我在本书已读范围内写过的想法与划线，提炼重点并对照原文给出延伸思考。")
             is Action.Custom -> if (arg.isEmpty()) action.prompt else "${action.prompt}\n$arg"
             is Action.Scope, Action.Model, Action.Clear, Action.Settings -> null
         }
@@ -2033,6 +2069,12 @@ data class CompanionCommand(
                     title = t("考考我"), subtitle = t("根据已读内容出两道思考题"),
                     icon = Icons.textBubble, category = Category.Ask, action = Action.Quiz,
                     takesArgument = true, keywords = listOf("考考我", "测验", "提问", "思考", "test"),
+                ),
+                CompanionCommand(
+                    id = "notes", name = "notes",
+                    title = t("我的想法"), subtitle = t("检索并梳理我在本书写过的想法与划线"),
+                    icon = Icons.pencilLine, category = Category.Ask, action = Action.Notes,
+                    takesArgument = true, keywords = listOf("想法", "笔记", "批注", "划线", "notes", "thoughts", "annotations"),
                 ),
             ) + customCommands(CompanionPrompts.items) + listOf(
                 CompanionCommand(

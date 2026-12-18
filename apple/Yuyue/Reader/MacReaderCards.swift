@@ -371,7 +371,7 @@ struct TypesetCard: View {
                 #endif
             }
             row(String(localized: "段距")) {
-                Segments(items: [(Double?.some(0), String(localized: "无")), (nil, String(localized: "适中")), (.some(1), String(localized: "宽"))], selection: binding(\.paragraphSpacing)) { _, t in Text(t) }
+                Segments(items: [(Double?.some(0), String(localized: "无")), (nil, String(localized: "适中")), (.some(1.6), String(localized: "宽"))], selection: binding(\.paragraphSpacing)) { _, t in Text(t) }
                     .frame(width: 170)
             }
             row(String(localized: "首行缩进")) {
@@ -1830,6 +1830,7 @@ struct CompanionPanel: View {
                 contextBookIDs = [model.bookID]
             }
             refreshShelfBooks()
+            companion.refreshIncludeNotes()
             companion.refreshCoverageSummary()
             if layout?.isOpen ?? true {
                 Task {
@@ -1853,7 +1854,11 @@ struct CompanionPanel: View {
             contextBookIDs = [newID]
             layout?.composerContextBookIDs = [newID]
             refreshShelfBooks()
+            companion.refreshIncludeNotes()
             companion.refreshCoverageSummary()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: CompanionPrompts.changed)) { _ in
+            companion.refreshIncludeNotes()
         }
         .onChange(of: contextBookIDs) { _, ids in
             layout?.composerContextBookIDs = ids
@@ -2290,6 +2295,26 @@ struct CompanionPanel: View {
                 showTransientToast(String(localized: "本书改为查全书（可能剧透）"))
             }
 
+            Rectangle()
+                .fill(YYColor.line)
+                .frame(height: 0.5)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+
+            CompanionPermissionOptionRow(
+                icon: "pencil.and.outline",
+                title: String(localized: "查阅我的划线与想法"),
+                description: companion.includeNotes
+                    ? String(localized: "已开启 · 自动检索已授权范围内的想法与划线")
+                    : String(localized: "已关闭 · 仅查正文，不读取你的划线与想法"),
+                selected: companion.includeNotes,
+                elevated: false
+            ) {
+                let next = !companion.includeNotes
+                companion.setIncludeNotes(next)
+                showTransientToast(next ? String(localized: "已允许书伴查阅划线与想法") : String(localized: "已禁止书伴查阅划线与想法"))
+            }
+
             if companion.scope == .read, let sum = summary, hasSections {
                 Rectangle()
                     .fill(YYColor.line)
@@ -2487,6 +2512,24 @@ struct CompanionPanel: View {
                                 .lineSpacing(4)
                                 .lineLimit(5)
                                 .fixedSize(horizontal: false, vertical: true)
+                        }
+                        if let note = preview.noteText, !note.isEmpty {
+                            HStack(alignment: .top, spacing: 5) {
+                                Image(systemName: "pencil.line")
+                                    .font(.yy(size: 10, weight: .semibold))
+                                    .foregroundStyle(tint.accent)
+                                    .padding(.top, 2)
+                                Text(String(localized: "你的想法：\(note)"))
+                                    .font(.yy(size: 11))
+                                    .foregroundStyle(YYColor.t2)
+                                    .lineSpacing(3)
+                                    .lineLimit(4)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 6)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(YYColor.inset, in: .rect(cornerRadius: 7))
                         }
                     }
                     .padding(9)
@@ -3108,6 +3151,7 @@ struct CompanionPanel: View {
         if let ranges = context.coveredRanges, !ranges.isEmpty { detailParts.append(ranges) }
         if let calls = context.toolCallsUsed, calls > 0 { detailParts.append(String(localized: "翻书 \(calls) 次")) }
         if context.excerptCount > 0 { detailParts.append(String(localized: "原文 \(context.excerptCount) 段 / \(context.excerptChars) 字")) }
+        if let notes = context.noteCount, notes > 0 { detailParts.append(String(localized: "含想法 \(notes) 条")) }
         if context.quoteChars > 0 { detailParts.append(String(localized: "选文 \(context.quoteChars) 字")) }
         if context.historyTurns > 0 { detailParts.append(String(localized: "对话历史 \(context.historyTurns) 轮")) }
         if context.hasGlobalPrompt { detailParts.append(String(localized: "已附全局提示词")) }
@@ -3153,7 +3197,11 @@ struct CompanionPanel: View {
                                         section: ex.section,
                                         sentence: ex.sentence,
                                         page: ex.page,
-                                        later: ex.later
+                                        later: ex.later,
+                                        sectionLabel: ex.chapter,
+                                        quoteText: ex.text,
+                                        markID: ex.markID,
+                                        noteText: ex.noteText
                                     ))
                                 } label: {
                                     VStack(alignment: .leading, spacing: 2) {
@@ -3184,6 +3232,13 @@ struct CompanionPanel: View {
                                             .foregroundStyle(YYColor.t3)
                                             .lineLimit(2)
                                             .multilineTextAlignment(.leading)
+                                        if let note = ex.noteText, !note.isEmpty {
+                                            Text(String(localized: "想法：\(note)"))
+                                                .font(.yy(size: 10))
+                                                .foregroundStyle(tint.accent)
+                                                .lineLimit(2)
+                                                .multilineTextAlignment(.leading)
+                                        }
                                     }
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 5)
@@ -3372,7 +3427,7 @@ struct CompanionPanel: View {
             .padding(.top, 2)
 
             if companion.needsCloudDisclosure {
-                Text(String(localized: "首次使用云端模型说明：发送时会将问题、当前对话记录和本轮引用的原文片段发给所选服务商。"))
+                Text(String(localized: "首次使用云端模型说明：发送时会将问题、当前对话记录、本轮引用的原文片段及获准查阅的划线与想法发给所选服务商。"))
                     .font(.yy(size: 9.5))
                     .foregroundStyle(YYColor.t3)
                     .padding(.horizontal, 10)
@@ -3739,7 +3794,7 @@ struct CompanionPanel: View {
     private func executeCommand(_ command: CompanionCommand, argument: String) {
         let arg = argument.trimmingCharacters(in: .whitespacesAndNewlines)
         switch command.action {
-        case .recap, .chapter, .characters, .explain, .quote, .quiz, .custom:
+        case .recap, .chapter, .characters, .explain, .quote, .quiz, .notes, .custom:
             guard !companion.busy else { return }
             if let q = command.question(argument: arg, hasQuote: model.companionQuote != nil, chapterTitle: model.chapterTitle) {
                 slashManualOpen = false

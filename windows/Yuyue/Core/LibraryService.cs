@@ -273,6 +273,7 @@ public sealed class DevicePrefs
     public List<CompanionPromptItem>? CompanionQuickPrompts { get; set; }
     public string CompanionGlobalPrompt { get; set; } = "";
     public string CompanionSelectionAction { get; set; } = "";
+    public bool CompanionIncludeNotes { get; set; } = true;
     public bool CompanionCloudDisclosed { get; set; } = false;
     public Dictionary<string, string> CompanionEndpointToolCaps { get; set; } = new();
     public string CompanionDisplayMode { get; set; } = "sidebar"; // sidebar | floating
@@ -372,7 +373,7 @@ public static class CompanionPromptsHelper
 
     public static readonly HashSet<string> ReservedCommands = new(StringComparer.OrdinalIgnoreCase)
     {
-        "recap", "chapter", "characters", "explain", "quote", "quiz",
+        "recap", "chapter", "characters", "explain", "quote", "quiz", "notes",
         "read", "whole", "model", "clear", "settings",
     };
 

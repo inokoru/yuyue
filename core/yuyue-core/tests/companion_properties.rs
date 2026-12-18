@@ -57,6 +57,8 @@ fn default_request(book_id: &str, question: &str) -> CompanionTurnRequest {
         context_char_budget: None,
         is_cloud_model: true,
         retry_of_turn_id: None,
+        anchor_mark_id: None,
+        include_notes: true,
     }
 }
 
@@ -1644,6 +1646,221 @@ fn polish_apply_snapshot_restore_and_keep_record_only_invalidate_companion_cache
         !core.companion_preflight_turn(turn_before_record_only.turn_id, false).unwrap().allowed,
         "keep_record_only must cancel active turns for the book"
     );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn companion_notes_search_anchor_thought_spoiler_fence_and_opt_out() {
+    let dir = temp_dir("notes-search");
+    let core = YuyueCore::open(dir.clone(), "Mac".into(), "macos".into()).unwrap();
+    let book = core.import_book(companion_fixture("novel-sample.txt")).unwrap();
+
+    // Confirm read coverage ONLY up to section 1 sentence 2 (section 2 is unread!).
+    core.confirm_read_up_to(book.id.clone(), Position { section: 1, sentence: 2 }, "zh".into()).unwrap();
+
+    let s0 = core.sentences(book.id.clone(), 0).unwrap();
+    let s1 = core.sentences(book.id.clone(), 1).unwrap();
+    let s2 = core.sentences(book.id.clone(), 2).unwrap();
+
+    // Authorized highlight WITH thought in section 0.
+    let m0 = core
+        .add_mark(
+            book.id.clone(),
+            0,
+            TextPoint { sentence: 1, offset: 0 },
+            TextPoint { sentence: 1, offset: utf16_len(&s0[1]) },
+            s0[1].clone(),
+            MarkStyle::Yellow,
+            Some("我认为这把铜钥匙就是整本书最大的伏笔，林岚明显隐瞒了真相。".into()),
+        )
+        .unwrap();
+
+    // Authorized plain highlight WITHOUT thought in section 0.
+    let _m0_plain = core
+        .add_mark(
+            book.id.clone(),
+            0,
+            TextPoint { sentence: 2, offset: 0 },
+            TextPoint { sentence: 2, offset: utf16_len(&s0[2]) },
+            s0[2].clone(),
+            MarkStyle::Blue,
+            None,
+        )
+        .unwrap();
+
+    // Authorized highlight WITH thought in section 1.
+    let m1 = core
+        .add_mark(
+            book.id.clone(),
+            1,
+            TextPoint { sentence: 1, offset: 0 },
+            TextPoint { sentence: 1, offset: utf16_len(&s1[1]) },
+            s1[1].clone(),
+            MarkStyle::Yellow,
+            Some("这里提到了自由意志与宿命的对照，很有意思。".into()),
+        )
+        .unwrap();
+
+    // Unauthorized highlight WITH canary thought in UNREAD section 2 (MUST NEVER LEAK in ReadOnly!).
+    let m2_unread = core
+        .add_mark(
+            book.id.clone(),
+            2,
+            TextPoint { sentence: 1, offset: 0 },
+            TextPoint { sentence: 1, offset: utf16_len(&s2[1]) },
+            s2[1].clone(),
+            MarkStyle::Pink,
+            Some("CANARY_UNREAD_THOUGHT_SECRET 结局大反转的想法".into()),
+        )
+        .unwrap();
+
+    // 1. ToolLoop turn: outline shows thoughtCount, tools include search_notes, unread canary never leaks.
+    let mut req = default_request(&book.id, "我之前关于铜钥匙和伏笔写过什么想法？");
+    req.anchor = Some(Position { section: 1, sentence: 1 });
+    let plan = core.companion_begin_turn(req).unwrap();
+    assert!(plan.tools.iter().any(|t| t.name == "search_notes"));
+    assert!(plan.user_prompt.contains("划线2处·想法1条"), "outline should show mark & thought counts: {}", plan.user_prompt);
+    assert!(!plan.user_prompt.contains("CANARY_UNREAD_THOUGHT_SECRET"));
+    assert!(!plan.system_prompt.contains("CANARY_UNREAD_THOUGHT_SECRET"));
+
+    // list_sections exposes thoughtCount strictly for authorized marks.
+    let ls = core.companion_run_tool(plan.turn_id.clone(), "ls-1".into(), "list_sections".into(), "{}".into()).unwrap();
+    let ls_json: serde_json::Value = serde_json::from_str(&ls.result_json).unwrap();
+    let secs = ls_json["sections"].as_array().unwrap();
+    assert_eq!(secs[0]["markCount"].as_u64(), Some(2));
+    assert_eq!(secs[0]["thoughtCount"].as_u64(), Some(1));
+
+    // Searching for unread canary thought MUST return NoHits and NOT count unread mark/thought!
+    let canary_res = core
+        .companion_run_tool(
+            plan.turn_id.clone(),
+            "sn-canary".into(),
+            "search_notes".into(),
+            r#"{"query":"CANARY_UNREAD_THOUGHT_SECRET"}"#.into(),
+        )
+        .unwrap();
+    assert_eq!(canary_res.status, CompanionToolStatus::NoHits);
+    assert!(!canary_res.result_json.contains("CANARY_UNREAD_THOUGHT_SECRET"));
+    let canary_json: serde_json::Value = serde_json::from_str(&canary_res.result_json).unwrap();
+    assert_eq!(canary_json["totalAuthorizedThoughts"].as_u64(), Some(2));
+    assert_eq!(canary_json["totalAuthorizedMarks"].as_u64(), Some(3));
+
+    // Searching by thought keyword hits m0, returns verifiable evidenceId (with mark_id & note_text) and passageId!
+    let hit_res = core
+        .companion_run_tool(
+            plan.turn_id.clone(),
+            "sn-1".into(),
+            "search_notes".into(),
+            r#"{"queries":["伏笔","宿命"]}"#.into(),
+        )
+        .unwrap();
+    assert_eq!(hit_res.status, CompanionToolStatus::Ok);
+    let hit_json: serde_json::Value = serde_json::from_str(&hit_res.result_json).unwrap();
+    let notes_arr = hit_json["notes"].as_array().unwrap();
+    assert_eq!(notes_arr.len(), 2);
+    assert_eq!(hit_res.new_evidence.len(), 2);
+    assert!(hit_res.new_evidence.iter().any(|e| e.mark_id.as_deref() == Some(m0.id.as_str())
+        && e.note_text.as_deref().is_some_and(|n| n.contains("伏笔"))));
+    assert!(hit_res.new_evidence.iter().any(|e| e.mark_id.as_deref() == Some(m1.id.as_str())
+        && e.note_text.as_deref().is_some_and(|n| n.contains("自由意志"))));
+
+    // Calling read_passage with passageId returned by search_notes works seamlessly.
+    let pid = notes_arr[0]["passageId"].as_str().unwrap();
+    let rp = core
+        .companion_run_tool(
+            plan.turn_id.clone(),
+            "rp-from-note".into(),
+            "read_passage".into(),
+            format!(r#"{{"passageId":"{pid}"}}"#),
+        )
+        .unwrap();
+    assert_eq!(rp.status, CompanionToolStatus::Ok);
+
+    // Validating an answer citing the note's evidenceId keeps mark_id & note_text intact.
+    let eid = notes_arr[0]["evidenceId"].as_str().unwrap();
+    let val = core
+        .companion_validate_answer(plan.turn_id.clone(), format!("你在读书时写过关于伏笔的想法 [{eid}]。"))
+        .unwrap();
+    assert_eq!(val.cited_evidence.len(), 1);
+    assert!(val.cited_evidence[0].note_text.is_some());
+
+    // Browsing without query with onlyWithThoughts=false returns all 3 authorized marks (never unread m2).
+    let browse_all = core
+        .companion_run_tool(
+            plan.turn_id.clone(),
+            "sn-all".into(),
+            "search_notes".into(),
+            r#"{"onlyWithThoughts":false,"sort":"reading_order"}"#.into(),
+        )
+        .unwrap();
+    assert_eq!(browse_all.status, CompanionToolStatus::Ok);
+    let all_json: serde_json::Value = serde_json::from_str(&browse_all.result_json).unwrap();
+    assert_eq!(all_json["notes"].as_array().unwrap().len(), 3);
+    assert!(!browse_all.result_json.contains("CANARY_UNREAD_THOUGHT_SECRET"));
+
+    let _ = core.companion_finish_turn(plan.turn_id).unwrap();
+
+    // 2. Direct anchor thought injection (0 tool calls): tapping "问" on m0 injects <reader_thought> immediately.
+    let mut anchor_req = default_request(&book.id, "结合我写的想法聊聊这句");
+    anchor_req.selection_span = Some(TextSpan::new(
+        0,
+        TextPoint { sentence: 1, offset: 0 },
+        TextPoint { sentence: 1, offset: utf16_len(&s0[1]) },
+    ));
+    anchor_req.selection_text = Some(s0[1].clone());
+    anchor_req.anchor_mark_id = Some(m0.id.clone());
+    let anchor_plan = core.companion_begin_turn(anchor_req).unwrap();
+    assert!(anchor_plan.user_prompt.contains("<reader_thought"), "prompt: {}", anchor_plan.user_prompt);
+    assert!(anchor_plan.user_prompt.contains("整本书最大的伏笔"));
+    assert!(anchor_plan.initial_evidence.iter().any(|e| e.mark_id.as_deref() == Some(m0.id.as_str())
+        && e.note_text.as_deref().is_some_and(|n| n.contains("伏笔"))));
+    let _ = core.companion_finish_turn(anchor_plan.turn_id).unwrap();
+
+    // Unread anchor_mark_id MUST NOT leak its thought when selection_span is not authorizing section 2.
+    let mut bad_anchor_req = default_request(&book.id, "聊聊我那条想法");
+    bad_anchor_req.anchor_mark_id = Some(m2_unread.id.clone());
+    let bad_plan = core.companion_begin_turn(bad_anchor_req).unwrap();
+    assert!(!bad_plan.user_prompt.contains("CANARY_UNREAD_THOUGHT_SECRET"));
+    let _ = core.companion_finish_turn(bad_plan.turn_id).unwrap();
+
+    // 3. PlainTextGuided mode pre-gathers matching authorized thoughts without tool calling.
+    let mut pt_req = default_request(&book.id, "我写过关于自由意志的批注吗？");
+    pt_req.capability = CompanionCapability::PlainText;
+    let pt_plan = core.companion_begin_turn(pt_req).unwrap();
+    assert!(pt_plan.tools.is_empty());
+    assert!(pt_plan.user_prompt.contains("<reader_notes>"), "prompt: {}", pt_plan.user_prompt);
+    assert!(pt_plan.user_prompt.contains("自由意志与宿命"));
+    assert!(!pt_plan.user_prompt.contains("CANARY_UNREAD_THOUGHT_SECRET"));
+    let _ = core.companion_finish_turn(pt_plan.turn_id).unwrap();
+
+    // 4. Privacy opt-out (`include_notes = false`): hides search_notes, outline mark counts, anchor thought, and rejects tool call.
+    let mut off_req = default_request(&book.id, "看看我写的想法");
+    off_req.include_notes = false;
+    off_req.selection_span = Some(TextSpan::new(
+        0,
+        TextPoint { sentence: 1, offset: 0 },
+        TextPoint { sentence: 1, offset: utf16_len(&s0[1]) },
+    ));
+    off_req.anchor_mark_id = Some(m0.id.clone());
+    let off_plan = core.companion_begin_turn(off_req).unwrap();
+    assert!(!off_plan.tools.iter().any(|t| t.name == "search_notes"));
+    assert!(!off_plan.user_prompt.contains("<reader_thought"));
+    assert!(!off_plan.user_prompt.contains("划线"));
+    assert!(!off_plan.user_prompt.contains("伏笔"));
+    let denied = core
+        .companion_run_tool(off_plan.turn_id.clone(), "sn-off".into(), "search_notes".into(), "{}".into())
+        .unwrap();
+    assert_eq!(denied.status, CompanionToolStatus::InvalidArgs);
+    let _ = core.companion_finish_turn(off_plan.turn_id).unwrap();
+
+    // 5. Mid-turn coverage narrowing cancels in-flight search_notes immediately.
+    let live_plan = core.companion_begin_turn(default_request(&book.id, "查笔记")).unwrap();
+    core.clear_read_coverage(book.id.clone(), "zh".into()).unwrap();
+    let cancelled = core
+        .companion_run_tool(live_plan.turn_id, "sn-narrowed".into(), "search_notes".into(), "{}".into())
+        .unwrap();
+    assert_eq!(cancelled.status, CompanionToolStatus::Cancelled);
 
     let _ = std::fs::remove_dir_all(&dir);
 }

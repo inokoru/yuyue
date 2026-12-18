@@ -372,6 +372,93 @@ class BookCompanionRedesignTest {
             assertEquals(book.id, multiAns.sources[1]?.bookId)
             assertEquals(book.title, multiAns.sources[1]?.bookTitle)
             assertEquals("compare", multiAns.context?.queryKind)
+
+            // search_notes tool retrieval + spoiler fence + noteText propagation on Android
+            val s0 = core.sentences(book.id, 0u)
+            val mark = core.addMark(
+                book.id,
+                0u,
+                uniffi.yuyue_core.TextPoint(1u, 0u),
+                uniffi.yuyue_core.TextPoint(1u, s0[1].length.toUInt()),
+                s0[1],
+                uniffi.yuyue_core.MarkStyle.YELLOW,
+                "这把铜钥匙一定是后续的关键伏笔。",
+            )
+            val s2 = core.sentences(book.id, 2u)
+            core.addMark(
+                book.id,
+                2u,
+                uniffi.yuyue_core.TextPoint(1u, 0u),
+                uniffi.yuyue_core.TextPoint(1u, s2[1].length.toUInt()),
+                s2[1],
+                uniffi.yuyue_core.MarkStyle.PINK,
+                "CANARY_UNREAD_ANDROID_THOUGHT",
+            )
+            var notesRound = 0
+            var sawSearchNotes = false
+            val notesAns = BookCompanion.executeTurn(
+                core = core,
+                config = cfg,
+                makeRequest = { cap ->
+                    CompanionTurnRequest(
+                        bookId = book.id,
+                        attemptId = "android-notes-1",
+                        question = "我写过关于伏笔的想法吗？",
+                        actionKind = "notes",
+                        scope = CompanionScope.READ_ONLY,
+                        capability = cap,
+                        selectionSpan = null,
+                        selectionText = null,
+                        anchor = Position(1u, 2u),
+                        strictTextOnlyInherited = false,
+                        priorTurns = emptyList(),
+                        uiLang = "zh",
+                        globalPrompt = null,
+                        contextCharBudget = null,
+                        isCloudModel = true,
+                        retryOfTurnId = null,
+                        anchorMarkId = null,
+                        includeNotes = true,
+                    )
+                },
+                initialCapability = CompanionCapability.TOOL_CALLING,
+                estimatePage = { _, _ -> 1 },
+                here = Position(1u, 2u),
+                transport = { _, messages, tools, _, _ ->
+                    for (m in messages) {
+                        assertFalse(m.content.contains("CANARY_UNREAD_ANDROID_THOUGHT"))
+                    }
+                    notesRound++
+                    if (notesRound == 1) {
+                        sawSearchNotes = tools.any { it.name == "search_notes" }
+                        CompanionTurnStepResult(
+                            text = "",
+                            toolCalls = listOf(CompanionToolCall("sn1", "search_notes", """{"query":"伏笔"}""")),
+                            finishReason = "tool_calls",
+                            inputTokens = 90, outputTokens = 18, cachedTokens = 0, estimated = false,
+                        )
+                    } else {
+                        val toolMsg = messages.last { it.role == CompanionChatMessage.Role.Tool }
+                        val evMatch = Regex(""""evidenceId":"([^"]+)"""").find(toolMsg.content)
+                        val eid = evMatch?.groupValues?.get(1).orEmpty()
+                        assertTrue(eid.isNotEmpty())
+                        CompanionTurnStepResult(
+                            text = "你之前记过关于关键伏笔的想法 [$eid]。",
+                            toolCalls = emptyList(),
+                            finishReason = "stop",
+                            inputTokens = 130, outputTokens = 28, cachedTokens = 0, estimated = false,
+                        )
+                    }
+                },
+            )
+            assertTrue(sawSearchNotes)
+            assertEquals(mark.id, notesAns.sources[1]?.markId)
+            assertTrue(notesAns.sources[1]?.noteText?.contains("关键伏笔") == true)
+            assertEquals(1, notesAns.context?.noteCount)
+
+            val parsedNotes = CompanionCommand.parse("/notes 铜钥匙")
+            assertEquals(CompanionCommand.Action.Notes, parsedNotes?.command?.action)
+            assertEquals("铜钥匙", parsedNotes?.argument)
         } finally {
             core.close()
             work.deleteRecursively()

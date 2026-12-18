@@ -123558,6 +123558,246 @@
           }
         }
       }
+    },
+    "我的想法" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "My Thoughts"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我的想法"
+          }
+        }
+      }
+    },
+    "检索并梳理我在本书写过的想法与划线" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Search and organize my thoughts and highlights in this book"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "檢索並梳理我在本書寫過的想法與劃線"
+          }
+        }
+      }
+    },
+    "查阅我的划线与想法" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Access My Highlights & Thoughts"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "查閱我的劃線與想法"
+          }
+        }
+      }
+    },
+    "允许书伴在已授权阅读范围内自动检索你写下的想法与划线" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow Book Companion to automatically search your thoughts and highlights within authorized scope"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允許書伴在已授權閱讀範圍內自動檢索你寫下的想法與劃線"
+          }
+        }
+      }
+    },
+    "允许书伴在已授权阅读范围内自动检索你的想法与划线" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow Book Companion to automatically search your thoughts and highlights within authorized scope"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允許書伴在已授權閱讀範圍內自動檢索你的想法與劃線"
+          }
+        }
+      }
+    },
+    "已开启 · 自动检索已授权范围内的想法与划线" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "On · Automatically searches thoughts and highlights within scope"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已開啟 · 自動檢索已授權範圍內的想法與劃線"
+          }
+        }
+      }
+    },
+    "已关闭 · 仅查正文，不读取你的划线与想法" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Off · Book text only, does not read your highlights or thoughts"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已關閉 · 僅查正文，不讀取你的劃線與想法"
+          }
+        }
+      }
+    },
+    "已允许书伴查阅划线与想法" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Book Companion can now access highlights & thoughts"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已允許書伴查閱劃線與想法"
+          }
+        }
+      }
+    },
+    "已禁止书伴查阅划线与想法" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Book Companion will no longer access highlights & thoughts"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已禁止書伴查閱劃線與想法"
+          }
+        }
+      }
+    },
+    "你的想法：%@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your thought: %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "你的想法：%@"
+          }
+        }
+      }
+    },
+    "想法：%@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Thought: %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "想法：%@"
+          }
+        }
+      }
+    },
+    "含想法 %lld 条" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Includes %lld thought(s)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "含想法 %lld 條"
+          }
+        }
+      }
+    },
+    "结合我在本书里写过的想法与划线，帮我梳理与「%@」相关的内容，并对照书中原文点评。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Using my thoughts and highlights in this book, review everything related to \"%@\" and discuss it alongside the book text."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "結合我在本書裡寫過的想法與劃線，幫我梳理與「%@」相關的內容，並對照書中原文點評。"
+          }
+        }
+      }
+    },
+    "帮我检索并梳理我在本书已读范围内写过的想法与划线，提炼重点并对照原文给出延伸思考。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Search and review the thoughts and highlights I wrote within my read range in this book, summarize key themes, and reflect on them against the text."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "幫我檢索並梳理我在本書已讀範圍內寫過的想法與劃線，提煉重點並對照原文給出延伸思考。"
+          }
+        }
+      }
+    },
+    "首次使用云端模型说明：发送时会将问题、当前对话记录、本轮引用的原文片段及获准查阅的划线与想法发给所选服务商。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "First-time cloud notice: your question, recent conversation, cited book passages, and authorized highlights/thoughts are sent to your chosen provider."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "首次使用雲端模型說明：傳送時會將問題、目前對話記錄、本輪引用的原文片段及獲准查閱的劃線與想法傳給所選服務商。"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

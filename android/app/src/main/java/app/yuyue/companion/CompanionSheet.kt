@@ -314,6 +314,7 @@ fun CompanionSheet(model: ReaderModel, settings: () -> Unit, dismiss: () -> Unit
             CompanionCommand.Action.Explain,
             CompanionCommand.Action.Quote,
             CompanionCommand.Action.Quiz,
+            CompanionCommand.Action.Notes,
             is CompanionCommand.Action.Custom -> {
                 if (companion.busy) return
                 command.question(arg, model.companionQuote != null, model.chapterTitle)?.let { q ->
@@ -519,6 +520,43 @@ fun CompanionSheet(model: ReaderModel, settings: () -> Unit, dismiss: () -> Unit
                                     },
                                 )
                             }
+                            HorizontalDivider(color = YY.c.line, thickness = 0.5.dp)
+                            val notesOn = companion.includeNotes
+                            DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.pencilLine,
+                                        contentDescription = null,
+                                        tint = if (notesOn) YY.tint.accent else YY.c.t2,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                },
+                                text = {
+                                    Row(
+                                        modifier = Modifier.widthIn(min = 172.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Text(
+                                            t("查阅我的划线与想法"),
+                                            style = YY.font(12f, if (notesOn) FontWeight.SemiBold else FontWeight.Normal),
+                                            color = YY.c.t1,
+                                        )
+                                        Spacer(Modifier.weight(1f))
+                                        Text(
+                                            if (notesOn) t("已开启") else t("已关闭"),
+                                            style = YY.font(10f),
+                                            color = if (notesOn) YY.tint.accent else YY.c.t3,
+                                        )
+                                    }
+                                },
+                                trailingIcon = if (notesOn) {
+                                    { Icon(Icons.check, null, tint = YY.tint.accent, modifier = Modifier.size(15.dp)) }
+                                } else null,
+                                onClick = {
+                                    companion.setIncludeNotes(!notesOn)
+                                },
+                            )
                             if (companion.scope == BookCompanion.Scope.Read && summary != null && summary.coveredSections > 0u) {
                                 HorizontalDivider(color = YY.c.line, thickness = 0.5.dp)
                                 DropdownMenuItem(
@@ -711,6 +749,26 @@ fun CompanionSheet(model: ReaderModel, settings: () -> Unit, dismiss: () -> Unit
                                 maxLines = 5,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                        }
+                        val noteText = preview.noteText
+                        if (!noteText.isNullOrEmpty()) {
+                            Row(
+                                Modifier.fillMaxWidth()
+                                    .background(YY.c.inset, RoundedCornerShape(8.dp))
+                                    .padding(horizontal = 9.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(Icons.pencilLine, null, tint = YY.tint.accent, modifier = Modifier.padding(top = 2.dp).size(12.dp))
+                                Text(
+                                    t("你的想法：%@", noteText),
+                                    fontSize = 12.sp,
+                                    lineHeight = 17.sp,
+                                    color = YY.c.t2,
+                                    maxLines = 4,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
                 }
@@ -1183,7 +1241,7 @@ fun CompanionSheet(model: ReaderModel, settings: () -> Unit, dismiss: () -> Unit
                 }
                 if (companion.needsCloudDisclosure) {
                     Text(
-                        t("首次使用云端模型提示：发送提问时仅会把本次授权范围内检索到的原文片段发往你所选服务商。"),
+                        t("首次使用云端模型提示：发送提问时仅会把本次授权范围内检索到的原文片段与获准查阅的划线和想法发往你所选服务商。"),
                         fontSize = 11.5.sp,
                         lineHeight = 16.sp,
                         color = YY.c.t3,
@@ -2126,6 +2184,8 @@ private fun Reply(
                                 later = ex.later,
                                 sectionLabel = ex.chapter,
                                 quoteText = ex.text,
+                                markId = ex.markId,
+                                noteText = ex.noteText,
                             ),
                         )
                     },
@@ -2242,6 +2302,7 @@ private fun ContextDisclosure(
                 if ((context.toolCallsUsed ?: 0) > 0) add(t("调用工具 %lld 次", context.toolCallsUsed ?: 0))
                 if (context.strictTextOnly) add(t("只据原文"))
                 if (context.excerptCount > 0) add(t("原文 %lld 段 / %lld 字", context.excerptCount, context.excerptChars))
+                if ((context.noteCount ?: 0) > 0) add(t("含想法 %lld 条", context.noteCount ?: 0))
                 if (context.quoteChars > 0) add(t("选文 %lld 字", context.quoteChars))
                 if (context.historyTurns > 0) add(t("对话历史 %lld 轮", context.historyTurns))
                 if (context.hasGlobalPrompt) add(t("已附全局提示词"))
@@ -2285,6 +2346,16 @@ private fun ContextDisclosure(
                                     }
                                 }
                                 Text(ex.text, fontFamily = YY.serif, fontSize = 12.sp, lineHeight = 18.sp, color = YY.c.t3, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                if (!ex.noteText.isNullOrEmpty()) {
+                                    Text(
+                                        t("想法：%@", ex.noteText),
+                                        fontSize = 11.sp,
+                                        lineHeight = 16.sp,
+                                        color = YY.tint.accent,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
                         }
                     }

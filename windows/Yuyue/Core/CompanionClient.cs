@@ -234,7 +234,9 @@ public sealed class CompanionClient
         uint? EndSentence = null,
         uint? EndOffset = null,
         string? BookId = null,
-        string? BookTitle = null)
+        string? BookTitle = null,
+        string? MarkId = null,
+        string? NoteText = null)
     {
         public TextSpan? ToTextSpan() =>
             StartSentence is uint s0 && StartOffset is uint o0 && EndSentence is uint s1 && EndOffset is uint o1
@@ -257,7 +259,8 @@ public sealed class CompanionClient
         string? CoveredRanges = null,
         int? ToolCallsUsed = null,
         string? CoverageNote = null,
-        bool StrictTextOnly = false)
+        bool StrictTextOnly = false,
+        int? NoteCount = null)
     {
         public long TotalInputTokens => InputTokens + CachedTokens;
     }
@@ -2211,7 +2214,9 @@ public sealed class CompanionClient
                     StartSentence: ev.Span.Start.Sentence,
                     StartOffset: ev.Span.Start.Offset,
                     EndSentence: ev.Span.End.Sentence,
-                    EndOffset: ev.Span.End.Offset));
+                    EndOffset: ev.Span.End.Offset,
+                    MarkId: ev.MarkId,
+                    NoteText: ev.NoteText));
             }
 
             var allExcerpts = new List<CompanionSource>(report.Evidence.Length);
@@ -2230,9 +2235,12 @@ public sealed class CompanionClient
                     StartSentence: ev.Span.Start.Sentence,
                     StartOffset: ev.Span.Start.Offset,
                     EndSentence: ev.Span.End.Sentence,
-                    EndOffset: ev.Span.End.Offset));
+                    EndOffset: ev.Span.End.Offset,
+                    MarkId: ev.MarkId,
+                    NoteText: ev.NoteText));
             }
 
+            int noteCount = allExcerpts.Count(e => !string.IsNullOrWhiteSpace(e.NoteText));
             var ctxInfo = new CompanionContextInfo(
                 Scope: plan.ScopeLabel,
                 ExcerptCount: allExcerpts.Count,
@@ -2248,7 +2256,8 @@ public sealed class CompanionClient
                 CoveredRanges: plan.CoveredRangesSummary,
                 ToolCallsUsed: (int)report.ToolCallsUsed,
                 CoverageNote: report.CoverageNote,
-                StrictTextOnly: plan.StrictTextOnly);
+                StrictTextOnly: plan.StrictTextOnly,
+                NoteCount: noteCount > 0 ? noteCount : null);
 
             return new CompanionAnswer(
                 Text: validated.CleanText,

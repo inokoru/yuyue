@@ -390,6 +390,7 @@ public sealed partial class ReaderPaneView
         new("explain", "解释含义", "解读选中句子或当前段落", "doc-search", ["解释", "解析", "意思", "含义"], TakesArg: true, ArgHint: "词句"),
         new("quote", "挑出金句", "从已读内容里找值得回味的话", "text-quote", ["金句", "摘录", "名句", "句子"], TakesArg: true, ArgHint: "主题"),
         new("quiz", "考考我", "根据已读内容出两道思考题", "feedback", ["考考我", "测验", "提问", "思考"], TakesArg: true, ArgHint: "范围"),
+        new("notes", "我的想法", "检索并梳理我在本书写过的想法与划线", "notes-edit", ["想法", "笔记", "批注", "划线", "notes", "thoughts", "annotations"], TakesArg: true, ArgHint: "主题"),
     ];
 
     private static readonly CompanionSlashCmd[] BuiltInControlSlashCommands =
@@ -2653,6 +2654,35 @@ public sealed partial class ReaderPaneView
                         TextWrapping = TextWrapping.Wrap,
                     }));
                 }
+                if (!string.IsNullOrWhiteSpace(prevSrc.NoteText))
+                {
+                    var noteGrid = new Grid { ColumnSpacing = 6 };
+                    noteGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    noteGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    var noteIcon = YYIcons.Make("notes-edit", 11, ThemeHelper.Brush(tc.Accent));
+                    noteIcon.Margin = new Thickness(0, 2, 0, 0);
+                    noteIcon.VerticalAlignment = VerticalAlignment.Top;
+                    noteGrid.Children.Add(noteIcon);
+                    var noteTb = L10n.Skip(new TextBlock
+                    {
+                        Text = L10n.Tr($"你的想法：{prevSrc.NoteText}", $"Your thought: {prevSrc.NoteText}"),
+                        FontSize = 11,
+                        LineHeight = 16,
+                        Foreground = ThemeHelper.Brush(p.T2),
+                        MaxLines = 4,
+                        TextTrimming = TextTrimming.CharacterEllipsis,
+                        TextWrapping = TextWrapping.Wrap,
+                    });
+                    Grid.SetColumn(noteTb, 1);
+                    noteGrid.Children.Add(noteTb);
+                    prevStack.Children.Add(new Border
+                    {
+                        Padding = new Thickness(8, 5, 8, 5),
+                        CornerRadius = new CornerRadius(6),
+                        Background = ThemeHelper.Brush(p.Inset),
+                        Child = noteGrid,
+                    });
+                }
 
                 topHeaderStack.Children.Add(new Border
                 {
@@ -3196,6 +3226,7 @@ public sealed partial class ReaderPaneView
                             if (ctx.ToolCallsUsed is > 0) detailParts.Add(L10n.Tr($"调用工具 {ctx.ToolCallsUsed} 次", $"{ctx.ToolCallsUsed} tool calls"));
                             if (ctx.StrictTextOnly) detailParts.Add(L10n.Tr("只据原文", "Text only"));
                             if (ctx.ExcerptCount > 0) detailParts.Add(L10n.T($"原文 {ctx.ExcerptCount} 段 / {ctx.ExcerptChars} 字"));
+                            if (ctx.NoteCount is > 0) detailParts.Add(L10n.Tr($"含想法 {ctx.NoteCount} 条", $"{ctx.NoteCount} thoughts"));
                             if (ctx.QuoteChars > 0) detailParts.Add(L10n.T($"选文 {ctx.QuoteChars} 字"));
                             if (ctx.HistoryTurns > 0) detailParts.Add(L10n.T($"对话历史 {ctx.HistoryTurns} 轮"));
                             if (ctx.HasGlobalPrompt) detailParts.Add(L10n.T("已附全局提示词"));
@@ -3234,6 +3265,18 @@ public sealed partial class ReaderPaneView
                                         TextTrimming = TextTrimming.CharacterEllipsis,
                                         TextWrapping = TextWrapping.Wrap,
                                     }));
+                                    if (!string.IsNullOrWhiteSpace(ex.NoteText))
+                                    {
+                                        exStack.Children.Add(L10n.Skip(new TextBlock
+                                        {
+                                            Text = L10n.Tr($"想法：{ex.NoteText}", $"Thought: {ex.NoteText}"),
+                                            FontSize = 10,
+                                            Foreground = ThemeHelper.Brush(tc.Accent),
+                                            MaxLines = 2,
+                                            TextTrimming = TextTrimming.CharacterEllipsis,
+                                            TextWrapping = TextWrapping.Wrap,
+                                        }));
+                                    }
                                     var exBtn = new Button
                                     {
                                         HorizontalAlignment = HorizontalAlignment.Stretch,
@@ -4617,7 +4660,7 @@ public sealed partial class ReaderPaneView
             bottomWrap.Children.Add(composerCard);
             bottomWrap.Children.Add(new TextBlock
             {
-                Text = L10n.Tr("首次使用云端模型提示：发送提问时仅会把本次授权范围内检索到的原文片段发往你所选服务商。", "First-time cloud notice: only passages retrieved within your authorized scope are sent to your chosen provider."),
+                Text = L10n.Tr("首次使用云端模型提示：发送提问时仅会把本次授权范围内检索到的原文片段与获准查阅的划线和想法发往你所选服务商。", "First-time cloud notice: only passages and authorized highlights/thoughts retrieved within your scope are sent to your chosen provider."),
                 FontSize = 10.5,
                 Foreground = ThemeHelper.Brush(p.T3),
                 TextWrapping = TextWrapping.Wrap,
@@ -4964,6 +5007,75 @@ public sealed partial class ReaderPaneView
             _companionScope == CompanionClient.CompanionUserScope.Whole,
             elevated: true,
             CompanionClient.CompanionUserScope.Whole));
+
+        host.Children.Add(new Border
+        {
+            Height = 1,
+            Background = ThemeHelper.Brush(p.Line),
+            Opacity = 0.65,
+            Margin = new Thickness(6, 4, 6, 4),
+        });
+        {
+            bool notesOn = _library.Prefs.CompanionIncludeNotes;
+            var noteRow = new Grid { ColumnSpacing = 10 };
+            noteRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
+            noteRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            noteRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var nic = YYIcons.Make("notes-edit", 14, ThemeHelper.Brush(notesOn ? tc.Accent : p.T2));
+            nic.HorizontalAlignment = HorizontalAlignment.Center;
+            nic.VerticalAlignment = VerticalAlignment.Center;
+            noteRow.Children.Add(nic);
+
+            var ntxt = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+            ntxt.Children.Add(new TextBlock
+            {
+                Text = L10n.T("查阅我的划线与想法"),
+                FontSize = 12.5,
+                FontWeight = notesOn ? FontWeights.SemiBold : FontWeights.Normal,
+                Foreground = ThemeHelper.Brush(p.T1),
+            });
+            ntxt.Children.Add(new TextBlock
+            {
+                Text = L10n.T(notesOn ? "已开启 · 自动检索已授权范围内的想法与划线" : "已关闭 · 仅查正文，不读取你的划线与想法"),
+                FontSize = 11,
+                Foreground = ThemeHelper.Brush(p.T3),
+                TextWrapping = TextWrapping.Wrap,
+            });
+            Grid.SetColumn(ntxt, 1);
+            noteRow.Children.Add(ntxt);
+
+            if (notesOn)
+            {
+                var nchk = YYIcons.Make("checkmark", 12, ThemeHelper.Brush(tc.Accent));
+                nchk.VerticalAlignment = VerticalAlignment.Center;
+                Grid.SetColumn(nchk, 2);
+                noteRow.Children.Add(nchk);
+            }
+
+            Color nBg = notesOn
+                ? Color.FromArgb(dark ? (byte)26 : (byte)16, tc.Accent.R, tc.Accent.G, tc.Accent.B)
+                : Colors.Transparent;
+            var noteToggleBtn = new Button
+            {
+                Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Padding = new Thickness(9, 7, 9, 7),
+                CornerRadius = new CornerRadius(6),
+                Background = ThemeHelper.Brush(nBg),
+                Content = noteRow,
+            };
+            noteToggleBtn.Click += (_, _) =>
+            {
+                bool next = !_library.Prefs.CompanionIncludeNotes;
+                _library.Prefs.CompanionIncludeNotes = next;
+                _library.SavePrefs();
+                flyoutRef?.Hide();
+                ShowReaderAlert(next ? "已允许书伴查阅划线与想法" : "已禁止书伴查阅划线与想法");
+            };
+            host.Children.Add(noteToggleBtn);
+        }
 
         if (_companionScope == CompanionClient.CompanionUserScope.Read && summary is { CoveredSections: > 0 })
         {
@@ -5429,6 +5541,12 @@ public sealed partial class ReaderPaneView
                     await SendCompanionQuestionAsync(!string.IsNullOrWhiteSpace(arg)
                         ? $"围绕「{arg}」，根据我已读的内容出两道思考题考考我。"
                         : "根据我目前读过的内容，出两道有意思的思考题考考我。", ConsumePendingQuoteAnchor(), actionKind: "quiz");
+                    return;
+
+                case "notes":
+                    await SendCompanionQuestionAsync(!string.IsNullOrWhiteSpace(arg)
+                        ? $"结合我在本书里写过的想法与划线，帮我梳理与「{arg}」相关的内容，并对照书中原文点评。"
+                        : "帮我检索并梳理我在本书已读范围内写过的想法与划线，提炼重点并对照原文给出延伸思考。", ConsumePendingQuoteAnchor(), actionKind: "notes");
                     return;
             }
         }
@@ -5898,7 +6016,9 @@ public sealed partial class ReaderPaneView
                         GlobalPrompt: string.IsNullOrWhiteSpace(globalPrompt) ? null : globalPrompt,
                         ContextCharBudget: charBudget,
                         IsCloudModel: isCloud,
-                        RetryOfTurnId: retryOfTurnId),
+                        RetryOfTurnId: retryOfTurnId,
+                        AnchorMarkId: anchor?.MarkId,
+                        IncludeNotes: _library.Prefs.CompanionIncludeNotes),
                     here: here,
                     onPlan: plan =>
                     {

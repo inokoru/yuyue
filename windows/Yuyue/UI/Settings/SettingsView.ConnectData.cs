@@ -470,6 +470,19 @@ public sealed partial class SettingsView
             selActionCombo,
             dark: dark));
 
+        var includeNotesSw = new ToggleSwitch { IsOn = _library.Prefs.CompanionIncludeNotes };
+        includeNotesSw.Toggled += (_, _) =>
+        {
+            _library.Prefs.CompanionIncludeNotes = includeNotesSw.IsOn;
+            _library.SavePrefs();
+        };
+        PageBodyStack.Children.Add(new FluentSettingsCard(
+            "查阅我的划线与想法",
+            "允许书伴在已授权阅读范围内自动检索你写下的想法与划线",
+            "notes-edit",
+            includeNotesSw,
+            dark: dark));
+
         // 常用提问 (Custom quick prompts, max 8, 1:1 macOS CompanionQuickPromptsSection)
         var qpHeadRow = new Grid { Margin = new Thickness(2, 12, 0, 2) };
         qpHeadRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });

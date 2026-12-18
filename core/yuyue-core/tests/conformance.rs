@@ -772,6 +772,8 @@ fn run_scenario(path: &Path) {
                         context_char_budget: None,
                         is_cloud_model: true,
                         retry_of_turn_id: None,
+                        anchor_mark_id: None,
+                        include_notes: true,
                     })
                     .unwrap();
                 assert_eq!(plan.route, CompanionRoute::ToolLoop, "{ctx}: expected ToolLoop route");
@@ -844,6 +846,8 @@ fn run_scenario(path: &Path) {
                         context_char_budget: None,
                         is_cloud_model: false,
                         retry_of_turn_id: None,
+                        anchor_mark_id: None,
+                        include_notes: true,
                     })
                     .unwrap();
                 core.companion_cancel_turn(plan2.turn_id.clone()).unwrap();

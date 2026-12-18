@@ -14,6 +14,11 @@ use crate::companion::coverage::{
     merge_coverage_branches_internal, safe_section_label, set_whole_book_pref, whole_book_pref,
 };
 use crate::companion::index::{TermIndex, load_or_build_term_index};
+use crate::companion::notes::{
+    AuthorizedNote, DEFAULT_NOTES_PAGE_SIZE, MAX_QUOTE_CHARS_PER_HIT, MAX_THOUGHT_CHARS_PER_HIT,
+    NotesSort, collect_authorized_notes, find_anchor_thoughts, format_note_date,
+    search_authorized_notes, truncate_note_text,
+};
 use crate::companion::prompt::{
     build_system_prompt, build_user_prompt, choose_presentation_mode, choose_route,
     tool_specs, validate_answer_text, validate_segment_text,
@@ -118,7 +123,7 @@ fn resolve_turn_budget(
             ceil_max_chars: DEFAULT_LOCAL_CHAR_BUDGET,
             max_model_generations: 5, // 3 tool rounds + 1 synthesis + 1 repair
         }
-    } else if authorized_sections >= 3 && matches!(action_kind, Some("characters" | "recap" | "quiz")) {
+    } else if authorized_sections >= 3 && matches!(action_kind, Some("characters" | "recap" | "quiz" | "notes")) {
         // Explicit cross-book UI action with >= 3 authorized chapters starts directly in Deep tier.
         TurnBudgetSpec {
             tier: BudgetTier::Deep,
@@ -242,6 +247,12 @@ pub struct CompanionEvidence {
     pub section_label: String,
     pub text: String,
     pub fingerprint: String,
+    /// Optional reader highlight ID when this evidence is linked to a reader highlight/thought.
+    #[uniffi(default = None)]
+    pub mark_id: Option<String>,
+    /// Optional reader thought written on the linked highlight (personal annotation, not book text).
+    #[uniffi(default = None)]
+    pub note_text: Option<String>,
 }
 
 /// Tool schema specification exposed to native LLM adapters.
@@ -294,6 +305,12 @@ pub struct CompanionTurnRequest {
     /// Optional previous `turn_id` when retrying: intersects current effective authorization
     /// with the original turn's authorization so retries never silently widen scope (spec §4).
     pub retry_of_turn_id: Option<String>,
+    /// Optional highlight ID when the reader triggered Companion directly from an existing mark.
+    #[uniffi(default = None)]
+    pub anchor_mark_id: Option<String>,
+    /// Whether this turn is allowed to access the reader's authorized highlights and written thoughts.
+    #[uniffi(default = true)]
+    pub include_notes: bool,
 }
 
 /// Frozen turn execution plan returned by `companion_begin_turn`.
@@ -506,6 +523,8 @@ pub(crate) struct ActiveTurn {
     pub(crate) authorized: BTreeMap<u32, Vec<TextSpan>>,
     /// Reader highlights/notes snapshot for this book (always filtered strictly by `authorized`).
     marks: Vec<Mark>,
+    /// Whether this turn is allowed to surface reader highlights and thoughts.
+    include_notes: bool,
     /// Spoiler-verified per-chapter summaries frozen strictly within `authorized`.
     chapter_summaries: HashMap<u32, String>,
     /// Passages indexed by `p1`, `p2`, ... issued by `search_book` / `list_sections`.
@@ -568,6 +587,17 @@ impl ActiveTurn {
         section_label: String,
         text: String,
     ) -> (CompanionEvidence, bool) {
+        self.register_note_evidence_tracked(span, section_label, text, None, None)
+    }
+
+    fn register_note_evidence_tracked(
+        &mut self,
+        span: TextSpan,
+        section_label: String,
+        text: String,
+        mark_id: Option<String>,
+        note_text: Option<String>,
+    ) -> (CompanionEvidence, bool) {
         // Compute fingerprint strictly from canonical raw span text so live revision verification
         // stays invariant regardless of Markdown paragraph/heading formatting.
         let raw_canonical = self
@@ -577,9 +607,19 @@ impl ActiveTurn {
             .map(|sents| slice_span(sents, &span))
             .unwrap_or_else(|| text.clone());
         let fingerprint = blake3::hash(raw_canonical.as_bytes()).to_hex()[..12].to_string();
-        // Deduplicate identical spans already registered in this turn.
-        if let Some(existing) = self.evidences.iter().find(|e| e.span == span && e.fingerprint == fingerprint) {
-            return (existing.clone(), false);
+        // Deduplicate identical spans already registered in this turn, enriching optional note
+        // metadata if the span was previously registered as a bare passage/selection.
+        if let Some(existing) = self.evidences.iter_mut().find(|e| e.span == span && e.fingerprint == fingerprint) {
+            let mut enriched = false;
+            if existing.mark_id.is_none() && mark_id.is_some() {
+                existing.mark_id = mark_id;
+                enriched = true;
+            }
+            if existing.note_text.is_none() && note_text.is_some() {
+                existing.note_text = note_text;
+                enriched = true;
+            }
+            return (existing.clone(), enriched);
         }
         let evidence_id = format!("e{}", self.evidences.len() + 1);
         let ev = CompanionEvidence {
@@ -590,6 +630,8 @@ impl ActiveTurn {
             section_label,
             text,
             fingerprint,
+            mark_id,
+            note_text,
         };
         self.evidences.push(ev.clone());
         (ev, true)
@@ -749,6 +791,14 @@ fn status_label_sections(scope: CompanionScope, ui_lang: &str) -> String {
         (_, "zh-Hant") => "正在查看全書目錄…".into(),
         (CompanionScope::ReadOnly, _) => "正在查看已读目录…".into(),
         (_, _) => "正在查看全书目录…".into(),
+    }
+}
+
+fn status_label_notes(ui_lang: &str) -> String {
+    match ui_lang {
+        "en" => "Checking your highlights & thoughts…".into(),
+        "zh-Hant" => "正在查閱你的劃線與想法…".into(),
+        _ => "正在查阅你的划线与想法…".into(),
     }
 }
 
@@ -1009,7 +1059,11 @@ impl YuyueCore {
             .unwrap_or(0)
             + 1;
 
-        let book_marks = self.marks(request.book_id.clone()).unwrap_or_default();
+        let book_marks = if request.include_notes {
+            self.marks(request.book_id.clone()).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         let chapter_summaries = load_authorized_chapter_summaries(self, &text, &authorized, is_whole);
 
         let mut turn = ActiveTurn {
@@ -1025,6 +1079,7 @@ impl YuyueCore {
             selection_span: clamped_selection,
             authorized: authorized.clone(),
             marks: book_marks,
+            include_notes: request.include_notes,
             chapter_summaries,
             passages: HashMap::new(),
             next_passage_seq: 0,
@@ -1124,8 +1179,42 @@ impl YuyueCore {
             }
         }
 
+        // 2b. Attach written thoughts directly linked to the tapped highlight or overlapping selection
+        //     (strictly filtered by `turn.authorized` when `include_notes` is enabled).
+        let authorized_notes = if turn.include_notes {
+            collect_authorized_notes(&text, &turn.authorized, is_whole, &turn.marks, &request.ui_lang)
+        } else {
+            Vec::new()
+        };
+        let mut anchor_thoughts: Vec<(String, String, String)> = Vec::new();
+        let mut anchor_mark_ids: HashSet<String> = HashSet::new();
+        if turn.include_notes && !authorized_notes.is_empty() {
+            let matches = find_anchor_thoughts(
+                &authorized_notes,
+                request.anchor_mark_id.as_deref(),
+                clamped_selection,
+            );
+            for note in matches.into_iter().take(2) {
+                let Some(raw_thought) = note.thought.as_deref() else { continue };
+                let (thought_text, _) = truncate_note_text(raw_thought, 600);
+                if thought_text.is_empty() {
+                    continue;
+                }
+                let (ev, _) = turn.register_note_evidence_tracked(
+                    note.span,
+                    note.section_label.clone(),
+                    note.quote.clone(),
+                    Some(note.mark_id.clone()),
+                    Some(thought_text.clone()),
+                );
+                anchor_mark_ids.insert(note.mark_id);
+                anchor_thoughts.push((ev.evidence_id, ev.section_label, thought_text));
+            }
+        }
+
         // 3. Route-specific pre-gathering (PlainTextGuided only; ToolLoop uses tools directly).
         let mut clarification_prompt = None;
+        let mut preloaded_notes: Vec<(String, String, String, String)> = Vec::new();
         if resume {
             gather_resume_evidence(&mut turn);
         }
@@ -1150,6 +1239,14 @@ impl YuyueCore {
                     });
                 } else if !resume && !turn.authorized.is_empty() {
                     gather_plain_text_evidence(&mut turn, &kept_priors);
+                    if turn.include_notes && !authorized_notes.is_empty() {
+                        preloaded_notes = gather_plain_text_notes(
+                            &mut turn,
+                            &authorized_notes,
+                            request.action_kind.as_deref(),
+                            &anchor_mark_ids,
+                        );
+                    }
                 }
             }
             CompanionRoute::DirectSelection | CompanionRoute::ChapterRecap | CompanionRoute::ToolLoop => {}
@@ -1167,6 +1264,7 @@ impl YuyueCore {
             strict_text_only,
             route,
             text.has_readable_text,
+            turn.include_notes,
             &request.ui_lang,
             request.global_prompt.as_deref(),
         );
@@ -1205,20 +1303,22 @@ impl YuyueCore {
             &request.question,
             outline_block.as_deref(),
             display_selection.as_deref(),
+            &anchor_thoughts,
             &turn.evidences,
+            &preloaded_notes,
             turn.coverage_note.as_deref(),
             &request.ui_lang,
         );
 
         let tools = if route == CompanionRoute::ToolLoop {
-            tool_specs(&request.ui_lang)
+            tool_specs(&request.ui_lang, turn.include_notes)
         } else {
             Vec::new()
         };
 
         let max_output_tokens = match request.action_kind.as_deref() {
             Some("chapter") => 2048,
-            Some("recap" | "characters" | "quiz") => 1536,
+            Some("recap" | "characters" | "quiz" | "notes") => 1536,
             _ => 1024,
         };
 
@@ -1496,6 +1596,7 @@ impl YuyueCore {
             "search_book" => self.exec_search_book(turn, &call_id, &args, &alias_queries, term_index_opt.as_deref()),
             "read_passage" => self.exec_read_passage(turn, &call_id, &args),
             "list_sections" => self.exec_list_sections(turn, &call_id, &args),
+            "search_notes" => self.exec_search_notes(turn, &call_id, &args),
             _ => CompanionToolResult {
                 call_id: call_id.clone(),
                 tool_name: tool_name.clone(),
@@ -2172,6 +2273,9 @@ impl YuyueCore {
             if sk.mark_count > 0 {
                 obj.insert("markCount".into(), json!(sk.mark_count));
             }
+            if sk.thought_count > 0 {
+                obj.insert("thoughtCount".into(), json!(sk.thought_count));
+            }
             obj.insert("passageIds".into(), json!(passage_ids));
             items.push(Value::Object(obj));
         }
@@ -2190,6 +2294,227 @@ impl YuyueCore {
             result_json: Value::Object(payload).to_string(),
             status_label,
             new_evidence: Vec::new(),
+            budget_exhausted: turn.is_budget_exhausted(),
+        }
+    }
+
+    fn exec_search_notes(&self, turn: &mut ActiveTurn, call_id: &str, args: &Value) -> CompanionToolResult {
+        let status_label = status_label_notes(&turn.ui_lang);
+        if !turn.include_notes {
+            return CompanionToolResult {
+                call_id: call_id.to_string(),
+                tool_name: "search_notes".into(),
+                status: CompanionToolStatus::InvalidArgs,
+                result_json: json!({
+                    "error": "notes_disabled",
+                    "message": "Reader highlights and thoughts access is disabled for this turn."
+                })
+                .to_string(),
+                status_label: String::new(),
+                new_evidence: Vec::new(),
+                budget_exhausted: false,
+            };
+        }
+        if !turn.text.has_readable_text {
+            return CompanionToolResult {
+                call_id: call_id.to_string(),
+                tool_name: "search_notes".into(),
+                status: CompanionToolStatus::Unreadable,
+                result_json: json!({ "error": "no_readable_text", "notes": [] }).to_string(),
+                status_label,
+                new_evidence: Vec::new(),
+                budget_exhausted: false,
+            };
+        }
+
+        let remaining_chars = turn.max_chars.saturating_sub(turn.chars_read) as usize;
+        if remaining_chars == 0 {
+            return CompanionToolResult {
+                call_id: call_id.to_string(),
+                tool_name: "search_notes".into(),
+                status: CompanionToolStatus::BudgetExhausted,
+                result_json: json!({
+                    "error": "char_budget_exhausted",
+                    "message": "Character budget reached; answer using the evidence already collected."
+                })
+                .to_string(),
+                status_label: String::new(),
+                new_evidence: Vec::new(),
+                budget_exhausted: true,
+            };
+        }
+
+        let mut queries: Vec<String> = Vec::new();
+        if let Some(q) = args.get("query").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+            queries.push(q.to_string());
+        }
+        if let Some(arr) = args.get("queries").and_then(Value::as_array) {
+            for item in arr {
+                if let Some(s) = item.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                    if !queries.iter().any(|x| x.eq_ignore_ascii_case(s)) {
+                        queries.push(s.to_string());
+                    }
+                    if queries.len() >= 4 {
+                        break;
+                    }
+                }
+            }
+        }
+        let section_limit = args
+            .get("section")
+            .and_then(Value::as_u64)
+            .and_then(|v| u32::try_from(v).ok());
+        let only_with_thoughts = args
+            .get("onlyWithThoughts")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        let sort = NotesSort::from_arg(args.get("sort").and_then(Value::as_str));
+        let offset = args
+            .get("cursor")
+            .and_then(Value::as_str)
+            .and_then(|c| c.parse::<usize>().ok())
+            .unwrap_or(0);
+
+        let authorized_notes = collect_authorized_notes(
+            &turn.text,
+            &turn.authorized,
+            turn.is_whole(),
+            &turn.marks,
+            &turn.ui_lang,
+        );
+        let page = search_authorized_notes(
+            &authorized_notes,
+            &queries,
+            section_limit,
+            only_with_thoughts,
+            sort,
+            turn.anchor,
+            offset,
+            DEFAULT_NOTES_PAGE_SIZE,
+        );
+
+        if page.hits.is_empty() {
+            turn.consecutive_no_hits = turn.consecutive_no_hits.saturating_add(1);
+            turn.last_read_was_duplicate = false;
+            return CompanionToolResult {
+                call_id: call_id.to_string(),
+                tool_name: "search_notes".into(),
+                status: CompanionToolStatus::NoHits,
+                result_json: json!({
+                    "notes": [],
+                    "totalMatched": 0,
+                    "totalAuthorizedThoughts": page.total_authorized_thoughts,
+                    "totalAuthorizedMarks": page.total_authorized_marks,
+                    "budget": turn.budget_json()
+                })
+                .to_string(),
+                status_label,
+                new_evidence: Vec::new(),
+                budget_exhausted: turn.is_budget_exhausted(),
+            };
+        }
+
+        let mut json_notes = Vec::with_capacity(page.hits.len());
+        let mut new_ev = Vec::new();
+        let mut newly_added_count = 0usize;
+        let mut hit_sections: HashSet<u32> = HashSet::new();
+        let mut truncated_by_budget = false;
+
+        for hit in &page.hits {
+            let rem = turn.max_chars.saturating_sub(turn.chars_read) as usize;
+            if rem == 0 {
+                truncated_by_budget = true;
+                break;
+            }
+            let quote_cap = MAX_QUOTE_CHARS_PER_HIT.min(rem);
+            let (quote_out, quote_trunc) = truncate_note_text(&hit.note.quote, quote_cap);
+            let quote_chars = quote_out.chars().count();
+            let rem_after_quote = rem.saturating_sub(quote_chars);
+            let (thought_out, thought_trunc) = match hit.note.thought.as_deref() {
+                Some(t) if rem_after_quote > 0 => {
+                    let cap = MAX_THOUGHT_CHARS_PER_HIT.min(rem_after_quote);
+                    let (s, tr) = truncate_note_text(t, cap);
+                    (Some(s), tr)
+                }
+                Some(_) => {
+                    truncated_by_budget = true;
+                    break;
+                }
+                None => (None, false),
+            };
+            let used = (quote_chars + thought_out.as_deref().map_or(0, |s| s.chars().count())) as u32;
+            turn.chars_read = turn.chars_read.saturating_add(used.max(1));
+
+            let passage_id = turn.register_passage(hit.note.span);
+            let (ev, is_new) = turn.register_note_evidence_tracked(
+                hit.note.span,
+                hit.note.section_label.clone(),
+                hit.note.quote.clone(),
+                Some(hit.note.mark_id.clone()),
+                thought_out.clone(),
+            );
+            if is_new {
+                newly_added_count += 1;
+            }
+            hit_sections.insert(hit.note.section);
+
+            let mut obj = serde_json::Map::new();
+            obj.insert("evidenceId".into(), json!(ev.evidence_id));
+            obj.insert("passageId".into(), json!(passage_id));
+            obj.insert("section".into(), json!(hit.note.section));
+            obj.insert("sectionLabel".into(), json!(hit.note.section_label));
+            obj.insert("quote".into(), json!(quote_out));
+            if quote_trunc {
+                obj.insert("quoteTruncated".into(), json!(true));
+            }
+            if let Some(ref th) = thought_out {
+                obj.insert("thought".into(), json!(th));
+            }
+            if thought_trunc {
+                obj.insert("thoughtTruncated".into(), json!(true));
+            }
+            if let Some(date) = format_note_date(hit.note.at) {
+                obj.insert("createdAt".into(), json!(date));
+            }
+            if hit.note.heard {
+                obj.insert("heard".into(), json!(true));
+            }
+            json_notes.push(Value::Object(obj));
+            new_ev.push(ev);
+        }
+
+        if newly_added_count > 0 {
+            turn.consecutive_no_hits = 0;
+            turn.consecutive_zero_gain_reads = 0;
+            turn.last_read_was_duplicate = false;
+            turn.maybe_promote_tier(hit_sections.len(), true);
+        } else {
+            turn.consecutive_zero_gain_reads = turn.consecutive_zero_gain_reads.saturating_add(1);
+            turn.last_read_was_duplicate = true;
+        }
+
+        let mut payload = serde_json::Map::new();
+        payload.insert("notes".into(), Value::Array(json_notes));
+        payload.insert("totalMatched".into(), json!(page.total_matched));
+        payload.insert("totalAuthorizedThoughts".into(), json!(page.total_authorized_thoughts));
+        payload.insert("totalAuthorizedMarks".into(), json!(page.total_authorized_marks));
+        if let Some(next_off) = page.next_offset {
+            if !truncated_by_budget && turn.max_chars > turn.chars_read {
+                payload.insert("nextCursor".into(), json!(next_off.to_string()));
+            }
+        }
+        if truncated_by_budget {
+            payload.insert("truncatedByBudget".into(), json!(true));
+        }
+        payload.insert("budget".into(), turn.budget_json());
+
+        CompanionToolResult {
+            call_id: call_id.to_string(),
+            tool_name: "search_notes".into(),
+            status: CompanionToolStatus::Ok,
+            result_json: Value::Object(payload).to_string(),
+            status_label,
+            new_evidence: new_ev,
             budget_exhausted: turn.is_budget_exhausted(),
         }
     }
@@ -2291,4 +2616,73 @@ fn gather_plain_text_evidence(turn: &mut ActiveTurn, priors: &[&CompanionPriorTu
             }
         }
     }
+}
+
+/// Pre-gathers top matching authorized reader thoughts for `PlainText` models (without keyword-intent guessing).
+fn gather_plain_text_notes(
+    turn: &mut ActiveTurn,
+    authorized_notes: &[AuthorizedNote],
+    action_kind: Option<&str>,
+    skip_mark_ids: &HashSet<String>,
+) -> Vec<(String, String, String, String)> {
+    let remaining_total = turn.max_chars.saturating_sub(turn.chars_read) as usize;
+    if remaining_total < 80 {
+        return Vec::new();
+    }
+    let note_budget = if action_kind == Some("notes") {
+        remaining_total.min(1_200)
+    } else {
+        (turn.max_chars as usize / 4).min(remaining_total).min(720)
+    };
+    let queries: Vec<String> = if action_kind == Some("notes") {
+        Vec::new()
+    } else {
+        let q = turn.question.trim();
+        if q.is_empty() { Vec::new() } else { vec![q.to_string()] }
+    };
+    let max_items = if action_kind == Some("notes") { 6 } else { 3 };
+    let page = search_authorized_notes(
+        authorized_notes,
+        &queries,
+        None,
+        true,
+        if action_kind == Some("notes") { NotesSort::Recent } else { NotesSort::Relevance },
+        turn.anchor,
+        0,
+        max_items + skip_mark_ids.len(),
+    );
+
+    let mut out = Vec::new();
+    let mut used_chars = 0usize;
+    for hit in page.hits {
+        if out.len() >= max_items {
+            break;
+        }
+        if skip_mark_ids.contains(&hit.note.mark_id) {
+            continue;
+        }
+        let Some(raw_thought) = hit.note.thought.as_deref() else { continue };
+        let left = note_budget.saturating_sub(used_chars);
+        if left < 40 {
+            break;
+        }
+        let (quote_short, _) = truncate_note_text(&hit.note.quote, 120.min(left / 2));
+        let thought_cap = left.saturating_sub(quote_short.chars().count()).min(260);
+        if thought_cap < 16 {
+            break;
+        }
+        let (thought_short, _) = truncate_note_text(raw_thought, thought_cap);
+        let cost = quote_short.chars().count() + thought_short.chars().count();
+        used_chars += cost;
+        turn.chars_read = turn.chars_read.saturating_add(cost as u32);
+        let (ev, _) = turn.register_note_evidence_tracked(
+            hit.note.span,
+            hit.note.section_label.clone(),
+            hit.note.quote.clone(),
+            Some(hit.note.mark_id.clone()),
+            Some(thought_short.clone()),
+        );
+        out.push((ev.evidence_id, ev.section_label, quote_short, thought_short));
+    }
+    out
 }
