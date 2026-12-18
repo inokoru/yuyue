@@ -245,6 +245,258 @@ pub fn parse_xml(src: &str) -> Result<Element, String> {
     parse_xhtml(src)
 }
 
+/// Parses XML metadata documents (OPF, container.xml, encryption.xml) tolerantly when real-world
+/// EPUBs contain illegal XML 1.0 control characters, undeclared namespace prefixes, duplicate
+/// attributes, or trailing garbage after the root close tag.
+pub fn parse_xml_lenient(src: &str, expected_root: &str) -> Result<Element, String> {
+    if let Ok(root) = parse_xml(src) {
+        return Ok(root);
+    }
+    let mut cleaned: String = src
+        .chars()
+        .filter(|&c| !((c as u32) < 0x20 && !matches!(c, '\t' | '\n' | '\r')) && c != '\u{FFFE}' && c != '\u{FFFF}')
+        .collect();
+    if let Some(trimmed) = trim_after_close_tag(&cleaned, expected_root) {
+        cleaned = trimmed.to_string();
+    }
+    if let Ok(root) = parse_xml(&cleaned) {
+        return Ok(root);
+    }
+    if let Some(with_ns) = inject_missing_xmlns(&cleaned)
+        && let Ok(root) = parse_xml(&with_ns)
+    {
+        return Ok(root);
+    }
+    let expanded = expand_self_closing_xml(&cleaned);
+    let mut html = parse_html(&expanded);
+    strip_html_element_prefixes(&mut html);
+    if html.name.eq_ignore_ascii_case(expected_root) {
+        return Ok(html);
+    }
+    if let Some(found) = html.find(&|e| e.name.eq_ignore_ascii_case(expected_root)) {
+        return Ok(found.clone());
+    }
+    Err(format!("could not parse <{expected_root}>"))
+}
+
+fn trim_after_close_tag<'a>(src: &'a str, tag: &str) -> Option<&'a str> {
+    let lower = src.to_ascii_lowercase();
+    let needle = format!("</{}", tag.to_ascii_lowercase());
+    let close_start = lower.rfind(&needle)?;
+    let rel_end = lower[close_start..].find('>')?;
+    let end = close_start + rel_end + 1;
+    (end < src.len()).then(|| &src[..end])
+}
+
+fn inject_missing_xmlns(src: &str) -> Option<String> {
+    use std::collections::HashSet;
+    let bytes = src.as_bytes();
+    let mut i = 0;
+    let mut root_open_end = None;
+    let mut declared: HashSet<String> = HashSet::new();
+    declared.insert("xml".into());
+    declared.insert("xmlns".into());
+    let mut used: HashSet<String> = HashSet::new();
+
+    while i < bytes.len() {
+        if bytes[i] != b'<' {
+            i += 1;
+            continue;
+        }
+        if src[i..].starts_with("<!--") {
+            i = src[i + 4..].find("-->").map_or(bytes.len(), |p| i + 4 + p + 3);
+            continue;
+        }
+        if src[i..].starts_with("<![CDATA[") {
+            i = src[i + 9..].find("]]>").map_or(bytes.len(), |p| i + 9 + p + 3);
+            continue;
+        }
+        if bytes.get(i + 1).is_some_and(|&b| b == b'?' || b == b'!') {
+            i = src[i + 2..].find('>').map_or(bytes.len(), |p| i + 2 + p + 1);
+            continue;
+        }
+        let closing = bytes.get(i + 1) == Some(&b'/');
+        let tag_start = i + if closing { 2 } else { 1 };
+        let mut j = tag_start;
+        let mut quote: Option<u8> = None;
+        while j < bytes.len() {
+            let b = bytes[j];
+            if let Some(q) = quote {
+                if b == q {
+                    quote = None;
+                }
+            } else if b == b'"' || b == b'\'' {
+                quote = Some(b);
+            } else if b == b'>' {
+                break;
+            }
+            j += 1;
+        }
+        if j >= bytes.len() {
+            break;
+        }
+        let inner = &src[tag_start..j];
+        let name_end = inner
+            .find(|c: char| c.is_ascii_whitespace() || c == '/')
+            .unwrap_or(inner.len());
+        let tag_name = &inner[..name_end];
+        if let Some((prefix, _)) = tag_name.split_once(':')
+            && is_xml_ident(prefix)
+        {
+            used.insert(prefix.to_string());
+        }
+        if !closing && root_open_end.is_none() {
+            let insert_at = if j > tag_start && bytes[j - 1] == b'/' { j - 1 } else { j };
+            root_open_end = Some(insert_at);
+        }
+        if !closing {
+            // Scan attribute names outside quotes.
+            let attr_part = &inner[name_end..];
+            let ab = attr_part.as_bytes();
+            let mut k = 0;
+            while k < ab.len() {
+                while k < ab.len() && (ab[k].is_ascii_whitespace() || ab[k] == b'/') {
+                    k += 1;
+                }
+                let ns = k;
+                while k < ab.len() && !ab[k].is_ascii_whitespace() && ab[k] != b'=' && ab[k] != b'/' {
+                    k += 1;
+                }
+                let attr_name = &attr_part[ns..k];
+                if let Some(rest) = attr_name.strip_prefix("xmlns:") {
+                    if is_xml_ident(rest) {
+                        declared.insert(rest.to_string());
+                    }
+                } else if let Some((prefix, _)) = attr_name.split_once(':')
+                    && is_xml_ident(prefix)
+                {
+                    used.insert(prefix.to_string());
+                }
+                while k < ab.len() && ab[k].is_ascii_whitespace() {
+                    k += 1;
+                }
+                if k < ab.len() && ab[k] == b'=' {
+                    k += 1;
+                    while k < ab.len() && ab[k].is_ascii_whitespace() {
+                        k += 1;
+                    }
+                    if k < ab.len() && (ab[k] == b'"' || ab[k] == b'\'') {
+                        let q = ab[k];
+                        k += 1;
+                        while k < ab.len() && ab[k] != q {
+                            k += 1;
+                        }
+                        if k < ab.len() {
+                            k += 1;
+                        }
+                    } else {
+                        while k < ab.len() && !ab[k].is_ascii_whitespace() {
+                            k += 1;
+                        }
+                    }
+                }
+            }
+        }
+        i = j + 1;
+    }
+
+    let insert_at = root_open_end?;
+    let mut missing: Vec<String> = used.into_iter().filter(|p| !declared.contains(p)).collect();
+    if missing.is_empty() {
+        return None;
+    }
+    missing.sort();
+    let mut out = String::with_capacity(src.len() + missing.len() * 36);
+    out.push_str(&src[..insert_at]);
+    for p in missing {
+        let _ = write!(out, " xmlns:{p}=\"urn:yuyue:ns:{p}\"");
+    }
+    out.push_str(&src[insert_at..]);
+    Some(out)
+}
+
+fn is_xml_ident(s: &str) -> bool {
+    let mut chars = s.chars();
+    let Some(first) = chars.next() else { return false };
+    (first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+}
+
+fn expand_self_closing_xml(src: &str) -> String {
+    let bytes = src.as_bytes();
+    let mut out = String::with_capacity(src.len() + 64);
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] != b'<' {
+            let next = src[i..].find('<').map_or(bytes.len(), |p| i + p);
+            out.push_str(&src[i..next]);
+            i = next;
+            continue;
+        }
+        if src[i..].starts_with("<!--") {
+            let end = src[i + 4..].find("-->").map_or(bytes.len(), |p| i + 4 + p + 3);
+            out.push_str(&src[i..end]);
+            i = end;
+            continue;
+        }
+        if bytes.get(i + 1).is_some_and(|&b| b == b'/' || b == b'?' || b == b'!') {
+            let end = src[i + 2..].find('>').map_or(bytes.len(), |p| i + 2 + p + 1);
+            out.push_str(&src[i..end]);
+            i = end;
+            continue;
+        }
+        let mut j = i + 1;
+        let mut quote: Option<u8> = None;
+        while j < bytes.len() {
+            let b = bytes[j];
+            if let Some(q) = quote {
+                if b == q {
+                    quote = None;
+                }
+            } else if b == b'"' || b == b'\'' {
+                quote = Some(b);
+            } else if b == b'>' {
+                break;
+            }
+            j += 1;
+        }
+        if j >= bytes.len() {
+            out.push_str(&src[i..]);
+            break;
+        }
+        if j > i + 1 && bytes[j - 1] == b'/' {
+            let inner = &src[i + 1..j - 1];
+            let name_end = inner
+                .find(|c: char| c.is_ascii_whitespace())
+                .unwrap_or(inner.len());
+            let tag_name = &inner[..name_end];
+            out.push('<');
+            out.push_str(inner);
+            out.push('>');
+            if !tag_name.is_empty() && !tag_name.eq_ignore_ascii_case("meta") && !tag_name.eq_ignore_ascii_case("link") {
+                out.push_str("</");
+                out.push_str(tag_name);
+                out.push('>');
+            }
+        } else {
+            out.push_str(&src[i..=j]);
+        }
+        i = j + 1;
+    }
+    out
+}
+
+fn strip_html_element_prefixes(el: &mut Element) {
+    if let Some((_, local)) = el.name.split_once(':') {
+        el.name = local.to_ascii_lowercase();
+    }
+    for child in &mut el.children {
+        if let Node::Element(c) = child {
+            strip_html_element_prefixes(c);
+        }
+    }
+}
+
 fn convert_xml(node: roxmltree::Node, parent_ns: Ns) -> Option<Node> {
     if node.is_text() {
         return Some(Node::Text(node.text().unwrap_or_default().to_string()));

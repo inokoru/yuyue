@@ -211,6 +211,10 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
     LaunchedEffect(model, papersKey) { if (papersKey != initialPapersKey) model.papersChanged() }
     LaunchedEffect(model, ScriptSettings.version) { model.defaultScriptChanged() }
     LaunchedEffect(model, bookID) { model.consumeIntent() }
+    LaunchedEffect(model) {
+        kotlinx.coroutines.delay(app.yuyue.design.YYDuration.Quick.toLong() + 50L)
+        model.pager.nudgeActiveWebView()
+    }
     DisposableEffect(model) {
         // 音量键翻页: on unless reading aloud, when the keys are for the volume.
         VolumeKeys.handler = { forward ->
@@ -311,13 +315,14 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
         barOverride?.set(barOwner, paper.isDark, paper.isDark)
         onDispose { }
     }
-    LaunchedEffect(model.chromeShown, model.searchShown, model.immersive, paper, latestAppDark) {
+    val hidesStatusBar by rememberPref(ImmersivePrefs.STATUS, true)
+    LaunchedEffect(model.chromeShown, model.searchShown, model.immersive, hidesStatusBar, paper, latestAppDark) {
         val window = activity?.window ?: return@LaunchedEffect
         val controller = WindowCompat.getInsetsController(window, window.decorView)
         controller.isAppearanceLightStatusBars = !paper.isDark
         controller.isAppearanceLightNavigationBars = !paper.isDark
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        val show = model.chromeShown || model.searchShown || (model.immersive && !ImmersivePrefs.hidesStatusBar)
+        val show = model.chromeShown || model.searchShown || !hidesStatusBar
         if (show) controller.show(WindowInsetsCompat.Type.statusBars()) else controller.hide(WindowInsetsCompat.Type.statusBars())
         if (!model.searchShown) controller.hide(WindowInsetsCompat.Type.ime())
         // 沉浸: the navigation bar goes too, until a swipe from the edge.
@@ -703,6 +708,9 @@ private fun Chrome(
     close: () -> Unit,
 ) {
     val toolbarConfig = rememberReaderToolbarConfig()
+    val hidesProgress by rememberPref(ImmersivePrefs.PROGRESS, true)
+    val keepsLine by rememberPref(ImmersivePrefs.LINE, true)
+    val hidesFooter by rememberPref(ImmersivePrefs.FOOTER, false)
     val format = model.detail?.summary?.format
     val isPdf = format == BookFormat.PDF
     val isPodcast = format == BookFormat.PODCAST
@@ -890,11 +898,11 @@ private fun Chrome(
             popupOpen -> BottomBarMode.None
             model.searchShown -> BottomBarMode.Search
             showsStepCapsule && model.capsuleAlert == null ->
-                if (!model.immersive && !model.barsAway) BottomBarMode.Footer else BottomBarMode.None
+                if (!model.immersive && !hidesFooter && !model.barsAway) BottomBarMode.Footer else BottomBarMode.None
             model.playerTucked && model.capsuleAlert == null -> BottomBarMode.MiniOrb
             model.chromeShown || (model.capsuleAlert != null && !model.immersive && !model.barsAway) -> BottomBarMode.FullCapsule
             !model.immersive && model.isPlaying -> if (model.barsAway) BottomBarMode.MiniOrb else BottomBarMode.FullCapsule
-            !model.immersive && !model.barsAway -> BottomBarMode.Footer
+            !model.immersive && !hidesFooter && !model.barsAway -> BottomBarMode.Footer
             else -> BottomBarMode.None
         }
         Column(
@@ -1100,8 +1108,9 @@ private fun Chrome(
                     MiniListenOrb(model, paper, haze)
                 }
             }
-            AnimatedVisibility(bottomMode == BottomBarMode.None && model.immersive && !popupOpen, enter = fadeIn(YYMotion.standard()), exit = fadeOut(YYMotion.exit())) {
-                if (!ImmersivePrefs.hidesProgress) {
+            val showBottomNote = bottomMode == BottomBarMode.None && !popupOpen && (model.immersive || (hidesFooter && !model.barsAway))
+            AnimatedVisibility(showBottomNote, enter = fadeIn(YYMotion.standard()), exit = fadeOut(YYMotion.exit())) {
+                if (model.immersive && !hidesProgress) {
                     val footerModeRaw by rememberPref(ReaderFooterMode.STORAGE_KEY, ReaderFooterMode.BookPage.raw)
                     Text(
                         model.footerProgressText(ReaderFooterMode.of(footerModeRaw)),
@@ -1110,7 +1119,7 @@ private fun Chrome(
                         style = YY.tnum,
                         modifier = Modifier.padding(bottom = 2.dp),
                     )
-                } else if (ImmersivePrefs.keepsLine) {
+                } else if (keepsLine && ((model.immersive && hidesProgress) || (!model.immersive && hidesFooter))) {
                     val frac = model.bookFraction.toFloat().coerceIn(0f, 1f)
                     val lineColor = paper.ink.copy(alpha = 0.25f)
                     Box(Modifier.fillMaxWidth().height(1.dp).drawBehind {

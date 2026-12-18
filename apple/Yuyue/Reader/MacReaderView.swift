@@ -56,6 +56,8 @@ struct MacReaderView: View {
     @AppStorage(MacReaderCapsulePrefs.pinnedKey) private var capsulePinned = false
     @AppStorage(ReaderFooterMode.storageKey) private var footerModeRaw = ReaderFooterMode.bookPage.rawValue
     @AppStorage(ImmersivePrefs.progressKey) private var hidesProgress = true
+    @AppStorage(ImmersivePrefs.lineKey) private var keepsLine = true
+    @AppStorage(ImmersivePrefs.footerKey) private var hidesFooter = false
     @State private var peek = false
     @State private var bottomEdgeHovered = false
     @State private var capsuleHovered = false
@@ -803,7 +805,7 @@ struct MacReaderView: View {
                !model.listenOnly,
                !model.searchShown,
                model.detail?.summary.format != .podcast,
-               (!model.immersive || !hidesProgress) {
+               (model.immersive ? !hidesProgress : !hidesFooter) {
                 HStack(spacing: 12) {
                     Text(model.chapterTitle ?? model.detail?.summary.title ?? "")
                         .lineLimit(1)
@@ -825,7 +827,8 @@ struct MacReaderView: View {
         .overlay(alignment: .bottomLeading) {
             // All that is left of the progress while the capsule is away in 沉浸阅读.
             ZStack {
-                if model.immersive, barAway, ImmersivePrefs.keepsLine {
+                let footerHidden = model.immersive ? hidesProgress : hidesFooter
+                if footerHidden, barAway, keepsLine {
                     GeometryReader { g in
                         Rectangle().fill(paper.ink.opacity(0.22))
                             .frame(width: g.size.width * model.bookFraction, height: 1.5)

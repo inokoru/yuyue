@@ -458,6 +458,18 @@ public sealed partial class ReaderPaneView
             Grid.SetColumn(fmSeg, 2);
             fmRow.Children.Add(fmSeg);
             root.Children.Add(fmRow);
+            root.Children.Add(ToggleRow("eye-slash", "隐藏底部进度", null, _library.Prefs.HideReaderFooter, on =>
+            {
+                _library.Prefs.HideReaderFooter = on;
+                _library.SavePrefs();
+                App.CurrentApp.BroadcastReaderSettingsChanged();
+            }));
+            root.Children.Add(ToggleRow("doc-lines", "隐藏每章读/听时间", null, _library.Prefs.HideChapterMeta, on =>
+            {
+                _library.Prefs.HideChapterMeta = on;
+                _library.SavePrefs();
+                App.CurrentApp.BroadcastReaderSettingsChanged();
+            }));
         }
         root.Children.Add(ToggleRow("bubble-lines", "对话气泡", null, !DramaSynthService.TemporarilyUnavailable && _bubblesOn, on =>
         {

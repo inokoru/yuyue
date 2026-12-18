@@ -34,13 +34,20 @@ struct PhonePdfView: View {
                 .animation(YYMotion.standard, value: selection != nil)
             }
             .overlay(alignment: .top) {
-                if let toast = model.toast {
-                    UndoToast(toast: toast) { model.undoToast() }
-                        .padding(.horizontal, 16)
-                        .padding(.top, chrome ? 52 : 6)
-                        .transition(UndoToast.transition)
-                        .id(toast.id)
+                VStack(spacing: 8) {
+                    if let toast = model.toast {
+                        UndoToast(toast: toast) { model.undoToast() }
+                            .transition(UndoToast.transition)
+                            .id(toast.id)
+                    }
+                    if let e = model.elsewhere {
+                        ElsewhereCard(elsewhere: e, tint: .standard, stay: { model.elsewhere = nil }, jump: { model.jumpElsewhere() })
+                            .transition(.move(edge: .top).combined(with: .opacity))
+                    }
                 }
+                .padding(.horizontal, 16)
+                .padding(.top, chrome ? 52 : 6)
+                .animation(YYMotion.standard, value: model.elsewhere != nil)
             }
             .yyToastMotion(value: model.toast?.id)
             .confirmationDialog(tappedMark.map { "“\($0.text.prefix(24))”" } ?? "", isPresented: Binding(get: { tappedMark != nil }, set: { if !$0 { tappedMark = nil } }), titleVisibility: .visible) {
@@ -285,6 +292,7 @@ private struct PdfPhonePages: UIViewRepresentable {
         var swipeLeft: UISwipeGestureRecognizer?
         var swipeRight: UISwipeGestureRecognizer?
         var suppressPageFeedbackUntil: CFTimeInterval = 0
+        var readyForPageEvents = false
 
         func suppressPageFeedback() {
             suppressPageFeedbackUntil = CACurrentMediaTime() + 0.35
@@ -420,11 +428,11 @@ private struct PdfPhonePages: UIViewRepresentable {
                 let pdfView = note.object as? PDFView
                 MainActor.assumeIsolated {
                     guard let view = pdfView, let page = view.currentPage, let doc = view.document else { return }
+                    guard let coordinator, coordinator.readyForPageEvents else { return }
                     let idx = doc.index(for: page)
                     let changed = idx != model.page
                     model.shown(idx)
-                    if let coordinator,
-                       coordinator.placed,
+                    if coordinator.placed,
                        changed,
                        model.layout.isPaged,
                        CACurrentMediaTime() > coordinator.suppressPageFeedbackUntil {
@@ -524,7 +532,10 @@ private struct PdfPhonePages: UIViewRepresentable {
         if !c.placed, let page = model.document?.page(at: model.page) {
             c.placed = true
             c.suppressPageFeedback()
-            Task { view.go(to: page) }
+            Task { @MainActor in
+                view.go(to: page)
+                c.readyForPageEvents = true
+            }
         }
         if let target = model.target, let page = model.document?.page(at: target.page) {
             let range = target.range

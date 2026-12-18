@@ -102,4 +102,149 @@ class SectionPageTest {
         assertEquals(240, PaperTextureTiles.tilePixelSide(4))
         assertEquals(360, PaperTextureTiles.tilePixelSide(6))
     }
+
+    @Test
+    fun `assetFingerprint is deterministic and rewriteAppAssetUrls appends version and bypass nonce`() {
+        val fp1 = SectionPage.assetFingerprint("console.log('yuyue');".toByteArray())
+        val fp2 = SectionPage.assetFingerprint("console.log('yuyue');".toByteArray())
+        val fp3 = SectionPage.assetFingerprint("console.log('changed');".toByteArray())
+        assertEquals(fp1, fp2)
+        assertTrue(fp1.isNotEmpty())
+        assertTrue(fp1 != fp3)
+
+        val rawHtml = """
+            <head><link rel="stylesheet" href="/app/reader.css"></head>
+            <body><script src="/app/reader.js"></script></body>
+        """.trimIndent()
+        val versioned = SectionPage.rewriteAppAssetUrls(rawHtml, cssVersion = "a1b2", jsVersion = "c3d4", bypassNonce = 0)
+        assertTrue(versioned.contains("href=\"/app/reader.css?v=a1b2\""))
+        assertTrue(versioned.contains("src=\"/app/reader.js?v=c3d4\""))
+
+        val bypassed = SectionPage.rewriteAppAssetUrls(rawHtml, cssVersion = "a1b2", jsVersion = "c3d4", bypassNonce = 7)
+        assertTrue(bypassed.contains("href=\"/app/reader.css?v=a1b2&r=7\""))
+        assertTrue(bypassed.contains("src=\"/app/reader.js?v=c3d4&r=7\""))
+
+        // Generation extraction still parses g= when &r= cache-bypass parameter is appended.
+        assertEquals(7, SectionPage.generationOfUrl("https://appassets.androidplatform.net/book/abc/s/12.html?g=7&r=7"))
+    }
+
+    @Test
+    fun `ready probe policy distinguishes broken script, zero viewport, loading fonts, and stalled relayout`() {
+        // Finished page without window.yy -> immediate stall reload (e.g. corrupt script cache).
+        assertEquals(
+            ReadyProbePolicy.Action.ReloadStalled,
+            ReadyProbePolicy.decide(
+                ReadyProbePolicy.Snapshot(
+                    hasYy = false,
+                    hasReadyAttr = false,
+                    viewportWidth = 393,
+                    viewportHeight = 852,
+                    fontsLoading = false,
+                    pageFinished = true,
+                ),
+                attempt = 0,
+            ),
+        )
+        // Unfinished cold load without window.yy waits once, then reloads.
+        assertEquals(
+            ReadyProbePolicy.Action.Wait(ReadyProbePolicy.RETRY_WAIT_MS),
+            ReadyProbePolicy.decide(
+                ReadyProbePolicy.Snapshot(
+                    hasYy = false,
+                    hasReadyAttr = false,
+                    viewportWidth = 393,
+                    viewportHeight = 852,
+                    fontsLoading = false,
+                    pageFinished = false,
+                ),
+                attempt = 0,
+            ),
+        )
+        assertEquals(
+            ReadyProbePolicy.Action.ReloadStalled,
+            ReadyProbePolicy.decide(
+                ReadyProbePolicy.Snapshot(
+                    hasYy = false,
+                    hasReadyAttr = false,
+                    viewportWidth = 393,
+                    viewportHeight = 852,
+                    fontsLoading = false,
+                    pageFinished = false,
+                ),
+                attempt = 1,
+            ),
+        )
+        // Zero/tiny viewport waits for layout bounds before nudging, and caps attempts.
+        assertEquals(
+            ReadyProbePolicy.Action.WaitViewport(ReadyProbePolicy.VIEWPORT_WAIT_MS),
+            ReadyProbePolicy.decide(
+                ReadyProbePolicy.Snapshot(
+                    hasYy = true,
+                    hasReadyAttr = false,
+                    viewportWidth = 0,
+                    viewportHeight = 0,
+                    fontsLoading = false,
+                    pageFinished = true,
+                ),
+                attempt = 0,
+            ),
+        )
+        assertEquals(
+            ReadyProbePolicy.Action.ReloadStalled,
+            ReadyProbePolicy.decide(
+                ReadyProbePolicy.Snapshot(
+                    hasYy = true,
+                    hasReadyAttr = false,
+                    viewportWidth = 1,
+                    viewportHeight = 1,
+                    fontsLoading = false,
+                    pageFinished = true,
+                ),
+                attempt = ReadyProbePolicy.MAX_PROBE_ATTEMPTS,
+            ),
+        )
+        // Fonts still loading wait once, then nudge relayout on the next attempt.
+        assertEquals(
+            ReadyProbePolicy.Action.Wait(ReadyProbePolicy.RETRY_WAIT_MS),
+            ReadyProbePolicy.decide(
+                ReadyProbePolicy.Snapshot(
+                    hasYy = true,
+                    hasReadyAttr = false,
+                    viewportWidth = 393,
+                    viewportHeight = 852,
+                    fontsLoading = true,
+                    pageFinished = true,
+                ),
+                attempt = 0,
+            ),
+        )
+        assertEquals(
+            ReadyProbePolicy.Action.NudgeRelayout(ReadyProbePolicy.RETRY_WAIT_MS),
+            ReadyProbePolicy.decide(
+                ReadyProbePolicy.Snapshot(
+                    hasYy = true,
+                    hasReadyAttr = false,
+                    viewportWidth = 393,
+                    viewportHeight = 852,
+                    fontsLoading = false,
+                    pageFinished = true,
+                ),
+                attempt = 1,
+            ),
+        )
+        assertEquals(
+            ReadyProbePolicy.Action.ReloadStalled,
+            ReadyProbePolicy.decide(
+                ReadyProbePolicy.Snapshot(
+                    hasYy = true,
+                    hasReadyAttr = true,
+                    viewportWidth = 393,
+                    viewportHeight = 852,
+                    fontsLoading = false,
+                    pageFinished = true,
+                ),
+                attempt = ReadyProbePolicy.MAX_PROBE_ATTEMPTS,
+            ),
+        )
+    }
 }

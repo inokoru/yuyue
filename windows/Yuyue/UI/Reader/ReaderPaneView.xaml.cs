@@ -2667,9 +2667,9 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
                 dark, fontSize: 11.5, height: 28)));
 
             root.Children.Add(MakeOptionRow("段距", YYChrome.MakeSegmentedBar(
-                [("0", "无"), ("0.5", "适中"), ("1.0", "宽")],
-                _settings.ParagraphSpacing switch { 0 => "0", 1 => "1.0", null or 0.5 => "0.5", _ => "" },
-                v => { _settings = _settings with { ParagraphSpacing = v switch { "0" => 0.0, "1.0" => 1.0, _ => 0.5 } }; PushSettingsToReader(save: true); },
+                [("0", "无"), ("auto", "适中"), ("1.6", "宽")],
+                _settings.ParagraphSpacing switch { 0 => "0", 1.6 => "1.6", null => "auto", _ => "" },
+                v => { _settings = _settings with { ParagraphSpacing = v switch { "0" => 0.0, "1.6" => 1.6, _ => null } }; PushSettingsToReader(save: true); },
                 dark, fontSize: 11.5, height: 28)));
 
             var fine = new Button

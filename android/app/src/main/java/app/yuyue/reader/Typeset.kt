@@ -342,7 +342,7 @@ private fun More(model: ReaderModel, back: () -> Unit) {
         }
     }
     Row2(t("段距")) {
-        YYSegments(listOf<Pair<Double?, String>>(0.0 to t("无"), null to t("适中"), 1.0 to t("宽")), s.paragraphSpacing, { v -> model.update { it.copy(paragraphSpacing = v) } }, modifier = Modifier.widthIn(min = 160.dp))
+        YYSegments(listOf<Pair<Double?, String>>(0.0 to t("无"), null to t("适中"), 1.6 to t("宽")), s.paragraphSpacing, { v -> model.update { it.copy(paragraphSpacing = v) } }, modifier = Modifier.widthIn(min = 160.dp))
     }
     Row2(t("首行缩进")) {
         YYSegments(listOf<Pair<Boolean?, String>>(null to t("跟随原书"), true to t("缩进"), false to t("不缩进")), s.indent, { v -> model.update { it.copy(indent = v) } }, modifier = Modifier.widthIn(min = 160.dp))

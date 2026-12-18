@@ -23,6 +23,7 @@ import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileInputStream
 import java.util.concurrent.ConcurrentHashMap
+import java.util.zip.CRC32
 import kotlin.coroutines.resume
 
 /** A place in the text: sentence and UTF-16 offset (reader contract §8). */
@@ -157,6 +158,16 @@ class SectionPage(context: Context, private val core: YuyueCore, private val boo
     private var lastLoadError: String? = null
     /** Called when Android kills or crashes this WebView's renderer process. */
     var onRendererGone: ((SectionPage) -> Unit)? = null
+    /** Called when a section finishes loading or times out without ever producing a ready layout. */
+    var onLoadStalled: ((SectionPage) -> Unit)? = null
+    /** Called when a load probe observes a zero/tiny viewport so the pager can re-apply exact bounds. */
+    var onNeedLayout: ((SectionPage) -> Unit)? = null
+
+    private var readyWatchdog: Runnable? = null
+    private var probeTimeoutWatchdog: Runnable? = null
+    private var pageFinishedGen = 0
+    @Volatile
+    private var assetCacheBypassNonce = 0
 
     init {
         // Debug builds can be looked into from Chrome; done here, not at launch, as it starts the WebView.
@@ -192,10 +203,14 @@ class SectionPage(context: Context, private val core: YuyueCore, private val boo
 
     fun setBackground(color: Int) = webView.setBackgroundColor(color)
 
-    fun load(bookID: String, section: Int, target: Target) {
+    fun load(bookID: String, section: Int, target: Target, bypassAssetCache: Boolean = false) {
         if (closed) return
+        cancelWatchdogs()
         generation++
+        val g = generation
         layoutGeneration = 0
+        pageFinishedGen = 0
+        assetCacheBypassNonce = if (bypassAssetCache) g else 0
         this.section = section
         this.target = target
         this.pendingTarget = target
@@ -211,13 +226,18 @@ class SectionPage(context: Context, private val core: YuyueCore, private val boo
         webView.alpha = 1f
         webView.stopLoading()
         webView.scrollTo(0, 0)
-        webView.loadUrl("$ORIGIN/book/$bookID/s/$section.html?g=$generation")
+        val query = if (bypassAssetCache) "g=$g&r=$g" else "g=$g"
+        webView.loadUrl("$ORIGIN/book/$bookID/s/$section.html?$query")
+        scheduleReadyProbe(expectedGen = g, attempt = 0, delayMs = ReadyProbePolicy.LOAD_WATCHDOG_MS)
     }
 
     /** Forget the section, so the view can be reused. */
     fun clear() {
         if (closed) return
+        cancelWatchdogs()
         generation++
+        pageFinishedGen = 0
+        assetCacheBypassNonce = 0
         section = null
         layout = null
         target = null
@@ -234,7 +254,10 @@ class SectionPage(context: Context, private val core: YuyueCore, private val boo
     fun destroy() {
         if (closed) return
         closed = true
+        cancelWatchdogs()
         generation++
+        pageFinishedGen = 0
+        assetCacheBypassNonce = 0
         section = null
         layout = null
         target = null
@@ -245,6 +268,8 @@ class SectionPage(context: Context, private val core: YuyueCore, private val boo
         onReady = null
         onLoadFailed = null
         onRendererGone = null
+        onLoadStalled = null
+        onNeedLayout = null
         webView.scrolled = null
         runCatching { webView.stopLoading() }
         runCatching { webView.removeJavascriptInterface("yyNative") }
@@ -252,6 +277,117 @@ class SectionPage(context: Context, private val core: YuyueCore, private val boo
         runCatching { webView.webViewClient = WebViewClient() }
         (webView.parent as? android.view.ViewGroup)?.removeView(webView)
         runCatching { webView.destroy() }
+    }
+
+    /** Wakes an unready section after focus/resume/attach if its HTML finished loading without settling. */
+    internal fun nudgeIfStalled() {
+        if (closed || section == null || layout != null) return
+        val g = generation
+        if (g <= 0) return
+        if (pageFinishedGen == g) {
+            call("yy.relayout()")
+            webView.invalidate()
+            if (readyWatchdog == null && probeTimeoutWatchdog == null) {
+                scheduleReadyProbe(expectedGen = g, attempt = 0, delayMs = ReadyProbePolicy.POST_FINISH_DELAY_MS)
+            }
+        } else if (readyWatchdog == null && probeTimeoutWatchdog == null) {
+            scheduleReadyProbe(expectedGen = g, attempt = 0, delayMs = ReadyProbePolicy.LOAD_WATCHDOG_MS)
+        }
+    }
+
+    private fun cancelWatchdogs() {
+        readyWatchdog?.let { webView.removeCallbacks(it) }
+        readyWatchdog = null
+        probeTimeoutWatchdog?.let { webView.removeCallbacks(it) }
+        probeTimeoutWatchdog = null
+    }
+
+    private fun scheduleReadyProbe(expectedGen: Int, attempt: Int, delayMs: Long) {
+        if (closed || expectedGen != generation || layout != null) return
+        readyWatchdog?.let { webView.removeCallbacks(it) }
+        val task = Runnable {
+            readyWatchdog = null
+            probeReadyState(expectedGen, attempt)
+        }
+        readyWatchdog = task
+        webView.postDelayed(task, delayMs)
+    }
+
+    private fun probeReadyState(expectedGen: Int, attempt: Int) {
+        if (closed || expectedGen != generation || layout != null) return
+        val finished = pageFinishedGen == expectedGen
+        probeTimeoutWatchdog?.let { webView.removeCallbacks(it) }
+        val timeoutTask = Runnable {
+            probeTimeoutWatchdog = null
+            if (!closed && expectedGen == generation && layout == null) {
+                onLoadStalled?.invoke(this@SectionPage)
+            }
+        }
+        probeTimeoutWatchdog = timeoutTask
+        webView.postDelayed(timeoutTask, ReadyProbePolicy.PROBE_TIMEOUT_MS)
+
+        val script = "(function(){return {" +
+            "hasYy:typeof window.yy==='object'&&!!window.yy," +
+            "ready:!!(document.documentElement&&document.documentElement.hasAttribute('data-yy-ready'))," +
+            "vw:Math.floor(window.innerWidth||0)," +
+            "vh:Math.floor(window.innerHeight||0)," +
+            "fontsLoading:!!(document.fonts&&document.fonts.status==='loading')" +
+            "};})()"
+        webView.evaluateJavascript(script) { raw ->
+            if (probeTimeoutWatchdog === timeoutTask) {
+                webView.removeCallbacks(timeoutTask)
+                probeTimeoutWatchdog = null
+            }
+            if (closed || expectedGen != generation || layout != null) return@evaluateJavascript
+            val snapshot = parseReadyProbe(raw, pageFinished = finished)
+            when (val action = ReadyProbePolicy.decide(snapshot, attempt)) {
+                is ReadyProbePolicy.Action.Wait -> {
+                    scheduleReadyProbe(expectedGen, attempt + 1, action.delayMs)
+                }
+                is ReadyProbePolicy.Action.WaitViewport -> {
+                    onNeedLayout?.invoke(this@SectionPage)
+                    webView.requestLayout()
+                    webView.invalidate()
+                    scheduleReadyProbe(expectedGen, attempt + 1, action.delayMs)
+                }
+                is ReadyProbePolicy.Action.NudgeRelayout -> {
+                    call("yy.relayout()")
+                    webView.invalidate()
+                    scheduleReadyProbe(expectedGen, attempt + 1, action.delayMs)
+                }
+                ReadyProbePolicy.Action.ReloadStalled -> {
+                    onLoadStalled?.invoke(this@SectionPage)
+                }
+            }
+        }
+    }
+
+    private fun parseReadyProbe(raw: String?, pageFinished: Boolean): ReadyProbePolicy.Snapshot {
+        val obj = runCatching {
+            when (val parsed = JSONTokener(raw ?: "null").nextValue()) {
+                is JSONObject -> parsed
+                is String -> JSONObject(parsed)
+                else -> null
+            }
+        }.getOrNull()
+        if (obj == null) {
+            return ReadyProbePolicy.Snapshot(
+                hasYy = false,
+                hasReadyAttr = false,
+                viewportWidth = 0,
+                viewportHeight = 0,
+                fontsLoading = false,
+                pageFinished = pageFinished,
+            )
+        }
+        return ReadyProbePolicy.Snapshot(
+            hasYy = obj.optBoolean("hasYy", false),
+            hasReadyAttr = obj.optBoolean("ready", false),
+            viewportWidth = obj.optInt("vw", 0),
+            viewportHeight = obj.optInt("vh", 0),
+            fontsLoading = obj.optBoolean("fontsLoading", false),
+            pageFinished = pageFinished,
+        )
     }
 
     /** Best destination to reload when Android kills this WebView's renderer process. */
@@ -268,6 +404,7 @@ class SectionPage(context: Context, private val core: YuyueCore, private val boo
     fun take(m: ReaderMessage) {
         if (m.type != "ready" && m.type != "layout") return
         layout = SectionLayout.of(m) ?: return
+        cancelWatchdogs()
         m.layoutGeneration?.let { lg -> if (lg >= layoutGeneration) layoutGeneration = lg }
     }
 
@@ -366,10 +503,13 @@ class SectionPage(context: Context, private val core: YuyueCore, private val boo
                 val name = path.removePrefix("/app/")
                 if (name.contains("..")) return notFound()
                 return runCatching {
-                    val bytes = appAssetCache.getOrPut(name) {
-                        view.context.assets.open(name).use { it.readBytes() }
-                    }
-                    WebResourceResponse(if (name.endsWith(".css")) "text/css" else "text/javascript", "utf-8", ByteArrayInputStream(bytes)).cacheable()
+                    val bytes = loadAppAsset(view.context, name)
+                    val response = WebResourceResponse(
+                        if (name.endsWith(".css")) "text/css" else "text/javascript",
+                        "utf-8",
+                        ByteArrayInputStream(bytes),
+                    )
+                    if (url.getQueryParameter("r") != null) response.noStore() else response.cacheable()
                 }.getOrElse { notFound() }
             }
             val sectionNum = parseSectionIndex(path, bookID)
@@ -380,10 +520,11 @@ class SectionPage(context: Context, private val core: YuyueCore, private val boo
                 } else {
                     first
                 }
+                val bypassNonce = url.getQueryParameter("r")?.toIntOrNull() ?: assetCacheBypassNonce
                 return docResult.fold(
                     onSuccess = { body ->
                         if (url.getQueryParameter("yy-preview") != "1") lastLoadError = null
-                        buildHtmlResponse(body)
+                        buildHtmlResponse(body, view.context, bypassNonce)
                     },
                     onFailure = { err ->
                         if (url.getQueryParameter("yy-preview") != "1") {
@@ -400,7 +541,7 @@ class SectionPage(context: Context, private val core: YuyueCore, private val boo
                 }
             }
             return when (served) {
-                is Served.Html -> buildHtmlResponse(served.body)
+                is Served.Html -> buildHtmlResponse(served.body, view.context, assetCacheBypassNonce)
                 is Served.File -> {
                     val f = File(served.path)
                     if (f.isFile) WebResourceResponse(served.mime.substringBefore(';'), null, FileInputStream(f)).cacheable() else notFound()
@@ -410,12 +551,18 @@ class SectionPage(context: Context, private val core: YuyueCore, private val boo
             }
         }
 
-        private fun buildHtmlResponse(rawBody: String): WebResourceResponse {
+        private fun buildHtmlResponse(rawBody: String, context: Context, bypassNonce: Int): WebResourceResponse {
             // Android WebView's wide-viewport quirk expands window.innerWidth to horizontal multi-column
             // overflow unless useWideViewPort is paired with a non-scalable scale=1 viewport meta.
             var html = rawBody.replace(
                 "content=\"width=device-width, initial-scale=1, viewport-fit=cover\"",
                 "content=\"width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover\"",
+            )
+            html = rewriteAppAssetUrls(
+                html = html,
+                cssVersion = appAssetVersion(context, "reader.css"),
+                jsVersion = appAssetVersion(context, "reader.js"),
+                bypassNonce = bypassNonce,
             )
             val own = runCatching { core.bookReaderSettings(bookID) }.getOrNull()
             val rs = own ?: runCatching { core.readerSettings() }.getOrNull()
@@ -440,19 +587,31 @@ class SectionPage(context: Context, private val core: YuyueCore, private val boo
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
             if (request.isForMainFrame) true else request.url.host != HOST
 
+        override fun onPageFinished(view: WebView?, url: String?) {
+            super.onPageFinished(view, url)
+            if (closed || layout != null) return
+            val g = generationOfUrl(url) ?: return
+            if (g != generation) return
+            pageFinishedGen = g
+            scheduleReadyProbe(expectedGen = g, attempt = 0, delayMs = ReadyProbePolicy.POST_FINISH_DELAY_MS)
+        }
+
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
             if (!closed && request.isForMainFrame && generationOfUrl(request.url?.toString()) == generation) {
+                cancelWatchdogs()
                 onLoadFailed?.invoke(this@SectionPage, lastLoadError ?: t("无法读取此书，文件可能已损坏"))
             }
         }
 
         override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
             if (!closed && request.isForMainFrame && errorResponse.statusCode >= 400 && generationOfUrl(request.url?.toString()) == generation) {
+                cancelWatchdogs()
                 onLoadFailed?.invoke(this@SectionPage, lastLoadError ?: t("无法读取此书，文件可能已损坏"))
             }
         }
 
         override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+            cancelWatchdogs()
             if (!closed) onRendererGone?.invoke(this@SectionPage)
             return true
         }
@@ -462,6 +621,60 @@ class SectionPage(context: Context, private val core: YuyueCore, private val boo
         const val HOST = "appassets.androidplatform.net"
         const val ORIGIN = "https://$HOST"
         private val appAssetCache = ConcurrentHashMap<String, ByteArray>()
+        private val appAssetVersionCache = ConcurrentHashMap<String, String>()
+
+        /** Eagerly loads `reader.js` and `reader.css` into RAM and computes their content fingerprints. */
+        fun preloadAppAssets(context: Context) {
+            val appCtx = context.applicationContext
+            for (name in listOf("reader.js", "reader.css")) {
+                runCatching { loadAppAsset(appCtx, name) }
+            }
+        }
+
+        /** Deterministic CRC32 hex fingerprint for cache-busting `/app/*` URLs across updates. */
+        internal fun assetFingerprint(bytes: ByteArray): String {
+            val crc = CRC32()
+            crc.update(bytes)
+            return java.lang.Long.toHexString(crc.value)
+        }
+
+        private fun loadAppAsset(context: Context, name: String): ByteArray {
+            appAssetCache[name]?.let { existing ->
+                appAssetVersionCache.putIfAbsent(name, assetFingerprint(existing))
+                return existing
+            }
+            val loaded = context.applicationContext.assets.open(name).use { it.readBytes() }
+            val chosen = appAssetCache.putIfAbsent(name, loaded) ?: loaded
+            appAssetVersionCache.putIfAbsent(name, assetFingerprint(chosen))
+            return chosen
+        }
+
+        private fun appAssetVersion(context: Context, name: String): String? {
+            appAssetVersionCache[name]?.let { return it }
+            runCatching { loadAppAsset(context, name) }
+            return appAssetVersionCache[name]
+        }
+
+        /** Appends content fingerprint (`v=`) and optional retry cache-bypass nonce (`r=`) to `/app/*` asset tags. */
+        internal fun rewriteAppAssetUrls(
+            html: String,
+            cssVersion: String?,
+            jsVersion: String?,
+            bypassNonce: Int = 0,
+        ): String {
+            fun withParams(path: String, version: String?): String {
+                val params = buildList {
+                    if (!version.isNullOrEmpty()) add("v=$version")
+                    if (bypassNonce > 0) add("r=$bypassNonce")
+                }
+                return if (params.isEmpty()) path else "$path?${params.joinToString("&")}"
+            }
+            val cssUrl = withParams("/app/reader.css", cssVersion)
+            val jsUrl = withParams("/app/reader.js", jsVersion)
+            return html
+                .replace("href=\"/app/reader.css\"", "href=\"$cssUrl\"")
+                .replace("src=\"/app/reader.js\"", "src=\"$jsUrl\"")
+        }
 
         /** Parses `/book/<bookID>/s/<n>.html` into section index `n`. */
         internal fun parseSectionIndex(path: String, bookID: String): UInt? {
@@ -520,6 +733,57 @@ class SectionPage(context: Context, private val core: YuyueCore, private val boo
         private fun WebResourceResponse.noStore() = apply { responseHeaders = mapOf("Cache-Control" to "no-store") }
 
         private fun WebResourceResponse.cacheable() = apply { responseHeaders = mapOf("Cache-Control" to "private, max-age=3600") }
+    }
+}
+
+/** Pure decision table for [SectionPage]'s post-load ready probe watchdog (unit-tested on JVM). */
+internal object ReadyProbePolicy {
+    const val MIN_VIEWPORT_PX = 64
+    const val MAX_PROBE_ATTEMPTS = 2
+    const val POST_FINISH_DELAY_MS = 1200L
+    const val LOAD_WATCHDOG_MS = 5000L
+    const val PROBE_TIMEOUT_MS = 1500L
+    const val RETRY_WAIT_MS = 1200L
+    const val VIEWPORT_WAIT_MS = 500L
+
+    data class Snapshot(
+        val hasYy: Boolean,
+        val hasReadyAttr: Boolean,
+        val viewportWidth: Int,
+        val viewportHeight: Int,
+        val fontsLoading: Boolean,
+        val pageFinished: Boolean,
+    )
+
+    sealed interface Action {
+        data class Wait(val delayMs: Long) : Action
+        data class WaitViewport(val delayMs: Long) : Action
+        data class NudgeRelayout(val delayMs: Long) : Action
+        data object ReloadStalled : Action
+    }
+
+    fun decide(snapshot: Snapshot, attempt: Int): Action {
+        if (!snapshot.hasYy) {
+            return if (snapshot.pageFinished || attempt >= 1) {
+                Action.ReloadStalled
+            } else {
+                Action.Wait(RETRY_WAIT_MS)
+            }
+        }
+        if (snapshot.viewportWidth < MIN_VIEWPORT_PX || snapshot.viewportHeight < MIN_VIEWPORT_PX) {
+            return if (attempt < MAX_PROBE_ATTEMPTS) {
+                Action.WaitViewport(VIEWPORT_WAIT_MS)
+            } else {
+                Action.ReloadStalled
+            }
+        }
+        if (snapshot.fontsLoading && !snapshot.hasReadyAttr && attempt == 0) {
+            return Action.Wait(RETRY_WAIT_MS)
+        }
+        if (attempt < MAX_PROBE_ATTEMPTS) {
+            return Action.NudgeRelayout(RETRY_WAIT_MS)
+        }
+        return Action.ReloadStalled
     }
 }
 

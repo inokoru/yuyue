@@ -526,6 +526,17 @@ fun ListeningPage(library: Library, open: (String) -> Unit) {
             }
         }
         YYNote(t("与阅读页听书面板同步。"))
+        var mixWithOthers by rememberPref(app.yuyue.speech.AudioMixPrefs.KEY, false)
+        Spacer(Modifier.height(YY.s(10)))
+        YYGroup {
+            row {
+                DetailSwitch(
+                    t("与背景音乐同时播放"),
+                    t("开启后听歌切歌不会打断听书朗读"),
+                    mixWithOthers,
+                ) { mixWithOthers = it }
+            }
+        }
         YYLabel(t("朗读高亮"))
         YYGroup {
             row { ReadHighlightSettingsRow(library, highlightTick) { highlightOpen = true } }

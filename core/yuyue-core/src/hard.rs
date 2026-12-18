@@ -89,14 +89,135 @@ impl YuyueCore {
 }
 
 /// "n. 财富，大笔的钱；运气" → "财富".
+/// Strips IPA phonetics (`/.../`, `[...]`), headword/derivative prefixes (`·ly adv.`),
+/// part-of-speech tags, and parenthetical notes so inline ruby glosses show clean meanings.
 fn short(meaning: &str) -> String {
-    let rest = meaning.trim_start_matches(|c: char| c.is_ascii_alphabetic() || c == '.' || c == ' ');
-    rest.split(['，', '；', ',', ';', '、']).next().unwrap_or("").trim().chars().take(6).collect()
+    let trimmed = meaning.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let no_ipa = strip_delimited(trimmed, '/', '/', true);
+    let no_brackets = strip_delimited(&no_ipa, '[', ']', false);
+    if has_cjk(trimmed) {
+        let base = if has_cjk(&no_brackets) { no_brackets.as_str() } else { no_ipa.as_str() };
+        let no_cn_parens = strip_delimited(base, '（', '）', false);
+        let no_parens = strip_delimited(&no_cn_parens, '(', ')', false);
+        let candidate = if has_cjk(&no_parens) { no_parens.as_str() } else { base };
+        for line in candidate.lines() {
+            for clause in line.split(['；', ';', '，', ',', '、', '。', '/']) {
+                let Some(first_cjk) = clause.char_indices().find(|&(_, c)| is_cjk(c)).map(|(i, _)| i) else {
+                    continue;
+                };
+                let cleaned = clause[first_cjk..]
+                    .trim_end_matches(|c: char| {
+                        c.is_whitespace()
+                            || matches!(c, '.' | '…' | '·' | ':' | '：' | '(' | '（' | '[' | '【' | '-' | '—' | '/')
+                    });
+                if !cleaned.is_empty() {
+                    let short_gloss: String = cleaned.chars().take(6).collect();
+                    let short_gloss = short_gloss.trim_end_matches(|c: char| {
+                        c.is_whitespace() || matches!(c, '/' | '(' | '（' | '[' | '【' | '·')
+                    });
+                    if !short_gloss.is_empty() {
+                        return short_gloss.to_string();
+                    }
+                }
+            }
+        }
+        return String::new();
+    }
+
+    // English-only / non-CJK dictionary fallback: strip phonetics, parens, numbering,
+    // derivative middot fragments ("·ly"), and part-of-speech abbreviations.
+    let no_parens = strip_delimited(&no_brackets, '(', ')', false);
+    let rest = LEADING_META.replace(&no_parens, "");
+    let clause = rest
+        .split([';', ',', '；', '，', '/', '\n'])
+        .next()
+        .unwrap_or("")
+        .trim()
+        .trim_matches(|c: char| matches!(c, '.' | '…' | '·' | '•' | ':' | '-' | '—'));
+    if clause.is_empty() || !clause.chars().any(|c| c.is_alphabetic()) {
+        return String::new();
+    }
+    // Reject leftover pure part-of-speech labels with no definition after them.
+    if ONLY_POS.is_match(clause) {
+        return String::new();
+    }
+    clause.chars().take(12).collect::<String>().trim().to_string()
 }
+
+fn is_cjk(c: char) -> bool {
+    matches!(c, '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}')
+}
+
+fn has_cjk(s: &str) -> bool {
+    s.chars().any(is_cjk)
+}
+
+fn strip_delimited(s: &str, open: char, close: char, only_without_cjk: bool) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(start) = rest.find(open) {
+        out.push_str(&rest[..start]);
+        let after_open = &rest[start + open.len_utf8()..];
+        if let Some(end) = after_open.find(close) {
+            let inside = &after_open[..end];
+            if only_without_cjk && has_cjk(inside) {
+                out.push(open);
+                out.push_str(inside);
+                out.push(close);
+            } else {
+                out.push(' ');
+            }
+            rest = &after_open[end + close.len_utf8()..];
+        } else {
+            if only_without_cjk && has_cjk(after_open) {
+                out.push(open);
+                out.push_str(after_open);
+            }
+            return out;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+static LEADING_META: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)^\s*(?:(?:\d+[.)]?\s*)|(?:[·•∙‧][a-z]+\s*)|(?:(?:n|v|vt|vi|adj|adv|ad|a|prep|conj|pron|int|interj|art|abbr|aux|pl|num|suf|pref)\.(?:\s+|$))|(?:(?:n|v|vt|vi|adj|adv|ad|prep|conj|pron|int|interj|art|abbr|aux|pl)\s+))+",
+    )
+    .unwrap()
+});
+
+static ONLY_POS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^(?:n|v|vt|vi|adj|adv|ad|a|prep|conj|pron|int|interj|art|abbr|aux|pl|num|suf|pref)\.?$").unwrap()
+});
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_extracts_clean_meaning_without_ipa_or_pos_fragments() {
+        assert_eq!(short("n. 财富，大笔的钱；运气"), "财富");
+        assert_eq!(short("/dræɡ/ v. 拖，拉；拖拽"), "拖");
+        assert_eq!(short("/pɪə(r)/ vi. 凝视，仔细看"), "凝视");
+        assert_eq!(short("/kɪl/ vt. 杀死；扼杀"), "杀死");
+        assert_eq!(short("·ly adv. 简短地，生硬地"), "简短地");
+        assert_eq!(short("·ry adj. 抱歉的，难过的"), "抱歉的");
+        assert_eq!(short("n. [计] 缓冲区；缓冲器"), "缓冲区");
+        assert_eq!(short("v. （使）平静；镇定"), "平静");
+        assert_eq!(short("沿海航行者/沿岸贸易船"), "沿海航行者");
+        // Pure phonetics or truncated IPA / POS-only entries produce no garbage gloss.
+        assert_eq!(short("/dræɡ/"), "");
+        assert_eq!(short("/pɪə(r"), "");
+        assert_eq!(short("·ly adv."), "");
+        assert_eq!(short("·ry adj."), "");
+        // English-only definition fallback skips POS & IPA.
+        assert_eq!(short("/dræɡ/ v. pull along forcefully; haul"), "pull along f");
+        assert_eq!(short("adj. quick; brisk"), "quick");
+    }
 
     #[test]
     fn glosses_the_harder_words() {

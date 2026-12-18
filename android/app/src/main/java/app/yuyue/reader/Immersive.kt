@@ -73,6 +73,8 @@ object ImmersivePrefs {
     const val QUIET = "immersive.quiet"
     const val HINTS = "immersive.hideHints"
     const val ALWAYS = "immersive.always"
+    const val CHAPTER_META = "reader.hideChapterMeta"
+    const val FOOTER = "reader.hideFooter"
 
     val keepsLine get() = Prefs.bool(LINE, true)
     /** Off at first: a highlight is the reader's own and stays unless asked. */
@@ -84,6 +86,8 @@ object ImmersivePrefs {
     /** 关掉书伴提示和难词注释, on at first as on Apple. */
     val hidesHints get() = Prefs.bool(HINTS, true)
     val always get() = Prefs.bool(ALWAYS, false)
+    val hidesChapterMeta get() = Prefs.bool(CHAPTER_META, false)
+    val hidesFooter get() = Prefs.bool(FOOTER, false)
 }
 
 /**
@@ -188,6 +192,9 @@ fun ImmersiveSettings(model: ReaderModel?) {
     var always by rememberPref(ImmersivePrefs.ALWAYS, false)
     var status by rememberPref(ImmersivePrefs.STATUS, true)
     var progress by rememberPref(ImmersivePrefs.PROGRESS, true)
+    var line by rememberPref(ImmersivePrefs.LINE, true)
+    var chapterMeta by rememberPref(ImmersivePrefs.CHAPTER_META, false)
+    var hideFooter by rememberPref(ImmersivePrefs.FOOTER, false)
     var quiet by rememberPref(ImmersivePrefs.QUIET, true)
     var still by rememberPref(ImmersivePrefs.STILL, true)
     var marks by rememberPref(ImmersivePrefs.MARKS, false)
@@ -208,6 +215,9 @@ fun ImmersiveSettings(model: ReaderModel?) {
     YYGroup {
         row { SwitchRow(t("隐藏状态栏、时间和电量"), status) { status = it } }
         row { SwitchRow(t("隐藏进度、页码和剩余时间"), progress) { progress = it } }
+        row { SwitchRow(t("底部保留进度细线"), line) { line = it } }
+        row { SwitchRow(t("隐藏每章读/听时间"), chapterMeta) { chapterMeta = it; model?.applyChapterMetaPreference() } }
+        row { SwitchRow(t("隐藏底部进度"), hideFooter) { hideFooter = it } }
         row { SwitchRow(t("专注模式联动"), quiet) { quiet = it } }
         row { SwitchRow(t("关闭翻页动画"), still) { still = it; model?.applyImmersive() } }
         row { SwitchRow(t("隐藏划线与想法"), marks) { marks = it; model?.applyImmersive() } }

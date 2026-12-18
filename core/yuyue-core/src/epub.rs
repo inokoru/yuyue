@@ -639,8 +639,9 @@ fn read_encryption(archive: &mut Archive) -> Result<Encryption> {
     if archive.name("META-INF/encryption.xml").is_none() {
         return Ok(enc);
     }
-    let text = decode_markup(&archive.read("META-INF/encryption.xml")?);
-    let Ok(root) = dom::parse_xml(&text) else { return Ok(enc) };
+    let Ok(bytes) = archive.read("META-INF/encryption.xml") else { return Ok(enc) };
+    let text = decode_markup(&bytes);
+    let Ok(root) = dom::parse_xml_lenient(&text, "encryption") else { return Ok(enc) };
     let mut blocks = Vec::new();
     root.find_all(&|e| e.name == "encrypteddata", &mut blocks);
     for block in &blocks {
@@ -962,15 +963,17 @@ struct Package {
 }
 
 fn find_package(archive: &mut Archive) -> Result<String> {
-    if archive.name("META-INF/container.xml").is_some() {
-        let text = decode_markup(&archive.read("META-INF/container.xml")?);
-        if let Ok(root) = dom::parse_xml(&text) {
+    if archive.name("META-INF/container.xml").is_some()
+        && let Ok(bytes) = archive.read("META-INF/container.xml")
+    {
+        let text = decode_markup(&bytes);
+        if let Ok(root) = dom::parse_xml_lenient(&text, "container") {
             let mut files = Vec::new();
-            root.find_all(&|e| e.name == "rootfile", &mut files);
+            root.find_all(&|e| e.name.eq_ignore_ascii_case("rootfile"), &mut files);
             let opf = files
                 .iter()
-                .filter(|e| e.attr("media-type").is_none_or(|m| m.contains("oebps-package")))
-                .filter_map(|e| e.attr("full-path"))
+                .filter(|e| attr_ci(e, "media-type").is_none_or(|m| m.to_ascii_lowercase().contains("oebps-package")))
+                .filter_map(|e| attr_ci(e, "full-path"))
                 .find_map(|p| archive.name(&join("", p)).map(str::to_string));
             if let Some(opf) = opf {
                 return Ok(opf);
@@ -998,8 +1001,8 @@ pub fn description(path: &Path) -> Result<Option<String>> {
         let opf = find_package(&mut archive)?;
         archive.read(&opf)?
     };
-    let root = dom::parse_xml(&decode_markup(&opf_bytes)).map_err(CoreError::bad_book)?;
-    let Some(metadata) = root.child_elements().find(|e| e.name == "metadata") else { return Ok(None) };
+    let root = dom::parse_xml_lenient(&decode_markup(&opf_bytes), "package").map_err(CoreError::bad_book)?;
+    let Some(metadata) = root.find(&|e| e.name.eq_ignore_ascii_case("metadata")) else { return Ok(None) };
     let Some(el) = metadata.find(&|e| e.name == "description") else { return Ok(None) };
     let raw = el.text_content();
     // Often escaped HTML inside: drop the tags, keep paragraph breaks.
@@ -1033,9 +1036,9 @@ fn collapse(s: &str) -> String {
 }
 
 fn parse_package(text: &str, opf: &str) -> Result<Package> {
-    let root = dom::parse_xml(text).map_err(CoreError::bad_book)?;
+    let root = dom::parse_xml_lenient(text, "package").map_err(CoreError::bad_book)?;
     let base = dir_of(opf);
-    let metadata = root.child_elements().find(|e| e.name == "metadata");
+    let metadata = root.find(&|e| e.name.eq_ignore_ascii_case("metadata"));
     let mut metas = Vec::new();
     if let Some(m) = metadata {
         m.find_all(&|e| e.name == "meta", &mut metas);
@@ -1098,34 +1101,41 @@ fn parse_package(text: &str, opf: &str) -> Result<Package> {
         }
     }
 
-    let manifest_el = root.child_elements().find(|e| e.name == "manifest").ok_or_else(|| CoreError::bad_book("no manifest"))?;
+    let manifest_el = root
+        .find(&|e| e.name.eq_ignore_ascii_case("manifest"))
+        .ok_or_else(|| CoreError::bad_book("no manifest"))?;
     let mut manifest = HashMap::new();
-    for item in manifest_el.child_elements().filter(|e| e.name == "item") {
-        let (Some(id), Some(href)) = (item.attr("id"), item.attr("href")) else { continue };
+    let mut manifest_items = Vec::new();
+    manifest_el.find_all(&|e| e.name.eq_ignore_ascii_case("item"), &mut manifest_items);
+    for item in manifest_items {
+        let (Some(id), Some(href)) = (attr_ci(item, "id"), attr_ci(item, "href")) else { continue };
         let Some((path, _)) = resolve(&format!("{base}/package"), href) else { continue };
         manifest.insert(
             id.to_string(),
             Item {
                 path,
-                media_type: item.attr("media-type").unwrap_or_default().to_ascii_lowercase(),
-                properties: item.attr("properties").unwrap_or_default().split_whitespace().map(str::to_string).collect(),
+                media_type: attr_ci(item, "media-type").unwrap_or_default().to_ascii_lowercase(),
+                properties: attr_ci(item, "properties").unwrap_or_default().split_whitespace().map(str::to_string).collect(),
             },
         );
     }
 
-    let spine_el = root.child_elements().find(|e| e.name == "spine").ok_or_else(|| CoreError::bad_book("no spine"))?;
+    let spine_el = root.find(&|e| e.name.eq_ignore_ascii_case("spine"));
     let page_progression_rtl = spine_el
-        .attr("page-progression-direction")
+        .and_then(|s| attr_ci(s, "page-progression-direction"))
         .is_some_and(|v| v.trim().eq_ignore_ascii_case("rtl"));
-    let spine = spine_el
-        .child_elements()
-        .filter(|e| e.name == "itemref")
-        .filter_map(|e| Some((e.attr("idref")?.to_string(), e.attr("linear") != Some("no"))))
+    let mut spine_refs = Vec::new();
+    if let Some(s) = spine_el {
+        s.find_all(&|e| e.name.eq_ignore_ascii_case("itemref"), &mut spine_refs);
+    }
+    let spine = spine_refs
+        .into_iter()
+        .filter_map(|e| Some((attr_ci(e, "idref")?.to_string(), !attr_ci(e, "linear").is_some_and(|v| v.eq_ignore_ascii_case("no")))))
         .collect();
-    let nav = manifest.values().find(|i| i.properties.iter().any(|p| p == "nav")).map(|i| i.path.clone());
+    let nav = manifest.values().find(|i| i.properties.iter().any(|p| p.eq_ignore_ascii_case("nav"))).map(|i| i.path.clone());
     let ncx = spine_el
-        .attr("toc")
-        .and_then(|id| manifest.get(id))
+        .and_then(|s| attr_ci(s, "toc"))
+        .and_then(|id| manifest.get(id).or_else(|| manifest.iter().find(|(k, _)| k.eq_ignore_ascii_case(id)).map(|(_, v)| v)))
         .or_else(|| manifest.values().find(|i| i.media_type == "application/x-dtbncx+xml"))
         .map(|i| i.path.clone());
 
@@ -1541,7 +1551,13 @@ fn read_docs(
     let mut seen = HashSet::new();
     let mut encrypted_docs = 0usize;
     for (idref, linear) in &package.spine {
-        let Some(item) = package.manifest.get(idref) else { continue };
+        let Some(item) = package
+            .manifest
+            .get(idref)
+            .or_else(|| package.manifest.iter().find(|(k, _)| k.eq_ignore_ascii_case(idref)).map(|(_, v)| v))
+        else {
+            continue;
+        };
         if !seen.insert(item.path.clone()) {
             continue;
         }
@@ -1584,6 +1600,37 @@ fn read_docs(
             .filter_map(|s| if s.starts_with("__styles/") { Some(s) } else { archive.name(&s).map(str::to_string) })
             .collect();
         docs.push(doc);
+    }
+    if docs.is_empty() && encrypted_docs == 0 {
+        let fallback_paths: Vec<String> = archive
+            .order
+            .iter()
+            .filter(|name| {
+                let lower = name.to_ascii_lowercase();
+                [".xhtml", ".html", ".htm"].iter().any(|ext| lower.ends_with(ext))
+                    && !lower.starts_with("meta-inf/")
+                    && !lower.starts_with("__macosx/")
+            })
+            .cloned()
+            .collect();
+        for path in fallback_paths {
+            if !seen.insert(path.clone()) {
+                continue;
+            }
+            let Ok(bytes) = archive.read(&path) else { continue };
+            let flagged = encryption.drm_marked || matches!(encryption.entries.get(&path), Some(None));
+            let Some(parsed_root) = check_markup_or_parse(&bytes, flagged) else {
+                encrypted_docs += 1;
+                continue;
+            };
+            let mut doc = read_document(&bytes, parsed_root, &path, package_dir, archive, true, docs.len(), &mut inline);
+            doc.styles = doc
+                .styles
+                .into_iter()
+                .filter_map(|s| if s.starts_with("__styles/") { Some(s) } else { archive.name(&s).map(str::to_string) })
+                .collect();
+            docs.push(doc);
+        }
     }
     let text_docs = docs.iter().filter(|d| d.chars > 0).count();
     if encrypted_docs > 0 && (encryption.drm_marked || text_docs == 0) {
@@ -2602,9 +2649,17 @@ pub(crate) fn encode_path(path: &str) -> String {
 fn has_scheme(href: &str) -> bool {
     let Some(colon) = href.find(':') else { return false };
     let scheme = &href[..colon];
-    scheme.len() >= 2
+    if !(scheme.len() >= 2
         && scheme.starts_with(|c: char| c.is_ascii_alphabetic())
-        && scheme.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+        && scheme.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')))
+    {
+        return false;
+    }
+    href[colon + 1..].starts_with("//")
+        || matches!(
+            scheme.to_ascii_lowercase().as_str(),
+            "http" | "https" | "mailto" | "tel" | "data" | "javascript" | "file" | "ftp" | "urn" | "about" | "blob" | "sms" | "geo"
+        )
 }
 
 fn split_fragment(s: &str) -> (&str, Option<&str>) {
@@ -3312,4 +3367,23 @@ code line 4</pre>
         let _ = std::fs::remove_file(&path_css);
     }
 
+    #[test]
+    fn tolerates_malformed_opf_control_chars_undeclared_ns_and_case_idref() {
+        let container = br#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#;
+        // Undeclared `calibre:` prefix, illegal XML control char `\x0b`, case-mismatched idref, colon in filename, trailing junk.
+        let opf = "<?xml version=\"1.0\"?><package version=\"2.0\" xmlns=\"http://www.idpf.org/2007/opf\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><metadata><dc:title>容错\x0b测试</dc:title><calibre:series>系列</calibre:series></metadata><manifest><item id=\"Ch1\" href=\"part1:ch1.xhtml\" media-type=\"application/xhtml+xml\"/></manifest><spine><itemref idref=\"ch1\"/></spine></package>trailing-junk".as_bytes();
+        let ch1 = "<html><body><h1>第一章</h1><p>这是一段可以正常解析的正文内容。</p></body></html>".as_bytes();
+        let path = write_test_epub(
+            "tolerant-opf",
+            &[
+                ("META-INF/container.xml", container),
+                ("OEBPS/content.opf", opf),
+                ("OEBPS/part1:ch1.xhtml", ch1),
+            ],
+        );
+        let book = read(&path).unwrap();
+        assert_eq!(book.title.as_deref(), Some("容错测试"));
+        assert_eq!(book.sections.len(), 1);
+        let _ = std::fs::remove_file(&path);
+    }
 }

@@ -504,7 +504,7 @@ export function renderCaption(
 
     const activeHtml = (alignCls: string) => `
       <div class="${alignCls}">
-        <div class="cap-clamp-2" style="font-family:${fontStack}; font-size:${scaleFs}px; ${effWtCss} letter-spacing:${tracking}; line-height:1.42; --k-a:${cols[0]}; --k-b:${cols[1]}; --k-off:${baseCol};">${spans}</div>
+        <div class="cap-wrap" style="font-family:${fontStack}; font-size:${scaleFs}px; ${effWtCss} letter-spacing:${tracking}; line-height:1.42; --k-a:${cols[0]}; --k-b:${cols[1]}; --k-off:${baseCol};">${spans}</div>
       </div>`;
 
     const subHtml = (alignCls: string) =>
@@ -652,7 +652,7 @@ export function renderCaption(
 
     const activeRowHtml = (alignRight: boolean) => `
       <div class="cap-col ${alignRight ? 'cap-items-end cap-tr' : 'cap-items-start cap-tl'}">
-        <div class="cap-full cap-trunc" style="font-family:${fontStack}; font-size:${scaleFs}px; ${effWtCss} letter-spacing:${tracking}; line-height:1.4;">${activeSpans}</div>
+        <div class="cap-full cap-wrap" style="font-family:${fontStack}; font-size:${scaleFs}px; ${effWtCss} letter-spacing:${tracking}; line-height:1.4;">${activeSpans}</div>
         ${anim.beam !== false ? `<div class="cap-oh" style="margin-top:6px; height:1.5px; width:192px; max-width:65%; border-radius:99px; background:${opt.hairline};"><div data-role="st-beam" style="height:100%; width:45%; border-radius:99px; background:linear-gradient(90deg, transparent 0%, ${opt.accentGlow(0.75)} 70%, ${opt.accent} 100%); box-shadow:0 0 10px ${opt.accentGlow(0.85)};"></div></div>` : ''}
       </div>`;
 

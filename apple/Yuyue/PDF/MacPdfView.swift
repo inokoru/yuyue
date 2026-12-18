@@ -34,12 +34,19 @@ struct MacPdfView: View {
             PdfPages(model: model, accent: tint.accent)
                 .ignoresSafeArea(edges: .bottom)
                 .overlay(alignment: .top) {
-                    if let toast = model.toast {
-                        UndoToast(toast: toast) { model.undoToast() }
-                            .padding(.top, 10)
-                            .transition(UndoToast.transition)
-                            .id(toast.id)
+                    VStack(spacing: 8) {
+                        if let toast = model.toast {
+                            UndoToast(toast: toast) { model.undoToast() }
+                                .transition(UndoToast.transition)
+                                .id(toast.id)
+                        }
+                        if let e = model.elsewhere {
+                            ElsewhereCard(elsewhere: e, tint: tint, stay: { model.elsewhere = nil }, jump: { model.jumpElsewhere() })
+                                .transition(.move(edge: .top).combined(with: .opacity))
+                        }
                     }
+                    .padding(.top, 10)
+                    .animation(YYMotion.standard, value: model.elsewhere != nil)
                 }
                 .yyToastMotion(value: model.toast?.id)
                 .overlay(alignment: .leading) {

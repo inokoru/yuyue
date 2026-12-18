@@ -27,17 +27,36 @@ final class AudiobookWork {
         self.core = core
         self.dataDir = dataDir
         #if os(iOS)
-        // Plugged in, or the app out of sight: the whole book may go on now.
+        // Only run or resume offline alignment/transcription while foregrounded; starting Metal
+        // ASR models in the background can stall process exit past iOS's 5 s watchdog (0x8BADF00D).
         UIDevice.current.isBatteryMonitoringEnabled = true
-        for name in [UIDevice.batteryStateDidChangeNotification, UIApplication.didEnterBackgroundNotification] {
+        for name in [UIDevice.batteryStateDidChangeNotification, UIApplication.didBecomeActiveNotification] {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.resume() }
+                MainActor.assumeIsolated {
+                    guard UIApplication.shared.applicationState == .active else { return }
+                    self?.resume()
+                }
+            }
+        }
+        for name in [UIApplication.didEnterBackgroundNotification, UIApplication.willTerminateNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.suspendForBackground() }
             }
         }
         #endif
     }
 
+    func suspendForBackground() {
+        for task in running.values {
+            task.cancel()
+        }
+        running.removeAll()
+    }
+
     private func resume() {
+        #if os(iOS)
+        guard UIApplication.shared.applicationState == .active else { return }
+        #endif
         for (recording, a) in asked where running[recording] == nil {
             start(recording, book: a.book, at: nil, folder: a.folder)
         }
@@ -164,7 +183,7 @@ final class AudiobookWork {
     private static var mayDoAll: Bool {
         #if os(iOS)
         UIDevice.current.isBatteryMonitoringEnabled = true
-        return [.charging, .full].contains(UIDevice.current.batteryState) && UIApplication.shared.applicationState != .active
+        return [.charging, .full].contains(UIDevice.current.batteryState) && UIApplication.shared.applicationState == .active
         #else
         return true
         #endif

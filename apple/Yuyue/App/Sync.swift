@@ -769,6 +769,12 @@ final class Sync {
         #endif
         let targetChanged = method != .icloud || previousFolder != url.standardizedFileURL
         UserDefaults.standard.set(data, forKey: Keys.folder)
+        Self.cachedFolderBookmark = nil
+        guard Self.chosenFolder != nil else {
+            UserDefaults.standard.removeObject(forKey: Keys.folder)
+            Self.cachedFolderBookmark = nil
+            throw SyncError.noFolder
+        }
         if targetChanged {
             running?.cancel()
             running = nil
@@ -1481,7 +1487,16 @@ nonisolated struct LocalFolder: SyncFolder {
     let url: URL
 
     @concurrent func prepare() async throws {
-        guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else { throw SyncError.noFolder }
+        try scoped {
+            let path = url.path(percentEncoded: false)
+            if FileManager.default.fileExists(atPath: path) { return }
+            var coordErr: NSError?
+            var exists = false
+            NSFileCoordinator().coordinate(readingItemAt: url, options: .withoutChanges, error: &coordErr) { coordinated in
+                exists = FileManager.default.fileExists(atPath: coordinated.path(percentEncoded: false))
+            }
+            guard exists else { throw SyncError.noFolder }
+        }
     }
 
     @concurrent func list() async throws -> [String: String] {

@@ -1610,9 +1610,7 @@ final class Player {
         #if os(iOS)
         onStartPlayback?()
         do {
-            let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playback, mode: .spokenAudio, policy: .longFormAudio)
-            try session.setActive(true)
+            try AudioMixPrefs.activatePlaybackSession()
         } catch {
             failed(String(localized: "音频播放受阻，请检查音量或播放设备后重试"))
             return false
@@ -2043,6 +2041,31 @@ final class ClipPlayer {
 }
 
 #if os(iOS)
+/// Whether read-aloud / audiobook / podcast playback mixes with background music instead of
+/// claiming exclusive long-form audio focus (which pauses when another music app switches tracks).
+nonisolated enum AudioMixPrefs {
+    static let key = "audio.mixWithOthers"
+    static var mixWithOthers: Bool { UserDefaults.standard.bool(forKey: key) }
+
+    static func activatePlaybackSession() throws {
+        let session = AVAudioSession.sharedInstance()
+        if mixWithOthers {
+            try session.setCategory(.playback, mode: .spokenAudio, options: [.mixWithOthers, .allowAirPlay, .allowBluetoothA2DP])
+        } else {
+            try session.setCategory(.playback, mode: .spokenAudio, policy: .longFormAudio)
+        }
+        try session.setActive(true)
+    }
+
+    static func activatePodcastSession() {
+        let session = AVAudioSession.sharedInstance()
+        var opts: AVAudioSession.CategoryOptions = [.allowAirPlay, .allowBluetoothA2DP]
+        if mixWithOthers { opts.insert(.mixWithOthers) }
+        try? session.setCategory(.playback, mode: .spokenAudio, options: opts)
+        try? session.setActive(true)
+    }
+}
+
 extension Notification.Name {
     /// The phone was shaken (the window hears it while the app is in front).
     static let yyShake = Notification.Name("yuyue.shake")

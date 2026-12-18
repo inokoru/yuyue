@@ -333,6 +333,15 @@ nonisolated enum CohereListener {
     private static let loaded = Mutex<(url: URL, session: CohereTranscriber)?>(nil)
     private static let loadedDiarizer = Mutex<(url: URL, session: CohereDiarizer)?>(nil)
     private static let lastBackend = Mutex<String?>(nil)
+    #if os(iOS)
+    /// Blocks cold Metal shader compilation (`CohereTranscriber.open` / `CohereDiarizer.open`)
+    /// once iOS begins backgrounding or terminating, avoiding 5 s Watchdog `0x8BADF00D` kills.
+    private static let backgroundSuspended = Mutex<Bool>(false)
+
+    static func setBackgroundSuspended(_ on: Bool) {
+        backgroundSuspended.withLock { $0 = on }
+    }
+    #endif
     private static let downloadGate = CohereDownloadGate()
     private static let fullDownloadGate = CohereDownloadGate()
     private static let vadDownloadGate = CohereDownloadGate()
@@ -533,6 +542,11 @@ nonisolated enum CohereListener {
             if let held, held.url == model {
                 return held.session
             }
+            #if os(iOS)
+            if backgroundSuspended.withLock({ $0 }) {
+                throw CancellationError()
+            }
+            #endif
             let opened = try CohereTranscriber.open(
                 modelPath: model.path(percentEncoded: false),
                 backend: .auto,
@@ -569,6 +583,11 @@ nonisolated enum CohereListener {
             if let held, held.url == model {
                 return held.session
             }
+            #if os(iOS)
+            if backgroundSuspended.withLock({ $0 }) {
+                throw CancellationError()
+            }
+            #endif
             let opened = try CohereDiarizer.open(
                 modelPath: model.path(percentEncoded: false),
                 backend: .auto,

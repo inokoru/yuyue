@@ -212,9 +212,11 @@ class PdfDocumentIndex private constructor(
                     else -> null
                 }
             }.getOrNull() ?: return null
+            // `PDDocument.load` already rejects user-password-locked PDFs with InvalidPasswordException.
+            // Owner-encrypted (permission-flagged, empty user password) PDFs load cleanly and must stay
+            // searchable/selectable for reading highlights and copying just like Apple PDFKit.
             if (doc.isEncrypted) {
-                runCatching { doc.close() }
-                return null
+                runCatching { doc.isAllSecurityToBeRemoved = true }
             }
             return PdfDocumentIndex(doc)
         }

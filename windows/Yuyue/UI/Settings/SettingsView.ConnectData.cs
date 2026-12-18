@@ -2038,10 +2038,15 @@ public sealed partial class SettingsView
         var devices = _library.GetDevices();
         if (devices.Count > 0)
         {
+            var bookTitles = _library.GetBooks()
+                .Where(b => !string.IsNullOrWhiteSpace(b.Id) && !string.IsNullOrWhiteSpace(b.Title))
+                .GroupBy(b => b.Id, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First().Title, StringComparer.OrdinalIgnoreCase);
             PageBodyStack.Children.Add(MakeSectionHeader($"已同步设备 ({devices.Count})", dark));
             foreach (var dev in devices)
             {
-                string plat = dev.Platform.ToLowerInvariant() switch
+                string platKey = dev.Platform.ToLowerInvariant();
+                string plat = platKey switch
                 {
                     "macos" => "Mac",
                     "ios" => "iPhone",
@@ -2050,10 +2055,20 @@ public sealed partial class SettingsView
                     "android" => "Android",
                     _ => dev.Platform,
                 };
-                string subtitle = dev.ThisDevice ? "这台" : plat;
-                if (!string.IsNullOrWhiteSpace(dev.LastBook))
-                    subtitle += $" · 最近在读《{dev.LastBook}》";
-                PageBodyStack.Children.Add(new FluentSettingsCard(dev.Name, subtitle, "laptop", dark: dark));
+                string icon = platKey switch
+                {
+                    "ios" or "android" => "phone",
+                    "ipados" => "tablet",
+                    _ => "laptop",
+                };
+                string subtitle = dev.ThisDevice ? L10n.T("这台") : plat;
+                if (!string.IsNullOrWhiteSpace(dev.LastBook)
+                    && bookTitles.TryGetValue(dev.LastBook.Trim(), out string? bookTitle)
+                    && !string.IsNullOrWhiteSpace(bookTitle))
+                {
+                    subtitle += L10n.Tr($" · 最近在读《{bookTitle}》", $" · Last read “{bookTitle}”");
+                }
+                PageBodyStack.Children.Add(new FluentSettingsCard(dev.Name, subtitle, icon, dark: dark));
             }
         }
     }

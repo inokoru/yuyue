@@ -43,6 +43,8 @@ struct PhoneReaderChrome: View {
     @State private var chromeActivity = 0
     @Namespace private var listenTuck
     @AppStorage(ImmersivePrefs.progressKey) private var hidesProgress = true
+    @AppStorage(ImmersivePrefs.lineKey) private var keepsLine = true
+    @AppStorage(ImmersivePrefs.footerKey) private var hidesFooter = false
     @AppStorage(ReaderFooterMode.storageKey) private var footerModeRaw = ReaderFooterMode.bookPage.rawValue
     @State private var exported: URL?
     @FocusState private var typing: Bool
@@ -113,7 +115,7 @@ struct PhoneReaderChrome: View {
         if !showsStepCapsule, !model.listenOnly, model.playerTucked || (model.isPlaying && model.barsAway) {
             return .miniOrb
         }
-        if !model.immersive && !model.barsAway && !InnerDisplay.isOn(sizeClass) {
+        if !model.immersive && !hidesFooter && !model.barsAway && !InnerDisplay.isOn(sizeClass) {
             return .footer
         }
         return .none
@@ -607,7 +609,8 @@ struct PhoneReaderChrome: View {
         // The pages' rectangle; the keyboard still pushes the search capsule up.
         .ignoresSafeArea(.container)
         .overlay(alignment: .bottom) {
-            if model.immersive, bottomMode == .none, hidesProgress, ImmersivePrefs.keepsLine { hairline }
+            let showHairline = bottomMode == .none && keepsLine && ((model.immersive && hidesProgress) || (!model.immersive && hidesFooter && !model.barsAway))
+            if showHairline { hairline }
         }
     }
 
@@ -785,16 +788,17 @@ struct PhoneReaderChrome: View {
         .animation(CapsuleMorph.animation(expanding: model.capsuleMode != .idle), value: model.capsuleMode)
     }
 
-    /// 沉浸, with the capsule away: the progress line, or the hairline.
+    /// 沉浸 or footer-hidden mode, with the capsule away: the progress line, or the hairline.
     @ViewBuilder private var immersiveNote: some View {
-        if model.immersive, bottomMode == .none {
-            if !hidesProgress {
+        if bottomMode == .none {
+            if model.immersive, !hidesProgress {
                 Text(model.footerProgressText(mode: ReaderFooterMode.of(footerModeRaw)))
                     .font(.yy(size: 10).monospacedDigit())
                     .foregroundStyle(paper.ink2)
                     .padding(.bottom, 2)
                     .allowsHitTesting(false)
-            } else if ImmersivePrefs.keepsLine, !InnerDisplay.isOn(sizeClass) {
+            } else if keepsLine, !InnerDisplay.isOn(sizeClass),
+                      (model.immersive && hidesProgress) || (!model.immersive && hidesFooter && !model.barsAway) {
                 hairline
             }
         }

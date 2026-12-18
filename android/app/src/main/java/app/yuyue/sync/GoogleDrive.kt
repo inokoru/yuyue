@@ -3,8 +3,13 @@ package app.yuyue.sync
 import android.accounts.Account
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.content.IntentSender
+import android.net.Uri
+import android.util.Base64
 import android.util.Log
+import app.yuyue.BuildConfig
+import app.yuyue.design.Prefs
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.AuthorizationResult
 import com.google.android.gms.auth.api.identity.Identity
@@ -14,6 +19,9 @@ import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.common.api.CommonStatusCodes
 import com.google.android.gms.common.api.Scope
 import com.google.android.gms.tasks.Tasks
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.FormBody
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
@@ -23,6 +31,12 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import org.json.JSONObject
 import java.io.File
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.URLDecoder
+import java.net.URLEncoder
+import java.security.MessageDigest
+import java.security.SecureRandom
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
@@ -38,6 +52,172 @@ object DriveAuth {
     private const val TAG = "YuyueDriveAuth"
     const val SCOPE = "https://www.googleapis.com/auth/drive.appdata"
     const val EMAIL = "sync.drive.email"
+    const val REFRESH_TOKEN = "sync.drive.oauth.refresh"
+    private const val OAUTH_TOKEN_URL = "https://oauth2.googleapis.com/token"
+    private const val OAUTH_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
+
+    private val oauthHttp: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .build()
+    }
+
+    val hasBrowserOAuth: Boolean
+        get() = BuildConfig.GOOGLE_OAUTH_CLIENT_ID.trim().endsWith(".apps.googleusercontent.com", ignoreCase = true)
+
+    fun clearBrowserOAuth() {
+        if (Prefs.isReady) Prefs.set(REFRESH_TOKEN, "")
+    }
+
+    internal fun shouldFallbackToBrowser(kind: ErrorKind): Boolean = when (kind) {
+        ErrorKind.NETWORK, ErrorKind.PLAY_SERVICES_UNAVAILABLE, ErrorKind.NOT_REGISTERED -> hasBrowserOAuth
+        else -> false
+    }
+
+    private fun base64Url(bytes: ByteArray): String =
+        Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+
+    /**
+     * Browser loopback OAuth 2.0 PKCE fallback when Google Play Services fails (e.g. per-app VPNs
+     * where Drive/Browser are proxied while `com.google.android.gms` bypasses VPN, or microG/non-GMS ROMs).
+     */
+    suspend fun authorizeViaBrowser(context: Context): String = withContext(Dispatchers.IO) {
+        val clientId = BuildConfig.GOOGLE_OAUTH_CLIENT_ID.trim()
+        val clientSecret = BuildConfig.GOOGLE_OAUTH_CLIENT_SECRET.trim()
+        if (!clientId.endsWith(".apps.googleusercontent.com", ignoreCase = true)) {
+            throw AuthError(ErrorKind.NOT_REGISTERED, CommonStatusCodes.DEVELOPER_ERROR)
+        }
+        val rng = SecureRandom()
+        val verifier = base64Url(ByteArray(48).also(rng::nextBytes))
+        val challenge = base64Url(MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray(Charsets.UTF_8)))
+        val state = base64Url(ByteArray(16).also(rng::nextBytes))
+
+        ServerSocket(0, 4, InetAddress.getLoopbackAddress()).use { server ->
+            server.soTimeout = 180_000
+            val redirectUri = "http://127.0.0.1:${server.localPort}/oauth2redirect"
+            val authUrl = buildString {
+                append(OAUTH_AUTH_URL)
+                append("?client_id=").append(URLEncoder.encode(clientId, "UTF-8"))
+                append("&redirect_uri=").append(URLEncoder.encode(redirectUri, "UTF-8"))
+                append("&response_type=code")
+                append("&scope=").append(URLEncoder.encode(SCOPE, "UTF-8"))
+                append("&code_challenge=").append(URLEncoder.encode(challenge, "UTF-8"))
+                append("&code_challenge_method=S256")
+                append("&state=").append(URLEncoder.encode(state, "UTF-8"))
+                append("&prompt=consent&access_type=offline")
+            }
+            withContext(Dispatchers.Main) {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(authUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(intent)
+            }
+
+            var code: String? = null
+            var userCanceled = false
+            val deadline = System.currentTimeMillis() + 180_000L
+            while (code == null && !userCanceled && System.currentTimeMillis() < deadline) {
+                val sock = try {
+                    server.accept()
+                } catch (_: java.net.SocketTimeoutException) {
+                    throw AuthError(ErrorKind.NETWORK, CommonStatusCodes.TIMEOUT)
+                }
+                sock.use { client ->
+                    client.soTimeout = 10_000
+                    val reader = client.getInputStream().bufferedReader(Charsets.UTF_8)
+                    val reqLine = reader.readLine() ?: return@use
+                    val target = reqLine.split(' ').getOrNull(1).orEmpty()
+                    if (!target.startsWith("/oauth2redirect")) {
+                        client.getOutputStream().write("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n".toByteArray())
+                        client.getOutputStream().flush()
+                        return@use
+                    }
+                    val query = target.substringAfter('?', "").split('&')
+                        .mapNotNull { part ->
+                            val i = part.indexOf('=')
+                            if (i <= 0) null
+                            else URLDecoder.decode(part.substring(0, i), "UTF-8") to URLDecoder.decode(part.substring(i + 1), "UTF-8")
+                        }.toMap()
+                    val ok = !query["code"].isNullOrBlank() && query["state"] == state && query["error"] == null
+                    if (query["error"] == "access_denied") userCanceled = true
+                    if (ok) code = query["code"]
+                    val body = if (ok) {
+                        "<!doctype html><meta charset=utf-8><body style='font:16px sans-serif;padding:48px 24px;text-align:center'>已完成 Google Drive 授权，现在可以返回语阅。</body>"
+                    } else {
+                        "<!doctype html><meta charset=utf-8><body style='font:16px sans-serif;padding:48px 24px;text-align:center'>授权未完成，请返回语阅重试。</body>"
+                    }
+                    val bodyBytes = body.toByteArray(Charsets.UTF_8)
+                    val head = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${bodyBytes.size}\r\nConnection: close\r\n\r\n"
+                    client.getOutputStream().write(head.toByteArray(Charsets.UTF_8))
+                    client.getOutputStream().write(bodyBytes)
+                    client.getOutputStream().flush()
+                }
+            }
+            if (userCanceled) throw kotlinx.coroutines.CancellationException("OAuth canceled")
+            val authCode = code ?: throw AuthError(ErrorKind.SIGN_IN_REQUIRED, CommonStatusCodes.SIGN_IN_REQUIRED)
+
+            val form = FormBody.Builder()
+                .add("client_id", clientId)
+                .add("code", authCode)
+                .add("code_verifier", verifier)
+                .add("grant_type", "authorization_code")
+                .add("redirect_uri", redirectUri)
+            if (clientSecret.isNotEmpty()) form.add("client_secret", clientSecret)
+            val resp = oauthHttp.newCall(Request.Builder().url(OAUTH_TOKEN_URL).post(form.build()).build()).execute()
+            val bodyStr = resp.use { r ->
+                val text = r.body?.string().orEmpty()
+                if (r.code !in 200..299) {
+                    throw AuthError(if (r.code in 400..499) ErrorKind.SIGN_IN_REQUIRED else ErrorKind.NETWORK, r.code)
+                }
+                text
+            }
+            val parsed = MiniJson.parse(bodyStr) as? Map<*, *>
+            val accessToken = (parsed?.get("access_token") as? String)?.trim().orEmpty()
+            val refreshToken = (parsed?.get("refresh_token") as? String)?.trim().orEmpty()
+            if (accessToken.isEmpty()) throw AuthError(ErrorKind.SIGN_IN_REQUIRED, CommonStatusCodes.SIGN_IN_REQUIRED)
+            if (refreshToken.isNotEmpty() && Prefs.isReady) {
+                Prefs.set(REFRESH_TOKEN, refreshToken)
+            }
+            cacheToken(accessToken)
+            accessToken
+        }
+    }
+
+    private fun refreshBrowserOAuthToken(refreshToken: String, accountEmail: String?): String {
+        val clientId = BuildConfig.GOOGLE_OAUTH_CLIENT_ID.trim()
+        val clientSecret = BuildConfig.GOOGLE_OAUTH_CLIENT_SECRET.trim()
+        if (!clientId.endsWith(".apps.googleusercontent.com", ignoreCase = true)) {
+            clearBrowserOAuth()
+            throw Sync.SignedOut()
+        }
+        val form = FormBody.Builder()
+            .add("client_id", clientId)
+            .add("refresh_token", refreshToken)
+            .add("grant_type", "refresh_token")
+        if (clientSecret.isNotEmpty()) form.add("client_secret", clientSecret)
+        val resp = try {
+            oauthHttp.newCall(Request.Builder().url(OAUTH_TOKEN_URL).post(form.build()).build()).execute()
+        } catch (e: Exception) {
+            throw AuthError(ErrorKind.NETWORK, CommonStatusCodes.NETWORK_ERROR)
+        }
+        val bodyStr = resp.use { r ->
+            val text = r.body?.string().orEmpty()
+            if (r.code == 400 || r.code == 401) {
+                clearBrowserOAuth()
+                clearCachedToken()
+                throw Sync.SignedOut()
+            }
+            if (r.code !in 200..299) {
+                throw AuthError(ErrorKind.NETWORK, r.code)
+            }
+            text
+        }
+        val parsed = MiniJson.parse(bodyStr) as? Map<*, *>
+        val accessToken = (parsed?.get("access_token") as? String)?.trim().orEmpty()
+        if (accessToken.isEmpty()) throw Sync.SignedOut()
+        cacheToken(accessToken, accountEmail)
+        return accessToken
+    }
 
     /** Documented GoogleSignInStatusCodes.SIGN_IN_CANCELLED (user dismissed the Google dialog). */
     internal const val STATUS_SIGN_IN_CANCELLED = 12501
@@ -348,6 +528,10 @@ object DriveAuth {
     fun silentToken(context: Context, accountEmail: String? = null, forceRefresh: Boolean = false): String {
         if (!forceRefresh) {
             cachedToken(accountEmail)?.let { return it }
+        }
+        val browserRefresh = if (Prefs.isReady) Prefs.string(REFRESH_TOKEN).trim() else ""
+        if (browserRefresh.isNotEmpty()) {
+            return refreshBrowserOAuthToken(browserRefresh, accountEmail)
         }
         val result = try {
             Tasks.await(

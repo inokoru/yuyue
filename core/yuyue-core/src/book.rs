@@ -1662,19 +1662,23 @@ fn detect_source(path: &Path, bytes: &[u8]) -> Result<Format> {
 }
 
 fn detect(bytes: &[u8]) -> Result<Format> {
+    let head = &bytes[..bytes.len().min(8192)];
     if bytes.starts_with(b"PK\x03\x04") {
         return Ok(Format::Epub);
     }
     if encoding_rs::Encoding::for_bom(bytes).is_some() {
         return Ok(Format::Txt);
     }
-    let head = &bytes[..bytes.len().min(8192)];
     // Readers allow a little junk before the header.
-    if head[..head.len().min(1024)].windows(5).any(|w| w == b"%PDF-") {
+    let preamble = &head[..head.len().min(1024)];
+    if preamble.windows(5).any(|w| w == b"%PDF-") {
         return Ok(Format::Pdf);
     }
     if crate::mobi::is_mobi(bytes) {
         return Ok(Format::Mobi);
+    }
+    if preamble.windows(4).any(|w| w == b"PK\x03\x04") {
+        return Ok(Format::Epub);
     }
     // Other binary formats; text files don't contain NUL.
     if bytes.is_empty() || head.contains(&0) {
@@ -1818,8 +1822,7 @@ fn build_epub(
         }
     };
     let sections = std::mem::take(&mut book.sections);
-    let mut built = Vec::with_capacity(sections.len());
-    for s in sections {
+    let build_one = |s: epub::Section| -> Built {
         let sample = s.body.text_content();
         let refined = s.lang.as_deref().map(|l| {
             if sample.chars().any(text::is_speakable) {
@@ -1835,7 +1838,7 @@ fn build_epub(
         let normalized = normalize::normalize(s.body, &ctx);
         let stats = normalized.stats;
         let spoken_stats = normalized.spoken_stats;
-        built.push(Built {
+        Built {
             info: SectionInfo {
                 title: s.title,
                 lang: own_lang(refined.as_deref(), &book.language),
@@ -1853,8 +1856,34 @@ fn build_epub(
             normalized,
             stats,
             spoken_stats,
-        });
-    }
+        }
+    };
+    let workers = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).min(4);
+    let built: Vec<Built> = if workers > 1 && sections.len() >= 8 {
+        let chunk_size = sections.len().div_ceil(workers);
+        let mut iter = sections.into_iter();
+        let mut chunks: Vec<Vec<epub::Section>> = Vec::with_capacity(workers);
+        loop {
+            let chunk: Vec<epub::Section> = iter.by_ref().take(chunk_size).collect();
+            if chunk.is_empty() {
+                break;
+            }
+            chunks.push(chunk);
+        }
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = chunks
+                .into_iter()
+                .map(|chunk| scope.spawn(|| chunk.into_iter().map(build_one).collect::<Vec<_>>()))
+                .collect();
+            let mut all = Vec::new();
+            for handle in handles {
+                all.extend(handle.join().unwrap_or_default());
+            }
+            all
+        })
+    } else {
+        sections.into_iter().map(build_one).collect()
+    };
     let title = book.title.clone().filter(|t| !t.is_empty()).unwrap_or_else(|| fallback_title.to_string());
     finish_inner(
         tmp,

@@ -433,8 +433,8 @@ html:not([data-yy-raw]) #yy-content .s,
 html:not([data-yy-raw]) #yy-content .pz-r,
 html:not([data-yy-raw]) #yy-content .pz-l { font-family: inherit !important; font-weight: inherit !important; }
 #yy-content .yy-m { margin-top: 0 !important; margin-bottom: var(--yy-ps-eff) !important; }
-#yy-content .yy-hm { margin-left: 0 !important; margin-right: 0 !important; padding-left: 0 !important; padding-right: 0 !important; }
-#yy-content .yy-wrap { margin-left: 0 !important; margin-right: 0 !important; padding-left: 0 !important; padding-right: 0 !important; width: auto !important; }
+#yy-content .yy-hm { margin-left: 0 !important; margin-right: 0 !important; padding-left: 0 !important; padding-right: 0 !important; width: auto !important; max-width: 100% !important; }
+#yy-content .yy-wrap { margin-left: 0 !important; margin-right: 0 !important; padding-left: 0 !important; padding-right: 0 !important; width: auto !important; max-width: 100% !important; }
 #yy-content .yy-i { text-indent: var(--yy-ind) !important; }
 /* Replace source spaces with a two-em indent even on papers that default to flush paragraphs. */
 #yy-content .yy-i-literal { text-indent: var(--yy-indent-override, 2em) !important; }
@@ -480,6 +480,8 @@ html:not([data-yy-raw]):not([data-yy-font="publisher"]) body #yy-content .yy-t {
 html:not([data-yy-raw]):not([data-yy-font="publisher"]) body #yy-content .yy-t:lang(en) { font-family: var(--yy-font-en, var(--yy-p-title-font-en)) !important; }
 html:not([data-yy-raw]):not([data-yy-font="publisher"]) body #yy-content .yy-t *:not(rt):not(rp):not(.yy-noteref) { font-family: inherit !important; }
 #yy-content .yy-t.yy-t-m { margin-bottom: 0 !important; }
+html[data-yy-hide-meta="1"] #yy-content .yy-t.yy-t-m { margin-bottom: calc(var(--yy-fs) * 1.4286) !important; }
+html[data-yy-hide-meta="1"] #yy-content .yy-meta { display: none !important; }
 #yy-content .yy-t:not(.yy-a) { text-align: start !important; }
 #yy-content .yy-t::after {
   content: "";

@@ -155,11 +155,23 @@ class PagerSettleMathTest {
     }
 
     @Test
-    fun instantTurnHoldsForRasterOnlyInPaginatedInstantModeWithLiveViewport() {
+    fun instantTurnHoldsForRasterOnlyInPaginatedInstantEInkModeWithLiveViewport() {
         assertTrue(
             InstantTurnPolicy.shouldHoldForRaster(
                 mode = LayoutMode.PAGINATED,
                 instantTurn = true,
+                einkMode = true,
+                width = 1264,
+                height = 1680,
+                curtainVisible = false,
+                overlayActive = false,
+            ),
+        )
+        assertFalse(
+            InstantTurnPolicy.shouldHoldForRaster(
+                mode = LayoutMode.PAGINATED,
+                instantTurn = true,
+                einkMode = false,
                 width = 1264,
                 height = 1680,
                 curtainVisible = false,
@@ -170,6 +182,7 @@ class PagerSettleMathTest {
             InstantTurnPolicy.shouldHoldForRaster(
                 mode = LayoutMode.PAGINATED,
                 instantTurn = false,
+                einkMode = true,
                 width = 1264,
                 height = 1680,
                 curtainVisible = false,
@@ -180,6 +193,7 @@ class PagerSettleMathTest {
             InstantTurnPolicy.shouldHoldForRaster(
                 mode = LayoutMode.SCROLLED,
                 instantTurn = true,
+                einkMode = true,
                 width = 1264,
                 height = 1680,
                 curtainVisible = false,
@@ -190,6 +204,7 @@ class PagerSettleMathTest {
             InstantTurnPolicy.shouldHoldForRaster(
                 mode = LayoutMode.PAGINATED,
                 instantTurn = true,
+                einkMode = true,
                 width = 0,
                 height = 1680,
                 curtainVisible = false,
@@ -200,6 +215,7 @@ class PagerSettleMathTest {
             InstantTurnPolicy.shouldHoldForRaster(
                 mode = LayoutMode.PAGINATED,
                 instantTurn = true,
+                einkMode = true,
                 width = 1264,
                 height = 1680,
                 curtainVisible = true,
@@ -210,6 +226,7 @@ class PagerSettleMathTest {
             InstantTurnPolicy.shouldHoldForRaster(
                 mode = LayoutMode.PAGINATED,
                 instantTurn = true,
+                einkMode = true,
                 width = 1264,
                 height = 1680,
                 curtainVisible = false,
@@ -232,6 +249,22 @@ class PagerSettleMathTest {
         // Small accidental nudge below both drag and fling thresholds does not turn.
         assertEquals(0, InstantTurnPolicy.resolveInstantSwipeStep(dx = -80f, velocityX = -100f, width = 1000, minFlingVelocity = 150, isVertical = false))
         assertEquals(0, InstantTurnPolicy.resolveInstantSwipeStep(dx = -200f, velocityX = -500f, width = 0, minFlingVelocity = 150, isVertical = false))
+    }
+
+    @Test
+    fun openReadinessRequiresPositiveWidthHeightAndWindowAttachment() {
+        assertTrue(OpenReadinessPolicy.canOpenNow(width = 1080, height = 2400, attached = true))
+        assertFalse(OpenReadinessPolicy.canOpenNow(width = 0, height = 2400, attached = true))
+        assertFalse(OpenReadinessPolicy.canOpenNow(width = 1080, height = 0, attached = true))
+        assertFalse(OpenReadinessPolicy.canOpenNow(width = 1080, height = 2400, attached = false))
+        assertFalse(OpenReadinessPolicy.canOpenNow(width = 0, height = 0, attached = false))
+    }
+
+    @Test
+    fun stalledLoadPolicyCapsCacheBypassRetries() {
+        assertTrue(StalledLoadPolicy.shouldRetry(0))
+        assertFalse(StalledLoadPolicy.shouldRetry(1))
+        assertFalse(StalledLoadPolicy.shouldRetry(3))
     }
 
     @Test

@@ -114,20 +114,42 @@ enum DocumentPicker {
         return try bodyResult.get()
     }
 
-    /// Creates a persistent bookmark for a user-picked folder on iOS inside a coordinated read,
-    /// falling back to `.minimalBookmark` for third-party FileProviders that reject full bookmarks.
+    /// Creates a persistent bookmark for a user-picked folder on iOS, validating that the
+    /// produced bookmark actually resolves before returning it so selection never fails silently.
     nonisolated static func makeFolderBookmark(for url: URL) throws -> Data {
-        try withCoordinatedRead(url, options: .withoutChanges) { coordinated in
-            do {
-                return try coordinated.bookmarkData()
-            } catch {
-                return try coordinated.bookmarkData(
-                    options: .minimalBookmark,
-                    includingResourceValuesForKeys: nil,
-                    relativeTo: nil
-                )
-            }
+        func verify(_ data: Data) -> Data? {
+            var stale = false
+            return (try? URL(resolvingBookmarkData: data, bookmarkDataIsStale: &stale)) != nil ? data : nil
         }
+        // Prefer creating the bookmark directly from the picker's security-scoped URL first;
+        // some iCloud Drive / third-party FileProvider folders reject coordinated minimal bookmarks.
+        if let direct = try? url.bookmarkData(), let ok = verify(direct) {
+            return ok
+        }
+        let coordinated: Data? = try? withCoordinatedRead(url, options: .withoutChanges) { coord in
+            if let full = try? coord.bookmarkData(), let ok = verify(full) {
+                return ok
+            }
+            if let min = try? coord.bookmarkData(
+                options: .minimalBookmark,
+                includingResourceValuesForKeys: nil,
+                relativeTo: nil
+            ), let ok = verify(min) {
+                return ok
+            }
+            throw DocumentPickerError.folderAccessDenied
+        }
+        if let coordinated {
+            return coordinated
+        }
+        if let minimal = try? url.bookmarkData(
+            options: .minimalBookmark,
+            includingResourceValuesForKeys: nil,
+            relativeTo: nil
+        ), let ok = verify(minimal) {
+            return ok
+        }
+        throw DocumentPickerError.folderAccessDenied
     }
 
     /// Strongly retains the `UIDocumentPickerDelegate` for the entire lifetime of a presented
@@ -213,10 +235,16 @@ enum DocumentPicker {
         func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
             guard !finished else { return }
             DocumentPicker.logger.notice("UIDocumentPicker(\(self.modeLabel, privacy: .public)) picked \(urls.count, privacy: .public) item(s)")
+            // Retain security-scoped access across picker dismissal so iOS does not revoke
+            // FileProvider/iCloud Drive permissions before `onPick` creates bookmarks or reads files.
+            let retained = urls.filter { $0.startAccessingSecurityScopedResource() }
             releaseSession()
             let onPick = onPick
             let onFailure = onFailure
             deliverAfterDismissal(of: controller) {
+                defer {
+                    for url in retained { url.stopAccessingSecurityScopedResource() }
+                }
                 if urls.isEmpty {
                     onFailure(DocumentPickerError.emptySelection)
                 } else {

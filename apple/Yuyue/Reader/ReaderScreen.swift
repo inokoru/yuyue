@@ -133,9 +133,7 @@ struct ReaderScreen: View {
             } else if format == .pdf {
                 let openedPdf = PdfModel(library: library, bookID: bookID)
                 pdf = openedPdf
-                #if os(macOS)
                 library.openPdfs.add(openedPdf)
-                #endif
                 if openedPdf.opened {
                     AirTraffic.trackReadingOpened(format: "pdf", paperTheme: openedPdf.night ? "dark" : "plain")
                 }
@@ -150,9 +148,7 @@ struct ReaderScreen: View {
                         paperTheme: paperTheme
                     )
                 }
-                #if os(macOS)
                 library.openModels.add(openedModel)
-                #endif
             }
         }
         .airTrafficScreen("Reader")
@@ -167,9 +163,9 @@ struct ReaderScreen: View {
             model?.abandon()
             pdf?.abandon()
             audio?.abandon()
-            #if os(macOS)
             if let model { library.openModels.remove(model) }
             if let pdf { library.openPdfs.remove(pdf) }
+            #if os(macOS)
             OneWindowPerBook.closeWindow(bookID)
             #else
             if library.presented == bookID { library.presented = nil }
@@ -177,11 +173,14 @@ struct ReaderScreen: View {
         }
         .onDisappear {
             #if os(iOS)
+            if let model { library.openModels.remove(model) }
+            if let pdf { library.openPdfs.remove(pdf) }
             // Closing the pages doesn't stop the voice: the 播放条 over the tabs carries on with it.
             if let model, model.isPlaying {
                 model.flush()
                 library.nowPlaying = model
             } else if let pdf, pdf.isPlaying {
+                pdf.flush()
                 library.nowPlaying = pdf
             } else if let audio, audio.isPlaying {
                 library.nowPlaying = audio
@@ -603,7 +602,7 @@ private struct ReaderContent: View {
             }
             .yySystemTranslationRunner(model.translator)
             .shadowingPracticeHost(request: Binding(get: { model.shadowingRequest }, set: { model.shadowingRequest = $0 }))
-            .statusBarHidden(model.immersive ? hidesStatusBar : !model.chromeShown)
+            .statusBarHidden(model.chromeShown ? false : hidesStatusBar)
             .persistentSystemOverlays(model.immersive && !model.chromeShown ? .hidden : .automatic)
             .modifier(SpeakerOthersSheet(model: model))
             .sheet(isPresented: $model.tocShown) {

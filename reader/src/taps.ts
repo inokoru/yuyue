@@ -219,7 +219,7 @@ function onDown(e: PointerEvent): void {
 }
 
 function slop(d: Down): number {
-  return d.type === 'mouse' ? 6 : 10;
+  return d.type === 'mouse' ? 6 : 18;
 }
 
 function onMove(e: PointerEvent): void {

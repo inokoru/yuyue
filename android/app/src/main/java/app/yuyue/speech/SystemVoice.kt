@@ -545,6 +545,11 @@ class SystemVoice private constructor(
                 }
             }
             if (!shouldCreate) return
+            // Never tear down an active engine mid-synthesis; defer to the next locked turn.
+            if (lock.isLocked) {
+                synchronized(stateLock) { needsRebind = true }
+                return
+            }
             createEngine(ctx, wantedPkg, resetPreview = true)
         }
 
@@ -554,6 +559,11 @@ class SystemVoice private constructor(
             appContext = ctx
             val wantedPkg = configuredDefaultSynth(ctx)
                 ?: synchronized(stateLock) { tts }?.let { runCatching { it.defaultEngine }.getOrNull()?.takeIf { p -> p.isNotBlank() } }
+            if (lock.isLocked) {
+                synchronized(stateLock) { needsRebind = true }
+                resetPreviewEngine()
+                return
+            }
             createEngine(ctx, wantedPkg, resetPreview = true)
         }
 
@@ -561,7 +571,14 @@ class SystemVoice private constructor(
             val ctx = appContext ?: return false
             val wantedPkg = configuredDefaultSynth(ctx) ?: synchronized(stateLock) { boundEnginePkg }
             createEngine(ctx, wantedPkg, resetPreview = false)
-            return awaitReady(INIT_READY_TIMEOUT_MS)
+            if (awaitReady(INIT_READY_TIMEOUT_MS)) return true
+            // Explicit package binding can fail on OEM ROMs or stale tts_default_synth values;
+            // fall back to the default system TextToSpeech constructor once.
+            if (!wantedPkg.isNullOrBlank()) {
+                createEngine(ctx, null, resetPreview = false)
+                return awaitReady(INIT_READY_TIMEOUT_MS)
+            }
+            return false
         }
 
         private suspend fun awaitReady(timeoutMs: Long = INIT_READY_TIMEOUT_MS): Boolean {
@@ -614,7 +631,11 @@ class SystemVoice private constructor(
         }
 
         suspend fun defaultSystemVoice(): SystemVoice? = withContext(Dispatchers.IO) {
-            if (needsEngineRebindNow() && appContext != null) rebindEngine()
+            if (needsEngineRebindNow() && appContext != null) {
+                lock.withLock {
+                    if (needsEngineRebindNow()) rebindEngine()
+                }
+            }
             if (!awaitReady()) return@withContext null
             val engine = synchronized(stateLock) { tts } ?: return@withContext null
             val named = enumeratedVoices(engine)
@@ -648,7 +669,11 @@ class SystemVoice private constructor(
         }
 
         suspend fun voices(): List<SystemVoice> = withContext(Dispatchers.IO) {
-            if (needsEngineRebindNow() && appContext != null) rebindEngine()
+            if (needsEngineRebindNow() && appContext != null) {
+                lock.withLock {
+                    if (needsEngineRebindNow()) rebindEngine()
+                }
+            }
             if (!awaitReady()) return@withContext emptyList()
             val engine = synchronized(stateLock) { tts } ?: return@withContext emptyList()
             val named = enumeratedVoices(engine)
@@ -870,7 +895,11 @@ class SystemVoice private constructor(
             var cancelled = false
             try {
                 if (!applyVoiceOrLanguage(engine, renderSelection, voice, language)) {
-                    return ChunkResult.Failed(t("你之前选的声音当前不可用或不支持这一章语言，请重新选择声音"))
+                    // Third-party dynamic TTS engines can invalidate a saved Voice handle across rebinds;
+                    // fall back to the engine's default voice for this language before failing playback.
+                    if (voice == null || !applyVoiceOrLanguage(engine, renderSelection, null, language)) {
+                        return ChunkResult.Failed(t("你之前选的声音当前不可用或不支持这一章语言，请重新选择声音"))
+                    }
                 }
                 applyRenderParamsLocked(engine, speechRate, speechPitch)
                 val params = Bundle().apply {

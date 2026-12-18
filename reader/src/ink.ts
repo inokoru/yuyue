@@ -485,6 +485,7 @@ export function setActive(s: number | null, opts?: ActiveOptions | null): void {
 
   if (s === active && dur === total && pend === pending && full === useFull() && style === currentStyle) {
     // Same sentence and style: just seek / pause / resume.
+    const wasPlaying = playing;
     base = Math.min(dur, e);
     at = now();
     playing = play;
@@ -498,6 +499,7 @@ export function setActive(s: number | null, opts?: ActiveOptions | null): void {
       showWord();
     }
     if (wantsReadText(currentStyle)) showReadText();
+    if (play && !wasPlaying) postedPage = -1;
     emit(pageAt(base));
     return;
   }
@@ -691,6 +693,10 @@ export function setPlaying(p: boolean): void {
   schedule();
   if (words.length) showWord();
   if (wantsReadText(currentStyle)) showReadText();
+  if (playing) {
+    postedPage = -1;
+    emit(pageAt(base));
+  }
 }
 
 /** After a relayout or a paper/motion/style change: same sentence and timing, new geometry. */

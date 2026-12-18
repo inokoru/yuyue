@@ -8,6 +8,9 @@ struct PhoneImmersiveSheet: View {
     @AppStorage(ImmersivePrefs.alwaysKey) private var always = false
     @AppStorage(ImmersivePrefs.statusKey) private var status = true
     @AppStorage(ImmersivePrefs.progressKey) private var progress = true
+    @AppStorage(ImmersivePrefs.lineKey) private var line = true
+    @AppStorage(ImmersivePrefs.chapterMetaKey) private var chapterMeta = false
+    @AppStorage(ImmersivePrefs.footerKey) private var hideFooter = false
     @AppStorage(ImmersivePrefs.quietKey) private var quiet = true
     @AppStorage(ImmersivePrefs.hintsKey) private var hints = true
     @AppStorage(ImmersivePrefs.stillKey) private var still = true
@@ -37,6 +40,9 @@ struct PhoneImmersiveSheet: View {
                 YYGroup {
                     row(String(localized: "隐藏状态栏、时间和电量"), $status)
                     row(String(localized: "隐藏进度、页码和剩余时间"), $progress)
+                    row(String(localized: "底部保留进度细线"), $line)
+                    row(String(localized: "隐藏每章读/听时间"), $chapterMeta)
+                    row(String(localized: "隐藏底部进度"), $hideFooter)
                     row(String(localized: "专注模式联动"), $quiet)
                     row(String(localized: "隐藏书伴提示与难词注释"), $hints)
                     row(String(localized: "关闭翻页动画"), $still)
@@ -63,6 +69,9 @@ struct PhoneImmersiveSheet: View {
         .presentationDragIndicator(.visible)
         // Each change shows at once on the page behind.
         .onChange(of: [hints, still, marks]) { if let model { model.immersive = model.immersive } }
+        .onChange(of: chapterMeta) {
+            NotificationCenter.default.post(name: .readerSettingsChanged, object: nil)
+        }
     }
 
     private func row(_ title: String, _ on: Binding<Bool>) -> some View {

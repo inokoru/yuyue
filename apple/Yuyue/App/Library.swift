@@ -247,6 +247,7 @@ final class Library {
             if let self { LiveVoiceModel.register(self.core, self.dataDir) }
             NotificationCenter.default.post(name: ClonedVoices.changed, object: nil)
             self?.reload()
+            self?.refreshOpenPdfProgress()
             self?.audiobooks.reload()
             self?.podcastHub.reload(clearCache: true)
         }
@@ -496,8 +497,7 @@ final class Library {
         held.stopAndClose()
     }
     #endif
-    #if os(macOS)
-    /// Each open book window's model.
+    /// Each open book view/window's model (tracked on both macOS and iOS for background flush & sync).
     @ObservationIgnored let openModels = NSHashTable<ReaderModel>.weakObjects()
     @ObservationIgnored let openPdfs = NSHashTable<PdfModel>.weakObjects()
 
@@ -505,7 +505,10 @@ final class Library {
         for model in openModels.allObjects { model.flush() }
         for pdf in openPdfs.allObjects { pdf.flush() }
     }
-    #endif
+
+    func refreshOpenPdfProgress() {
+        for pdf in openPdfs.allObjects { pdf.refreshSyncedProgress() }
+    }
 
     func takeIntent(for bookID: String) -> OpenIntent? {
         intents.removeValue(forKey: bookID)

@@ -730,11 +730,20 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         resolvedPlayStartPosition()?.let { p.play(narratedStart(it)) }
     }
 
-    /** Ensures an adopted headless model opens directly on the active spoken sentence. */
+    /** Ensures an adopted headless or resumed model opens directly on the active spoken sentence. */
     fun syncPagerToActivePlaybackIfNeeded() {
         val spot = player?.spot ?: lastSpokenSpot ?: return
-        if (pager.current == null || pager.current?.section != spot.section) {
+        val cur = pager.current
+        if (cur == null || cur.section != spot.section) {
             pager.open(spot.section, Target.Sentence(spot.sentence, "third"))
+        } else if (following && !isOnScreen(spot)) {
+            if (effectiveMode == LayoutMode.SCROLLED) {
+                cur.call("yy.scrollToSentence(${spot.sentence}, false, {align: 'third'})")
+            } else {
+                cur.layout?.pageOf(spot.sentence)?.let { targetPage ->
+                    if (targetPage != cur.page) pager.showPage(targetPage, animated = false)
+                }
+            }
         }
     }
 
@@ -851,12 +860,19 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         pager.setInk(spot.section, spot.sentence, durationMs, elapsedMs, playing, wordTimes(spot))
         publishCaption(spot, durationMs, elapsedMs, playing)
         // Into the next chapter with the voice; in scrolled mode keep the active sentence in view;
-        // in paginated mode `activePage` turns the page at the exact line-box crossing.
+        // in paginated mode `activePage` turns at exact line-box crossings, with a native pageOf
+        // fallback so throttled WebViews or cooldown boundaries never leave the page behind.
         if (following) {
-            if (spot.section != pager.current?.section) {
+            val cur = pager.current
+            if (spot.section != cur?.section) {
                 pager.show(spot.section, Target.Sentence(spot.sentence, "third"))
             } else if (effectiveMode == LayoutMode.SCROLLED && spotChanged) {
-                pager.current?.call("yy.scrollToSentence(${spot.sentence}, ${!pager.calm}, {align: 'third'})")
+                cur.call("yy.scrollToSentence(${spot.sentence}, ${!pager.calm}, {align: 'third'})")
+            } else if (effectiveMode == LayoutMode.PAGINATED && playing) {
+                val targetPage = cur.layout?.pageOf(spot.sentence)
+                if (targetPage != null && targetPage != cur.page) {
+                    pager.showPage(targetPage, animated = true)
+                }
             }
         }
     }
@@ -2305,6 +2321,18 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         }
     }
 
+    fun applyChapterMetaPreference() {
+        pager.apply(JSONObject().put("hideChapterMeta", ImmersivePrefs.hidesChapterMeta))
+    }
+
+    override fun onChromeFallbackTap() {
+        if (selection != null || openMark != null || lookup != null || openNote != null) {
+            dismissCards()
+            return
+        }
+        toggleChrome()
+    }
+
     private fun toggleChrome() {
         chromeShown = !chromeShown
         barsAway = false
@@ -2523,6 +2551,7 @@ fun ReaderSettings.script(g: uniffi.yuyue_core.PageGeometry, vertical: Boolean =
     put("inkColors", inkColorsCss(readHighlightColor) ?: JSONObject.NULL)
     put("glossSize", ForeignPrefs.glossSize.cssValue ?: JSONObject.NULL)
     put("glossColors", ForeignPrefs.glossColorsCss() ?: JSONObject.NULL)
+    put("hideChapterMeta", ImmersivePrefs.hidesChapterMeta)
 }
 
 /** Matches `document.rs` + `fonts.rs`: `fontFace` CSS family first (when set), followed by the

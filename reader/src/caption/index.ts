@@ -66,6 +66,29 @@ let nativeLineSupplied = false;
 let resizeObserverInstalled = false;
 let lastRootSize = '';
 
+function syncOverflowScroll(root: HTMLElement, host: HTMLElement, progress: number, instant: boolean): void {
+  if (currentState.previewMode || host.dataset.vertical === 'true') {
+    root.dataset.overflow = 'false';
+    host.style.transition = '';
+    return;
+  }
+  const availH = root.clientHeight;
+  const contentH = host.scrollHeight;
+  const maxShift = availH > 20 ? Math.max(0, contentH - availH) : 0;
+  if (maxShift <= 2) {
+    root.dataset.overflow = 'false';
+    host.style.transition = '';
+    host.style.transform = '';
+    return;
+  }
+  root.dataset.overflow = 'true';
+  const clamped = Math.max(0, Math.min(1, Number.isFinite(progress) ? progress : 0));
+  const t = Math.max(0, Math.min(1, (clamped - 0.1) / 0.8));
+  const shift = maxShift * t;
+  host.style.transition = instant ? 'none' : 'transform 140ms linear';
+  host.style.transform = `translate3d(0, ${-shift.toFixed(1)}px, 0)`;
+}
+
 function fitPreviewToRoot(root: HTMLElement, host: HTMLElement): void {
   host.style.transform = '';
   host.style.transformOrigin = 'center center';
@@ -98,7 +121,10 @@ function ensureDom(): { root: HTMLElement; host: HTMLElement } {
   if (!resizeObserverInstalled && typeof ResizeObserver !== 'undefined') {
     resizeObserverInstalled = true;
     new ResizeObserver(() => {
-      if (!currentState.previewMode) return;
+      if (!currentState.previewMode) {
+        syncOverflowScroll(root!, host!, currentState.progress ?? 0, true);
+        return;
+      }
       // 竖笺 fills the root's height (column count depends on it), so a new height needs a
       // fresh layout; the other styles only need refitting.
       const size = `${root!.clientWidth}x${root!.clientHeight}`;
@@ -149,6 +175,7 @@ function renderNow(): void {
   updater(p);
   updatePrismBlurPeek(host);
   fitPreviewToRoot(root, host);
+  syncOverflowScroll(root, host, p, true);
 }
 
 function stopDemoLoop(): void {
@@ -188,6 +215,8 @@ function demoTick(now: number): void {
     } else {
       currentState.progress = nextP;
       if (updater) updater(nextP);
+      const { root, host } = ensureDom();
+      syncOverflowScroll(root, host, nextP, false);
     }
   }
   demoRaf = requestAnimationFrame(demoTick);
@@ -215,6 +244,8 @@ const api: CaptionBridgeApi = {
     const clamped = Math.max(0, Math.min(1, Number.isFinite(progress) ? progress : 0));
     currentState.progress = clamped;
     if (updater) updater(clamped);
+    const { root, host } = ensureDom();
+    syncOverflowScroll(root, host, clamped, false);
   },
 
   setPlaying(playing: boolean): void {

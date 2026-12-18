@@ -263,19 +263,31 @@ fn undouble(s: &str) -> Option<String> {
     (b.len() > 2 && b[b.len() - 1] == b[b.len() - 2]).then(|| s[..s.len() - 1].to_string())
 }
 
+fn is_syllable_mark(ch: char) -> bool {
+    matches!(ch, '·' | '•' | '∙' | '‧' | 'ˈ' | 'ˌ')
+}
+
 fn strip_prefix_case_insensitive<'a>(line: &'a str, lower_prefix: &str) -> Option<&'a str> {
     if lower_prefix.is_empty() {
         return None;
     }
     let mut want = lower_prefix.chars();
     for (idx, ch) in line.char_indices() {
+        if is_syllable_mark(ch) {
+            continue;
+        }
         for lc in ch.to_lowercase() {
             if want.next() != Some(lc) {
                 return None;
             }
         }
         if want.as_str().is_empty() {
-            return Some(&line[idx + ch.len_utf8()..]);
+            let rest = &line[idx + ch.len_utf8()..];
+            // Never slice mid-Latin-word (e.g. stripping "curt" off "curt·ly" or "curtly").
+            if rest.chars().next().is_some_and(|next| next.is_ascii_alphabetic() || is_syllable_mark(next)) {
+                return None;
+            }
+            return Some(rest);
         }
     }
     None
@@ -783,6 +795,8 @@ mod tests {
         assert_eq!(summarize("k中文", "K"), "中文");
         assert_eq!(summarize("ß中", "ẞ"), "中");
         assert_eq!(summarize("i\u{0307} 释义", "İ"), "释义");
+        assert_eq!(summarize("sor·ry adj. 抱歉的", "sorry"), "adj. 抱歉的");
+        assert_eq!(summarize("curt·ly adv. 简短地", "curt"), "curt·ly adv. 简短地");
     }
 
     #[test]

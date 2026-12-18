@@ -1795,6 +1795,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
     private val attributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
 
     private val focusChange = AudioManager.OnAudioFocusChangeListener { change ->
+        if (AudioMixPrefs.mixWithOthers) return@OnAudioFocusChangeListener
         val t = focusTransition(change, state, pausedForFocus)
         pausedForFocus = t.pausedForFocus
         when (t.action) {
@@ -1816,6 +1817,11 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
     }
 
     private fun acquireFocusOrPause(): Boolean {
+        if (AudioMixPrefs.mixWithOthers) {
+            pausedForFocus = false
+            releaseFocus()
+            return true
+        }
         val t = focusRequestTransition(takeFocus(), state)
         return when (t.action) {
             FocusRequestAction.Play -> {
@@ -2261,6 +2267,12 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
     fun startService() {
         PlaybackService.start(context)
     }
+}
+
+/** Whether read-aloud / audiobook playback mixes with background music instead of grabbing exclusive audio focus. */
+object AudioMixPrefs {
+    const val KEY = "audio.mixWithOthers"
+    val mixWithOthers: Boolean get() = Prefs.isReady && Prefs.bool(KEY, false)
 }
 
 /** 晃一下: listens for a shake while the sleep timer fades out. */

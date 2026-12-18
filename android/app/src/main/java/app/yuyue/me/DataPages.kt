@@ -105,13 +105,30 @@ fun SyncPage(sync: Sync) {
             driving = false
         }
     }
+    fun launchBrowserDriveFallback() {
+        scope.launch {
+            try {
+                val tok = DriveAuth.authorizeViaBrowser(context)
+                connect(tok)
+            } catch (_: kotlinx.coroutines.CancellationException) {
+                driving = false
+            } catch (e: Exception) {
+                driving = false
+                driveProblem = Sync.message(e)
+            }
+        }
+    }
     val allow = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
         when (val outcome = DriveAuth.resolveIntentResult(context, result.resultCode, result.data)) {
             is DriveAuth.IntentOutcome.Token -> connect(outcome.value)
             DriveAuth.IntentOutcome.Canceled -> { driving = false }
             is DriveAuth.IntentOutcome.Failed -> {
-                driving = false
-                driveProblem = Sync.message(outcome.error)
+                if (DriveAuth.shouldFallbackToBrowser(outcome.error.kind)) {
+                    launchBrowserDriveFallback()
+                } else {
+                    driving = false
+                    driveProblem = Sync.message(outcome.error)
+                }
             }
         }
     }
@@ -126,15 +143,25 @@ fun SyncPage(sync: Sync) {
                         try {
                             allow.launch(IntentSenderRequest.Builder(e.sender).build())
                         } catch (ex: Exception) {
-                            driving = false
-                            driveProblem = Sync.message(DriveAuth.classifyException(ex))
+                            val classified = DriveAuth.classifyException(ex)
+                            if (DriveAuth.shouldFallbackToBrowser(classified.kind)) {
+                                launchBrowserDriveFallback()
+                            } else {
+                                driving = false
+                                driveProblem = Sync.message(classified)
+                            }
                         }
                     }
                     is DriveAuth.Either.Token -> connect(e.value)
                 }
-            }.onFailure {
-                driving = false
-                driveProblem = Sync.message(it)
+            }.onFailure { err ->
+                val classified = DriveAuth.classifyException(err)
+                if (DriveAuth.shouldFallbackToBrowser(classified.kind)) {
+                    launchBrowserDriveFallback()
+                } else {
+                    driving = false
+                    driveProblem = Sync.message(err)
+                }
             }
         }
     }

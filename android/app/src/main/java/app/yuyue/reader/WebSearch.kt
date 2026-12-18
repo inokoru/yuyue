@@ -788,7 +788,31 @@ fun WebSearchSheet(
                 AndroidView(
                     modifier = Modifier.fillMaxWidth().height(480.dp),
                     factory = { ctx ->
-                        WebView(ctx).apply {
+                        object : WebView(ctx) {
+                            private var lastTouchY = 0f
+
+                            override fun onTouchEvent(event: android.view.MotionEvent?): Boolean {
+                                when (event?.actionMasked) {
+                                    android.view.MotionEvent.ACTION_DOWN -> {
+                                        lastTouchY = event.y
+                                        parent?.requestDisallowInterceptTouchEvent(true)
+                                    }
+                                    android.view.MotionEvent.ACTION_MOVE -> {
+                                        val dy = event.y - lastTouchY
+                                        lastTouchY = event.y
+                                        // Yield downward drag to the ModalBottomSheet only when already at the top.
+                                        val draggingDownAtTop = dy > 0f && !canScrollVertically(-1)
+                                        parent?.requestDisallowInterceptTouchEvent(!draggingDownAtTop)
+                                    }
+                                    android.view.MotionEvent.ACTION_UP,
+                                    android.view.MotionEvent.ACTION_CANCEL,
+                                    -> parent?.requestDisallowInterceptTouchEvent(false)
+                                }
+                                return super.onTouchEvent(event)
+                            }
+                        }.apply {
+                            isVerticalScrollBarEnabled = true
+                            overScrollMode = WebView.OVER_SCROLL_IF_CONTENT_SCROLLS
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
                             settings.useWideViewPort = true

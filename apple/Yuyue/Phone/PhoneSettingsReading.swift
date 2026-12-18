@@ -523,6 +523,8 @@ struct PhoneReading: View {
     @AppStorage(ImmersivePrefs.lineKey) private var immersiveLine = true
     @AppStorage(ImmersivePrefs.marksKey) private var immersiveMarks = false
     @AppStorage(ImmersivePrefs.hintsKey) private var immersiveHints = true
+    @AppStorage(ImmersivePrefs.chapterMetaKey) private var hideChapterMeta = false
+    @AppStorage(ImmersivePrefs.footerKey) private var hideFooter = false
     @AppStorage(ImmersivePrefs.stillKey) private var immersiveStill = true
     @AppStorage(ImmersivePrefs.statusKey) private var immersiveStatus = true
     @AppStorage(ImmersivePrefs.progressKey) private var immersiveProgress = true
@@ -842,7 +844,22 @@ struct PhoneReading: View {
                 detailRow(String(localized: "隐藏状态栏、时间和电量"), nil) {
                     YYSwitch(isOn: $immersiveStatus, label: String(localized: "隐藏状态栏、时间和电量"))
                 }
-                detailRow(String(localized: "隐藏进度、页码和剩余时间"), nil) {
+                detailRow(String(localized: "隐藏每章读/听时间"), String(localized: "隐藏章节标题下方的阅读与听书时长")) {
+                    YYSwitch(
+                        isOn: Binding(
+                            get: { hideChapterMeta },
+                            set: {
+                                hideChapterMeta = $0
+                                NotificationCenter.default.post(name: .readerSettingsChanged, object: nil)
+                            }
+                        ),
+                        label: String(localized: "隐藏每章读/听时间")
+                    )
+                }
+                detailRow(String(localized: "隐藏底部进度"), String(localized: "常规阅读时也隐藏底部的章节与页码栏")) {
+                    YYSwitch(isOn: $hideFooter, label: String(localized: "隐藏底部进度"))
+                }
+                detailRow(String(localized: "隐藏进度、页码和剩余时间"), String(localized: "沉浸阅读时隐藏")) {
                     YYSwitch(isOn: $immersiveProgress, label: String(localized: "隐藏进度、页码和剩余时间"))
                 }
                 detailRow(String(localized: "专注模式联动"), String(localized: "iOS 暂不支持自动开启，请在系统「设置 › 专注模式」中添加「阅读」后从控制中心开启")) { EmptyView() }

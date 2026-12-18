@@ -398,6 +398,7 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
         preparedTargetKey = null
         if (method == "drive") {
             DriveAuth.clearCachedToken()
+            DriveAuth.clearBrowserOAuth()
             Prefs.set(DriveAuth.EMAIL, "")
             driveEmail = null
         }
@@ -899,7 +900,7 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
             e is DriveAuth.AuthError -> when (e.kind) {
                 DriveAuth.ErrorKind.NOT_REGISTERED -> t("此安装包的 Google Drive 授权尚未配置（状态码 %lld），请改用 WebDAV 或 S3 同步", e.statusCode)
                 DriveAuth.ErrorKind.PLAY_SERVICES_UNAVAILABLE -> t("本机未安装或未启用 Google Play 服务（状态码 %lld），请改用 WebDAV 或 S3 同步", e.statusCode)
-                DriveAuth.ErrorKind.NETWORK -> t("无法连接 Google 服务器，请检查网络或代理设置后重试")
+                DriveAuth.ErrorKind.NETWORK -> t("无法连接 Google 服务器；若正在使用 VPN 或代理，请将「Google Play 服务」加入代理后重试")
                 DriveAuth.ErrorKind.SIGN_IN_REQUIRED -> t("请先在本机登录 Google 账号后重试")
                 DriveAuth.ErrorKind.OTHER -> t("Google 账号授权失败（状态码 %lld），请稍后重试", e.statusCode)
             }

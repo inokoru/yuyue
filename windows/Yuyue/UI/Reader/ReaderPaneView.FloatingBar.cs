@@ -111,7 +111,7 @@ public sealed partial class ReaderPaneView
             TtsBarHost.Visibility = Visibility.Collapsed;
             FloatingEdgeStrip.Visibility = Visibility.Visible;
             FloatingCapsuleBorder.Visibility = Visibility.Visible;
-            FloatingIdleBadge.Visibility = Visibility.Visible;
+            FloatingIdleBadge.Visibility = _library.Prefs.HideReaderFooter ? Visibility.Collapsed : Visibility.Visible;
 
             UpdateFloatingBarResponsiveLayout();
             UpdateFloatingBarContent();
@@ -151,11 +151,13 @@ public sealed partial class ReaderPaneView
             FloatingCapsuleTranslate.Y = 10;
             FloatingIdleBadge.Visibility = Visibility.Collapsed;
 
-            StatusBarRow.Height = new GridLength(28);
-            StatusBarHost.Visibility = Visibility.Visible;
+            bool hideDockedFooter = _library.Prefs.HideReaderFooter;
+            StatusBarRow.Height = hideDockedFooter ? new GridLength(0) : new GridLength(28);
+            StatusBarHost.Visibility = hideDockedFooter ? Visibility.Collapsed : Visibility.Visible;
             TtsBarHost.Visibility = _ttsSessionActive ? Visibility.Visible : Visibility.Collapsed;
         }
 
+        UpdateBottomHairlineVisual();
         UpdateBottomOverlayLift();
     }
 
@@ -244,8 +246,11 @@ public sealed partial class ReaderPaneView
         if (_floatingBarVisible == show && !immediate) return;
         _floatingBarVisible = show;
 
+        bool hideFooter = _library.Prefs.HideReaderFooter;
         FloatingCapsuleBorder.IsHitTestVisible = show;
-        FloatingIdleBadge.IsHitTestVisible = !show;
+        FloatingIdleBadge.Visibility = hideFooter ? Visibility.Collapsed : Visibility.Visible;
+        FloatingIdleBadge.IsHitTestVisible = !show && !hideFooter;
+        UpdateBottomHairlineVisual();
         UpdateBottomOverlayLift();
 
         bool reduceMotion = immediate || IsPageTurnReducedMotion;
@@ -254,7 +259,7 @@ public sealed partial class ReaderPaneView
 
         double targetCapsuleOpacity = show ? 1.0 : 0.0;
         double targetCapsuleY = show ? 0.0 : 10.0;
-        double targetBadgeOpacity = show ? 0.0 : 0.72;
+        double targetBadgeOpacity = (show || hideFooter) ? 0.0 : 0.72;
 
         if (reduceMotion)
         {
@@ -362,6 +367,8 @@ public sealed partial class ReaderPaneView
 
         FloatProgressTrack.Background = ThemeHelper.Brush(Color.FromArgb(pDark ? (byte)24 : (byte)18, ink1.R, ink1.G, ink1.B));
         FloatProgressFill.Background = accent;
+        ReaderBottomHairlineTrack.Background = ThemeHelper.Brush(Color.FromArgb(pDark ? (byte)20 : (byte)16, ink1.R, ink1.G, ink1.B));
+        ReaderBottomHairlineFill.Background = ThemeHelper.Brush(Color.FromArgb(pDark ? (byte)110 : (byte)90, ink1.R, ink1.G, ink1.B));
 
         FloatingIdleBadge.Background = ThemeHelper.Brush(
             eink ? bg : Color.FromArgb(218, bg.R, bg.G, bg.B));
@@ -449,13 +456,34 @@ public sealed partial class ReaderPaneView
         UpdateFloatingProgressBarWidth();
     }
 
+    private void UpdateBottomHairlineVisual()
+    {
+        bool show = _library.Prefs.HideReaderFooter
+            && _library.Prefs.KeepProgressHairline
+            && (!IsFloatingBottomBar || !_floatingBarVisible);
+        ReaderBottomHairlineHost.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        if (show) UpdateBottomHairlineWidth();
+    }
+
+    private void UpdateBottomHairlineWidth()
+    {
+        double trackW = ReaderBottomHairlineHost.ActualWidth;
+        if (trackW <= 0) return;
+        double targetW = Math.Round(trackW * Math.Clamp(_floatingProgressRatio, 0.0, 1.0), 1);
+        if (Math.Abs(ReaderBottomHairlineFill.Width - targetW) > 0.05)
+            ReaderBottomHairlineFill.Width = targetW;
+    }
+
     private void UpdateFloatingProgressBarWidth()
     {
         double trackW = FloatProgressBarHost.ActualWidth;
-        if (trackW <= 0) return;
-        double targetW = Math.Round(trackW * Math.Clamp(_floatingProgressRatio, 0.0, 1.0), 1);
-        if (Math.Abs(FloatProgressFill.Width - targetW) > 0.05)
-            FloatProgressFill.Width = targetW;
+        if (trackW > 0)
+        {
+            double targetW = Math.Round(trackW * Math.Clamp(_floatingProgressRatio, 0.0, 1.0), 1);
+            if (Math.Abs(FloatProgressFill.Width - targetW) > 0.05)
+                FloatProgressFill.Width = targetW;
+        }
+        UpdateBottomHairlineWidth();
     }
 
     private void UpdateFloatingBarContent(double? bookFracOverride = null, string? chapTitleOverride = null)
@@ -1102,6 +1130,9 @@ public sealed partial class ReaderPaneView
     // XAML Event Handlers for Floating Capsule, Edge Strip, Idle Badge & Pure Listening
     private void FloatProgressBarHost_SizeChanged(object sender, SizeChangedEventArgs e) =>
         UpdateFloatingProgressBarWidth();
+
+    private void ReaderBottomHairlineHost_SizeChanged(object sender, SizeChangedEventArgs e) =>
+        UpdateBottomHairlineWidth();
 
     private void FloatingEdgeStrip_PointerEntered(object sender, PointerRoutedEventArgs e)
     {

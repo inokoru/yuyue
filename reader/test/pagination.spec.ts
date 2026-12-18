@@ -348,3 +348,49 @@ test('tall opening picture right after chapter heading fits on Page 0 without bl
   expect(imgBox.x + imgBox.w).toBeLessThanOrEqual(360 - 24 + 1);
   expect(imgBox.h).toBeGreaterThan(200);
 });
+
+test('zero/tiny initial viewport defers pagination without exploding markers and recovers on resize', async ({ page }) => {
+  await page.setViewportSize({ width: 1, height: 1 });
+  await page.goto('/book/hlm/s/2.html?paging=native', { waitUntil: 'domcontentloaded' });
+  await page.waitForTimeout(250);
+
+  const before = await page.evaluate(() => ({
+    hasYy: typeof (window as any).yy === 'object',
+    readyAttr: document.documentElement.hasAttribute('data-yy-ready'),
+    markers: document.querySelectorAll('yy-page').length,
+    pw: getComputedStyle(document.documentElement).getPropertyValue('--yy-pw').trim(),
+    readyCount: (window as any).__yy.filter((m: any) => m.type === 'ready').length,
+  }));
+  expect(before).toEqual({
+    hasYy: true,
+    readyAttr: false,
+    markers: 0,
+    pw: '',
+    readyCount: 0,
+  });
+
+  await page.setViewportSize({ width: 393, height: 852 });
+  const [ready] = await waitMessages(page, 'ready', 1, 5000);
+  expect(ready.pageWidth).toBe(393);
+  expect(ready.pageHeight).toBe(852);
+  expect(ready.pageCount).toBeGreaterThan(1);
+  expect(ready.pageCount).toBeLessThan(200);
+
+  const checked = await checkPaginated(page);
+  expect(checked.problems).toEqual([]);
+  expect(checked.W).toBe(393);
+
+  // A transient collapse to 1x1 after ready must not overwrite layout to 1px columns.
+  await page.setViewportSize({ width: 1, height: 1 });
+  await page.waitForTimeout(150);
+  const collapsed = await page.evaluate(() => ({
+    pw: document.documentElement.style.getPropertyValue('--yy-pw').trim(),
+    markers: document.querySelectorAll('yy-page').length,
+  }));
+  expect(collapsed.pw).toBe('393px');
+  expect(collapsed.markers).toBe(ready.pageCount);
+
+  await page.setViewportSize({ width: 393, height: 852 });
+  await page.waitForTimeout(100);
+  expect((await checkPaginated(page)).problems).toEqual([]);
+});

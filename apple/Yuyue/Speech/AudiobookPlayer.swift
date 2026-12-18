@@ -429,9 +429,7 @@ final class AudiobookPlayer {
         // Closing the previous reader can deactivate the shared session.
         if let held = library.nowPlaying, held !== self { library.nowPlaying = nil; held.stopAndClose() }
         do {
-            let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playback, mode: .spokenAudio, policy: .longFormAudio)
-            try session.setActive(true)
+            try AudioMixPrefs.activatePlaybackSession()
         } catch {
             failure = String(localized: "音频播放受阻，请检查音量或播放设备后重试")
             return

@@ -286,14 +286,22 @@ function fitTables(): void {
   if (actions.length) syncTableWheelListeners(content);
 }
 
+const MIN_VIEWPORT_PX = 64;
+
+/** True once the WebView has been laid out to a real viewport rather than an unmeasured 0×0/1×1 box. */
+export function hasUsableViewport(): boolean {
+  return Math.floor(window.innerWidth) >= MIN_VIEWPORT_PX && Math.floor(window.innerHeight) >= MIN_VIEWPORT_PX;
+}
+
 /** Measures the page box, counts pages, places the markers and computes the geometry. */
-export function measure(): void {
+export function measure(): boolean {
+  if (!hasUsableViewport()) return false;
   forgetSteps();
   invalidateInsets();
   // Whole CSS pixels (contract §6). Using px rather than 100vw keeps the pitch an integer
   // on Android devices whose CSS viewport is fractional.
-  const W = Math.max(1, Math.floor(window.innerWidth));
-  const H = Math.max(1, Math.floor(window.innerHeight));
+  const W = Math.floor(window.innerWidth);
+  const H = Math.floor(window.innerHeight);
   state.W = W;
   state.H = H;
   setVar('--yy-pw', W + 'px');
@@ -347,6 +355,7 @@ export function measure(): void {
     state.pageCount = Math.max(1, Math.ceil((sh - 1) / H));
   }
   computeGeometry();
+  return true;
 }
 
 type LineRect = Pick<DOMRect, 'left' | 'top' | 'width' | 'height'>;
@@ -448,9 +457,9 @@ const smoothOK = 'scrollBehavior' in document.documentElement.style;
 const clampPage = (p: number): number => (p < 0 ? 0 : p >= state.pageCount ? state.pageCount - 1 : p);
 
 export function currentPage(): number {
-  if (pageAxisHorizontal()) return clampPage(Math.round(window.pageXOffset / state.W));
-  if (mode() === 'paginated') return clampPage(Math.round(window.pageYOffset / state.H));
-  return clampPage(Math.floor((window.pageYOffset - continuous.start() + 1) / state.H));
+  if (pageAxisHorizontal()) return state.W > 0 ? clampPage(Math.round(window.pageXOffset / state.W)) : 0;
+  if (mode() === 'paginated') return state.H > 0 ? clampPage(Math.round(window.pageYOffset / state.H)) : 0;
+  return state.H > 0 ? clampPage(Math.floor((window.pageYOffset - continuous.start() + 1) / state.H)) : 0;
 }
 
 /** Page the reader is on or is animating to. */

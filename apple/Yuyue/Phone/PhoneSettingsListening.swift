@@ -8,6 +8,7 @@ struct PhoneListening: View {
     let library: Library
     @Environment(\.horizontalSizeClass) private var sizeClass
     @AppStorage("player.rate") private var rate = 1.0
+    @AppStorage(AudioMixPrefs.key) private var mixWithOthers = false
     @State private var tick = 0
     @State private var lastVoiceFingerprint = Self.voiceDefaultsFingerprint()
     @State private var addingSheet = false
@@ -85,6 +86,18 @@ struct PhoneListening: View {
                 .frame(minHeight: YYUI.s(40))
             }
             YYNote(String(localized: "与阅读页听书面板同步。"))
+            YYGroup {
+                HStack(spacing: YYUI.s(10)) {
+                    VStack(alignment: .leading, spacing: YYUI.s(1)) {
+                        Text("与背景音乐同时播放").font(YYUI.font(11.5)).foregroundStyle(YYColor.t1)
+                        Text("开启后听歌切歌不会打断听书朗读").font(YYUI.font(10)).foregroundStyle(YYColor.t3)
+                    }
+                    Spacer(minLength: YYUI.s(8))
+                    YYSwitch(isOn: $mixWithOthers, label: String(localized: "与背景音乐同时播放"))
+                }
+                .padding(.vertical, YYUI.s(8))
+            }
+            .padding(.top, YYUI.s(10))
             PhoneSettingsHeading(String(localized: "朗读高亮"))
             YYGroup {
                 NavigationLink {

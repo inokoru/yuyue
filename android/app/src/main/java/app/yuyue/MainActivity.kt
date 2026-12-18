@@ -502,7 +502,12 @@ fun Root(library: Library) {
         }
         val reduceBook = app.yuyue.design.YYMotion.isReduceMotion()
         val isAudioBook = shownFormat == uniffi.yuyue_core.BookFormat.AUDIO
+        val isWebReader = shownFormat != null && shownFormat != uniffi.yuyue_core.BookFormat.AUDIO && shownFormat != uniffi.yuyue_core.BookFormat.PDF
+        // Avoid animating scale or starting from alpha=0 on WebView-backed ReaderScreen: Android 15/16
+        // HWUI can skip or stall the initial WebView functor draw pass under animated transform layers.
         val bookEnter = when {
+            isWebReader && reduceBook -> androidx.compose.animation.EnterTransition.None
+            isWebReader -> androidx.compose.animation.fadeIn(app.yuyue.design.YYMotion.quick(), initialAlpha = 0.01f)
             reduceBook -> androidx.compose.animation.fadeIn(app.yuyue.design.YYMotion.standard())
             isAudioBook -> androidx.compose.animation.fadeIn(app.yuyue.design.YYMotion.standard()) +
                 androidx.compose.animation.slideInVertically(app.yuyue.design.YYMotion.standard()) { it / 5 }
@@ -510,6 +515,8 @@ fun Root(library: Library) {
                 androidx.compose.animation.scaleIn(app.yuyue.design.YYMotion.standard(), initialScale = 0.97f)
         }
         val bookExit = when {
+            isWebReader && reduceBook -> androidx.compose.animation.ExitTransition.None
+            isWebReader -> androidx.compose.animation.fadeOut(app.yuyue.design.YYMotion.exit())
             reduceBook -> androidx.compose.animation.fadeOut(app.yuyue.design.YYMotion.exit())
             isAudioBook -> androidx.compose.animation.fadeOut(app.yuyue.design.YYMotion.exit()) +
                 androidx.compose.animation.slideOutVertically(app.yuyue.design.YYMotion.exit()) { it / 4 }

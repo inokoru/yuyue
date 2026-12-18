@@ -20,7 +20,7 @@ def senses(translation, prefer=""):
         pos = POS.match(line)
         line = POS.sub("", line)
         line = re.sub(r"\[[^\]]*\]|（[^）]*）|\([^)]*\)|<[^>]*>", "", line).strip()
-        parts = [p.strip(" .…") for p in re.split(r"[；;，,、]", line)]
+        parts = [p.strip(" .…") for p in re.split(r"[；;，,、/]", line)]
         parts = [p for p in parts if re.search(r"[\u4e00-\u9fff]", p) and not re.search(r"[A-Za-z]", p)]
         if parts:
             return (pos.group(0).strip() if pos else ""), parts

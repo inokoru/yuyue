@@ -942,6 +942,9 @@ public sealed partial class SettingsView : UserControl, ITabContent
         [nameof(DevicePrefs.SyncRecordings)] = "同步朗读录音",
         [nameof(DevicePrefs.ObsidianFolder)] = "Obsidian 目录",
         [nameof(DevicePrefs.AnalyticsEnabled)] = "匿名使用统计",
+        [nameof(DevicePrefs.HideReaderFooter)] = "隐藏底部进度",
+        [nameof(DevicePrefs.KeepProgressHairline)] = "底部保留进度细线",
+        [nameof(DevicePrefs.HideChapterMeta)] = "隐藏每章读/听时间",
     };
 
     private static readonly (string Name, string Label, PropertyInfo Prop)[] TrackedPrefProps =
@@ -1148,8 +1151,8 @@ public sealed partial class SettingsView : UserControl, ITabContent
                 else if (prev.ParagraphSpacing != cur.ParagraphSpacing)
                 {
                     title = "段距";
-                    oldDisp = $"{(prev.ParagraphSpacing ?? 0.5):0.0}";
-                    newDisp = $"{(cur.ParagraphSpacing ?? 0.5):0.0}";
+                    oldDisp = prev.ParagraphSpacing is null ? L10n.T("适中") : $"{prev.ParagraphSpacing.Value:0.##}";
+                    newDisp = cur.ParagraphSpacing is null ? L10n.T("适中") : $"{cur.ParagraphSpacing.Value:0.##}";
                 }
                 else if (prev.Indent != cur.Indent)
                 {

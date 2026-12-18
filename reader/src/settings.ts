@@ -48,6 +48,8 @@ export interface Settings {
   glossSize?: string | null;
   /** Difficult-word gloss colours: `--yy-gl-l:#…;--yy-gl-d:#…` (null: paper default). */
   glossColors?: string | null;
+  /** Hide the chapter-opening read/listen minutes meta line (`.yy-meta`). */
+  hideChapterMeta?: string | number | boolean | null;
 }
 
 type Kind = 'tri' | 'bool' | 'enum';
@@ -68,6 +70,7 @@ const ATTRS: { [k: string]: { attr: string; kind: Kind; values?: string[]; def: 
   tint: { attr: 'data-yy-tint', kind: 'enum', values: ['camel', 'sage', 'mist', 'blush', 'blue', 'ink', 'custom'], def: null },
   inkStyle: { attr: 'data-yy-ink-style', kind: 'enum', values: ['line', 'fill', 'sweep', 'focus'], def: null },
   glossSize: { attr: 'data-yy-gl-size', kind: 'enum', values: ['sm', 'md', 'lg', 'xl', 'xxl'], def: null },
+  hideChapterMeta: { attr: 'data-yy-hide-meta', kind: 'bool', def: '0' },
 };
 
 // [custom property, unit, template default (null: remove so the paper default applies)]
@@ -172,6 +175,7 @@ const LAYOUT_KEYS: ReadonlySet<string> = new Set([
   'top',
   'bottom',
   'cols',
+  'hideChapterMeta',
 ]);
 
 /** Fast pre-check so visual-only setting payloads skip capturing a DOM anchor before apply. */

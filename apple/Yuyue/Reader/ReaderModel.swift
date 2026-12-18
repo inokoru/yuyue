@@ -134,6 +134,8 @@ final class ReaderModel {
     private(set) var einkGrayscale = EInk.grayscale
     /// The resolved paper currently applied to the pager, so appearance switches trigger an update.
     private var appliedPaper: PaperAppearance.Resolved
+    /// Whether `hideChapterMeta` was applied to the pager, so toggling it refreshes open pages immediately.
+    private var appliedHideChapterMeta = ImmersivePrefs.hidesChapterMeta
     /// The section on screen, and its page.
     private(set) var section: UInt32?
     private(set) var page = 0
@@ -1557,10 +1559,11 @@ final class ReaderModel {
         let target = ownSettings ? ((try? core.bookReaderSettings(bookId: bookID)) ?? nil) : (try? core.readerSettings())
         let effective = target ?? settings
         let paperChanged = appliedPaper != PaperAppearance.shared.resolve(effective)
+        let chapterMetaChanged = appliedHideChapterMeta != ImmersivePrefs.hidesChapterMeta
         if let target, target != settings {
             settings = target
             applyToPager(target)
-        } else if einkChanged || paperChanged {
+        } else if einkChanged || paperChanged || chapterMetaChanged {
             applyToPager(settings)
         }
     }
@@ -1576,6 +1579,7 @@ final class ReaderModel {
     private func applyToPager(_ new: ReaderSettings) {
         let resolved = PaperAppearance.shared.resolve(new)
         appliedPaper = resolved
+        appliedHideChapterMeta = ImmersivePrefs.hidesChapterMeta
         let vertical = Self.resolvesVertical(writing: new.writing, detail: detail)
         let effMode: LayoutMode = vertical ? .paginated : new.mode
         pager.fontSize = new.fontSize
@@ -2155,6 +2159,7 @@ extension ReaderSettings {
             "inkColors": js(YYHexColor.inkColorsCSS(for: readHighlightColor)),
             "glossSize": js(ForeignPrefs.glossSize.cssValue),
             "glossColors": js(ForeignPrefs.glossColorsCSS),
+            "hideChapterMeta": ImmersivePrefs.hidesChapterMeta,
         ]
     }
 
@@ -2281,6 +2286,8 @@ enum ImmersivePrefs {
     static let quietKey = "immersive.quiet"
     static let hintsKey = "immersive.hideHints"
     static let alwaysKey = "immersive.always"
+    static let chapterMetaKey = "reader.hideChapterMeta"
+    static let footerKey = "reader.hideFooter"
 
     private static func flag(_ key: String, _ otherwise: Bool = true) -> Bool { UserDefaults.standard.object(forKey: key) as? Bool ?? otherwise }
     /// A hairline at the very bottom for how far through the book.
@@ -2297,6 +2304,10 @@ enum ImmersivePrefs {
     static var quiet: Bool { flag(quietKey) }
     /// 我的 › 沉浸阅读: every book opens in it.
     static var always: Bool { flag(alwaysKey, false) }
+    /// Hide the chapter-opening "读 N 分钟 · 听 M 分钟" meta line.
+    static var hidesChapterMeta: Bool { flag(chapterMetaKey, false) }
+    /// Hide the quiet bottom reading footer in normal reading mode.
+    static var hidesFooter: Bool { flag(footerKey, false) }
 }
 
 /// Matches newly dragged text selections against existing highlights (mirroring Windows `MarkLookup`).

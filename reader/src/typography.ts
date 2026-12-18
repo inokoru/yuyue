@@ -35,21 +35,25 @@ interface Block {
   pl: number; // em
   pr: number; // em
   boxed: boolean;
+  hasBorder: boolean;
+  narrow: boolean;
   align: 'start' | 'justify' | 'center' | 'end';
   ls: number; // em
   color: string;
 }
 
-function hasBoxDecoration(cs: CSSStyleDeclaration): boolean {
+function hasBorder(cs: CSSStyleDeclaration): boolean {
   const bw = (w: string, st: string): boolean => st !== 'none' && st !== 'hidden' && px(w) > 0.25;
-  if (
+  return (
     bw(cs.borderLeftWidth, cs.borderLeftStyle)
     || bw(cs.borderRightWidth, cs.borderRightStyle)
     || bw(cs.borderTopWidth, cs.borderTopStyle)
     || bw(cs.borderBottomWidth, cs.borderBottomStyle)
-  ) {
-    return true;
-  }
+  );
+}
+
+function hasBoxDecoration(cs: CSSStyleDeclaration): boolean {
+  if (hasBorder(cs)) return true;
   const bg = cs.backgroundColor;
   if (bg && bg !== 'transparent' && bg !== 'rgba(0, 0, 0, 0)') return true;
   return !!cs.backgroundImage && cs.backgroundImage !== 'none';
@@ -257,6 +261,7 @@ export function classify(content: HTMLElement): void {
   const picContainers: HTMLElement[] = [];
   const lh1Runs: HTMLElement[] = [];
   const all = content.getElementsByTagName('*');
+  const contentWidth = content.clientWidth || content.getBoundingClientRect().width || 0;
   for (let i = 0; i < all.length; i++) {
     const el = all[i] as HTMLElement;
     const tag = el.nodeName.toUpperCase();
@@ -278,12 +283,19 @@ export function classify(content: HTMLElement): void {
     if (!len && !isWrapperCandidate) continue;
     const cs = getComputedStyle(el);
     if (cs.display === 'none' || cs.display.indexOf('inline') === 0) continue;
+    const bordered = hasBorder(cs);
     const boxed = hasBoxDecoration(cs);
+    const rectW = contentWidth > 120 ? el.getBoundingClientRect().width : 0;
+    const narrow = contentWidth > 120 && rectW > 0 && rectW < contentWidth * 0.84;
     if (
       isWrapperCandidate
       && !el.closest('pre, table')
-      && !boxed
-      && (px(cs.marginLeft) > 0.5 || px(cs.marginRight) > 0.5 || px(cs.paddingLeft) > 0.5 || px(cs.paddingRight) > 0.5)
+      && !bordered
+      && (px(cs.marginLeft) > 0.5
+        || px(cs.marginRight) > 0.5
+        || px(cs.paddingLeft) > 0.5
+        || px(cs.paddingRight) > 0.5
+        || narrow)
     ) {
       wrappers.push(el);
     }
@@ -312,6 +324,8 @@ export function classify(content: HTMLElement): void {
       pl: round(px(cs.paddingLeft) / size),
       pr: round(px(cs.paddingRight) / size),
       boxed,
+      hasBorder: bordered,
+      narrow,
       align,
       ls: round((cs.letterSpacing === 'normal' ? 0 : px(cs.letterSpacing)) / size),
       color: cs.color,
@@ -319,11 +333,11 @@ export function classify(content: HTMLElement): void {
   }
   // Raised initials and other inline runs set much larger than their paragraph (Gutenberg's
   // `.letra { font-size: 250% }`) inherit the paragraph's tall unitless line height and would push
-  // their line far down; they get line-height 1 (.yy-lh1). Also record inline font families so
-  // publisher `<span>` font rules cannot silently override reader font settings.
+  // their line far down; they get line-height 1 (.yy-lh1). Also record inline font families and
+  // colors so publisher `<span>` rules cannot silently override reader typography settings.
   const blockOf = new Map<Element, Block>();
   for (const b of blocks) blockOf.set(b.el, b);
-  const inlineRuns: { el: HTMLElement; b: Block; family: string; weight: number }[] = [];
+  const inlineRuns: { el: HTMLElement; b: Block; family: string; weight: number; color: string }[] = [];
   for (const el of styled) {
     if (el.closest('pre, code, kbd, samp, tt, rt, rp, .yy-meta, .yy-ch-summary, .yy-footnote, a.yy-noteref')) continue;
     let p = el.parentElement;
@@ -334,7 +348,7 @@ export function classify(content: HTMLElement): void {
     if (px(cs.fontSize) > b.size * 1.3 && cs.cssFloat === 'none' && cs.display.indexOf('inline') === 0) {
       lh1Runs.push(el);
     }
-    inlineRuns.push({ el, b, family: cs.fontFamily, weight: parseWeight(cs.fontWeight) });
+    inlineRuns.push({ el, b, family: cs.fontFamily, weight: parseWeight(cs.fontWeight), color: cs.color });
   }
   // Apply deferred class writes only after all `getComputedStyle()` reads finish.
   for (let i = 0; i < picContainers.length; i++) picContainers[i].classList.add('yy-pic');
@@ -371,7 +385,7 @@ export function classify(content: HTMLElement): void {
         if (cur !== undefined) wrapLen.set(anc, cur + b.len);
       }
     }
-    const threshold = allLen * 0.8;
+    const threshold = allLen * 0.65;
     for (const w of wrappers) {
       if ((wrapLen.get(w) ?? 0) >= threshold) {
         w.classList.add('yy-wrap');
@@ -411,8 +425,24 @@ export function classify(content: HTMLElement): void {
     if (b.tag !== 'PRE' && b.weight === mWeight) c.add('yy-w');
     if (b.ls === mLs) c.add('yy-l');
     const flowing = b.align === 'start' || b.align === 'justify';
-    if (!flowing) continue;
+    const squeezedInset =
+      !b.hasBorder
+      && (b.narrow
+        || (b.ml >= 2 && b.mr >= 2)
+        || (b.pl >= 2 && b.pr >= 2)
+        || b.ml + b.mr + b.pl + b.pr >= 6);
+    if (!flowing) {
+      // Multi-line centered body paragraphs with excessive publisher horizontal insets/narrow width
+      // still widen to the reader column while keeping their centered alignment.
+      if (PARA.test(b.tag) && b.len >= 12 && squeezedInset) {
+        c.add('yy-hm');
+      }
+      continue;
+    }
     if (/^(P|DIV|LI|DD|BLOCKQUOTE)$/.test(b.tag)) c.add('yy-j');
+    if (b.tag === 'BLOCKQUOTE' && squeezedInset) {
+      c.add('yy-hm');
+    }
     if (PARA.test(b.tag)) {
       const noMdIndent =
         document.body.classList.contains('yy-md')
@@ -432,11 +462,17 @@ export function classify(content: HTMLElement): void {
       } else if (b.indent >= 1 && b.literalIndent >= 1 && b.leadSlices.length) {
         wrapLeadingIndent(b.leadSlices, true);
       }
-      if (b.mt + '/' + b.mb === mMargins) c.add('yy-m');
       if (
-        !b.boxed
-        && b.ml + '/' + b.mr + '/' + b.pl + '/' + b.pr === mHInset
-        && (b.ml > 0 || b.mr > 0 || b.pl > 0 || b.pr > 0)
+        b.mt + '/' + b.mb === mMargins
+        || (!b.el.closest('pre, table, figure, blockquote') && Math.abs(ratio - 1) < 0.15 && b.mt <= 1.2 && b.mb <= 1.5)
+      ) {
+        c.add('yy-m');
+      }
+      if (
+        (!b.boxed
+          && b.ml + '/' + b.mr + '/' + b.pl + '/' + b.pr === mHInset
+          && (b.ml > 0 || b.mr > 0 || b.pl > 0 || b.pr > 0))
+        || squeezedInset
       ) {
         c.add('yy-hm');
       }
@@ -446,6 +482,9 @@ export function classify(content: HTMLElement): void {
     if (r.b.el === title || r.b.tag === 'PRE') continue;
     r.el.classList.add(r.family === mFamily ? 'yy-f' : 'yy-f-pub');
     const tag = r.el.nodeName.toUpperCase();
+    if (tag !== 'A' && (r.color === mColor || (r.b.el.classList.contains('yy-c') && r.color === r.b.color))) {
+      r.el.classList.add('yy-c');
+    }
     if (tag !== 'B' && tag !== 'STRONG' && !HEADING.test(r.b.tag) && r.weight === mWeight) {
       r.el.classList.add('yy-w');
     }

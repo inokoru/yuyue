@@ -342,6 +342,53 @@ public sealed partial class SettingsView
             dark: dark));
         PageBodyStack.Children.Add(pinBarCard);
 
+        var keepHairlineSw = new ToggleSwitch { IsOn = _library.Prefs.KeepProgressHairline, MinWidth = 0 };
+        keepHairlineSw.Toggled += (_, _) =>
+        {
+            _library.Prefs.KeepProgressHairline = keepHairlineSw.IsOn;
+            _library.SavePrefs();
+            BroadcastReaderSettingsWithoutSelfRefresh();
+        };
+        var keepHairlineCard = new FluentSettingsCard(
+            "底部保留进度细线",
+            "隐藏底部进度后，在页面底边保留一条极细的进度线",
+            "minus",
+            keepHairlineSw,
+            dark: dark)
+        {
+            Visibility = _library.Prefs.HideReaderFooter ? Visibility.Visible : Visibility.Collapsed,
+        };
+
+        var hideFooterSw = new ToggleSwitch { IsOn = _library.Prefs.HideReaderFooter, MinWidth = 0 };
+        hideFooterSw.Toggled += (_, _) =>
+        {
+            _library.Prefs.HideReaderFooter = hideFooterSw.IsOn;
+            _library.SavePrefs();
+            keepHairlineCard.Visibility = hideFooterSw.IsOn ? Visibility.Visible : Visibility.Collapsed;
+            BroadcastReaderSettingsWithoutSelfRefresh();
+        };
+        PageBodyStack.Children.Add(new FluentSettingsCard(
+            "隐藏底部进度",
+            "隐藏底栏与右下角进度角标，只保留纯粹书页",
+            "eye-slash",
+            hideFooterSw,
+            dark: dark));
+        PageBodyStack.Children.Add(keepHairlineCard);
+
+        var hideChapterMetaSw = new ToggleSwitch { IsOn = _library.Prefs.HideChapterMeta, MinWidth = 0 };
+        hideChapterMetaSw.Toggled += (_, _) =>
+        {
+            _library.Prefs.HideChapterMeta = hideChapterMetaSw.IsOn;
+            _library.SavePrefs();
+            BroadcastReaderSettingsWithoutSelfRefresh();
+        };
+        PageBodyStack.Children.Add(new FluentSettingsCard(
+            "隐藏每章读/听时间",
+            "隐藏章节标题下方的“约 X 分钟读完 / 听完”估算",
+            "doc-lines",
+            hideChapterMetaSw,
+            dark: dark));
+
         string writingKey = rs.Writing switch
         {
             WritingDirection.Horizontal => "horizontal",
@@ -514,11 +561,11 @@ public sealed partial class SettingsView
         var advExp = new FluentSettingsExpander("更多排版", "段距、首行缩进两字、两端对齐与中文标点挤压", "sliders", dark: dark);
 
         var paraSeg = YYChrome.MakeSegmentedBar(
-            [("0", "无"), ("0.5", "适中"), ("1.0", "宽")],
-            rs.ParagraphSpacing switch { <= 0.1 => "0", >= 0.8 => "1.0", _ => "0.5" },
+            [("0", "无"), ("auto", "适中"), ("1.6", "宽")],
+            rs.ParagraphSpacing switch { <= 0.1 => "0", >= 1.4 => "1.6", _ => "auto" },
             val =>
             {
-                double? ps = val switch { "0" => 0.0, "1.0" => 1.0, _ => 0.5 };
+                double? ps = val switch { "0" => 0.0, "1.6" => 1.6, _ => null };
                 _library.SaveReaderSettings(_library.GetReaderSettings() with { ParagraphSpacing = ps });
                 BroadcastReaderSettingsWithoutSelfRefresh();
             },

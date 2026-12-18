@@ -438,6 +438,15 @@ final class Audiobooks {
     }
 
     private(set) var textJobs: [String: TextJob] = [:]
+    private var textTasks: [String: Task<Void, Never>] = [:]
+
+    func cancelBackgroundTranscription() {
+        for task in textTasks.values {
+            task.cancel()
+        }
+        textTasks.removeAll()
+        work.suspendForBackground()
+    }
 
     /// 没有电子书: the whole recording transcribed with care on this device, made into a book, and
     /// laid against it like any e-book.
@@ -448,26 +457,45 @@ final class Audiobooks {
         let core = core
         let dataDir = library.dataDir
         let lang = CohereListener.normalizeRequestLanguage(audio.language)
-        Task {
-            defer { CohereListener.unload() }
+        textTasks[audio.id] = Task { [weak self] in
+            defer {
+                self?.textTasks[audio.id] = nil
+                CohereListener.releaseIdleSessions()
+            }
             if CohereListener.enginePref == .cohere,
                CohereListener.runtimeAvailable(),
                CohereListener.supportsLanguage(lang),
                !CohereListener.installed(dataDir) {
                 try? await CohereListener.ensure(dataDir) { _ in }
             }
+            guard !Task.isCancelled else {
+                self?.textJobs[audio.id] = nil
+                return
+            }
             var words: [HeardWord] = []
             var offset = 0.0
             for (i, f) in rec.files.enumerated() {
+                guard !Task.isCancelled else {
+                    self?.textJobs[audio.id] = nil
+                    return
+                }
                 job.file = i
                 // Ten minutes at a time, so a long file shows how far it's got.
                 var from = 0.0
                 while from < f.seconds {
+                    guard !Task.isCancelled else {
+                        self?.textJobs[audio.id] = nil
+                        return
+                    }
                     let to = min(f.seconds, from + 600)
                     let r = await Transcriber.words(url: URL(filePath: f.path), spans: [AudioSpan(t0: offset + from, t1: offset + to)], lang: lang, offset: offset, punctuated: true, dataDir: dataDir, vadSplit: true)
+                    guard !Task.isCancelled else {
+                        self?.textJobs[audio.id] = nil
+                        return
+                    }
                     guard case let .transcribe(got) = r else {
                         job.problem = String(localized: "转写尚未完成，请重试以继续")
-                        textJobs[audio.id] = nil
+                        self?.textJobs[audio.id] = nil
                         return
                     }
                     words += got
@@ -476,8 +504,12 @@ final class Audiobooks {
                 }
                 offset += f.seconds
             }
+            guard !Task.isCancelled else {
+                self?.textJobs[audio.id] = nil
+                return
+            }
             let made = await Self.makeTextVersion(core, bookID: audio.id, words: words, title: audio.title)
-            textJobs[audio.id] = nil
+            self?.textJobs[audio.id] = nil
             guard let made else { return }
             library.reload()
             library.pair(audio, with: made)

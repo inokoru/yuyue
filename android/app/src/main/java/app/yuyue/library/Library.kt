@@ -177,6 +177,15 @@ class Library(private val context: Context) {
     }
     private val initCompleted = true
 
+    @Volatile
+    private var cachedSettings: uniffi.yuyue_core.ReaderSettings? = null
+
+    fun cachedReaderSettings(): uniffi.yuyue_core.ReaderSettings? = cachedSettings
+
+    fun updateCachedReaderSettings(settings: uniffi.yuyue_core.ReaderSettings) {
+        cachedSettings = settings
+    }
+
     fun reload() {
         try {
             books = core.books()
@@ -186,6 +195,26 @@ class Library(private val context: Context) {
             app.yuyue.caption.CaptionManager.syncCatalog(books, collections)
         } catch (e: Exception) {
             alert = message(e)
+        }
+    }
+
+    /** Off-main-thread reload used after imports so large EPUBs do not stall the UI thread. */
+    suspend fun reloadAsync() {
+        try {
+            val (nextBooks, nextCollections) = withContext(Dispatchers.IO) {
+                val b = core.books()
+                val c = core.collections()
+                app.yuyue.reader.Papers.load(core)
+                b to c
+            }
+            withContext(Dispatchers.Main) {
+                books = nextBooks
+                collections = nextCollections
+                _podcastHub?.reload(eagerTranscript = false)
+                app.yuyue.caption.CaptionManager.syncCatalog(books, collections)
+            }
+        } catch (e: Exception) {
+            withContext(Dispatchers.Main) { alert = message(e) }
         }
     }
 
@@ -542,20 +571,25 @@ class Library(private val context: Context) {
         var alreadyExisted = 0
         var hasArchiveBooks = false
         // Sound files picked together are one 有声书; an M4B is one on its own.
-        val named = uris.map { it to displayName(it) }
+        val named = withContext(Dispatchers.IO) { uris.map { it to displayName(it) } }
         val (sounds, files) = named.partition { AudioImporter.isAudio(it.second) }
         val (m4b, loose) = sounds.partition { it.second.endsWith(".m4b", ignoreCase = true) }
         val zippedRecordings = mutableListOf<PendingRecording>()
 
         suspend fun addBook(name: String, had: MutableSet<String>, read: () -> BookSummary): Boolean {
             return try {
-                val book = withContext(Dispatchers.IO) { read() }
-                core.takeImportNotice(book.id)?.takeIf { it.isNotBlank() }?.let { msg ->
-                    if (msg !in importNotices) importNotices += msg
+                val (book, notice, addedNew) = withContext(Dispatchers.IO) {
+                    val b = read()
+                    val n = core.takeImportNotice(b.id)?.takeIf { it.isNotBlank() }
+                    val isNew = had.add(b.id)
+                    if (isNew && collection != null) {
+                        runCatching { core.setInCollection(collection, b.id, true) }
+                    }
+                    Triple(b, n, isNew)
                 }
-                if (had.add(book.id)) {
+                if (notice != null && notice !in importNotices) importNotices += notice
+                if (addedNew) {
                     imported += book
-                    if (collection != null) runCatching { core.setInCollection(collection, book.id, true) }
                     app.yuyue.analytics.AirTraffic.trackBookImported(
                         app.yuyue.analytics.AirTraffic.resolveBookFormat(book.format, name),
                         source,
@@ -661,7 +695,7 @@ class Library(private val context: Context) {
                     continue
                 }
                 if (addBook(name, had) { if (linkSource) linkOneExternal(uri, name, treeUri) else importOne(uri, name, treeUri) }) onHandled?.invoke(uri)
-                reload()
+                reloadAsync()
             }
         } finally {
             importing--

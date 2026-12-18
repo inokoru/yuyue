@@ -78,6 +78,8 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         fun visibleSpans(spans: List<uniffi.yuyue_core.TextSpan>, section: Int) {}
         /** Called when loading the active section fails. */
         fun loadFailed(message: String) {}
+        /** Native fallback when the user taps an unready/blank page or the WebView drops a center tap. */
+        fun onChromeFallbackTap() {}
     }
 
     var listener: Listener? = null
@@ -192,11 +194,19 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
             field = v
             if (translating && v != null && v !== old && v.section != null) translate(v)
         }
-    private var pendingOpen: Pair<Int, Target>? = null
+    private data class PendingOpen(
+        val section: Int,
+        val target: Target,
+        val forceReload: Boolean = false,
+        val bypassAssetCache: Boolean = false,
+    )
+
+    private var pendingOpen: PendingOpen? = null
     private var pendingOpenRunnable: Runnable? = null
     private var pinnedPosition: Position? = null
     private var closed = false
     private var rendererCrashRetries = 0
+    private var stalledLoadRetries = 0
     private var appliedGeometry: PageGeometry? = null
 
     /** The place along the strip, in pages of the current section: 0 is its first page,
@@ -286,6 +296,8 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         translationZ = Z_LOADING_CURTAIN
     }
     private var curtainWatchdog: Job? = null
+    private var curtainRevealToken = 0L
+    private var curtainRevealWatchdog: Runnable? = null
     private var firstPageReady = false
 
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
@@ -419,23 +431,118 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
 
     private fun showLoadingCurtain() {
         if (closed) return
+        cancelCurtainReveal()
         curtainWatchdog?.cancel()
         loadingCurtain.setBackgroundColor(background)
         loadingCurtain.visibility = View.VISIBLE
         if (!firstPageReady) loadingCurtain.showBook()
         loadingCurtain.translationZ = Z_LOADING_CURTAIN
         curtainWatchdog = scope.launch {
-            // Give the first document's WebView startup time. Later jumps keep the short fallback.
-            delay(if (firstPageReady) 1500L else 6000L)
+            // Give the first document's WebView startup and ready probe cycle time to complete.
+            delay(if (firstPageReady) 4000L else 10000L)
+            if (!closed && current?.isReady != true) {
+                current?.nudgeIfStalled()
+            }
             hideLoadingCurtain()
         }
     }
 
     private fun hideLoadingCurtain() {
+        cancelCurtainReveal()
         curtainWatchdog?.cancel()
         curtainWatchdog = null
         loadingCurtain.hideBook()
         loadingCurtain.visibility = View.GONE
+    }
+
+    private fun cancelCurtainReveal() {
+        curtainRevealToken++
+        curtainRevealWatchdog?.let { removeCallbacks(it) }
+        curtainRevealWatchdog = null
+    }
+
+    private fun revealCurrentPageAfterPaint(page: SectionPage, expectedGen: Int) {
+        cancelCurtainReveal()
+        val token = curtainRevealToken
+        fun finishReveal() {
+            if (token != curtainRevealToken) return
+            cancelCurtainReveal()
+            if (closed) return
+            if (page === current && page.generation == expectedGen) {
+                render()
+                page.webView.invalidate()
+                hideLoadingCurtain()
+                if (slots.size == 1) loadNeighbours()
+                else if (mode == LayoutMode.SCROLLED) syncContinuousNeighbors(page)
+            } else {
+                hideLoadingCurtain()
+            }
+        }
+        val fallback = Runnable { finishReveal() }
+        curtainRevealWatchdog = fallback
+        postDelayed(fallback, 250L)
+        page.webView.invalidate()
+        runCatching {
+            page.webView.postVisualStateCallback(token, object : android.webkit.WebView.VisualStateCallback() {
+                override fun onComplete(requestId: Long) {
+                    if (closed || requestId != curtainRevealToken) return
+                    if (page === current && page.generation == expectedGen) {
+                        render()
+                        page.webView.invalidate()
+                    }
+                    postOnAnimation { finishReveal() }
+                }
+            })
+        }.onFailure {
+            finishReveal()
+        }
+    }
+
+    /** Ensures a newly added or resized WebView has exact pager bounds synchronously before loadUrl(),
+     *  so Chromium never boots `reader.js` against a 0×0 viewport. */
+    private fun ensureWebViewBounds(view: ReaderWebView) {
+        val w = width
+        val h = height
+        if (w <= 0 || h <= 0) return
+        if (view.width != w || view.height != h) {
+            view.measure(
+                MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY),
+            )
+            view.layout(0, 0, w, h)
+        }
+    }
+
+    private fun flushPendingOpenIfReady() {
+        if (closed || !OpenReadinessPolicy.canOpenNow(width, height, isAttachedToWindow)) return
+        val pending = pendingOpen ?: return
+        pendingOpen = null
+        cancelPendingOpenRunnable()
+        val runnable = Runnable {
+            pendingOpenRunnable = null
+            if (!closed) {
+                open(
+                    section = pending.section,
+                    target = pending.target,
+                    forceReload = pending.forceReload,
+                    bypassAssetCache = pending.bypassAssetCache,
+                )
+            }
+        }
+        pendingOpenRunnable = runnable
+        post(runnable)
+    }
+
+    /** Forces a repaint/wake of the active WebView after Compose entrance transitions settle. */
+    fun nudgeActiveWebView() {
+        if (closed) return
+        val cur = current ?: return
+        ensureWebViewBounds(cur.webView)
+        cur.webView.alpha = 1f
+        cur.webView.invalidate()
+        if (!cur.isReady) {
+            cur.nudgeIfStalled()
+        }
     }
 
     private fun pin(section: Int, target: Target) {
@@ -450,12 +557,15 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         pendingOpenRunnable = null
     }
 
-    fun open(section: Int, target: Target, forceReload: Boolean = false) {
+    fun open(section: Int, target: Target, forceReload: Boolean = false, bypassAssetCache: Boolean = false) {
         if (closed) return
         pin(section, target)
-        if (!forceReload) rendererCrashRetries = 0
-        if (width == 0) {
-            pendingOpen = section to target
+        if (!forceReload) {
+            rendererCrashRetries = 0
+            stalledLoadRetries = 0
+        }
+        if (!OpenReadinessPolicy.canOpenNow(width, height, isAttachedToWindow)) {
+            pendingOpen = PendingOpen(section, target, forceReload, bypassAssetCache)
             return
         }
         pendingOpen = null
@@ -483,6 +593,7 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
                 val canHold = InstantTurnPolicy.shouldHoldForRaster(
                     mode = mode,
                     instantTurn = instantTurn,
+                    einkMode = EInk.on,
                     width = width,
                     height = height,
                     curtainVisible = loadingCurtain.visibility == View.VISIBLE,
@@ -523,12 +634,13 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         page.webView.translationX = 0f
         page.webView.translationY = 0f
         page.webView.visibility = View.VISIBLE
-        page.load(bookID, section, target)
+        ensureWebViewBounds(page.webView)
         slots += page
         current = page
         position = 0f
         showLoadingCurtain()
         render()
+        page.load(bookID, section, target, bypassAssetCache = bypassAssetCache)
     }
 
     /** Moves to a section and place, e.g. from 目录 or a link. */
@@ -691,6 +803,7 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
                 // Stage the incoming WebView directly behind the visible outgoing WebView (which
                 // is already painting the seamless preview of the incoming chapter) so Chromium
                 // actively lays out and GPU-rasterizes its tiles before we swap Z-order.
+                ensureWebViewBounds(target.webView)
                 target.webView.visibility = View.VISIBLE
                 target.webView.translationX = 0f
                 target.webView.translationY = 0f
@@ -742,6 +855,7 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
     private fun pageFor(section: Int, target: Target): SectionPage {
         slots.firstOrNull { it.section == section }?.let { return it }
         val p = makePage()
+        ensureWebViewBounds(p.webView)
         p.load(bookID, section, target)
         return p
     }
@@ -756,14 +870,40 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
                 }
             }
             it.onRendererGone = ::handleRendererGone
+            it.onLoadStalled = ::handleLoadStalled
+            it.onNeedLayout = { page -> ensureWebViewBounds(page.webView) }
             it.webView.outlineProvider = null
             it.webView.translationZ = Z_OFFSCREEN_PAGE
             addView(it.webView, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            ensureWebViewBounds(it.webView)
             it.webView.scrolled = { dy -> trackBars(it, dy) }
         }
         p.webView.translationY = 0f
         p.webView.visibility = View.VISIBLE
+        ensureWebViewBounds(p.webView)
         return p
+    }
+
+    private fun handleLoadStalled(stalled: SectionPage) {
+        if (closed) return
+        val wasCurrent = stalled === current
+        val sec = stalled.section
+        val target = stalled.recoveryTarget(mode)
+        slots.remove(stalled)
+        spare.remove(stalled)
+        if (wasCurrent) {
+            current = null
+        }
+        stalled.destroy()
+        if (wasCurrent && sec != null) {
+            if (StalledLoadPolicy.shouldRetry(stalledLoadRetries)) {
+                stalledLoadRetries++
+                open(sec, target, forceReload = true, bypassAssetCache = true)
+            } else {
+                hideLoadingCurtain()
+                listener?.loadFailed(t("书页加载失败，请返回书架后重新打开"))
+            }
+        }
     }
 
     private fun handleRendererGone(dead: SectionPage) {
@@ -944,6 +1084,7 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
                 if (nx == null) loadNeighbours() else {
                     nx.webView.alpha = 1f
                     nx.webView.invalidate()
+                    nx.nudgeIfStalled()
                 }
                 pendingTurn = 1
             }
@@ -956,6 +1097,7 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
                 if (prev == null) loadNeighbours() else {
                     prev.webView.alpha = 1f
                     prev.webView.invalidate()
+                    prev.nudgeIfStalled()
                 }
                 pendingTurn = -1
             }
@@ -1120,6 +1262,7 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
             InstantTurnPolicy.shouldHoldForRaster(
                 mode = mode,
                 instantTurn = instantTurn,
+                einkMode = EInk.on,
                 width = width,
                 height = height,
                 curtainVisible = loadingCurtain.visibility == View.VISIBLE,
@@ -1817,6 +1960,67 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         }
     }
 
+    private var fallbackTapRunnable: Runnable? = null
+    private var tapDownTimeMs = 0L
+    private var tapDownX = 0f
+    private var tapDownY = 0f
+    private var tapMoved = false
+
+    private fun cancelFallbackTap() {
+        fallbackTapRunnable?.let(::removeCallbacks)
+        fallbackTapRunnable = null
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                cancelFallbackTap()
+                tapDownTimeMs = android.os.SystemClock.uptimeMillis()
+                tapDownX = ev.x
+                tapDownY = ev.y
+                tapMoved = false
+            }
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> {
+                tapMoved = true
+                cancelFallbackTap()
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (!tapMoved && (abs(ev.x - tapDownX) > touchSlop || abs(ev.y - tapDownY) > touchSlop)) {
+                    tapMoved = true
+                }
+            }
+            MotionEvent.ACTION_UP -> {
+                val quickTap = !tapMoved &&
+                    !dragging &&
+                    !pulling &&
+                    !verticalTransitioning &&
+                    (android.os.SystemClock.uptimeMillis() - tapDownTimeMs) < 450L
+                val selecting = current?.webView?.let { it.hasTextSelection || it.isDraggingMark || it.actionModeInTouch } == true
+                if (quickTap && !selecting && !closed) {
+                    val curReady = current?.isReady == true && loadingCurtain.visibility != View.VISIBLE
+                    if (!curReady) {
+                        // Page is blank/loading: let a tap immediately toggle reader chrome so the user is never trapped.
+                        listener?.onChromeFallbackTap()
+                    } else if (width > 0 && height > 0) {
+                        val nx = ev.x / width
+                        val ny = ev.y / height
+                        if (nx in 0.30f..0.70f && ny in 0.22f..0.78f) {
+                            val runnable = Runnable {
+                                fallbackTapRunnable = null
+                                if (!closed && !dragging && !pulling && !verticalTransitioning) {
+                                    listener?.onChromeFallbackTap()
+                                }
+                            }
+                            fallbackTapRunnable = runnable
+                            postDelayed(runnable, 420L)
+                        }
+                    }
+                }
+            }
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
     override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
         if (mode == LayoutMode.SCROLLED) return interceptVerticalPull(e)
         if (mode != LayoutMode.PAGINATED) return false
@@ -2383,7 +2587,8 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         when (m.type) {
             "log" -> if (BuildConfig.DEBUG) android.util.Log.d("yuyue-reader", m.json.optString("level") + " " + m.json.optString("message"))
             "ready", "layout" -> {
-                if (m.type == "ready") {
+                val isFirstLayout = m.type == "ready" || page.layout == null
+                if (isFirstLayout) {
                     val uiTag = when (app.yuyue.L10n.kind) {
                         app.yuyue.L10n.Kind.En -> "'en'"
                         app.yuyue.L10n.Kind.Hant -> "'zh-Hant'"
@@ -2402,22 +2607,28 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
                     listener?.sectionReady(page)
                 }
                 page.take(m)
+                val expectedGen = page.generation
                 scope.launch {
                     val shown = page.settle()
-                    if (closed) return@launch
+                    if (closed || page.generation != expectedGen) return@launch
                     if (page === current) {
                         if (shown || page.isReady) {
                             firstPageReady = true
                             rendererCrashRetries = 0
-                            hideLoadingCurtain()
+                            stalledLoadRetries = 0
                             if (shown || m.type == "layout") cancelInstantHold(flushMoved = false)
                             if (shown || (!dragging && animator == null && !coverActive && !curlActive)) {
                                 position = page.page.toFloat()
                                 render()
                             }
                             if (shown || m.type == "layout") listener?.moved(this@ReaderPager)
-                            if (slots.size == 1) loadNeighbours()
-                            else if (mode == LayoutMode.SCROLLED) syncContinuousNeighbors(page)
+                            if (loadingCurtain.visibility == View.VISIBLE) {
+                                revealCurrentPageAfterPaint(page, expectedGen)
+                            } else if (slots.size == 1) {
+                                loadNeighbours()
+                            } else if (mode == LayoutMode.SCROLLED) {
+                                syncContinuousNeighbors(page)
+                            }
                         }
                     } else if (mode == LayoutMode.SCROLLED && page.isReady) {
                         if (page !== continuousTarget) {
@@ -2443,24 +2654,42 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
                     }
                 }
             }
-            "tap" -> if (page === current && !dragging && !pulling && !verticalTransitioning) listener?.tapped(m)
-            "doubleTap" -> if (page === current) listener?.doubleTapped(m)
-            "bubble" -> if (page === current) {
-                val section = page.section
-                val l = section?.let { bubbleLines[it] }?.getOrNull(m.line ?: -1)
-                if (section != null && l != null) listener?.bubble(l, section, m.choice, m.x ?: 0.0, m.y ?: 0.0)
+            "tap" -> {
+                cancelFallbackTap()
+                if (page === current && !dragging && !pulling && !verticalTransitioning) listener?.tapped(m)
             }
-            "selection" -> if (page === current) {
-                page.webView.hasTextSelection = m.start != null && m.end != null && !m.text.isNullOrBlank()
-                listener?.selected(m)
+            "doubleTap" -> {
+                cancelFallbackTap()
+                if (page === current) listener?.doubleTapped(m)
             }
-            "markDrag" -> if (page === current) {
-                val drag = m.dragging == true
-                page.webView.isDraggingMark = drag
-                m.id?.let { listener?.markDragging(drag, it) }
+            "bubble" -> {
+                cancelFallbackTap()
+                if (page === current) {
+                    val section = page.section
+                    val l = section?.let { bubbleLines[it] }?.getOrNull(m.line ?: -1)
+                    if (section != null && l != null) listener?.bubble(l, section, m.choice, m.x ?: 0.0, m.y ?: 0.0)
+                }
             }
-            "markRange" -> if (page === current) {
-                listener?.markRange(m)
+            "selection" -> {
+                cancelFallbackTap()
+                if (page === current) {
+                    page.webView.hasTextSelection = m.start != null && m.end != null && !m.text.isNullOrBlank()
+                    listener?.selected(m)
+                }
+            }
+            "markDrag" -> {
+                cancelFallbackTap()
+                if (page === current) {
+                    val drag = m.dragging == true
+                    page.webView.isDraggingMark = drag
+                    m.id?.let { listener?.markDragging(drag, it) }
+                }
+            }
+            "markRange" -> {
+                cancelFallbackTap()
+                if (page === current) {
+                    listener?.markRange(m)
+                }
             }
             "page" -> if (page === current && page.isReady && mode == LayoutMode.PAGINATED) {
                 // A selection handle can turn a page without handing the touch back to the pager.
@@ -2983,7 +3212,10 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
             isDraggingMark = isDraggingMark,
         )
         (slots + spare).forEach {
-            if (!reconciled.keepTextSelection) it.webView.hasTextSelection = false
+            if (!reconciled.keepTextSelection) {
+                it.webView.hasTextSelection = false
+                if (it.isReady) it.call("yy.clearSelection()")
+            }
             if (!reconciled.keepMarkDrag) it.webView.isDraggingMark = false
         }
         wakeUnreadySlots()
@@ -2992,13 +3224,25 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
 
     private fun wakeUnreadySlots() {
         for (s in slots) {
+            ensureWebViewBounds(s.webView)
             if (!s.isReady) {
                 s.webView.alpha = 1f
                 s.webView.invalidate()
+                s.nudgeIfStalled()
             }
         }
-        if (current?.isReady == true && slots.size == 1) {
+        if (current?.isReady == true && slots.size == 1 && loadingCurtain.visibility != View.VISIBLE) {
             loadNeighbours()
+        }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (closed) return
+        flushPendingOpenIfReady()
+        if (width > 0 && height > 0) {
+            wakeUnreadySlots()
+            current?.webView?.invalidate()
         }
     }
 
@@ -3037,17 +3281,8 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         cancelCover()
         cancelCurl()
         invalidateCurlCache()
-        val pending = pendingOpen
-        if (pending != null) {
-            pendingOpen = null
-            cancelPendingOpenRunnable()
-            val runnable = Runnable {
-                pendingOpenRunnable = null
-                if (!closed) open(pending.first, pending.second)
-            }
-            pendingOpenRunnable = runnable
-            post(runnable)
-        }
+        for (s in slots) ensureWebViewBounds(s.webView)
+        flushPendingOpenIfReady()
         geometryChanged()
         render()
     }
@@ -3191,6 +3426,20 @@ internal object RendererRecoveryPolicy {
         attemptsSoFar < maxRetries
 }
 
+/** Caps consecutive stalled-load reloads (cache-bypass retry) before surfacing a load error. */
+internal object StalledLoadPolicy {
+    const val MAX_CONSECUTIVE_RETRIES = 1
+
+    fun shouldRetry(attemptsSoFar: Int, maxRetries: Int = MAX_CONSECUTIVE_RETRIES): Boolean =
+        attemptsSoFar < maxRetries
+}
+
+/** Pure readiness gate ensuring [ReaderPager.open] never loads into a 0×0 or detached WebView container. */
+internal object OpenReadinessPolicy {
+    fun canOpenNow(width: Int, height: Int, attached: Boolean): Boolean =
+        width > 0 && height > 0 && attached
+}
+
 /** Pure landing resolver & exact-endpoint settle spring for paginated horizontal turns (unit-tested on JVM). */
 internal object PagerSettleMath {
     sealed interface Landing {
@@ -3298,15 +3547,17 @@ internal object InstantTurnPolicy {
     const val TIMEOUT_MS = 320L
 
     /** True when an instant paginated jump should keep the outgoing page frozen on `coverOverlay`
-     *  until Chromium finishes rasterizing the destination viewport tiles. */
+     *  until Chromium finishes rasterizing the destination viewport tiles (needed on e-ink displays
+     *  to avoid half-page tile flash; skipped on regular screens so instant turns stay snappy). */
     fun shouldHoldForRaster(
         mode: LayoutMode,
         instantTurn: Boolean,
+        einkMode: Boolean = false,
         width: Int,
         height: Int,
         curtainVisible: Boolean,
         overlayActive: Boolean,
-    ): Boolean = mode == LayoutMode.PAGINATED && instantTurn && width > 0 && height > 0 && !curtainVisible && !overlayActive
+    ): Boolean = einkMode && mode == LayoutMode.PAGINATED && instantTurn && width > 0 && height > 0 && !curtainVisible && !overlayActive
 
     /** Resolves a non-sliding swipe gesture in instant-turn mode into `+1` (next page), `-1` (prev page), or `0`. */
     fun resolveInstantSwipeStep(

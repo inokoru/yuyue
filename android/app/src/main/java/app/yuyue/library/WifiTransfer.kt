@@ -151,8 +151,8 @@ class WifiTransfer(private val context: Context, private val library: Library) {
         return try {
             val had = withContext(Dispatchers.Main) { library.books.filter { it.available }.map { it.id }.toSet() }
             val book = withContext(Dispatchers.IO) { library.importPath(f.path) }
+            library.reloadAsync()
             withContext(Dispatchers.Main) {
-                library.reload()
                 library.consumeImportNotice(book.id)
             }
             if (book.id !in had) {

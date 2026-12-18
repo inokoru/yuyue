@@ -307,6 +307,9 @@ public sealed class DevicePrefs
     public string ReaderBottomBarMode { get; set; } = "floating"; // floating (悬浮胶囊) | docked (经典固定底栏)
     public bool ReaderFloatingBarPinned { get; set; } = false; // 悬浮胶囊是否常驻显示
     public string ReaderFooterMode { get; set; } = "bookPage"; // bookPage | chapterRemain | bookRemain
+    public bool HideReaderFooter { get; set; } = false;
+    public bool KeepProgressHairline { get; set; } = true;
+    public bool HideChapterMeta { get; set; } = false;
     public bool UseWarmMica { get; set; } = true;
     public double ReaderLeftPaneWidth { get; set; } = 260.0;
     public double ReaderScrollWidth { get; set; } = 0;

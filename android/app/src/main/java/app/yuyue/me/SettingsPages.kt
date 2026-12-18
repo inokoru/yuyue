@@ -537,8 +537,8 @@ private fun fontName(f: Font?) = when (f) {
 @Composable
 fun ReadingPage(library: Library, push: (MePage) -> Unit) {
     val context = LocalContext.current
-    var settings by remember { mutableStateOf(runCatching { library.core.readerSettings() }.getOrNull()) }
-    var defaultScript by remember { mutableStateOf(runCatching { library.core.defaultScript() }.getOrNull()) }
+    var settings by remember { mutableStateOf(library.cachedReaderSettings()) }
+    var defaultScript by remember { mutableStateOf<uniffi.yuyue_core.Script?>(null) }
     var always by rememberPref(ImmersivePrefs.ALWAYS, false)
     var line by rememberPref(ImmersivePrefs.LINE, true)
     var marks by rememberPref(ImmersivePrefs.MARKS, false)
@@ -546,6 +546,8 @@ fun ReadingPage(library: Library, push: (MePage) -> Unit) {
     var still by rememberPref(ImmersivePrefs.STILL, true)
     var status by rememberPref(ImmersivePrefs.STATUS, true)
     var progress by rememberPref(ImmersivePrefs.PROGRESS, true)
+    var hideChapterMeta by rememberPref(ImmersivePrefs.CHAPTER_META, false)
+    var hideFooter by rememberPref(ImmersivePrefs.FOOTER, false)
     var quiet by rememberPref(ImmersivePrefs.QUIET, true)
     val eink = app.yuyue.design.LocalEInkOn.current
     var pageTurnRaw by rememberPref(app.yuyue.reader.PageTurnPrefs.KEY, app.yuyue.reader.PageTurn.SLIDE.key)
@@ -568,8 +570,27 @@ fun ReadingPage(library: Library, push: (MePage) -> Unit) {
     var asking by remember { mutableStateOf<Confirm?>(null) }
     var colorRulesShown by remember { mutableStateOf(false) }
     var colorRulesTick by remember { mutableStateOf(0) }
-    val activeColorRuleCount = remember(colorRulesTick) {
-        runCatching { library.core.colorRules(null).count { it.enabled } }.getOrDefault(0)
+    var activeColorRuleCount by remember { mutableStateOf(0) }
+    var allowed by remember { mutableStateOf(true) }
+    LaunchedEffect(Unit) {
+        val loaded = withContext(Dispatchers.IO) {
+            Triple(
+                runCatching { library.core.readerSettings() }.getOrNull(),
+                runCatching { library.core.defaultScript() }.getOrNull(),
+                runCatching { DoNotDisturb.allowed(context) }.getOrDefault(false),
+            )
+        }
+        loaded.first?.let {
+            settings = it
+            library.updateCachedReaderSettings(it)
+        }
+        defaultScript = loaded.second
+        allowed = loaded.third
+    }
+    LaunchedEffect(colorRulesTick) {
+        activeColorRuleCount = withContext(Dispatchers.IO) {
+            runCatching { library.core.colorRules(null).count { it.enabled } }.getOrDefault(0)
+        }
     }
     val s = settings ?: return
     fun change(edit: (ReaderSettings) -> ReaderSettings) {
@@ -577,7 +598,10 @@ fun ReadingPage(library: Library, push: (MePage) -> Unit) {
         if (new == s) return
         SettingsLog.reader(s, new)
         settings = new
-        runCatching { library.core.setReaderSettings(new) }
+        library.updateCachedReaderSettings(new)
+        library.scope.launch(Dispatchers.IO) {
+            runCatching { library.core.setReaderSettings(new) }
+        }
     }
     fun choosePaper(mine: CustomPaper) {
         app.yuyue.reader.PaperAppearance.pick(mine, s) { change(it) }
@@ -590,10 +614,32 @@ fun ReadingPage(library: Library, push: (MePage) -> Unit) {
     val resolvedPaper = app.yuyue.reader.PaperAppearance.resolve(s)
     val followAppearance = app.yuyue.reader.PaperAppearance.follow
     ConfirmHost(asking) { asking = null }
-    YYPage {
-        SettingsLead(t("默认排版；单本书可在阅读页 Aa 中单独调整"))
-        Sample(s, previewPaper, eink, Modifier.padding(top = YY.s(12)))
-        Spacer(Modifier.height(YY.s(12)))
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner, context) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                library.scope.launch {
+                    allowed = withContext(Dispatchers.IO) { runCatching { DoNotDisturb.allowed(context) }.getOrDefault(false) }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    androidx.compose.foundation.lazy.LazyColumn(
+        modifier = Modifier.fillMaxSize().background(YY.c.bg),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            bottom = YY.s(20) + app.yuyue.LocalTabBarHeight.current,
+        ),
+    ) {
+        item(key = "sample") {
+            SettingsLead(t("默认排版；单本书可在阅读页 Aa 中单独调整"))
+            Sample(s, previewPaper, eink, Modifier.padding(top = YY.s(12)))
+            Spacer(Modifier.height(YY.s(12)))
+        }
+        item(key = "typography") {
         YYGroup {
             row {
                 Column(Modifier.padding(vertical = YY.s(12)), verticalArrangement = Arrangement.spacedBy(YY.s(8))) {
@@ -732,7 +778,9 @@ fun ReadingPage(library: Library, push: (MePage) -> Unit) {
                         { v ->
                             if (v != defaultScript) {
                                 defaultScript = v
-                                runCatching { library.core.setDefaultScript(v) }
+                                library.scope.launch(Dispatchers.IO) {
+                                    runCatching { library.core.setDefaultScript(v) }
+                                }
                                 app.yuyue.reader.ScriptSettings.changed()
                                 (library.nowPlaying as? app.yuyue.reader.ReaderModel)?.defaultScriptChanged()
                             }
@@ -743,6 +791,8 @@ fun ReadingPage(library: Library, push: (MePage) -> Unit) {
             }
         }
         Spacer(Modifier.height(YY.s(12)))
+        }
+        item(key = "layout") {
         YYGroup {
             row {
                 Column(
@@ -857,18 +907,9 @@ fun ReadingPage(library: Library, push: (MePage) -> Unit) {
                 ) { colorRulesShown = true }
             }
         }
-        YYLabel(t("沉浸阅读"))
-        val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
-        var allowed by remember(context) { mutableStateOf(DoNotDisturb.allowed(context)) }
-        androidx.compose.runtime.DisposableEffect(lifecycleOwner, context) {
-            val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-                if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
-                    allowed = DoNotDisturb.allowed(context)
-                }
-            }
-            lifecycleOwner.lifecycle.addObserver(observer)
-            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
         }
+        item(key = "immersive") {
+        YYLabel(t("沉浸阅读"))
         YYGroup {
             row { DetailRow(t("进入与退出"), t("双击屏幕边缘进出，轻点中央临时唤出控制栏")) }
             row { DetailSwitch(t("打开书籍时自动进入"), null, always) { always = it } }
@@ -877,12 +918,21 @@ fun ReadingPage(library: Library, push: (MePage) -> Unit) {
             row { DetailSwitch(t("隐藏书伴提示与难词注释"), null, hints) { hints = it } }
             row { DetailSwitch(t("关闭翻页动画"), t("直接切换整页，无滑动过渡"), still) { still = it } }
             row { DetailSwitch(t("隐藏状态栏、时间和电量"), null, status) { status = it } }
-            row { DetailSwitch(t("隐藏进度、页码和剩余时间"), null, progress) { progress = it } }
+            row {
+                DetailSwitch(t("隐藏每章读/听时间"), t("隐藏章节标题下方的阅读与听书时长"), hideChapterMeta) {
+                    hideChapterMeta = it
+                    (library.nowPlaying as? app.yuyue.reader.ReaderModel)?.applyChapterMetaPreference()
+                }
+            }
+            row { DetailSwitch(t("隐藏底部进度"), t("常规阅读时也隐藏底部的章节与页码栏"), hideFooter) { hideFooter = it } }
+            row { DetailSwitch(t("隐藏进度、页码和剩余时间"), t("沉浸阅读时隐藏"), progress) { progress = it } }
             row { DetailSwitch(t("专注模式联动"), t("沉浸阅读时自动开启系统勿扰，退出后恢复；不影响手动开启的勿扰"), quiet) { quiet = it } }
             // Not let in yet: the way to the system page, as a row of its own under the switch.
             if (quiet && !allowed) row { YYRow(t("在系统设置中允许语阅管理勿扰"), titleColor = YY.c.warn, chevron = true) { DoNotDisturb.ask(context) } }
         }
         Spacer(Modifier.height(YY.s(12)))
+        }
+        item(key = "footerLinks") {
         val toolbarConfig = app.yuyue.reader.rememberReaderToolbarConfig()
         YYGroup {
             row {
@@ -894,6 +944,7 @@ fun ReadingPage(library: Library, push: (MePage) -> Unit) {
                 ) { push(MePage.ReaderToolbar) }
             }
             row { YYRow(t("墨水屏"), Icons.eink, if (eink) t("开") else t("关"), chevron = true) { push(MePage.EInk) } }
+        }
         }
     }
     editingPaper?.let { draft ->

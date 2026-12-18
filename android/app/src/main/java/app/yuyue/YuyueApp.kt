@@ -3,6 +3,8 @@ package app.yuyue
 import android.app.Application
 import app.yuyue.design.Prefs
 import app.yuyue.library.Library
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import uniffi.yuyue_core.setUiLanguage
 
 /** One core and one library for the whole process. */
@@ -28,6 +30,9 @@ class YuyueApp : Application() {
         })
         lap("l10n")
         library = Library(this)
+        library.scope.launch(Dispatchers.IO) {
+            app.yuyue.reader.SectionPage.preloadAppAssets(applicationContext)
+        }
         app.yuyue.caption.CaptionManager.attach(library)
         app.yuyue.reader.EInk.checkDevice()
         app.yuyue.me.SettingsLog.init(library.core)

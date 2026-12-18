@@ -102,6 +102,8 @@ final class PdfModel {
     private(set) var searching = false
     /// Asked of the view: the page to show, and what to light up there.
     var target: Target?
+    /// Newer synced reading position from another device, offered as a one-tap jump card.
+    var elsewhere: ReaderModel.Elsewhere?
 
     /// 划线 and 想法, in reading order.
     private(set) var marks: [Mark] = []
@@ -199,10 +201,15 @@ final class PdfModel {
         }
 
         let intent = library.takeIntent(for: bookID)
-        var position = (try? core.progress(bookId: bookID))?.position ?? (try? core.latestProgress(bookId: bookID))?.position
+        let mine = try? core.progress(bookId: bookID)
+        let latest = try? core.latestProgress(bookId: bookID)
+        var position = mine?.position ?? latest?.position
         if intent == .listenFromStart { position = nil }
         if case .at(let there, _, _) = intent { position = there }
         if let position { page = min(Int(position.sentence), max(0, pageCount - 1)) }
+        if intent == nil {
+            updateElsewhere(mine: mine, latest: latest)
+        }
         marks = (try? core.marks(book: bookID)) ?? []
         if document != nil, let detail = try? core.book(id: bookID) {
             player = Player(core: core, detail: detail, script: script)
@@ -485,6 +492,50 @@ final class PdfModel {
 
     func flush() {
         flushOnTerminate()
+    }
+
+    func refreshSyncedProgress() {
+        guard !abandoned else { return }
+        let mine = try? core.progress(bookId: bookID)
+        let latest = try? core.latestProgress(bookId: bookID)
+        updateElsewhere(mine: mine, latest: latest)
+    }
+
+    func jumpElsewhere() {
+        guard let e = elsewhere else { return }
+        elsewhere = nil
+        let dest = min(Int(e.progress.position.sentence), max(0, pageCount - 1))
+        go(to: dest)
+    }
+
+    private func updateElsewhere(mine: ReadingProgress?, latest: ReadingProgress?) {
+        guard let latest, !latest.thisDevice else {
+            elsewhere = nil
+            return
+        }
+        let targetPage = min(Int(latest.position.sentence), max(0, pageCount - 1))
+        if let mine {
+            guard latest.at > mine.at, targetPage != page else {
+                elsewhere = nil
+                return
+            }
+            let chTitle = chapters.last(where: { $0.page <= targetPage })?.title
+            elsewhere = ReaderModel.Elsewhere(
+                progress: latest,
+                here: mine.fraction,
+                text: nil,
+                chapter: chTitle ?? String(localized: "第 \(label(of: targetPage)) 页")
+            )
+        } else if targetPage != page {
+            let hereFrac = pageCount > 0 ? Double(page) / Double(pageCount) : 0
+            let chTitle = chapters.last(where: { $0.page <= targetPage })?.title
+            elsewhere = ReaderModel.Elsewhere(
+                progress: latest,
+                here: hereFrac,
+                text: nil,
+                chapter: chTitle ?? String(localized: "第 \(label(of: targetPage)) 页")
+            )
+        }
     }
 
     private func flushOnTerminate() {

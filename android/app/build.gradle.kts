@@ -46,6 +46,23 @@ android {
                 ?: ""
         ).trim().replace("\\", "\\\\").replace("\"", "\\\"")
         buildConfigField("String", "AIR_APP_KEY", "\"$airAppKey\"")
+        val googleOAuthClientId = (
+            (project.findProperty("googleClientId") as String?)
+                ?: localProps.getProperty("googleClientId")
+                ?: System.getenv("YUYUE_GOOGLE_DESKTOP_CLIENT_ID")
+                ?: System.getenv("YY_GOOGLE_CLIENT_ID")
+                ?: System.getenv("GOOGLE_CLIENT_ID")
+                ?: ""
+        ).trim().replace("\\", "\\\\").replace("\"", "\\\"")
+        val googleOAuthClientSecret = (
+            (project.findProperty("googleClientSecret") as String?)
+                ?: localProps.getProperty("googleClientSecret")
+                ?: System.getenv("YUYUE_GOOGLE_DESKTOP_CLIENT_SECRET")
+                ?: System.getenv("YY_GOOGLE_CLIENT_SECRET")
+                ?: ""
+        ).trim().replace("\\", "\\\\").replace("\"", "\\\"")
+        buildConfigField("String", "GOOGLE_OAUTH_CLIENT_ID", "\"$googleOAuthClientId\"")
+        buildConfigField("String", "GOOGLE_OAUTH_CLIENT_SECRET", "\"$googleOAuthClientSecret\"")
     }
 
     if (splitApks) {

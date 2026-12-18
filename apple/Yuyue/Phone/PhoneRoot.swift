@@ -184,10 +184,15 @@ struct PhoneRoot: View {
         )
         .onChange(of: phase, initial: true) { _, now in
             if now == .active {
+                CohereListener.setBackgroundSuspended(false)
                 PaperAppearance.shared.syncFromRoot(scheme: scheme, mode: mode)
                 Task { await library.watched.scan(into: library) }
                 library.sync.onForeground()
             } else if now == .background {
+                CohereListener.setBackgroundSuspended(true)
+                library.podcastHub.cancelTranscription()
+                library.audiobooks.cancelBackgroundTranscription()
+                library.flushOpenReadingProgress()
                 library.sync.pushIfDirtyInBackground()
             }
         }

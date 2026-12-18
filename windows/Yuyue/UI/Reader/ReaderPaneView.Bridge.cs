@@ -346,6 +346,7 @@ public sealed partial class ReaderPaneView
             inkColors = ColorRulesDialog.InkColorsCss(_settings.ReadHighlightColor),
             glossSize = ColorRulesDialog.GlossSizeCss(_library.Prefs.GlossSize),
             glossColors = ColorRulesDialog.GlossColorsCss(_library.Prefs.GlossColor),
+            hideChapterMeta = _library.Prefs.HideChapterMeta,
             motion = g.ReducedMotion ? "reduced" : "full",
             margin = g.Margin,
             marginShift = g.MarginShift,

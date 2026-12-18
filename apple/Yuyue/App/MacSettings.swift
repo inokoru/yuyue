@@ -1682,6 +1682,9 @@ private struct ReadingSettings: View {
     @AppStorage(ImmersivePrefs.hintsKey) private var immersiveHints = true
     @AppStorage(ImmersivePrefs.alwaysKey) private var immersiveAlways = false
     @AppStorage(ImmersivePrefs.stillKey) private var immersiveStill = true
+    @AppStorage(ImmersivePrefs.progressKey) private var immersiveProgress = true
+    @AppStorage(ImmersivePrefs.chapterMetaKey) private var hideChapterMeta = false
+    @AppStorage(ImmersivePrefs.footerKey) private var hideFooter = false
     @AppStorage(MacReaderCapsulePrefs.pinnedKey) private var capsulePinned = false
     @State private var row = FontRow.ids()
     @State private var fontBook = false
@@ -1948,6 +1951,21 @@ private struct ReadingSettings: View {
                     .settingsAnchor(.readingImmersiveAlways)
                 SettingsRow(String(localized: "底部保留进度细线")) { SettingsSwitch(isOn: $immersiveLine) }
                     .settingsAnchor(.readingImmersiveLine)
+                SettingsRow(String(localized: "隐藏每章读/听时间"), detail: String(localized: "隐藏章节标题下方的阅读与听书时长")) {
+                    SettingsSwitch(isOn: Binding(
+                        get: { hideChapterMeta },
+                        set: {
+                            hideChapterMeta = $0
+                            NotificationCenter.default.post(name: .readerSettingsChanged, object: nil)
+                        }
+                    ))
+                }
+                SettingsRow(String(localized: "隐藏底部进度"), detail: String(localized: "常规阅读时也隐藏底部的章节与页码栏")) {
+                    SettingsSwitch(isOn: $hideFooter)
+                }
+                SettingsRow(String(localized: "隐藏进度、页码和剩余时间"), detail: String(localized: "沉浸阅读时隐藏")) {
+                    SettingsSwitch(isOn: $immersiveProgress)
+                }
                 SettingsRow(String(localized: "隐藏划线与想法"), detail: String(localized: "退出沉浸后恢复显示")) { SettingsSwitch(isOn: $immersiveMarks) }
                     .settingsAnchor(.readingImmersiveMarks)
                 SettingsRow(String(localized: "隐藏书伴提示与难词注释")) { SettingsSwitch(isOn: $immersiveHints) }

@@ -225,8 +225,13 @@ class AudiobookPlayer(private val context: Context, private val library: Library
     private var heardBookID: String? = null
     private var lastCaptionKey: String? = null
 
+    private val audioAttributes: AudioAttributes = AudioAttributes.Builder()
+        .setUsage(C.USAGE_MEDIA)
+        .setContentType(C.AUDIO_CONTENT_TYPE_SPEECH)
+        .build()
+
     private val exo: ExoPlayer = ExoPlayer.Builder(context)
-        .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_SPEECH).build(), true)
+        .setAudioAttributes(audioAttributes, !AudioMixPrefs.mixWithOthers)
         .setHandleAudioBecomingNoisy(true)
         .setSeekBackIncrementMs((BACK * 1000).toLong())
         .setSeekForwardIncrementMs((AHEAD * 1000).toLong())
@@ -829,6 +834,7 @@ class AudiobookPlayer(private val context: Context, private val library: Library
         if (time >= total - 0.5) seekTo(0.0)
         pausedAt = 0
         Session.claimAudio(this)
+        exo.setAudioAttributes(audioAttributes, !AudioMixPrefs.mixWithOthers)
         exo.play()
         isPlaying = true
         app.yuyue.analytics.AirTraffic.trackAudioFeatureUsed("audiobook_play")

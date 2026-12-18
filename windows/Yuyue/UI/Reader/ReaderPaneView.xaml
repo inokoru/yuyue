@@ -770,6 +770,19 @@
                     PointerEntered="FloatingEdgeStrip_PointerEntered"
                     PointerExited="FloatingEdgeStrip_PointerExited" />
 
+                <!-- 隐藏底部进度时可选保留的 2px 底边进度细线 -->
+                <Grid
+                    x:Name="ReaderBottomHairlineHost"
+                    Visibility="Collapsed"
+                    Height="2"
+                    HorizontalAlignment="Stretch"
+                    VerticalAlignment="Bottom"
+                    IsHitTestVisible="False"
+                    SizeChanged="ReaderBottomHairlineHost_SizeChanged">
+                    <Border x:Name="ReaderBottomHairlineTrack" />
+                    <Border x:Name="ReaderBottomHairlineFill" HorizontalAlignment="Left" Width="0" />
+                </Grid>
+
                 <!-- 悬浮模式隐藏时的右下角微弱进度角标（点击直接唤出胶囊） -->
                 <Button
                     x:Name="FloatingIdleBadge"

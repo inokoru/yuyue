@@ -87,6 +87,8 @@ const content = (document.getElementById('yy-content') || document.body) as HTML
 const section = parseInt(content.getAttribute('data-section') || '0', 10) || 0;
 
 let ready = false;
+let bootStarted = false;
+let bootRetry: (() => void) | null = null;
 let lastGeometry = '';
 let layoutGeneration = 0;
 let lastVisibleKey = '';
@@ -174,23 +176,27 @@ function postVisibleTextRanges(force = false): void {
 function anchorNow(): L.Anchor | null {
   if (lastAnchor && document.contains(lastAnchor.node)) return lastAnchor;
   if (ready && L.mode() === 'paginated') {
-    const p = L.vertical() ? Math.round(settled.y / L.state.H) : Math.round(settled.x / L.state.W);
+    const p = L.vertical()
+      ? (L.state.H > 0 ? Math.round(settled.y / L.state.H) : 0)
+      : (L.state.W > 0 ? Math.round(settled.x / L.state.W) : 0);
     return L.captureAnchor(p);
   }
   return L.captureAnchor();
 }
 
 /** Everything that depends on the fonts and the viewport, then the page geometry. */
-function measure(): void {
+function measure(): boolean {
+  if (!L.hasUsableViewport()) return false;
   fitFontWeight(content);
   fitCompression(content);
-  L.measure();
+  return L.measure();
 }
 
 function relayout(anchor: L.Anchor | null, always: boolean, keepAtStart = false): void {
+  if (!L.hasUsableViewport()) return;
   cancelPending();
   const t0 = performance.now();
-  measure();
+  if (!measure()) return;
   if (L.mode() === 'scrolled') continuous.suppressCrossing();
   if (keepAtStart && pinnedToStart) {
     if (L.mode() === 'paginated') L.scrollToPage(0, false);
@@ -680,6 +686,10 @@ const api = {
   settings: currentSettings,
   ink: ink.inkState,
   relayout(): void {
+    if (!ready) {
+      bootRetry?.();
+      return;
+    }
     relayout(anchorNow(), true);
   },
 };
@@ -752,10 +762,13 @@ function boot(): void {
     // Mobile hosts usually own page turns. Keep their current page in sync with this drag.
     post({ type: 'page', page: p });
   });
-  // Lay out once now: it starts the web-font loads and lets early API calls work.
-  measure();
-
-  window.addEventListener('resize', () => requestRelayout(60, false, true));
+  window.addEventListener('resize', () => {
+    if (!ready) {
+      bootRetry?.();
+      return;
+    }
+    requestRelayout(60, false, true);
+  });
   window.addEventListener('scroll', onScroll, { passive: true });
   window.addEventListener('scrollend', onScrollEnd);
   document.addEventListener(
@@ -776,6 +789,7 @@ function boot(): void {
   );
 
   const finish = (): void => {
+    if (ready) return;
     settled = { x: window.pageXOffset, y: window.pageYOffset };
     postedPage = L.currentPage();
     ink.refresh();
@@ -793,27 +807,92 @@ function boot(): void {
     document.fonts?.addEventListener('loadingdone', () => requestRelayout(60, true, true));
   };
 
-  // measure() forced layout, so any fonts it uses are already loaded or marked as loading.
-  // With system fonts the first geometry is final and can be sent to the host immediately.
-  if (document.fonts?.status !== 'loading') {
-    finish();
-    return;
-  }
+  let viewportObserver: ResizeObserver | null = null;
+  let viewportRaf = 0;
+  let viewportRafLeft = 0;
 
-  fontsReady().then(() => {
-    const stayStart = pinnedToStart && isAtStart();
-    const anchor = stayStart ? null : anchorNow();
-    measure();
-    if (stayStart) {
-      if (L.mode() === 'paginated') L.scrollToPage(0, false);
-      else window.scrollTo(0, continuous.start());
-      lastAnchor = null;
-    } else {
-      L.restoreAnchor(anchor);
-      lastAnchor = anchor;
+  const stopViewportWait = (): void => {
+    if (viewportObserver) {
+      viewportObserver.disconnect();
+      viewportObserver = null;
     }
-    finish();
-  });
+    if (viewportRaf) {
+      cancelAnimationFrame(viewportRaf);
+      viewportRaf = 0;
+    }
+  };
+
+  const waitForViewport = (): void => {
+    if (ready || bootStarted) return;
+    if (!viewportObserver && typeof ResizeObserver !== 'undefined') {
+      viewportObserver = new ResizeObserver(() => startInitialLayout());
+      viewportObserver.observe(root);
+    }
+    if (!viewportRaf) {
+      viewportRafLeft = 12;
+      const tick = (): void => {
+        viewportRaf = 0;
+        if (ready || bootStarted) return;
+        if (L.hasUsableViewport()) {
+          startInitialLayout();
+          return;
+        }
+        if (--viewportRafLeft > 0) viewportRaf = requestAnimationFrame(tick);
+      };
+      viewportRaf = requestAnimationFrame(tick);
+    }
+  };
+
+  const startInitialLayout = (): void => {
+    if (ready || bootStarted) return;
+    if (!L.hasUsableViewport()) {
+      waitForViewport();
+      return;
+    }
+    stopViewportWait();
+    bootStarted = true;
+    // Lay out once now: it starts the web-font loads and lets early API calls work.
+    if (!measure()) {
+      bootStarted = false;
+      waitForViewport();
+      return;
+    }
+
+    // measure() forced layout, so any fonts it uses are already loaded or marked as loading.
+    // With system fonts the first geometry is final and can be sent to the host immediately.
+    if (document.fonts?.status !== 'loading') {
+      finish();
+      return;
+    }
+
+    fontsReady().then(() => {
+      if (ready) return;
+      if (!L.hasUsableViewport()) {
+        bootStarted = false;
+        waitForViewport();
+        return;
+      }
+      const stayStart = pinnedToStart && isAtStart();
+      const anchor = stayStart ? null : anchorNow();
+      if (!measure()) {
+        bootStarted = false;
+        waitForViewport();
+        return;
+      }
+      if (stayStart) {
+        if (L.mode() === 'paginated') L.scrollToPage(0, false);
+        else window.scrollTo(0, continuous.start());
+        lastAnchor = null;
+      } else {
+        L.restoreAnchor(anchor);
+        lastAnchor = anchor;
+      }
+      finish();
+    });
+  };
+
+  bootRetry = startInitialLayout;
+  startInitialLayout();
 }
 
 try {

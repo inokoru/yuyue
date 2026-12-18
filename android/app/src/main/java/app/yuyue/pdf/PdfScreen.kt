@@ -342,9 +342,20 @@ class PdfModel(private val library: Library, val bookID: String, private val con
         marks = runCatching { core.marks(bookID) }.getOrDefault(emptyList())
         if (intent == null && pageCount > 0) checkElsewhere()
 
-        // Load PDFBox index & refine per-page aspect ratios asynchronously without blocking opening.
+        // Open PDFBox text/outline index first so long-press selection & copy work immediately,
+        // then refine per-page aspect ratios in the background without blocking text indexing.
         if (failure == null && pageCount > 0) {
             indexJob = library.scope.launch(Dispatchers.IO) {
+                val opened = PdfDocumentIndex.open(context, pdfFile, pdfUri)
+                docIndex = opened
+                docIndexDeferred.complete(opened)
+                if (opened != null) {
+                    val outline = opened.extractOutline()
+                    withContext(Dispatchers.Main) {
+                        chapters = outline
+                        layoutVersion++
+                    }
+                }
                 if (pageCount > 1) {
                     val base = aspects.firstOrNull() ?: 0.7
                     val refined = aspects.copyOf()
@@ -362,16 +373,6 @@ class PdfModel(private val library: Library, val bookID: String, private val con
                     if (changed) {
                         aspects = refined
                         withContext(Dispatchers.Main) { layoutVersion++ }
-                    }
-                }
-                val opened = PdfDocumentIndex.open(context, pdfFile, pdfUri)
-                docIndex = opened
-                docIndexDeferred.complete(opened)
-                if (opened != null) {
-                    val outline = opened.extractOutline()
-                    withContext(Dispatchers.Main) {
-                        chapters = outline
-                        layoutVersion++
                     }
                 }
             }

@@ -1007,6 +1007,14 @@
             "string",
             "null"
           ]
+        },
+        "hideChapterMeta": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
         }
       }
     },

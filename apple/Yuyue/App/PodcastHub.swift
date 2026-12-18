@@ -2030,8 +2030,7 @@ final class PodcastHub {
 
     private func playAVPlayer(url: URL, from startAt: Double, issue: PodcastIssue) {
         #if os(iOS)
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, options: [.allowAirPlay, .allowBluetoothA2DP])
-        try? AVAudioSession.sharedInstance().setActive(true)
+        AudioMixPrefs.activatePodcastSession()
         #endif
         let item = AVPlayerItem(url: url)
         item.audioTimePitchAlgorithm = .timeDomain
@@ -2115,8 +2114,7 @@ final class PodcastHub {
             return
         }
         #if os(iOS)
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, options: [.allowAirPlay, .allowBluetoothA2DP])
-        try? AVAudioSession.sharedInstance().setActive(true)
+        AudioMixPrefs.activatePodcastSession()
         #endif
         let synth = studioSynth ?? AVSpeechSynthesizer()
         studioSynth = synth
@@ -2786,8 +2784,7 @@ nonisolated private final class PodcastVoiceCapture: @unchecked Sendable {
 
     private func restorePlaybackSessionIfNeeded() {
         #if os(iOS)
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, options: [.allowAirPlay, .allowBluetoothA2DP])
-        try? AVAudioSession.sharedInstance().setActive(true)
+        AudioMixPrefs.activatePodcastSession()
         #endif
     }
 
