@@ -1189,31 +1189,12 @@ public static class BookToolsDialogs
             Visibility = Visibility.Collapsed,
         };
         var chaptersHost = new StackPanel { Spacing = 0 };
-        var resetRuleBtn = new Button
-        {
-            Background = new SolidColorBrush(Colors.Transparent),
-            BorderThickness = new Thickness(0),
-            Padding = new Thickness(4, 2, 4, 2),
-            FontSize = 11,
-            FontWeight = FontWeights.Medium,
-            Foreground = ThemeHelper.Brush(tint.Accent),
-            Content = "恢复自动识别",
-            Visibility = Visibility.Collapsed,
-        };
         StackPanel? mainView = null;
 
         ruleBox.TextChanged += (_, _) =>
         {
             ruleText = ruleBox.Text;
-            resetRuleBtn.Visibility = !string.IsNullOrWhiteSpace(ruleText) ? Visibility.Visible : Visibility.Collapsed;
             RefreshLayout(debounce: true);
-        };
-        resetRuleBtn.Click += (_, _) =>
-        {
-            ruleBox.Text = "";
-            ruleText = "";
-            resetRuleBtn.Visibility = Visibility.Collapsed;
-            RefreshLayout(debounce: false);
         };
 
         FrameworkElement MakeChapterRow(TxtChapter c)
@@ -1413,7 +1394,6 @@ public static class BookToolsDialogs
                     {
                         ruleText = targetPattern ?? "";
                         ruleBox.Text = ruleText;
-                        resetRuleBtn.Visibility = !string.IsNullOrWhiteSpace(ruleText) ? Visibility.Visible : Visibility.Collapsed;
                         RefreshLayout(debounce: false);
                     };
                     presetsHost.Children.Add(chip);
@@ -1472,7 +1452,6 @@ public static class BookToolsDialogs
         {
             if (mainView is not null)
             {
-                resetRuleBtn.Visibility = !string.IsNullOrWhiteSpace(ruleText) ? Visibility.Visible : Visibility.Collapsed;
                 host.Children.Clear();
                 host.Children.Add(mainView);
                 return;
@@ -1531,7 +1510,6 @@ public static class BookToolsDialogs
                 Child = chapCard,
             });
 
-            resetRuleBtn.Visibility = !string.IsNullOrWhiteSpace(ruleText) ? Visibility.Visible : Visibility.Collapsed;
             var repaginateBtn = new Button
             {
                 Background = new SolidColorBrush(Colors.Transparent),
@@ -1545,7 +1523,6 @@ public static class BookToolsDialogs
                 Content = L10n.T("重新分章"),
             };
             var ruleResetRow = new Grid();
-            ruleResetRow.Children.Add(resetRuleBtn);
             ruleResetRow.Children.Add(repaginateBtn);
             sp.Children.Add(ruleResetRow);
 
@@ -1593,7 +1570,6 @@ public static class BookToolsDialogs
                 ruleBox.IsEnabled = !busy;
                 encHost.IsHitTestVisible = !busy;
                 presetsScroll.IsHitTestVisible = !busy;
-                resetRuleBtn.IsEnabled = !busy;
                 repaginateBtn.IsEnabled = !busy;
             }
 
@@ -1603,7 +1579,6 @@ public static class BookToolsDialogs
                 selectedEnc = null;
                 ruleText = "";
                 ruleBox.Text = "";
-                resetRuleBtn.Visibility = Visibility.Collapsed;
                 applyErrorTb.Visibility = Visibility.Collapsed;
                 SetSheetWorking(true);
                 try

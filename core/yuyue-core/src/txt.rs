@@ -798,14 +798,8 @@ fn evaluate_family(
     spec: FamilySpec,
 ) -> Option<EvaluatedFamily> {
     let stretch_chars = stretch_end.saturating_sub(stretch_start);
-    let min_count = if spec.numbered {
-        if whole_book { 3 } else { 2 }
-    } else if whole_book {
-        3
-    } else {
-        2
-    };
-    if cands.len() < min_count {
+    const MIN_COUNT: usize = 3;
+    if cands.len() < MIN_COUNT {
         return None;
     }
 
@@ -819,7 +813,7 @@ fn evaluate_family(
             accepted.push(c);
         }
     }
-    if accepted.len() < min_count {
+    if accepted.len() < MIN_COUNT {
         return None;
     }
 
@@ -838,20 +832,17 @@ fn evaluate_family(
             }
         }
     }
-    // Include the last chapter's body inside the stretch so 2-chapter local splits have 2 real gaps.
+    // Include the last chapter's body inside the stretch so all real chapter bodies count.
     let tail_gap = stretch_end.saturating_sub(accepted.last().unwrap().offset);
     if tail_gap >= 50 {
         body_gaps.push(tail_gap);
     }
 
-    if body_gaps.len() < min_count {
+    if body_gaps.len() < MIN_COUNT {
         return None;
     }
-    if spec.numbered {
-        let min_seq = if whole_book { 2 } else { 1 };
-        if sequential < min_seq || sequential * 2 < transitions {
-            return None;
-        }
+    if spec.numbered && (sequential < 2 || sequential * 2 < transitions) {
+        return None;
     }
 
     body_gaps.sort_unstable();
@@ -1891,6 +1882,22 @@ mod tests {
         assert_eq!(book.chapters[0].title.as_deref(), Some("第 1 节"));
         assert_eq!(book.chapters[3].title.as_deref(), Some("第 4 节"));
         assert!(book.chapters.iter().all(|c| !c.continued));
+    }
+
+    #[test]
+    fn two_stray_numbered_lines_in_long_chapter_do_not_false_split() {
+        let normal = "　　山谷里起了一阵薄雾，溪水顺着青石板缓缓流过，远处传来了清脆的鸟鸣声。".repeat(80);
+        let long_part = "　　长夜漫漫，城墙上的火把在风中摇曳，守夜人低声交谈着远方的消息。".repeat(320);
+        let mut novel = String::new();
+        for i in 1..=5 {
+            novel.push_str(&format!("第{i}章 正篇\n{normal}\n\n"));
+        }
+        novel.push_str(&format!(
+            "第6章 漫长一夜\n{long_part}\n1. 首先确认四周动静\n{long_part}\n2. 其次留意门外脚步\n{long_part}\n"
+        ));
+        let book = structure(&novel);
+        assert_eq!(book.chapters.len(), 6, "{:?}", book.chapters.iter().map(|c| &c.title).collect::<Vec<_>>());
+        assert_eq!(book.chapters[5].title.as_deref(), Some("第6章 漫长一夜"));
     }
 
     #[test]

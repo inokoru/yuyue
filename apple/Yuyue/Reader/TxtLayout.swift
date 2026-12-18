@@ -227,17 +227,6 @@ struct TxtLayoutView: View {
                 }
             }
         }
-        if choice.rule != nil {
-            Button("恢复自动识别") {
-                rule = ""
-                choice.rule = nil
-            }
-            .font(YYUI.font(10.5, .medium))
-            .buttonStyle(.plain)
-            .foregroundStyle(YYTint.standard.accent)
-            .padding(.top, YYUI.s(6))
-            .padding(.horizontal, YYUI.s(4))
-        }
     }
 
     private var ruleField: some View {

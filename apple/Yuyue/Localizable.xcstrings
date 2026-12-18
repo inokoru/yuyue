@@ -26597,22 +26597,6 @@
         }
       }
     },
-    "其他章节平均约 %@字，此处可能因标题格式不同未能自动识别分章。" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Other chapters are around %@ characters, so a chapter title here is probably written differently and wasn't recognized."
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "其他章節平均約 %@字，此處可能因標題格式不同未能自動辨識分章。"
-          }
-        }
-      }
-    },
     "其他角色" : {
       "localizations" : {
         "en" : {
@@ -43398,22 +43382,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "完成一次準備後，打開無字幕節目會自動生成；少數場景也可手動匯入替換。"
-          }
-        }
-      }
-    },
-    "完成后可跳转查看该章节" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "After Done, you can go look at this chapter"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "完成後可跳轉查看該章節"
           }
         }
       }
@@ -76194,38 +76162,6 @@
         }
       }
     },
-    "查看第 %lld 章" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "View Chapter %lld"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "查看第 %lld 章"
-          }
-        }
-      }
-    },
-    "查看详情" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "View Details"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "查看詳情"
-          }
-        }
-      }
-    },
     "查看近 30 天大模型 Token 消耗与云端朗读字数估算" : {
       "localizations" : {
         "en" : {
@@ -93037,22 +92973,6 @@
         }
       }
     },
-    "第 %lld 与 %lld 章之间约有 %@字，可能遗漏了分章" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "About %3$@ characters between chapters %1$lld and %2$lld — a chapter break may be missing"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "第 %lld 與 %lld 章之間約有 %@字，可能遺漏了分章"
-          }
-        }
-      }
-    },
     "第 %lld 句" : {
       "localizations" : {
         "en" : {
@@ -93402,22 +93322,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "第 %1$lld 章之後有 %2$@字，可能漏了幾章"
-          }
-        }
-      }
-    },
-    "第 %lld 章之后约有 %@字，可能遗漏了分章" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "There are %2$@ characters after chapter %1$lld; some chapters may be missing"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "第 %lld 章之後約有 %@字，可能遺漏了分章"
           }
         }
       }
