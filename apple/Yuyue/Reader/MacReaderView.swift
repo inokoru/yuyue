@@ -703,9 +703,6 @@ struct MacReaderView: View {
                         action: { model.goBack() }
                     )
                     .transition(.move(edge: .bottom).combined(with: .opacity))
-                } else if let doubt = model.txtDoubt, !model.immersive || peek {
-                    DoubtPill(doubt: doubt, paper: paper, open: { model.txtShown = true }, dismiss: { model.dismissDoubt() })
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 if showsStepGuide {
                     MacStepGuideRibbon(paper: paper, tint: tint) {
@@ -734,7 +731,6 @@ struct MacReaderView: View {
             .animation(YYMotion.standard, value: model.returnTo == nil)
             .animation(YYMotion.standard, value: model.openNote)
             .animation(YYMotion.standard, value: model.sleepReturn)
-            .animation(YYMotion.standard, value: model.txtDoubt)
         }
         .onChange(of: showsStepGuideButton && !listenShown, initial: true) { _, canShow in
             if canShow {

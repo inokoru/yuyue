@@ -29,7 +29,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,8 +60,6 @@ import app.yuyue.library.ShelfFilter
 import app.yuyue.library.title
 import app.yuyue.reader.TxtLayoutSheet
 import app.yuyue.t
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import uniffi.yuyue_core.BookFormat
 import java.io.ByteArrayOutputStream
 
@@ -162,16 +159,8 @@ fun BookInfoSheet(library: Library, book: uniffi.yuyue_core.BookSummary, dismiss
     var picking by remember { mutableStateOf(false) }
     var statusShown by remember { mutableStateOf(false) }
     var txtLayoutShown by remember { mutableStateOf(false) }
-    var txtDoubt by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val current = library.books.firstOrNull { it.id == book.id } ?: book
-    LaunchedEffect(current.id, current.format) {
-        txtDoubt = if (current.format == BookFormat.TXT) {
-            withContext(Dispatchers.IO) { runCatching { library.core.txtDoubt(current.id) }.getOrNull() }
-        } else {
-            null
-        }
-    }
     val photo = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
         val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@rememberLauncherForActivityResult
@@ -227,14 +216,6 @@ fun BookInfoSheet(library: Library, book: uniffi.yuyue_core.BookSummary, dismiss
                     YYRow(
                         t("编码和目录"),
                         chevron = true,
-                        trailing = {
-                            txtDoubt?.let { doubt ->
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Icon(Icons.warning, null, tint = YY.c.warn, modifier = Modifier.size(YY.s(12)))
-                                    Text(doubt, style = YY.font(10.5f), color = YY.c.warn, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                            }
-                        },
                         onClick = { txtLayoutShown = true },
                     )
                 }

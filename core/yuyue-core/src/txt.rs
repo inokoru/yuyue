@@ -39,7 +39,8 @@ const PART_CHARS: usize = 30_000;
 /// The paragraph text used for a scene break ("* * *", "————").
 pub const SCENE_BREAK: &str = "* * *";
 
-/// Decodes a text file: BOM, then UTF-8, then a statistical guess (GBK/Big5/Shift_JIS…).
+/// Decodes a text file: BOM, strict UTF-8, BOM-less UTF-16, or multi-candidate statistical
+/// scoring (UTF-8 tolerant of isolated corrupt bytes, GB18030, Big5, Shift_JIS, EUC-KR, …).
 pub fn decode(bytes: &[u8]) -> String {
     decode_as(bytes, None).text
 }
@@ -58,18 +59,158 @@ pub fn decode_as(bytes: &[u8], forced: Option<&'static Encoding>) -> Decoded {
         None => {
             if let Some((enc, bom_len)) = Encoding::for_bom(bytes) {
                 (enc.decode_without_bom_handling(&bytes[bom_len..]).0.into_owned(), enc)
+            } else if let Some(enc) = detect_bomless_utf16(bytes) {
+                (enc.decode_without_bom_handling(bytes).0.into_owned(), enc)
             } else if let Ok(s) = std::str::from_utf8(bytes) {
                 (s.to_string(), encoding_rs::UTF_8)
             } else {
-                let mut detector = chardetng::EncodingDetector::new(chardetng::Iso2022JpDetection::Deny);
-                detector.feed(bytes, true);
-                let enc = detector.guess(None, chardetng::Utf8Detection::Allow);
-                (enc.decode(bytes).0.into_owned(), enc)
+                let enc = detect_encoding(bytes);
+                (enc.decode_without_bom_handling(bytes).0.into_owned(), enc)
             }
         }
     };
     let errors = text.chars().filter(|&c| c == '\u{FFFD}').count();
     Decoded { text, encoding, errors }
+}
+
+/// Detects BOM-less UTF-16LE/BE or picks the highest-scoring encoding among `chardetng`'s guess
+/// and common CJK / UTF-8 encodings. Rescues UTF-8 files with isolated corrupt bytes from being
+/// misdecoded as GB18030 mojibake, and resolves GB18030 vs Big5 vs Latin ambiguities.
+fn detect_encoding(bytes: &[u8]) -> &'static Encoding {
+    if let Some(utf16) = detect_bomless_utf16(bytes) {
+        return utf16;
+    }
+    let sample = encoding_sample(bytes);
+    let mut detector = chardetng::EncodingDetector::new(chardetng::Iso2022JpDetection::Deny);
+    detector.feed(&sample, true);
+    let guessed = detector.guess(None, chardetng::Utf8Detection::Allow);
+
+    let mut candidates: Vec<&'static Encoding> = Vec::with_capacity(6);
+    for enc in [
+        guessed,
+        encoding_rs::UTF_8,
+        encoding_rs::GB18030,
+        encoding_rs::BIG5,
+        encoding_rs::SHIFT_JIS,
+        encoding_rs::EUC_KR,
+    ] {
+        if !candidates.contains(&enc) {
+            candidates.push(enc);
+        }
+    }
+
+    candidates
+        .into_iter()
+        .max_by_key(|&enc| {
+            let (decoded, _, _) = enc.decode(&sample);
+            score_decoded(&decoded, enc == guessed)
+        })
+        .unwrap_or(guessed)
+}
+
+fn detect_bomless_utf16(bytes: &[u8]) -> Option<&'static Encoding> {
+    let n = bytes.len().min(4096) & !1;
+    if n < 8 {
+        return None;
+    }
+    let pairs = n / 2;
+    let mut even_nul = 0usize;
+    let mut odd_nul = 0usize;
+    for chunk in bytes[..n].chunks_exact(2) {
+        if chunk[0] == 0 {
+            even_nul += 1;
+        }
+        if chunk[1] == 0 {
+            odd_nul += 1;
+        }
+    }
+    let enc = if odd_nul * 5 >= pairs && even_nul * 20 < pairs {
+        encoding_rs::UTF_16LE
+    } else if even_nul * 5 >= pairs && odd_nul * 20 < pairs {
+        encoding_rs::UTF_16BE
+    } else {
+        return None;
+    };
+    let (decoded, _, had_errors) = enc.decode(&bytes[..n]);
+    let bad_ctrl = decoded.chars().filter(|&c| (c as u32) < 0x20 && !matches!(c, '\t' | '\n' | '\r')).count();
+    (!had_errors && bad_ctrl * 20 <= decoded.chars().count().max(1)).then_some(enc)
+}
+
+/// Extracts up to three newline-aligned 16 KB slices (start, middle, end) so multi-byte characters
+/// are never torn at window boundaries and detection stays O(1) on multi-megabyte novels.
+fn encoding_sample(bytes: &[u8]) -> Vec<u8> {
+    const WINDOW: usize = 16 * 1024;
+    if bytes.len() <= WINDOW * 3 {
+        return bytes.to_vec();
+    }
+    let mut out = Vec::with_capacity(WINDOW * 3);
+    let starts = [0, bytes.len() / 2 - WINDOW / 2, bytes.len() - WINDOW];
+    for &raw_start in &starts {
+        let mut s = raw_start;
+        if s > 0 {
+            if let Some(nl) = bytes[s..bytes.len().min(s + 256)].iter().position(|&b| b == b'\n') {
+                s += nl + 1;
+            }
+        }
+        let mut e = (s + WINDOW).min(bytes.len());
+        if e < bytes.len() {
+            if let Some(nl) = bytes[s..e].iter().rposition(|&b| b == b'\n') {
+                if nl >= 256 {
+                    e = s + nl + 1;
+                }
+            }
+        }
+        if s < e {
+            out.extend_from_slice(&bytes[s..e]);
+            out.push(b'\n');
+        }
+    }
+    out
+}
+
+fn score_decoded(text: &str, is_guessed: bool) -> i64 {
+    let mut total: i64 = 0;
+    let mut score: i64 = 0;
+    for c in text.chars() {
+        total += 1;
+        let u = c as u32;
+        score += if c == '\u{FFFD}' {
+            -50
+        } else if (u < 0x20 && !matches!(c, '\t' | '\n' | '\r'))
+            || (0x7F..=0x9F).contains(&u)
+            || (0xE000..=0xF8FF).contains(&u)
+        {
+            -25
+        } else if matches!(
+            c,
+            '，' | '。' | '！' | '？' | '：' | '；' | '、' | '“' | '”' | '‘' | '’'
+                | '「' | '」' | '『' | '』' | '《' | '》' | '（' | '）' | '—' | '…' | '\u{3000}'
+        ) {
+            12
+        } else if (0x3040..=0x30FF).contains(&u) || (0xAC00..=0xD7A3).contains(&u) {
+            4
+        } else if (0x4E00..=0x9FFF).contains(&u) {
+            3
+        } else if (0x20..=0x7E).contains(&u) || matches!(c, '\t' | '\n' | '\r') {
+            2
+        } else if (0x00A0..=0x024F).contains(&u) {
+            1
+        } else if (0xFF61..=0xFF9F).contains(&u) {
+            -4
+        } else if (0x2500..0x3000).contains(&u) || (0xF900..=0xFAFF).contains(&u) || u >= 0x20000 {
+            -3
+        } else {
+            0
+        };
+    }
+    if total == 0 {
+        return i64::MIN;
+    }
+    // Modest tie-breaker in favor of chardetng's pick for ambiguous or non-CJK texts.
+    if is_guessed {
+        score += (total / 4).max(10);
+    }
+    score
 }
 
 /// "GBK", "UTF-8", "GB18030", "Big5"…
@@ -149,11 +290,56 @@ static LATIN_BARE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(r"^(?i:chapter|book|part|volume)\s+{LATIN_NUMBER}(?:[\s-]{LATIN_NUMBER})*\.?$")).unwrap()
 });
 /// Bare numeric headings ("001 联盟远征军", "1. 山猫流浪记", "251、大梦学宫", "【001】标题"),
-/// enabled only by whole-book detection when a TXT numbers chapters without "第…章".
+/// enabled automatically for whole books or long unsplit stretches.
 static BARE_NUMERIC_HEADING: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(?:[【『\[\(（][\s　]*([0-9０-９]{1,4})[\s　]*[】』\]\)）][\s　]*|([0-9０-９]{1,4})(?:[\s　]*[．.、:：\-—][\s　]*|[\s　]+))(\S.*)$")
+    Regex::new(r"^(?:[【『\[\(（〔〖][\s　]*([0-9０-９]{1,4})[\s　]*[】』\]\)）〕〗][\s　]*|([0-9０-９]{1,4})(?:[\s　]*[．.、:：\-—][\s　]*|[\s　]+))(\S.*)$")
         .unwrap()
 });
+/// Standalone Arabic numeral headings ("001", "1", "【01】", "（1）", "- 1 -", "=== 01 ===").
+static BARE_NUMERIC_ONLY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(?:[【『\[\(（〔〖][\s　]*([0-9０-９]{1,4})[\s　]*[】』\]\)）〕〗]|[=\-—–*~～·\s　]*([0-9０-９]{1,4})[．.、:：]?[\s　=\-—–*~～·]*)$")
+        .unwrap()
+});
+/// Chinese numeral chapter headings ("一、标题", "（一）标题", "【十二】标题", "一 标题", or standalone "一", "（二）").
+static CN_NUMERAL_HEADING: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(?:[【『\[\(（〔〖][\s　]*([零〇一二三四五六七八九十百千两]{1,8})[\s　]*[】』\]\)）〕〗](?:[\s　：:．.、·\-—]*(\S.*))?|([零〇一二三四五六七八九十百千两]{1,8})(?:[\s　]*[、．.:：][\s　]*(\S.*)|[\s　]+(\S.*)|$))$")
+        .unwrap()
+});
+/// Roman numeral chapter headings ("I", "IV", "II. The Return", "IX — Ending").
+static ROMAN_HEADING: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^([IVXLC]{1,8})(?:[\s　]*[.\-—–:：][\s　]*(\S.*))?$").unwrap()
+});
+/// Markdown-style headings inside plain `.txt` files ("# 标题", "## 第二节").
+static MARKDOWN_HEADING: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^#{1,3}[\s　]+(\S.*)$").unwrap()
+});
+
+/// Built-in one-tap structural chapter rule presets exposed in 编码和目录 across all platforms.
+pub fn rule_presets() -> Vec<(String, Option<String>)> {
+    vec![
+        (crate::i18n::tr("自动", "Auto"), None),
+        (
+            crate::i18n::tr("第X章", "第X章"),
+            Some(r"^第[\s　]*[0-9０-９零〇一二三四五六七八九十百千万两]+[\s　]*[章回节節卷部篇集幕话話]".into()),
+        ),
+        (
+            crate::i18n::tr("一、/（一）", "一、/(一)"),
+            Some(r"^(?:[（(【\[〔][\s　]*[零〇一二三四五六七八九十百千两]+[\s　]*[）)\]】〕]|[零〇一二三四五六七八九十百千两]+(?:[\s　]*[、.．:：]|[\s　]+|$))".into()),
+        ),
+        (
+            crate::i18n::tr("1. / 001", "1. / 001"),
+            Some(r"^(?:[【『\[（(][\s　]*[0-9０-９]{1,4}[\s　]*[】』\]）)]|[0-9０-９]{1,4}(?:[\s　]*[．.、:：\-—]|[\s　]+|$))".into()),
+        ),
+        (
+            "Chapter".into(),
+            Some(r"(?i)^(?:chapter|ch\.|part|book|volume|vol\.|section|episode|act)\s*(?:[0-9]+|[ivxlcdm]+)\b".into()),
+        ),
+        (
+            crate::i18n::tr("# 标题", "# Heading"),
+            Some(r"^#{1,3}[\s　]+\S".into()),
+        ),
+    ]
+}
 
 /// Strips balanced outer brackets and leading decoration / volume prefixes so headings like
 /// "正文 第1章 …", "【第1章 …】", "☆、第1章 …" or "=== 第1章 … ===" match cleanly.
@@ -321,10 +507,6 @@ pub struct Analysis {
     /// Each chapter's title, length in characters with its parts put back together, and the
     /// section it starts.
     pub outline: Vec<(Option<String>, usize, usize)>,
-    /// The chapter in `outline` that is far longer than the rest: a heading the rule missed.
-    pub long: Option<usize>,
-    /// Why the result may be wrong, to point the reader at 编码和目录.
-    pub doubt: Option<String>,
 }
 
 pub fn analyze(bytes: &[u8], encoding: Option<&'static Encoding>, headings: &Headings) -> Analysis {
@@ -338,34 +520,7 @@ pub fn analyze(bytes: &[u8], encoding: Option<&'static Encoding>, headings: &Hea
             _ => outline.push((ch.title.clone(), n, i)),
         }
     }
-    let long = long_chapter(&outline);
-    let chars = decoded.text.chars().count();
-    let titled = outline.iter().filter(|(t, _, _)| t.is_some()).count();
-    let doubt = if decoded.errors >= 20 || decoded.errors * 1000 > chars {
-        Some(crate::i18n::tr("部分文字无法识别，可能编码不正确", "Some characters weren't recognized; the encoding may be wrong"))
-    } else if chars >= 50_000 && titled <= 1 {
-        Some(crate::i18n::tr("未识别到章节，目录可能不准确", "No chapters were found; the contents may be wrong"))
-    } else {
-        long.map(|_| crate::i18n::tr("存在异常偏长的章节，可能遗漏了分章", "One chapter is unusually long; some chapters may be missing"))
-    };
-    Analysis { decoded, book, outline, long, doubt }
-}
-
-/// A chapter far longer than the usual one, suggesting a heading the rule missed.
-/// Zero-char volume dividers are ignored when taking the median, and normal web-novel big
-/// chapters (~10k chars) don't trigger a false alarm.
-fn long_chapter(outline: &[(Option<String>, usize, usize)]) -> Option<usize> {
-    if outline.len() < 5 {
-        return None;
-    }
-    let mut sizes: Vec<usize> = outline.iter().map(|(_, n, _)| *n).filter(|&n| n > 0).collect();
-    if sizes.len() < 5 {
-        return None;
-    }
-    sizes.sort_unstable();
-    let median = sizes[sizes.len() / 2];
-    let (i, &(_, n, _)) = outline.iter().enumerate().max_by_key(|(_, (_, n, _))| *n)?;
-    ((n >= 18_000 && n >= median * 4) || n >= 80_000).then_some(i)
+    Analysis { decoded, book, outline }
 }
 
 /// Finds the title, author, paragraphs and chapters of a text file.
@@ -376,19 +531,27 @@ pub fn structure(text: &str) -> TextBook {
 pub fn structure_with(text: &str, headings: &Headings) -> TextBook {
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
     let lines: Vec<&str> = text.split('\n').collect();
-    let (title, title_explicit, author, start) = front_matter(&lines, headings);
-    let mut chapters = chapters_from(&lines, start, headings);
+    let (extra_headings, bare_extra_headings) = if headings.0.is_none() {
+        detect_extra_headings(&lines, 0)
+    } else {
+        (HashSet::new(), HashSet::new())
+    };
+    let (title, title_explicit, author, start) = front_matter(&lines, headings, &extra_headings);
+    let language = guess_language(&text);
+    let mut chapters = chapters_from(&lines, start, headings, &extra_headings, &bare_extra_headings, language, true);
     if chapters.len() == 1 && chapters[0].title.is_none() {
         chapters[0].title = title.clone();
     }
-    TextBook { title, title_explicit, author, language: guess_language(&text), chapters }
+    TextBook { title, title_explicit, author, language, chapters }
 }
 
 /// Paragraphs and chapters only, for text whose title is known from elsewhere.
 pub fn chapters(text: &str) -> Vec<Chapter> {
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
     let lines: Vec<&str> = text.split('\n').collect();
-    chapters_from(&lines, 0, &Headings::default())
+    let (extra_headings, bare_extra_headings) = detect_extra_headings(&lines, 0);
+    let language = guess_language(&text);
+    chapters_from(&lines, 0, &Headings::default(), &extra_headings, &bare_extra_headings, language, false)
 }
 
 /// Parses an ASCII or fullwidth decimal integer ("001", "２５０").
@@ -405,6 +568,119 @@ fn parse_digits(s: &str) -> Option<u32> {
         any = true;
     }
     any.then_some(val)
+}
+
+/// Parses a Chinese numeral ("一".."九千九百九十九", or positional "一零一") into 1..=9999.
+fn parse_chinese_numeral(s: &str) -> Option<u32> {
+    let digit = |c: char| -> Option<u32> {
+        match c {
+            '零' | '〇' => Some(0),
+            '一' | '壹' => Some(1),
+            '二' | '两' | '兩' | '贰' | '貳' => Some(2),
+            '三' | '叁' | '參' => Some(3),
+            '四' | '肆' => Some(4),
+            '五' | '伍' => Some(5),
+            '六' | '陆' | '陸' => Some(6),
+            '七' | '柒' => Some(7),
+            '八' | '捌' => Some(8),
+            '九' | '玖' => Some(9),
+            _ => None,
+        }
+    };
+    let unit = |c: char| -> Option<u32> {
+        match c {
+            '十' | '拾' => Some(10),
+            '百' | '佰' => Some(100),
+            '千' | '仟' => Some(1000),
+            _ => None,
+        }
+    };
+    if s.is_empty() {
+        return None;
+    }
+    let has_unit = s.chars().any(|c| unit(c).is_some());
+    if !has_unit {
+        let mut val: u32 = 0;
+        for c in s.chars() {
+            val = val.checked_mul(10)?.checked_add(digit(c)?)?;
+        }
+        return (1..=9999).contains(&val).then_some(val);
+    }
+    let mut total: u32 = 0;
+    let mut current: u32 = 0;
+    let mut has_current = false;
+    let mut last_unit: u32 = u32::MAX;
+    for c in s.chars() {
+        if let Some(d) = digit(c) {
+            if has_current && current > 0 {
+                return None;
+            }
+            current = d;
+            has_current = true;
+        } else if let Some(u) = unit(c) {
+            if u >= last_unit {
+                return None;
+            }
+            let mult = if has_current { current } else { 1 };
+            total = total.checked_add(mult.checked_mul(u)?)?;
+            current = 0;
+            has_current = false;
+            last_unit = u;
+        } else {
+            return None;
+        }
+    }
+    if has_current {
+        total = total.checked_add(current)?;
+    }
+    (1..=9999).contains(&total).then_some(total)
+}
+
+/// Parses a canonical uppercase Roman numeral ("I".."CC", 1..=200). Rejects `D`/`M` and
+/// non-canonical forms so English words like "MIX", "DIM", "CIVIL" never match.
+fn parse_roman_numeral(s: &str) -> Option<u32> {
+    if s.is_empty() || s.len() > 8 {
+        return None;
+    }
+    let val = |b: u8| -> Option<u32> {
+        match b {
+            b'I' => Some(1),
+            b'V' => Some(5),
+            b'X' => Some(10),
+            b'L' => Some(50),
+            b'C' => Some(100),
+            _ => None,
+        }
+    };
+    let bytes = s.as_bytes();
+    let mut total = 0u32;
+    let mut i = 0;
+    while i < bytes.len() {
+        let v = val(bytes[i])?;
+        if i + 1 < bytes.len() {
+            let next = val(bytes[i + 1])?;
+            if v < next {
+                total += next - v;
+                i += 2;
+                continue;
+            }
+        }
+        total += v;
+        i += 1;
+    }
+    if !(1..=200).contains(&total) {
+        return None;
+    }
+    // Canonical check: re-encode and compare.
+    let mut rem = total;
+    let mut canon = String::with_capacity(8);
+    for &(num, sym) in &[(100, "C"), (90, "XC"), (50, "L"), (40, "XL"), (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I")] {
+        while rem >= num {
+            canon.push_str(sym);
+            rem -= num;
+        }
+    }
+    (canon == s).then_some(total)
 }
 
 /// Units after a number that mark a date, quantity or list item rather than a chapter title
@@ -433,84 +709,407 @@ fn bare_numeric_chapter(line: &str) -> Option<u32> {
     Some(num)
 }
 
-/// Detects bare numeric chapter headings ("001 标题", "1. 标题", "251、标题") across the whole
-/// book when the standard auto rule left large unsplit stretches. Short numbered lists in prose
-/// are ignored by requiring sequential numbering separated by real chapter bodies.
-fn detect_numeric_headings(lines: &[&str], start: usize) -> HashSet<usize> {
+fn bare_numeric_only(line: &str) -> Option<u32> {
+    if line.chars().count() > 20 {
+        return None;
+    }
+    let c = BARE_NUMERIC_ONLY.captures(line)?;
+    let num_str = c.get(1).or_else(|| c.get(2))?.as_str();
+    let num = parse_digits(num_str)?;
+    if num == 0 || num > 9999 || (1900..=2100).contains(&num) {
+        return None;
+    }
+    Some(num)
+}
+
+/// Returns `(chapter_number, is_bare_without_title)` for Chinese numeral headings.
+fn chinese_numeral_chapter(line: &str) -> Option<(u32, bool)> {
+    let n = line.chars().count();
+    if n == 0 || n > 50 || line.contains('。') || line.starts_with(['“', '”', '"', '\'']) {
+        return None;
+    }
+    let c = CN_NUMERAL_HEADING.captures(line)?;
+    let num_str = c.get(1).or_else(|| c.get(3))?.as_str();
+    let num = parse_chinese_numeral(num_str)?;
+    let title = c.get(2).or_else(|| c.get(4)).or_else(|| c.get(5)).map(|m| trim(m.as_str()));
+    if let Some(t) = title {
+        if t.is_empty() || t.ends_with(['，', '；', '：', ',', ';', ':']) {
+            return None;
+        }
+        return Some((num, false));
+    }
+    Some((num, true))
+}
+
+/// Returns `(chapter_number, is_bare_without_title)` for Roman numeral headings.
+fn roman_chapter(line: &str) -> Option<(u32, bool)> {
+    let n = line.chars().count();
+    if n == 0 || n > 50 || line.contains('。') || line.starts_with(['“', '”', '"', '\'']) {
+        return None;
+    }
+    let c = ROMAN_HEADING.captures(line)?;
+    let num = parse_roman_numeral(&c[1])?;
+    if let Some(t) = c.get(2).map(|m| trim(m.as_str())) {
+        if t.is_empty() || t.ends_with(['，', '；', '：', ',', ';', ':']) {
+            return None;
+        }
+        return Some((num, false));
+    }
+    Some((num, true))
+}
+
+fn markdown_chapter(line: &str) -> bool {
+    let n = line.chars().count();
+    if !(3..=60).contains(&n) || line.contains('。') {
+        return false;
+    }
+    MARKDOWN_HEADING.captures(line).is_some_and(|c| {
+        let t = trim(&c[1]);
+        !t.is_empty() && !t.ends_with(['，', '；', '：', ',', ';', ':'])
+    })
+}
+
+#[derive(Clone, Copy)]
+struct HeadingCand {
+    line_i: usize,
+    num: Option<u32>,
+    offset: usize,
+    bare: bool,
+}
+
+#[derive(Clone, Copy)]
+struct FamilySpec {
+    numbered: bool,
+    min_median_gap: usize,
+    priority: i64,
+    max_gap_ratio_pct: usize,
+}
+
+struct EvaluatedFamily {
+    accepted: Vec<HeadingCand>,
+    score: i64,
+}
+
+fn evaluate_family(
+    cands: &[HeadingCand],
+    stretch_start: usize,
+    stretch_end: usize,
+    whole_book: bool,
+    spec: FamilySpec,
+) -> Option<EvaluatedFamily> {
+    let stretch_chars = stretch_end.saturating_sub(stretch_start);
+    let min_count = if spec.numbered {
+        if whole_book { 3 } else { 2 }
+    } else if whole_book {
+        3
+    } else {
+        2
+    };
+    if cands.len() < min_count {
+        return None;
+    }
+
+    // Filter out isolated tight inline numbered lists (tiny gap on both sides), while keeping
+    // real chapters spaced apart and preserving leading TOC runs (dropped later by drop_contents_lists).
+    let mut accepted: Vec<HeadingCand> = Vec::with_capacity(cands.len());
+    for (idx, &c) in cands.iter().enumerate() {
+        let prev_gap = idx.checked_sub(1).map(|p| c.offset.saturating_sub(cands[p].offset)).unwrap_or(usize::MAX);
+        let next_gap = cands.get(idx + 1).map(|n| n.offset.saturating_sub(c.offset)).unwrap_or(usize::MAX);
+        if prev_gap >= 150 || next_gap >= 150 {
+            accepted.push(c);
+        }
+    }
+    if accepted.len() < min_count {
+        return None;
+    }
+
+    let mut body_gaps: Vec<usize> = Vec::with_capacity(accepted.len() + 1);
+    let mut sequential = 0usize;
+    let mut transitions = 0usize;
+    for w in accepted.windows(2) {
+        let gap = w[1].offset.saturating_sub(w[0].offset);
+        if gap >= 50 {
+            body_gaps.push(gap);
+        }
+        if let (Some(n0), Some(n1)) = (w[0].num, w[1].num) {
+            transitions += 1;
+            if n1 > n0 && n1 <= n0 + 20 {
+                sequential += 1;
+            }
+        }
+    }
+    // Include the last chapter's body inside the stretch so 2-chapter local splits have 2 real gaps.
+    let tail_gap = stretch_end.saturating_sub(accepted.last().unwrap().offset);
+    if tail_gap >= 50 {
+        body_gaps.push(tail_gap);
+    }
+
+    if body_gaps.len() < min_count {
+        return None;
+    }
+    if spec.numbered {
+        let min_seq = if whole_book { 2 } else { 1 };
+        if sequential < min_seq || sequential * 2 < transitions {
+            return None;
+        }
+    }
+
+    body_gaps.sort_unstable();
+    let median_gap = body_gaps[body_gaps.len() / 2];
+    if median_gap < spec.min_median_gap {
+        return None;
+    }
+
+    // Verify the headings actually break up the stretch meaningfully.
+    let mut max_after = accepted[0].offset.saturating_sub(stretch_start);
+    for w in accepted.windows(2) {
+        max_after = max_after.max(w[1].offset.saturating_sub(w[0].offset));
+    }
+    max_after = max_after.max(tail_gap);
+    if !whole_book && max_after * 100 > stretch_chars * spec.max_gap_ratio_pct {
+        return None;
+    }
+
+    // Score: prefer numbered sequential matches, strong gap reduction, and natural chapter lengths.
+    let reduction = stretch_chars.saturating_sub(max_after) as i64 * 1000 / stretch_chars.max(1) as i64;
+    let seq_bonus = if spec.numbered && transitions > 0 {
+        (sequential as i64 * 400) / transitions as i64
+    } else {
+        0
+    };
+    let size_bonus = if (600..=15_000).contains(&median_gap) { 250 } else { 0 };
+    let score = spec.priority + reduction + seq_bonus + size_bonus;
+    Some(EvaluatedFamily { accepted, score })
+}
+
+/// Multi-family whole-book and local-stretch chapter recovery.
+///
+/// Runs when the standard rule finds no chapters across a book (≥ 3,000 chars), or leaves any
+/// individual stretch unusually long (≥ 12,000 chars and ≥ 3× median, or ≥ 25,000 chars). Each
+/// unsplit stretch is analysed independently so numbered lists inside normal chapters never
+/// interfere with format-switched volumes or extras (e.g. `001`, `一、`, `（一）`, `I`, `# `).
+fn detect_extra_headings(lines: &[&str], start: usize) -> (HashSet<usize>, HashSet<usize>) {
+    let mut non_empty: Vec<(usize, &str, usize)> = Vec::new();
+    let mut std_anchors: Vec<(usize, usize)> = Vec::new(); // (pos in non_empty, char offset)
     let mut total_chars = 0usize;
-    let mut std_count = 0usize;
-    let mut last_std_offset = 0usize;
-    let mut max_std_gap = 0usize;
-    let mut candidates: Vec<(usize, u32, usize)> = Vec::new();
 
     for (i, raw) in lines.iter().enumerate().skip(start) {
         let line = trim(raw);
         if line.is_empty() {
             continue;
         }
-        let len = line.chars().count();
+        let pos = non_empty.len();
         if is_heading(line) {
-            std_count += 1;
-            max_std_gap = max_std_gap.max(total_chars.saturating_sub(last_std_offset));
-            last_std_offset = total_chars;
-        } else if let Some(num) = bare_numeric_chapter(line) {
-            candidates.push((i, num, total_chars));
+            std_anchors.push((pos, total_chars));
         }
-        total_chars += len;
-    }
-    max_std_gap = max_std_gap.max(total_chars.saturating_sub(last_std_offset));
-
-    let needs_fallback = total_chars >= 3_000
-        && (std_count == 0 || total_chars / std_count.max(1) >= 20_000 || max_std_gap >= 40_000);
-    if !needs_fallback || candidates.len() < 5 {
-        return HashSet::new();
+        non_empty.push((i, line, total_chars));
+        total_chars += line.chars().count();
     }
 
-    // Keep candidates that have meaningful spacing (filtering out tight inline numbered lists
-    // while still allowing a leading TOC list which `drop_contents_lists` will remove).
-    let mut body_gaps: Vec<usize> = Vec::with_capacity(candidates.len());
-    let mut sequential = 0usize;
-    for w in candidates.windows(2) {
-        let (_, n0, o0) = w[0];
-        let (_, n1, o1) = w[1];
-        let gap = o1.saturating_sub(o0);
-        if gap >= 50 {
-            body_gaps.push(gap);
-        }
-        if n1 > n0 && n1 <= n0 + 20 {
-            sequential += 1;
-        }
-    }
-    if body_gaps.len() < 4 || sequential < 4 || sequential * 2 < candidates.len().saturating_sub(1) {
-        return HashSet::new();
-    }
-    body_gaps.sort_unstable();
-    let median_gap = body_gaps[body_gaps.len() / 2];
-    if median_gap < 300 {
-        return HashSet::new();
+    if total_chars < 3_000 || non_empty.is_empty() {
+        return (HashSet::new(), HashSet::new());
     }
 
-    // Drop isolated inline numbered-list items (too close to neighbours with tiny gap), while
-    // keeping actual chapters spaced apart (or runs of 3+ empty TOC lines).
-    let mut accepted = HashSet::with_capacity(candidates.len());
-    for (idx, &(line_i, _, off)) in candidates.iter().enumerate() {
-        let prev_gap = idx.checked_sub(1).map(|p| off.saturating_sub(candidates[p].2)).unwrap_or(usize::MAX);
-        let next_gap = candidates.get(idx + 1).map(|n| n.2.saturating_sub(off)).unwrap_or(usize::MAX);
-        if prev_gap >= 150 || next_gap >= 150 {
-            accepted.insert(line_i);
+    // Build stretches between standard headings.
+    let mut stretches: Vec<(usize, usize, usize, usize)> = Vec::new(); // (ne_lo, ne_hi, off_lo, off_hi)
+    if std_anchors.is_empty() {
+        stretches.push((0, non_empty.len(), 0, total_chars));
+    } else {
+        let mut prev_pos = 0usize;
+        let mut prev_off = 0usize;
+        for &(anc_pos, anc_off) in &std_anchors {
+            if anc_pos > prev_pos {
+                stretches.push((prev_pos, anc_pos, prev_off, anc_off));
+            }
+            prev_pos = anc_pos + 1;
+            prev_off = anc_off;
+        }
+        if prev_pos < non_empty.len() {
+            stretches.push((prev_pos, non_empty.len(), prev_off, total_chars));
         }
     }
-    if accepted.len() >= 5 { accepted } else { HashSet::new() }
+
+    let median_std = if std_anchors.len() >= 3 {
+        let mut sizes: Vec<usize> = stretches
+            .iter()
+            .map(|&(_, _, lo, hi)| hi.saturating_sub(lo))
+            .filter(|&n| n > 0)
+            .collect();
+        if sizes.len() >= 3 {
+            sizes.sort_unstable();
+            Some(sizes[sizes.len() / 2])
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    let whole_book = std_anchors.is_empty();
+    let mut extra = HashSet::new();
+    let mut bare_extra = HashSet::new();
+
+    for (ne_lo, ne_hi, off_lo, off_hi) in stretches {
+        let stretch_chars = off_hi.saturating_sub(off_lo);
+        let needs_recovery = if whole_book {
+            stretch_chars >= 3_000
+        } else {
+            stretch_chars >= 12_000 && (median_std.is_some_and(|m| stretch_chars >= m.saturating_mul(3)) || stretch_chars >= 25_000)
+        };
+        if !needs_recovery {
+            continue;
+        }
+
+        let mut arabic_titled = Vec::new();
+        let mut arabic_bare = Vec::new();
+        let mut cn_num = Vec::new();
+        let mut roman = Vec::new();
+        let mut markdown = Vec::new();
+
+        for &(line_i, line, off) in &non_empty[ne_lo..ne_hi] {
+            if let Some(num) = bare_numeric_chapter(line) {
+                arabic_titled.push(HeadingCand { line_i, num: Some(num), offset: off, bare: false });
+            } else if let Some(num) = bare_numeric_only(line) {
+                arabic_bare.push(HeadingCand { line_i, num: Some(num), offset: off, bare: true });
+            }
+            if let Some((num, bare)) = chinese_numeral_chapter(line) {
+                cn_num.push(HeadingCand { line_i, num: Some(num), offset: off, bare });
+            }
+            if let Some((num, bare)) = roman_chapter(line) {
+                roman.push(HeadingCand { line_i, num: Some(num), offset: off, bare });
+            }
+            if markdown_chapter(line) {
+                markdown.push(HeadingCand { line_i, num: None, offset: off, bare: false });
+            }
+        }
+
+        let mut best: Option<EvaluatedFamily> = None;
+        let mut consider = |cand: Option<EvaluatedFamily>| {
+            if let Some(eval) = cand {
+                if best.as_ref().is_none_or(|cur| eval.score > cur.score) {
+                    best = Some(eval);
+                }
+            }
+        };
+
+        consider(evaluate_family(
+            &arabic_titled,
+            off_lo,
+            off_hi,
+            whole_book,
+            FamilySpec { numbered: true, min_median_gap: 300, priority: 500, max_gap_ratio_pct: 75 },
+        ));
+        consider(evaluate_family(
+            &cn_num,
+            off_lo,
+            off_hi,
+            whole_book,
+            FamilySpec { numbered: true, min_median_gap: 350, priority: 480, max_gap_ratio_pct: 75 },
+        ));
+        consider(evaluate_family(
+            &arabic_bare,
+            off_lo,
+            off_hi,
+            whole_book,
+            FamilySpec { numbered: true, min_median_gap: 600, priority: 440, max_gap_ratio_pct: 75 },
+        ));
+        consider(evaluate_family(
+            &roman,
+            off_lo,
+            off_hi,
+            whole_book,
+            FamilySpec { numbered: true, min_median_gap: 600, priority: 420, max_gap_ratio_pct: 75 },
+        ));
+        consider(evaluate_family(
+            &markdown,
+            off_lo,
+            off_hi,
+            whole_book,
+            FamilySpec { numbered: false, min_median_gap: 500, priority: 360, max_gap_ratio_pct: 70 },
+        ));
+
+        if let Some(winner) = best {
+            for c in winner.accepted {
+                extra.insert(c.line_i);
+                if c.bare {
+                    bare_extra.insert(c.line_i);
+                }
+            }
+        }
+    }
+
+    (extra, bare_extra)
 }
 
-fn chapters_from(lines: &[&str], start: usize, headings: &Headings) -> Vec<Chapter> {
+/// Silently segments a long TXT that truly has zero chapter headings into ~10k-char navigable
+/// sections (preferring `* * *` scene breaks) so the book gets a usable TOC automatically.
+fn auto_section_unheaded(chapters: &mut Vec<Chapter>, language: &str) {
+    const MIN_AUTO_CHARS: usize = 20_000;
+    const TARGET_CHARS: usize = 10_000;
+    const MIN_SCENE_BREAK_CHARS: usize = 5_000;
+    const MIN_TAIL_CHARS: usize = 3_000;
+
+    if chapters.len() != 1 || chapters[0].title.is_some() {
+        return;
+    }
+    let total: usize = chapters[0].paragraphs.iter().map(|p| p.chars().count()).sum();
+    if total < MIN_AUTO_CHARS {
+        return;
+    }
+
+    let cjk = matches!(language, "zh" | "ja");
+    let make_title = |n: usize| -> String {
+        if cjk { format!("第 {n} 节") } else { format!("Section {n}") }
+    };
+
+    let paras = std::mem::take(&mut chapters[0].paragraphs);
+    let mut out: Vec<Chapter> = Vec::new();
+    let mut cur: Vec<String> = Vec::new();
+    let mut cur_chars = 0usize;
+    let mut consumed = 0usize;
+
+    for p in paras {
+        let n = p.chars().count();
+        let remaining = total.saturating_sub(consumed + n);
+        if p == SCENE_BREAK && cur_chars >= MIN_SCENE_BREAK_CHARS && remaining >= MIN_TAIL_CHARS {
+            out.push(Chapter { title: Some(make_title(out.len() + 1)), paragraphs: std::mem::take(&mut cur), continued: false });
+            cur_chars = 0;
+            consumed += n;
+            continue;
+        }
+        cur.push(p);
+        cur_chars += n;
+        consumed += n;
+        if cur_chars >= TARGET_CHARS && remaining >= MIN_TAIL_CHARS {
+            out.push(Chapter { title: Some(make_title(out.len() + 1)), paragraphs: std::mem::take(&mut cur), continued: false });
+            cur_chars = 0;
+        }
+    }
+    if !cur.is_empty() {
+        out.push(Chapter { title: Some(make_title(out.len() + 1)), paragraphs: cur, continued: false });
+    }
+    if out.len() >= 2 {
+        *chapters = out;
+    } else if let Some(only) = out.into_iter().next() {
+        chapters[0].paragraphs = only.paragraphs;
+    }
+}
+
+fn chapters_from(
+    lines: &[&str],
+    start: usize,
+    headings: &Headings,
+    extra_headings: &HashSet<usize>,
+    bare_extra_headings: &HashSet<usize>,
+    language: &str,
+    auto_section: bool,
+) -> Vec<Chapter> {
     let layout = Layout::of(lines);
-    let extra_headings = if headings.0.is_none() { detect_numeric_headings(lines, start) } else { HashSet::new() };
 
     let mut chapters = vec![Chapter::default()];
     let mut para: Option<String> = None;
     let mut prev_full = false;
-    // The chapter just started with a bare "第一章"; its name may follow on its own line.
+    // The chapter just started with a bare "第一章" / "01" / "（一）"; its name may follow on its own line.
     let mut bare_heading = false;
 
     fn end_para(para: &mut Option<String>, chapters: &mut [Chapter]) {
@@ -533,7 +1132,11 @@ fn chapters_from(lines: &[&str], start: usize, headings: &Headings) -> Vec<Chapt
             // Text that ran on into the heading line continues on the next line.
             prev_full = rest.is_some();
             para = rest;
-            bare_heading = !extra_headings.contains(&i) && headings.is_bare(line);
+            bare_heading = if extra_headings.contains(&i) {
+                bare_extra_headings.contains(&i)
+            } else {
+                headings.is_bare(line)
+            };
             continue;
         }
         if let Some(starting) = is_gutenberg_marker(line) {
@@ -564,7 +1167,11 @@ fn chapters_from(lines: &[&str], start: usize, headings: &Headings) -> Vec<Chapt
             // The name stands alone: the text starts after a blank or a new indented paragraph.
             let stands_alone = lines.get(i + 1).is_none_or(|next| {
                 let t = trim(next);
-                t.is_empty() || is_decoration(t) || headings.is(t) || indent(next) > layout.base_indent
+                t.is_empty()
+                    || is_decoration(t)
+                    || headings.is(t)
+                    || extra_headings.contains(&(i + 1))
+                    || indent(next) > layout.base_indent
             });
             let ends_sentence = line.ends_with(['。', '！', '？', '，', '；', '：', '.', '!', '?', ',', ';', ':']);
             if para.is_none() && (stands_alone || is_couplet(line)) && width(line) <= 60 && !ends_sentence {
@@ -608,6 +1215,9 @@ fn chapters_from(lines: &[&str], start: usize, headings: &Headings) -> Vec<Chapt
         }
     }
     drop_contents_lists(&mut chapters);
+    if auto_section && headings.0.is_none() {
+        auto_section_unheaded(&mut chapters, language);
+    }
     chapters.into_iter().flat_map(split_long).collect()
 }
 
@@ -786,15 +1396,16 @@ pub fn parse_title_author(raw: &str) -> Option<(String, Option<String>)> {
 /// Title and author: labelled lines near the top ("书名：…", Gutenberg's "Title: …"), combined
 /// web-novel headers ("《书名》作者：…", "『书名/作者:…』"), or a clean short first line followed by
 /// a short name. Returns the index of the first line after them.
-fn front_matter(lines: &[&str], headings: &Headings) -> (Option<String>, bool, Option<String>, usize) {
+fn front_matter(lines: &[&str], headings: &Headings, extra_headings: &HashSet<usize>) -> (Option<String>, bool, Option<String>, usize) {
     let mut title = None;
     let mut title_explicit = false;
     let mut author = None;
-    for line in lines.iter().take(100).map(|l| trim(l)) {
+    for (i, raw) in lines.iter().enumerate().take(100) {
+        let line = trim(raw);
         if line.is_empty() {
             continue;
         }
-        if headings.is(line) {
+        if headings.is(line) || extra_headings.contains(&i) {
             break;
         }
         if let Some((t, a)) = parse_title_author(line) {
@@ -833,6 +1444,7 @@ fn front_matter(lines: &[&str], headings: &Headings) -> (Option<String>, bool, O
         } else if seen == 1
             && title.is_none()
             && !headings.is(line)
+            && !extra_headings.contains(&i)
             && !looks_like_junk_title(line)
             && line.chars().count() <= 30
             && !line.ends_with(['。', '！', '？', '，', '；', '.', '!', '?', ',', ';'])
@@ -840,7 +1452,7 @@ fn front_matter(lines: &[&str], headings: &Headings) -> (Option<String>, bool, O
             title_explicit = strip_matching_pair(line, '《', '》').is_some();
             title = Some(strip_book_marks(line).to_string());
             true
-        } else if seen == 2 && start > 0 && author.is_none() && !headings.is(line) {
+        } else if seen == 2 && start > 0 && author.is_none() && !headings.is(line) && !extra_headings.contains(&i) {
             let name = line.strip_prefix("by ").or_else(|| line.strip_prefix("By ")).unwrap_or(line);
             let is_name = looks_like_name(name) || (name.len() < line.len() && name.len() <= 40);
             if is_name {
@@ -1203,17 +1815,92 @@ mod tests {
     }
 
     #[test]
-    fn long_chapter_ignores_volume_headers_and_normal_ten_thousand_char_chapters() {
-        let mut outline = vec![(Some("第一卷".into()), 0, 0)];
-        for i in 1..=20 {
-            outline.push((Some(format!("第{i}章")), 4_000, i));
+    fn utf8_with_isolated_corrupt_byte_is_not_misdecoded_as_gbk() {
+        let body = "第一章 风起\n　　夜色深沉，窗外细雨绵绵，灯光在潮湿的石板路上映出微弱的光晕。\n\n".repeat(40);
+        let mut bytes = body.into_bytes();
+        // Inject two isolated invalid UTF-8 bytes in the middle.
+        bytes.splice(200..200, [0x80, 0xFF]);
+        let decoded = decode_as(&bytes, None);
+        assert_eq!(decoded.encoding, encoding_rs::UTF_8);
+        assert!(decoded.text.contains("第一章 风起"));
+        assert!(decoded.text.contains("夜色深沉，窗外细雨绵绵"));
+        assert_eq!(decoded.errors, 2);
+    }
+
+    #[test]
+    fn bomless_utf16_is_detected() {
+        let text = "Chapter 1 Start\nIt was a bright cold day in April, and the clocks were striking thirteen.\n";
+        let mut le = Vec::new();
+        for u in text.encode_utf16() {
+            le.extend_from_slice(&u.to_le_bytes());
         }
-        // A single 10,487-char chapter in a 4,000-char median novel is normal, not missing headings.
-        outline.push((Some("第21章".into()), 10_487, 21));
-        assert_eq!(long_chapter(&outline), None);
-        // A 25,000-char stretch (> 4x median) is flagged.
-        outline.push((Some("第22章".into()), 25_000, 22));
-        assert_eq!(long_chapter(&outline), Some(22));
+        let dec = decode_as(&le, None);
+        assert_eq!(dec.encoding, encoding_rs::UTF_16LE);
+        assert_eq!(dec.errors, 0);
+        assert!(dec.text.starts_with("Chapter 1 Start"));
+    }
+
+    #[test]
+    fn chinese_numeral_and_bare_numeric_novels_split_cleanly() {
+        let para = "　　长街尽头的路灯亮了一整夜，风掠过屋檐发出轻微的响声，行人早已散去，只剩下远处隐约传来的钟声。".repeat(20);
+        // Chinese numerals: 一、/（一）
+        let mut cn = String::from("测试集\n\n");
+        for label in ["一、初遇", "二、同行", "三、别离", "四、重逢"] {
+            cn.push_str(&format!("{label}\n{para}\n\n"));
+        }
+        let book = structure(&cn);
+        assert_eq!(book.chapters.len(), 4, "{:?}", book.chapters.iter().map(|c| &c.title).collect::<Vec<_>>());
+        assert_eq!(book.chapters[0].title.as_deref(), Some("一、初遇"));
+        assert_eq!(book.chapters[3].title.as_deref(), Some("四、重逢"));
+
+        // Standalone bare numbers with titles on the next line ("01\n\n星光之下")
+        let mut bare = String::new();
+        for (n, name) in [(1, "启程"), (2, "迷雾"), (3, "破晓"), (4, "归途")] {
+            bare.push_str(&format!("{n:02}\n\n{name}\n\n{para}\n\n"));
+        }
+        let book2 = structure(&bare);
+        assert_eq!(book2.chapters.len(), 4, "{:?}", book2.chapters.iter().map(|c| &c.title).collect::<Vec<_>>());
+        assert_eq!(book2.chapters[0].title.as_deref(), Some("01 启程"));
+        assert_eq!(book2.chapters[3].title.as_deref(), Some("04 归途"));
+    }
+
+    #[test]
+    fn local_stretch_recovery_splits_format_switched_chapters() {
+        // First 6 chapters use 第X章 (~3,000 chars each); then extras switch to （一）..（六）
+        // creating an ~18,000-char unsplit stretch that local recovery splits automatically.
+        let para = "　　山谷里起了一阵薄雾，溪水顺着青石板缓缓流过，远处传来了清脆的鸟鸣声。".repeat(85);
+        let mut novel = String::new();
+        for i in 1..=6 {
+            novel.push_str(&format!("第{i}章 正篇\n{para}\n\n"));
+        }
+        for label in ["（一）雪夜", "（二）初晴", "（三）旧信", "（四）远行", "（五）重逢", "（六）终曲"] {
+            novel.push_str(&format!("{label}\n{para}\n\n"));
+        }
+        let book = structure(&novel);
+        assert_eq!(book.chapters.len(), 12, "{:?}", book.chapters.iter().map(|c| &c.title).collect::<Vec<_>>());
+        assert_eq!(book.chapters[6].title.as_deref(), Some("（一）雪夜"));
+        assert_eq!(book.chapters[11].title.as_deref(), Some("（六）终曲"));
+    }
+
+    #[test]
+    fn unheaded_long_txt_auto_sections_at_scene_breaks() {
+        let block = "　　这是一段没有任何章节标题的纯文本正文内容，用于验证无标题长文本会自动按场景分隔或段落切节。".repeat(160);
+        let text = format!("{block}\n* * *\n{block}\n* * *\n{block}\n* * *\n{block}\n");
+        let book = structure(&text);
+        assert_eq!(book.chapters.len(), 4, "{:?}", book.chapters.iter().map(|c| &c.title).collect::<Vec<_>>());
+        assert_eq!(book.chapters[0].title.as_deref(), Some("第 1 节"));
+        assert_eq!(book.chapters[3].title.as_deref(), Some("第 4 节"));
+        assert!(book.chapters.iter().all(|c| !c.continued));
+    }
+
+    #[test]
+    fn rule_presets_all_compile() {
+        let presets = rule_presets();
+        assert!(presets.len() >= 5);
+        assert!(presets[0].1.is_none());
+        for (_, pat) in &presets {
+            assert!(Headings::rule(pat.as_deref()).is_ok(), "invalid preset: {pat:?}");
+        }
     }
 
     #[test]

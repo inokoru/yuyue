@@ -1112,21 +1112,8 @@ public static class BookToolsDialogs
         {
             string? r = string.IsNullOrWhiteSpace(ruleText) ? null : ruleText.Trim();
             return !string.Equals(selectedEnc, applied.Encoding, StringComparison.OrdinalIgnoreCase)
-                || !string.Equals(r, applied.Rule, StringComparison.Ordinal);
-        }
-
-        static string FormatWan(uint n)
-        {
-            double w = n / 10_000.0;
-            int tenths = (int)Math.Round(w * 10.0);
-            return (w >= 2.0 || tenths % 10 == 0) ? $"{(int)Math.Round(w)} 万" : $"{tenths / 10}.{tenths % 10} 万";
-        }
-
-        static string FormatRoughly(uint n)
-        {
-            if (n >= 10_000) return FormatWan(n);
-            if (n >= 1_000) return $"{(int)Math.Round(n / 1_000.0)} 千";
-            return $"{(int)Math.Round(n / 100.0) * 100} ";
+                || !string.Equals(r, applied.Rule, StringComparison.Ordinal)
+                || currentLayout?.Outdated == true;
         }
 
         static string FormatBytesShort(ulong b)
@@ -1193,6 +1180,14 @@ public static class BookToolsDialogs
         var chapTrailTb = new TextBlock { FontSize = 11.5, Foreground = ThemeHelper.Brush(p.T3), HorizontalAlignment = HorizontalAlignment.Right };
         var previewCardHost = new StackPanel { Spacing = 4 };
         var unreadableTb = new TextBlock { FontSize = 11, Foreground = ThemeHelper.Brush(p.Danger), Visibility = Visibility.Collapsed };
+        var presetsHost = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        var presetsScroll = new ScrollViewer
+        {
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Content = presetsHost,
+            Visibility = Visibility.Collapsed,
+        };
         var chaptersHost = new StackPanel { Spacing = 0 };
         var resetRuleBtn = new Button
         {
@@ -1205,7 +1200,6 @@ public static class BookToolsDialogs
             Content = "恢复自动识别",
             Visibility = Visibility.Collapsed,
         };
-        var warningHost = new ContentControl();
         StackPanel? mainView = null;
 
         ruleBox.TextChanged += (_, _) =>
@@ -1222,7 +1216,7 @@ public static class BookToolsDialogs
             RefreshLayout(debounce: false);
         };
 
-        Grid MakeChapterRow(TxtChapter c, bool isLong)
+        FrameworkElement MakeChapterRow(TxtChapter c)
         {
             var g = new Grid { Height = 32, Padding = new Thickness(12, 0, 12, 0), ColumnSpacing = 8 };
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -1242,12 +1236,31 @@ public static class BookToolsDialogs
                 Text = $"{c.Chars:N0} 字",
                 FontFamily = new FontFamily(YYFontFamily.Mono.WindowsFamily()),
                 FontSize = 11,
-                FontWeight = isLong ? FontWeights.SemiBold : FontWeights.Normal,
-                Foreground = ThemeHelper.Brush(isLong ? p.Warn : p.T3),
+                Foreground = ThemeHelper.Brush(p.T3),
                 VerticalAlignment = VerticalAlignment.Center,
             };
             Grid.SetColumn(charsTb, 1);
             g.Children.Add(charsTb);
+            if (onJumpToSection is not null && !IsChoiceChanged())
+            {
+                uint targetSec = c.Section;
+                var btn = new Button
+                {
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                    Padding = new Thickness(0),
+                    Background = new SolidColorBrush(Colors.Transparent),
+                    BorderThickness = new Thickness(0),
+                    UseSystemFocusVisuals = false,
+                    Content = g,
+                };
+                btn.Click += (_, _) =>
+                {
+                    pendingJumpSection = targetSec;
+                    dlgRef?.Hide();
+                };
+                return btn;
+            }
             return g;
         }
 
@@ -1264,11 +1277,10 @@ public static class BookToolsDialogs
             }, dark, titleSize: 18));
 
             var allStack = new StackPanel { Spacing = 0 };
-            int? longIdx = currentLayout.Long is uint l ? (int)l : null;
             for (int i = 0; i < currentLayout.Chapters.Length; i++)
             {
                 if (i > 0) allStack.Children.Add(new Border { Height = 0.5, Background = ThemeHelper.Brush(p.Line), Margin = new Thickness(12, 0, 12, 0) });
-                allStack.Children.Add(MakeChapterRow(currentLayout.Chapters[i], longIdx == i));
+                allStack.Children.Add(MakeChapterRow(currentLayout.Chapters[i]));
             }
             sp.Children.Add(new ScrollViewer
             {
@@ -1374,7 +1386,46 @@ public static class BookToolsDialogs
                 unreadableTb.Visibility = Visibility.Collapsed;
             }
 
-            // Chapters list (first 3 + 全部 N 章 / long jump)
+            // One-tap structural rule presets
+            presetsHost.Children.Clear();
+            string? activeRule = string.IsNullOrWhiteSpace(ruleText) ? null : ruleText.Trim();
+            if (currentLayout is not null && currentLayout.Presets.Length > 0)
+            {
+                foreach (var preset in currentLayout.Presets)
+                {
+                    bool on = string.Equals(preset.Pattern, activeRule, StringComparison.Ordinal);
+                    var chip = new Button
+                    {
+                        Content = L10n.Skip(new TextBlock { Text = preset.Label, FontSize = 11.5 }),
+                        Height = 26,
+                        MinHeight = 26,
+                        Padding = new Thickness(10, 0, 10, 0),
+                        CornerRadius = new CornerRadius(13),
+                        Background = ThemeHelper.Brush(on ? tint.AccentSoft : p.Card),
+                        Foreground = ThemeHelper.Brush(on ? tint.Accent : p.T2),
+                        BorderBrush = ThemeHelper.Brush(on ? tint.Accent : p.Line),
+                        BorderThickness = new Thickness(0.75),
+                        FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal,
+                        UseSystemFocusVisuals = false,
+                    };
+                    string? targetPattern = preset.Pattern;
+                    chip.Click += (_, _) =>
+                    {
+                        ruleText = targetPattern ?? "";
+                        ruleBox.Text = ruleText;
+                        resetRuleBtn.Visibility = !string.IsNullOrWhiteSpace(ruleText) ? Visibility.Visible : Visibility.Collapsed;
+                        RefreshLayout(debounce: false);
+                    };
+                    presetsHost.Children.Add(chip);
+                }
+                presetsScroll.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                presetsScroll.Visibility = Visibility.Collapsed;
+            }
+
+            // Chapters list (first 3 + 全部 N 章)
             chaptersHost.Children.Clear();
             if (!string.IsNullOrEmpty(currentLayout?.Error))
             {
@@ -1389,123 +1440,31 @@ public static class BookToolsDialogs
             }
             else if (currentLayout is not null)
             {
-                int? longIdx = currentLayout.Long is uint l ? (int)l : null;
                 int shown = Math.Min(3, currentLayout.Chapters.Length);
                 for (int i = 0; i < shown; i++)
                 {
                     if (i > 0) chaptersHost.Children.Add(new Border { Height = 0.5, Background = ThemeHelper.Brush(p.Line), Margin = new Thickness(12, 0, 12, 0) });
-                    chaptersHost.Children.Add(MakeChapterRow(currentLayout.Chapters[i], longIdx == i));
+                    chaptersHost.Children.Add(MakeChapterRow(currentLayout.Chapters[i]));
                 }
 
                 if (currentLayout.Chapters.Length > 3)
                 {
                     chaptersHost.Children.Add(new Border { Height = 0.5, Background = ThemeHelper.Brush(p.Line), Margin = new Thickness(12, 0, 12, 0) });
-                    if (longIdx is int li && li >= 3 && li < currentLayout.Chapters.Length)
+                    var allBtn = new Button
                     {
-                        var dotsBtn = new Button
-                        {
-                            HorizontalAlignment = HorizontalAlignment.Stretch,
-                            Height = 24,
-                            Background = new SolidColorBrush(Colors.Transparent),
-                            BorderThickness = new Thickness(0),
-                            Content = new TextBlock { Text = $"⋯ 全部 {currentLayout.Chapters.Length} 章 ›", FontSize = 11, Foreground = ThemeHelper.Brush(p.T3), HorizontalAlignment = HorizontalAlignment.Center },
-                        };
-                        dotsBtn.Click += (_, _) => { showAllChapters = true; RenderAllChaptersView(); };
-                        chaptersHost.Children.Add(dotsBtn);
-                        chaptersHost.Children.Add(new Border { Height = 0.5, Background = ThemeHelper.Brush(p.Line), Margin = new Thickness(12, 0, 12, 0) });
-                        chaptersHost.Children.Add(MakeChapterRow(currentLayout.Chapters[li], isLong: true));
-                    }
-                    else
-                    {
-                        var allBtn = new Button
-                        {
-                            HorizontalAlignment = HorizontalAlignment.Stretch,
-                            HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                            Padding = new Thickness(12, 8, 12, 8),
-                            Background = new SolidColorBrush(Colors.Transparent),
-                            BorderThickness = new Thickness(0),
-                        };
-                        var ag = new Grid();
-                        ag.Children.Add(new TextBlock { Text = $"全部 {currentLayout.Chapters.Length} 章", FontSize = 12, Foreground = ThemeHelper.Brush(p.T1) });
-                        ag.Children.Add(new TextBlock { Text = "›", FontSize = 13, Foreground = ThemeHelper.Brush(p.T3), HorizontalAlignment = HorizontalAlignment.Right });
-                        allBtn.Content = ag;
-                        allBtn.Click += (_, _) => { showAllChapters = true; RenderAllChaptersView(); };
-                        chaptersHost.Children.Add(allBtn);
-                    }
-                }
-            }
-
-            // Long-chapter anomaly warning card (1:1 TxtLayout.swift:266-310)
-            warningHost.Content = null;
-            if (currentLayout is not null && currentLayout.Long is uint lu && lu < currentLayout.Chapters.Length)
-            {
-                int li = (int)lu;
-                var c = currentLayout.Chapters[li];
-                int n = li + (currentLayout.Chapters.FirstOrDefault()?.Title == "开头" ? 0 : 1);
-                bool hasNext = li + 1 < currentLayout.Chapters.Length;
-                var sortedSizes = currentLayout.Chapters.Select(x => x.Chars).OrderBy(x => x).ToArray();
-                uint usual = sortedSizes[sortedSizes.Length / 2];
-
-                var wStack = new StackPanel { Spacing = 4 };
-                wStack.Children.Add(new TextBlock
-                {
-                    Text = hasNext
-                        ? $"⚠ 第 {n} 与 {n + 1} 章之间约有 {FormatWan(c.Chars)}字，可能遗漏了分章"
-                        : $"⚠ 第 {n} 章之后约有 {FormatWan(c.Chars)}字，可能遗漏了分章",
-                    FontSize = 11.5,
-                    FontWeight = FontWeights.SemiBold,
-                    Foreground = ThemeHelper.Brush(p.T1),
-                    TextWrapping = TextWrapping.Wrap,
-                });
-                wStack.Children.Add(new TextBlock
-                {
-                    Text = $"其他章节平均约 {FormatRoughly(usual)}字，此处可能因标题格式不同未能自动识别分章。",
-                    FontSize = 11,
-                    Foreground = ThemeHelper.Brush(p.T2),
-                    TextWrapping = TextWrapping.Wrap,
-                });
-
-                if (onJumpToSection is not null && !IsChoiceChanged())
-                {
-                    uint targetSec = c.Section;
-                    var goBtn = new Button
-                    {
-                        Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
-                        Content = $"查看第 {n} 章",
-                        Height = 26,
-                        MinHeight = 26,
-                        FontSize = 11.5,
-                        Margin = new Thickness(0, 4, 0, 0),
+                        HorizontalAlignment = HorizontalAlignment.Stretch,
+                        HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                        Padding = new Thickness(12, 8, 12, 8),
+                        Background = new SolidColorBrush(Colors.Transparent),
+                        BorderThickness = new Thickness(0),
                     };
-                    goBtn.Click += (_, _) =>
-                    {
-                        pendingJumpSection = targetSec;
-                        dlgRef?.Hide();
-                    };
-                    wStack.Children.Add(goBtn);
+                    var ag = new Grid();
+                    ag.Children.Add(new TextBlock { Text = $"全部 {currentLayout.Chapters.Length} 章", FontSize = 12, Foreground = ThemeHelper.Brush(p.T1) });
+                    ag.Children.Add(new TextBlock { Text = "›", FontSize = 13, Foreground = ThemeHelper.Brush(p.T3), HorizontalAlignment = HorizontalAlignment.Right });
+                    allBtn.Content = ag;
+                    allBtn.Click += (_, _) => { showAllChapters = true; RenderAllChaptersView(); };
+                    chaptersHost.Children.Add(allBtn);
                 }
-                else if (onJumpToSection is not null)
-                {
-                    wStack.Children.Add(new TextBlock { Text = "保存后可跳转查看该章节", FontSize = 10.5, Foreground = ThemeHelper.Brush(p.T3) });
-                }
-
-                warningHost.Content = new Border
-                {
-                    CornerRadius = new CornerRadius(12),
-                    Background = ThemeHelper.Brush(Color.FromArgb(28, p.Warn.R, p.Warn.G, p.Warn.B)),
-                    Padding = new Thickness(12, 10, 12, 10),
-                    Child = wStack,
-                };
-            }
-            else if (!string.IsNullOrEmpty(currentLayout?.Doubt) && currentLayout.Unreadable == 0)
-            {
-                warningHost.Content = new TextBlock
-                {
-                    Text = $"⚠ {currentLayout.Doubt}",
-                    FontSize = 11,
-                    Foreground = ThemeHelper.Brush(p.Warn),
-                    TextWrapping = TextWrapping.Wrap,
-                };
             }
         }
 
@@ -1550,6 +1509,7 @@ public static class BookToolsDialogs
             chapHead.Children.Add(new TextBlock { Text = "目录", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = ThemeHelper.Brush(p.T2) });
             chapHead.Children.Add(chapTrailTb);
             sp.Children.Add(chapHead);
+            sp.Children.Add(presetsScroll);
 
             var chapCard = new StackPanel { Spacing = 0 };
             var ruleRow = new Grid { Padding = new Thickness(14, 6, 12, 6), ColumnSpacing = 10, MinHeight = 38 };
@@ -1588,7 +1548,6 @@ public static class BookToolsDialogs
             ruleResetRow.Children.Add(resetRuleBtn);
             ruleResetRow.Children.Add(repaginateBtn);
             sp.Children.Add(ruleResetRow);
-            sp.Children.Add(warningHost);
 
             var workingRow = new StackPanel
             {
@@ -1633,6 +1592,7 @@ public static class BookToolsDialogs
                 if (saveSheetBtn is not null) saveSheetBtn.IsEnabled = !busy && string.IsNullOrEmpty(currentLayout?.Error);
                 ruleBox.IsEnabled = !busy;
                 encHost.IsHitTestVisible = !busy;
+                presetsScroll.IsHitTestVisible = !busy;
                 resetRuleBtn.IsEnabled = !busy;
                 repaginateBtn.IsEnabled = !busy;
             }

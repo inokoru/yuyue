@@ -268,8 +268,6 @@ final class ReaderModel {
     @ObservationIgnored nonisolated(unsafe) private var dramaObserver: NSObjectProtocol?
     /// 编码和目录, for a TXT.
     var txtShown = false
-    /// Why the TXT may have been read wrong, for the hint that leads to 编码和目录.
-    var txtDoubt: String?
     var failure: String?
     let openBlocked: BlockedBook?
     let player: Player?
@@ -496,10 +494,6 @@ final class ReaderModel {
         applyImmersive()
         loadNotes()
         setUpForeign()
-        if detail?.summary.format == .txt, let doubt = (try? core.txtDoubt(bookId: bookID)) ?? nil,
-           UserDefaults.standard.string(forKey: Self.doubtKey(bookID)) != doubt {
-            txtDoubt = doubt
-        }
         bubbles = DramaSynth.temporarilyUnavailable ? false : ((try? core.bookBubbles(bookId: bookID)) ?? false)
         pager.bubbles = bubbles
         castObserver = NotificationCenter.default.addObserver(forName: CastContext.changed, object: nil, queue: .main) { [weak self] _ in
@@ -992,14 +986,6 @@ final class ReaderModel {
         castObserver.map(NotificationCenter.default.removeObserver)
         dramaObserver.map(NotificationCenter.default.removeObserver)
         terminationObserver.map(NotificationCenter.default.removeObserver)
-    }
-
-    private static func doubtKey(_ bookID: String) -> String { "txtDoubtDismissed.\(bookID)" }
-
-    /// 不用了 on the hint: it doesn't come back for the same doubt.
-    func dismissDoubt() {
-        if let txtDoubt { UserDefaults.standard.set(txtDoubt, forKey: Self.doubtKey(bookID)) }
-        txtDoubt = nil
     }
 
     /// Before the book is built again (编码和目录): where the reader is gets written in the old

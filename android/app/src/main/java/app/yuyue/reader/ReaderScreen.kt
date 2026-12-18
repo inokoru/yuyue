@@ -557,7 +557,10 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
                 model.pendingColorRuleDraft = null
             }
         }
-        if (model.txtShown) TxtLayoutSheet(library, bookID, model.detail?.summary?.title ?: "", rebuilt = {
+        if (model.txtShown) TxtLayoutSheet(library, bookID, model.detail?.summary?.title ?: "", jump = { section ->
+            model.txtShown = false
+            model.jump(section, 0)
+        }, rebuilt = {
             // The book was built again: closed and opened afresh, at the place the core carried over.
             model.txtShown = false
             close()
@@ -948,31 +951,6 @@ private fun Chrome(
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(Icons.close, t("保持当前位置"), tint = paper.ink.copy(alpha = 0.5f), modifier = Modifier.size(11.dp))
-                    }
-                }
-            } }
-            val doubt = model.txtDoubt?.takeIf { back == null && pillsAllowed }
-            var lastDoubt by remember { mutableStateOf(doubt) }
-            if (doubt != null) lastDoubt = doubt
-            AnimatedVisibility(doubt != null, enter = YYMotion.barIn(false, reduce), exit = YYMotion.barOut(false, reduce)) { lastDoubt?.let { message ->
-                Row(
-                    Modifier.padding(bottom = if (bottomMode == BottomBarMode.Footer) 10.dp else 8.dp).glass(paper, haze),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(
-                        Modifier.clickable { model.txtShown = true }.padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Icon(Icons.warning, null, tint = YY.c.warn, modifier = Modifier.size(14.dp))
-                        Text(message, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = paper.ink, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                        Text(t("查看详情"), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = paper.ink.copy(alpha = 0.6f))
-                    }
-                    Box(
-                        Modifier.size(width = 32.dp, height = 34.dp).clickable { model.dismissDoubt() },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(Icons.close, t("不再提示"), tint = paper.ink.copy(alpha = 0.5f), modifier = Modifier.size(11.dp))
                     }
                 }
             } }

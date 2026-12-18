@@ -33,6 +33,13 @@ pub struct TxtChapter {
     pub section: u32,
 }
 
+/// A built-in one-tap structural chapter rule preset shown in 编码和目录.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct TxtRulePreset {
+    pub label: String,
+    pub pattern: Option<String>,
+}
+
 /// What the file looks like read with one choice.
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct TxtLayout {
@@ -44,6 +51,8 @@ pub struct TxtLayout {
     pub encoding: String,
     /// The rule the importer uses when none is written.
     pub default_rule: String,
+    /// Built-in one-tap structural rule presets (first item is Auto with `pattern: None`).
+    pub presets: Vec<TxtRulePreset>,
     /// The start of the first chapter, to see at once whether it reads: its title and first
     /// paragraphs.
     pub preview_title: Option<String>,
@@ -51,10 +60,9 @@ pub struct TxtLayout {
     /// Bytes that aren't text in this encoding.
     pub unreadable: u32,
     pub chapters: Vec<TxtChapter>,
-    /// The chapter in `chapters` far longer than the others: a heading the rule missed.
-    pub long: Option<u32>,
-    /// Why the result may be wrong.
-    pub doubt: Option<String>,
+    /// True when applying this layout would update the book's built sections (for example after
+    /// an importer upgrade, even when `choice` equals the previously saved choice).
+    pub outdated: bool,
     /// The rule doesn't compile; nothing else is filled in.
     pub error: Option<String>,
 }
@@ -79,17 +87,21 @@ impl YuyueCore {
         let bytes = crate::book::read_original_bytes(&dir, crate::book::Format::Txt)?;
         let detected = txt::encoding_name(txt::decode_as(&bytes, None).encoding);
         let encoding = encoding(&choice)?;
+        let presets = txt::rule_presets()
+            .into_iter()
+            .map(|(label, pattern)| TxtRulePreset { label, pattern })
+            .collect();
         let mut layout = TxtLayout {
             size: bytes.len() as u64,
             detected,
             encoding: String::new(),
             default_rule: txt::DEFAULT_RULE.into(),
+            presets,
             preview_title: None,
             preview: Vec::new(),
             unreadable: 0,
             chapters: Vec::new(),
-            long: None,
-            doubt: None,
+            outdated: false,
             error: None,
         };
         let headings = match txt::Headings::rule(choice.rule.as_deref()) {
@@ -111,15 +123,10 @@ impl YuyueCore {
             .iter()
             .map(|(t, n, s)| TxtChapter { title: t.clone().unwrap_or_else(|| crate::i18n::tr("开头", "Beginning")), chars: *n as u32, section: *s as u32 })
             .collect();
-        layout.long = a.long.map(|i| i as u32);
-        layout.doubt = a.doubt;
+        if let Ok(current) = self.manifest_on_disk(&book_id) {
+            layout.outdated = !layout_matches_manifest(&current, &a.book.chapters);
+        }
         Ok(layout)
-    }
-
-    /// Why the way a TXT was read may be wrong, for a hint on its page; none when it looks fine.
-    pub fn txt_doubt(&self, book_id: String) -> Result<Option<String>> {
-        let dir = self.txt_dir(&book_id)?;
-        Ok(book::txt_options(&dir).doubt)
     }
 
     /// Reads the TXT with a choice from now on, on every device. Highlights, bookmarks and
@@ -127,11 +134,17 @@ impl YuyueCore {
     pub fn set_txt_choice(&self, book_id: String, choice: TxtChoice) -> Result<BookSummary> {
         let dir = self.txt_dir(&book_id)?;
         let choice = normalized(choice);
-        encoding(&choice)?;
-        txt::Headings::rule(choice.rule.as_deref()).map_err(|_| CoreError::Invalid { detail: crate::i18n::tr("目录规则格式有误", "The chapter rule isn't valid") })?;
+        let enc = encoding(&choice)?;
+        let headings = txt::Headings::rule(choice.rule.as_deref())
+            .map_err(|_| CoreError::Invalid { detail: crate::i18n::tr("目录规则格式有误", "The chapter rule isn't valid") })?;
         let old = book::txt_options(&dir);
         if old.encoding == choice.encoding && old.rule == choice.rule {
-            return self.summary(&book_id);
+            let bytes = crate::book::read_original_bytes(&dir, Format::Txt)?;
+            let a = txt::analyze(&bytes, enc, &headings);
+            let current = self.manifest_on_disk(&book_id)?;
+            if layout_matches_manifest(&current, &a.book.chapters) {
+                return self.summary(&book_id);
+            }
         }
         self.rebuild(&book_id, &choice, true)?;
         lock(&self.store).set_fields(
@@ -171,7 +184,7 @@ impl YuyueCore {
         let dir = self.book_dir(book_id)?;
         let old = self.manifest_on_disk(book_id)?;
         let before = Flat::read(&dir, &old)?;
-        let options = TxtOptions { encoding: choice.encoding.clone(), rule: choice.rule.clone(), doubt: None };
+        let options = TxtOptions { encoding: choice.encoding.clone(), rule: choice.rule.clone() };
         let new = book::reimport(&self.books_dir, book_id, Some(&options))?;
         let after = Flat::read(&dir, &new)?;
         self.carry_over(book_id, &old, &new, &before, &after, move_notes)?;
@@ -255,6 +268,17 @@ impl YuyueCore {
         }
         Ok(())
     }
+}
+
+fn layout_matches_manifest(manifest: &Manifest, chapters: &[txt::Chapter]) -> bool {
+    if manifest.sections.len() != chapters.len() {
+        return false;
+    }
+    manifest
+        .sections
+        .iter()
+        .zip(chapters.iter())
+        .all(|(s, c)| s.title == c.title && s.continued == c.continued)
 }
 
 /// Encodings by their usual names; the one the importer guesses is no choice at all.
@@ -383,6 +407,8 @@ mod tests {
         let auto = core.txt_layout(b.id.clone(), TxtChoice::default()).unwrap();
         assert_eq!(auto.detected, "UTF-8");
         assert_eq!(auto.chapters.len(), 6, "{:?}", auto.chapters);
+        assert!(!auto.outdated);
+        assert!(auto.presets.len() >= 5 && auto.presets[0].pattern.is_none());
         assert_eq!(auto.preview_title.as_deref(), Some("第1章 开始"));
         assert_eq!(auto.preview[0], "这是第1章的正文，一句话。另一句话。");
         let bad = core.txt_layout(b.id.clone(), TxtChoice { encoding: None, rule: Some("(".into()) }).unwrap();

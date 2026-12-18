@@ -2157,10 +2157,8 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         bool dark = CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
         var p = ThemeHelper.Palette(dark);
         var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
-        var resolved = PaperAppearance.Resolve(_library, _settings);
-        var activePaper = YYPapers.FromId(PaperAppearance.PaperCssId(resolved.Preset));
 
-        // 0. Audio-transcribed text version notice (parity with Apple TextVersionBanner & Android ReaderScreen)
+        // 1. Audio-transcribed text version notice (parity with Apple TextVersionBanner & Android ReaderScreen)
         if (_isTextVersion)
         {
             ShowReaderAlert("这是录音转出来的文字，可能有错字", "整理错字", () =>
@@ -2173,39 +2171,6 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
                     });
                 }
             }, seconds: 7);
-        }
-
-        // 1. TXT encoding/chapter doubt pill (ReaderReturn.swift)
-        if (_detail.Summary.Format == BookFormat.Txt && !_library.Prefs.DismissedTxtDoubtBooks.Contains(_bookId))
-        {
-            try
-            {
-                string? doubt = _library.Core.TxtDoubt(_bookId);
-                if (!string.IsNullOrWhiteSpace(doubt))
-                {
-                    DoubtPillHost.Content = ReaderRecapAndSleepHelper.BuildDoubtPill(
-                        doubt,
-                        p,
-                        onOpen: async () =>
-                        {
-                            DoubtPillHost.Visibility = Visibility.Collapsed;
-                            if (RootGrid.XamlRoot is { } xr && await BookToolsDialogs.ShowTxtLayoutDialogAsync(xr, _library, _bookId, _detail.Summary.Title))
-                            {
-                                _detail = _library.GetBookDetail(_bookId);
-                                LoadSection(_currentSection, forceReload: true);
-                            }
-                        },
-                        onDismiss: () =>
-                        {
-                            DoubtPillHost.Visibility = Visibility.Collapsed;
-                            _library.Prefs.DismissedTxtDoubtBooks.Add(_bookId);
-                            _library.SavePrefs();
-                        },
-                        paper: activePaper);
-                    DoubtPillHost.Visibility = Visibility.Visible;
-                }
-            }
-            catch { }
         }
 
         // 2. ElsewhereCard when another synced device moved to a newer spot (forward OR backward)

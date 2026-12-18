@@ -305,7 +305,7 @@ public static class ReaderRecapAndSleepHelper
         }
     }
 
-    // ---------- 4. 异地进度冲突卡片 ElsewhereCard & TXT 编码存疑提示条 DoubtPill (ReaderReturn.swift) ----------
+    // ---------- 4. 异地进度冲突卡片 ElsewhereCard (ReaderReturn.swift) ----------
 
     public static Border BuildElsewhereCard(
         Progress latest,
@@ -433,57 +433,6 @@ public static class ReaderRecapAndSleepHelper
             BorderThickness = new Thickness(1),
             Padding = new Thickness(16, 14, 16, 12),
             Child = root,
-        };
-    }
-
-    public static Border BuildDoubtPill(string doubt, YYPalette p, Action onOpen, Action onDismiss, YYPaper? paper = null)
-    {
-        var bgCol = paper?.Glass ?? p.Card;
-        var lineCol = paper?.Line ?? p.Line;
-        var inkCol = paper?.Ink ?? p.T1;
-        var subCol = paper?.Ink2 ?? p.T3;
-
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-        var openSp = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
-        openSp.Children.Add(new TextBlock { Text = "⚠", FontSize = 11.5, Foreground = ThemeHelper.Brush(Windows.UI.Color.FromArgb(255, 217, 148, 38)) });
-        openSp.Children.Add(new TextBlock { Text = doubt, FontSize = 11.5, FontWeight = FontWeights.Medium, Foreground = ThemeHelper.Brush(inkCol), MaxWidth = 260, MaxLines = 1, TextTrimming = TextTrimming.CharacterEllipsis });
-        openSp.Children.Add(new TextBlock { Text = L10n.T("查看详情"), FontSize = 11.5, Foreground = ThemeHelper.Brush(subCol) });
-
-        var openBtn = new Button
-        {
-            Content = openSp,
-            Height = 32,
-            MinHeight = 32,
-            Padding = new Thickness(12, 0, 6, 0),
-            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-            BorderThickness = new Thickness(0),
-            UseSystemFocusVisuals = false,
-        };
-        openBtn.Click += (_, _) => onOpen();
-
-        var closeBtn = new Button
-        {
-            Content = YYIcons.Make("xmark", 9.5, ThemeHelper.Brush(subCol)),
-            Width = 28,
-            Height = 32,
-            MinHeight = 32,
-            Padding = new Thickness(0),
-            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-            BorderThickness = new Thickness(0),
-            UseSystemFocusVisuals = false,
-        };
-        closeBtn.Click += (_, _) => onDismiss();
-
-        row.Children.Add(openBtn);
-        row.Children.Add(closeBtn);
-
-        return new Border
-        {
-            CornerRadius = new CornerRadius(16),
-            Background = ThemeHelper.Brush(bgCol),
-            BorderBrush = ThemeHelper.Brush(lineCol),
-            BorderThickness = new Thickness(0.5),
-            Child = row,
         };
     }
 

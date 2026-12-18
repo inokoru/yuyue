@@ -60,43 +60,6 @@ struct ElsewhereCard: View {
 
 /// 回到原处: over the capsule after jumping off, until a few pages
 /// are read in the new place.
-/// 没把握时书页上会提示: a TXT that may have been read in the wrong encoding or cut into the
-/// wrong chapters, with the way to 编码和目录 and a way to let it be.
-struct DoubtPill: View {
-    let doubt: String
-    let paper: YYPaper
-    let open: () -> Void
-    let dismiss: () -> Void
-
-    var body: some View {
-        HStack(spacing: 0) {
-            Button(action: open) {
-                HStack(spacing: 6) {
-                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(YYColor.warn)
-                    Text(doubt).foregroundStyle(paper.ink).lineLimit(1)
-                    Text("查看详情").foregroundStyle(paper.ink.opacity(0.6))
-                }
-                .padding(.leading, 14)
-                .padding(.trailing, 6)
-                .frame(height: 34)
-                .contentShape(.rect)
-            }
-            Button(action: dismiss) {
-                Image(systemName: "xmark")
-                    .font(.yy(size: 10, weight: .bold))
-                    .foregroundStyle(paper.ink.opacity(0.5))
-                    .frame(width: 30, height: 34)
-                    .contentShape(.rect)
-            }
-            .accessibilityLabel("不再提示")
-        }
-        .font(.yy(size: 12.5, weight: .semibold))
-        .yyGlass(Capsule(), fill: paper.glass, line: paper.line, shadow: paper.isDark ? 0.35 : 0.08, radius: 10, y: 3,
-                 liquid: !paper.isEink)
-        .buttonStyle(.plain)
-    }
-}
-
 struct ReturnPill: View {
     let page: Int?
     let paper: YYPaper

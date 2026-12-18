@@ -712,7 +712,7 @@
                     VerticalAlignment="Top"
                     Margin="0,12,16,0" />
 
-                <!-- 底部情境浮条栈（睡前返回 / TXT 编码存疑 / 回到刚才位置，垂直堆叠永不重叠） -->
+                <!-- 底部情境浮条栈（睡前返回 / 回到刚才位置，垂直堆叠永不重叠） -->
                 <StackPanel
                     x:Name="BottomOverlayStack"
                     HorizontalAlignment="Center"
@@ -721,7 +721,6 @@
                     Spacing="8">
                     <ContentPresenter x:Name="StepGuideHost" Visibility="Collapsed" HorizontalAlignment="Center" />
                     <ContentPresenter x:Name="SleepReturnHost" Visibility="Collapsed" HorizontalAlignment="Center" />
-                    <ContentPresenter x:Name="DoubtPillHost" Visibility="Collapsed" HorizontalAlignment="Center" />
                     <Border
                         x:Name="ReturnPillHost"
                         Visibility="Collapsed"

@@ -106,15 +106,13 @@ impl SentenceRange {
 }
 
 /// How a TXT was read: the encoding and the chapter rule chosen in 编码和目录 (none means the
-/// importer's own guess), and what looked doubtful about the result.
+/// importer's own guess).
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct TxtOptions {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub encoding: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rule: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub doubt: Option<String>,
 }
 
 pub fn txt_options(dir: &Path) -> TxtOptions {
@@ -1853,11 +1851,8 @@ fn build_txt(
     };
     let headings = txt::Headings::rule(options.rule.as_deref()).map_err(|_| CoreError::Invalid { detail: crate::i18n::tr("目录规则格式有误", "The chapter rule isn't valid") })?;
     let analysis = txt::analyze(bytes, encoding, &headings);
-    if !sections_only {
-        let layout = TxtOptions { doubt: analysis.doubt.clone(), ..options.clone() };
-        if layout != TxtOptions::default() {
-            fs::write(tmp.join("layout.json"), serde_json::to_string_pretty(&layout)?)?;
-        }
+    if !sections_only && *options != TxtOptions::default() {
+        fs::write(tmp.join("layout.json"), serde_json::to_string_pretty(options)?)?;
     }
     let text = analysis.decoded.text;
     let structured = analysis.book;

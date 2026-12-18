@@ -266,7 +266,6 @@ struct PhoneReaderChrome: View {
         .animation(Self.barMotion, value: bottomMode)
         .animation(CapsuleMorph.animation(expanding: model.capsuleMode != .idle), value: model.capsuleMode)
         .animation(Self.barMotion, value: model.returnTo == nil)
-        .animation(Self.barMotion, value: model.txtDoubt)
         .animation(Self.barMotion, value: model.recap)
         .animation(Self.barMotion, value: model.openNote)
         .animation(Self.barMotion, value: model.elsewhere == nil)
@@ -666,10 +665,6 @@ struct PhoneReaderChrome: View {
                     dismiss: { model.dismissReturn() },
                     action: { model.goBack() }
                 )
-                    .padding(.bottom, bottomMode == .footer ? 10 : 8)
-                    .transition(Self.slide(.bottom))
-            } else if let doubt = model.txtDoubt, pillsAllowed {
-                DoubtPill(doubt: doubt, paper: paper, open: { model.txtShown = true }, dismiss: { model.dismissDoubt() })
                     .padding(.bottom, bottomMode == .footer ? 10 : 8)
                     .transition(Self.slide(.bottom))
             }

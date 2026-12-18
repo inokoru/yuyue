@@ -507,10 +507,26 @@ public sealed partial class ReaderPaneView
         {
             root.Children.Add(ActionRow("doc-lines", "编码和目录…", null, async () =>
             {
-                if (RootGrid.XamlRoot is { } xr && await BookToolsDialogs.ShowTxtLayoutDialogAsync(xr, _library, _bookId, _detail.Summary.Title))
+                if (RootGrid.XamlRoot is { } xr && await BookToolsDialogs.ShowTxtLayoutDialogAsync(
+                    xr,
+                    _library,
+                    _bookId,
+                    _detail.Summary.Title,
+                    onJumpToSection: section => JumpTo(section, 0),
+                    beforeRebuild: () => SaveCurrentProgress(synchronous: true)))
                 {
                     _detail = _library.GetBookDetail(_bookId);
-                    LoadSection(_currentSection, forceReload: true);
+                    var prog = _library.GetProgress(_bookId);
+                    if (prog is not null)
+                    {
+                        _pendingJumpSentence = (int)prog.Position.Sentence;
+                        _pendingEndOfSection = false;
+                        LoadSection(prog.Position.Section, forceReload: true);
+                    }
+                    else
+                    {
+                        LoadSection(_currentSection, forceReload: true);
+                    }
                 }
             }));
         }

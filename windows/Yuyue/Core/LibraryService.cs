@@ -184,7 +184,6 @@ public sealed class DevicePrefs
     public string QuoteShareLook { get; set; } = "cover";
     public string QuoteShareShape { get; set; } = "tall";
     public bool QuoteShareIncludeThought { get; set; } = true;
-    public HashSet<string> DismissedTxtDoubtBooks { get; set; } = new();
     public HashSet<string> FinishedPromptedBooks { get; set; } = new();
     public bool FeedbackAttachInfo { get; set; } = true;
     public List<string> FeedbackDraftFiles { get; set; } = [];

@@ -2,8 +2,8 @@ import SwiftUI
 import YuyueCore
 
 /// 编码和目录, for a TXT: which encoding it is read in, with the first lines to
-/// see whether they read, and the rule that finds its chapters, with what it found. A chapter far
-/// longer than the others is pointed out. 完成 builds the book again the chosen way.
+/// see whether they read, and the rule that finds its chapters, with one-tap structural presets
+/// and a live chapter list. 保存 builds the book again the chosen way.
 struct TxtLayoutView: View {
     let library: Library
     let bookID: String
@@ -31,7 +31,7 @@ struct TxtLayoutView: View {
     private static let shownChapters = 3
 
     private var core: YuyueCore { library.core }
-    private var changed: Bool { choice != applied }
+    private var changed: Bool { choice != applied || (layout?.outdated == true) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -95,21 +95,14 @@ struct TxtLayoutView: View {
         let rows = VStack(alignment: .leading, spacing: 0) {
             if let all {
                 YYGroup {
-                    ForEach(Array(all.chapters.enumerated()), id: \.offset) { i, c in
-                        chapterRow(c, long: all.long.map(Int.init) == i)
+                    ForEach(Array(all.chapters.enumerated()), id: \.offset) { _, c in
+                        chapterRow(c)
                     }
                 }
                 .padding(.top, YYUI.s(12))
             } else {
                 encodingPart
                 chapterPart
-                if let layout, let long = layout.long.map(Int.init), layout.chapters.indices.contains(long) {
-                    warning(layout, long)
-                } else if let doubt = layout?.doubt, layout?.unreadable == 0 {
-                    Label(doubt, systemImage: "exclamationmark.triangle.fill")
-                        .font(YYUI.font(11)).foregroundStyle(YYColor.warn)
-                        .padding(.top, YYUI.s(10))
-                }
             }
         }
         #if os(macOS)
@@ -191,31 +184,46 @@ struct TxtLayoutView: View {
 
     @ViewBuilder private var chapterPart: some View {
         sheetLabel(String(localized: "目录"), layout.flatMap { $0.error == nil ? String(localized: "识别出 \($0.chapters.count) 章") : nil })
+        if let presets = layout?.presets, !presets.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: YYUI.s(6)) {
+                    ForEach(Array(presets.enumerated()), id: \.offset) { _, preset in
+                        let selected = preset.pattern == choice.rule
+                        Button {
+                            rule = preset.pattern ?? ""
+                            choice.rule = preset.pattern
+                        } label: {
+                            Text(preset.label)
+                                .font(YYUI.font(11, selected ? .semibold : .medium))
+                                .foregroundStyle(selected ? YYTint.standard.accent : YYColor.t2)
+                                .padding(.horizontal, YYUI.s(10))
+                                .frame(height: YYUI.s(26))
+                                .background(selected ? YYTint.standard.accentSoft : YYColor.card, in: Capsule())
+                                .overlay(
+                                    Capsule().strokeBorder(selected ? YYTint.standard.accent.opacity(0.35) : YYColor.line, lineWidth: 0.5)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.vertical, 1)
+            }
+            .padding(.bottom, YYUI.s(8))
+        }
         YYGroup {
             YYField(label: String(localized: "规则"), labelWidth: 36) { ruleField }
             if let error = layout?.error {
                 Text(error).font(YYUI.font(10.5)).foregroundStyle(YYColor.danger).frame(minHeight: YYUI.s(34))
             } else if let layout {
                 let chapters = layout.chapters
-                let long = layout.long.map(Int.init)
-                ForEach(Array(chapters.prefix(Self.shownChapters).enumerated()), id: \.offset) { i, c in
-                    chapterRow(c, long: i == long)
+                ForEach(Array(chapters.prefix(Self.shownChapters).enumerated()), id: \.offset) { _, c in
+                    chapterRow(c)
                 }
                 if chapters.count > Self.shownChapters {
-                    if let long, long >= Self.shownChapters {
-                        Button { all = layout } label: {
-                            Text("⋯").font(YYUI.font(11)).kerning(YYUI.s(2)).foregroundStyle(YYColor.t3)
-                                .frame(maxWidth: .infinity).frame(height: YYUI.s(22)).contentShape(.rect)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("全部 \(chapters.count) 章")
-                        chapterRow(chapters[long], long: true)
-                    } else {
-                        Button { all = layout } label: {
-                            YYRow(String(localized: "全部 \(chapters.count) 章"), chevron: true)
-                        }
-                        .buttonStyle(.plain)
+                    Button { all = layout } label: {
+                        YYRow(String(localized: "全部 \(chapters.count) 章"), chevron: true)
                     }
+                    .buttonStyle(.plain)
                 }
             }
         }
@@ -247,66 +255,23 @@ struct TxtLayoutView: View {
             }
     }
 
-    /// A chapter and how long it is, the one too long in the warning colour.
-    private func chapterRow(_ c: TxtChapter, long: Bool) -> some View {
-        HStack(spacing: YYUI.s(8)) {
+    /// A chapter and how long it is; tappable to jump straight there when preview matches the open book.
+    @ViewBuilder private func chapterRow(_ c: TxtChapter) -> some View {
+        let row = HStack(spacing: YYUI.s(8)) {
             Text(c.title).font(YYUI.font(12.5, .semibold)).lineLimit(1).foregroundStyle(YYColor.t1)
             Spacer()
             Text("\(c.chars.formatted()) 字")
-                .font(YYUI.font(11, long ? .semibold : .regular).monospacedDigit())
-                .foregroundStyle(long ? YYColor.warn : YYColor.t3)
+                .font(YYUI.font(11).monospacedDigit())
+                .foregroundStyle(YYColor.t3)
         }
         .frame(height: YYUI.s(34))
-    }
-
-    // MARK: 长得不正常的一章
-
-    /// Which two chapters a long stretch lies between, how long the others are, and
-    /// the way there.
-    private func warning(_ layout: TxtLayout, _ long: Int) -> some View {
-        let c = layout.chapters[long]
-        // Chapter numbers as the reader counts them: the untitled start isn't one.
-        let n = long + (layout.chapters.first?.title == String(localized: "开头") ? 0 : 1)
-        let hasNext = layout.chapters.indices.contains(long + 1)
-        let sizes = layout.chapters.map(\.chars).sorted()
-        let usual = sizes[sizes.count / 2]
-        return HStack(alignment: .top, spacing: YYUI.s(9)) {
-            Image(systemName: "exclamationmark.triangle.fill").font(YYUI.font(13)).foregroundStyle(YYColor.warn)
-            VStack(alignment: .leading, spacing: YYUI.s(2)) {
-                Text(hasNext ? String(localized: "第 \(n) 与 \(n + 1) 章之间约有 \(wan(c.chars))字，可能遗漏了分章") : String(localized: "第 \(n) 章之后约有 \(wan(c.chars))字，可能遗漏了分章"))
-                    .font(YYUI.font(11, .semibold)).foregroundStyle(YYColor.t1)
-                Text("其他章节平均约 \(roughly(usual))字，此处可能因标题格式不同未能自动识别分章。")
-                    .font(YYUI.font(10)).foregroundStyle(YYColor.t2)
-                    .fixedSize(horizontal: false, vertical: true)
-                if let go, !changed {
-                    Button("查看第 \(n) 章") { go(c.section) }
-                        .buttonStyle(YYButtonStyle(kind: .raised, size: .small))
-                        .padding(.top, YYUI.s(7))
-                } else if go != nil {
-                    Text("完成后可跳转查看该章节").font(YYUI.font(10)).foregroundStyle(YYColor.t3).padding(.top, YYUI.s(4))
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(.rect)
+        if let go, !changed {
+            Button { go(c.section) } label: { row }
+                .buttonStyle(.plain)
+        } else {
+            row
         }
-        .padding(.top, YYUI.s(11))
-        .padding(.bottom, YYUI.s(12))
-        .padding(.horizontal, YYUI.s(12))
-        .background(YYColor.warn.opacity(0.11), in: .rect(cornerRadius: YYUI.s(14)))
-        .padding(.top, YYUI.s(10))
-    }
-
-    /// 31,240 → "3 万", 15,600 → "1.6 万", 9,794 → "1 万".
-    private func wan(_ n: UInt32) -> String {
-        let w = Double(n) / 10_000
-        let tenths = Int((w * 10).rounded())
-        return w >= 2 || tenths % 10 == 0 ? String(localized: "\(Int(w.rounded())) 万") : String(localized: "\(tenths / 10).\(tenths % 10) 万")
-    }
-
-    /// 3,105 → "3 千", 820 → "800 ".
-    private func roughly(_ n: UInt32) -> String {
-        if n >= 10_000 { return wan(n) }
-        if n >= 1_000 { return String(localized: "\(Int((Double(n) / 1_000).rounded())) 千") }
-        return "\(Int((Double(n) / 100).rounded()) * 100) "
     }
 
     // MARK: Work
