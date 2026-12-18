@@ -5,8 +5,6 @@ core/target
 
 # Node
 node_modules/
-.wrangler/
-.dev.vars
 reader/dist/
 reader/test-results/
 reader/playwright-report/
@@ -16,7 +14,6 @@ apple/build/
 apple/*.xcodeproj/
 apple/YuyueCore/YuyueCoreFFI.xcframework/
 apple/YuyueCore/Sources/YuyueCore/yuyue_core.swift
-apple/YuyueCore/Sources/YuyueCoreFFI/
 apple/OnnxRuntime/.build/
 apple/OnnxRuntime/.swiftpm/
 apple/OnnxRuntime/onnxruntime.xcframework/
@@ -45,15 +42,12 @@ android/keystore.properties
 /dist/
 
 # Local models, voice auditions, and internal tooling (kept local, excluded from open-source repo)
-/local/
 /models/
 /voice-audition/
 /.agents/
-/.alma-snapshots/
 /.claude/
 /skills-lock.json
 /docs/test/
-/docs/dev/walkthrough-2026-11-22.md
 /scripts/voice-lab/audition.py
 /scripts/align-bench/
 /scripts/actor-server/
@@ -71,6 +65,4 @@ windows/Yuyue/Assets/Reader/
 windows/Yuyue/Assets/L10n/en.json
 windows/.vs/
 windows/dist/
-windows/prototype/
-windows/prototype-win11/
 
