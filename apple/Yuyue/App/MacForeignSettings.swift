@@ -494,10 +494,10 @@ struct ForeignSettings: View {
     @State private var voiceError: String?
     @State private var voiceTick = 0
 
-    private var glossSizeBinding: Binding<ForeignPrefs.GlossSize> {
+    private var glossSizeBinding: Binding<ForeignPrefs.GlossSize?> {
         Binding(
-            get: { ForeignPrefs.GlossSize(rawValue: glossSizeRaw) ?? .md },
-            set: { glossSizeRaw = $0.rawValue }
+            get: { ForeignPrefs.glossPreset(for: glossSizeRaw) },
+            set: { if let preset = $0 { glossSizeRaw = preset.rawValue } }
         )
     }
 
@@ -643,11 +643,35 @@ struct ForeignSettings: View {
                 SettingsRow(String(localized: "仅标注生词本中的词")) { SettingsSwitch(isOn: $glossVocab) }
                     .disabled(!gloss)
                     .settingsAnchor(.foreignGlossVocabOnly)
-                SettingsRow(String(localized: "注释大小"), detail: String(localized: "调整单词上方释义文字的大小"), stackWhenNarrow: true) {
-                    YYSegments(items: ForeignPrefs.GlossSize.allCases.map { ($0, $0.title) }, selection: glossSizeBinding, small: true)
-                        .frame(minWidth: 230, idealWidth: 250, maxWidth: 260)
+                VStack(alignment: .leading, spacing: 8) {
+                    let glossPct = ForeignPrefs.glossPercent(for: glossSizeRaw)
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("注释大小").font(.yy(size: 13)).foregroundStyle(YYColor.t1)
+                            Text("调整单词上方释义文字的大小，跟随正文比例缩放")
+                                .font(.yy(size: 11)).foregroundStyle(YYColor.t3)
+                        }
+                        Spacer(minLength: 8)
+                        if glossPct != ForeignPrefs.defaultGlossPercent {
+                            Button("恢复标准") {
+                                glossSizeRaw = ForeignPrefs.GlossSize.md.rawValue
+                            }
+                            .font(.yy(size: 11, weight: .medium))
+                            .foregroundStyle(YYTint.standard.accent)
+                            .buttonStyle(.plain)
+                        }
+                        Text(ForeignPrefs.glossSizeLabel(for: glossSizeRaw))
+                            .font(.yy(size: 11, weight: .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(YYColor.t2)
+                    }
+                    YYSegments(items: ForeignPrefs.GlossSize.allCases.map { (Optional($0), $0.title) }, selection: glossSizeBinding, small: true)
+                    GlossScaleSlider(rawValue: $glossSizeRaw, enabled: gloss)
                 }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
                 .disabled(!gloss)
+                .opacity(gloss ? 1 : 0.45)
                 .settingsAnchor(.foreignGlossSize)
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(alignment: .firstTextBaseline) {

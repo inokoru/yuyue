@@ -1042,6 +1042,14 @@ test('glossSize and glossColors customize difficult-word glosses across light, d
   expect(large!.color).toBe('rgb(31, 92, 196)');
   expect(large!.evil).toBe('');
 
+  await clearMessages(page);
+  await apply(page, { glossSize: '160%' });
+  expect((await messages(page, 'layout')).length).toBe(0);
+  const customPct = await readGloss();
+  expect(customPct!.attr).toBeNull();
+  expect(customPct!.fontSize).toBeGreaterThan(large!.fontSize);
+  expect(customPct!.top).toBeLessThan(large!.top);
+
   await apply(page, { paper: 'kaminight' });
   const dark = await readGloss();
   expect(dark!.color).toBe('rgb(123, 182, 250)');

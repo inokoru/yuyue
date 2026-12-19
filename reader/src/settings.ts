@@ -44,7 +44,7 @@ export interface Settings {
   inkStyle?: string | null;
   /** Read-aloud highlight colours: `--yy-read-l:#…;--yy-read-d:#…;--yy-read-bg-l:…;--yy-read-bg-d:…` (null: paper default). */
   inkColors?: string | null;
-  /** Difficult-word gloss size: 'sm' | 'md' | 'lg' | 'xl' | 'xxl' (null: 'md'). */
+  /** Difficult-word gloss size: 'sm'|'md'|'lg'|'xl'|'xxl' or relative percentage '70%'..'160%' (null: 'md' / 100%). */
   glossSize?: string | null;
   /** Difficult-word gloss colours: `--yy-gl-l:#…;--yy-gl-d:#…` (null: paper default). */
   glossColors?: string | null;
@@ -69,9 +69,11 @@ const ATTRS: { [k: string]: { attr: string; kind: Kind; values?: string[]; def: 
   einkGray: { attr: 'data-yy-eink-gray', kind: 'bool', def: '0' },
   tint: { attr: 'data-yy-tint', kind: 'enum', values: ['camel', 'sage', 'mist', 'blush', 'blue', 'ink', 'custom'], def: null },
   inkStyle: { attr: 'data-yy-ink-style', kind: 'enum', values: ['line', 'fill', 'sweep', 'focus'], def: null },
-  glossSize: { attr: 'data-yy-gl-size', kind: 'enum', values: ['sm', 'md', 'lg', 'xl', 'xxl'], def: null },
   hideChapterMeta: { attr: 'data-yy-hide-meta', kind: 'bool', def: '0' },
 };
+
+const GLOSS_SIZE_PRESETS: ReadonlySet<string> = new Set(['sm', 'md', 'lg', 'xl', 'xxl']);
+const GLOSS_SIZE_PCT_RE = /^(\d+(?:\.\d+)?)%$/;
 
 // [custom property, unit, template default (null: remove so the paper default applies)]
 const VARS: { [k: string]: [string, string, string | null] } = {
@@ -153,7 +155,6 @@ const VISUAL_ONLY_ATTRS: ReadonlySet<string> = new Set([
   'einkGray',
   'tint',
   'inkStyle',
-  'glossSize',
 ]);
 const INK_ATTRS: ReadonlySet<string> = new Set(['motion', 'eink', 'inkStyle', 'writing']);
 
@@ -204,13 +205,14 @@ export function applyToRootDetailed(s: Settings): ApplyResult {
     if (affectsInk) inkChanged = true;
     if (affectsGloss) glossChanged = true;
   };
-  const setVar = (name: string, value: string | null, affectsLayout: boolean, affectsInk = false): void => {
+  const setVar = (name: string, value: string | null, affectsLayout: boolean, affectsInk = false, affectsGloss = false): void => {
     if ((root.style.getPropertyValue(name).trim() || null) === value) return;
     if (value == null) root.style.removeProperty(name);
     else root.style.setProperty(name, value);
     changed = true;
     if (affectsLayout) layoutChanged = true;
     if (affectsInk) inkChanged = true;
+    if (affectsGloss) glossChanged = true;
   };
   const src = s as { [k: string]: unknown };
 
@@ -227,7 +229,41 @@ export function applyToRootDetailed(s: Settings): ApplyResult {
       const metricsChanged = paperMetricsGroup(prevPaper) !== paperMetricsGroup(value);
       setAttr(a.attr, value, metricsChanged, true);
     } else {
-      setAttr(a.attr, value, !VISUAL_ONLY_ATTRS.has(key), INK_ATTRS.has(key), key === 'glossSize');
+      setAttr(a.attr, value, !VISUAL_ONLY_ATTRS.has(key), INK_ATTRS.has(key));
+    }
+  }
+
+  if ('glossSize' in src) {
+    const raw = src.glossSize;
+    const text = raw == null ? '' : String(raw).trim().toLowerCase();
+    if (!text || text === 'md' || text === 'auto') {
+      setAttr('data-yy-gl-size', null, false, false, true);
+      setVar('--yy-gl-scale', null, false, false, true);
+      setVar('--yy-gl-min', null, false, false, true);
+    } else if (GLOSS_SIZE_PRESETS.has(text)) {
+      setVar('--yy-gl-scale', null, false, false, true);
+      setVar('--yy-gl-min', null, false, false, true);
+      setAttr('data-yy-gl-size', text, false, false, true);
+    } else {
+      const m = GLOSS_SIZE_PCT_RE.exec(text);
+      const parsed = m ? parseFloat(m[1]) : NaN;
+      if (isFinite(parsed)) {
+        const pct = Math.max(70, Math.min(160, parsed));
+        if (Math.abs(pct - 100) < 0.01) {
+          setAttr('data-yy-gl-size', null, false, false, true);
+          setVar('--yy-gl-scale', null, false, false, true);
+          setVar('--yy-gl-min', null, false, false, true);
+        } else {
+          const factor = pct / 100;
+          setAttr('data-yy-gl-size', null, false, false, true);
+          setVar('--yy-gl-scale', (0.56 * factor).toFixed(4), false, false, true);
+          setVar('--yy-gl-min', `${(9 * factor).toFixed(2)}px`, false, false, true);
+        }
+      } else {
+        setAttr('data-yy-gl-size', null, false, false, true);
+        setVar('--yy-gl-scale', null, false, false, true);
+        setVar('--yy-gl-min', null, false, false, true);
+      }
     }
   }
 

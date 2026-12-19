@@ -1523,7 +1523,7 @@ final class ReaderPager: PlatformView {
     private func sendGlosses(to page: SectionPage) {
         guard let section = page.section, let glosser else { return }
         let glossStyle: [String: Any] = [
-            "glossSize": (ForeignPrefs.glossSize.cssValue as Any?) ?? NSNull(),
+            "glossSize": (ForeignPrefs.glossSizeCSS as Any?) ?? NSNull(),
             "glossColors": (ForeignPrefs.glossColorsCSS as Any?) ?? NSNull(),
         ]
         page.call("yy.applySettings(s)", ["s": glossStyle])

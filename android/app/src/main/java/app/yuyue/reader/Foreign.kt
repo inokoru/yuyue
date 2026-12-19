@@ -87,19 +87,69 @@ object ForeignPrefs {
     /** Explicit sentinel stored under [VOICE] to force Android system TTS; empty string follows reading voice settings. */
     const val SYSTEM_VOICE_SENTINEL = "system"
 
-    enum class GlossSize(val key: String, val labelZh: String, val previewScale: Float) {
-        SM("sm", "偏小", 0.85f),
-        MD("md", "标准", 1.0f),
-        LG("lg", "偏大", 1.14f),
-        XL("xl", "大号", 1.28f),
-        XXL("xxl", "特大", 1.44f),
+    const val GLOSS_PERCENT_MIN = 70
+    const val GLOSS_PERCENT_MAX = 160
+    const val GLOSS_PERCENT_STEP = 5
+    const val DEFAULT_GLOSS_PERCENT = 100
+
+    enum class GlossSize(val key: String, val labelZh: String, val percent: Int) {
+        SM("sm", "偏小", 85),
+        MD("md", "标准", 100),
+        LG("lg", "偏大", 115),
+        XL("xl", "大号", 130),
+        XXL("xxl", "特大", 145),
         ;
 
+        val previewScale: Float get() = percent / 100f
         val cssValue: String? get() = if (this == MD) null else key
 
         companion object {
             fun of(raw: String?): GlossSize = entries.firstOrNull { it.key.equals(raw?.trim(), ignoreCase = true) } ?: MD
+            fun presetForPercent(percent: Int): GlossSize? = entries.firstOrNull { it.percent == percent }
         }
+    }
+
+    fun glossPercent(raw: String?): Int {
+        val trimmed = raw?.trim()?.lowercase().orEmpty()
+        GlossSize.entries.firstOrNull { it.key == trimmed }?.let { return it.percent }
+        val numeric = trimmed.removeSuffix("%").toDoubleOrNull()
+        if (numeric != null && numeric.isFinite()) {
+            val clamped = numeric.coerceIn(GLOSS_PERCENT_MIN.toDouble(), GLOSS_PERCENT_MAX.toDouble())
+            val snapped = kotlin.math.round(clamped / GLOSS_PERCENT_STEP).toInt() * GLOSS_PERCENT_STEP
+            return snapped.coerceIn(GLOSS_PERCENT_MIN, GLOSS_PERCENT_MAX)
+        }
+        return DEFAULT_GLOSS_PERCENT
+    }
+
+    fun glossPreset(raw: String?): GlossSize? {
+        val trimmed = raw?.trim()?.lowercase().orEmpty()
+        if (trimmed.isEmpty()) return GlossSize.MD
+        GlossSize.entries.firstOrNull { it.key == trimmed }?.let { return it }
+        return GlossSize.presetForPercent(glossPercent(trimmed))
+    }
+
+    fun glossStorageValue(percent: Int): String {
+        val clamped = percent.coerceIn(GLOSS_PERCENT_MIN, GLOSS_PERCENT_MAX)
+        val snapped = (kotlin.math.round(clamped.toDouble() / GLOSS_PERCENT_STEP).toInt() * GLOSS_PERCENT_STEP)
+            .coerceIn(GLOSS_PERCENT_MIN, GLOSS_PERCENT_MAX)
+        return GlossSize.presetForPercent(snapped)?.key ?: "$snapped%"
+    }
+
+    fun glossSizeCss(raw: String? = glossSizeRaw): String? {
+        val trimmed = raw?.trim()?.lowercase().orEmpty()
+        if (trimmed.isEmpty() || trimmed == GlossSize.MD.key || trimmed == "100%" || trimmed == "100") return null
+        GlossSize.entries.firstOrNull { it.key == trimmed }?.let { return it.cssValue }
+        val pct = glossPercent(trimmed)
+        if (pct == DEFAULT_GLOSS_PERCENT) return null
+        return GlossSize.presetForPercent(pct)?.cssValue ?: "$pct%"
+    }
+
+    fun glossPreviewScale(raw: String?): Float = glossPercent(raw) / 100f
+
+    fun glossSizeLabel(raw: String?): String {
+        val pct = glossPercent(raw)
+        val preset = GlossSize.presetForPercent(pct)
+        return if (preset != null) "${app.yuyue.t(preset.labelZh)} · $pct%" else "$pct%"
     }
 
     fun definitionHeight(readerHeight: Dp, tall: Boolean): Dp {
@@ -117,7 +167,8 @@ object ForeignPrefs {
     val glosses get() = Prefs.bool(GLOSS, true)
     val level: Int get() = Prefs.int(LEVEL, 3)
     val glossVocabOnly get() = Prefs.bool(GLOSS_VOCAB, false)
-    val glossSize: GlossSize get() = GlossSize.of(if (Prefs.isReady) Prefs.string(GLOSS_SIZE, GlossSize.MD.key) else GlossSize.MD.key)
+    val glossSizeRaw: String get() = if (Prefs.isReady) Prefs.string(GLOSS_SIZE, GlossSize.MD.key) else GlossSize.MD.key
+    val glossSize: GlossSize get() = glossPreset(glossSizeRaw) ?: GlossSize.MD
     val glossColor: String get() = if (Prefs.isReady) Prefs.string(GLOSS_COLOR, "") else ""
     /** en-GB or en-US. */
     val accent get() = Prefs.string(ACCENT, "en-GB")

@@ -1072,10 +1072,10 @@ struct PhoneForeign: View {
     @AppStorage(ForeignPrefs.glossSizeKey) private var glossSizeRaw = ForeignPrefs.GlossSize.md.rawValue
     @AppStorage(ForeignPrefs.glossColorKey) private var glossColor = ""
 
-    private var glossSizeBinding: Binding<ForeignPrefs.GlossSize> {
+    private var glossSizeBinding: Binding<ForeignPrefs.GlossSize?> {
         Binding(
-            get: { ForeignPrefs.GlossSize(rawValue: glossSizeRaw) ?? .md },
-            set: { glossSizeRaw = $0.rawValue }
+            get: { ForeignPrefs.glossPreset(for: glossSizeRaw) },
+            set: { if let preset = $0 { glossSizeRaw = preset.rawValue } }
         )
     }
 
@@ -1137,23 +1137,40 @@ struct PhoneForeign: View {
                 }
                 .padding(.vertical, YYUI.s(8))
                 YYRow(title: String(localized: "仅标注生词本中的词")) { YYSwitch(isOn: $glossVocab, label: String(localized: "仅标注生词本中的词")).disabled(!gloss) }
-                VStack(alignment: .leading, spacing: YYUI.s(6)) {
-                    VStack(alignment: .leading, spacing: YYUI.s(1)) {
-                        Text("注释大小").font(YYUI.font(11.5)).foregroundStyle(YYColor.t1)
-                        Text("调整单词上方释义文字的大小").font(YYUI.font(10)).foregroundStyle(YYColor.t3)
-                            .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: YYUI.s(8)) {
+                    let glossPct = ForeignPrefs.glossPercent(for: glossSizeRaw)
+                    HStack(alignment: .firstTextBaseline, spacing: YYUI.s(6)) {
+                        VStack(alignment: .leading, spacing: YYUI.s(1)) {
+                            Text("注释大小").font(YYUI.font(11.5)).foregroundStyle(YYColor.t1)
+                            Text("调整单词上方释义文字的大小，跟随正文比例缩放").font(YYUI.font(10)).foregroundStyle(YYColor.t3)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: YYUI.s(6))
+                        if glossPct != ForeignPrefs.defaultGlossPercent {
+                            Button("恢复标准") {
+                                glossSizeRaw = ForeignPrefs.GlossSize.md.rawValue
+                            }
+                            .font(YYUI.font(10, .medium))
+                            .foregroundStyle(YYTint.standard.accent)
+                            .buttonStyle(.plain)
+                        }
+                        Text(ForeignPrefs.glossSizeLabel(for: glossSizeRaw))
+                            .font(YYUI.font(10, .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(YYColor.t2)
                     }
-                    let sizeSegments = YYSegments(items: ForeignPrefs.GlossSize.allCases.map { ($0, $0.title) }, selection: glossSizeBinding, small: true)
+                    let sizeSegments = YYSegments(items: ForeignPrefs.GlossSize.allCases.map { (Optional($0), $0.title) }, selection: glossSizeBinding, small: true)
                     ViewThatFits(in: .horizontal) {
                         sizeSegments
                         ScrollView(.horizontal, showsIndicators: false) {
                             sizeSegments.fixedSize(horizontal: true, vertical: false)
                         }
                     }
-                    .disabled(!gloss)
-                    .opacity(gloss ? 1 : 0.5)
+                    GlossScaleSlider(rawValue: $glossSizeRaw, enabled: gloss)
                 }
                 .padding(.vertical, YYUI.s(8))
+                .disabled(!gloss)
+                .opacity(gloss ? 1 : 0.5)
                 VStack(alignment: .leading, spacing: YYUI.s(8)) {
                     HStack(alignment: .firstTextBaseline) {
                         VStack(alignment: .leading, spacing: YYUI.s(1)) {
@@ -1207,25 +1224,30 @@ struct PhoneForeign: View {
         PhoneSettingsHeading(text).padding(.top, -YYUI.s(10))
     }
 
-    /// A line of Austen with the gloss over the hard word, changing as the settings do.
+    /// Two lines of Austen with the gloss over the hard word, changing as the settings do.
     private var glossPreview: some View {
-        let gSize = ForeignPrefs.GlossSize(rawValue: glossSizeRaw) ?? .md
+        let glossPt = ForeignPrefs.glossPreviewPointSize(for: glossSizeRaw, base: 9.5)
         let glossInk = ForeignPrefs.glossPreviewColor(spec: glossColor, dark: scheme == .dark, fallback: YYColor.t2)
         return VStack(alignment: .leading, spacing: YYUI.s(4)) {
             Text("预览").font(YYUI.font(10)).foregroundStyle(YYColor.t3).padding(.top, YYUI.s(6))
-            HStack(alignment: .lastTextBaseline, spacing: 0) {
-                Text(verbatim: "It is a truth universally ")
-                VStack(spacing: 0) {
-                    Text(verbatim: "公认").font(YYUI.font(gSize.previewPointSize(base: 9))).foregroundStyle(glossInk)
-                        .opacity(gloss && !glossVocab && level <= 4 ? 1 : 0)
-                    Text(verbatim: "acknowledged")
+            VStack(alignment: .leading, spacing: YYUI.s(2)) {
+                Text(verbatim: "It is a truth universally known among readers,")
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                HStack(alignment: .lastTextBaseline, spacing: 0) {
+                    Text(verbatim: "universally ")
+                    VStack(spacing: 0) {
+                        Text(verbatim: "公认").font(YYUI.font(glossPt)).foregroundStyle(glossInk)
+                            .opacity(gloss && !glossVocab && level <= 4 ? 1 : 0)
+                        Text(verbatim: "acknowledged")
+                    }
+                    Text(verbatim: ", that a single man…")
                 }
-                Text(verbatim: ", that a…")
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
             }
             .font(.custom("Georgia", size: YYUI.s(12)))
             .foregroundStyle(YYColor.t1)
-            .lineLimit(1)
-            .minimumScaleFactor(0.8)
             .padding(.bottom, YYUI.s(6))
         }
         .animation(YYMotion.standard, value: "\(gloss)\(level)\(glossVocab)\(glossSizeRaw)\(glossColor)")

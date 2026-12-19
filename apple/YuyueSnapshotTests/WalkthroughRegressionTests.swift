@@ -2372,6 +2372,17 @@ struct WalkthroughRegressionTests {
         d.set("indigo", forKey: ForeignPrefs.glossColorKey)
         #expect(ForeignPrefs.glossSize == .xxl)
         #expect(ForeignPrefs.glossSize.cssValue == "xxl")
+        #expect(ForeignPrefs.glossSizeCSS == "xxl")
+        #expect(ForeignPrefs.glossPercent(for: "xxl") == 145)
+
+        // Custom relative percentage stops (70%–160%, 5% step) work seamlessly alongside presets.
+        d.set("120%", forKey: ForeignPrefs.glossSizeKey)
+        #expect(ForeignPrefs.glossPreset(for: "120%") == nil)
+        #expect(ForeignPrefs.glossPercent(for: "120%") == 120)
+        #expect(ForeignPrefs.glossSizeCSS == "120%")
+        #expect(ForeignPrefs.glossStorageValue(forPercent: 115) == "lg")
+        #expect(ForeignPrefs.glossStorageValue(forPercent: 160) == "160%")
+        #expect(ForeignPrefs.glossSizeCSS(for: "100%") == nil)
         let css = ForeignPrefs.glossColorsCSS ?? ""
         #expect(css.contains("--yy-gl-l:#1F5CC4"))
         #expect(css.contains("--yy-gl-d:#7BB6FA"))

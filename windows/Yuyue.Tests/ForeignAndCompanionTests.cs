@@ -23,6 +23,20 @@ public sealed class ForeignAndCompanionTests
         Assert.True(ColorRulesDialog.GlossPreviewFontSize("md") < ColorRulesDialog.GlossPreviewFontSize("lg"));
         Assert.True(ColorRulesDialog.GlossPreviewFontSize("lg") < ColorRulesDialog.GlossPreviewFontSize("xl"));
         Assert.True(ColorRulesDialog.GlossPreviewFontSize("xl") < ColorRulesDialog.GlossPreviewFontSize("xxl"));
+
+        Assert.Equal(100, ColorRulesDialog.GlossPercent(null));
+        Assert.Equal(145, ColorRulesDialog.GlossPercent("xxl"));
+        Assert.Equal(120, ColorRulesDialog.GlossPercent("120%"));
+        Assert.Equal(70, ColorRulesDialog.GlossPercent("40%"));
+        Assert.Equal(160, ColorRulesDialog.GlossPercent("200%"));
+        Assert.Equal("", ColorRulesDialog.GlossPresetKey("120%"));
+        Assert.Equal("lg", ColorRulesDialog.GlossPresetKey("115%"));
+        Assert.Equal("lg", ColorRulesDialog.FormatGlossStorage(115));
+        Assert.Equal("120%", ColorRulesDialog.FormatGlossStorage(120));
+        Assert.Null(ColorRulesDialog.GlossSizeCss("100%"));
+        Assert.Equal("120%", ColorRulesDialog.GlossSizeCss("120%"));
+        Assert.Equal("xxl", ColorRulesDialog.GlossSizeCss("145%"));
+        Assert.True(ColorRulesDialog.GlossPreviewFontSize("xxl") < ColorRulesDialog.GlossPreviewFontSize("160%"));
     }
 
     [Fact]

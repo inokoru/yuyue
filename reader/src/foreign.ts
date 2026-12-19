@@ -182,7 +182,11 @@ export function drawGlosses(): void {
     '|' +
     rootCs.getPropertyValue('--yy-font') +
     '|' +
-    (document.documentElement.getAttribute('data-yy-gl-size') || '');
+    (document.documentElement.getAttribute('data-yy-gl-size') || '') +
+    '|' +
+    rootCs.getPropertyValue('--yy-gl-scale').trim() +
+    '|' +
+    rootCs.getPropertyValue('--yy-gl-min').trim();
   let size = cachedGlossProbeKey === probeKey ? cachedGlossProbeSize : 0;
   if (!(size > 0)) {
     const probe = document.createElement('yy-gl');

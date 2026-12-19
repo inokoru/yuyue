@@ -881,20 +881,146 @@ public sealed partial class SettingsView
         };
         PageBodyStack.Children.Add(new FluentSettingsCard("仅标注生词本中的词", "减少页面干扰，只为收藏过的生词显示行间提示", "filter", glossVocabSw, dark: dark));
 
-        var glossSizeSeg = YYChrome.MakeSegmentedBar(
-            [("sm", "偏小"), ("md", "标准"), ("lg", "偏大"), ("xl", "大号"), ("xxl", "特大")],
-            ColorRulesDialog.NormalizeGlossSize(_library.Prefs.GlossSize),
-            val =>
+        // 注释大小（保留 5 档预设 + 连续比例滑块 70%–160%）
+        var glossTint = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
+        var glossSizeCard = new Border
+        {
+            CornerRadius = new CornerRadius(6),
+            Background = ThemeHelper.Brush(fp.Card),
+            BorderBrush = ThemeHelper.Brush(fp.Line),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(16, 13, 16, 13),
+        };
+        var glossSizeRoot = new StackPanel { Spacing = 10 };
+        var glossSizeTop = new Grid { ColumnSpacing = 14 };
+        glossSizeTop.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
+        glossSizeTop.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        glossSizeTop.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var glossSizeIcon = YYIcons.Make("a-wen", 17, ThemeHelper.Brush(fp.T2));
+        glossSizeIcon.HorizontalAlignment = HorizontalAlignment.Center;
+        glossSizeIcon.VerticalAlignment = VerticalAlignment.Center;
+        glossSizeTop.Children.Add(glossSizeIcon);
+        var glossSizeText = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        glossSizeText.Children.Add(new TextBlock
+        {
+            Text = L10n.T("注释大小"),
+            FontSize = 13.5,
+            FontWeight = FontWeights.Medium,
+            Foreground = ThemeHelper.Brush(fp.T1),
+        });
+        glossSizeText.Children.Add(new TextBlock
+        {
+            Text = L10n.T("调整单词上方释义文字的大小，跟随正文比例缩放"),
+            FontSize = 11.5,
+            Foreground = ThemeHelper.Brush(fp.T2),
+            TextWrapping = TextWrapping.Wrap,
+        });
+        Grid.SetColumn(glossSizeText, 1);
+        glossSizeTop.Children.Add(glossSizeText);
+
+        var glossSizeRight = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Center };
+        var glossSizeResetBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+            Content = L10n.T("恢复标准"),
+            FontSize = 11.5,
+            MinHeight = 22,
+            Padding = new Thickness(4, 0, 4, 0),
+            Foreground = ThemeHelper.Brush(glossTint.Accent),
+            Visibility = ColorRulesDialog.GlossPercent(_library.Prefs.GlossSize) != ColorRulesDialog.DefaultGlossPercent
+                ? Visibility.Visible
+                : Visibility.Collapsed,
+        };
+        var glossSizeValueTb = L10n.Skip(new TextBlock
+        {
+            Text = ColorRulesDialog.GlossSizeLabel(_library.Prefs.GlossSize),
+            FontSize = 12,
+            FontWeight = FontWeights.Medium,
+            Foreground = ThemeHelper.Brush(fp.T2),
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        glossSizeRight.Children.Add(glossSizeResetBtn);
+        glossSizeRight.Children.Add(glossSizeValueTb);
+        Grid.SetColumn(glossSizeRight, 2);
+        glossSizeTop.Children.Add(glossSizeRight);
+        glossSizeRoot.Children.Add(glossSizeTop);
+
+        bool syncingGlossSize = false;
+        var glossSizeSegHost = new Border();
+        var glossSizeSlider = new Slider
+        {
+            Minimum = ColorRulesDialog.GlossPercentMin,
+            Maximum = ColorRulesDialog.GlossPercentMax,
+            StepFrequency = ColorRulesDialog.GlossPercentStep,
+            SmallChange = ColorRulesDialog.GlossPercentStep,
+            LargeChange = ColorRulesDialog.GlossPercentStep * 2,
+            TickFrequency = 15,
+            TickPlacement = Microsoft.UI.Xaml.Controls.Primitives.TickPlacement.BottomRight,
+            IsThumbToolTipEnabled = false,
+            Value = ColorRulesDialog.GlossPercent(_library.Prefs.GlossSize),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+
+        void ApplyGlossSizeValue(string nextVal, bool rebuildSeg, bool updateSlider)
+        {
+            string norm = ColorRulesDialog.NormalizeGlossSize(nextVal);
+            _library.Prefs.GlossSize = norm;
+            _library.SavePrefs();
+            int pct = ColorRulesDialog.GlossPercent(norm);
+            glossSizeValueTb.Text = ColorRulesDialog.GlossSizeLabel(norm);
+            glossSizeResetBtn.Visibility = pct != ColorRulesDialog.DefaultGlossPercent
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+            if (updateSlider)
             {
-                _library.Prefs.GlossSize = val;
-                _library.SavePrefs();
-                BroadcastForeignPrefsWithoutSelfRefresh();
-                RefreshGlossPreview();
-            },
+                syncingGlossSize = true;
+                glossSizeSlider.Value = pct;
+                syncingGlossSize = false;
+            }
+            if (rebuildSeg)
+                glossSizeSegHost.Child = BuildGlossSizeSeg();
+            BroadcastForeignPrefsWithoutSelfRefresh();
+            RefreshGlossPreview();
+        }
+
+        Border BuildGlossSizeSeg() => YYChrome.MakeSegmentedBar(
+            [("sm", "偏小"), ("md", "标准"), ("lg", "偏大"), ("xl", "大号"), ("xxl", "特大")],
+            ColorRulesDialog.GlossPresetKey(_library.Prefs.GlossSize),
+            val => ApplyGlossSizeValue(val, rebuildSeg: false, updateSlider: true),
             dark,
             fontSize: 11.5,
-            height: 30);
-        PageBodyStack.Children.Add(new FluentSettingsCard("注释大小", "调整单词上方释义文字的大小", "a-wen", glossSizeSeg, dark: dark));
+            height: 30,
+            stretch: true);
+
+        glossSizeSegHost.Child = BuildGlossSizeSeg();
+        glossSizeRoot.Children.Add(glossSizeSegHost);
+
+        glossSizeSlider.ValueChanged += (_, e) =>
+        {
+            if (syncingGlossSize) return;
+            string next = ColorRulesDialog.FormatGlossStorage((int)Math.Round(e.NewValue, MidpointRounding.AwayFromZero));
+            if (string.Equals(next, ColorRulesDialog.NormalizeGlossSize(_library.Prefs.GlossSize), StringComparison.Ordinal))
+                return;
+            ApplyGlossSizeValue(next, rebuildSeg: true, updateSlider: false);
+        };
+        glossSizeResetBtn.Click += (_, _) => ApplyGlossSizeValue("md", rebuildSeg: true, updateSlider: true);
+
+        var glossSliderGrid = new Grid { ColumnSpacing = 10 };
+        glossSliderGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        glossSliderGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        glossSliderGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var glossMinLbl = new TextBlock { Text = L10n.T("小"), FontSize = 11, Foreground = ThemeHelper.Brush(fp.T3), VerticalAlignment = VerticalAlignment.Center };
+        var glossMaxLbl = new TextBlock { Text = L10n.T("大"), FontSize = 11, Foreground = ThemeHelper.Brush(fp.T3), VerticalAlignment = VerticalAlignment.Center };
+        Grid.SetColumn(glossMinLbl, 0);
+        Grid.SetColumn(glossSizeSlider, 1);
+        Grid.SetColumn(glossMaxLbl, 2);
+        glossSliderGrid.Children.Add(glossMinLbl);
+        glossSliderGrid.Children.Add(glossSizeSlider);
+        glossSliderGrid.Children.Add(glossMaxLbl);
+        glossSizeRoot.Children.Add(glossSliderGrid);
+
+        glossSizeCard.Child = glossSizeRoot;
+        PageBodyStack.Children.Add(glossSizeCard);
 
         // 注释颜色（预设色板 + 原生自定义取色器 + 自动跟随纸色）
         var glossColorCard = new Border
@@ -985,11 +1111,21 @@ public sealed partial class SettingsView
             FontSize = 11,
             Foreground = ThemeHelper.Brush(fp.T3),
         });
-        var previewLine = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Bottom };
         var latinSerif = new FontFamily(YYFontFamily.LatinSerif.WindowsFamily());
+        var previewLines = new StackPanel { Spacing = 2 };
+        previewLines.Children.Add(L10n.Skip(new TextBlock
+        {
+            Text = "It is a truth universally known among readers,",
+            FontFamily = latinSerif,
+            FontSize = 15,
+            Foreground = ThemeHelper.Brush(fp.T1),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxLines = 1,
+        }));
+        var previewLine = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Bottom };
         previewLine.Children.Add(L10n.Skip(new TextBlock
         {
-            Text = "It is a truth universally ",
+            Text = "universally ",
             FontFamily = latinSerif,
             FontSize = 15,
             Foreground = ThemeHelper.Brush(fp.T1),
@@ -1024,8 +1160,9 @@ public sealed partial class SettingsView
             TextTrimming = TextTrimming.CharacterEllipsis,
             MaxLines = 1,
         }));
-        UiTypography.PreserveAll(previewLine);
-        previewStack.Children.Add(previewLine);
+        previewLines.Children.Add(previewLine);
+        UiTypography.PreserveAll(previewLines);
+        previewStack.Children.Add(previewLines);
         previewCard.Child = previewStack;
         RefreshGlossPreview();
         PageBodyStack.Children.Add(previewCard);

@@ -1196,7 +1196,7 @@ object SettingsLog {
         ForeignPrefs.LEVEL to Watched({ t("词汇难度") }, MePage.Foreign, 3) { v -> GLOSS_LEVELS.firstOrNull { it.first == v }?.second?.let { t(it) } ?: "$v" },
         ForeignPrefs.GLOSS_VOCAB to Watched({ t("只标生词本里的") }, MePage.Foreign, false),
         ForeignPrefs.GLOSS_SIZE to Watched({ t("注释大小") }, MePage.Foreign, ForeignPrefs.GlossSize.MD.key) { v ->
-            t(ForeignPrefs.GlossSize.of(v as? String).labelZh)
+            ForeignPrefs.glossSizeLabel(v as? String)
         },
         ForeignPrefs.GLOSS_COLOR to Watched({ t("注释颜色") }, MePage.Foreign, "") { v ->
             val spec = (v as? String).orEmpty()

@@ -254,14 +254,60 @@ public static class ColorRulesDialog
         }
     }
 
-    public static string NormalizeGlossSize(string? size) => (size ?? "").Trim().ToLowerInvariant() switch
+    public const int GlossPercentMin = 70;
+    public const int GlossPercentMax = 160;
+    public const int GlossPercentStep = 5;
+    public const int DefaultGlossPercent = 100;
+
+    public static int GlossPercent(string? size)
     {
-        "sm" => "sm",
-        "lg" => "lg",
-        "xl" => "xl",
-        "xxl" => "xxl",
-        _ => "md",
+        string trimmed = (size ?? "").Trim().ToLowerInvariant();
+        switch (trimmed)
+        {
+            case "sm": return 85;
+            case "md": return 100;
+            case "lg": return 115;
+            case "xl": return 130;
+            case "xxl": return 145;
+        }
+        string stripped = trimmed.EndsWith("%", StringComparison.Ordinal) ? trimmed[..^1] : trimmed;
+        if (double.TryParse(stripped, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double parsed)
+            && double.IsFinite(parsed))
+        {
+            double clamped = Math.Clamp(parsed, GlossPercentMin, GlossPercentMax);
+            int snapped = (int)Math.Round(clamped / GlossPercentStep, MidpointRounding.AwayFromZero) * GlossPercentStep;
+            return Math.Clamp(snapped, GlossPercentMin, GlossPercentMax);
+        }
+        return DefaultGlossPercent;
+    }
+
+    public static string GlossPresetKey(string? size) => GlossPercent(size) switch
+    {
+        85 => "sm",
+        100 => "md",
+        115 => "lg",
+        130 => "xl",
+        145 => "xxl",
+        _ => "",
     };
+
+    public static string FormatGlossStorage(int percent)
+    {
+        int clamped = Math.Clamp(percent, GlossPercentMin, GlossPercentMax);
+        int snapped = Math.Clamp((int)Math.Round(clamped / (double)GlossPercentStep, MidpointRounding.AwayFromZero) * GlossPercentStep,
+            GlossPercentMin, GlossPercentMax);
+        return snapped switch
+        {
+            85 => "sm",
+            100 => "md",
+            115 => "lg",
+            130 => "xl",
+            145 => "xxl",
+            _ => $"{snapped}%",
+        };
+    }
+
+    public static string NormalizeGlossSize(string? size) => FormatGlossStorage(GlossPercent(size));
 
     public static string? GlossSizeCss(string? size)
     {
@@ -269,23 +315,23 @@ public static class ColorRulesDialog
         return norm == "md" ? null : norm;
     }
 
-    public static string GlossSizeLabel(string? size) => NormalizeGlossSize(size) switch
+    public static string GlossSizeLabel(string? size)
     {
-        "sm" => L10n.T("偏小"),
-        "lg" => L10n.T("偏大"),
-        "xl" => L10n.T("大号"),
-        "xxl" => L10n.T("特大"),
-        _ => L10n.T("标准"),
-    };
+        int pct = GlossPercent(size);
+        string? presetTitle = pct switch
+        {
+            85 => L10n.T("偏小"),
+            100 => L10n.T("标准"),
+            115 => L10n.T("偏大"),
+            130 => L10n.T("大号"),
+            145 => L10n.T("特大"),
+            _ => null,
+        };
+        return presetTitle is not null ? $"{presetTitle} · {pct}%" : $"{pct}%";
+    }
 
-    public static double GlossPreviewFontSize(string? size) => NormalizeGlossSize(size) switch
-    {
-        "sm" => 9.0,
-        "lg" => 12.0,
-        "xl" => 13.5,
-        "xxl" => 15.0,
-        _ => 10.5,
-    };
+    public static double GlossPreviewFontSize(string? size) =>
+        Math.Round(10.5 * GlossPercent(size) / 100.0, 1, MidpointRounding.AwayFromZero);
 
     public static string? GlossColorsCss(string? colorSpec)
     {

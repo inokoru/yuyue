@@ -35,6 +35,10 @@ enum ForeignPrefs {
     /// Explicit sentinel stored under `voiceKey` to force the OS system voice; empty string follows reading voice settings.
     static let systemVoiceSentinel = "system"
 
+    static let glossPercentRange: ClosedRange<Int> = 70...160
+    static let glossPercentStep: Int = 5
+    static let defaultGlossPercent: Int = 100
+
     enum GlossSize: String, CaseIterable, Identifiable {
         case sm, md, lg, xl, xxl
         var id: String { rawValue }
@@ -49,20 +53,85 @@ enum ForeignPrefs {
             }
         }
 
+        /// Relative percentage compared to the standard (`md`, 100%) gloss scale.
+        var percent: Int {
+            switch self {
+            case .sm: 85
+            case .md: 100
+            case .lg: 115
+            case .xl: 130
+            case .xxl: 145
+            }
+        }
+
+        static func preset(forPercent pct: Int) -> GlossSize? {
+            allCases.first { $0.percent == pct }
+        }
+
         /// CSS value passed to `yy.applySettings({ glossSize })`; nil uses the default (`md`).
         var cssValue: String? { self == .md ? nil : rawValue }
 
         /// Preview font size in Settings samples (pt).
         func previewPointSize(base: CGFloat) -> CGFloat {
-            let scale: CGFloat = switch self {
-            case .sm: 0.85
-            case .md: 1.0
-            case .lg: 1.14
-            case .xl: 1.28
-            case .xxl: 1.44
-            }
+            let scale = CGFloat(percent) / 100.0
             return (base * scale).rounded(.toNearestOrAwayFromZero)
         }
+    }
+
+    static func glossPercent(for raw: String?) -> Int {
+        let trimmed = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if let preset = GlossSize(rawValue: trimmed) { return preset.percent }
+        let stripped = trimmed.hasSuffix("%") ? String(trimmed.dropLast()) : trimmed
+        if let value = Double(stripped), value.isFinite {
+            let lo = Double(glossPercentRange.lowerBound)
+            let hi = Double(glossPercentRange.upperBound)
+            let clamped = min(hi, max(lo, value))
+            let step = Double(glossPercentStep)
+            let snapped = Int((clamped / step).rounded()) * glossPercentStep
+            return min(glossPercentRange.upperBound, max(glossPercentRange.lowerBound, snapped))
+        }
+        return defaultGlossPercent
+    }
+
+    static func glossPreset(for raw: String?) -> GlossSize? {
+        let trimmed = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if trimmed.isEmpty { return .md }
+        if let preset = GlossSize(rawValue: trimmed) { return preset }
+        return GlossSize.preset(forPercent: glossPercent(for: trimmed))
+    }
+
+    static func glossStorageValue(forPercent pct: Int) -> String {
+        let clamped = min(glossPercentRange.upperBound, max(glossPercentRange.lowerBound, pct))
+        let step = Double(glossPercentStep)
+        let snapped = Int((Double(clamped) / step).rounded()) * glossPercentStep
+        let finalPct = min(glossPercentRange.upperBound, max(glossPercentRange.lowerBound, snapped))
+        if let preset = GlossSize.preset(forPercent: finalPct) { return preset.rawValue }
+        return "\(finalPct)%"
+    }
+
+    static func glossSizeCSS(for raw: String?) -> String? {
+        let trimmed = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if trimmed.isEmpty || trimmed == GlossSize.md.rawValue || trimmed == "100%" || trimmed == "100" {
+            return nil
+        }
+        if let preset = GlossSize(rawValue: trimmed) { return preset.cssValue }
+        let pct = glossPercent(for: trimmed)
+        if pct == defaultGlossPercent { return nil }
+        if let preset = GlossSize.preset(forPercent: pct) { return preset.cssValue }
+        return "\(pct)%"
+    }
+
+    static func glossSizeLabel(for raw: String?) -> String {
+        let pct = glossPercent(for: raw)
+        if let preset = GlossSize.preset(forPercent: pct) {
+            return "\(preset.title) · \(pct)%"
+        }
+        return "\(pct)%"
+    }
+
+    static func glossPreviewPointSize(for raw: String?, base: CGFloat) -> CGFloat {
+        let scale = CGFloat(glossPercent(for: raw)) / 100.0
+        return (base * scale).rounded(.toNearestOrAwayFromZero)
     }
 
     static func definitionHeight(tall: Bool, in readerHeight: CGFloat, isPhone: Bool) -> CGFloat {
@@ -95,9 +164,13 @@ enum ForeignPrefs {
     static var level: UInt8 { UserDefaults.standard.object(forKey: levelKey) == nil ? 3 : UInt8(clamping: UserDefaults.standard.integer(forKey: levelKey)) }
     /// 只标生词本里的词.
     static var glossVocabOnly: Bool { UserDefaults.standard.bool(forKey: glossVocabKey) }
-    /// 难词注释大小.
+    /// 难词注释大小（保留预设枚举视图；自定义百分比时返回最接近的预设或 `.md`）.
     static var glossSize: GlossSize {
-        UserDefaults.standard.string(forKey: glossSizeKey).flatMap(GlossSize.init) ?? .md
+        glossPreset(for: UserDefaults.standard.string(forKey: glossSizeKey)) ?? .md
+    }
+    /// CSS 值，传给 `yy.applySettings({ glossSize })`：支持预设 (`sm`..`xxl`) 与连续比例 (`70%`..`160%`)，标准 (`100%`) 返回 `nil`.
+    static var glossSizeCSS: String? {
+        glossSizeCSS(for: UserDefaults.standard.string(forKey: glossSizeKey))
     }
     /// 难词注释颜色规格（空为默认跟随纸色，否则为色板 ID 或 `#RRGGBB`）.
     static var glossColorSpec: String { UserDefaults.standard.string(forKey: glossColorKey) ?? "" }
@@ -129,6 +202,114 @@ enum ForeignPrefs {
     /// The system voice for a book in `language`: English in the accent chosen.
     static func voice(for language: String?) -> AVSpeechSynthesisVoice? {
         AVSpeechSynthesisVoice(language: effectiveLanguage(for: language))
+    }
+}
+
+/// Continuous relative scale slider (70%–160%, 5% step) with preset ticks and a "标准" marker at 100%,
+/// synchronized with the 5 preset segments (`偏小`..`特大`) in Foreign Settings on both macOS and iOS.
+struct GlossScaleSlider: View {
+    @Binding var rawValue: String
+    var enabled: Bool = true
+    @Environment(\.colorScheme) private var scheme
+
+    private var percent: Int { ForeignPrefs.glossPercent(for: rawValue) }
+
+    var body: some View {
+        let minP = ForeignPrefs.glossPercentRange.lowerBound
+        let maxP = ForeignPrefs.glossPercentRange.upperBound
+        let span = CGFloat(maxP - minP)
+        let accent = YYTint.standard.fill
+        let frac = CGFloat(percent - minP) / span
+        let defFrac = CGFloat(ForeignPrefs.defaultGlossPercent - minP) / span
+
+        HStack(spacing: YYUI.s(8)) {
+            Text("小")
+                .font(YYUI.font(10))
+                .foregroundStyle(YYColor.t3)
+                .frame(height: 18)
+
+            GeometryReader { geo in
+                let inset: CGFloat = 9
+                let usable = max(1, geo.size.width - inset * 2)
+                let activeX = inset + usable * frac
+                let defaultX = inset + usable * defFrac
+
+                ZStack(alignment: .topLeading) {
+                    Capsule()
+                        .fill(YYColor.line)
+                        .frame(width: usable, height: 3)
+                        .offset(x: inset, y: 8.5)
+
+                    Capsule()
+                        .fill(accent)
+                        .frame(width: max(0, activeX - inset), height: 3)
+                        .offset(x: inset, y: 8.5)
+
+                    ForEach(ForeignPrefs.GlossSize.allCases) { stop in
+                        let f = CGFloat(stop.percent - minP) / span
+                        let x = inset + usable * f
+                        let isStd = stop == .md
+                        Capsule()
+                            .fill(stop.percent <= percent ? accent : YYColor.line)
+                            .frame(width: isStd ? 2.5 : 2, height: isStd ? 11 : 7)
+                            .position(x: x, y: 10)
+                    }
+
+                    Circle()
+                        .fill(scheme == .dark ? Color(white: 0.92) : Color.white)
+                        .frame(width: 16, height: 16)
+                        .overlay(Circle().strokeBorder(accent, lineWidth: 2))
+                        .shadow(color: .black.opacity(scheme == .dark ? 0.35 : 0.12), radius: 2, y: 1)
+                        .position(x: activeX, y: 10)
+
+                    Text("标准")
+                        .font(.system(size: 9.5, weight: percent == ForeignPrefs.defaultGlossPercent ? .medium : .regular))
+                        .foregroundStyle(percent == ForeignPrefs.defaultGlossPercent ? YYColor.t2 : YYColor.t3)
+                        .fixedSize()
+                        .position(x: defaultX, y: 25)
+                }
+                .contentShape(.rect)
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { value in
+                            guard enabled else { return }
+                            let rawFrac = min(1, max(0, (value.location.x - inset) / usable))
+                            let rawPct = Double(minP) + Double(rawFrac) * Double(maxP - minP)
+                            let step = Double(ForeignPrefs.glossPercentStep)
+                            let snapped = Int((rawPct / step).rounded()) * ForeignPrefs.glossPercentStep
+                            let next = ForeignPrefs.glossStorageValue(forPercent: snapped)
+                            if next != rawValue {
+                                rawValue = next
+                            }
+                        }
+                )
+            }
+            .frame(height: 32)
+            .animation(YYMotion.quick, value: percent)
+            #if os(iOS)
+            .sensoryFeedback(.selection, trigger: percent)
+            #endif
+
+            Text("大")
+                .font(YYUI.font(10))
+                .foregroundStyle(YYColor.t3)
+                .frame(height: 18)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text("注释大小"))
+        .accessibilityValue(Text(ForeignPrefs.glossSizeLabel(for: rawValue)))
+        .accessibilityAdjustableAction { direction in
+            guard enabled else { return }
+            let delta = ForeignPrefs.glossPercentStep
+            switch direction {
+            case .increment:
+                rawValue = ForeignPrefs.glossStorageValue(forPercent: percent + delta)
+            case .decrement:
+                rawValue = ForeignPrefs.glossStorageValue(forPercent: percent - delta)
+            @unknown default:
+                break
+            }
+        }
     }
 }
 

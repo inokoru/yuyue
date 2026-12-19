@@ -759,6 +759,7 @@
   "无法连接 %@，请确认服务已启动且位于同一局域网": "Couldn't reach %@. Make sure the server is running on the same Wi‑Fi.",
   "无法连接 %@，请确认语音服务已启动": "Couldn't reach %@. Make sure the server is running.",
   "无法连接 Google 服务器，请检查网络或代理设置后重试": "Couldn't reach Google servers. Check your network or proxy settings and try again",
+  "无法连接 Google 服务器；若正在使用 VPN 或代理，请将「Google Play 服务」加入代理后重试": "Couldn't reach Google servers. If you use a VPN or proxy, include Google Play services in the proxy and try again",
   "无法连接 Google 账号，请检查网络或 Google 服务后重试": "Couldn't connect your Google account. Check your network or Google services and try again.",
   "无法连接服务，请检查配置与网络后重试": "Couldn't connect to the service. Check your settings and network connection, then try again.",
   "无法连接网盘，恢复网络后将自动继续下载": "Can't reach the share; it'll go on when you're back online",

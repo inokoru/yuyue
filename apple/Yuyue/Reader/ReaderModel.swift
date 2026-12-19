@@ -2157,7 +2157,7 @@ extension ReaderSettings {
             "compress": vertical ? false : compress,
             "inkStyle": js(readHighlight?.css),
             "inkColors": js(YYHexColor.inkColorsCSS(for: readHighlightColor)),
-            "glossSize": js(ForeignPrefs.glossSize.cssValue),
+            "glossSize": js(ForeignPrefs.glossSizeCSS),
             "glossColors": js(ForeignPrefs.glossColorsCSS),
             "hideChapterMeta": ImmersivePrefs.hidesChapterMeta,
         ]

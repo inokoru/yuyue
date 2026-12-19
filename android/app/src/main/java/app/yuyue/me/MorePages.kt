@@ -53,6 +53,7 @@ import app.yuyue.design.YYNote
 import app.yuyue.design.YYPage
 import app.yuyue.design.YYRow
 import app.yuyue.design.YYSegments
+import app.yuyue.design.YYSlider
 import app.yuyue.design.rememberPref
 import app.yuyue.library.Library
 import app.yuyue.reader.ForeignPrefs
@@ -116,7 +117,8 @@ fun ForeignPage(core: uniffi.yuyue_core.YuyueCore) {
     var glossVocab by rememberPref(ForeignPrefs.GLOSS_VOCAB, false)
     var glossSizeKey by rememberPref(ForeignPrefs.GLOSS_SIZE, ForeignPrefs.GlossSize.MD.key)
     var glossColor by rememberPref(ForeignPrefs.GLOSS_COLOR, "")
-    val glossSize = ForeignPrefs.GlossSize.of(glossSizeKey)
+    val glossPercent = ForeignPrefs.glossPercent(glossSizeKey)
+    val glossPreset = ForeignPrefs.glossPreset(glossSizeKey)
     val palette = remember { colorPalette() }
 
     var voiceSheetOpen by remember { mutableStateOf(false) }
@@ -181,18 +183,59 @@ fun ForeignPage(core: uniffi.yuyue_core.YuyueCore) {
             }
             row { YYRow(t("仅标注生词本中的词"), trailing = { Toggle(glossVocab, { glossVocab = it }, enabled = gloss) }) }
             row {
-                Column(Modifier.fillMaxWidth().padding(vertical = YY.s(8)), verticalArrangement = Arrangement.spacedBy(YY.s(6))) {
-                    Row {
-                        Text(t("注释大小"), style = YY.font(11.5f), color = YY.c.t1, modifier = Modifier.weight(1f).alignByBaseline())
-                        Text(t("调整单词上方释义文字的大小"), style = YY.font(10f), color = YY.c.t3, modifier = Modifier.alignByBaseline())
+                Column(
+                    Modifier.fillMaxWidth().padding(vertical = YY.s(8)).alpha(if (gloss) 1f else 0.5f),
+                    verticalArrangement = Arrangement.spacedBy(YY.s(8)),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(YY.s(8))) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(YY.s(1))) {
+                            Text(t("注释大小"), style = YY.font(11.5f), color = YY.c.t1)
+                            Text(t("调整单词上方释义文字的大小，跟随正文比例缩放"), style = YY.font(10f), color = YY.c.t3)
+                        }
+                        if (glossPercent != ForeignPrefs.DEFAULT_GLOSS_PERCENT) {
+                            Text(
+                                t("恢复标准"),
+                                style = YY.font(10f, FontWeight.Medium),
+                                color = YY.tint.accent,
+                                modifier = Modifier.clickable(enabled = gloss) {
+                                    glossSizeKey = ForeignPrefs.GlossSize.MD.key
+                                },
+                            )
+                        }
+                        Text(
+                            ForeignPrefs.glossSizeLabel(glossSizeKey),
+                            style = YY.font(10f, FontWeight.Medium),
+                            color = YY.c.t2,
+                        )
                     }
-                    YYSegments(
+                    YYSegments<String?>(
                         ForeignPrefs.GlossSize.entries.map { it.key to t(it.labelZh) },
-                        glossSize.key,
-                        { if (gloss) glossSizeKey = it },
+                        glossPreset?.key,
+                        { picked -> if (gloss && picked != null) glossSizeKey = picked },
                         small = true,
-                        modifier = Modifier.fillMaxWidth().alpha(if (gloss) 1f else 0.5f),
+                        modifier = Modifier.fillMaxWidth(),
                     )
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(YY.s(8)),
+                    ) {
+                        Text(t("小"), style = YY.font(10f), color = YY.c.t3)
+                        YYSlider(
+                            value = glossPercent.toFloat(),
+                            onChange = { raw ->
+                                if (gloss) {
+                                    val next = ForeignPrefs.glossStorageValue(kotlin.math.round(raw).toInt())
+                                    if (next != glossSizeKey) glossSizeKey = next
+                                }
+                            },
+                            range = ForeignPrefs.GLOSS_PERCENT_MIN.toFloat()..ForeignPrefs.GLOSS_PERCENT_MAX.toFloat(),
+                            modifier = Modifier.weight(1f),
+                            description = t("注释大小"),
+                            state = ForeignPrefs.glossSizeLabel(glossSizeKey),
+                        )
+                        Text(t("大"), style = YY.font(10f), color = YY.c.t3)
+                    }
                 }
             }
             row {
@@ -221,20 +264,29 @@ fun ForeignPage(core: uniffi.yuyue_core.YuyueCore) {
             }
             row {
                 val glossInk = ForeignPrefs.glossPreviewColor(glossColor, dark, YY.c.t2)
-                Column(Modifier.padding(vertical = YY.s(6))) {
+                val glossScale = ForeignPrefs.glossPreviewScale(glossSizeKey)
+                Column(Modifier.padding(vertical = YY.s(6)), verticalArrangement = Arrangement.spacedBy(YY.s(2))) {
                     Text(t("预览"), style = YY.font(10f), color = YY.c.t3)
-                    Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.padding(top = YY.s(4))) {
-                        val serif = FontFamily.Serif
-                        Text("It is a truth universally ", style = YY.font(12f, family = serif), color = YY.c.t1)
+                    val serif = FontFamily.Serif
+                    Text(
+                        "It is a truth universally known among readers,",
+                        style = YY.font(12f, family = serif),
+                        color = YY.c.t1,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = YY.s(2)),
+                    )
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Text("universally ", style = YY.font(12f, family = serif), color = YY.c.t1)
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(
                                 t("公认"),
-                                style = YY.font(9f * glossSize.previewScale),
+                                style = YY.font(9.5f * glossScale),
                                 color = if (gloss && !glossVocab && level <= 4) glossInk else YY.c.card.copy(alpha = 0f),
                             )
                             Text("acknowledged", style = YY.font(12f, family = serif), color = YY.c.t1)
                         }
-                        Text(", that a…", style = YY.font(12f, family = serif), color = YY.c.t1, maxLines = 1)
+                        Text(", that a single man…", style = YY.font(12f, family = serif), color = YY.c.t1, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
