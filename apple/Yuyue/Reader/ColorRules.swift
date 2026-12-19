@@ -160,10 +160,33 @@ private let QUICK_REGEX_SYMBOLS: [QuickRegexSymbol] = [
     .init(insert: "$", label: String(localized: "段尾"), cursorOffset: 0),
 ]
 
+// MARK: - Cached Color Pair Resolution
+
+/// Main-actor memoization for the pure Rust `resolveColorPair` FFI function so SwiftUI
+/// badge and preset list renders never repeat synchronous FFI round-trips during transitions.
+@MainActor
+private enum ColorPairCache {
+    private struct Key: Hashable {
+        let spec: String
+        let darkOverride: String?
+    }
+
+    private static var storage: [Key: ColorPair] = [:]
+
+    static func resolve(spec: String, darkOverride: String?) -> ColorPair {
+        let key = Key(spec: spec, darkOverride: darkOverride)
+        if let hit = storage[key] { return hit }
+        let pair = resolveColorPair(spec: spec, darkOverride: darkOverride)
+        if storage.count >= 256 { storage.removeAll(keepingCapacity: true) }
+        storage[key] = pair
+        return pair
+    }
+}
+
 // MARK: - Reactive Draft State for In-Sheet Rule Editor
 
 @MainActor @Observable
-private final class ColorRuleDraft {
+private final class ColorRuleDraft: Hashable {
     let token = UUID()
     var rule: ColorRule
     var pendingTermInput: String = ""
@@ -176,6 +199,14 @@ private final class ColorRuleDraft {
         self.rule = rule
         self.previewDark = dark
         self.originalBook = rule.book
+    }
+
+    nonisolated static func == (lhs: ColorRuleDraft, rhs: ColorRuleDraft) -> Bool {
+        lhs.token == rhs.token
+    }
+
+    nonisolated func hash(into hasher: inout Hasher) {
+        hasher.combine(token)
     }
 
     var isNew: Bool { rule.id.isEmpty }
@@ -279,12 +310,16 @@ struct ColorRulesView: View {
     @State private var toast: Library.Toast?
     @State private var listContentHeight: CGFloat = 0
     @State private var appliedInitialDraft = false
+    @State private var hasLoaded = false
     #if os(macOS)
     @State private var macDraft: ColorRuleDraft?
     @State private var macShowsCommon = false
     @State private var saveFeedback = YYSaveFeedback()
     #else
     @State private var sheetDetent: PresentationDetent = .medium
+    @State private var pushedCommon = false
+    @State private var pushedDraft: ColorRuleDraft?
+    @State private var pushedCommonDraft: ColorRuleDraft?
     #endif
 
     init(core: YuyueCore, bookID: String? = nil, bookTitle: String? = nil, initialDraft: ColorRule? = nil, back: (() -> Void)? = nil, done: (() -> Void)? = nil) {
@@ -375,49 +410,87 @@ struct ColorRulesView: View {
         .yyNotice(String(localized: "保存失败"), message: failure ?? "",
                   isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } }))
         #else
-        singleColumnBody
-            .toolbar(done == nil ? .visible : .hidden, for: .navigationBar)
-            .navigationBarTitleDisplayMode(.inline)
-            .navigationTitle(activeNavTitle)
-            .navigationBarBackButtonHidden(done == nil && !route.isList)
-            .presentationDetents([.medium, .large], selection: $sheetDetent)
-            .presentationDragIndicator(.visible)
-            .toolbar {
-                if done == nil {
-                    if !route.isList {
-                        ToolbarItem(placement: .topBarLeading) {
-                            Button {
-                                popFromSubpage()
-                            } label: {
-                                HStack(spacing: 3) {
-                                    Image(systemName: "chevron.left")
-                                        .font(.system(size: 14, weight: .semibold))
-                                    Text(editFromCommon ? String(localized: "常用规则") : String(localized: "着色规则"))
-                                }
-                            }
-                        }
-                    } else {
-                        ToolbarItem(placement: .primaryAction) {
-                            Button("添加规则", systemImage: "plus") { openEditor(for: blank) }
-                        }
+        if done != nil {
+            singleColumnBody
+                .toolbar(.hidden, for: .navigationBar)
+                .presentationDetents([.medium, .large], selection: $sheetDetent)
+                .presentationDragIndicator(.visible)
+                .overlay(alignment: .top) { toastOverlay }
+                .yyToastMotion(value: toast?.id)
+                .yyConfirm($confirming)
+                .yyNotice(String(localized: "保存失败"), message: failure ?? "",
+                          isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } }))
+                .onAppear {
+                    loadIfNeeded()
+                    if !appliedInitialDraft, let initialDraft {
+                        appliedInitialDraft = true
+                        sheetDetent = .large
+                        route = .edit(ColorRuleDraft(rule: initialDraft, dark: scheme == .dark))
                     }
                 }
-            }
-            .overlay(alignment: .top) { toastOverlay }
-            .yyToastMotion(value: toast?.id)
-            .yyConfirm($confirming)
-            .yyNotice(String(localized: "保存失败"), message: failure ?? "",
-                      isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } }))
-            .onAppear {
-                load()
-                if !appliedInitialDraft, let initialDraft {
-                    appliedInitialDraft = true
-                    sheetDetent = .large
-                    route = .edit(ColorRuleDraft(rule: initialDraft, dark: scheme == .dark))
+        } else {
+            // Pushed inside Settings `NavigationStack` (`我的 → 阅读 → 着色规则`):
+            // Use native `NavigationStack` destinations so popping back from `常用着色规则`
+            // or the editor runs UIKit's hardware-accelerated transition without tearing down
+            // `rulesList`, mutating toolbar items, or stacking dual `ScrollView`s under Liquid Glass.
+            rulesList
+                .background(YYColor.bg)
+                .navigationTitle(String(localized: "着色规则"))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button("添加规则", systemImage: "plus") { openEditor(for: blank) }
+                    }
                 }
-            }
+                .navigationDestination(isPresented: $pushedCommon) {
+                    pushedCommonDestination
+                }
+                .navigationDestination(item: $pushedDraft) { draft in
+                    PushedColorRuleEditorView(
+                        core: core,
+                        bookID: bookID,
+                        draft: draft,
+                        onCancel: { pushedDraft = nil },
+                        onSave: { saveDraftReturningError($0) },
+                        onDelete: { deleteDraftReturningError($0) }
+                    )
+                }
+                .overlay(alignment: .top) { toastOverlay }
+                .yyToastMotion(value: toast?.id)
+                .yyConfirm($confirming)
+                .yyNotice(String(localized: "保存失败"), message: failure ?? "",
+                          isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } }))
+                .onAppear {
+                    loadIfNeeded()
+                    if !appliedInitialDraft, let initialDraft {
+                        appliedInitialDraft = true
+                        pushedDraft = ColorRuleDraft(rule: initialDraft, dark: scheme == .dark)
+                    }
+                }
+        }
         #endif
     }
+
+    #if os(iOS)
+    private var pushedCommonDestination: some View {
+        YYPage {
+            commonList
+                .padding(.top, YYUI.s(6))
+        }
+        .navigationTitle(String(localized: "常用着色规则"))
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(item: $pushedCommonDraft) { draft in
+            PushedColorRuleEditorView(
+                core: core,
+                bookID: bookID,
+                draft: draft,
+                onCancel: { pushedCommonDraft = nil },
+                onSave: { saveDraftReturningError($0) },
+                onDelete: { deleteDraftReturningError($0) }
+            )
+        }
+    }
+    #endif
 
     @ViewBuilder
     private var toastOverlay: some View {
@@ -566,28 +639,52 @@ struct ColorRulesView: View {
 
     private func openEditor(for rule: ColorRule, fromCommon: Bool = false) {
         let draft = ColorRuleDraft(rule: rule, dark: scheme == .dark)
-        editFromCommon = fromCommon
-        goingForward = true
         #if os(iOS)
+        if done == nil {
+            if fromCommon {
+                pushedCommonDraft = draft
+            } else {
+                pushedDraft = draft
+            }
+            return
+        }
         sheetDetent = .large
         #endif
+        editFromCommon = fromCommon
+        goingForward = true
         withAnimation(YYMotion.standard) {
             route = .edit(draft)
         }
     }
 
     private func openCommon() {
-        editFromCommon = false
-        goingForward = true
         #if os(iOS)
+        if done == nil {
+            pushedCommon = true
+            return
+        }
         sheetDetent = .large
         #endif
+        editFromCommon = false
+        goingForward = true
         withAnimation(YYMotion.standard) {
             route = .common
         }
     }
 
     private func popFromSubpage() {
+        #if os(iOS)
+        if done == nil {
+            if pushedCommonDraft != nil {
+                pushedCommonDraft = nil
+            } else if pushedDraft != nil {
+                pushedDraft = nil
+            } else {
+                pushedCommon = false
+            }
+            return
+        }
+        #endif
         if case .edit = route, editFromCommon {
             editFromCommon = false
             goingForward = false
@@ -600,6 +697,14 @@ struct ColorRulesView: View {
     }
 
     private func popToList() {
+        #if os(iOS)
+        if done == nil {
+            pushedCommonDraft = nil
+            pushedDraft = nil
+            pushedCommon = false
+            return
+        }
+        #endif
         editFromCommon = false
         goingForward = false
         withAnimation(YYMotion.standard) {
@@ -789,6 +894,12 @@ struct ColorRulesView: View {
 
     // MARK: - Persistence & Undo
 
+    private func loadIfNeeded() {
+        guard !hasLoaded else { return }
+        hasLoaded = true
+        load()
+    }
+
     private func load() {
         if commonPresets.isEmpty {
             commonPresets = core.commonColorRules()
@@ -815,7 +926,7 @@ struct ColorRulesView: View {
         changed(book)
     }
 
-    private func saveDraft(_ draft: ColorRuleDraft) {
+    private func saveDraftReturningError(_ draft: ColorRuleDraft) -> String? {
         do {
             if draft.rule.kind == .keyword {
                 draft.commitPendingTermInput()
@@ -829,8 +940,15 @@ struct ColorRulesView: View {
             }
             changed(saved.book)
             popToList()
+            return nil
         } catch {
-            failure = Library.message(for: error)
+            return Library.message(for: error)
+        }
+    }
+
+    private func saveDraft(_ draft: ColorRuleDraft) {
+        if let err = saveDraftReturningError(draft) {
+            failure = err
         }
     }
 
@@ -844,15 +962,22 @@ struct ColorRulesView: View {
         )
     }
 
-    private func deleteDraft(_ draft: ColorRuleDraft) {
+    private func deleteDraftReturningError(_ draft: ColorRuleDraft) -> String? {
         let gone = draft.rule
         do {
             try core.deleteColorRule(id: gone.id)
             changed(gone.book)
             showUndoToast([gone])
             popToList()
+            return nil
         } catch {
-            failure = Library.message(for: error)
+            return Library.message(for: error)
+        }
+    }
+
+    private func deleteDraft(_ draft: ColorRuleDraft) {
+        if let err = deleteDraftReturningError(draft) {
+            failure = err
         }
     }
 
@@ -932,7 +1057,7 @@ struct ColorRulesView: View {
             ForEach(commonPresets, id: \.title) { c in
                 let existingRule = rules.first { $0.kind == c.rule.kind && $0.pattern == c.rule.pattern && $0.close == c.rule.close }
                 let added = existingRule != nil
-                let pair = resolveColorPair(spec: c.rule.color, darkOverride: c.rule.darkColor)
+                let pair = ColorPairCache.resolve(spec: c.rule.color, darkOverride: c.rule.darkColor)
                 let fg = Color(hex: dark ? pair.dark : pair.light)
                 HStack(spacing: YYUI.s(10)) {
                     ColorRuleBadge(rule: c.rule, dark: dark)
@@ -1393,6 +1518,74 @@ struct ColorRulesView: View {
     #endif
 }
 
+#if os(iOS)
+/// Native `NavigationStack` editor destination for Settings (`我的 → 阅读 → 着色规则`),
+/// owning its own confirmation dialog and error notice so alerts never conflict with the root list.
+private struct PushedColorRuleEditorView: View {
+    let core: YuyueCore
+    let bookID: String?
+    let draft: ColorRuleDraft
+    let onCancel: () -> Void
+    let onSave: (ColorRuleDraft) -> String?
+    let onDelete: (ColorRuleDraft) -> String?
+
+    @State private var confirming: YYConfirm?
+    @State private var failure: String?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                ColorRuleEditorForm(core: core, bookID: bookID, draft: draft)
+                    .padding(.horizontal, YYUI.s(20))
+                    .padding(.top, YYUI.s(6))
+                    .padding(.bottom, YYUI.s(12))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+
+            Rectangle().fill(YYColor.line).frame(height: 0.5)
+
+            HStack(spacing: YYUI.s(8)) {
+                if !draft.isNew {
+                    Button("删除") {
+                        let name = draft.rule.displayTitle
+                        confirming = YYConfirm(
+                            title: String(localized: "删除「\(name)」？"),
+                            message: String(localized: "删除后，对应文字将恢复默认纸面墨色。"),
+                            button: String(localized: "删除")
+                        ) {
+                            if let err = onDelete(draft) { failure = err }
+                        }
+                    }
+                    .font(YYUI.font(12, .medium))
+                    .foregroundStyle(YYColor.danger)
+                    .buttonStyle(.plain)
+                }
+                Spacer(minLength: YYUI.s(8))
+                Button("取消", action: onCancel)
+                    .buttonStyle(YYButtonStyle(kind: .ghost))
+                Button("保存") {
+                    if let err = onSave(draft) { failure = err }
+                }
+                .buttonStyle(YYButtonStyle(kind: .main))
+                .disabled(!draft.canSave)
+            }
+            .padding(.horizontal, YYUI.s(20))
+            .padding(.top, YYUI.s(12))
+            .padding(.bottom, YYUI.s(16))
+            .fixedSize(horizontal: false, vertical: true)
+            .background(YYColor.bg)
+        }
+        .background(YYColor.bg)
+        .navigationTitle(draft.isNew ? String(localized: "新建着色规则") : String(localized: "编辑着色规则"))
+        .navigationBarTitleDisplayMode(.inline)
+        .yyConfirm($confirming)
+        .yyNotice(String(localized: "保存失败"), message: failure ?? "",
+                  isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } }))
+    }
+}
+#endif
+
 #if os(macOS)
 private struct MacColorRuleListItem: View {
     let rule: ColorRule
@@ -1510,7 +1703,7 @@ private struct ColorRuleBadge: View {
     let dark: Bool
 
     var body: some View {
-        let pair = resolveColorPair(spec: rule.color, darkOverride: rule.darkColor)
+        let pair = ColorPairCache.resolve(spec: rule.color, darkOverride: rule.darkColor)
         let fg = Color(hex: dark ? pair.dark : pair.light)
         let paperBg = dark ? Color(hex: "#25262B") : Color(hex: "#FAF8F3")
         let tintBg = fg.opacity(dark ? 0.22 : 0.14)
@@ -1802,7 +1995,7 @@ private struct ColorRuleLivePreviewCard: View {
 
     var body: some View {
         let paper = previewDark ? Paper.kamiNight.tokens : Paper.kami.tokens
-        let pair = resolveColorPair(spec: rule.color, darkOverride: rule.darkColor)
+        let pair = ColorPairCache.resolve(spec: rule.color, darkOverride: rule.darkColor)
         let fg = Color(hex: previewDark ? pair.dark : pair.light)
         let bg = fg.opacity(previewDark ? 0.22 : 0.14)
 
@@ -2215,7 +2408,7 @@ private struct ColorRuleEditorForm: View {
         let terms = draft.rule.keywordTerms
         let hasPending = !draft.pendingTermInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let dark = scheme == .dark
-        let pair = resolveColorPair(spec: draft.rule.color, darkOverride: draft.rule.darkColor)
+        let pair = ColorPairCache.resolve(spec: draft.rule.color, darkOverride: draft.rule.darkColor)
         let fg = Color(hex: dark ? pair.dark : pair.light)
         let paperBg = dark ? Color(hex: "#25262B") : Color(hex: "#FAF8F3")
         let chipBg = draft.rule.style == .tint ? fg.opacity(dark ? 0.22 : 0.14) : paperBg

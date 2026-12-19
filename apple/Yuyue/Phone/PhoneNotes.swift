@@ -352,7 +352,7 @@ struct PhoneNotes: View {
         }
         .toolbar(selecting ? .hidden : .automatic, for: .tabBar)
         .safeAreaInset(edge: .bottom) {
-            if selecting { selectionBar }
+            if selecting { selectionBar(visible) }
         }
     }
 
@@ -555,12 +555,12 @@ struct PhoneNotes: View {
     // MARK: 选择
 
     private var picked: [NoteItem] {
-        days.flatMap(\.items).filter { selected.contains($0.id) }
+        days(from: shown).flatMap(\.items).filter { selected.contains($0.id) }
     }
 
-    private var selectionBar: some View {
-        let allItems = days.flatMap(\.items)
-        let items = picked
+    private func selectionBar(_ visible: [NotedBook]) -> some View {
+        let allItems = days(from: visible).flatMap(\.items)
+        let items = allItems.filter { selected.contains($0.id) }
         let allSelected = !allItems.isEmpty && items.count == allItems.count
         let text = items.map { item in
             String(localized: "“\(item.mark.text)”") + (item.mark.note.map { "\n\($0)" } ?? "") + "\n" + String(localized: "——《\(item.noted.book.title)》")

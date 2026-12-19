@@ -3661,15 +3661,17 @@ struct YYSpeedMenu<Label: View>: View {
         .help(String(localized: "朗读倍速"))
         #else
         Menu {
-            ForEach(presets, id: \.self) { r in
-                Button { choose(r) } label: {
-                    if YYPlaybackRate.matches(r, rate) {
-                        SwiftUI.Label(YYPlaybackRate.label(r), systemImage: "checkmark")
-                    } else {
-                        Text(YYPlaybackRate.label(r))
-                    }
+            let activeRate = presets.first { YYPlaybackRate.matches($0, rate) }
+            Picker(String(localized: "朗读倍速"), selection: Binding<Double?>(
+                get: { activeRate },
+                set: { if let r = $0 { choose(r) } }
+            )) {
+                ForEach(presets, id: \.self) { r in
+                    Text(YYPlaybackRate.label(r)).tag(Optional(r))
                 }
             }
+            .pickerStyle(.inline)
+            .labelsHidden()
         } label: {
             label()
         }

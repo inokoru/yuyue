@@ -563,27 +563,30 @@ struct PhoneReaderToolbarSettings: View {
                     }
                     Spacer(minLength: 8)
                     Menu {
-                        Button {
-                            commit(ReaderToolbarPrefs.setThumb(nil, in: config))
-                        } label: {
-                            if config.thumb == nil {
-                                Label(String(localized: "关闭（保持底栏原宽）"), systemImage: "checkmark")
-                            } else {
-                                Text("关闭（保持底栏原宽）")
-                            }
-                        }
-                        Divider()
-                        ForEach(ReaderTool.allCases) { tool in
-                            let selected = config.thumb == tool
-                            let inTop = config.top.contains(tool)
-                            Button {
+                        Picker(String(localized: "快捷按钮"), selection: Binding<ReaderTool?>(
+                            get: { config.thumb },
+                            set: { chosen in
+                                guard let tool = chosen else {
+                                    commit(ReaderToolbarPrefs.setThumb(nil, in: config))
+                                    return
+                                }
+                                let inTop = config.top.contains(tool)
                                 let feedback = inTop ? String(localized: "已将「\(tool.title)」移至底栏快捷位") : nil
                                 commit(ReaderToolbarPrefs.setThumb(tool, in: config), feedback: feedback)
-                            } label: {
+                            }
+                        )) {
+                            Label(String(localized: "关闭（保持底栏原宽）"), systemImage: "minus.circle")
+                                .tag(ReaderTool?.none)
+                            Divider()
+                            ForEach(ReaderTool.allCases) { tool in
+                                let inTop = config.top.contains(tool)
                                 let labelText = inTop ? String(localized: "\(tool.title)（从顶栏移来）") : tool.title
-                                Label(labelText, systemImage: selected ? "checkmark" : tool.sfSymbol)
+                                Label(labelText, systemImage: tool.sfSymbol)
+                                    .tag(Optional(tool))
                             }
                         }
+                        .pickerStyle(.inline)
+                        .labelsHidden()
                     } label: {
                         HStack(spacing: 4) {
                             Text(config.thumb?.title ?? String(localized: "关闭"))

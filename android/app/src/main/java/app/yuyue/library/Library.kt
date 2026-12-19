@@ -162,6 +162,8 @@ class Library(private val context: Context) {
         private set
     private var toastJob: Job? = null
     var pendingRecording by mutableStateOf<PendingRecording?>(null)
+    @Volatile
+    private var cachedSettings: uniffi.yuyue_core.ReaderSettings? = null
 
     init {
         app.yuyue.speech.ClonedVoices.init(context)
@@ -176,9 +178,6 @@ class Library(private val context: Context) {
         }
     }
     private val initCompleted = true
-
-    @Volatile
-    private var cachedSettings: uniffi.yuyue_core.ReaderSettings? = null
 
     fun cachedReaderSettings(): uniffi.yuyue_core.ReaderSettings? = cachedSettings
 

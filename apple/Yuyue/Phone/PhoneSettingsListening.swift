@@ -67,12 +67,17 @@ struct PhoneListening: View {
                     Menu {
                         let marks = [0.8, 1.0, 1.2, 1.5, 2.0, 2.5, 3.0]
                         let choices = marks.contains { abs($0 - shownRate) < 0.05 } ? marks : (marks + [shownRate]).sorted()
-                        ForEach(choices, id: \.self) { r in
-                            Button { rate = r } label: {
-                                if abs(shownRate - r) < 0.05 { Label(String(format: "%.1f×", r), systemImage: "checkmark") }
-                                else { Text(String(format: "%.1f×", r)) }
+                        let activeRate = choices.first { abs($0 - shownRate) < 0.05 } ?? shownRate
+                        Picker(String(localized: "语速"), selection: Binding(
+                            get: { activeRate },
+                            set: { rate = $0 }
+                        )) {
+                            ForEach(choices, id: \.self) { r in
+                                Text(String(format: "%.1f×", r)).tag(r)
                             }
                         }
+                        .pickerStyle(.inline)
+                        .labelsHidden()
                     } label: {
                         HStack(spacing: YYUI.s(3)) {
                             Text(String(format: "%.1f×", shownRate)).font(YYUI.font(11.5, .medium).monospacedDigit()).foregroundStyle(YYColor.t1)
@@ -657,11 +662,13 @@ private struct PhoneRegionRow: View {
     var body: some View {
         PanelRow { Text("区域") } trailing: {
             Menu {
-                ForEach(CloudVoice.Provider.regions, id: \.id) { r in
-                    Button { region = r.id } label: {
-                        if r.id == region { Label("\(r.name) · \(r.id)", systemImage: "checkmark") } else { Text("\(r.name) · \(r.id)") }
+                Picker(String(localized: "区域"), selection: $region) {
+                    ForEach(CloudVoice.Provider.regions, id: \.id) { r in
+                        Text("\(r.name) · \(r.id)").tag(r.id)
                     }
                 }
+                .pickerStyle(.inline)
+                .labelsHidden()
             } label: {
                 HStack(spacing: 4) {
                     Text(CloudVoice.Provider.regions.first { $0.id == region }.map { "\($0.name) · \($0.id)" } ?? region)
@@ -695,19 +702,17 @@ private struct PhoneFishModelRow: View {
         } else {
             PanelRow { Text("模型") } trailing: {
                 Menu {
-                    ForEach(options, id: \.self) { id in
-                        Button {
-                            model = id
-                            onCommit?(id)
-                        } label: {
-                            let label = CloudVoice.fishModelDisplayName(id)
-                            if id.caseInsensitiveCompare(active) == .orderedSame {
-                                Label(label, systemImage: "checkmark")
-                            } else {
-                                Text(label)
-                            }
+                    let selectedOption = options.first { $0.caseInsensitiveCompare(active) == .orderedSame }
+                    Picker(String(localized: "模型"), selection: Binding<String?>(
+                        get: { selectedOption },
+                        set: { if let id = $0 { model = id; onCommit?(id) } }
+                    )) {
+                        ForEach(options, id: \.self) { id in
+                            Text(CloudVoice.fishModelDisplayName(id)).tag(Optional(id))
                         }
                     }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
                     Divider()
                     Button(String(localized: "自定义模型 ID…")) {
                         draft = active
@@ -891,13 +896,16 @@ private struct PhoneAsrSettingsSection: View {
                     }
                     Spacer(minLength: YYUI.s(8))
                     Menu {
-                        ForEach(AsrEnginePref.allCases, id: \.rawValue) { choice in
-                            Button {
-                                engineRaw = choice.rawValue
-                            } label: {
-                                if choice == engine { Label(choice.title, systemImage: "checkmark") } else { Text(choice.title) }
+                        Picker(String(localized: "识别引擎"), selection: Binding(
+                            get: { engine.rawValue },
+                            set: { engineRaw = $0 }
+                        )) {
+                            ForEach(AsrEnginePref.allCases, id: \.rawValue) { choice in
+                                Text(choice.title).tag(choice.rawValue)
                             }
                         }
+                        .pickerStyle(.inline)
+                        .labelsHidden()
                     } label: {
                         HStack(spacing: 4) {
                             Text(engine.title).font(YYUI.font(11, .medium)).foregroundStyle(YYColor.t1)
@@ -918,14 +926,19 @@ private struct PhoneAsrSettingsSection: View {
                         }
                         Spacer(minLength: YYUI.s(8))
                         Menu {
-                            ForEach(AsrModelTier.allCases, id: \.rawValue) { choice in
-                                Button {
-                                    tierRaw = choice.rawValue
+                            Picker(String(localized: "模型档位"), selection: Binding(
+                                get: { tier.rawValue },
+                                set: {
+                                    tierRaw = $0
                                     CohereDownload.shared.refresh()
-                                } label: {
-                                    if choice == tier { Label(choice.title, systemImage: "checkmark") } else { Text(choice.title) }
+                                }
+                            )) {
+                                ForEach(AsrModelTier.allCases, id: \.rawValue) { choice in
+                                    Text(choice.title).tag(choice.rawValue)
                                 }
                             }
+                            .pickerStyle(.inline)
+                            .labelsHidden()
                         } label: {
                             HStack(spacing: 4) {
                                 Text(tier.title).font(YYUI.font(11, .medium)).foregroundStyle(YYColor.t1)

@@ -424,7 +424,7 @@ class BookCompanionRedesignTest {
                 initialCapability = CompanionCapability.TOOL_CALLING,
                 estimatePage = { _, _ -> 1 },
                 here = Position(1u, 2u),
-                transport = { _, messages, tools, _, _ ->
+                transport = CompanionChatTurnTransport { _, messages, tools, _, _ ->
                     for (m in messages) {
                         assertFalse(m.content.contains("CANARY_UNREAD_ANDROID_THOUGHT"))
                     }

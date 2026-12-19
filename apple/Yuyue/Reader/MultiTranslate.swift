@@ -761,31 +761,26 @@ struct MultiTranslateView: View {
             .help(String(localized: "源语言"))
             #else
             Menu {
-                Button {
-                    sourceLang = "auto"
-                    syncLanguageRouting(for: sourceText)
-                    triggerTranslate()
-                } label: {
-                    if sourceLang == "auto" {
-                        Label(String(localized: "自动检测"), systemImage: "checkmark")
-                    } else {
-                        Text("自动检测")
-                    }
-                }
-                Divider()
-                ForEach(languages, id: \.code) { lang in
-                    Button {
-                        sourceLang = lang.code
-                        detectedSourceLang = nil
-                        triggerTranslate()
-                    } label: {
-                        if sourceLang == lang.code {
-                            Label(lang.nativeName, systemImage: "checkmark")
+                Picker(String(localized: "源语言"), selection: Binding<String>(
+                    get: { sourceLang },
+                    set: { code in
+                        sourceLang = code
+                        if code == "auto" {
+                            syncLanguageRouting(for: sourceText)
                         } else {
-                            Text(lang.nativeName)
+                            detectedSourceLang = nil
                         }
+                        triggerTranslate()
+                    }
+                )) {
+                    Text("自动检测").tag("auto")
+                    Divider()
+                    ForEach(languages, id: \.code) { lang in
+                        Text(lang.nativeName).tag(lang.code)
                     }
                 }
+                .pickerStyle(.inline)
+                .labelsHidden()
             } label: {
                 HStack(spacing: 4) {
                     Text(sourcePickerTitle)
@@ -851,32 +846,27 @@ struct MultiTranslateView: View {
             .help(String(localized: "目标语言"))
             #else
             Menu {
-                Button {
-                    targetMode = "auto"
-                    syncLanguageRouting(for: sourceText)
-                    triggerTranslate()
-                } label: {
-                    let autoTitle = String(localized: "自动选择（\(autoResolvedLabel)）")
-                    if targetMode == "auto" {
-                        Label(autoTitle, systemImage: "checkmark")
-                    } else {
-                        Text(autoTitle)
-                    }
-                }
-                Divider()
-                ForEach(languages, id: \.code) { lang in
-                    Button {
-                        targetMode = lang.code
-                        resolvedTargetLang = lang.code
-                        triggerTranslate()
-                    } label: {
-                        if targetMode == lang.code {
-                            Label(lang.nativeName, systemImage: "checkmark")
+                let autoTitle = String(localized: "自动选择（\(autoResolvedLabel)）")
+                Picker(String(localized: "目标语言"), selection: Binding<String>(
+                    get: { targetMode },
+                    set: { code in
+                        targetMode = code
+                        if code == "auto" {
+                            syncLanguageRouting(for: sourceText)
                         } else {
-                            Text(lang.nativeName)
+                            resolvedTargetLang = code
                         }
+                        triggerTranslate()
+                    }
+                )) {
+                    Text(autoTitle).tag("auto")
+                    Divider()
+                    ForEach(languages, id: \.code) { lang in
+                        Text(lang.nativeName).tag(lang.code)
                     }
                 }
+                .pickerStyle(.inline)
+                .labelsHidden()
             } label: {
                 HStack(spacing: 4) {
                     Text(targetPickerTitle)
@@ -1783,17 +1773,16 @@ struct TranslateSettingsSection: View {
 
     private func languageMenu(current: String, onSelect: @escaping (String) -> Void) -> some View {
         Menu {
-            ForEach(supportedLangs, id: \.code) { lang in
-                Button {
-                    onSelect(lang.code)
-                } label: {
-                    if lang.code == current {
-                        Label(lang.nativeName, systemImage: "checkmark")
-                    } else {
-                        Text(lang.nativeName)
-                    }
+            Picker(String(localized: "语言"), selection: Binding<String>(
+                get: { current },
+                set: { onSelect($0) }
+            )) {
+                ForEach(supportedLangs, id: \.code) { lang in
+                    Text(lang.nativeName).tag(lang.code)
                 }
             }
+            .pickerStyle(.inline)
+            .labelsHidden()
         } label: {
             HStack(spacing: 4) {
                 Text(TranslateLanguageHelper.label(for: current, in: supportedLangs))

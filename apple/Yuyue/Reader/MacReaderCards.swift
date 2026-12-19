@@ -16,13 +16,7 @@ struct TypesetCard: View {
     @AppStorage(PageTurnPrefs.soundKey) private var pageTurnSound = false
     @AppStorage(PageTurnPrefs.soundStyleKey) private var pageTurnSoundStyleRaw = PageTurnSoundStyle.softPaper.rawValue
     @AppStorage(PageTurnPrefs.hapticKey) private var pageTurnHaptic = false
-    #if os(macOS)
     let openSpacing: () -> Void
-    #else
-    @State private var spacing: ReaderSettings?
-    @Binding var spacingFocus: Bool
-    private func openSpacing() { spacing = model.settings }
-    #endif
     @State private var more = false
     /// 全部纸张, when presets + 我的纸 exceed three rows.
     @State private var all = false
@@ -90,15 +84,7 @@ struct TypesetCard: View {
     }
 
     var body: some View {
-        Group {
-            #if os(macOS)
-            settings
-            #else
-            if let spacing {
-                SpacingPanel(model: model, original: spacing, transparent: $spacingFocus) { self.spacing = nil }
-            } else { settings }
-            #endif
-        }
+        settings
         // 304 wide in all.
         #if os(macOS)
         .frame(width: 272)
@@ -107,7 +93,6 @@ struct TypesetCard: View {
         .padding(.top, YYUI.sheetCardTop)
         #if os(iOS)
         .padding(.bottom, 14)
-        .animation(YYMotion.layout, value: spacing != nil)
         #else
         .padding(.bottom, more || all || editing != nil ? 16 : 6)
         #endif
@@ -5199,6 +5184,100 @@ struct MacSpacingCard: View {
         .padding(.bottom, 12)
     }
 }
+#else
+// iOS 26+ partial sheets keep their Liquid Glass frosted backdrop and rim even with
+// `.presentationBackground(Color.clear)`. Present spacing adjustment in an in-window
+// floating card (mirroring `MacSpacingCard`) so the card surface, grabber, and shadow
+// fade completely away while dragging a slider or holding `按住对比`.
+struct PhoneSpacingCard: View {
+    let model: ReaderModel
+    let original: ReaderSettings
+    @Binding var focused: Bool
+    let done: () -> Void
+    let back: () -> Void
+    @State private var contentHeight: CGFloat = 0
+    @State private var dragOffset: CGFloat = 0
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    var body: some View {
+        GeometryReader { proxy in
+            let maxCardHeight = max(280, proxy.size.height - proxy.safeAreaInsets.top - 92)
+            let panelHeight = contentHeight > 0 ? min(contentHeight, maxCardHeight) : min(410, maxCardHeight)
+            ZStack(alignment: .bottom) {
+                Color.black.opacity(0.001)
+                    .ignoresSafeArea()
+                    .contentShape(.rect)
+                    .allowsHitTesting(!focused)
+                    .onTapGesture {
+                        done()
+                    }
+
+                VStack(spacing: 0) {
+                    // Sheet-style grabber band; swiping down dismisses without competing with sliders.
+                    Capsule()
+                        .fill(YYColor.t3.opacity(0.32))
+                        .frame(width: 36, height: 4)
+                        .padding(.top, 9)
+                        .padding(.bottom, 5)
+                        .frame(maxWidth: .infinity)
+                        .contentShape(.rect)
+                        .opacity(focused ? 0 : 1)
+                        .animation(YYMotion.quick, value: focused)
+                        .gesture(
+                            DragGesture(minimumDistance: 6)
+                                .onChanged { value in
+                                    guard !focused else { return }
+                                    dragOffset = max(0, value.translation.height)
+                                }
+                                .onEnded { value in
+                                    guard !focused else {
+                                        dragOffset = 0
+                                        return
+                                    }
+                                    if value.translation.height > 72 || value.predictedEndTranslation.height > 140 {
+                                        done()
+                                    } else {
+                                        withAnimation(YYMotion.quick) { dragOffset = 0 }
+                                    }
+                                }
+                        )
+
+                    ScrollView(.vertical) {
+                        SpacingPanel(model: model, original: original, transparent: $focused, done: done, back: back)
+                            .padding(.horizontal, 16)
+                            .padding(.top, 2)
+                            .padding(.bottom, 14)
+                            .onGeometryChange(for: CGFloat.self) { ceil($0.size.height) } action: { h in
+                                if h > 0, abs(contentHeight - h) > 0.5 {
+                                    contentHeight = h
+                                }
+                            }
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .scrollIndicators(.hidden)
+                    .frame(height: panelHeight)
+                }
+                .frame(maxWidth: sizeClass == .regular ? 440 : .infinity)
+                .background {
+                    RoundedRectangle(cornerRadius: 30, style: .continuous)
+                        .fill(YYColor.card)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 30, style: .continuous)
+                                .strokeBorder(YYColor.line, lineWidth: 0.5)
+                        )
+                        .shadow(color: .black.opacity(model.paperTokens.isEink ? 0 : 0.14), radius: 18, y: 4)
+                        .opacity(focused ? 0 : 1)
+                        .animation(YYMotion.quick, value: focused)
+                }
+                .padding(.horizontal, 8)
+                .padding(.bottom, proxy.safeAreaInsets.bottom > 0 ? 4 : 8)
+                .offset(y: dragOffset)
+                .transition(YYMotion.reduce ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        }
+    }
+}
 #endif
 
 // Dragging previews the page. Save the final value only, never the comparison.
@@ -5213,6 +5292,7 @@ private struct SpacingPanel: View {
     @State private var draft: ReaderSettings
     @State private var dragging: String?
     @State private var comparing = false
+    @GestureState private var pressingCompare = false
 
     init(model: ReaderModel, original: ReaderSettings, transparent: Binding<Bool>,
          done: (() -> Void)? = nil, back: @escaping () -> Void) {
@@ -5269,7 +5349,7 @@ private struct SpacingPanel: View {
             .disabled(value <= range.lowerBound).accessibilityLabel(Text("减少") + Text(title))
             SpacingSlider(value: binding, range: range, step: step, title: title, accent: accent) { on in
                 dragging = on ? key : nil
-                transparent = on
+                transparent = on || comparing
                 if on {
                     model.previewSpacing(draft, guide: key)
                 } else {
@@ -5339,6 +5419,17 @@ private struct SpacingPanel: View {
         }
         .font(.yy(size: 12.5)).foregroundStyle(YYColor.t1).buttonStyle(.plain)
         .animation(YYMotion.quick, value: transparent)
+        .onChange(of: pressingCompare) { _, active in
+            comparing = active
+            transparent = active || dragging != nil
+            if active {
+                model.previewSpacing(original)
+            } else if let dragging {
+                model.previewSpacing(draft, guide: dragging)
+            } else {
+                model.previewSpacing(draft)
+            }
+        }
         .onChange(of: draft) { _, value in
             if let dragging { model.previewSpacing(value, guide: dragging) } else { save() }
         }
@@ -5414,16 +5505,12 @@ private struct SpacingPanel: View {
                     .padding(.horizontal, 4)
                     .frame(minHeight: 38)
                     .contentShape(.rect)
-                    .gesture(DragGesture(minimumDistance: 0).onChanged { _ in
-                        guard !comparing else { return }
-                        comparing = true
-                        transparent = true
-                        model.previewSpacing(original)
-                    }.onEnded { _ in
-                        comparing = false
-                        transparent = false
-                        model.previewSpacing(draft)
-                    })
+                    .highPriorityGesture(
+                        DragGesture(minimumDistance: 0)
+                            .updating($pressingCompare) { _, state, _ in
+                                state = true
+                            }
+                    )
             }
             .font(.yy(size: 12.5, weight: .medium)).foregroundStyle(YYColor.t2)
         }

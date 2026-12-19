@@ -631,7 +631,7 @@ class SectionPage(context: Context, private val core: YuyueCore, private val boo
             }
         }
 
-        /** Deterministic CRC32 hex fingerprint for cache-busting `/app/*` URLs across updates. */
+        /** Deterministic CRC32 hex fingerprint for cache-busting `/app/` URLs across updates. */
         internal fun assetFingerprint(bytes: ByteArray): String {
             val crc = CRC32()
             crc.update(bytes)
@@ -655,7 +655,7 @@ class SectionPage(context: Context, private val core: YuyueCore, private val boo
             return appAssetVersionCache[name]
         }
 
-        /** Appends content fingerprint (`v=`) and optional retry cache-bypass nonce (`r=`) to `/app/*` asset tags. */
+        /** Appends content fingerprint (`v=`) and optional retry cache-bypass nonce (`r=`) to `/app/` asset tags. */
         internal fun rewriteAppAssetUrls(
             html: String,
             cssVersion: String?,

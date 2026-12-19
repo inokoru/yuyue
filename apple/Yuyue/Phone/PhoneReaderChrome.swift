@@ -40,6 +40,9 @@ struct PhoneReaderChrome: View {
     @State private var translateSettingsShown = false
     @State private var pendingMoreAction: (() -> Void)?
     @State private var reopenTypeset = false
+    @State private var spacingOriginal: ReaderSettings?
+    @State private var pendingSpacingOriginal: ReaderSettings?
+    @State private var spacingFocused = false
     @State private var chromeActivity = 0
     @Namespace private var listenTuck
     @AppStorage(ImmersivePrefs.progressKey) private var hidesProgress = true
@@ -108,6 +111,7 @@ struct PhoneReaderChrome: View {
     }
 
     private var bottomMode: BottomBarMode {
+        if spacingOriginal != nil { return .none }
         if model.searchShown { return .search }
         if model.capsuleMode != .idle { return .morphCapsule }
         guard model.lookup == nil else { return .none }
@@ -130,6 +134,7 @@ struct PhoneReaderChrome: View {
     /// True while any sheet, popover, panel, search bar, or morphed capsule is open so auto-hide pauses.
     private var chromeBusy: Bool {
         listenShown || readyVoicePickerShown || hitsShown || infoShown || immersiveShown || moreShown || timerDirectShown || toolbarSettingsShown
+            || spacingOriginal != nil || pendingSpacingOriginal != nil
             || RestReminderManager.shared.bannerVisible
             || model.settingsShown || model.tocShown || model.rulesShown || model.colorRulesShown || model.quickColorSelection != nil || model.txtShown
             || model.panel != nil || model.askingFinished || model.searchShown
@@ -263,6 +268,29 @@ struct PhoneReaderChrome: View {
         .animation(Self.barMotion, value: model.chromeShown)
         .animation(Self.barMotion, value: model.searchShown)
         .animation(Self.barMotion, value: model.progressJumpShown)
+        .overlay {
+            if let original = spacingOriginal {
+                PhoneSpacingCard(
+                    model: model,
+                    original: original,
+                    focused: $spacingFocused,
+                    done: {
+                        withAnimation(Self.barMotion) {
+                            spacingFocused = false
+                            spacingOriginal = nil
+                        }
+                    },
+                    back: {
+                        withAnimation(Self.barMotion) {
+                            spacingFocused = false
+                            spacingOriginal = nil
+                        }
+                        model.settingsShown = true
+                    }
+                )
+            }
+        }
+        .animation(Self.barMotion, value: spacingOriginal != nil)
         .animation(Self.barMotion, value: model.immersive)
         .animation(Self.barMotion, value: model.barsAway)
         .animation(Self.barMotion, value: bottomMode)
@@ -399,9 +427,19 @@ struct PhoneReaderChrome: View {
             readyVoicePickerSheet
         }
         .sheet(isPresented: $model.settingsShown, onDismiss: {
-            if model.rulesFromSettings { model.rulesShown = true }
+            if let original = pendingSpacingOriginal {
+                pendingSpacingOriginal = nil
+                withAnimation(Self.barMotion) {
+                    spacingOriginal = original
+                }
+            } else if model.rulesFromSettings {
+                model.rulesShown = true
+            }
         }) {
-            PhoneTypesetSheet(model: model)
+            PhoneTypesetSheet(model: model) {
+                pendingSpacingOriginal = model.settings
+                model.settingsShown = false
+            }
         }
         .sheet(isPresented: $hitsShown) { hitList }
         .onReceive(NotificationCenter.default.publisher(for: Audiobooks.timingsChanged)) { _ in model.timingsChanged() }
@@ -557,6 +595,9 @@ struct PhoneReaderChrome: View {
                         timerDirectShown = true
                     }
                     .padding(.top, 6)
+                    .opacity(spacingFocused ? 0 : 1)
+                    .allowsHitTesting(!spacingFocused)
+                    .animation(YYMotion.quick, value: spacingFocused)
                     .transition(.opacity)
                 }
                 Spacer(minLength: 0)
@@ -609,7 +650,7 @@ struct PhoneReaderChrome: View {
         // The pages' rectangle; the keyboard still pushes the search capsule up.
         .ignoresSafeArea(.container)
         .overlay(alignment: .bottom) {
-            let showHairline = bottomMode == .none && keepsLine && ((model.immersive && hidesProgress) || (!model.immersive && hidesFooter && !model.barsAway))
+            let showHairline = spacingOriginal == nil && bottomMode == .none && keepsLine && ((model.immersive && hidesProgress) || (!model.immersive && hidesFooter && !model.barsAway))
             if showHairline { hairline }
         }
     }
@@ -632,6 +673,9 @@ struct PhoneReaderChrome: View {
                 }
             }
         }
+        .opacity(spacingFocused ? 0 : 1)
+        .allowsHitTesting(!spacingFocused)
+        .animation(YYMotion.quick, value: spacingFocused)
         .animation(YYMotion.standard, value: model.recap)
     }
 
@@ -790,7 +834,7 @@ struct PhoneReaderChrome: View {
 
     /// 沉浸 or footer-hidden mode, with the capsule away: the progress line, or the hairline.
     @ViewBuilder private var immersiveNote: some View {
-        if bottomMode == .none {
+        if spacingOriginal == nil, bottomMode == .none {
             if model.immersive, !hidesProgress {
                 Text(model.footerProgressText(mode: ReaderFooterMode.of(footerModeRaw)))
                     .font(.yy(size: 10).monospacedDigit())
@@ -2217,8 +2261,8 @@ private extension View {
 /// immediately on open without dragging the sheet up, while smoothly resizing for `更多` and `调纸`
 /// and still scrolling when the viewport is compact or text scale is large.
 private struct PhoneTypesetSheet: View {
-    @State private var spacingFocus = false
     let model: ReaderModel
+    let openSpacing: () -> Void
     @AppStorage(EInk.key) private var einkOn = false
     @State private var measuredHeight: CGFloat = 0
 
@@ -2240,7 +2284,7 @@ private struct PhoneTypesetSheet: View {
 
     var body: some View {
         ScrollView(.vertical) {
-            TypesetCard(model: model, spacingFocus: $spacingFocus)
+            TypesetCard(model: model, openSpacing: openSpacing)
                 .frame(maxWidth: .infinity)
                 .onGeometryChange(for: CGFloat.self, of: \.size.height) { h in
                     let rounded = ceil(h)
@@ -2250,11 +2294,11 @@ private struct PhoneTypesetSheet: View {
                 }
         }
         .scrollBounceBehavior(.basedOnSize)
-        .background((spacingFocus ? Color.clear : YYColor.card).ignoresSafeArea())
+        .background(YYColor.card.ignoresSafeArea())
         .presentationDetents([.height(sheetHeight)])
-        .presentationDragIndicator(spacingFocus ? .hidden : .visible)
+        .presentationDragIndicator(.visible)
         .presentationBackgroundInteraction(.enabled)
-        .presentationBackground(spacingFocus ? Color.clear : YYColor.card)
+        .presentationBackground(YYColor.card)
     }
 }
 #endif

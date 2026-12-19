@@ -400,11 +400,17 @@ struct AudiobookScreen: View {
             .fixedSize()
             #else
             Menu {
-                ForEach([0.75, 1, 1.1, 1.2, 1.25, 1.5, 1.75, 2, 2.5, 3] as [Float], id: \.self) { r in
-                    Button { player.rate = r } label: {
-                        if player.rate == r { Label(Self.rate(r), systemImage: "checkmark") } else { Text(Self.rate(r)) }
+                let rates: [Float] = [0.75, 1, 1.1, 1.2, 1.25, 1.5, 1.75, 2, 2.5, 3]
+                Picker(String(localized: "倍速"), selection: Binding<Float>(
+                    get: { player.rate },
+                    set: { player.rate = $0 }
+                )) {
+                    ForEach(rates, id: \.self) { r in
+                        Text(Self.rate(r)).tag(r)
                     }
                 }
+                .pickerStyle(.inline)
+                .labelsHidden()
             } label: {
                 Text(Self.rate(player.rate))
                     .font(.system(size: 12.5, weight: .semibold).monospacedDigit())
@@ -506,9 +512,7 @@ struct AudiobookScreen: View {
     }
 
     private func sleepItem(_ name: LocalizedStringKey, on: @escaping (AudiobookPlayer.Sleep) -> Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            if on(player.sleep) { Label(name, systemImage: "checkmark") } else { Text(name) }
-        }
+        Toggle(name, isOn: Binding(get: { on(player.sleep) }, set: { _ in action() }))
     }
 
     #if os(iOS)

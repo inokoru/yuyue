@@ -541,6 +541,14 @@ fun ReaderToolbarSettingsPage(
                                     shape = RoundedCornerShape(14.dp),
                                 ) {
                                     DropdownMenuItem(
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.minus,
+                                                contentDescription = null,
+                                                tint = if (config.thumb == null && !eink) YY.tint.accent else YY.c.t2,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        },
                                         text = {
                                             Row(
                                                 modifier = Modifier.widthIn(min = 172.dp),
