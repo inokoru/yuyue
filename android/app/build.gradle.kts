@@ -51,7 +51,6 @@ android {
                 ?: localProps.getProperty("googleClientId")
                 ?: System.getenv("YUYUE_GOOGLE_DESKTOP_CLIENT_ID")
                 ?: System.getenv("YY_GOOGLE_CLIENT_ID")
-                ?: System.getenv("GOOGLE_CLIENT_ID")
                 ?: ""
         ).trim().replace("\\", "\\\\").replace("\"", "\\\"")
         val googleOAuthClientSecret = (

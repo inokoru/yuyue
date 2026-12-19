@@ -22,6 +22,15 @@ if [ -z "${GOOGLE_CLIENT_ID:-}" ] && [ -f "$HOME/.config/yuyue/google-client-id"
   GOOGLE_CLIENT_ID="$(tr -d '\r\n' < "$HOME/.config/yuyue/google-client-id")"
 fi
 export GOOGLE_CLIENT_ID="${GOOGLE_CLIENT_ID:-}"
+# 同步 · Google Drive (Android 浏览器 PKCE 兜底 Desktop OAuth)：可由环境变量 YUYUE_GOOGLE_DESKTOP_CLIENT_ID / _SECRET 或 ~/.config/yuyue/google-desktop-client-{id,secret} 注入。
+if [ -z "${YUYUE_GOOGLE_DESKTOP_CLIENT_ID:-}" ] && [ -f "$HOME/.config/yuyue/google-desktop-client-id" ]; then
+  YUYUE_GOOGLE_DESKTOP_CLIENT_ID="$(tr -d '\r\n' < "$HOME/.config/yuyue/google-desktop-client-id")"
+fi
+if [ -z "${YUYUE_GOOGLE_DESKTOP_CLIENT_SECRET:-}" ] && [ -f "$HOME/.config/yuyue/google-desktop-client-secret" ]; then
+  YUYUE_GOOGLE_DESKTOP_CLIENT_SECRET="$(tr -d '\r\n' < "$HOME/.config/yuyue/google-desktop-client-secret")"
+fi
+export YUYUE_GOOGLE_DESKTOP_CLIENT_ID="${YUYUE_GOOGLE_DESKTOP_CLIENT_ID:-}"
+export YUYUE_GOOGLE_DESKTOP_CLIENT_SECRET="${YUYUE_GOOGLE_DESKTOP_CLIENT_SECRET:-}"
 
 want=("$@")
 [ ${#want[@]} -eq 0 ] && want=(mac ios android)
@@ -105,6 +114,8 @@ if wants android; then
   "$ROOT/android/build-core.sh"
   gradle_extra=()
   [ -n "${YUYUE_AIR_APP_KEY:-}" ] && gradle_extra+=("-PairAppKey=$YUYUE_AIR_APP_KEY")
+  [ -n "${YUYUE_GOOGLE_DESKTOP_CLIENT_ID:-}" ] && gradle_extra+=("-PgoogleClientId=$YUYUE_GOOGLE_DESKTOP_CLIENT_ID")
+  [ -n "${YUYUE_GOOGLE_DESKTOP_CLIENT_SECRET:-}" ] && gradle_extra+=("-PgoogleClientSecret=$YUYUE_GOOGLE_DESKTOP_CLIENT_SECRET")
   (cd "$ROOT/android" && ./gradlew --quiet :app:assembleRelease -PsplitApks ${gradle_extra[@]+"${gradle_extra[@]}"})
   suffix=""
   if [ ! -f "$ROOT/android/keystore.properties" ]; then
@@ -126,6 +137,8 @@ elif wants android-arm64; then
   "$ROOT/android/build-core.sh" --arm64
   gradle_extra=()
   [ -n "${YUYUE_AIR_APP_KEY:-}" ] && gradle_extra+=("-PairAppKey=$YUYUE_AIR_APP_KEY")
+  [ -n "${YUYUE_GOOGLE_DESKTOP_CLIENT_ID:-}" ] && gradle_extra+=("-PgoogleClientId=$YUYUE_GOOGLE_DESKTOP_CLIENT_ID")
+  [ -n "${YUYUE_GOOGLE_DESKTOP_CLIENT_SECRET:-}" ] && gradle_extra+=("-PgoogleClientSecret=$YUYUE_GOOGLE_DESKTOP_CLIENT_SECRET")
   (cd "$ROOT/android" && ./gradlew --quiet :app:assembleRelease -Pabi=arm64-v8a ${gradle_extra[@]+"${gradle_extra[@]}"})
   suffix=""
   if [ ! -f "$ROOT/android/keystore.properties" ]; then
