@@ -30,12 +30,12 @@ struct ReaderMessage: Decodable {
         let end: Point
     }
 
-    struct Rect: Decodable {
+    struct Rect: Decodable, Equatable {
         let x, y, width, height: Double
     }
 
     /// 点词: the word clicked in a book read in another language.
-    struct Word: Decodable {
+    struct Word: Decodable, Equatable {
         let text: String
         let start: Point
         let end: Point

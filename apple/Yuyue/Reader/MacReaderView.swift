@@ -1574,6 +1574,9 @@ struct MacReaderView: View {
                         ? { model.openSelectionShadowing(selection.text, section: selection.section) }
                         : nil,
                     translate: { translate(selection.text) },
+                    lookUp: WordLookup.query(fromSelection: selection.text) != nil
+                        ? { model.lookUp(selection: selection) }
+                        : nil,
                     ask: { ask(selection.text) },
                     colorRule: selection.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                         ? nil
@@ -1596,6 +1599,10 @@ struct MacReaderView: View {
                         ? { model.openSelectionShadowing(open.mark.text, section: open.mark.section) }
                         : nil,
                     translate: { translate(open.mark.text) },
+                    lookupWord: open.word.map { w in (text: w.text, run: { model.look(up: w) }) },
+                    lookUp: open.word == nil && WordLookup.query(fromSelection: open.mark.text) != nil
+                        ? { model.lookUp(mark: open.mark, anchorRect: anchor) }
+                        : nil,
                     ask: { ask(open.mark.text) },
                     share: { share(open.mark.text, note: open.mark.note, section: open.mark.section) },
                     webSearch: { engine, query in openWebSearch(engine, query: query) }
@@ -1765,30 +1772,50 @@ struct MacReaderView: View {
                 items.append(ActionMenuItem(String(localized: "从这里对准"), symbol: "scope") { model.pinHere(section: selection.section, sentence: selection.start.s) })
             }
             items.append(ActionMenuItem(String(localized: "问书伴"), symbol: "sparkle") { ask(selection.text) })
+            if WordLookup.query(fromSelection: selection.text) != nil {
+                items.append(ActionMenuItem(String(localized: "查词典"), symbol: "character.book.closed") { model.lookUp(selection: selection) })
+            }
             items.append(ActionMenuItem(String(localized: "翻译"), symbol: "translate") { translate(selection.text) })
             items.append(ActionMenuItem(String(localized: "复制"), symbol: "doc.on.doc", key: "c", modifiers: .command) { model.copySelection() })
             // Not on the card (it has five); here instead.
             items.append(ActionMenuItem(String(localized: "分享…"), symbol: "square.and.arrow.up") { share(selection.text, note: nil, section: selection.section) })
             return items
         }
-        if let open = model.openMark {
-            var items: [NSMenuItem] = [
-                ActionMenuItem(open.mark.note == nil ? String(localized: "写想法…") : String(localized: "编辑想法…"), symbol: "pencil") { openThought(open.mark); model.dismissCards() },
-            ]
+        if let targetMark = model.openMark?.mark ?? model.contextMark {
+            var items: [NSMenuItem] = []
+            let hitWord = model.contextWord ?? model.openMark?.word
+            if let w = hitWord {
+                items.append(ActionMenuItem(String(localized: "查词典 “\(w.text)”"), symbol: "character.book.closed") { model.look(up: w) })
+                items.append(.separator())
+            } else if WordLookup.query(fromSelection: targetMark.text) != nil {
+                let anchor = model.openMark?.rect ?? CGRect(x: model.contextPoint.x - 1, y: model.contextPoint.y - 12, width: 2, height: 24)
+                items.append(ActionMenuItem(String(localized: "查词典"), symbol: "character.book.closed") { model.lookUp(mark: targetMark, anchorRect: anchor) })
+                items.append(.separator())
+            }
+            items.append(
+                ActionMenuItem(targetMark.note == nil ? String(localized: "写想法…") : String(localized: "编辑想法…"), symbol: "pencil") { openThought(targetMark); model.dismissCards() }
+            )
             if ShadowingFeature.enabled {
                 items.append(ActionMenuItem(String(localized: "跟读"), symbol: "waveform.and.mic") {
-                    model.openSelectionShadowing(open.mark.text, section: open.mark.section)
+                    model.openSelectionShadowing(targetMark.text, section: targetMark.section)
                 })
             }
             items.append(contentsOf: [
-                ActionMenuItem(String(localized: "复制"), symbol: "doc.on.doc") { model.copySelection() },
-                ActionMenuItem(String(localized: "分享书摘…"), symbol: "square.and.arrow.up") { share(open.mark.text, note: open.mark.note, section: open.mark.section) },
+                ActionMenuItem(String(localized: "复制"), symbol: "doc.on.doc") { model.dismissCards(); model.copyText(targetMark.text) },
+                ActionMenuItem(String(localized: "分享书摘…"), symbol: "square.and.arrow.up") { share(targetMark.text, note: targetMark.note, section: targetMark.section) },
                 .separator(),
-                ActionMenuItem(String(localized: "删除划线"), symbol: "trash") { model.deleteMark(open.mark) },
+                ActionMenuItem(String(localized: "删除划线"), symbol: "trash") { model.deleteMark(targetMark) },
             ])
             return items
         }
         let marked = model.bookmarkHere != nil
+        var lookupMenu: [NSMenuItem] = []
+        if let w = model.contextWord {
+            lookupMenu = [
+                ActionMenuItem(String(localized: "查词典 “\(w.text)”"), symbol: "character.book.closed") { model.look(up: w) },
+                .separator(),
+            ]
+        }
         // 正文模式: right-clicked inside a quote — who says it, at the top.
         var who: [NSMenuItem] = []
         if let c = model.contextLine {
@@ -1819,7 +1846,7 @@ struct MacReaderView: View {
                 model.chapterSummaries.generate(section: sec)
             })
         }
-        return who + readItems + [
+        return lookupMenu + who + readItems + [
             ActionMenuItem(marked ? String(localized: "取消书签") : String(localized: "加书签"), symbol: marked ? "bookmark.slash" : "bookmark", key: "d", modifiers: .command) { model.toggleBookmark() },
             .separator(),
         ] + extra + [

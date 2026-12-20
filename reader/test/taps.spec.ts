@@ -349,3 +349,56 @@ test('touch tap in foreign-book margin or blank line-tail fires immediately with
   expect(elapsed.count).toBe(1);
   expect(elapsed.ms).toBeLessThan(100);
 });
+
+test('tapping and right-clicking a word inside a highlight report both mark and word', async ({ page }) => {
+  await open(page, 'gatsby/s/2.html');
+  await page.evaluate(() => (window as any).yy.setLookup(true, true, true));
+
+  const target = await page.evaluate(() => {
+    const spans = Array.from(document.querySelectorAll('#yy-content .s')) as HTMLElement[];
+    for (const s of spans) {
+      const idx = Number(s.getAttribute('data-s'));
+      const text = s.textContent || '';
+      const m = /\b([A-Za-z]{5,})\b/.exec(text);
+      if (!m) continue;
+      (window as any).yy.scrollToSentence(idx);
+      const t = s.firstChild as Text;
+      if (!t || t.nodeType !== 3) continue;
+      const wIdx = t.data.indexOf(m[1]);
+      if (wIdx < 0) continue;
+      const r = document.createRange();
+      r.setStart(t, wIdx);
+      r.setEnd(t, wIdx + m[1].length);
+      const box = r.getBoundingClientRect();
+      if (box.width > 4 && box.height > 4 && box.left >= 0 && box.right <= innerWidth) {
+        return {
+          s: idx,
+          len: text.length,
+          word: m[1],
+          x: box.left + box.width / 2,
+          y: box.top + box.height / 2,
+        };
+      }
+    }
+    throw new Error('No visible English word found in gatsby fixture');
+  });
+
+  await page.evaluate(
+    ({ s, len }) => {
+      (window as any).yy.setMarks([{ id: 'mk-en-1', start: { s, o: 0 }, end: { s, o: len }, style: 'yellow' }]);
+    },
+    { s: target.s, len: target.len },
+  );
+
+  await clearMessages(page);
+  await page.mouse.click(target.x, target.y);
+  const [tap] = await waitMessages(page, 'tap');
+  expect(tap.mark).toBe('mk-en-1');
+  expect(tap.word).toMatchObject({ text: target.word });
+
+  await clearMessages(page);
+  await page.mouse.click(target.x, target.y, { button: 'right' });
+  const [ctx] = await waitMessages(page, 'context');
+  expect(ctx.mark).toBe('mk-en-1');
+  expect(ctx.word).toMatchObject({ text: target.word });
+});

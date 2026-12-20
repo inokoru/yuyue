@@ -421,7 +421,8 @@ data class WordLookup(
     }
 
     companion object {
-        /** Decides whether a tap while a word card is open transitions directly to the next word or dismisses it. */
+        /** Decides whether a tap while a word card is open transitions directly to the next word or dismisses it.
+         *  Words inside an existing highlight still transition directly so sequential lookup is not interrupted. */
         fun resolveTap(
             current: WordLookup?,
             section: Int,
@@ -431,7 +432,9 @@ data class WordLookup(
             hasLink: Boolean,
             hasMark: Boolean,
         ): TapAction {
-            if (!hasWord || hasLink || hasMark) return TapAction.DISMISS
+            @Suppress("UNUSED_PARAMETER")
+            val ignoredMark = hasMark
+            if (!hasWord || hasLink) return TapAction.DISMISS
             if (current != null &&
                 tappedStart != null &&
                 tappedEnd != null &&
@@ -442,6 +445,33 @@ data class WordLookup(
                 return TapAction.DISMISS
             }
             return TapAction.LOOK_UP
+        }
+
+        private const val EDGE_TRIM_CHARS =
+            " \t\n\r.,;:!?()[]{}<>\"'“”‘’«»—–…·、。，；：！？（）【】《》「」『』"
+
+        /** Cleans a selected word or short phrase for dictionary lookup, or returns null for multi-line/long sentences. */
+        fun queryFromSelection(raw: String): String? {
+            if (raw.contains('\n') || raw.contains('\r')) return null
+            val collapsed = raw
+                .trim()
+                .replace(Regex("\\s+"), " ")
+                .trim { it in EDGE_TRIM_CHARS }
+                .replace('’', '\'')
+            if (collapsed.isEmpty()) return null
+            if (collapsed.none { it.isLetterOrDigit() }) return null
+            val words = collapsed.split(' ').filter { it.isNotEmpty() }
+            if (words.size > 1) {
+                if (words.size > 6 || collapsed.length > 80) return null
+                return collapsed
+            }
+            val hasLatinOrEuropean = collapsed.any { ch ->
+                val code = ch.code
+                code in 0x0041..0x024F || code in 0x0370..0x04FF || code in 0x1E00..0x1EFF
+            }
+            val maxSingleLen = if (hasLatinOrEuropean) 48 else 16
+            if (collapsed.length > maxSingleLen) return null
+            return collapsed
         }
     }
 }
@@ -974,6 +1004,18 @@ suspend fun ReaderModel.look(word: org.json.JSONObject) {
     val end = word.optJSONObject("end")?.let { TextPoint(it.optInt("s"), it.optInt("o")) } ?: return
     val text = word.optString("text").ifEmpty { return }
     val rect = word.optJSONObject("rect")?.let { TextRect(it.optDouble("x"), it.optDouble("y"), it.optDouble("width"), it.optDouble("height")) }
+    lookUp(text = text, start = start, end = end, sentence = word.optString("sentence"), rect = rect)
+}
+
+/** Shows the dictionary card for any cleaned word/phrase with its sentence context and anchor rect. */
+suspend fun ReaderModel.lookUp(
+    text: String,
+    start: TextPoint,
+    end: TextPoint,
+    sentence: String,
+    rect: TextRect?,
+) {
+    if (text.isEmpty()) return
     dismissCards()
     val tappedSection = section
     // The dictionaries the reader imported first, then the one built in.
@@ -982,7 +1024,7 @@ suspend fun ReaderModel.look(word: org.json.JSONObject) {
     }
     val definition = entry?.let { WordDefinition(it.headword, null, listOf(it.summary)) } ?: Dictionary.define(context, text)
     if (section != tappedSection) return
-    val hit = WordLookup(text, tappedSection, start, end, word.optString("sentence"), rect, definition, dictionary = entry?.dictionary, html = entry?.html)
+    val hit = WordLookup(text, tappedSection, start, end, sentence, rect, definition, dictionary = entry?.dictionary, html = entry?.html)
     val l = hit.copy(kept = words.any { it.word.equals(hit.headword, true) && !it.known })
     lookup = l
     pager.setLooking(tappedSection, start, end)
@@ -991,6 +1033,38 @@ suspend fun ReaderModel.look(word: org.json.JSONObject) {
     lookup?.takeIf { it.id == l.id }?.let {
         lookup = it.copy(count = count)
     }
+}
+
+/** Looks up a selected word or short phrase in the dictionary card. */
+suspend fun ReaderModel.lookUpSelection(sel: TextSelection) {
+    val query = WordLookup.queryFromSelection(sel.text) ?: return
+    val contextSentence = withContext(Dispatchers.IO) {
+        runCatching { core.sentences(bookID, sel.section.toUInt()).getOrNull(sel.start.s)?.trim() }.getOrNull()
+    }.takeUnless { it.isNullOrBlank() } ?: query
+    lookUp(
+        text = query,
+        start = sel.start,
+        end = sel.end,
+        sentence = contextSentence,
+        rect = sel.rect,
+    )
+}
+
+/** Looks up a highlight's text in the dictionary card. */
+suspend fun ReaderModel.lookUpMark(open: OpenMark) {
+    val query = WordLookup.queryFromSelection(open.mark.text) ?: return
+    val startSentence = open.mark.start.sentence.toInt()
+    val contextSentence = withContext(Dispatchers.IO) {
+        runCatching { core.sentences(bookID, open.mark.section).getOrNull(startSentence)?.trim() }.getOrNull()
+    }.takeUnless { it.isNullOrBlank() } ?: query
+    val anchor = open.rect ?: TextRect(open.x - 20.0, open.y - 10.0, 40.0, 20.0)
+    lookUp(
+        text = query,
+        start = TextPoint(startSentence, open.mark.start.offset.toInt()),
+        end = TextPoint(open.mark.end.sentence.toInt(), open.mark.end.offset.toInt()),
+        sentence = contextSentence,
+        rect = anchor,
+    )
 }
 
 fun ReaderModel.closeLookup() {

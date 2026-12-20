@@ -145,6 +145,10 @@ struct SelectionCard: View {
     let thought: () -> Void
     var shadow: (() -> Void)? = nil
     var translate: (() -> Void)? = nil
+    /// Quick dictionary lookup bar shown at the top when a tap inside an existing highlight hit a foreign word.
+    var lookupWord: (text: String, run: () -> Void)? = nil
+    /// Dictionary lookup action for a selected word/phrase or highlight.
+    var lookUp: (() -> Void)? = nil
     /// 问, 着色, 分享 and 自定义搜索引擎查词, where the surface supports them.
     var ask: (() -> Void)?
     var colorRule: (() -> Void)? = nil
@@ -215,6 +219,9 @@ struct SelectionCard: View {
         } else {
             items.append(.standard(id: "copy", title: String(localized: "复制"), symbol: "doc.on.doc", accent: false, run: { model.copySelection() }))
         }
+        if let lookUp {
+            items.append(.standard(id: "lookup", title: String(localized: "查词典"), symbol: "character.book.closed", accent: false, run: lookUp))
+        }
         if current == nil, let colorRule {
             items.append(.standard(id: "color", title: String(localized: "着色"), symbol: "drop.halffull", accent: false, run: colorRule))
         }
@@ -280,6 +287,33 @@ struct SelectionCard: View {
                 .padding(.vertical, 9)
                 Rectangle().fill(YYColor.line).frame(height: 0.5)
                 #endif
+            }
+            if let lw = lookupWord {
+                Button(action: lw.run) {
+                    HStack(spacing: 7) {
+                        Image(systemName: "character.book.closed")
+                            .font(.yy(size: Self.touch ? 13 : 12, weight: .medium))
+                            .foregroundStyle(tint.accent)
+                        Text("查词典")
+                            .font(.yy(size: Self.touch ? 12 : 11.5))
+                            .foregroundStyle(YYColor.t2)
+                        Text(lw.text)
+                            .font(.yy(size: Self.touch ? 13 : 12.5, weight: .semibold))
+                            .foregroundStyle(YYColor.t1)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        Spacer(minLength: 4)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(YYColor.t3)
+                    }
+                    .padding(.horizontal, Self.touch ? 12 : 14)
+                    .frame(height: Self.touch ? 40 : 34)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(YYPressStyle(scale: 0.985))
+                .accessibilityLabel(Text("查词典 \(lw.text)"))
+                Rectangle().fill(YYColor.line).frame(height: 0.5)
             }
             let overlapping = current == nil && model.selection != nil ? model.overlappingSelectionMark : nil
             let deleteTarget = current ?? overlapping

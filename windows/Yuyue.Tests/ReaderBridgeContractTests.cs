@@ -236,12 +236,53 @@ public sealed class ReaderBridgeContractTests
         Assert.Equal(
             ReaderPaneView.WordLookupTapAction.Dismiss,
             ReaderPaneView.ResolveWordLookupTap(true, current, 1, next, 1, hasLink: true, hasMark: false));
+        // Highlighted foreign words still transition directly while sequential word lookup is active.
+        Assert.Equal(
+            ReaderPaneView.WordLookupTapAction.LookUp,
+            ReaderPaneView.ResolveWordLookupTap(true, current, 1, next, 1, hasLink: false, hasMark: true));
         Assert.Equal(
             ReaderPaneView.WordLookupTapAction.Dismiss,
-            ReaderPaneView.ResolveWordLookupTap(true, current, 1, next, 1, hasLink: false, hasMark: true));
+            ReaderPaneView.ResolveWordLookupTap(true, current, 1, null, 1, hasLink: false, hasMark: true));
         Assert.Equal(
             ReaderPaneView.WordLookupTapAction.LookUp,
             ReaderPaneView.ResolveWordLookupTap(false, null, null, next, 1, hasLink: false, hasMark: false));
+    }
+
+    [Fact]
+    public void NormalizeLookupQuery_CleansWordsAndRejectsLongSentences()
+    {
+        Assert.Equal("silhouette", ReaderPaneView.NormalizeLookupQuery("silhouette"));
+        Assert.Equal("wavered", ReaderPaneView.NormalizeLookupQuery("  “wavered,” "));
+        Assert.Equal("don't", ReaderPaneView.NormalizeLookupQuery("don’t"));
+        Assert.Equal("on the other hand", ReaderPaneView.NormalizeLookupQuery("on the other hand"));
+        Assert.Null(ReaderPaneView.NormalizeLookupQuery("The silhouette of a moving cat wavered across the moonlight."));
+        Assert.Null(ReaderPaneView.NormalizeLookupQuery("first line\nsecond line"));
+        Assert.Null(ReaderPaneView.NormalizeLookupQuery("..."));
+        Assert.Equal("一举两得", ReaderPaneView.NormalizeLookupQuery("一举两得"));
+        Assert.Null(ReaderPaneView.NormalizeLookupQuery("这是一整句很长很长的中文句子不应该被当成词典词条来查"));
+
+        const string ctxJson = """
+        {
+          "type": "context",
+          "sentence": 3,
+          "offset": 12,
+          "x": 120,
+          "y": 240,
+          "mark": "mk-1",
+          "word": {
+            "text": "wavered",
+            "start": { "s": 3, "o": 10 },
+            "end": { "s": 3, "o": 17 },
+            "sentence": "A shadow wavered across the wall.",
+            "rect": { "x": 100, "y": 230, "width": 52, "height": 18 }
+          }
+        }
+        """;
+        var ctx = ReaderMessage.Parse(ctxJson);
+        Assert.NotNull(ctx);
+        Assert.Equal("context", ctx!.Type);
+        Assert.Equal("mk-1", ctx.Mark);
+        Assert.Equal("wavered", ctx.Word?.Text);
     }
 
     [Fact]

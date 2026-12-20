@@ -20,6 +20,8 @@ struct OpenMark: Equatable {
     var mark: Mark
     var at: CGPoint
     var rect: CGRect? = nil
+    /// Foreign word hit at the tap point inside this highlight, for quick dictionary lookup.
+    var word: ReaderMessage.Word? = nil
 }
 
 /// Counts the time spent in a section: reading while pages are being turned, listening while

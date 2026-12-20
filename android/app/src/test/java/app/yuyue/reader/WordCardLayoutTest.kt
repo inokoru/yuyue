@@ -197,8 +197,9 @@ class WordCardLayoutTest {
                 hasMark = false,
             ),
         )
+        // Highlighted foreign words still transition directly while sequential lookup is active.
         assertEquals(
-            WordLookup.TapAction.DISMISS,
+            WordLookup.TapAction.LOOK_UP,
             WordLookup.resolveTap(
                 current = current,
                 section = 1,
@@ -209,5 +210,30 @@ class WordCardLayoutTest {
                 hasMark = true,
             ),
         )
+        assertEquals(
+            WordLookup.TapAction.DISMISS,
+            WordLookup.resolveTap(
+                current = current,
+                section = 1,
+                tappedStart = null,
+                tappedEnd = null,
+                hasWord = false,
+                hasLink = false,
+                hasMark = true,
+            ),
+        )
+    }
+
+    @Test
+    fun queryFromSelectionCleansWordsAndRejectsLongSentences() {
+        assertEquals("silhouette", WordLookup.queryFromSelection("silhouette"))
+        assertEquals("wavered", WordLookup.queryFromSelection("  “wavered,” "))
+        assertEquals("don't", WordLookup.queryFromSelection("don’t"))
+        assertEquals("on the other hand", WordLookup.queryFromSelection("on the other hand"))
+        assertEquals(null, WordLookup.queryFromSelection("The silhouette of a moving cat wavered across the moonlight."))
+        assertEquals(null, WordLookup.queryFromSelection("first line\nsecond line"))
+        assertEquals(null, WordLookup.queryFromSelection("..."))
+        assertEquals("一举两得", WordLookup.queryFromSelection("一举两得"))
+        assertEquals(null, WordLookup.queryFromSelection("这是一整句很长很长的中文句子不应该被当成词典词条来查"))
     }
 }

@@ -690,6 +690,9 @@ private struct ReaderContent: View {
                         ? { model.openSelectionShadowing(selection.text, section: selection.section) }
                         : nil,
                     translate: { translate(selection.text) },
+                    lookUp: WordLookup.query(fromSelection: selection.text) != nil
+                        ? { model.lookUp(selection: selection) }
+                        : nil,
                     ask: { askCompanion(selection.text) },
                     colorRule: selection.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                         ? nil
@@ -710,7 +713,12 @@ private struct ReaderContent: View {
                 }, shadow: ShadowingFeature.enabled && !open.mark.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     ? { model.openSelectionShadowing(open.mark.text, section: open.mark.section) }
                     : nil,
-                translate: { translate(open.mark.text) }, ask: { askCompanion(open.mark.text) },
+                translate: { translate(open.mark.text) },
+                lookupWord: open.word.map { w in (text: w.text, run: { model.look(up: w) }) },
+                lookUp: open.word == nil && WordLookup.query(fromSelection: open.mark.text) != nil
+                    ? { model.lookUp(mark: open.mark, anchorRect: anchor) }
+                    : nil,
+                ask: { askCompanion(open.mark.text) },
                 share: { share(open.mark.text, note: open.mark.note, section: open.mark.section) },
                 webSearch: { engine, query in openWebSearch(engine, query: query) })
                 .fixedSize()

@@ -306,12 +306,20 @@ function stopLink(e: Event): void {
   if (t && t.closest && t.closest('a')) e.preventDefault();
 }
 
-/** Where a right-click landed: the sentence and the character in it. */
+/** Where a right-click landed: the sentence, character offset, highlight id, and foreign word under the cursor. */
 function onContext(e: MouseEvent): void {
   const c = caretAt(e.clientX, e.clientY);
   const p = c ? pointOf(c.node, c.offset, true) : null;
   const t = e.target as Element | null;
-  post({ type: 'context', sentence: p ? p.s : sentenceOf(t), offset: p ? p.o : null, x: e.clientX, y: e.clientY });
+  post({
+    type: 'context',
+    sentence: p ? p.s : sentenceOf(t),
+    offset: p ? p.o : null,
+    x: e.clientX,
+    y: e.clientY,
+    mark: markAt(e.clientX, e.clientY),
+    word: wordAt(e.clientX, e.clientY),
+  });
 }
 
 export function initTaps(c: HTMLElement, animating: () => boolean): void {

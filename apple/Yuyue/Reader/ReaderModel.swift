@@ -336,6 +336,15 @@ final class ReaderModel {
     @ObservationIgnored var contextLine: (section: UInt32, line: BubbleLine, at: CGPoint)?
     /// The sentence last right-clicked, for the menu's 从这句读.
     @ObservationIgnored var contextSentence: (section: UInt32, sentence: Int)?
+    /// The highlight and foreign word under the last right-click, for context-menu lookup/actions.
+    @ObservationIgnored var contextMarkId: String?
+    @ObservationIgnored var contextWord: ReaderMessage.Word?
+    @ObservationIgnored var contextPoint: CGPoint = .zero
+
+    var contextMark: Mark? {
+        guard let id = contextMarkId else { return nil }
+        return marks.first(where: { $0.id == id })
+    }
     /// Bumped when the recording's guide (`RecordingGuide`) is loaded again.
     var guideVersion = 0
     /// Chapters' unread sentences shown dim, while the recording reads.
@@ -1790,8 +1799,11 @@ extension ReaderModel: ReaderPagerDelegate {
 
     func pager(_ pager: ReaderPager, contextAt m: ReaderMessage) {
         contextSentence = m.sentence.flatMap { s in section.map { ($0, s) } }
+        contextMarkId = m.mark
+        contextWord = isForeign ? m.word : nil
+        contextPoint = CGPoint(x: m.x ?? 0, y: m.y ?? 0)
         guard let s = m.sentence, let section else { contextLine = nil; return }
-        locateLine(section: section, sentence: s, offset: m.offset ?? 0, at: CGPoint(x: m.x ?? 0, y: m.y ?? 0))
+        locateLine(section: section, sentence: s, offset: m.offset ?? 0, at: contextPoint)
     }
 
     /// The quote (a line someone says) at this place, kept for 谁说的.
@@ -1958,10 +1970,11 @@ extension ReaderModel: ReaderPagerDelegate {
         if let id = m.mark, let mark = marks.first(where: { $0.id == id }) {
             selection = nil
             overlappingSelectionMark = nil
+            let hitWord = (m.link == nil && isForeign) ? m.word : nil
             if openMark?.mark.id == id {
                 openMark = nil
             } else {
-                openMark = OpenMark(mark: mark, at: CGPoint(x: m.x ?? 0, y: m.y ?? 0))
+                openMark = OpenMark(mark: mark, at: CGPoint(x: m.x ?? 0, y: m.y ?? 0), word: hitWord)
             }
             return
         }

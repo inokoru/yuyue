@@ -27,6 +27,8 @@ public sealed partial class ReaderPaneView
 {
     private (ReaderPoint Start, ReaderPoint End, string Text, ReaderRect Rect)? _activeSelection;
     private Mark? _editingMark;
+    private ReaderWord? _editingMarkWord;
+    private ReaderRect? _editingMarkRect;
     private Mark? _overlappingSelectionMark;
     private Action? _lastMarkUndoAction;
     private WordLookupResult? _activeWordLookup;
@@ -642,12 +644,13 @@ public sealed partial class ReaderPaneView
         return !string.IsNullOrWhiteSpace(lang) && !lang.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
     }
 
-    private async Task<bool> TryOpenMarkCardAsync(string? markId, ReaderRect? fallbackRect, bool pulseHandles = false)
+    private async Task<bool> TryOpenMarkCardAsync(string? markId, ReaderRect? fallbackRect, bool pulseHandles = false, ReaderWord? tappedWord = null)
     {
         if (string.IsNullOrEmpty(markId)) return false;
         var found = _library.GetMarks(_bookId).FirstOrDefault(m => m.Id == markId);
         if (found is null) return false;
         _editingMark = found;
+        _editingMarkWord = tappedWord is { } tw && !string.IsNullOrWhiteSpace(tw.Text) ? tw : null;
         _overlappingSelectionMark = null;
         _activeSelection = null;
         if (_pager.IsInitialized)
@@ -656,7 +659,7 @@ public sealed partial class ReaderPaneView
             ?? await _pager.Current.MarkRectAsync(found.Id)
             ?? new ReaderRect { X = 260, Y = 180, Width = 80, Height = 24 };
         if (_disposed) return true;
-        ShowSelectionCard(rect, existingMark: found);
+        ShowSelectionCard(rect, existingMark: found, tappedWord: _editingMarkWord);
         return true;
     }
 
@@ -1088,7 +1091,7 @@ public sealed partial class ReaderPaneView
                     {
                         var markRect = msg.Rect ?? await _pager.Current.MarkRectAsync(msg.Mark) ?? tapRect;
                         if (_disposed) return;
-                        if (await TryOpenMarkCardAsync(msg.Mark, markRect))
+                        if (await TryOpenMarkCardAsync(msg.Mark, markRect, tappedWord: msg.Word))
                             break;
                     }
                     if (HasOpenOverlay())
@@ -1190,7 +1193,7 @@ public sealed partial class ReaderPaneView
                 case "context":
                 case "winContext":
                     if (msg.X is double rcx && msg.Y is double rcy)
-                        ShowPageContextMenu(new Point(rcx, rcy), targetSentence: msg.Sentence, targetOffset: msg.Offset, targetMarkId: msg.Mark);
+                        ShowPageContextMenu(new Point(rcx, rcy), targetSentence: msg.Sentence, targetOffset: msg.Offset, targetMarkId: msg.Mark, targetWord: msg.Word);
                     break;
 
                 case "winKey":
@@ -2148,11 +2151,40 @@ public sealed partial class ReaderPaneView
         bool hasLink,
         bool hasMark)
     {
-        if (tappedWord is null || string.IsNullOrWhiteSpace(tappedWord.Text) || hasLink || hasMark)
+        _ = hasMark;
+        if (tappedWord is null || string.IsNullOrWhiteSpace(tappedWord.Text) || hasLink)
             return WordLookupTapAction.Dismiss;
         if (wordCardVisible && IsSameWordLookup(currentWord, currentSection, tappedWord, tappedSection))
             return WordLookupTapAction.Dismiss;
         return WordLookupTapAction.LookUp;
+    }
+
+    private static readonly char[] LookupEdgeTrimChars =
+        " \t\n\r.,;:!?()[]{}<>\"'“”‘’«»—–…·、。，；：！？（）【】《》「」『』".ToCharArray();
+
+    /// <summary>Cleans a selected word or short phrase for dictionary lookup, or returns null for multi-line/long sentences.</summary>
+    internal static string? NormalizeLookupQuery(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        if (raw.IndexOfAny(['\n', '\r']) >= 0) return null;
+        string[] rawTokens = raw.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        if (rawTokens.Length == 0) return null;
+        string collapsed = string.Join(" ", rawTokens).Trim(LookupEdgeTrimChars).Replace('’', '\'');
+        if (collapsed.Length == 0) return null;
+        if (!collapsed.Any(char.IsLetterOrDigit)) return null;
+
+        string[] words = collapsed.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (words.Length > 1)
+        {
+            return words.Length <= 6 && collapsed.Length <= 80 ? collapsed : null;
+        }
+
+        bool hasLatinOrEuropean = collapsed.Any(ch =>
+            (ch >= '\u0041' && ch <= '\u024F')
+            || (ch >= '\u0370' && ch <= '\u04FF')
+            || (ch >= '\u1E00' && ch <= '\u1EFF'));
+        int maxSingleLen = hasLatinOrEuropean ? 48 : 16;
+        return collapsed.Length <= maxSingleLen ? collapsed : null;
     }
 
     private void DismissOverlays(bool clearReaderSelection = true)
@@ -2174,6 +2206,8 @@ public sealed partial class ReaderPaneView
         _dictContentHeight = 0;
         _activeSelection = null;
         _editingMark = null;
+        _editingMarkWord = null;
+        _editingMarkRect = null;
         _overlappingSelectionMark = null;
         _activeWordMsg = null;
         _activeWordLookup = null;
@@ -2367,7 +2401,7 @@ public sealed partial class ReaderPaneView
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(btn, text);
     }
 
-    private void ShowSelectionCard(ReaderRect rect, Mark? existingMark, Mark? overlappingMark = null)
+    private void ShowSelectionCard(ReaderRect rect, Mark? existingMark, Mark? overlappingMark = null, ReaderWord? tappedWord = null)
     {
         WordCard.Visibility = Visibility.Collapsed;
         SentenceCard.Visibility = Visibility.Collapsed;
@@ -2375,6 +2409,8 @@ public sealed partial class ReaderPaneView
         _activeWordMsg = null;
         _activeWordLookup = null;
         _activeWordSection = null;
+        _editingMarkWord = existingMark is not null && tappedWord is { } tw && !string.IsNullOrWhiteSpace(tw.Text) ? tw : null;
+        _editingMarkRect = existingMark is not null ? rect : null;
         if (_pager.IsInitialized)
             _ = _pager.Current.SetLookingAsync(null, null);
 
@@ -2432,6 +2468,7 @@ public sealed partial class ReaderPaneView
         SetSelectionActionTile(SelectionAskBtn, "sparkle", "问书伴", actionFg);
         SetSelectionActionTile(SelectionTranslateBtn, "translate", "翻译", actionFg);
         SetSelectionActionTile(SelectionCopyBtn, "copy", "复制", actionFg);
+        SetSelectionActionTile(SelectionLookupBtn, "char-book", "查词典", actionFg);
         SetSelectionActionTile(SelectionColorBtn, "highlighter", "着色", actionFg);
         SetSelectionActionTile(SelectionShareBtn, "share", "分享", actionFg);
         SetSelectionActionTile(SelectionShadowBtn, "waveform", "跟读", actionFg);
@@ -2446,7 +2483,22 @@ public sealed partial class ReaderPaneView
             SelectionNoteSection.Visibility = Visibility.Collapsed;
         }
 
+        bool hasTappedBanner = _editingMarkWord is { } bannerWord && !string.IsNullOrWhiteSpace(bannerWord.Text);
+        if (hasTappedBanner && _editingMarkWord is { } bw)
+        {
+            SelectionLookupBannerIcon.Content = YYIcons.Make("char-book", 13, ThemeHelper.Brush(tc.Accent));
+            SelectionLookupBannerLabel.Text = L10n.T("查词典");
+            SelectionLookupBannerWord.Text = bw.Text;
+            SelectionLookupBannerChevron.Content = YYIcons.Make("chevron-right", 11, ThemeHelper.Brush(p.T3));
+            SelectionLookupBanner.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            SelectionLookupBanner.Visibility = Visibility.Collapsed;
+        }
+
         string selectedText = (existingMark?.Text ?? _activeSelection?.Text ?? "").Trim();
+        bool canLookupSelection = !hasTappedBanner && NormalizeLookupQuery(selectedText) is not null;
         string webPlacement = _library.Prefs.WebSearchPlacement;
         int webRows = 0;
         UIElement? webStrip = !string.IsNullOrEmpty(selectedText) && !string.Equals(webPlacement, "off", StringComparison.OrdinalIgnoreCase)
@@ -2465,11 +2517,15 @@ public sealed partial class ReaderPaneView
         SelectionWebSearchDrawer.Content = webInDrawer ? webStrip : null;
         SelectionWebSearchDrawer.Visibility = webInDrawer ? Visibility.Visible : Visibility.Collapsed;
 
+        int extraCol = 0;
+        SelectionLookupBtn.Visibility = canLookupSelection ? Visibility.Visible : Visibility.Collapsed;
+        if (canLookupSelection) Grid.SetColumn(SelectionLookupBtn, extraCol++);
         SelectionColorBtn.Visibility = canQuickColor ? Visibility.Visible : Visibility.Collapsed;
-        Grid.SetColumn(SelectionShareBtn, canQuickColor ? 1 : 0);
-        SelectionShadowBtn.Visibility = OfflineVoiceControls.ShadowingFeatureEnabled && selectedText.Length > 0
-            ? Visibility.Visible : Visibility.Collapsed;
-        Grid.SetColumn(SelectionShadowBtn, canQuickColor ? 2 : 1);
+        if (canQuickColor) Grid.SetColumn(SelectionColorBtn, extraCol++);
+        Grid.SetColumn(SelectionShareBtn, extraCol++);
+        bool showShadow = OfflineVoiceControls.ShadowingFeatureEnabled && selectedText.Length > 0;
+        SelectionShadowBtn.Visibility = showShadow ? Visibility.Visible : Visibility.Collapsed;
+        if (showShadow) Grid.SetColumn(SelectionShadowBtn, extraCol++);
         SelectionCopyBtn.Visibility = Visibility.Visible;
         SelectionExpandBtn.Visibility = Visibility.Visible;
         RefreshSelectionExpandVisual();
@@ -2478,7 +2534,7 @@ public sealed partial class ReaderPaneView
         SelectionCard.IsHitTestVisible = true;
         UiTypography.ApplyTree(SelectionCard);
         int visibleWebRows = webInRail ? Math.Min(3, webRows) : 0;
-        double baseH = (hasNote ? 156 : 112) + (visibleWebRows > 0 ? 12 + visibleWebRows * 44 : 0);
+        double baseH = (hasNote ? 156 : 112) + (hasTappedBanner ? 38 : 0) + (visibleWebRows > 0 ? 12 + visibleWebRows * 44 : 0);
         PositionOverlayCard(SelectionCard, rect, 368, baseH);
         SelectionCard.Visibility = Visibility.Visible;
     }
@@ -2535,6 +2591,8 @@ public sealed partial class ReaderPaneView
         _dictContentHeight = 0;
         _activeSelection = null;
         _editingMark = null;
+        _editingMarkWord = null;
+        _editingMarkRect = null;
         _overlappingSelectionMark = null;
         try { _sentenceTransCts?.Cancel(); } catch { }
         if (_pager.IsInitialized)
@@ -4078,7 +4136,73 @@ public sealed partial class ReaderPaneView
         return null;
     }
 
-    private void ShowPageContextMenu(Point pos, int? targetSentence = null, int? targetOffset = null, string? targetMarkId = null)
+    private void LookupTappedWord_Click(object sender, RoutedEventArgs e)
+    {
+        if (_editingMarkWord is not { } w || string.IsNullOrWhiteSpace(w.Text)) return;
+        DismissOverlays(clearReaderSelection: true);
+        ShowWordLookupCard(w);
+    }
+
+    private void LookupSelection_Click(object sender, RoutedEventArgs e)
+    {
+        if (_editingMarkWord is { } hw && !string.IsNullOrWhiteSpace(hw.Text))
+        {
+            DismissOverlays(clearReaderSelection: true);
+            ShowWordLookupCard(hw);
+            return;
+        }
+        if (_activeSelection is { } sel)
+        {
+            LookupTextRange(sel.Text, sel.Start, sel.End, sel.Rect);
+            return;
+        }
+        if (_editingMark is { } mk)
+        {
+            LookupMarkText(mk, fallbackPos: null);
+        }
+    }
+
+    private void LookupMarkText(Mark mark, Point? fallbackPos)
+    {
+        var rect = _editingMarkRect
+            ?? (fallbackPos is { } fp
+                ? new ReaderRect { X = fp.X - 20, Y = fp.Y - 10, Width = 40, Height = 20 }
+                : new ReaderRect { X = 260, Y = 180, Width = 80, Height = 24 });
+        LookupTextRange(
+            mark.Text,
+            new ReaderPoint { S = (int)mark.Start.Sentence, O = (int)mark.Start.Offset },
+            new ReaderPoint { S = (int)mark.End.Sentence, O = (int)mark.End.Offset },
+            rect);
+    }
+
+    private void LookupTextRange(string rawText, ReaderPoint start, ReaderPoint end, ReaderRect rect)
+    {
+        string? query = NormalizeLookupQuery(rawText);
+        if (query is null) return;
+        string sentence = query;
+        try
+        {
+            var sentences = _library.GetSentences(_bookId, _currentSection);
+            if (start.S >= 0 && start.S < sentences.Count)
+            {
+                string s = sentences[start.S].Trim();
+                if (!string.IsNullOrEmpty(s)) sentence = s;
+            }
+        }
+        catch { }
+
+        DismissOverlays(clearReaderSelection: true);
+        ShowWordLookupCard(new ReaderWord
+        {
+            Text = query,
+            Start = start,
+            End = end,
+            Sentence = sentence,
+            Rect = rect,
+        });
+    }
+
+    private void ShowPageContextMenu(Point pos, int? targetSentence = null, int? targetOffset = null, string? targetMarkId = null, ReaderWord? targetWord = null)
     {
         var menu = new MenuFlyout();
         void AddItem(string text, Action onClick)
@@ -4087,11 +4211,33 @@ public sealed partial class ReaderPaneView
             mi.Click += (_, _) => onClick();
             menu.Items.Add(mi);
         }
+        void AddRawItem(string text, Action onClick)
+        {
+            var mi = new MenuFlyoutItem { Text = text };
+            mi.Click += (_, _) => onClick();
+            menu.Items.Add(mi);
+        }
 
         Mark? contextMark = _editingMark ?? (_activeSelection is null ? ResolveContextMark(targetMarkId, targetSentence, targetOffset) : null);
 
         if (contextMark is { } existingMark)
         {
+            ReaderWord? hitWord = (targetWord is { } tw && !string.IsNullOrWhiteSpace(tw.Text)) ? tw : _editingMarkWord;
+            if (hitWord is { } hw)
+            {
+                AddRawItem($"{L10n.T("查词典")} “{hw.Text}”", () =>
+                {
+                    DismissOverlays(clearReaderSelection: true);
+                    ShowWordLookupCard(hw);
+                });
+                menu.Items.Add(new MenuFlyoutSeparator());
+            }
+            else if (NormalizeLookupQuery(existingMark.Text) is not null)
+            {
+                AddItem("查词典", () => LookupMarkText(existingMark, pos));
+                menu.Items.Add(new MenuFlyoutSeparator());
+            }
+
             AddItem(string.IsNullOrWhiteSpace(existingMark.Note) ? "写想法…" : "编辑想法…", () => _ = OpenThoughtEditorAsync(existingMark));
             if (OfflineVoiceControls.ShadowingFeatureEnabled && !string.IsNullOrWhiteSpace(existingMark.Text))
                 AddItem("跟读", () =>
@@ -4165,6 +4311,8 @@ public sealed partial class ReaderPaneView
             if (OfflineVoiceControls.ShadowingFeatureEnabled && !string.IsNullOrWhiteSpace(sel.Text))
                 AddItem("跟读", () => ShadowSelection_Click(this, new RoutedEventArgs()));
             AddItem("问书伴", () => AskSelection_Click(this, new RoutedEventArgs()));
+            if (NormalizeLookupQuery(sel.Text) is not null)
+                AddItem("查词典", () => LookupSelection_Click(this, new RoutedEventArgs()));
             AddItem("翻译", () => TranslateSelection_Click(this, new RoutedEventArgs()));
             AddItem("着色…", () => ColorSelection_Click(this, new RoutedEventArgs()));
             AddItem("复制", () => CopySelection_Click(this, new RoutedEventArgs()));
@@ -4178,6 +4326,15 @@ public sealed partial class ReaderPaneView
         }
         else
         {
+            if (targetWord is { } pageWord && !string.IsNullOrWhiteSpace(pageWord.Text))
+            {
+                AddRawItem($"{L10n.T("查词典")} “{pageWord.Text}”", () =>
+                {
+                    DismissOverlays(clearReaderSelection: true);
+                    ShowWordLookupCard(pageWord);
+                });
+                menu.Items.Add(new MenuFlyoutSeparator());
+            }
             if (targetSentence is int ts && ts >= 0)
             {
                 AddItem("从此处朗读", () => StartListenFromSentence(ts));

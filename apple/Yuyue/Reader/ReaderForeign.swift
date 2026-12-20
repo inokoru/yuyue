@@ -558,6 +558,7 @@ struct WordLookup: Equatable {
 
     /// Decides whether a tap while a lookup/translation card is open transitions directly to
     /// another word in one click or dismisses the current card.
+    /// Words inside an existing highlight still transition directly so sequential lookup is not interrupted.
     static func tapAction(
         current: WordLookup?,
         section: UInt32?,
@@ -566,13 +567,45 @@ struct WordLookup: Equatable {
         hasLink: Bool,
         hasMark: Bool
     ) -> TapAction {
-        guard let word = tappedWord, isForeign, !hasLink, !hasMark else {
+        guard let word = tappedWord, isForeign, !hasLink else {
             return .dismiss
         }
+        _ = hasMark
         if let current, current.section == section, current.start == word.start, current.end == word.end {
             return .dismiss
         }
         return .lookUp
+    }
+
+    private static let trimEdgeScalars = CharacterSet.whitespacesAndNewlines.union(
+        CharacterSet(charactersIn: ".,;:!?()[]{}<>\"'“”‘’«»—–…·、。，；：！？（）【】《》「」『』")
+    )
+
+    /// Cleans a selected word or short phrase for dictionary lookup, or returns nil for multi-line/long sentences.
+    static func query(fromSelection raw: String) -> String? {
+        if raw.contains("\n") || raw.contains("\r") { return nil }
+        let collapsed = raw
+            .split(whereSeparator: { $0.isWhitespace })
+            .joined(separator: " ")
+            .trimmingCharacters(in: trimEdgeScalars)
+            .replacingOccurrences(of: "’", with: "'")
+        guard !collapsed.isEmpty else { return nil }
+        guard collapsed.unicodeScalars.contains(where: { CharacterSet.letters.contains($0) || CharacterSet.decimalDigits.contains($0) }) else {
+            return nil
+        }
+        let words = collapsed.split(separator: " ")
+        if words.count > 1 {
+            guard words.count <= 6, collapsed.count <= 80 else { return nil }
+            return collapsed
+        }
+        let hasLatinOrEuropean = collapsed.unicodeScalars.contains { s in
+            (0x0041 ... 0x024F).contains(s.value) ||
+            (0x0370 ... 0x04FF).contains(s.value) ||
+            (0x1E00 ... 0x1EFF).contains(s.value)
+        }
+        let maxSingleLen = hasLatinOrEuropean ? 48 : 16
+        guard collapsed.count <= maxSingleLen else { return nil }
+        return collapsed
     }
 }
 
@@ -1364,6 +1397,51 @@ extension ReaderModel {
                 if lookup?.id == lookupID { lookup?.gloss = gloss }
             }
         }
+    }
+
+    /// Looks up a selected word or short phrase in the dictionary card.
+    func lookUp(selection: TextSelection) {
+        guard let query = WordLookup.query(fromSelection: selection.text) else { return }
+        let sentences = (try? core.sentences(bookId: bookID, section: selection.section)) ?? []
+        let context = (selection.start.s >= 0 && selection.start.s < sentences.count)
+            ? sentences[selection.start.s].trimmingCharacters(in: .whitespacesAndNewlines)
+            : query
+        let word = ReaderMessage.Word(
+            text: query,
+            start: selection.start,
+            end: selection.end,
+            sentence: context.isEmpty ? query : context,
+            rect: ReaderMessage.Rect(
+                x: Double(selection.rect.minX),
+                y: Double(selection.rect.minY),
+                width: Double(selection.rect.width),
+                height: Double(selection.rect.height)
+            )
+        )
+        look(up: word)
+    }
+
+    /// Looks up a highlight's text in the dictionary card.
+    func lookUp(mark: Mark, anchorRect: CGRect) {
+        guard let query = WordLookup.query(fromSelection: mark.text) else { return }
+        let s = Int(mark.start.sentence)
+        let sentences = (try? core.sentences(bookId: bookID, section: mark.section)) ?? []
+        let context = (s >= 0 && s < sentences.count)
+            ? sentences[s].trimmingCharacters(in: .whitespacesAndNewlines)
+            : query
+        let word = ReaderMessage.Word(
+            text: query,
+            start: ReaderMessage.Point(s: s, o: Int(mark.start.offset)),
+            end: ReaderMessage.Point(s: Int(mark.end.sentence), o: Int(mark.end.offset)),
+            sentence: context.isEmpty ? query : context,
+            rect: ReaderMessage.Rect(
+                x: Double(anchorRect.minX),
+                y: Double(anchorRect.minY),
+                width: Double(anchorRect.width),
+                height: Double(anchorRect.height)
+            )
+        )
+        look(up: word)
     }
 
     func loadWordCount(for card: WordLookup) async {

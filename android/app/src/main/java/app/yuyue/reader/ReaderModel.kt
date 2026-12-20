@@ -43,7 +43,16 @@ import uniffi.yuyue_core.TextPoint as CoreTextPoint
 data class TextSelection(val section: Int, val start: TextPoint, val end: TextPoint, val text: String, val rect: TextRect?)
 
 /** A highlight tapped on the page, for the card over it. */
-data class OpenMark(val mark: Mark, val x: Double, val y: Double, val rect: TextRect? = null)
+data class OpenMark(
+    val mark: Mark,
+    val x: Double,
+    val y: Double,
+    val rect: TextRect? = null,
+    /** Foreign word hit at the tap point inside this highlight, for quick dictionary lookup. */
+    val word: org.json.JSONObject? = null,
+) {
+    val wordText: String? get() = word?.optString("text")?.takeIf { it.isNotEmpty() }
+}
 
 /** One open book: where the reader is, how the pages look, the notes in it (as `ReaderModel` on iPhone). */
 class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPager, val context: Context) : ReaderPager.Listener {
@@ -2221,16 +2230,32 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         }
     }
 
+    fun launchLookupWord(word: org.json.JSONObject) {
+        wordLookupJob?.cancel()
+        wordLookupJob = library.scope.launch { look(word) }
+    }
+
+    fun launchLookupSelection(sel: TextSelection) {
+        wordLookupJob?.cancel()
+        wordLookupJob = library.scope.launch { lookUpSelection(sel) }
+    }
+
+    fun launchLookupMark(open: OpenMark) {
+        wordLookupJob?.cancel()
+        wordLookupJob = library.scope.launch { lookUpMark(open) }
+    }
+
     override fun tapped(m: ReaderMessage) {
         wordLookupJob?.cancel()
         noteLookupJob?.cancel()
         if (selection != null) return dismissCards()
+        val tappedWord = m.word?.takeIf { m.link == null && it.optString("text").isNotEmpty() }
         if (openMark != null) {
             val tappedId = m.mark
             if (tappedId != null && tappedId != openMark?.mark?.id) {
                 marks.firstOrNull { it.id == tappedId }?.let {
                     openNote = null
-                    openMark = OpenMark(it, m.x ?: 0.0, m.y ?: 0.0)
+                    openMark = OpenMark(it, m.x ?: 0.0, m.y ?: 0.0, word = tappedWord)
                     return
                 }
             }
@@ -2267,7 +2292,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
             chromeShown = false
             return
         }
-        m.mark?.let { id -> marks.firstOrNull { it.id == id }?.let { openNote = null; openMark = OpenMark(it, m.x ?: 0.0, m.y ?: 0.0); return } }
+        m.mark?.let { id -> marks.firstOrNull { it.id == id }?.let { openNote = null; openMark = OpenMark(it, m.x ?: 0.0, m.y ?: 0.0, word = tappedWord); return } }
         m.word?.takeIf { m.link == null }?.let { w ->
             wordLookupJob = library.scope.launch { look(w) }
             return

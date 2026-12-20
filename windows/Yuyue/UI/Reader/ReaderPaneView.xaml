@@ -467,6 +467,32 @@
                             <Border Height="1" Background="{ThemeResource YYLineBrush}" />
                         </StackPanel>
 
+                        <StackPanel x:Name="SelectionLookupBanner" Visibility="Collapsed" Spacing="5">
+                            <Button
+                                x:Name="SelectionLookupBannerBtn"
+                                HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Stretch"
+                                Style="{StaticResource YYTextActionButtonStyle}"
+                                MinHeight="32"
+                                Padding="6,4"
+                                CornerRadius="6"
+                                Click="LookupTappedWord_Click">
+                                <Grid ColumnSpacing="7">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <ContentPresenter x:Name="SelectionLookupBannerIcon" Grid.Column="0" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="SelectionLookupBannerLabel" Grid.Column="1" Text="查词典" FontSize="11.5" Foreground="{ThemeResource YYText2Brush}" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="SelectionLookupBannerWord" Grid.Column="2" FontSize="12.5" FontWeight="SemiBold" Foreground="{ThemeResource YYText1Brush}" TextTrimming="CharacterEllipsis" MaxLines="1" VerticalAlignment="Center" />
+                                    <ContentPresenter x:Name="SelectionLookupBannerChevron" Grid.Column="3" VerticalAlignment="Center" />
+                                </Grid>
+                            </Button>
+                            <Border Height="1" Background="{ThemeResource YYLineBrush}" />
+                        </StackPanel>
+
                         <Grid ColumnSpacing="8">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
@@ -551,9 +577,10 @@
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="32" />
                                 </Grid.ColumnDefinitions>
-                                <Button x:Name="SelectionColorBtn" Grid.Column="0" HorizontalAlignment="Stretch" Style="{StaticResource YYTextActionButtonStyle}" Padding="4,5" MinHeight="40" CornerRadius="6" Content="着色" FontSize="11" Click="ColorSelection_Click" />
-                                <Button x:Name="SelectionShareBtn" Grid.Column="1" HorizontalAlignment="Stretch" Style="{StaticResource YYTextActionButtonStyle}" Padding="4,5" MinHeight="40" CornerRadius="6" Content="分享" FontSize="11" Click="ShareSelection_Click" />
-                                <Button x:Name="SelectionShadowBtn" Grid.Column="2" HorizontalAlignment="Stretch" Style="{StaticResource YYTextActionButtonStyle}" Padding="4,5" MinHeight="40" CornerRadius="6" Content="跟读" FontSize="11" Visibility="Collapsed" Click="ShadowSelection_Click" />
+                                <Button x:Name="SelectionLookupBtn" Grid.Column="0" HorizontalAlignment="Stretch" Style="{StaticResource YYTextActionButtonStyle}" Padding="4,5" MinHeight="40" CornerRadius="6" Content="查词典" FontSize="11" Visibility="Collapsed" Click="LookupSelection_Click" />
+                                <Button x:Name="SelectionColorBtn" Grid.Column="1" HorizontalAlignment="Stretch" Style="{StaticResource YYTextActionButtonStyle}" Padding="4,5" MinHeight="40" CornerRadius="6" Content="着色" FontSize="11" Click="ColorSelection_Click" />
+                                <Button x:Name="SelectionShareBtn" Grid.Column="2" HorizontalAlignment="Stretch" Style="{StaticResource YYTextActionButtonStyle}" Padding="4,5" MinHeight="40" CornerRadius="6" Content="分享" FontSize="11" Click="ShareSelection_Click" />
+                                <Button x:Name="SelectionShadowBtn" Grid.Column="3" HorizontalAlignment="Stretch" Style="{StaticResource YYTextActionButtonStyle}" Padding="4,5" MinHeight="40" CornerRadius="6" Content="跟读" FontSize="11" Visibility="Collapsed" Click="ShadowSelection_Click" />
                             </Grid>
                             <ContentPresenter x:Name="SelectionWebSearchDrawer" Visibility="Collapsed" />
                         </StackPanel>

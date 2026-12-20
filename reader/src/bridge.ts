@@ -41,8 +41,16 @@ export type Message =
     }
   | { type: 'doubleTap'; sentence: number | null; x: number; y: number }
   /** A right-click (or long press) on the text: where, so the native menu can offer what fits
-   *  there (谁说的 inside a quote). Sent before the menu opens. */
-  | { type: 'context'; sentence: number | null; offset: number | null; x: number; y: number }
+   *  there (谁说的 inside a quote, 查词典 on a word, highlight actions on a mark). Sent before the menu opens. */
+  | {
+      type: 'context';
+      sentence: number | null;
+      offset: number | null;
+      x: number;
+      y: number;
+      mark?: string | null;
+      word?: WordHit | null;
+    }
   | {
       type: 'selection';
       start: { s: number; o: number } | null;

@@ -128,6 +128,94 @@
             },
             "y": {
               "type": "number"
+            },
+            "mark": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "word": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "text": {
+                      "type": "string"
+                    },
+                    "start": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "s": {
+                          "type": "number"
+                        },
+                        "o": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "s",
+                        "o"
+                      ]
+                    },
+                    "end": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "s": {
+                          "type": "number"
+                        },
+                        "o": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "s",
+                        "o"
+                      ]
+                    },
+                    "sentence": {
+                      "type": "string"
+                    },
+                    "rect": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "x": {
+                          "type": "number"
+                        },
+                        "y": {
+                          "type": "number"
+                        },
+                        "width": {
+                          "type": "number"
+                        },
+                        "height": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "x",
+                        "y",
+                        "width",
+                        "height"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "text",
+                    "start",
+                    "end",
+                    "sentence",
+                    "rect"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [

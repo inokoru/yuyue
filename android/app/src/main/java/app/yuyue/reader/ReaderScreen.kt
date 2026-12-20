@@ -1801,6 +1801,35 @@ private fun Cards(
                     }
                     Box(Modifier.fillMaxWidth().height(0.5.dp).background(YY.c.line))
                 }
+                val tappedHighlightWord = snap.open?.word
+                val tappedHighlightWordText = snap.open?.wordText
+                if (tappedHighlightWord != null && tappedHighlightWordText != null) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 40.dp)
+                            .clickable(onClickLabel = t("查词典")) {
+                                model.launchLookupWord(tappedHighlightWord)
+                            }
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        Icon(Icons.book, null, tint = tint.accent, modifier = Modifier.size(15.dp))
+                        Text(t("查词典"), fontSize = 12.sp, color = YY.c.t2, maxLines = 1)
+                        Text(
+                            tappedHighlightWordText,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = YY.c.t1,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Icon(Icons.chevronRight, null, tint = YY.c.t3, modifier = Modifier.size(13.dp))
+                    }
+                    Box(Modifier.fillMaxWidth().height(0.5.dp).background(YY.c.line))
+                }
                 Row(Modifier.padding(start = 8.dp, end = 8.dp, top = 5.dp, bottom = 3.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                     val swatchSlotW = if (deleteTarget != null) 32.dp else 38.dp
                     for (style in markFillStyles) {
@@ -1891,6 +1920,17 @@ private fun Cards(
                         add(SelectionActionSpec.CopyMenu(current))
                     } else {
                         add(SelectionActionSpec.Standard("copy", Icons.copy, t("复制"), YY.c.t1) { model.copySelection() })
+                    }
+                    val canLookupText = tappedHighlightWord == null && WordLookup.queryFromSelection(text) != null
+                    if (canLookupText) {
+                        add(SelectionActionSpec.Standard("lookup", Icons.book, t("查词典"), YY.c.t1) {
+                            val s = snap.sel
+                            val o = snap.open
+                            when {
+                                s != null -> model.launchLookupSelection(s)
+                                o != null -> model.launchLookupMark(o)
+                            }
+                        })
                     }
                     if (current == null && text.isNotBlank()) {
                         add(SelectionActionSpec.Standard("color", Icons.dropHalffull, t("着色"), YY.c.t1) {
