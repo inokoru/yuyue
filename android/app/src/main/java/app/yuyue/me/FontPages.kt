@@ -404,7 +404,8 @@ private fun FontLineRow(id: String, on: Boolean, pick: () -> Unit) {
             val size = FontShelf.size(id) ?: ""
             Text(when {
                 id == "publisher" -> t("保留精排书内置字体（正文、注释、批注等）")
-                id in listOf("system", "serif") -> t("语阅自带")
+                id == "system" -> t("跟随手机系统字体")
+                id == "serif" -> t("语阅自带")
                 id.startsWith("file:") -> t("从文件添加")
                 p != null -> t("开源 · %@ · 下载中 %lld%%", size, (p * 100).toInt())
                 ready -> t("开源 · %@ · 已下载", size)
