@@ -1770,9 +1770,9 @@ final class ReaderPager: PlatformView {
     }
 
     /// Side margin matching `reader.css` (`column-gap = 2 × --yy-margin`, pitch `W / cols`).
-    /// At `bodyWidth = 0.5` (适中), keeps each column around 31 chars at most (24 pt on phone,
-    /// 40 pt on wider screens); `1.0` (窄) widens text to the minimum margin, and `0.0` (宽)
-    /// adds wider margins / shorter lines.
+    /// At `bodyWidth = 0.5` (适中), keeps single-column lines around 46 chars (24 pt on phone,
+    /// 40 pt minimum on wider screens) and each spread column around 31 chars; `1.0` (窄) widens
+    /// text to the minimum margin, and `0.0` (宽) adds wider margins / shorter lines.
     nonisolated static func sideMargin(
         width: Double,
         fontSize: Double,
@@ -1787,9 +1787,9 @@ final class ReaderPager: PlatformView {
             width < 500 ? (36.0 - 24.0 * bw) : (56.0 - 32.0 * bw)
         }
         if bw >= 0.99 { return minMargin.rounded() }
-        let defaultChars = 31.0
-        let narrowChars = cols == 2 ? 24.0 : 26.0
-        let wideChars = cols == 2 ? 46.0 : 56.0
+        let defaultChars = cols == 2 ? 31.0 : 46.0
+        let narrowChars = cols == 2 ? 24.0 : 34.0
+        let wideChars = cols == 2 ? 46.0 : 62.0
         let chars = if bw <= 0.5 {
             narrowChars + (bw / 0.5) * (defaultChars - narrowChars)
         } else {

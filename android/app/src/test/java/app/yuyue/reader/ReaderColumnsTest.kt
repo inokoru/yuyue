@@ -72,8 +72,8 @@ class ReaderColumnsTest {
     fun sideMarginBalancesLineLengthInSingleAndDualColumn() {
         // Phone single column keeps 24 dp minimum
         assertEquals(24.0, ReaderColumns.sideMargin(393.0, 18.0, 1u), 1e-6)
-        // Wide single column caps line length around 34 em
-        assertEquals(206.0, ReaderColumns.sideMargin(1024.0, 18.0, 1u), 1e-6)
+        // Wide single column caps line length around 46 em
+        assertEquals(98.0, ReaderColumns.sideMargin(1024.0, 18.0, 1u), 1e-6)
 
         // Unfolded foldable (720 dp): 24 dp outer / 48 dp gutter -> 312 dp per column
         assertEquals(24.0, ReaderColumns.sideMargin(720.0, 18.0, 2u), 1e-6)
@@ -100,8 +100,8 @@ class ReaderColumnsTest {
         val medium1 = ReaderColumns.sideMargin(1024.0, 18.0, 1u, bodyWidth = 0.5)
         val wide1 = ReaderColumns.sideMargin(1024.0, 18.0, 1u, bodyWidth = 0.0)
         assertEquals(24.0, narrow1, 1e-6)
-        assertEquals(206.0, medium1, 1e-6)
-        assertEquals(278.0, wide1, 1e-6)
+        assertEquals(98.0, medium1, 1e-6)
+        assertEquals(206.0, wide1, 1e-6)
         assertTrue(narrow1 < medium1 && medium1 < wide1)
 
         // Dual column spread (1280 dp, 18 px): 窄 < 适中 < 宽, gutter stays >= 32 dp

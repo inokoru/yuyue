@@ -813,12 +813,16 @@ yy-ink.yy-ink-focus > u.yy-ink-clip > i.yy-ink-bar,
 yy-ink.yy-ink-focus > i { opacity: .62; }
 
 /* 墨水屏模式: crisp monochrome high-contrast read-aloud indicators. */
-html[data-yy-eink="1"] #yy-content .s.yy-ink-full { background-image: linear-gradient(#000000, #000000); }
-html[data-yy-eink="1"] yy-ink > i { background-color: #000000; }
+html[data-yy-eink="1"][data-yy-ink-style="line"] #yy-content .s.yy-ink-full { background-image: linear-gradient(#000000, #000000); }
+html[data-yy-eink="1"][data-yy-ink-style="line"] yy-ink > i { background-color: #000000; }
 html[data-yy-eink="1"]:not([data-yy-ink-style]) #yy-content .s.yy-ink,
 html[data-yy-eink="1"]:not([data-yy-ink-style]) #yy-content .s.yy-ink *,
+html[data-yy-eink="1"]:not([data-yy-ink-style]) #yy-content yy-tr.yy-ink,
+html[data-yy-eink="1"]:not([data-yy-ink-style]) #yy-content yy-tr.yy-ink *,
 html[data-yy-eink="1"][data-yy-ink-style="text"] #yy-content .s.yy-ink,
-html[data-yy-eink="1"][data-yy-ink-style="text"] #yy-content .s.yy-ink * {
+html[data-yy-eink="1"][data-yy-ink-style="text"] #yy-content .s.yy-ink *,
+html[data-yy-eink="1"][data-yy-ink-style="text"] #yy-content yy-tr.yy-ink,
+html[data-yy-eink="1"][data-yy-ink-style="text"] #yy-content yy-tr.yy-ink * {
   color: #000000 !important;
   text-decoration: underline solid #000000;
   text-decoration-thickness: 1.5px;
@@ -827,8 +831,10 @@ html[data-yy-eink="1"][data-yy-ink-style="text"] #yy-content .s.yy-ink * {
 html[data-yy-eink="1"]:not([data-yy-ink-style]) ::highlight(yy-read-text),
 html[data-yy-eink="1"][data-yy-ink-style="text"] ::highlight(yy-read-text) {
   color: #000000;
-  text-decoration: underline solid #000000;
-  text-underline-offset: 4px;
+  text-decoration: none;
+}
+html[data-yy-eink="1"][data-yy-ink-style="focus"] ::highlight(yy-read-text) {
+  color: #000000;
 }
 html[data-yy-eink="1"] yy-ink.yy-ink-fill > u.yy-ink-clip > i.yy-ink-bar,
 html[data-yy-eink="1"] yy-ink.yy-ink-sweep > u.yy-ink-clip > i.yy-ink-bar,
@@ -841,11 +847,13 @@ html[data-yy-eink="1"] yy-ink.yy-ink-focus > i {
   box-shadow: none;
   border-radius: 2px;
 }
-html[data-yy-eink="1"][data-yy-ink-style="focus"][data-yy-reading="1"] #yy-content .s:not(.yy-ink) {
+html[data-yy-eink="1"][data-yy-ink-style="focus"][data-yy-reading="1"] #yy-content .s:not(.yy-ink),
+html[data-yy-eink="1"][data-yy-ink-style="focus"][data-yy-reading="1"][data-yy-tr-mode="only"] #yy-content yy-tr:not(.yy-tr-ink) {
   opacity: .42;
 }
 @media (prefers-reduced-motion: reduce) {
   html[data-yy-ink-style="line"] #yy-content .s.yy-ink { background-size: 100% var(--yy-ink-w); }
+  html[data-yy-writing="vertical"][data-yy-ink-style="line"] #yy-content .s.yy-ink { background-size: var(--yy-ink-w) 100%; }
   yy-ink:not(.yy-ink-fill):not(.yy-ink-sweep):not(.yy-ink-focus) { display: none !important; }
   #yy-content .s { transition: none; }
 }
@@ -2340,6 +2348,13 @@ html[data-yy-writing="vertical"] yy-handle[data-edge="end"] > i::after {
   right: auto;
 }
 /* Vertical read-aloud ink bars grow top-to-bottom (`scaleY(0 -> 1)`). */
+html[data-yy-writing="vertical"][data-yy-ink-style="line"] #yy-content .s {
+  background-position: 0 0;
+  background-size: var(--yy-ink-w) 0%;
+}
+html[data-yy-writing="vertical"][data-yy-ink-style="line"] #yy-content .s.yy-ink-full {
+  background-size: var(--yy-ink-w) 100%;
+}
 html[data-yy-writing="vertical"] yy-ink > i,
 html[data-yy-writing="vertical"] yy-ink > u.yy-ink-clip > i.yy-ink-bar {
   transform-origin: 50% 0;

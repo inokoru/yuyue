@@ -3369,7 +3369,7 @@ internal object ReaderColumns {
 
     /**
      * Side margin matching reader.css (`column-gap = 2 * --yy-margin`, pitch `W / cols`).
-     * At the default `bodyWidth = 0.5` (适中), keeps each single column at ~34 chars and each
+     * At the default `bodyWidth = 0.5` (适中), keeps each single column at ~46 chars and each
      * spread column at ~31 chars at most; `1.0` (窄) widens text to the minimum margin, and
      * `0.0` (宽) widens margins / shortens lines.
      */
@@ -3387,9 +3387,9 @@ internal object ReaderColumns {
             if (widthDp < 500.0) 36.0 - 24.0 * bw else 56.0 - 32.0 * bw
         }
         if (bw >= 0.99) return minMargin.roundToInt().toDouble()
-        val defaultChars = if (cols == 2) 31.0 else 34.0
-        val narrowChars = if (cols == 2) 24.0 else 26.0
-        val wideChars = if (cols == 2) 46.0 else 56.0
+        val defaultChars = if (cols == 2) 31.0 else 46.0
+        val narrowChars = if (cols == 2) 24.0 else 34.0
+        val wideChars = if (cols == 2) 46.0 else 62.0
         val chars = if (bw <= 0.5) {
             narrowChars + (bw / 0.5) * (defaultChars - narrowChars)
         } else {

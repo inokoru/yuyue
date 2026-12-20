@@ -414,4 +414,34 @@ public sealed class ReaderBridgeContractTests
         Assert.Equal(1u, spans[0].GetProperty("end").GetProperty("s").GetUInt32());
         Assert.Equal(12u, spans[0].GetProperty("end").GetProperty("o").GetUInt32());
     }
+
+    [Fact]
+    public void SideMarginBalancesSingleAndDualColumnDesktopMargins()
+    {
+        // Compact single column (400 px, 18 px font): 窄 = 12, 适中 = 23, 宽 = 34
+        Assert.Equal(12.0, ReaderPaneView.SideMargin(400, 18, 1, 1.0));
+        Assert.Equal(23.0, ReaderPaneView.SideMargin(400, 18, 1, 0.5));
+        Assert.Equal(34.0, ReaderPaneView.SideMargin(400, 18, 1, 0.0));
+
+        // Wide single column (1024 px, 18 px font): 窄 < 适中 < 宽
+        double narrow1 = ReaderPaneView.SideMargin(1024, 18, 1, 1.0);
+        double medium1 = ReaderPaneView.SideMargin(1024, 18, 1, 0.5);
+        double wide1 = ReaderPaneView.SideMargin(1024, 18, 1, 0.0);
+        Assert.Equal(22.0, narrow1);
+        Assert.Equal(98.0, medium1);
+        Assert.Equal(206.0, wide1);
+        Assert.True(narrow1 < medium1 && medium1 < wide1);
+
+        // Full desktop single column (1646 px, 19 px font): ~46 em text (874 px), balanced margins
+        Assert.Equal(386.0, ReaderPaneView.SideMargin(1646, 19, 1, 0.5));
+
+        // Dual column spread (1280 px, 18 px font): keeps 31 em per column
+        double narrow2 = ReaderPaneView.SideMargin(1280, 18, 2, 1.0);
+        double medium2 = ReaderPaneView.SideMargin(1280, 18, 2, 0.5);
+        double wide2 = ReaderPaneView.SideMargin(1280, 18, 2, 0.0);
+        Assert.Equal(26.0, narrow2);
+        Assert.Equal(41.0, medium2);
+        Assert.Equal(104.0, wide2);
+        Assert.True(narrow2 < medium2 && medium2 < wide2);
+    }
 }

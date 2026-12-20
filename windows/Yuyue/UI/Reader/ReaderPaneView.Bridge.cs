@@ -70,6 +70,31 @@ public sealed partial class ReaderPaneView
     private bool IsPageTurnReducedMotion =>
         _library.Prefs.GlobalEinkMode || _library.Prefs.EffectivePageTurnStyle() == PageTurnStyle.None;
 
+    /// <summary>
+    /// Side margin matching reader.css (<c>column-gap = 2 * --yy-margin</c>, pitch <c>W / cols</c>).
+    /// At <c>bodyWidth = 0.5</c> (适中), keeps single-column lines around 46 chars and each spread
+    /// column around 31 chars; <c>1.0</c> (窄) widens text to the minimum margin, and <c>0.0</c> (宽)
+    /// widens margins / shortens lines.
+    /// </summary>
+    public static double SideMargin(double width, double fontSize, byte columns, double bodyWidth = 0.5)
+    {
+        int cols = Math.Max(1, (int)columns);
+        double bw = Math.Clamp(bodyWidth, 0.0, 1.0);
+        double minMargin = cols == 2
+            ? Math.Max(16.0, 38.0 + (0.5 - bw) * 24.0)
+            : (width < 520 ? (34.0 - 22.0 * bw) : (54.0 - 32.0 * bw));
+        if (bw >= 0.99)
+            return Math.Round(minMargin);
+        double defaultChars = cols == 2 ? 31.0 : 46.0;
+        double narrowChars = cols == 2 ? 24.0 : 34.0;
+        double wideChars = cols == 2 ? 46.0 : 62.0;
+        double chars = bw <= 0.5
+            ? narrowChars + (bw / 0.5) * (defaultChars - narrowChars)
+            : defaultChars + ((bw - 0.5) / 0.5) * (wideChars - defaultChars);
+        double measure = fontSize * chars;
+        return Math.Round(Math.Max(minMargin, (width / cols - measure) / 2.0));
+    }
+
     private PageGeometry BuildGeometry() => BuildGeometry(_settings);
 
     private PageGeometry BuildGeometry(ReaderSettings settings)
@@ -80,28 +105,16 @@ public sealed partial class ReaderPaneView
         bool scrolledCustom = EffectiveLayoutMode == LayoutMode.Scrolled && _library.Prefs.ReaderScrollWidth is > 0 and <= 100;
         if (EffectiveLayoutMode == LayoutMode.Scrolled)
             cols = 1;
-        double minMargin = cols == 2
-            ? Math.Max(16.0, 38.0 + (0.5 - bw) * 24.0)
-            : (width < 520 ? (34.0 - 22.0 * bw) : (54.0 - 32.0 * bw));
         double margin;
         if (scrolledCustom)
         {
+            double minMargin = width < 520 ? (34.0 - 22.0 * bw) : (54.0 - 32.0 * bw);
             double measure = width * _library.Prefs.ReaderScrollWidth / 100.0;
             margin = Math.Round(Math.Max(minMargin, (width - measure) / 2.0));
         }
-        else if (bw >= 0.99)
-        {
-            margin = Math.Round(minMargin);
-        }
         else
         {
-            double narrowChars = cols == 2 ? 24.0 : 26.0;
-            double wideChars = cols == 2 ? 46.0 : 56.0;
-            double chars = bw <= 0.5
-                ? narrowChars + (bw / 0.5) * (31.0 - narrowChars)
-                : 31.0 + ((bw - 0.5) / 0.5) * (wideChars - 31.0);
-            double measure = settings.FontSize * chars;
-            margin = Math.Round(Math.Max(minMargin, (width / cols - measure) / 2.0));
+            margin = SideMargin(width, settings.FontSize, cols, bw);
         }
         var page = new PageGeometry(
             Paging: Paging.Snap,

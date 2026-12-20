@@ -256,9 +256,13 @@ struct WalkthroughRegressionTests {
         let medium1 = ReaderPager.sideMargin(width: 1024, fontSize: 18, columns: 1, bodyWidth: 0.5)
         let wide1 = ReaderPager.sideMargin(width: 1024, fontSize: 18, columns: 1, bodyWidth: 0.0)
         #expect(narrow1 == 24)
-        #expect(medium1 == 233)
-        #expect(wide1 == 278)
+        #expect(medium1 == 98)
+        #expect(wide1 == 206)
         #expect(narrow1 < medium1 && medium1 < wide1)
+
+        // Desktop wide single column (1646 pt, 19 pt font): ~46 em text (874 pt), balanced margins
+        let desktopMedium = ReaderPager.sideMargin(width: 1646, fontSize: 19, columns: 1, bodyWidth: 0.5)
+        #expect(desktopMedium == 386)
 
         // Dual-column spread (1280 pt, 18 pt font): 窄 < 适中 < 宽
         let narrow2 = ReaderPager.sideMargin(width: 1280, fontSize: 18, columns: 2, bodyWidth: 1.0)

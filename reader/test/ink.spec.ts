@@ -519,3 +519,53 @@ test('pending highlight follows each active inkStyle instead of flashing a gray 
     page.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.s[data-s="2"]') as HTMLElement).opacity)),
   ).toBeLessThan(0.5);
 });
+
+test('e-ink read-aloud highlight never paints a solid black box over text across all styles', async ({ page }) => {
+  await open(page, 'beiying/s/0.html');
+
+  const inspect = async (inkStyle: string | null) =>
+    page.evaluate((style) => {
+      (window as any).yy.applySettings({ eink: 1, inkStyle: style, inkColors: null });
+      (window as any).yy.setActive(1, { durationMs: 2400, elapsedMs: 600, playing: true });
+      const el = document.querySelector('.s[data-s="1"]') as HTMLElement;
+      const other = document.querySelector('.s[data-s="2"]') as HTMLElement;
+      const cs = getComputedStyle(el);
+      const box = document.querySelector('yy-ink > i') as HTMLElement | null;
+      return {
+        full: el.classList.contains('yy-ink-full'),
+        bgImg: cs.backgroundImage,
+        bgSize: cs.backgroundSize,
+        bgRepeat: cs.backgroundRepeat,
+        bgColor: cs.backgroundColor,
+        color: cs.color,
+        deco: cs.textDecorationLine,
+        boxBg: box ? getComputedStyle(box).backgroundColor : null,
+        otherOpacity: parseFloat(getComputedStyle(other).opacity),
+      };
+    }, inkStyle);
+
+  // Default (unset) and explicit text mode: crisp black underline only, NO background-image fill over text.
+  for (const style of [null, 'text'] as const) {
+    const res = await inspect(style);
+    expect(res.full).toBe(true);
+    expect(res.bgImg).toBe('none');
+    expect(res.bgColor).toBe('rgba(0, 0, 0, 0)');
+    expect(res.color).toBe('rgb(0, 0, 0)');
+    expect(res.deco).toContain('underline');
+  }
+
+  // line mode: thin monochrome bottom underline gradient (no-repeat, sized to line thickness, not full box).
+  const line = await inspect('line');
+  expect(line.full).toBe(true);
+  expect(line.bgImg).toContain('linear-gradient');
+  expect(line.bgRepeat).toBe('no-repeat');
+  expect(line.bgSize).toMatch(/^100%\s+\d+(\.\d+)?px$/);
+
+  // fill / sweep / focus: translucent 12% gray box behind text (never opaque black).
+  for (const style of ['fill', 'sweep', 'focus'] as const) {
+    const res = await inspect(style);
+    expect(res.bgImg).toBe('none');
+    expect(res.boxBg).toBe('rgba(0, 0, 0, 0.12)');
+    if (style === 'focus') expect(res.otherOpacity).toBeCloseTo(0.42, 2);
+  }
+});
