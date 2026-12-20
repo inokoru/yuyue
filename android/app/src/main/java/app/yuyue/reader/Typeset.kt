@@ -257,6 +257,7 @@ private fun More(model: ReaderModel, back: () -> Unit) {
     var pageTurnSound by rememberPref(PageTurnPrefs.SOUND_KEY, false)
     var pageTurnSoundStyleRaw by rememberPref(PageTurnPrefs.SOUND_STYLE_KEY, PageTurnSoundStyle.SOFT_PAPER.key)
     var pageTurnHaptic by rememberPref(PageTurnPrefs.HAPTIC_KEY, false)
+    var volumeKeys by rememberPref(PageTurnPrefs.VOLUME_KEYS_KEY, PageTurnPrefs.VOLUME_KEYS_DEFAULT)
     Row(Modifier.height(40.dp).clickable(onClick = back), verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.chevronLeft, null, tint = YY.tint.accent, modifier = Modifier.size(18.dp))
         Text(t("排版"), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = YY.tint.accent)
@@ -340,6 +341,7 @@ private fun More(model: ReaderModel, back: () -> Unit) {
             pageTurnHaptic = next
             if (next) view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
         }
+        SwitchRow(t("音量键翻页"), volumeKeys) { volumeKeys = it }
     }
     Row2(t("段距")) {
         YYSegments(listOf<Pair<Double?, String>>(0.0 to t("无"), null to t("适中"), 1.6 to t("宽")), s.paragraphSpacing, { v -> model.update { it.copy(paragraphSpacing = v) } }, modifier = Modifier.widthIn(min = 160.dp))

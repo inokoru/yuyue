@@ -116,6 +116,7 @@ fun ReaderMoreSheet(
     var pageTurnSound by rememberPref(PageTurnPrefs.SOUND_KEY, false)
     var pageTurnSoundStyleRaw by rememberPref(PageTurnPrefs.SOUND_STYLE_KEY, PageTurnSoundStyle.SOFT_PAPER.key)
     var pageTurnHaptic by rememberPref(PageTurnPrefs.HAPTIC_KEY, false)
+    var volumeKeys by rememberPref(PageTurnPrefs.VOLUME_KEYS_KEY, PageTurnPrefs.VOLUME_KEYS_DEFAULT)
     var activeRuleCount by remember(model.bookID) { mutableIntStateOf(0) }
     var activeColorRuleCount by remember(model.bookID) { mutableIntStateOf(0) }
     var exportMenuOpen by remember { mutableStateOf(false) }
@@ -1044,6 +1045,45 @@ fun ReaderMoreSheet(
                                 offTrack = switchOffTrack,
                             )
                         }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp)
+                            .height(0.5.dp)
+                            .background(borderColor),
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { volumeKeys = !volumeKeys }
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Text(
+                                t("音量键翻页"),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = ink,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                t("按音量键翻页，朗读时自动恢复调音量"),
+                                fontSize = 10.sp,
+                                color = ink2,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        MoreMiniSwitch(
+                            checked = volumeKeys,
+                            onTrack = switchOnTrack,
+                            onKnob = switchOnKnob,
+                            offTrack = switchOffTrack,
+                        )
                     }
                     if (!eink && pageTurnSound) {
                         Box(

@@ -102,6 +102,7 @@ import androidx.compose.ui.unit.sp
 import app.yuyue.design.Icons
 import app.yuyue.design.Prefs
 import app.yuyue.design.YY
+import app.yuyue.design.rememberPref
 import app.yuyue.library.Library
 import app.yuyue.reader.PageTurnPrefs
 import app.yuyue.reader.PageTurnSound
@@ -965,13 +966,14 @@ fun PdfScreen(library: Library, bookID: String, close: () -> Unit) {
     var searchShown by remember { mutableStateOf(false) }
 
     DisposableEffect(model) {
-        VolumeKeys.handler = { forward ->
+        val pageTurnHandler: (Boolean) -> Boolean = { forward ->
             if (!model.isPlaying) {
                 model.turn(forward)
                 true
             } else false
         }
-        onDispose { VolumeKeys.handler = null; model.close() }
+        VolumeKeys.handler = pageTurnHandler
+        onDispose { VolumeKeys.clear(pageTurnHandler); model.close() }
     }
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle, model) {
@@ -1429,6 +1431,7 @@ private fun Bars(
 ) {
     var showMenu by remember { mutableStateOf(false) }
     var sliding by remember { mutableStateOf<Float?>(null) }
+    var volumeKeys by rememberPref(PageTurnPrefs.VOLUME_KEYS_KEY, PageTurnPrefs.VOLUME_KEYS_DEFAULT)
     Box(Modifier.fillMaxSize()) {
         Row(
             Modifier
@@ -1483,6 +1486,11 @@ private fun Bars(
                         text = { Text(t("夜间"), color = YY.c.t1) },
                         trailingIcon = { if (model.night) Icon(Icons.check, null, tint = YY.tint.accent) },
                         onClick = { model.changeNight(!model.night); showMenu = false },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(t("音量键翻页"), color = YY.c.t1) },
+                        trailingIcon = { if (volumeKeys) Icon(Icons.check, null, tint = YY.tint.accent) },
+                        onClick = { volumeKeys = !volumeKeys; showMenu = false },
                     )
                 }
             }

@@ -562,6 +562,10 @@ fun ReadingPage(library: Library, push: (MePage) -> Unit) {
         app.yuyue.reader.PageTurnSoundStyle.SOFT_PAPER.key,
     )
     var pageTurnHaptic by rememberPref(app.yuyue.reader.PageTurnPrefs.HAPTIC_KEY, false)
+    var volumeKeys by rememberPref(
+        app.yuyue.reader.PageTurnPrefs.VOLUME_KEYS_KEY,
+        app.yuyue.reader.PageTurnPrefs.VOLUME_KEYS_DEFAULT,
+    )
     var twoColumns by rememberPref(app.yuyue.reader.ReaderColumns.KEY, app.yuyue.reader.ReaderColumns.DEFAULT)
     val view = androidx.compose.ui.platform.LocalView.current
     var editingPaper by remember { mutableStateOf<CustomPaper?>(null) }
@@ -895,6 +899,9 @@ fun ReadingPage(library: Library, push: (MePage) -> Unit) {
                     }
                 }
             }
+            row {
+                DetailSwitch(t("音量键翻页"), t("按音量键翻页，朗读时自动恢复调音量"), volumeKeys) { volumeKeys = it }
+            }
             row { DetailSwitch(t("两端对齐"), null, s.justify ?: true) { v -> change { it.copy(justify = v) } } }
             row { DetailSwitch(t("首行缩进两字"), null, s.indent ?: true) { v -> change { it.copy(indent = v) } } }
             row { DetailSwitch(t("中文标点挤压"), t("收紧连续标点的留白"), s.compress) { v -> change { it.copy(compress = v) } } }
@@ -1167,6 +1174,7 @@ object SettingsLog {
         app.yuyue.design.NowPlayingBarPrefs.KEY to Watched({ t("悬浮播放条") }, MePage.Appearance, true),
         app.yuyue.reader.PaperAppearance.FOLLOW_KEY to Watched({ t("纸色跟随外观") }, MePage.Reading, true),
         app.yuyue.reader.ReaderColumns.KEY to Watched({ t("宽屏双栏阅读") }, MePage.Reading, app.yuyue.reader.ReaderColumns.DEFAULT),
+        app.yuyue.reader.PageTurnPrefs.VOLUME_KEYS_KEY to Watched({ t("音量键翻页") }, MePage.Reading, app.yuyue.reader.PageTurnPrefs.VOLUME_KEYS_DEFAULT),
         ImmersivePrefs.ALWAYS to Watched({ t("打开书籍时自动进入") }, MePage.Reading, false),
         ImmersivePrefs.LINE to Watched({ t("进度细线") }, MePage.Reading, true),
         ImmersivePrefs.MARKS to Watched({ t("沉浸时隐藏划线") }, MePage.Reading, false),

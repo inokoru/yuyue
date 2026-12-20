@@ -291,6 +291,8 @@ object PageTurnPrefs {
     const val SOUND_STYLE_KEY = "reader.pageTurnSoundStyle"
     const val SOUND_VOLUME_KEY = "reader.pageTurnSoundVolume"
     const val HAPTIC_KEY = "reader.pageTurnHaptic"
+    const val VOLUME_KEYS_KEY = "reader.volumeKeys"
+    const val VOLUME_KEYS_DEFAULT = true
 
     const val DEFAULT_VOLUME = 0.60f
     const val MIN_VOLUME = 0.15f
@@ -341,6 +343,9 @@ object PageTurnPrefs {
 
     val haptic: Boolean
         get() = Prefs.isReady && Prefs.bool(HAPTIC_KEY, false)
+
+    val volumeKeys: Boolean
+        get() = if (Prefs.isReady) Prefs.bool(VOLUME_KEYS_KEY, VOLUME_KEYS_DEFAULT) else VOLUME_KEYS_DEFAULT
 }
 
 /**

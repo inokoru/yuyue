@@ -216,12 +216,13 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
         model.pager.nudgeActiveWebView()
     }
     DisposableEffect(model) {
-        // 音量键翻页: on unless reading aloud, when the keys are for the volume.
-        VolumeKeys.handler = { forward ->
-            if (Prefs.bool("reader.volumeKeys", true) && !model.isPlaying && model.effectiveMode == uniffi.yuyue_core.LayoutMode.PAGINATED) {
+        // 音量键与触控笔翻页: on unless reading aloud or in scroll mode.
+        val pageTurnHandler: (Boolean) -> Boolean = { forward ->
+            if (!model.isPlaying && model.effectiveMode == uniffi.yuyue_core.LayoutMode.PAGINATED) {
                 model.turn(forward); true
             } else false
         }
+        VolumeKeys.handler = pageTurnHandler
         StepKeys.handler = { keyCode ->
             if (model.stepMode && model.player?.spot != null && !model.searchShown) {
                 when (keyCode) {
@@ -241,7 +242,7 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
             } else false
         }
         onDispose {
-            VolumeKeys.handler = null
+            VolumeKeys.clear(pageTurnHandler)
             StepKeys.handler = null
             ProgressKeys.handler = null
             // Pages closed while the voice reads on: it goes on, with the 播放条 over the tabs.
@@ -2088,9 +2089,48 @@ private fun MarkStyle.swatch(paper: YYPaper): Color = when (this) {
     else -> paper.wave
 }
 
-/** The volume keys while a book is open: the reader takes them to turn pages, or lets them be. */
+/** The volume keys and pen page-turn handler while a book is open. */
 object VolumeKeys {
     var handler: ((forward: Boolean) -> Boolean)? = null
+    private val consumedDownKeys = mutableSetOf<Int>()
+
+    /** True for next page (volume down), false for previous page (volume up), null for other keys. */
+    fun forwardFor(keyCode: Int): Boolean? = when (keyCode) {
+        android.view.KeyEvent.KEYCODE_VOLUME_DOWN -> true
+        android.view.KeyEvent.KEYCODE_VOLUME_UP -> false
+        else -> null
+    }
+
+    /** Dispatches a hardware volume key DOWN event; respects the reader.volumeKeys preference. */
+    fun onVolumeKeyDown(keyCode: Int, enabled: Boolean = PageTurnPrefs.volumeKeys): Boolean {
+        val forward = forwardFor(keyCode) ?: return false
+        if (!enabled) {
+            consumedDownKeys.remove(keyCode)
+            return false
+        }
+        val consumed = handler?.invoke(forward) == true
+        if (consumed) consumedDownKeys.add(keyCode) else consumedDownKeys.remove(keyCode)
+        return consumed
+    }
+
+    /** Consumes KEY_UP only when the matching KEY_DOWN was consumed as a page turn. */
+    fun onVolumeKeyUp(keyCode: Int): Boolean {
+        if (forwardFor(keyCode) == null) return false
+        return consumedDownKeys.remove(keyCode)
+    }
+
+    /** Clears pending pressed-key tracking when the activity loses focus. */
+    fun resetPressedKeys() {
+        consumedDownKeys.clear()
+    }
+
+    /** Clears the handler (when it matches [expected], or unconditionally if null) and pending key state. */
+    fun clear(expected: ((Boolean) -> Boolean)? = null) {
+        if (expected == null || handler === expected) {
+            handler = null
+            consumedDownKeys.clear()
+        }
+    }
 }
 
 /** Hardware keyboard shortcuts (↑/↓/←/→/Space) in step-by-sentence TTS mode. */

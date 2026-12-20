@@ -163,17 +163,12 @@ class AppActivity : ComponentActivity() {
             return true
         }
 
-        val forward = when (keyCode) {
-            android.view.KeyEvent.KEYCODE_VOLUME_DOWN -> true
-            android.view.KeyEvent.KEYCODE_VOLUME_UP -> false
-            else -> return super.onKeyDown(keyCode, event)
-        }
-        return app.yuyue.reader.VolumeKeys.handler?.invoke(forward) == true || super.onKeyDown(keyCode, event)
+        if (app.yuyue.reader.VolumeKeys.onVolumeKeyDown(keyCode)) return true
+        return super.onKeyDown(keyCode, event)
     }
 
     override fun onKeyUp(keyCode: Int, event: android.view.KeyEvent): Boolean {
-        if ((keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP) && app.yuyue.reader.VolumeKeys.handler != null &&
-            Prefs.bool("reader.volumeKeys", true)) return true
+        if (app.yuyue.reader.VolumeKeys.onVolumeKeyUp(keyCode)) return true
         return super.onKeyUp(keyCode, event)
     }
 
@@ -197,6 +192,7 @@ class AppActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        app.yuyue.reader.VolumeKeys.resetPressedKeys()
         xiaomiPen.unregister()
         super.onPause()
     }
