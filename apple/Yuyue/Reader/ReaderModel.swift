@@ -301,6 +301,8 @@ final class ReaderModel {
     var speakerOthers: SpeakerPick?
     /// 脚注: a note marker tapped, its note in a card over the page.
     var openNote: OpenNote?
+    /// 放大图片: a book illustration or diagram tapped, shown in a zoomable lightbox (#192).
+    var openImage: ReaderMessage.ImageHit?
     /// 书内搜索.
     var searchShown = false
     /// Progress jump card (`⌘⌥G`, titlebar click, or TOC percentage tap).
@@ -1997,6 +1999,10 @@ extension ReaderModel: ReaderPagerDelegate {
             } else if let external = link.external, let url = URL(string: external) {
                 openExternal(url)
             }
+            return
+        }
+        if let image = m.image, !image.src.isEmpty {
+            openImage = image
             return
         }
         // In step-by-sentence mode, tapping any sentence jumps to it and plays immediately.

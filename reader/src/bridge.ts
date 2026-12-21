@@ -5,6 +5,7 @@
 // Neither (tests, demo): queued on window.yyOutbox and, inside an iframe, forwarded to the parent.
 
 import type { WordHit } from './foreign';
+import type { ImageHit } from './images';
 
 export interface VisibleSpan {
   start: { s: number; o: number };
@@ -38,6 +39,8 @@ export type Message =
       mark: string | null;
       /** 点词: the word clicked, in a book read in another language. */
       word: WordHit | null;
+      /** 点图: the illustration or diagram tapped, for the native zoomable lightbox. */
+      image?: ImageHit | null;
     }
   | { type: 'doubleTap'; sentence: number | null; x: number; y: number }
   /** A right-click (or long press) on the text: where, so the native menu can offer what fits

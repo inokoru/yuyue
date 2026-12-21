@@ -63,6 +63,11 @@ public sealed class ReaderBridgeContractTests
                     {
                         Assert.False(string.IsNullOrWhiteSpace(parsed.Link.Note.Label));
                     }
+                    if (parsed.Image is not null)
+                    {
+                        Assert.False(string.IsNullOrWhiteSpace(parsed.Image.Src));
+                        Assert.True(parsed.Image.NaturalWidth > 0 && parsed.Image.NaturalHeight > 0);
+                    }
                     break;
                 case "doubleTap":
                     Assert.NotNull(parsed.X);
@@ -484,5 +489,32 @@ public sealed class ReaderBridgeContractTests
         Assert.Equal(41.0, medium2);
         Assert.Equal(104.0, wide2);
         Assert.True(narrow2 < medium2 && medium2 < wide2);
+    }
+
+    [Fact]
+    public void ReaderImageLightbox_ParsesResourcePathsDataUrisAndZoomSteps()
+    {
+        Assert.Equal(
+            "/book/demo/r/OEBPS/Images/_*%3Alogo.png",
+            ReaderImageLightbox.ExtractResourcePath("https://yuyue.test/book/demo/r/OEBPS/Images/_*%3Alogo.png?v=1"));
+        Assert.Equal(
+            "/book/demo/r/cover.jpg",
+            ReaderImageLightbox.ExtractResourcePath("/book/demo/r/cover.jpg"));
+        Assert.Null(ReaderImageLightbox.ExtractResourcePath("data:image/png;base64,AAAA"));
+        Assert.Null(ReaderImageLightbox.ExtractResourcePath("https://example.com/pic.png"));
+
+        byte[]? decodedBase64 = ReaderImageLightbox.DecodeDataUri("data:image/png;base64,AQID");
+        Assert.NotNull(decodedBase64);
+        Assert.Equal(new byte[] { 1, 2, 3 }, decodedBase64);
+
+        byte[]? decodedText = ReaderImageLightbox.DecodeDataUri("data:image/svg+xml;charset=utf-8,%3Csvg%3E%3C%2Fsvg%3E");
+        Assert.NotNull(decodedText);
+        Assert.Equal("<svg></svg>", System.Text.Encoding.UTF8.GetString(decodedText!));
+
+        Assert.Equal(1.5f, ReaderImageLightbox.StepZoom(1.0f, zoomIn: true));
+        Assert.Equal(2.0f, ReaderImageLightbox.StepZoom(1.5f, zoomIn: true));
+        Assert.Equal(5.0f, ReaderImageLightbox.StepZoom(5.0f, zoomIn: true));
+        Assert.Equal(2.0f, ReaderImageLightbox.StepZoom(2.5f, zoomIn: false));
+        Assert.Equal(1.0f, ReaderImageLightbox.StepZoom(1.0f, zoomIn: false));
     }
 }

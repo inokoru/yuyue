@@ -1104,6 +1104,11 @@ public sealed partial class ReaderPaneView
                         ShowWordLookupCard(tapWord);
                         break;
                     }
+                    if (msg.Image is { } tapImage && !string.IsNullOrWhiteSpace(tapImage.Src))
+                    {
+                        ShowImageLightbox(tapImage);
+                        break;
+                    }
                     if (_audio is not null && _audio.StepBySentence && msg.Sentence is int stepTapSentence && stepTapSentence >= 0)
                     {
                         StartListenFromSentence(stepTapSentence);
@@ -1216,6 +1221,14 @@ public sealed partial class ReaderPaneView
         if (ShadowingOverlayHost.Visibility == Visibility.Visible)
         {
             if (msg.Key == "Escape") CloseShadowingOverlay();
+            return;
+        }
+        if (ImageLightboxHost.Visibility == Visibility.Visible)
+        {
+            if (msg.Key == "Escape") CloseImageLightbox();
+            else if (msg.Key is "+" or "=") _activeImageLightbox?.StepZoomBy(zoomIn: true);
+            else if (msg.Key == "-") _activeImageLightbox?.StepZoomBy(zoomIn: false);
+            else if (msg.Key == "0") _activeImageLightbox?.ResetZoom();
             return;
         }
         bool ctrl = msg.Ctrl == true;
@@ -2116,9 +2129,29 @@ public sealed partial class ReaderPaneView
         if (_rightPaneOpen && _rightPaneTab == "companion") RenderRightPane();
     }
 
+    private ReaderImageLightbox? _activeImageLightbox;
+
+    private void ShowImageLightbox(ReaderImage image)
+    {
+        DismissOverlays();
+        var lightbox = new ReaderImageLightbox(_library, image, CloseImageLightbox);
+        _activeImageLightbox = lightbox;
+        ImageLightboxHost.Children.Clear();
+        ImageLightboxHost.Children.Add(lightbox);
+        ImageLightboxHost.Visibility = Visibility.Visible;
+    }
+
+    private void CloseImageLightbox()
+    {
+        _activeImageLightbox = null;
+        ImageLightboxHost.Children.Clear();
+        ImageLightboxHost.Visibility = Visibility.Collapsed;
+    }
+
     // ---------- Overlays: Selection / Word / Sentence / Footnote / Translation ----------
     private bool HasOpenOverlay() =>
-        SelectionCard.Visibility == Visibility.Visible
+        ImageLightboxHost.Visibility == Visibility.Visible
+        || SelectionCard.Visibility == Visibility.Visible
         || WordCard.Visibility == Visibility.Visible
         || SentenceCard.Visibility == Visibility.Visible
         || InfoPopupCard.Visibility == Visibility.Visible;
@@ -2193,6 +2226,7 @@ public sealed partial class ReaderPaneView
         bool hadWordLookup = _activeWordLookup is not null || _activeWordMsg is not null;
         bool hadSelection = _activeSelection is not null;
 
+        if (ImageLightboxHost.Visibility != Visibility.Collapsed) CloseImageLightbox();
         if (SelectionCard.Visibility != Visibility.Collapsed) SelectionCard.Visibility = Visibility.Collapsed;
         SelectionCard.Opacity = 1;
         SelectionCard.IsHitTestVisible = true;

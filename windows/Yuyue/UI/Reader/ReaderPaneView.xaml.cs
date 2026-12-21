@@ -1744,6 +1744,30 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
             CloseShadowingOverlay();
             return true;
         }
+        if (ImageLightboxHost.Visibility == Visibility.Visible)
+        {
+            if (key == VirtualKey.Escape)
+            {
+                CloseImageLightbox();
+                return true;
+            }
+            if (key is VirtualKey.Add || (int)key == 187)
+            {
+                _activeImageLightbox?.StepZoomBy(zoomIn: true);
+                return true;
+            }
+            if (key is VirtualKey.Subtract || (int)key == 189)
+            {
+                _activeImageLightbox?.StepZoomBy(zoomIn: false);
+                return true;
+            }
+            if (key is VirtualKey.Number0 or VirtualKey.NumberPad0)
+            {
+                _activeImageLightbox?.ResetZoom();
+                return true;
+            }
+            return true;
+        }
 
         if (ctrl && alt)
         {

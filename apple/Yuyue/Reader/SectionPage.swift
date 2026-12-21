@@ -44,6 +44,15 @@ struct ReaderMessage: Decodable {
         let rect: Rect
     }
 
+    /// 点图: the illustration or diagram tapped, for the native zoomable lightbox (#192).
+    struct ImageHit: Decodable, Equatable, Sendable {
+        let src: String
+        let caption: String?
+        let naturalWidth: Int
+        let naturalHeight: Int
+        let rect: Rect?
+    }
+
     let type: Kind
     let section: UInt32?
     let pageCount: Int?
@@ -59,6 +68,7 @@ struct ReaderMessage: Decodable {
     let link: Link?
     let mark: String?
     let word: Word?
+    let image: ImageHit?
     let start: Point?
     let end: Point?
     let text: String?

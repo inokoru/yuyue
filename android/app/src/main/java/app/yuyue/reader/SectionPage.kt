@@ -34,6 +34,14 @@ data class TextPoint(val s: Int, val o: Int) {
 
 data class TextRect(val x: Double, val y: Double, val width: Double, val height: Double)
 
+data class ReaderImage(
+    val src: String,
+    val caption: String?,
+    val naturalWidth: Int,
+    val naturalHeight: Int,
+    val rect: TextRect?,
+)
+
 data class VisibleSpanRange(val start: TextPoint, val end: TextPoint)
 
 /** A message from the reader script (docs/dev/reader-contract.md §5). */
@@ -61,6 +69,16 @@ class ReaderMessage(val json: JSONObject) {
     val rect: TextRect? = json.optJSONObject("rect")?.rect()
     val link: JSONObject? = json.optJSONObject("link")
     val word: JSONObject? = json.optJSONObject("word")
+    val image: ReaderImage? = json.optJSONObject("image")?.let { img ->
+        val src = img.optString("src").takeIf { it.isNotEmpty() } ?: return@let null
+        ReaderImage(
+            src = src,
+            caption = img.optStringOrNull("caption"),
+            naturalWidth = img.optInt("naturalWidth", 0),
+            naturalHeight = img.optInt("naturalHeight", 0),
+            rect = img.optJSONObject("rect")?.rect(),
+        )
+    }
     /** 气泡: which of the section's bubble lines, and the name picked on it ('' for 别人…). */
     val line: Int? = json.optIntOrNull("line")
     val choice: String? = json.optStringOrNull("choice")

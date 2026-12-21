@@ -154,6 +154,36 @@ features:
           - windows:Yuyue.Tests/PageTurnSoundTests.cs::TapTurnZone_RoutesRegionsRtlAndLeftHandedSwap
           - e2e:02-reading-and-typography.e2e.ts
 
+  - id: reading.image_lightbox
+    title: 点击插图与流程图悬浮放大查看（双指缩放、拖动、双击缩放与透明图浅底适配）
+    owner_layer: reader+native
+    testing_ref: 一.5
+    platforms:
+      mac:
+        status: done
+        tests:
+          - reader:taps.spec.ts
+          - reader:contract.spec.ts
+          - apple:YuyueSnapshotTests/ReaderBridgeContractTests.swift::ReaderImageLoader resolves resource paths, data URIs, zoom steps, and bounds
+      ios:
+        status: done
+        tests:
+          - reader:taps.spec.ts
+          - reader:contract.spec.ts
+          - apple:YuyueSnapshotTests/ReaderBridgeContractTests.swift::ReaderImageLoader resolves resource paths, data URIs, zoom steps, and bounds
+      android:
+        status: done
+        tests:
+          - reader:taps.spec.ts
+          - reader:contract.spec.ts
+          - android:app/src/test/java/app/yuyue/reader/ImageLightboxAndShelfSyncTest.kt::ImageLightboxAndShelfSyncTest
+      windows:
+        status: done
+        tests:
+          - reader:taps.spec.ts
+          - reader:contract.spec.ts
+          - windows:Yuyue.Tests/ReaderBridgeContractTests.cs::ReaderImageLightbox_ParsesResourcePathsDataUrisAndZoomSteps
+
   - id: reading.typography
     title: 纸张主题、字体字号行距（含精排原书字体）、单双栏与我的纸（含自定义背景图片）
     owner_layer: core+reader+native
@@ -1014,6 +1044,7 @@ features:
         tests:
           - conformance:04-sync-two-devices-and-conflict
           - rust:yuyue-core/tests/sync_properties.rs::offline_concurrent_note_edits_with_day_clock_skew_never_lose_either_thought
+          - apple:YuyueSnapshotTests/ReaderBridgeContractTests.swift::PhoneShelfSyncStatus reflects disabled, syncing, failed, connected, and synced states
           - sync-e2e:webdav.bidirectional_sync
       android:
         status: done
@@ -1021,6 +1052,7 @@ features:
           - conformance:04-sync-two-devices-and-conflict
           - android:app/src/test/java/app/yuyue/sync/WebDAVFolderTest.kt::prepareCreatesNestedFoldersSegmentBySegment
           - android:app/src/test/java/app/yuyue/sync/ConflictAndRuleLogicTest.kt::conflictDiffHighlightsOnlyMiddleChange
+          - android:app/src/test/java/app/yuyue/reader/ImageLightboxAndShelfSyncTest.kt::shelfSyncStatusReflectsIdleSyncingFailedAndConflictStates
           - sync-e2e:webdav.offline_conflict_resolution
           - e2e:06-sync-and-snapshot.e2e.ts
       windows:

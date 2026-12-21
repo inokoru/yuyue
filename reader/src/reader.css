@@ -329,6 +329,26 @@ html[data-yy-preview="1"][data-yy-bg-img="1"]:not([data-yy-eink="1"]) {
 }
 :where(#yy-content img) { height: auto; vertical-align: bottom; }
 :where(#yy-content svg[viewBox]) { height: auto; }
+@media (hover: hover) {
+  #yy-content img:not(.yy-glyph-fit):not(.yy-glyph-va):not(.yy-glyph-blend),
+  #yy-content svg {
+    cursor: zoom-in;
+  }
+  #yy-content a[data-yy-target] img,
+  #yy-content a[data-yy-external] img,
+  #yy-content a[data-yy-target] svg,
+  #yy-content a[data-yy-external] svg {
+    cursor: pointer;
+  }
+  #yy-content .yy-ch-summary img,
+  #yy-content .yy-ch-summary svg,
+  #yy-content .yy-bubble img,
+  #yy-content .yy-bubble svg,
+  #yy-content .yy-md-img-fallback img,
+  #yy-content .yy-md-net-img img {
+    cursor: default;
+  }
+}
 #yy-content img.yy-glyph-fit {
   height: 1.05em !important;
   width: auto !important;

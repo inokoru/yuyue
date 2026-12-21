@@ -40,6 +40,10 @@ struct ReaderBridgeContractTests {
                 if let word = decoded.word {
                     #expect(!word.text.isEmpty)
                 }
+                if let image = decoded.image {
+                    #expect(!image.src.isEmpty)
+                    #expect(image.naturalWidth > 0 && image.naturalHeight > 0)
+                }
             case .doubleTap, .context:
                 #expect(decoded.x != nil && decoded.y != nil)
             case .selection:
@@ -151,5 +155,62 @@ struct ReaderBridgeContractTests {
         #expect(ctx.type == .context)
         #expect(ctx.mark == "mk-1")
         #expect(ctx.word?.text == "wavered")
+    }
+
+    @Test func `ReaderImageLoader resolves resource paths, data URIs, zoom steps, and bounds`() throws {
+        #expect(ReaderImageLoader.extractResourcePath(from: "yuyue://local/book/demo/r/OEBPS/Images/_*%3Alogo.png?v=1") == "/book/demo/r/OEBPS/Images/_*%3Alogo.png")
+        #expect(ReaderImageLoader.extractResourcePath(from: "/book/demo/r/cover.jpg") == "/book/demo/r/cover.jpg")
+        #expect(ReaderImageLoader.extractResourcePath(from: "data:image/png;base64,AAAA") == nil)
+        #expect(ReaderImageLoader.extractResourcePath(from: "https://example.com/other.png") == nil)
+
+        let decodedB64 = try #require(ReaderImageLoader.decodeDataURI("data:image/png;base64,AQID"))
+        #expect([UInt8](decodedB64) == [1, 2, 3])
+        let decodedSvg = try #require(ReaderImageLoader.decodeDataURI("data:image/svg+xml;charset=utf-8,%3Csvg%3E%3C%2Fsvg%3E"))
+        #expect(String(data: decodedSvg, encoding: .utf8) == "<svg></svg>")
+
+        #expect(ReaderImageLoader.stepZoom(1.0, zoomIn: true) == 1.5)
+        #expect(ReaderImageLoader.stepZoom(1.5, zoomIn: true) == 2.0)
+        #expect(ReaderImageLoader.stepZoom(5.0, zoomIn: true) == 5.0)
+        #expect(ReaderImageLoader.stepZoom(2.5, zoomIn: false) == 2.0)
+        #expect(ReaderImageLoader.stepZoom(1.0, zoomIn: false) == 1.0)
+
+        let clamped = ReaderImageLoader.clampOffset(
+            CGSize(width: 999, height: -200),
+            scale: 3.0,
+            imageSize: CGSize(width: 800, height: 400),
+            containerSize: CGSize(width: 400, height: 800)
+        )
+        #expect(abs(clamped.width - 400) < 0.01)
+        #expect(abs(clamped.height) < 0.01)
+    }
+
+    @MainActor
+    @Test func `PhoneShelfSyncStatus reflects disabled, syncing, failed, connected, and synced states`() {
+        #expect(PhoneShelfSyncStatus.resolve(isOn: false, state: .idle, lastSynced: nil) == nil)
+
+        let syncing = PhoneShelfSyncStatus.resolve(
+            isOn: true, state: .syncing, lastSynced: Date(),
+            syncedText: "已同步", connectedText: "已连接", syncingText: "正在同步…", failedText: "同步未成功"
+        )
+        #expect(syncing == .init(tone: .syncing, label: "正在同步…", canSyncNow: false))
+
+        let failed = PhoneShelfSyncStatus.resolve(
+            isOn: true, state: .failed("timeout"), lastSynced: Date(),
+            syncedText: "已同步", connectedText: "已连接", syncingText: "正在同步…", failedText: "同步未成功"
+        )
+        #expect(failed == .init(tone: .failed, label: "同步未成功", canSyncNow: true))
+
+        let connected = PhoneShelfSyncStatus.resolve(
+            isOn: true, state: .idle, lastSynced: nil,
+            syncedText: "已同步", connectedText: "已连接", syncingText: "正在同步…", failedText: "同步未成功"
+        )
+        #expect(connected == .init(tone: .ok, label: "已连接", canSyncNow: true))
+
+        let synced = PhoneShelfSyncStatus.resolve(
+            isOn: true, state: .idle, lastSynced: Date(),
+            syncedText: "已同步", connectedText: "已连接", syncingText: "正在同步…", failedText: "同步未成功",
+            formatAgo: { _ in "刚刚" }
+        )
+        #expect(synced == .init(tone: .ok, label: "已同步 · 刚刚", canSyncNow: true))
     }
 }

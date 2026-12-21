@@ -402,3 +402,99 @@ test('tapping and right-clicking a word inside a highlight report both mark and 
   expect(ctx.mark).toBe('mk-en-1');
   expect(ctx.word).toMatchObject({ text: target.word });
 });
+
+test('tapping an illustration or diagram reports tap.image immediately, ignoring glyphs, tiny icons, and linked images', async ({ page }) => {
+  await open(page, 'beiying/s/0.html');
+  await page.evaluate(async () => {
+    const c = document.getElementById('yy-content')!;
+    const makePng = (w: number, h: number, fill: string): string => {
+      const cv = document.createElement('canvas');
+      cv.width = w;
+      cv.height = h;
+      const ctx = cv.getContext('2d')!;
+      ctx.fillStyle = fill;
+      ctx.fillRect(0, 0, w, h);
+      return cv.toDataURL('image/png');
+    };
+    const bigSrc = makePng(640, 420, '#336699');
+    const tinySrc = makePng(16, 16, '#993333');
+
+    const box = document.createElement('div');
+    box.id = 'yy-test-images';
+    box.innerHTML = [
+      `<figure id="fig-chart"><img id="img-chart" src="${bigSrc}" alt="备选说明" style="width:240px;height:150px;display:block"><figcaption>万物发明流程图</figcaption></figure>`,
+      `<p><img id="img-glyph" class="yy-glyph-fit" src="${bigSrc}" style="width:18px;height:18px"> <img id="img-tiny" src="${tinySrc}" style="width:16px;height:16px"></p>`,
+      `<p><a id="link-img" href="#" data-yy-target="1#top"><img id="img-in-link" src="${bigSrc}" style="width:120px;height:80px"></a></p>`,
+      `<svg id="svg-wrap" viewBox="0 0 640 420" width="220" height="140"><title>包装图</title><image href="${bigSrc}" width="640" height="420"/></svg>`,
+      `<svg id="svg-diagram" viewBox="0 0 240 120" width="220" height="110"><title>内联流程图</title><rect x="8" y="8" width="224" height="104" fill="#fff" stroke="#222"/><path d="M24 60 L216 60" stroke="#222" stroke-width="3"/></svg>`,
+    ].join('');
+    c.prepend(box);
+    const imgs = Array.from(box.querySelectorAll('img')) as HTMLImageElement[];
+    await Promise.all(imgs.map((img) => img.complete ? Promise.resolve() : new Promise((res) => { img.onload = res; img.onerror = res; })));
+    (window as any).yy.relayout();
+  });
+
+  // 1. Tapping a normal figure image reports tap.image immediately (no 280ms double-click wait) with figcaption.
+  const chartPt = await pointOf(page, '#img-chart');
+  await clearMessages(page);
+  const t0 = await page.evaluate(() => performance.now());
+  await page.mouse.click(chartPt.x, chartPt.y);
+  const [chartTap] = await waitMessages(page, 'tap');
+  const t1 = await page.evaluate(() => (window as any).__yyT[0]);
+  expect(t1 - t0, 'image tap should not wait for double-click timer').toBeLessThan(200);
+  expect(chartTap.image).toMatchObject({
+    caption: '万物发明流程图',
+    naturalWidth: 640,
+    naturalHeight: 420,
+  });
+  expect(chartTap.image.src).toMatch(/^data:image\/png;base64,/);
+  expect(chartTap.image.rect.width).toBeGreaterThan(100);
+  expect(chartTap.mark).toBeNull();
+  expect(chartTap.word).toBeNull();
+
+  // 2. Dragging across the image must not produce a tap.
+  await clearMessages(page);
+  await page.mouse.move(chartPt.x - 40, chartPt.y);
+  await page.mouse.down();
+  await page.mouse.move(chartPt.x + 50, chartPt.y, { steps: 5 });
+  await page.mouse.up();
+  expect(await tapsAfter(page, 180)).toEqual([]);
+
+  // 3. Inline glyph image (.yy-glyph-fit) and tiny 16x16 icon do NOT report tap.image.
+  for (const sel of ['#img-glyph', '#img-tiny']) {
+    const pt = await pointOf(page, sel);
+    await clearMessages(page);
+    await page.mouse.click(pt.x, pt.y);
+    const [tap] = await waitMessages(page, 'tap');
+    expect(tap.image ?? null, sel).toBeNull();
+  }
+
+  // 4. Image inside a real link prioritizes the link and sets image: null.
+  const linkPt = await pointOf(page, '#img-in-link');
+  await clearMessages(page);
+  await page.mouse.click(linkPt.x, linkPt.y);
+  const [linkTap] = await waitMessages(page, 'tap');
+  expect(linkTap.link).toEqual({ target: '1#top' });
+  expect(linkTap.image ?? null).toBeNull();
+
+  // 5. <svg><image href="..."/></svg> wrapper extracts the underlying image href.
+  const wrapPt = await pointOf(page, '#svg-wrap');
+  await clearMessages(page);
+  await page.mouse.click(wrapPt.x, wrapPt.y);
+  const [wrapTap] = await waitMessages(page, 'tap');
+  expect(wrapTap.image).toMatchObject({
+    caption: '包装图',
+    naturalWidth: 640,
+    naturalHeight: 420,
+  });
+  expect(wrapTap.image.src).toMatch(/^data:image\/png;base64,/);
+
+  // 6. Inline vector <svg> diagram rasterizes to a crisp data URL with its title as caption.
+  const diagPt = await pointOf(page, '#svg-diagram');
+  await clearMessages(page);
+  await page.mouse.click(diagPt.x, diagPt.y);
+  const [diagTap] = await waitMessages(page, 'tap');
+  expect(diagTap.image).toMatchObject({ caption: '内联流程图' });
+  expect(diagTap.image.src).toMatch(/^data:image\/(png;base64|svg\+xml)/);
+  expect(diagTap.image.naturalWidth).toBeGreaterThanOrEqual(240);
+});

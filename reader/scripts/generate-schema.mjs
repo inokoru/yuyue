@@ -260,6 +260,7 @@ function buildSchema() {
   const registry = {};
   parseExportedTypes('src/marks.ts', registry);
   parseExportedTypes('src/foreign.ts', registry);
+  parseExportedTypes('src/images.ts', registry);
   parseExportedTypes('src/bridge.ts', registry);
   parseExportedTypes('src/settings.ts', registry);
 
