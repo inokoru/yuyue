@@ -802,8 +802,21 @@ public sealed class ReaderWebViewHost : IDisposable
 
     public Task SetUiAsync(string ui)
     {
-        var escaped = JsonSerializer.Serialize(ui == "en" ? "en" : "zh");
+        var escaped = JsonSerializer.Serialize(ui == "en" ? "en" : ui == "zh-Hant" ? "zh-Hant" : "zh");
         return CallAsync($"window.yy && window.yy.setUi({escaped});");
+    }
+
+    public Task SetChapterSummaryAsync(bool enabled, string? text, bool loading, bool collapsed, string? error)
+    {
+        var payload = JsonSerializer.Serialize(new
+        {
+            enabled,
+            text,
+            loading,
+            collapsed,
+            error,
+        });
+        return CallAsync($"window.yy && window.yy.setChapterSummary({payload});");
     }
 
     public Task SetSourceAsync(int? sentence)
@@ -941,8 +954,12 @@ public sealed class ReaderWebViewHost : IDisposable
         catch { return null; }
     }
 
-    public Task SetLookupAsync(bool on) =>
-        CallAsync($"window.yy && window.yy.setLookup({(on ? "true" : "false")});");
+    public Task SetLookupAsync(bool on, bool? translate = null, bool? translationLookup = null)
+    {
+        bool tr = translate ?? on;
+        bool trLookup = translationLookup ?? on;
+        return CallAsync($"window.yy && window.yy.setLookup({(on ? "true" : "false")}, {(tr ? "true" : "false")}, {(trLookup ? "true" : "false")});");
+    }
 
     public Task SetVocabAsync(IEnumerable<string> words)
     {
@@ -961,7 +978,9 @@ public sealed class ReaderWebViewHost : IDisposable
     {
         if (start is null || end is null)
             return CallAsync("window.yy && window.yy.setLooking(null, null);");
-        return CallAsync($"window.yy && window.yy.setLooking({{ s: {start.S}, o: {start.O} }}, {{ s: {end.S}, o: {end.O} }});");
+        string sTr = start.Tr is int st ? $", tr: {st}" : "";
+        string eTr = end.Tr is int et ? $", tr: {et}" : "";
+        return CallAsync($"window.yy && window.yy.setLooking({{ s: {start.S}, o: {start.O}{sTr} }}, {{ s: {end.S}, o: {end.O}{eTr} }});");
     }
 
     public sealed record ForeignParagraphDto(int first, int last, string text);
@@ -981,12 +1000,15 @@ public sealed class ReaderWebViewHost : IDisposable
         }
     }
 
-    public Task SetTranslationsAsync(IEnumerable<(int Last, string Text)>? items, bool only = false)
+    public Task SetTranslationsAsync(IEnumerable<(int Last, string Text)>? items, bool only = false, string? lang = null)
     {
-        // reader/src/main.ts:320-323 already runs relayout() inside setTranslations; no extra applySettings needed.
+        // reader/src/main.ts already runs relayout() inside setTranslations; no extra applySettings needed.
         if (items is null)
             return CallAsync("window.yy && window.yy.setTranslations(null);");
-        var list = items.Select(x => new { last = x.Last, text = x.Text });
+        string htmlLang = string.IsNullOrWhiteSpace(lang) || string.Equals(lang, "zh-baihua", StringComparison.OrdinalIgnoreCase)
+            ? "zh-Hans"
+            : lang.Trim();
+        var list = items.Select(x => new { last = x.Last, text = x.Text, lang = htmlLang });
         var json = JsonSerializer.Serialize(list);
         return CallAsync($"window.yy && window.yy.setTranslations({json}, {(only ? "true" : "false")});");
     }

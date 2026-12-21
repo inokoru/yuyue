@@ -1220,18 +1220,19 @@ fn open_native(
     }
 }
 
-fn ios_runtime_available(hint_dir: Option<&str>) -> bool {
+fn apple_runtime_available(hint_dir: Option<&str>) -> bool {
     bind_api(hint_dir).is_ok() && BACKENDS_OK.get() != Some(&false)
 }
 
 /// Checks whether the `transcribe.cpp` native shared library is available on this device and ABI-compatible.
 #[uniffi::export]
 pub fn cohere_asr_runtime_available(hint_dir: Option<String>) -> bool {
-    // iOS asks this synchronously while rendering. Device enumeration in the bundled
-    // backend compiles Metal libraries and waits for every compiler job. Leave it to
-    // the transcriber/diarizer constructors, which run off the UI thread.
-    if cfg!(target_os = "ios") {
-        ios_runtime_available(hint_dir.as_deref())
+    // Both macOS and iOS Settings may probe availability while rendering. Device enumeration in
+    // the bundled Metal backend compiles shader libraries and waits for every compiler job,
+    // which freezes the UI thread. Leave backend init to the transcriber/diarizer constructors,
+    // which always run off the UI thread.
+    if cfg!(any(target_os = "ios", target_os = "macos")) {
+        apple_runtime_available(hint_dir.as_deref())
     } else {
         ensure_api(hint_dir.as_deref()).is_ok()
     }
@@ -2585,9 +2586,9 @@ mod tests {
 
     #[test]
     #[ignore = "requires YUYUE_TRANSCRIBE_LIB pointing to the bundled native library"]
-    fn binding_for_ios_availability_defers_compute_until_session_setup() {
-        assert!(ios_runtime_available(None));
-        assert!(ios_runtime_available(None));
+    fn binding_for_apple_availability_defers_compute_until_session_setup() {
+        assert!(apple_runtime_available(None));
+        assert!(apple_runtime_available(None));
         let first = *API_CACHE.get().expect("cached binding");
         assert!(BACKENDS_OK.get().is_none());
         let ready = ensure_api(None).expect("initialize compute devices");

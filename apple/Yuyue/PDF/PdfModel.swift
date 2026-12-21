@@ -754,6 +754,16 @@ final class PdfModel {
             #endif
         }
         caption.onChangeRate = { [weak self] r in self?.rate = Float(r) }
+        let targetPage = spot.section
+        let sentenceCount = all.count
+        caption.onSeekLine = { [weak self] targetIdx in
+            guard let self, let player = self.player, sentenceCount > 0 else { return }
+            let clamped = max(0, min(sentenceCount - 1, targetIdx))
+            player.play(from: Position(section: targetPage, sentence: UInt32(clamped)))
+        }
+        let effRate = max(0.5, Double(rate))
+        let remChars = all[spot.sentence...].reduce(0) { $0 + max(4, $1.text.count) }
+        let remSec = max(1, Int((Double(remChars) * 0.21 / effRate).rounded()))
         caption.updatePlayback(
             line: CaptionLiveLine(
                 source: .pdf,
@@ -764,12 +774,14 @@ final class PdfModel {
                 prevText: spot.sentence > 0 ? all[spot.sentence - 1].text : "",
                 nextText: spot.sentence + 1 < all.count ? all[spot.sentence + 1].text : "",
                 seqLabel: String(format: "%02d / %02d", spot.sentence + 1, max(1, all.count)),
-                lineIndex: spot.sentence
+                lineIndex: spot.sentence,
+                totalLines: all.count,
+                remainingSeconds: remSec
             ),
             durationMs: durationMs > 0 ? durationMs : max(1200, Double(s.text.count) * 210),
             elapsedMs: elapsedMs,
             playing: playing,
-            rate: Double(rate)
+            rate: effRate
         )
 
         guard playing, durationMs > 0, elapsedMs < durationMs, totalLen > 0 else { return }

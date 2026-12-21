@@ -1152,6 +1152,24 @@ fn resolve_timestamp(timestamp_secs: i64) -> Result<i64> {
         .as_secs() as i64)
 }
 
+fn provider_supports_target_lang(kind: TranslateProviderKind, canonical_to: &str) -> bool {
+    match kind {
+        TranslateProviderKind::MicrosoftEdge
+        | TranslateProviderKind::GoogleFree
+        | TranslateProviderKind::MyMemory
+        | TranslateProviderKind::Lingva
+        | TranslateProviderKind::VolcengineMt => canonical_to != "lzh",
+        TranslateProviderKind::DeepLFree => !matches!(canonical_to, "lzh" | "th" | "vi"),
+        TranslateProviderKind::TencentTmt => !matches!(canonical_to, "lzh" | "nl" | "pl"),
+        TranslateProviderKind::BilibiliTranslate
+        | TranslateProviderKind::BaiduFanyi
+        | TranslateProviderKind::ZhipuFree
+        | TranslateProviderKind::SiliconFlowFree
+        | TranslateProviderKind::XiaomiMimo
+        | TranslateProviderKind::CustomHttp => true,
+    }
+}
+
 /// Builds a signed/formatted HTTP request for any supported translation provider.
 #[uniffi::export]
 pub fn translate_build_request(
@@ -1170,6 +1188,16 @@ pub fn translate_build_request(
     let from = normalize_lang(&source_lang);
     let to = normalize_lang(&target_lang);
     let to = if to == "auto" { "zh-Hans".to_string() } else { to };
+    if !provider_supports_target_lang(provider.kind, &to) {
+        let lang_zh = bilibili_lang_name(&to);
+        let lang_en = llm_lang_label(&to);
+        return Err(CoreError::Invalid {
+            detail: crate::i18n::tr(
+                &format!("当前引擎不支持译为「{lang_zh}」，请切换其他引擎或选择「自动选择」"),
+                &format!("This engine does not support translating to {lang_en}. Switch engines or use Auto."),
+            ),
+        });
+    }
 
     match provider.kind {
         TranslateProviderKind::MicrosoftEdge => {
@@ -1897,6 +1925,17 @@ fn extract_raw_error_message(body: &str) -> (Option<String>, Option<String>) {
             return (Some(sc.to_string()), msg);
         }
     }
+    // Never surface raw HTML/XML error pages (e.g. Google HTTP 429 "<html><head><title>Sorry...</title>")
+    // to users; let the structured HTTP status / TranslateErrorKind message speak cleanly instead.
+    let probe: String = trimmed.chars().take(32).collect::<String>().to_ascii_lowercase();
+    if probe.starts_with("<!doctype")
+        || probe.starts_with("<html")
+        || probe.starts_with("<head")
+        || probe.starts_with("<body")
+        || probe.starts_with("<?xml")
+    {
+        return (None, None);
+    }
     let snippet: String = trimmed.chars().take(240).collect();
     (None, Some(snippet))
 }
@@ -2059,9 +2098,20 @@ fn split_if_needed(text: String, expected_count: u32) -> Vec<String> {
     if expected_count <= 1 {
         return vec![text];
     }
+    let expected = expected_count as usize;
     let lines: Vec<String> = text.split('\n').map(str::to_string).collect();
-    if lines.len() == expected_count as usize {
-        lines
+    if lines.len() == expected {
+        return lines;
+    }
+    // LLM-backed web translators (e.g. Bing Web v3) sometimes insert blank lines between
+    // translated paragraphs; recover cleanly when the non-empty paragraph count matches.
+    let non_empty: Vec<String> = lines
+        .into_iter()
+        .map(|l| l.trim().to_string())
+        .filter(|l| !l.is_empty())
+        .collect();
+    if non_empty.len() == expected {
+        non_empty
     } else {
         vec![text]
     }
@@ -3547,5 +3597,65 @@ mod tests {
         core.remove_translate_provider(custom.id.clone()).unwrap();
         assert!(!core.translate_providers().unwrap().iter().any(|p| p.id == custom.id));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn provider_language_guards_and_blank_line_batch_recovery() {
+        // Unsupported target language rejects immediately before making a doomed network request.
+        let session = r#"{"v":2,"host":"cn.bing.com","ig":"IG1","iid":"translator.5023","key":"123","token":"tok"}"#;
+        let ms_lzh = translate_build_request(
+            empty_provider(TranslateProviderKind::MicrosoftEdge),
+            TranslateCredentials { bearer_token: session.into(), ..Default::default() },
+            vec!["今天天气很好".into()],
+            "auto".into(),
+            "lzh".into(),
+            0,
+        );
+        assert!(ms_lzh.is_err());
+
+        // Spanish is supported on MicrosoftEdge, GoogleFree, and BilibiliTranslate.
+        let ms_es = translate_build_request(
+            empty_provider(TranslateProviderKind::MicrosoftEdge),
+            TranslateCredentials { bearer_token: session.into(), ..Default::default() },
+            vec!["我在年青时候也曾经做过许多梦".into()],
+            "auto".into(),
+            "es".into(),
+            0,
+        );
+        assert!(ms_es.is_ok());
+
+        // Bilibili LLM translator supports lzh (Literary Chinese).
+        let bili_lzh = translate_build_request(
+            empty_provider(TranslateProviderKind::BilibiliTranslate),
+            TranslateCredentials::default(),
+            vec!["今天天气很好".into()],
+            "auto".into(),
+            "lzh".into(),
+            0,
+        );
+        assert!(bili_lzh.is_ok());
+
+        // DeepL rejects th/vi/lzh, Tencent rejects nl/pl/lzh.
+        assert!(!provider_supports_target_lang(TranslateProviderKind::DeepLFree, "th"));
+        assert!(!provider_supports_target_lang(TranslateProviderKind::DeepLFree, "vi"));
+        assert!(provider_supports_target_lang(TranslateProviderKind::DeepLFree, "es"));
+        assert!(!provider_supports_target_lang(TranslateProviderKind::TencentTmt, "nl"));
+        assert!(provider_supports_target_lang(TranslateProviderKind::TencentTmt, "es"));
+
+        // Blank lines inserted between paragraphs recover cleanly when non-empty count matches.
+        let recovered = split_if_needed("Uno.\n\nDos.\n\nTres.".into(), 3);
+        assert_eq!(recovered, vec!["Uno.", "Dos.", "Tres."]);
+
+        // HTML error pages (e.g. Google HTTP 429 "Sorry..." page) must never leak raw markup.
+        let html_429 = translate_parse_response(
+            TranslateProviderKind::GoogleFree,
+            String::new(),
+            429,
+            "<html><head><title>Sorry...</title><style>body{}</style></head><body>429</body></html>".into(),
+            1,
+        );
+        assert!(!html_429.ok);
+        assert_eq!(html_429.error_kind, Some(TranslateErrorKind::RateLimited));
+        assert_eq!(html_429.error_message, None);
     }
 }

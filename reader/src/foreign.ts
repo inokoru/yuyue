@@ -5,7 +5,7 @@
 // stays inside. CJK text never makes a word, so a click on Chinese stays a plain tap.
 
 import { caretAt, fragmentsOf, sentenceOf, state } from './layout';
-import { Highlight, Point, pointOf, rangeOf, registry, textNodes } from './marks';
+import { Highlight, pointOf, rangeOf, registry, textNodes } from './marks';
 
 const LETTER = 'A-Za-z\\u00C0-\\u024F\\u1E00-\\u1EFF\\u0370-\\u03FF\\u0400-\\u04FF';
 const WORDS = new RegExp('[' + LETTER + "](?:[" + LETTER + "]|['\\u2019\\-](?=[" + LETTER + ']))*', 'g');
@@ -14,22 +14,161 @@ const HAS_WORD = /[\p{L}\p{N}]/u;
 
 let lookupOn = false;
 let translateOnDoubleTap = false;
+let trLookupOn = false;
+
+export interface LookPoint {
+  s: number;
+  o: number;
+  /** Present when pointing into a rendered `<yy-tr>` block (its `data-yy-last` paragraph key). */
+  tr?: number;
+}
 
 export interface WordHit {
   text: string;
-  start: Point;
-  end: Point;
+  start: LookPoint;
+  end: LookPoint;
   sentence: string;
   rect: { x: number; y: number; width: number; height: number };
+  /** BCP-47 language tag when the word was hit inside a `<yy-tr lang="...">` translation block. */
+  lang?: string;
 }
 
-export function setLookup(on: boolean, translate: boolean = on): void {
+export function setLookup(on: boolean, translate: boolean = on, translation: boolean = on): void {
   lookupOn = !!on;
-  translateOnDoubleTap = lookupOn && translate;
+  translateOnDoubleTap = lookupOn && !!translate;
+  trLookupOn = !!translation;
+  drawVocab();
 }
 
 export function translatesOnDoubleTap(): boolean {
   return translateOnDoubleTap;
+}
+
+function isLookupableLang(lang: string | null | undefined): boolean {
+  const raw = (lang || '').trim().toLowerCase();
+  if (!raw) return false;
+  const base = raw.split(/[-_]/)[0];
+  return base !== 'zh' && base !== 'lzh' && base !== 'ja' && base !== 'ko' && base !== 'und';
+}
+
+function trTextNodes(tr: HTMLElement): Text[] {
+  if (tr.childNodes.length === 1 && tr.firstChild && tr.firstChild.nodeType === 3) {
+    return [tr.firstChild as Text];
+  }
+  const out: Text[] = [];
+  const w = document.createTreeWalker(tr, NodeFilter.SHOW_TEXT, null);
+  for (let t = w.nextNode(); t; t = w.nextNode()) out.push(t as Text);
+  return out;
+}
+
+function sentenceAround(text: string, from: number, to: number): string {
+  const CLOSING = /["”’')\]】]/;
+  let start = 0;
+  for (let i = from - 1; i >= 0; i--) {
+    const ch = text[i];
+    if (ch === '\n') {
+      start = i + 1;
+      break;
+    }
+    if (ch === '.' || ch === '!' || ch === '?') {
+      let j = i + 1;
+      while (j < from && CLOSING.test(text[j])) j++;
+      if (j < from && /\s/.test(text[j])) {
+        while (j < from && /\s/.test(text[j])) j++;
+        if (j <= from) {
+          start = j;
+          break;
+        }
+      }
+    }
+  }
+  let end = text.length;
+  for (let i = to; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '\n') {
+      end = i;
+      break;
+    }
+    if (ch === '.' || ch === '!' || ch === '?') {
+      let j = i + 1;
+      while (j < text.length && CLOSING.test(text[j])) j++;
+      if (j === text.length || /\s/.test(text[j])) {
+        end = j;
+        break;
+      }
+    }
+  }
+  return text.slice(start, end).replace(/\s+/g, ' ').trim();
+}
+
+function matchBoxAt(t: Text, from: number, to: number, x: number, y: number, r: Range): DOMRect | null {
+  r.setStart(t, from);
+  r.setEnd(t, to);
+  const boxes = Array.prototype.slice.call(r.getClientRects()) as DOMRect[];
+  return boxes.find((b) => x >= b.left - 2 && x <= b.right + 2 && y >= b.top - 3 && y <= b.bottom + 3) || null;
+}
+
+function wordInTranslation(tr: HTMLElement, x: number, y: number): WordHit | null {
+  const lang = (tr.getAttribute('lang') || '').trim();
+  if (!isLookupableLang(lang)) return null;
+  const first = Number(tr.getAttribute('data-yy-first'));
+  const last = Number(tr.getAttribute('data-yy-last'));
+  if (!isFinite(first) || !isFinite(last) || first < 0 || last < 0) return null;
+  const nodes = trTextNodes(tr);
+  if (!nodes.length) return null;
+
+  const r = document.createRange();
+  const buildHit = (t: Text, from: number, to: number, raw: string, box: DOMRect): WordHit => {
+    let baseOffset = 0;
+    let fullText = '';
+    let seen = false;
+    for (const node of nodes) {
+      if (node === t) seen = true;
+      if (!seen) baseOffset += node.data.length;
+      fullText += node.data;
+    }
+    const absFrom = baseOffset + from;
+    const absTo = baseOffset + to;
+    return {
+      text: raw.replace(/’/g, "'"),
+      start: { s: first, o: absFrom, tr: last },
+      end: { s: first, o: absTo, tr: last },
+      sentence: sentenceAround(fullText, absFrom, absTo),
+      rect: { x: box.left, y: box.top, width: box.width, height: box.height },
+      lang,
+    };
+  };
+
+  // Fast path: caretAt resolves the exact text node and offset on Chromium and in translation-only mode.
+  const c = caretAt(x, y);
+  if (c && c.node.nodeType === 3 && tr.contains(c.node)) {
+    const t = c.node as Text;
+    if (IS_LETTER.test(t.data)) {
+      WORDS.lastIndex = 0;
+      for (let m = WORDS.exec(t.data); m; m = WORDS.exec(t.data)) {
+        const from = m.index;
+        const to = from + m[0].length;
+        if (c.offset < from || c.offset > to) continue;
+        const box = matchBoxAt(t, from, to, x, y, r);
+        return box ? buildHit(t, from, to, m[0], box) : null;
+      }
+      return null;
+    }
+  }
+
+  // Fallback for engines (notably WebKit on `user-select: none` bilingual `<yy-tr>`) where
+  // caretRangeFromPoint snaps outside unselectable text: test word ranges directly in this block.
+  for (const t of nodes) {
+    if (!IS_LETTER.test(t.data)) continue;
+    WORDS.lastIndex = 0;
+    for (let m = WORDS.exec(t.data); m; m = WORDS.exec(t.data)) {
+      const from = m.index;
+      const to = from + m[0].length;
+      const box = matchBoxAt(t, from, to, x, y, r);
+      if (box) return buildHit(t, from, to, m[0], box);
+    }
+  }
+  return null;
 }
 
 // A double click translates the sentence there, so it must not also select a word.
@@ -41,8 +180,15 @@ document.addEventListener(
   true,
 );
 
-/** The word under a click in a book being read in another language, or null. */
+/** The word under a click in a foreign book or a foreign-language `<yy-tr>` translation, or null. */
 export function wordAt(x: number, y: number): WordHit | null {
+  if (trLookupOn) {
+    const el = document.elementFromPoint(x, y);
+    const tr = el && el.closest ? (el.closest('yy-tr') as HTMLElement | null) : null;
+    if (tr && tr.closest('#yy-content')) {
+      return wordInTranslation(tr, x, y);
+    }
+  }
   if (!lookupOn) return null;
   const c = caretAt(x, y);
   if (!c || c.node.nodeType !== 3) return null;
@@ -55,11 +201,8 @@ export function wordAt(x: number, y: number): WordHit | null {
     const to = from + m[0].length;
     if (c.offset < from || c.offset > to) continue;
     const r = document.createRange();
-    r.setStart(t, from);
-    r.setEnd(t, to);
     // The caret snaps to the nearest letter; only a click on the word itself counts.
-    const boxes = Array.prototype.slice.call(r.getClientRects()) as DOMRect[];
-    const box = boxes.find((b) => x >= b.left - 2 && x <= b.right + 2 && y >= b.top - 3 && y <= b.bottom + 3);
+    const box = matchBoxAt(t, from, to, x, y, r);
     if (!box) return null;
     const start = pointOf(t, from, true);
     const end = pointOf(t, to, false);
@@ -78,18 +221,74 @@ export function wordAt(x: number, y: number): WordHit | null {
   return null;
 }
 
-let looking: { start: Point; end: Point } | null = null;
+let looking: { start: LookPoint; end: LookPoint } | null = null;
+
+function trBlockByLast(last: number): { el: HTMLElement; first: number; last: number } | null {
+  if (trBlocks.length && trBlocks[0].el.isConnected) {
+    let lo = 0;
+    let hi = trBlocks.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (trBlocks[mid].last < last) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo < trBlocks.length && trBlocks[lo].last === last) return trBlocks[lo];
+  }
+  const el = document.querySelector(`#yy-content yy-tr[data-yy-last="${last}"]`) as HTMLElement | null;
+  if (!el) return null;
+  const first = Number(el.getAttribute('data-yy-first'));
+  return { el, first: isFinite(first) ? first : last, last };
+}
+
+function trRangeOf(tr: HTMLElement, from: number, to: number): Range | null {
+  if (to <= from) return null;
+  const nodes = trTextNodes(tr);
+  const resolve = (offset: number): { node: Text; offset: number } | null => {
+    let pos = 0;
+    for (const node of nodes) {
+      const len = node.data.length;
+      if (offset <= pos + len) return { node, offset: Math.max(0, offset - pos) };
+      pos += len;
+    }
+    return null;
+  };
+  const a = resolve(from);
+  const b = resolve(to);
+  if (!a || !b) return null;
+  const r = document.createRange();
+  try {
+    r.setStart(a.node, a.offset);
+    r.setEnd(b.node, b.offset);
+  } catch {
+    return null;
+  }
+  return r.collapsed ? null : r;
+}
 
 /** The word being looked up, washed in the accent; null clears it. */
-export function setLooking(start: Point | null, end: Point | null): void {
-  looking = start && end ? { start: { s: start.s, o: start.o }, end: { s: end.s, o: end.o } } : null;
+export function setLooking(start: LookPoint | null, end: LookPoint | null): void {
+  looking =
+    start && end
+      ? {
+          start: start.tr != null ? { s: start.s, o: start.o, tr: start.tr } : { s: start.s, o: start.o },
+          end: end.tr != null ? { s: end.s, o: end.o, tr: end.tr } : { s: end.s, o: end.o },
+        }
+      : null;
   drawLooking();
 }
 
 export function drawLooking(): void {
   const reg = registry();
   if (!reg || !Highlight) return;
-  const r = looking ? rangeOf(looking.start, looking.end) : null;
+  let r: Range | null = null;
+  if (looking) {
+    if (looking.start.tr != null) {
+      const block = trBlockByLast(looking.start.tr);
+      if (block) r = trRangeOf(block.el, looking.start.o, looking.end.o);
+    } else {
+      r = rangeOf(looking.start, looking.end);
+    }
+  }
   if (r) reg.set('yy-look', new Highlight(r));
   else reg.delete('yy-look');
 }
@@ -133,18 +332,25 @@ export function drawVocab(): void {
   if (!reg || !Highlight) return;
   const ranges: Range[] = [];
   if (Object.keys(vocab).length) {
-    for (let s = 0; s < state.sentenceCount; s++) {
-      for (const t of textNodes(s)) {
-        if (!IS_LETTER.test(t.data)) continue;
-        WORDS.lastIndex = 0;
-        for (let m = WORDS.exec(t.data); m; m = WORDS.exec(t.data)) {
-          if (!vocab[m[0].toLowerCase().replace(/’/g, "'")]) continue;
-          const r = document.createRange();
-          r.setStart(t, m.index);
-          r.setEnd(t, m.index + m[0].length);
-          ranges.push(r);
-        }
+    const collect = (t: Text): void => {
+      if (!IS_LETTER.test(t.data)) return;
+      WORDS.lastIndex = 0;
+      for (let m = WORDS.exec(t.data); m; m = WORDS.exec(t.data)) {
+        if (!vocab[m[0].toLowerCase().replace(/’/g, "'")]) continue;
+        const r = document.createRange();
+        r.setStart(t, m.index);
+        r.setEnd(t, m.index + m[0].length);
+        ranges.push(r);
       }
+    };
+    const lookupableTrs = trBlocks.filter((b) => b.el.isConnected && isLookupableLang(b.el.getAttribute('lang')));
+    if (lookupOn || lookupableTrs.length === 0) {
+      for (let s = 0; s < state.sentenceCount; s++) {
+        for (const t of textNodes(s)) collect(t);
+      }
+    }
+    for (const block of lookupableTrs) {
+      for (const t of trTextNodes(block.el)) collect(t);
     }
   }
   if (ranges.length) reg.set('yy-vocab', new Highlight(...ranges));
@@ -309,6 +515,8 @@ export function setTranslations(list: { last: number; text: string; lang?: strin
   trBlocks = [];
   if (!list || !list.length) {
     delete document.documentElement.dataset.yyTrMode;
+    drawVocab();
+    drawLooking();
     return;
   }
   document.documentElement.dataset.yyTrMode = only ? 'only' : 'bilingual';
@@ -342,6 +550,8 @@ export function setTranslations(list: { last: number; text: string; lang?: strin
     trBlocks.push({ el, first, last });
   }
   trBlocks.sort((a, b) => a.first - b.first || a.last - b.last);
+  drawVocab();
+  drawLooking();
 }
 
 /** In translation-only mode (`data-yy-tr-mode="only"`), finds the visible `<yy-tr>` block covering sentence `s`. */

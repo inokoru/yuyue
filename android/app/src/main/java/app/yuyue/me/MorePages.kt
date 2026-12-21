@@ -434,7 +434,8 @@ fun ToolsPage(library: Library, push: (MePage) -> Unit) {
     val core = library.core
     var translateCount by remember { mutableIntStateOf(0) }
     var searchCount by remember { mutableIntStateOf(0) }
-    val searchPlacement by app.yuyue.design.rememberPref(app.yuyue.reader.WebSearchPrefs.PLACEMENT, app.yuyue.reader.WebSearchPrefs.DEFAULT_PLACEMENT)
+    var searchPlacement by app.yuyue.design.rememberPref(app.yuyue.reader.WebSearchPrefs.PLACEMENT, app.yuyue.reader.WebSearchPrefs.DEFAULT_PLACEMENT)
+    var lastSearchPlacement by app.yuyue.design.rememberPref(app.yuyue.reader.WebSearchPrefs.LAST_ACTIVE_PLACEMENT, "rail")
     val captionTick = app.yuyue.caption.CaptionManager.revision
     LaunchedEffect(core) {
         withContext(Dispatchers.IO) {
@@ -455,11 +456,31 @@ fun ToolsPage(library: Library, push: (MePage) -> Unit) {
                 ) { push(MePage.ToolsTranslate) }
             }
             row {
+                val searchOn = searchPlacement != "off"
                 YYRow(
                     title = t("搜索引擎"),
                     icon = Icons.search,
-                    value = if (searchPlacement == "off") t("关") else t("已开启 %lld 个", searchCount),
+                    value = if (searchOn) t("已开启 %lld 个", searchCount) else null,
                     chevron = true,
+                    trailing = {
+                        Switch(
+                            checked = searchOn,
+                            onCheckedChange = { on ->
+                                if (on) {
+                                    searchPlacement = if (lastSearchPlacement == "drawer") "drawer" else "rail"
+                                } else {
+                                    if (searchPlacement != "off") lastSearchPlacement = searchPlacement
+                                    searchPlacement = "off"
+                                }
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedTrackColor = YY.tint.fill,
+                                checkedThumbColor = YY.c.card,
+                                uncheckedTrackColor = YY.c.inset,
+                                uncheckedBorderColor = YY.c.line,
+                            ),
+                        )
+                    },
                 ) { push(MePage.ToolsSearch) }
             }
         }

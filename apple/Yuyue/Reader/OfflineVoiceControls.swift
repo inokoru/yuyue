@@ -260,13 +260,15 @@ struct ShadowingPracticeRequest: Identifiable {
         initialWordInfo: ShadowingWordInfo? = nil,
         forceWord: Bool = false,
         section: UInt32? = nil,
-        speaker: ShadowingSpeaker? = nil
+        speaker: ShadowingSpeaker? = nil,
+        languageOverride: String? = nil
     ) -> ShadowingPracticeRequest? {
         let classified = ShadowingTextSplitter.classify(rawText, forceWord: forceWord)
         guard !classified.items.isEmpty else { return nil }
         model.player?.pause()
         let sec = section ?? model.player?.spot?.section ?? model.section ?? 0
-        let lang = model.player?.language ?? model.detail?.summary.language ?? "auto"
+        let trimmedOverride = languageOverride?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lang = (trimmedOverride?.isEmpty == false ? trimmedOverride : nil) ?? model.player?.language ?? model.detail?.summary.language ?? "auto"
         let trimmedCtx = contextSentence?.trimmingCharacters(in: .whitespacesAndNewlines)
         let usableCtx: String? = (trimmedCtx != nil && trimmedCtx != classified.fullText && !(trimmedCtx?.isEmpty ?? true)) ? trimmedCtx : nil
         return makeBookRequest(

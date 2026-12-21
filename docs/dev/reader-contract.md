@@ -147,7 +147,7 @@ paper default in the reader CSS: `auto` or an absent variable means "use the pap
 | `visibleTextRanges()` | return currently visible `{start: {s, o}, end: {s, o}}[]` UTF-16 text spans in the active section viewport (excluding hidden/preview DOM, `[data-yy-occluded="1"]` occluded overlays, `<rt>`/`<rp>`, `.yy-noteref`, `<yy-tr>`, and `data-yy-tr-mode="only"`) |
 | `setUi(ui)` | set reader UI language (`'zh'`, `'zh-Hant'`, or `'en'`) for reader-rendered labels |
 | `setChapterSummary(state)` | mount, update, or clear (`null`) the chapter-top headnote summary card (`summary.ts`) |
-| `setLookup(on, translate = on)` / `setLooking(start, end)` | toggle word lookup and double-tap translation / highlight the currently looked-up word span |
+| `setLookup(on, translate = on, translation = on)` / `setLooking(start, end)` | toggle word lookup on original text, double-tap sentence translation, and foreign-language `<yy-tr>` translation lookup / highlight the currently looked-up word span (including `<yy-tr>` words via optional `tr` paragraph key) |
 | `wordAt(x, y?)` | return the `WordHit` at viewport `(x, y)`, or (when given a word string) its first visible occurrence on screen |
 | `setFlag(first, last)` | audiobook alignment: draw an amber marker beside paragraphs spanning sentences `first..last` (`null` clears) |
 | `setUnread(list, tag)` | audiobook alignment: dim sentences not spoken in the recording and show `tag` after each run (`null` clears) |

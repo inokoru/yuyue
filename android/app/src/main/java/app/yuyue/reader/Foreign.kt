@@ -228,6 +228,17 @@ object ParagraphTranslation {
             }
     }
 
+    fun systemPromptFor(code: String, label: String): String = when (code) {
+        "zh-baihua" -> Target.ZhModern.systemPrompt
+        "zh-Hans" -> "把下面按编号排列的原文逐段准确、自然地译为简体中文。严格保留每段开头的 [编号] 标记，每段译文对应一个编号，不要遗漏、合并或输出额外说明。"
+        "zh-Hant" -> "把下面按编号排列的原文逐段准确、自然地译为繁體中文。严格保留每段开头的 [编号] 标记，每段译文对应一个编号，不要遗漏、合并或输出额外说明。"
+        "en" -> Target.En.systemPrompt
+        else -> {
+            val targetName = label.ifBlank { code }
+            "把下面按编号排列的原文逐段准确、自然地译为${targetName}。严格保留每段开头的 [编号] 标记，每段译文对应一个编号，不要遗漏、合并或输出额外说明。"
+        }
+    }
+
     fun target(texts: List<String>, bookLanguage: String?, uiChinese: Boolean): Target {
         val prefix = bookLanguage?.lowercase()?.substringBefore('-')?.substringBefore('_').orEmpty()
         val sample = texts.take(8).joinToString("")
@@ -409,8 +420,12 @@ data class WordLookup(
     /** The imported MDict dictionary it came from, and its whole entry (完整释义). */
     val dictionary: String? = null,
     val html: String? = null,
+    /** BCP-47 language tag when tapped inside a rendered `<yy-tr lang="...">` translation block. */
+    val lang: String? = null,
     val id: UUID = UUID.randomUUID(),
 ) {
+    val isTranslation: Boolean get() = start.tr != null
+
     /** What goes into the 生词本: the dictionary's headword, or the word as tapped. */
     val headword: String
         get() = definition?.headword ?: if (word.drop(1) == word.drop(1).lowercase()) word.lowercase() else word
@@ -878,6 +893,7 @@ private fun WordCardBody(
                         val word = lookup.definition?.headword ?: lookup.word
                         val ctxText = lookup.context
                         val sec = lookup.section
+                        val lang = lookup.lang
                         model.closeLookup()
                         model.shadowingRequest = buildBookSelectionShadowingRequest(
                             model = model,
@@ -887,6 +903,7 @@ private fun WordCardBody(
                             initialWordInfo = info,
                             forceWord = true,
                             section = sec,
+                            languageOverride = lang,
                         )
                     },
                     contentAlignment = Alignment.Center,
@@ -896,7 +913,7 @@ private fun WordCardBody(
                     }
                 }
             }
-            Box(Modifier.size(40.dp).clip(CircleShape).clickable(onClickLabel = t("再读一遍")) { model.say(lookup.word) }, contentAlignment = Alignment.Center) {
+            Box(Modifier.size(40.dp).clip(CircleShape).clickable(onClickLabel = t("再读一遍")) { model.say(lookup.word, lookup.lang) }, contentAlignment = Alignment.Center) {
                 Box(Modifier.size(28.dp).background(YY.c.inset, CircleShape), contentAlignment = Alignment.Center) {
                     Icon(Icons.speakerWave, t("再读一遍"), tint = YY.c.t1, modifier = Modifier.size(14.dp))
                 }
@@ -1000,11 +1017,12 @@ fun ReaderModel.isForeignSection(section: Int): Boolean = isForeignLanguage(lang
 
 /** Shows the word's card and says it. */
 suspend fun ReaderModel.look(word: org.json.JSONObject) {
-    val start = word.optJSONObject("start")?.let { TextPoint(it.optInt("s"), it.optInt("o")) } ?: return
-    val end = word.optJSONObject("end")?.let { TextPoint(it.optInt("s"), it.optInt("o")) } ?: return
+    val start = word.optJSONObject("start")?.let(TextPoint::fromJson) ?: return
+    val end = word.optJSONObject("end")?.let(TextPoint::fromJson) ?: return
     val text = word.optString("text").ifEmpty { return }
+    val lang = word.optString("lang").trim().takeIf { it.isNotEmpty() }
     val rect = word.optJSONObject("rect")?.let { TextRect(it.optDouble("x"), it.optDouble("y"), it.optDouble("width"), it.optDouble("height")) }
-    lookUp(text = text, start = start, end = end, sentence = word.optString("sentence"), rect = rect)
+    lookUp(text = text, start = start, end = end, sentence = word.optString("sentence"), rect = rect, lang = lang)
 }
 
 /** Shows the dictionary card for any cleaned word/phrase with its sentence context and anchor rect. */
@@ -1014,6 +1032,7 @@ suspend fun ReaderModel.lookUp(
     end: TextPoint,
     sentence: String,
     rect: TextRect?,
+    lang: String? = null,
 ) {
     if (text.isEmpty()) return
     dismissCards()
@@ -1024,11 +1043,11 @@ suspend fun ReaderModel.lookUp(
     }
     val definition = entry?.let { WordDefinition(it.headword, null, listOf(it.summary)) } ?: Dictionary.define(context, text)
     if (section != tappedSection) return
-    val hit = WordLookup(text, tappedSection, start, end, sentence, rect, definition, dictionary = entry?.dictionary, html = entry?.html)
+    val hit = WordLookup(text, tappedSection, start, end, sentence, rect, definition, dictionary = entry?.dictionary, html = entry?.html, lang = lang)
     val l = hit.copy(kept = words.any { it.word.equals(hit.headword, true) && !it.known })
     lookup = l
     pager.setLooking(tappedSection, start, end)
-    if (ForeignPrefs.speaks) say(text)
+    if (ForeignPrefs.speaks) say(text, lang)
     val count = withContext(Dispatchers.IO) { runCatching { core.bookWordCount(bookID, l.headword).toInt() }.getOrNull() }
     lookup?.takeIf { it.id == l.id }?.let {
         lookup = it.copy(count = count)
@@ -1047,6 +1066,7 @@ suspend fun ReaderModel.lookUpSelection(sel: TextSelection) {
         end = sel.end,
         sentence = contextSentence,
         rect = sel.rect,
+        lang = null,
     )
 }
 
@@ -1064,6 +1084,7 @@ suspend fun ReaderModel.lookUpMark(open: OpenMark) {
         end = TextPoint(open.mark.end.sentence.toInt(), open.mark.end.offset.toInt()),
         sentence = contextSentence,
         rect = anchor,
+        lang = null,
     )
 }
 
@@ -1073,11 +1094,11 @@ fun ReaderModel.closeLookup() {
     pager.setLooking(null, null, null)
 }
 
-fun ReaderModel.say(text: String) =
+fun ReaderModel.say(text: String, language: String? = null) =
     WordVoice.say(
         context,
         text,
-        languageAt(section)?.takeIf(::isForeignLanguage) ?: "en",
+        language?.trim()?.takeIf { it.isNotEmpty() } ?: languageAt(section)?.takeIf(::isForeignLanguage) ?: "en",
         onError = { msg -> show(Library.Toast(Library.Toast.Icon.Error, msg, "")) },
     )
 
@@ -1101,10 +1122,10 @@ fun ReaderModel.keep(on: Boolean) {
 
 /** 生词本 words still being learned, for the dotted line; and 难词注释 again. */
 fun ReaderModel.loadVocab() {
-    if (!isForeign) return
-    val words = runCatching { core.words() }.getOrDefault(emptyList())
-    pager.setVocab(if (ForeignPrefs.marks) words.filter { !it.known }.map { it.word } else emptyList())
-    pager.refreshGlosses()
+    val shouldMark = ForeignPrefs.marks && (isForeign || translateMode != TranslateMode.OFF)
+    val words = if (shouldMark) runCatching { core.words() }.getOrDefault(emptyList()) else emptyList()
+    pager.setVocab(if (shouldMark) words.filter { !it.known }.map { it.word } else emptyList())
+    if (isForeign) pager.refreshGlosses()
 }
 
 /** 译 in the tools. */
@@ -1122,61 +1143,166 @@ enum class TranslateMode(val key: String) {
 fun ReaderModel.setTranslateMode(mode: TranslateMode) {
     if (mode != TranslateMode.OFF && !isForeign && CompanionConfig.current?.isReady != true && enabledTranslateProviders(core).isEmpty()) {
         val msg = t("先在「设置 · 工具」里启用翻译引擎，或配置书伴模型")
-        translateNotice = msg
-        if (!moreSheetOpen) show(Library.Toast(Library.Toast.Icon.Error, msg, ""))
+        show(Library.Toast(Library.Toast.Icon.Error, msg, ""))
         return
     }
-    translateNotice = null
+    if (mode == TranslateMode.OFF) translateProgress = null
     translateMode = mode
     if (mode != TranslateMode.OFF) lastActiveTranslateMode = mode
+    if (mode == TranslateMode.OFF && lookup?.isTranslation == true) closeLookup()
     Prefs.set("translateMode.$bookID", mode.key)
     pager.setTranslating(mode != TranslateMode.OFF, only = mode == TranslateMode.ONLY)
+    loadVocab()
 }
 
 fun ReaderModel.setTranslateShown(on: Boolean) {
     setTranslateMode(if (on) (if (lastActiveTranslateMode == TranslateMode.OFF) TranslateMode.BILINGUAL else lastActiveTranslateMode) else TranslateMode.OFF)
 }
 
+data class ResolvedBilingualTarget(
+    val langCode: String,
+    val cacheTag: String,
+    val isBaihua: Boolean,
+    val isExplicitOverride: Boolean,
+    val defaultLabel: String,
+    val activeLabel: String,
+    val headerTitle: String,
+)
+
 fun ReaderModel.chineseMtTargetLang(): String {
     val sec = TranslateLanguageHelper.loadPrefs(core).secondaryTarget.trim()
     return if (sec.isEmpty() || sec.lowercase().startsWith("zh")) "en" else sec
 }
 
-private suspend fun ReaderModel.translateParagraphs(section: Int, texts: List<String>): Pair<List<String?>, String> {
+fun ReaderModel.resolvedBilingualTarget(
+    sampleTexts: List<String> = emptyList(),
+    providers: List<uniffi.yuyue_core.TranslateProviderConfig> = enabledTranslateProviders(core),
+    langs: List<uniffi.yuyue_core.TranslateLanguageOption> = uniffi.yuyue_core.translateSupportedLanguages(),
+): ResolvedBilingualTarget {
+    val target = ParagraphTranslation.target(sampleTexts, detail?.summary?.language, app.yuyue.L10n.chinese)
+    val preferred = TranslatePrefs.bilingualEngine
+    val aiReady = CompanionConfig.current?.isReady == true
+    val chosenProvider = providers.firstOrNull { it.id == preferred }
+
+    val defaultUseChineseMt = target == ParagraphTranslation.Target.ZhModern &&
+        preferred != "companion_ai" &&
+        (chosenProvider != null || (!aiReady && providers.isNotEmpty()))
+    val defaultIsBaihua = target == ParagraphTranslation.Target.ZhModern && !defaultUseChineseMt
+    val defaultLangCode = if (defaultUseChineseMt) chineseMtTargetLang() else target.htmlLang
+    val defaultCacheTag = if (defaultUseChineseMt) "mt-$defaultLangCode" else target.cacheTag
+    val defaultLabel = if (defaultIsBaihua) {
+        t("现代白话文")
+    } else {
+        TranslateLanguageHelper.label(defaultLangCode, langs)
+    }
+
+    val rawOverride = translateTargetLang.trim()
+    if (rawOverride == "zh-baihua") {
+        return ResolvedBilingualTarget(
+            langCode = "zh-Hans",
+            cacheTag = "zh-baihua",
+            isBaihua = true,
+            isExplicitOverride = true,
+            defaultLabel = defaultLabel,
+            activeLabel = t("现代白话文"),
+            headerTitle = t("中文书籍 · 书伴 AI 白话译解"),
+        )
+    }
+
+    if (rawOverride.isNotEmpty() && rawOverride != "auto") {
+        val label = TranslateLanguageHelper.label(rawOverride, langs)
+        val cacheTag = if (!defaultIsBaihua && rawOverride == defaultLangCode) defaultCacheTag else "mt-$rawOverride"
+        val header = if (isForeign) t("外文书籍 · 译为 %@", label) else t("中文书籍 · 译为 %@", label)
+        return ResolvedBilingualTarget(
+            langCode = rawOverride,
+            cacheTag = cacheTag,
+            isBaihua = false,
+            isExplicitOverride = true,
+            defaultLabel = defaultLabel,
+            activeLabel = label,
+            headerTitle = header,
+        )
+    }
+
+    val header = when {
+        defaultIsBaihua -> t("中文书籍 · 书伴 AI 白话译解")
+        isForeign -> t("外文书籍 · 译为 %@", defaultLabel)
+        else -> t("中文书籍 · 译为 %@", defaultLabel)
+    }
+    return ResolvedBilingualTarget(
+        langCode = defaultLangCode,
+        cacheTag = defaultCacheTag,
+        isBaihua = defaultIsBaihua,
+        isExplicitOverride = false,
+        defaultLabel = defaultLabel,
+        activeLabel = defaultLabel,
+        headerTitle = header,
+    )
+}
+
+private suspend fun ReaderModel.translateParagraphs(
+    section: Int,
+    texts: List<String>,
+    onProgress: ((List<String?>, String) -> Unit)? = null,
+): Pair<List<String?>, String> {
     if (texts.isEmpty()) return emptyList<String?>() to "zh-Hans"
-    val target = ParagraphTranslation.target(texts, detail?.summary?.language, app.yuyue.L10n.chinese)
     val preferred = TranslatePrefs.bilingualEngine
     val providers = withContext(Dispatchers.IO) { enabledTranslateProviders(core) }
     val cfg = CompanionConfig.current
     val chosenProvider = providers.firstOrNull { it.id == preferred }
 
-    // On Chinese books: Companion AI (explicitly selected, or in "auto" when ready) performs 文言译白话;
-    // an explicit MT engine (or "auto" without Companion AI) translates to the user's secondary target language (default English).
-    val useChineseMt = target == ParagraphTranslation.Target.ZhModern &&
-        preferred != "companion_ai" &&
-        (chosenProvider != null || (cfg?.isReady != true && providers.isNotEmpty()))
-    val effectiveLang = if (useChineseMt) withContext(Dispatchers.IO) { chineseMtTargetLang() } else target.htmlLang
-    val effectiveCacheTag = if (useChineseMt) "mt-$effectiveLang" else target.cacheTag
+    val resolved = withContext(Dispatchers.IO) { resolvedBilingualTarget(sampleTexts = texts, providers = providers) }
+    val effectiveLang = resolved.langCode
+    val effectiveCacheTag = resolved.cacheTag
+    val aiSystemPrompt = ParagraphTranslation.systemPromptFor(
+        code = if (resolved.isBaihua) "zh-baihua" else effectiveLang,
+        label = resolved.activeLabel,
+    )
 
     val safeSuffix = preferred.filter { it.isLetterOrDigit() || it == '_' || it == '-' }.let { if (it.isEmpty() || it == "auto") "" else "-$it" }
     val cacheFile = java.io.File(library.dataDir, "translations/$bookID/s$section-$effectiveCacheTag$safeSuffix.json")
     val cache = ParagraphTranslation.loadCache(cacheFile)
-    val missing = texts.map { it.trim() }.filter { it.isNotEmpty() && cache[it] == null }.distinct()
+    fun emitProgress() {
+        val partial = texts.map { cache[it.trim()] }
+        if (partial.any { it != null }) {
+            onProgress?.invoke(partial, effectiveLang)
+        }
+    }
+    if (cache.isNotEmpty()) emitProgress()
+    val uniqueAll = texts.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+    val missing = uniqueAll.filter { cache[it] == null }
     if (missing.isEmpty()) {
         translateFailure = null
-        translateNotice = null
+        if (translateProgress?.section == section) translateProgress = null
         return texts.map { cache[it.trim()] } to effectiveLang
+    }
+
+    val totalUnique = uniqueAll.size
+    var failedEngineName: String? = null
+    val aiEngineLabel = t("书伴 AI")
+    fun publishProgress(engineName: String, fallbackFrom: String?) {
+        if (translateMode == TranslateMode.OFF) return
+        val doneCount = uniqueAll.count { cache[it] != null }
+        translateProgress = ReaderModel.TranslateProgress(
+            section = section,
+            targetLabel = resolved.activeLabel,
+            engineName = engineName,
+            completed = doneCount,
+            total = totalUnique,
+            fallbackFrom = fallbackFrom,
+        )
     }
 
     var lastError: String? = null
 
     suspend fun runCompanion(): Boolean {
         if (cfg == null || !cfg.isReady) return false
+        publishProgress(aiEngineLabel, failedEngineName)
         var wroteAny = false
         for (batch in ParagraphTranslation.batches(missing)) {
             val prompt = batch.mapIndexed { idx, line -> "[${idx + 1}] $line" }.joinToString("\n\n")
             try {
-                val raw = Companion.answer(cfg, target.systemPrompt, prompt, maxTokens = 2048, fast = true)
+                val raw = Companion.answer(cfg, aiSystemPrompt, prompt, maxTokens = 2048, fast = true)
                 val parsed = ParagraphTranslation.parseNumbered(raw, batch.size)
                 var wrote = false
                 for ((src, dst) in batch.zip(parsed)) {
@@ -1186,7 +1312,11 @@ private suspend fun ReaderModel.translateParagraphs(section: Int, texts: List<St
                         wroteAny = true
                     }
                 }
-                if (wrote) ParagraphTranslation.saveCache(cacheFile, cache)
+                if (wrote) {
+                    publishProgress(aiEngineLabel, null)
+                    emitProgress()
+                    ParagraphTranslation.saveCache(cacheFile, cache)
+                }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1199,7 +1329,25 @@ private suspend fun ReaderModel.translateParagraphs(section: Int, texts: List<St
 
     suspend fun runProviders(list: List<uniffi.yuyue_core.TranslateProviderConfig>): Boolean {
         for (provider in list) {
-            val (results, err) = TranslateHttpClient.translateBatch(provider, missing, effectiveLang)
+            publishProgress(provider.name, failedEngineName)
+            val (results, err) = TranslateHttpClient.translateBatch(
+                provider = provider,
+                texts = missing,
+                targetLang = effectiveLang,
+                onBatch = { partial ->
+                    var batchWrote = false
+                    for ((src, dst) in missing.zip(partial)) {
+                        if (!dst.isNullOrEmpty() && cache[src] != dst) {
+                            cache[src] = dst
+                            batchWrote = true
+                        }
+                    }
+                    if (batchWrote) {
+                        publishProgress(provider.name, null)
+                        emitProgress()
+                    }
+                },
+            )
             var wrote = false
             for ((src, dst) in missing.zip(results)) {
                 if (!dst.isNullOrEmpty()) {
@@ -1208,9 +1356,11 @@ private suspend fun ReaderModel.translateParagraphs(section: Int, texts: List<St
                 }
             }
             if (wrote) {
+                publishProgress(provider.name, null)
                 ParagraphTranslation.saveCache(cacheFile, cache)
                 return true
             }
+            failedEngineName = provider.name
             if (err != null) lastError = "${provider.name}：$err"
         }
         return false
@@ -1218,6 +1368,12 @@ private suspend fun ReaderModel.translateParagraphs(section: Int, texts: List<St
 
     var succeeded = false
     when {
+        resolved.isBaihua -> {
+            succeeded = runCompanion()
+            if (!succeeded && cfg?.isReady != true) {
+                lastError = t("请先在「设置 · 书伴」中配置模型")
+            }
+        }
         preferred == "companion_ai" -> {
             succeeded = runCompanion()
             if (!succeeded && cfg?.isReady != true) {
@@ -1227,18 +1383,11 @@ private suspend fun ReaderModel.translateParagraphs(section: Int, texts: List<St
         chosenProvider != null -> {
             succeeded = runProviders(listOf(chosenProvider))
         }
-        useChineseMt -> {
-            succeeded = runProviders(providers)
-        }
         else -> {
-            if (target == ParagraphTranslation.Target.ZhModern) {
-                succeeded = runCompanion()
-                if (!succeeded && cfg?.isReady != true) {
-                    lastError = t("先在「设置 · 工具」里启用翻译引擎，或配置书伴模型")
-                }
-            } else {
-                succeeded = runProviders(providers)
-                if (!succeeded && cfg?.isReady == true) succeeded = runCompanion()
+            succeeded = runProviders(providers)
+            if (!succeeded && cfg?.isReady == true) succeeded = runCompanion()
+            if (!succeeded && providers.isEmpty() && cfg?.isReady != true) {
+                lastError = t("先在「设置 · 工具」里启用翻译引擎，或配置书伴模型")
             }
         }
     }
@@ -1246,7 +1395,6 @@ private suspend fun ReaderModel.translateParagraphs(section: Int, texts: List<St
     val mapped = texts.map { cache[it.trim()] }
     if (mapped.any { it != null }) {
         translateFailure = null
-        translateNotice = null
         return mapped to effectiveLang
     }
     translateFailure = lastError ?: t("翻译失败，请检查网络或在「设置 · 工具」中切换引擎")
@@ -1256,13 +1404,46 @@ private suspend fun ReaderModel.translateParagraphs(section: Int, texts: List<St
 /** Turns on what a book's translation & foreign tools need: 译文对照, 点词, 生词, and 难词注释. */
 fun ReaderModel.setUpForeign() {
     if (detail?.summary?.format == uniffi.yuyue_core.BookFormat.PDF) return
-    pager.translator = { section, texts -> translateParagraphs(section, texts) }
+    pager.translator = { section, texts, onProgress -> translateParagraphs(section, texts, onProgress) }
+    pager.onTranslateStart = { section ->
+        val providers = enabledTranslateProviders(core)
+        val resolved = resolvedBilingualTarget(providers = providers)
+        val preferred = TranslatePrefs.bilingualEngine
+        val initialEngine = when {
+            resolved.isBaihua || preferred == "companion_ai" -> t("书伴 AI")
+            else -> providers.firstOrNull { it.id == preferred }?.name
+                ?: providers.firstOrNull()?.name
+                ?: t("书伴 AI")
+        }
+        translateProgress = ReaderModel.TranslateProgress(
+            section = section,
+            targetLabel = resolved.activeLabel,
+            engineName = initialEngine,
+            completed = 0,
+            total = 0,
+            fallbackFrom = null,
+        )
+    }
+    pager.onTranslateFinish = { section ->
+        if (translateProgress?.section == section) {
+            translateProgress = null
+        }
+    }
+    pager.onTranslateEmpty = { section ->
+        if (translateProgress?.section == section) {
+            translateProgress = null
+        }
+        val msg = t("当前页暂无可翻译的正文")
+        show(Library.Toast(Library.Toast.Icon.Error, msg, ""))
+    }
     pager.onTranslateFailed = {
+        translateProgress = null
         setTranslateShown(false)
         val msg = translateFailure ?: t("翻译失败，请检查网络或在「设置 · 工具」中切换引擎")
-        translateNotice = msg
-        if (!moreSheetOpen) show(Library.Toast(Library.Toast.Icon.Error, msg, ""))
+        show(Library.Toast(Library.Toast.Icon.Error, msg, ""))
     }
+    val savedTarget = Prefs.string("translateTargetLang.$bookID", "").trim()
+    translateTargetLang = savedTarget.ifEmpty { "auto" }
     val savedRaw = Prefs.string("translateMode.$bookID", "")
     val savedMode = savedRaw.takeIf { it.isNotEmpty() }?.let { TranslateMode.of(it) }?.takeIf { it != TranslateMode.OFF }
     if (savedMode != null) {
@@ -1271,6 +1452,7 @@ fun ReaderModel.setUpForeign() {
         if (hasFree || aiReady) setTranslateMode(savedMode)
     }
     pager.foreignSection = this::isForeignSection
+    loadVocab()
     if (!isForeign) return
     if (detail?.summary?.language?.lowercase()?.startsWith("en") == true) {
         pager.glosser = { section ->
@@ -1278,7 +1460,7 @@ fun ReaderModel.setUpForeign() {
             else runCatching { core.glosses(bookID, section.toUInt(), ForeignPrefs.level.toUByte(), ForeignPrefs.glossVocabOnly) }.getOrDefault(emptyList()).map { it.form to it.gloss }
         }
     }
-    loadVocab()
+    pager.refreshGlosses()
 }
 
 /** 完整释义: an MDict entry as the dictionary wrote it (HTML), scripts off, links inert. */

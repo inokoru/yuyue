@@ -17,92 +17,109 @@ struct CaptionSettingsNavRow: View {
     @AppStorage("appearance.tint") private var tintID = YYTint.byDefault.id
     private var engine: CaptionEngine { .shared }
 
+    private static let macBadgeTint = Color(red: 46 / 255, green: 139 / 255, blue: 110 / 255)
+
     var body: some View {
         let _ = engine.stateRevision
         let s = engine.settings
-        let leadContent = HStack(spacing: 12) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(CaptionChromePalette.accentWash(scheme))
-                    .frame(width: 30, height: 30)
-                Text("词")
-                    .font(.yy(size: 13.5, weight: .semibold))
-                    .foregroundStyle(CaptionChromePalette.accent(scheme))
-            }
+        #if os(macOS)
+        let enabledDetail: String = engine.presentationMode == .island
+            ? "\(String(localized: "刘海灵动岛")) · \(s.triggerMode.displayName)"
+            : "\(s.style.displayName) · \(s.triggerMode.displayName)"
+        let disabledDetail = String(localized: "自由浮卡与刘海灵动岛，支持 17 款同步书词样式")
+        #else
+        let enabledDetail = "\(s.style.displayName) · \(s.triggerMode.displayName)"
+        let disabledDetail = String(localized: "17 款悬浮书词样式与跨应用画中画伴听")
+        #endif
 
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    #if os(macOS)
-                    Text("桌面书词")
-                        .font(.yy(size: macCardStyle ? 13 : 14, weight: .medium))
-                        .foregroundStyle(YYColor.t1)
-                    #else
-                    Text("悬浮书词")
-                        .font(.yy(size: macCardStyle ? 13 : 14, weight: .medium))
-                        .foregroundStyle(YYColor.t1)
-                    #endif
-                    Text(s.style.displayName)
-                        .font(.yy(size: 10.5, weight: .medium))
-                        .foregroundStyle(CaptionChromePalette.accent(scheme))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1.5)
-                        .background(CaptionChromePalette.accentWash(scheme), in: .capsule)
+        if macCardStyle {
+            let leadContent = HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Self.macBadgeTint.opacity(0.14))
+                        .frame(width: 30, height: 30)
+                    Image(systemName: "text.quote")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(Self.macBadgeTint)
                 }
-                Text(s.enabled ? "\(s.style.shortTag) · \(s.triggerMode.displayName)" : {
-                    #if os(macOS)
-                    String(localized: "17 款悬浮书词样式、字样册、锁定穿透与金句划线")
-                    #else
-                    String(localized: "17 款悬浮书词样式与跨应用画中画伴听")
-                    #endif
-                }())
-                    .font(.yy(size: 11))
-                    .foregroundStyle(YYColor.t3)
-                    .lineLimit(1)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(String(localized: "桌面书词"))
+                        .font(.yy(size: 13, weight: .medium))
+                        .foregroundStyle(YYColor.t1)
+                    Text(s.enabled ? enabledDetail : disabledDetail)
+                        .font(.yy(size: 11))
+                        .foregroundStyle(YYColor.t3)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 8)
             }
+            .contentShape(.rect)
 
-            Spacer(minLength: 8)
-        }
-        .contentShape(.rect)
-
-        HStack(spacing: 10) {
-            if let onOpen {
-                Button(action: onOpen) {
+            HStack(spacing: 12) {
+                if let onOpen {
+                    Button(action: onOpen) {
+                        leadContent
+                    }
+                    .buttonStyle(.plain)
+                } else {
                     leadContent
                 }
-                .buttonStyle(.plain)
-            } else {
-                leadContent
-            }
 
-            Toggle("", isOn: Binding(
-                get: { engine.settings.enabled },
-                set: { on in engine.setEnabledFromUI(on) }
-            ))
-            .labelsHidden()
-            #if os(macOS)
-            .toggleStyle(YYMacSwitchToggleStyle(tint: CaptionChromePalette.fill))
-            #else
-            .toggleStyle(.switch)
-            .tint(CaptionChromePalette.fill)
-            #endif
+                #if os(macOS)
+                YYMacSwitchControl(
+                    isOn: Binding(
+                        get: { engine.settings.enabled },
+                        set: { on in engine.setEnabledFromUI(on) }
+                    ),
+                    label: String(localized: "桌面书词"),
+                    tint: YYTint.standard.fill
+                )
+                #else
+                Toggle("", isOn: Binding(
+                    get: { engine.settings.enabled },
+                    set: { on in engine.setEnabledFromUI(on) }
+                ))
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .tint(CaptionChromePalette.fill)
+                #endif
 
-            if let onOpen {
-                Button(action: onOpen) {
+                if let onOpen {
+                    Button(action: onOpen) {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(YYColor.t3)
+                            .frame(width: 12, height: 24, alignment: .trailing)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                } else {
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(YYColor.t3)
-                        .frame(width: 16, height: 24)
-                        .contentShape(.rect)
                 }
-                .buttonStyle(.plain)
-            } else {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(YYColor.t3)
             }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+        } else {
+            YYRow(
+                title: String(localized: "悬浮书词"),
+                icon: "text.quote",
+                value: s.enabled ? s.style.displayName : nil,
+                chevron: true
+            ) {
+                YYSwitch(
+                    isOn: Binding(
+                        get: { engine.settings.enabled },
+                        set: { on in engine.setEnabledFromUI(on) }
+                    ),
+                    label: String(localized: "悬浮书词")
+                )
+            }
+            .frame(minHeight: YYUI.s(38))
         }
-        .padding(.horizontal, macCardStyle ? 12 : 4)
-        .padding(.vertical, macCardStyle ? 10 : 8)
     }
 }
 
@@ -491,14 +508,22 @@ struct MacCaptionSettingsInspector: View {
                     .foregroundStyle(YYColor.ok)
                     .transition(.opacity)
                 } else {
-                    Text("\(s.style.displayName) · \(engine.backdrop.displayName) · \(s.fontSize)px")
+                    Text(
+                        engine.presentationMode == .island
+                            ? "\(engine.islandShape.displayName) · \(engine.backdrop.displayName)"
+                            : "\(s.style.displayName) · \(engine.backdrop.displayName) · \(s.fontSize)px"
+                    )
                         .font(.yy(size: 10.5).monospacedDigit())
                         .foregroundStyle(YYColor.t3)
                         .lineLimit(1)
                 }
             }
 
-            CaptionLivePreviewCard()
+            if engine.presentationMode == .island {
+                MacIslandSettingsPreviewCard()
+            } else {
+                CaptionLivePreviewCard()
+            }
         }
         .padding(.horizontal, 16)
         .padding(.top, 4)
@@ -506,39 +531,341 @@ struct MacCaptionSettingsInspector: View {
         .animation(.easeOut(duration: 0.18), value: engine.savedPulse)
     }
 }
+
+/// Live pure-baseline Dynamic Island / Notch preview shown in `MacCaptionSettingsInspector`
+/// whenever the user selects `刘海灵动岛` mode.
+private struct MacIslandSettingsPreviewCard: View {
+    @Environment(\.colorScheme) private var scheme
+    private var engine: CaptionEngine { .shared }
+
+    var body: some View {
+        let _ = engine.stateRevision
+        let isNotch = engine.islandShape == .notch
+        let showChin = engine.islandCompact == .lyrics
+        let pal = CaptionBackdropPalette.resolve(
+            preset: (isNotch && engine.backdrop == .frost && scheme != .dark) ? .obsidian : engine.backdrop,
+            systemDark: scheme == .dark || isNotch,
+            opacity: max(0.92, engine.backdropOpacity),
+            hovered: true,
+            customHex: engine.customBgColorHex,
+            textTheme: engine.bgTextTheme
+        )
+        let accent: Color = {
+            let custom = engine.settings.accentHex.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !custom.isEmpty { return Color(hexCaption: custom) }
+            if pal.darkSurface && (engine.backdrop == .pine || engine.backdrop == .obsidian || engine.backdrop == .frost) {
+                return Color(red: 159 / 255, green: 211 / 255, blue: 174 / 255)
+            }
+            return pal.defaultAccent
+        }()
+        let live = engine.isSessionActive ? engine.displayLine : CaptionEngine.sampleLine(for: .classic)
+        let tone = CaptionClothTone.forKey(live.bookTitle.isEmpty ? "yuyue" : live.bookTitle)
+        let showSub = engine.settings.rows >= 2 && (!live.translation.isEmpty || !live.nextText.isEmpty)
+        let subText = !live.translation.isEmpty ? live.translation : live.nextText
+
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(spacing: 12) {
+                // 1. Compact state preview (Notch / Capsule)
+                VStack(spacing: 4) {
+                    Text(showChin ? String(localized: "收起时 · 单行书词") : String(localized: "收起时 · 仅封面与声波"))
+                        .font(.yy(size: 10, weight: .medium))
+                        .foregroundStyle(YYColor.t3)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                    VStack(spacing: 0) {
+                        HStack(spacing: 8) {
+                            RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                                .fill(Color(red: tone.midRGB.0, green: tone.midRGB.1, blue: tone.midRGB.2))
+                                .frame(width: 11, height: 16)
+                            Spacer(minLength: 8)
+                            IslandEqualizerView(playing: true, tint: accent, barWidth: 1.8, maxHeight: 9)
+                        }
+                        .padding(.horizontal, 10)
+                        .frame(height: 24)
+
+                        if showChin {
+                            Text(live.text)
+                                .font(YYFontFamily.serif.font(size: 10.5, weight: .medium))
+                                .foregroundStyle(pal.primaryInk)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                                .padding(.horizontal, 10)
+                                .padding(.bottom, 6)
+                        }
+                    }
+                    .frame(maxWidth: showChin ? 226 : 148)
+                    .background(
+                        pal.fillColor,
+                        in: MacNotchIslandShape(topFlush: isNotch, topShoulder: isNotch ? 8 : 0, bottomRadius: 12)
+                    )
+                    .overlay(
+                        MacNotchIslandShape(topFlush: isNotch, topShoulder: isNotch ? 8 : 0, bottomRadius: 12)
+                            .strokeBorder(pal.borderColor.opacity(0.65), lineWidth: 0.6)
+                    )
+                    .frame(maxWidth: .infinity, alignment: .center)
+                }
+
+                // 2. Expanded `.la` card preview with exact baseline horizontal `.tk2` ticks
+                VStack(spacing: 4) {
+                    Text(String(localized: "展开态 · 书词与快捷倍速"))
+                        .font(.yy(size: 10, weight: .medium))
+                        .foregroundStyle(YYColor.t3)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                    VStack(alignment: .leading, spacing: 7) {
+                        HStack(spacing: 8) {
+                            RoundedRectangle(cornerRadius: 3.5, style: .continuous)
+                                .fill(Color(red: tone.midRGB.0, green: tone.midRGB.1, blue: tone.midRGB.2))
+                                .frame(width: 22, height: 32)
+                                .overlay(
+                                    Text(String((live.bookTitle.isEmpty ? "语" : live.bookTitle).prefix(1)))
+                                        .font(YYFontFamily.serif.font(size: 8.5, weight: .medium))
+                                        .foregroundStyle(Color(red: tone.inkRGB.0, green: tone.inkRGB.1, blue: tone.inkRGB.2))
+                                )
+                            VStack(alignment: .leading, spacing: 1.5) {
+                                Text([live.bookTitle, live.chapterTitle].filter { !$0.isEmpty }.joined(separator: " · "))
+                                    .font(.yy(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(pal.primaryInk)
+                                    .lineLimit(1)
+                                Text(String(localized: "第 \(live.lineIndex + 1) / \(max(12, live.totalLines)) 句 · 还剩 7 分钟"))
+                                    .font(.yy(size: 9).monospacedDigit())
+                                    .foregroundStyle(pal.mutedInk)
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 4)
+                            IslandEqualizerView(playing: true, tint: accent, barWidth: 1.8, maxHeight: 10)
+                        }
+
+                        VStack(alignment: .leading, spacing: 2.5) {
+                            Text(live.text)
+                                .font(YYFontFamily.serif.font(size: 11.5, weight: .medium))
+                                .foregroundStyle(pal.primaryInk)
+                                .lineLimit(2)
+                            if showSub {
+                                Text(subText)
+                                    .font(.yy(size: 9.5))
+                                    .foregroundStyle(pal.mutedInk)
+                                    .lineLimit(1)
+                            }
+                        }
+
+                        IslandSentenceTickBar(
+                            currentIndex: min(max(2, live.lineIndex), 11),
+                            totalLines: max(12, live.totalLines),
+                            accent: accent,
+                            doneColor: pal.primaryInk.opacity(pal.darkSurface ? 0.85 : 0.6),
+                            unreadColor: pal.primaryInk.opacity(0.22),
+                            canSeek: false,
+                            onSeek: { _ in }
+                        )
+
+                        ZStack {
+                            HStack(spacing: 12) {
+                                Image(systemName: "backward.end")
+                                    .font(.system(size: 10, weight: .light))
+                                    .foregroundStyle(pal.primaryInk.opacity(0.82))
+                                Image(systemName: "pause.fill")
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(pal.primaryInk)
+                                    .frame(width: 24, height: 24)
+                                    .background(pal.primaryInk.opacity(pal.darkSurface ? 0.16 : 0.10), in: Circle())
+                                Image(systemName: "forward.end")
+                                    .font(.system(size: 10, weight: .light))
+                                    .foregroundStyle(pal.primaryInk.opacity(0.82))
+                            }
+                            HStack {
+                                Text(YYPlaybackRate.label(engine.playbackRate))
+                                    .font(.system(size: 9.5, weight: .semibold).monospacedDigit())
+                                    .foregroundStyle(pal.primaryInk.opacity(0.9))
+                                    .padding(.horizontal, 6)
+                                    .frame(height: 19)
+                                    .background(pal.primaryInk.opacity(pal.darkSurface ? 0.10 : 0.06), in: Capsule())
+                                Spacer(minLength: 4)
+                                Image(systemName: "slider.horizontal.3")
+                                    .font(.system(size: 9.5, weight: .light))
+                                    .foregroundStyle(pal.mutedInk)
+                            }
+                        }
+                    }
+                    .padding(11)
+                    .background(pal.fillColor, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 15, style: .continuous)
+                            .strokeBorder(pal.borderColor.opacity(0.65), lineWidth: 0.6)
+                    )
+                    .shadow(color: pal.shadowColor.opacity(0.5), radius: 8, y: 4)
+                }
+            }
+            .padding(12)
+            .background(
+                (scheme == .dark
+                    ? Color(red: 28 / 255, green: 30 / 255, blue: 35 / 255)
+                    : Color(red: 235 / 255, green: 238 / 255, blue: 243 / 255)),
+                in: RoundedRectangle(cornerRadius: 13, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .strokeBorder(YYColor.line, lineWidth: 0.5)
+            )
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text(String(localized: "灵动岛说明"))
+                    .font(.yy(size: 12, weight: .semibold))
+                    .foregroundStyle(YYColor.t1)
+                Text(String(localized: "贴顶融入 MacBook 刘海凹槽，悬停即可展开逐词书词与逐句刻度条；点左下角倍速条可一键切速，滚轮滑动也能直接调速。"))
+                    .font(.yy(size: 11))
+                    .lineSpacing(3)
+                    .foregroundStyle(YYColor.t2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(YYColor.card, in: .rect(cornerRadius: 11))
+            .overlay(
+                RoundedRectangle(cornerRadius: 11)
+                    .strokeBorder(YYColor.line, lineWidth: 0.5)
+            )
+
+            VStack(alignment: .leading, spacing: 6) {
+                Rectangle()
+                    .fill(YYColor.line)
+                    .frame(height: 0.5)
+                    .padding(.bottom, 2)
+
+                Button {
+                    engine.toggleEnabledFromUI()
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(engine.shouldDisplayOverlay ? String(localized: "隐藏桌面灵动岛") : String(localized: "在桌面显示灵动岛"))
+                            .foregroundStyle(YYColor.t1)
+                        Image(systemName: engine.shouldDisplayOverlay ? "eye.slash" : "arrow.up.right")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(YYColor.t3)
+                    }
+                    .font(.yy(size: 11.5, weight: .medium))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+}
 #endif
 
-// MARK: - 4-Tab Configuration Form (Matches Approved v3 Design on macOS & iOS)
+#if os(macOS)
+/// Top-bar presentation switcher aligned 1:1 with `SourceTabs` in `设置 → 朗读` (`26pt` pill, `18×18` icon tile).
+struct CaptionPresentationTabs: View {
+    @Namespace private var modeSpace
+    @State private var hovered: CaptionPresentationMode?
+    @Environment(\.colorScheme) private var scheme
+    private var engine: CaptionEngine { .shared }
+
+    private static let cardTint = Color(red: 46 / 255, green: 139 / 255, blue: 110 / 255)
+
+    var body: some View {
+        let _ = engine.stateRevision
+        let current = engine.presentationMode
+        HStack(spacing: 2) {
+            modeButton(.card, title: String(localized: "自由浮卡"), selected: current == .card)
+            modeButton(.island, title: String(localized: "刘海灵动岛"), selected: current == .island)
+        }
+        .padding(2.5)
+        .background(YYColor.inset, in: .rect(cornerRadius: 9.5))
+        .fixedSize(horizontal: true, vertical: true)
+    }
+
+    private func modeButton(_ mode: CaptionPresentationMode, title: String, selected: Bool) -> some View {
+        let isHover = hovered == mode
+        return Button {
+            withAnimation(.easeOut(duration: YYMotion.reduce ? 0 : 0.16)) {
+                engine.setPresentationMode(mode)
+            }
+        } label: {
+            HStack(spacing: 5.5) {
+                modeIconTile(mode, selected: selected)
+                Text(title)
+                    .font(.yy(size: 11.5, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? YYColor.t1 : YYColor.t2)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            .padding(.leading, 5)
+            .padding(.trailing, 9)
+            .frame(height: 26)
+            .background {
+                if selected {
+                    RoundedRectangle(cornerRadius: 7)
+                        .fill(YYColor.card)
+                        .shadow(color: .black.opacity(0.08), radius: 1.5, y: 1)
+                        .matchedGeometryEffect(id: "captionModeTab", in: modeSpace)
+                } else if isHover {
+                    RoundedRectangle(cornerRadius: 7)
+                        .fill(YYColor.t1.opacity(0.04))
+                }
+            }
+            .contentShape(.rect(cornerRadius: 7))
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            if inside { hovered = mode }
+            else if hovered == mode { hovered = nil }
+        }
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    @ViewBuilder
+    private func modeIconTile(_ mode: CaptionPresentationMode, selected: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 5, style: .continuous)
+        switch mode {
+        case .card:
+            ZStack {
+                shape.fill(selected ? Self.cardTint.opacity(scheme == .dark ? 0.24 : 0.15) : YYColor.t1.opacity(0.07))
+                Image(systemName: "text.quote")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(selected ? Self.cardTint : YYColor.t2)
+            }
+            .frame(width: 18, height: 18)
+        case .island:
+            ZStack {
+                shape.fill(selected ? YYColor.t1.opacity(scheme == .dark ? 0.18 : 0.11) : YYColor.t1.opacity(0.07))
+                ZStack(alignment: .top) {
+                    RoundedRectangle(cornerRadius: 2.2, style: .continuous)
+                        .strokeBorder(selected ? YYColor.t1 : YYColor.t2, lineWidth: 1.05)
+                        .frame(width: 11, height: 8.5)
+                    UnevenRoundedRectangle(
+                        topLeadingRadius: 0,
+                        bottomLeadingRadius: 1.8,
+                        bottomTrailingRadius: 1.8,
+                        topTrailingRadius: 0
+                    )
+                    .fill(selected ? YYColor.t1 : YYColor.t2)
+                    .frame(width: 5.5, height: 3)
+                }
+            }
+            .frame(width: 18, height: 18)
+        }
+    }
+}
+#endif
+
+// MARK: - Configuration Form (Unified 3-tab 外观 / 文字 / 行为 layout)
 
 private enum CaptionSettingsTab: String, CaseIterable, Hashable {
-    case style
-    case typography
+    case appearance
+    case text
     case behavior
-    case presets
 
     var title: String {
         switch self {
-        case .style: String(localized: "样式 (17)")
-        case .typography: String(localized: "字形与光学")
-        case .behavior:
-            #if os(macOS)
-            String(localized: "伴听与穿透")
-            #else
-            String(localized: "伴听设置")
-            #endif
-        case .presets:
-            #if os(macOS)
-            String(localized: "预设与快捷键")
-            #else
-            String(localized: "场景预设")
-            #endif
+        case .appearance: return String(localized: "外观")
+        case .text: return String(localized: "文字")
+        case .behavior: return String(localized: "行为")
         }
     }
 }
 
 struct CaptionSettingsSections: View {
     var isMac: Bool
-    @State private var tab: CaptionSettingsTab = .style
+    @State private var tab: CaptionSettingsTab = .appearance
     @Namespace private var tabSpace
     @Environment(\.colorScheme) private var scheme
     @AppStorage("appearance.tint") private var tintID = YYTint.byDefault.id
@@ -570,56 +897,77 @@ struct CaptionSettingsSections: View {
     var body: some View {
         let _ = engine.stateRevision
         let s = engine.settings
-        VStack(alignment: .leading, spacing: 14) {
-            // 4-Tab Segmented Switcher + Quick Desktop Preview Link
-            HStack(spacing: 10) {
-                #if os(macOS)
-                if isMac {
-                    macTabSegments
-                } else {
+        let isMacIsland = isMac && engine.presentationMode == .island
+        let contentBody = Group {
+            switch tab {
+            case .appearance:
+                styleTabContent(s)
+            case .text:
+                typographyTabContent(s)
+            case .behavior:
+                behaviorTabContent(s)
+            }
+        }
+
+        Group {
+            #if os(macOS)
+            if isMac {
+                VStack(alignment: .leading, spacing: 0) {
+                    // Pinned Row 2 matching `VoiceSourcePage` (`BookSegments` + quick preview trigger)
+                    HStack(spacing: 10) {
+                        macTabSegments
+                        Spacer(minLength: 6)
+                        Button {
+                            engine.toggleEnabledFromUI()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text(
+                                    isMacIsland
+                                        ? (engine.shouldDisplayOverlay ? String(localized: "隐藏灵动岛") : String(localized: "显示灵动岛"))
+                                        : (engine.shouldDisplayOverlay ? String(localized: "隐藏浮窗") : String(localized: "在桌面显示"))
+                                )
+                                Image(systemName: engine.shouldDisplayOverlay ? "eye.slash" : "arrow.up.right")
+                                    .font(.system(size: 9.5, weight: .medium))
+                                    .foregroundStyle(YYColor.t2)
+                            }
+                            .fixedSize()
+                        }
+                        .buttonStyle(YYButtonStyle(kind: .raised, size: .small, height: 24))
+                    }
+                    .padding(.top, 12)
+                    .padding(.bottom, 10)
+                    .padding(.trailing, 6)
+
+                    ScrollView {
+                        contentBody
+                            .padding(.trailing, 10)
+                            .padding(.bottom, 20)
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .padding(.trailing, 2)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 14) {
                     YYSegments(
                         items: CaptionSettingsTab.allCases.map { ($0, $0.title) },
                         selection: $tab,
                         small: true
                     )
                     .frame(maxWidth: .infinity)
+                    contentBody
                 }
-                #else
+            }
+            #else
+            VStack(alignment: .leading, spacing: 14) {
                 YYSegments(
                     items: CaptionSettingsTab.allCases.map { ($0, $0.title) },
                     selection: $tab,
                     small: true
                 )
                 .frame(maxWidth: .infinity)
-                #endif
-
-                #if os(macOS)
-                Spacer(minLength: 6)
-                Button {
-                    engine.toggleEnabledFromUI()
-                } label: {
-                    HStack(spacing: 4) {
-                        Text(engine.shouldDisplayOverlay ? String(localized: "隐藏浮窗") : String(localized: "在桌面显示"))
-                        Image(systemName: engine.shouldDisplayOverlay ? "eye.slash" : "arrow.up.right")
-                            .font(.system(size: 9.5, weight: .medium))
-                            .foregroundStyle(YYColor.t2)
-                    }
-                    .fixedSize()
-                }
-                .buttonStyle(YYButtonStyle(kind: .raised, size: .small, height: 24))
-                #endif
+                contentBody
             }
-
-            switch tab {
-            case .style:
-                styleTabContent(s)
-            case .typography:
-                typographyTabContent(s)
-            case .behavior:
-                behaviorTabContent(s)
-            case .presets:
-                presetsTabContent(s)
-            }
+            #endif
         }
         #if os(macOS)
         .sheet(isPresented: $fontBookOpen) {
@@ -657,28 +1005,103 @@ struct CaptionSettingsSections: View {
         )
     }
 
-    // MARK: - Tab 1: 样式 (17) + 当前样式专属微调
+    // MARK: - Tab 1: 外观
 
     @ViewBuilder
     private func styleTabContent(_ s: CaptionSettings) -> some View {
+        let isMacIsland = isMac && engine.presentationMode == .island
         VStack(alignment: .leading, spacing: 12) {
-            sectionHeader(
-                String(localized: "播放样式"),
-                note: isMac ? String(localized: "完整保留 17 款书词特效，右侧样张实时预览") : String(localized: "完整保留 17 款书词特效，上方样张实时预览")
-            )
-            plainCard {
-                CaptionStylePicker(columns: 4)
-                    .padding(12)
+            if isMacIsland {
+                sectionHeader(
+                    String(localized: "形态与展开"),
+                    note: String(localized: "自动适配 MacBook 刘海凹槽与外接显示器")
+                )
+                dividedCard {
+                    captionRow(
+                        String(localized: "顶部样式"),
+                        detail: String(localized: "贴合刘海融入凹槽，悬浮胶囊停在菜单栏下方")
+                    ) {
+                        YYSegments(
+                            items: [
+                                (CaptionIslandShape.notch, String(localized: "贴合刘海")),
+                                (.floating, String(localized: "悬浮胶囊")),
+                            ],
+                            selection: Binding(
+                                get: { engine.islandShape },
+                                set: { engine.setIslandShape($0) }
+                            ),
+                            small: true
+                        )
+                        .frame(width: 176)
+                    }
+
+                    captionRow(
+                        String(localized: "收起时显示"),
+                        detail: String(localized: "单行书词会持续显示当前句，仅封面与声波更省空间")
+                    ) {
+                        YYSegments(
+                            items: [
+                                (CaptionIslandCompactMode.lyrics, String(localized: "单行书词")),
+                                (.minimal, String(localized: "仅封面与声波")),
+                            ],
+                            selection: Binding(
+                                get: { engine.islandCompact },
+                                set: { engine.setIslandCompact($0) }
+                            ),
+                            small: true
+                        )
+                        .frame(width: 196)
+                    }
+
+                    captionRow(
+                        String(localized: "悬停自动展开"),
+                        detail: String(localized: "关闭后仅点击展开完整面板与倍速条")
+                    ) {
+                        captionSwitch(Binding(
+                            get: { engine.islandHoverExpand },
+                            set: { engine.setIslandHoverExpand($0) }
+                        ))
+                    }
+                }
+            } else {
+                if !isMac {
+                    sectionHeader(
+                        String(localized: "灵动岛与悬浮书词"),
+                        note: String(localized: "灵动岛与锁屏实况同步当前句，切应用逐字扫色由画中画承接")
+                    )
+                    dividedCard {
+                        captionRow(
+                            String(localized: "灵动岛与锁屏实况"),
+                            detail: String(localized: "朗读或听书时在 iPhone 灵动岛与锁屏显示当前句、句序进度、上下句与 1 点调速")
+                        ) {
+                            captionSwitch(Binding(
+                                get: { engine.presentationMode == .island },
+                                set: { on in engine.setPresentationMode(on ? .island : .card) }
+                            ))
+                        }
+                    }
+                }
+
+                sectionHeader(
+                    String(localized: "样式"),
+                    note: isMac ? String(localized: "共 17 款，右侧样张实时预览") : String(localized: "共 17 款，上方样张实时预览")
+                )
+                plainCard {
+                    CaptionStylePicker(columns: 4)
+                        .padding(12)
+                }
+
+                sectionHeader(String(localized: "当前样式选项"), note: "\(s.style.displayName) · \(s.style.shortTag)")
+                dividedCard {
+                    styleTweaksRows(for: s.style)
+                }
             }
 
-            sectionHeader(String(localized: "当前样式微调"), note: "\(s.style.displayName) · \(s.style.shortTag)")
-            dividedCard {
-                styleTweaksRows(for: s.style)
-            }
-
             sectionHeader(
-                String(localized: "卡片背景"),
-                note: isMac ? String(localized: "提前设定浮窗底色、透明度与书封，右侧样张实时预览") : String(localized: "设定浮窗底色、透明度与书封")
+                String(localized: "背景"),
+                note: isMacIsland
+                    ? String(localized: "底色、透明度与自定义背景图")
+                    : String(localized: "底色、透明度、背景图与书封")
             )
             dividedCard {
                 VStack(alignment: .leading, spacing: 8) {
@@ -799,14 +1222,56 @@ struct CaptionSettingsSections: View {
                     )
                 }
 
-                captionRow(
-                    String(localized: "显示立体书封"),
-                    detail: String(localized: "关闭时居中显示纯书词，卡片更紧凑")
-                ) {
-                    captionSwitch(Binding(
-                        get: { engine.showCover },
-                        set: { v in engine.showCover = v }
-                    ))
+                if !isMacIsland {
+                    captionRow(
+                        String(localized: "显示书封"),
+                        detail: String(localized: "关闭时居中显示纯书词，卡片更紧凑")
+                    ) {
+                        captionSwitch(Binding(
+                            get: { engine.showCover },
+                            set: { v in engine.showCover = v }
+                        ))
+                    }
+                }
+            }
+
+            if !isMacIsland {
+                sectionHeader(
+                    String(localized: "推荐搭配"),
+                    note: String(localized: "一键套用样式、行数与显示方式")
+                )
+                plainCard {
+                    LazyVGrid(
+                        columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)],
+                        spacing: 8
+                    ) {
+                        ForEach(CaptionPreset.all) { preset in
+                            Button {
+                                engine.applyPreset(preset)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(preset.name)
+                                        .font(.yy(size: 12.5, weight: .semibold))
+                                        .foregroundStyle(YYColor.t1)
+                                    Text(preset.subtitle)
+                                        .font(.yy(size: 11))
+                                        .lineSpacing(2)
+                                        .foregroundStyle(YYColor.t3)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 10)
+                                .background(YYColor.bg, in: .rect(cornerRadius: 10))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10)
+                                        .strokeBorder(YYColor.line, lineWidth: 0.5)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(12)
                 }
             }
         }
@@ -1041,15 +1506,16 @@ struct CaptionSettingsSections: View {
         #endif
     }
 
-    // MARK: - Tab 2: 字形与光学
+    // MARK: - Tab 2: 文字
 
     @ViewBuilder
     private func typographyTabContent(_ s: CaptionSettings) -> some View {
+        let isMacIsland = isMac && engine.presentationMode == .island
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline) {
                 sectionHeader(
-                    String(localized: "书词字体"),
-                    note: isMac ? String(localized: "单行永字选卡 + 点「更多字体」开字样册") : nil
+                    String(localized: "字体"),
+                    note: isMac ? String(localized: "点选卡片切换，或打开字样册查看更多") : nil
                 )
                 Spacer(minLength: 8)
                 #if os(macOS)
@@ -1074,26 +1540,28 @@ struct CaptionSettingsSections: View {
                     .padding(12)
             }
 
-            sectionHeader(String(localized: "字号与排印"), note: nil)
+            sectionHeader(isMacIsland ? String(localized: "字体粗细") : String(localized: "大小与间距"), note: nil)
             dividedCard {
-                captionRow(
-                    String(localized: "主行字号"),
-                    stackWhenNarrow: true
-                ) {
-                    sliderControl(
-                        value: Binding(
-                            get: { Double(engine.settings.fontSize) },
-                            set: { v in engine.updateSettings { $0.fontSize = UInt16(v.rounded()) } }
-                        ),
-                        range: 14 ... 56,
-                        step: 1,
-                        valueText: "\(s.fontSize) px"
-                    )
+                if !isMacIsland {
+                    captionRow(
+                        String(localized: "字号"),
+                        stackWhenNarrow: true
+                    ) {
+                        sliderControl(
+                            value: Binding(
+                                get: { Double(engine.settings.fontSize) },
+                                set: { v in engine.updateSettings { $0.fontSize = UInt16(v.rounded()) } }
+                            ),
+                            range: 14 ... 56,
+                            step: 1,
+                            valueText: "\(s.fontSize) px"
+                        )
+                    }
                 }
 
                 captionRow(
-                    String(localized: "字重"),
-                    detail: String(localized: "自动遵循各样式最佳视觉权重"),
+                    String(localized: "粗细"),
+                    detail: String(localized: "自动按当前样式匹配合适粗细"),
                     stackWhenNarrow: true
                 ) {
                     YYSegments(
@@ -1113,22 +1581,24 @@ struct CaptionSettingsSections: View {
                     .frame(width: isMac ? 248 : 260)
                 }
 
-                captionRow(String(localized: "字距"), stackWhenNarrow: true) {
-                    sliderControl(
-                        value: Binding(
-                            get: { Double(engine.settings.tracking) },
-                            set: { v in engine.updateSettings { $0.tracking = Int16(v.rounded()) } }
-                        ),
-                        range: -4 ... 24,
-                        step: 1,
-                        valueText: trackingLabel(s.tracking)
-                    )
+                if !isMacIsland {
+                    captionRow(String(localized: "字距"), stackWhenNarrow: true) {
+                        sliderControl(
+                            value: Binding(
+                                get: { Double(engine.settings.tracking) },
+                                set: { v in engine.updateSettings { $0.tracking = Int16(v.rounded()) } }
+                            ),
+                            range: -4 ... 24,
+                            step: 1,
+                            valueText: trackingLabel(s.tracking)
+                        )
+                    }
                 }
 
-                if isMac && !s.style.isVertical {
+                if isMac && !s.style.isVertical && !isMacIsland {
                     captionRow(
-                        String(localized: "书词宽度"),
-                        detail: String(localized: "亦可在桌面直接拖拽左右边缘调宽"),
+                        String(localized: "卡片宽度"),
+                        detail: String(localized: "也可以在桌面直接拖拽左右边缘调整"),
                         stackWhenNarrow: true
                     ) {
                         sliderControl(
@@ -1144,7 +1614,7 @@ struct CaptionSettingsSections: View {
                 }
             }
 
-            sectionHeader(String(localized: "双行与光学反差"), note: nil)
+            sectionHeader(String(localized: "行数与高亮"), note: nil)
             dividedCard {
                 captionRow(String(localized: "显示行数")) {
                     YYSegments(
@@ -1160,8 +1630,8 @@ struct CaptionSettingsSections: View {
 
                 if s.rows >= 2 {
                     captionRow(
-                        String(localized: "副行内容"),
-                        detail: String(localized: "「智能」优先展示外文译文，无译文时预告下句"),
+                        String(localized: "第二行显示"),
+                        detail: String(localized: "「智能」优先显示译文，没有译文时显示下一句"),
                         stackWhenNarrow: true
                     ) {
                         YYSegments(
@@ -1181,7 +1651,7 @@ struct CaptionSettingsSections: View {
                     }
                 }
 
-                captionRow(String(localized: "未读文字淡化"), stackWhenNarrow: true) {
+                captionRow(String(localized: "未读文字变淡"), stackWhenNarrow: true) {
                     sliderControl(
                         value: Binding(
                             get: { Double(engine.settings.unreadOpacity) },
@@ -1195,7 +1665,7 @@ struct CaptionSettingsSections: View {
 
                 captionRow(
                     String(localized: "高亮色"),
-                    detail: String(localized: "默认跟随各样式专属配色，也可手动统一高亮色"),
+                    detail: String(localized: "默认跟随样式配色，也可统一指定高亮颜色"),
                     stackWhenNarrow: true
                 ) {
                     accentSwatchRow(currentHex: s.accentHex)
@@ -1204,16 +1674,17 @@ struct CaptionSettingsSections: View {
         }
     }
 
-    // MARK: - Tab 3: 伴听与穿透
+    // MARK: - Tab 3: 行为
 
     @ViewBuilder
     private func behaviorTabContent(_ s: CaptionSettings) -> some View {
+        let isMacIsland = isMac && engine.presentationMode == .island
         VStack(alignment: .leading, spacing: 12) {
-            sectionHeader(String(localized: "唤起时机"), note: String(localized: "看书不重影，切出即伴听"))
+            sectionHeader(String(localized: "显示时机"), note: String(localized: "看书时自动隐藏，切出窗口再出现"))
             dividedCard {
                 captionRow(
-                    isMac ? String(localized: "何时浮现桌面书词") : String(localized: "何时浮现悬浮书词"),
-                    detail: isMac ? String(localized: "默认切离阅读窗后自动出现，回到书页自动让路") : String(localized: "默认切到其他应用时自动浮现，回到语阅自动收起"),
+                    String(localized: "何时显示"),
+                    detail: isMac ? String(localized: "默认切离阅读窗后自动出现，回到书页自动隐藏") : String(localized: "默认切到其他应用时自动出现，回到语阅自动收起"),
                     stackWhenNarrow: true
                 ) {
                     YYSegments(
@@ -1232,8 +1703,8 @@ struct CaptionSettingsSections: View {
                 }
 
                 captionRow(
-                    String(localized: "暂停朗读 8 秒后静默淡隐"),
-                    detail: isMac ? String(localized: "避免暂停后文字停留在其他窗口上；恢复播放自动重现") : String(localized: "避免暂停后文字持续停留；恢复播放自动重现")
+                    String(localized: "暂停朗读 8 秒后自动隐藏"),
+                    detail: isMac ? String(localized: "避免暂停后停留在其他窗口上；恢复播放自动重现") : String(localized: "避免暂停后持续停留；恢复播放自动重现")
                 ) {
                     captionSwitch(Binding(
                         get: { engine.settings.hideOnPause },
@@ -1243,8 +1714,8 @@ struct CaptionSettingsSections: View {
 
                 if isMac {
                     captionRow(
-                        String(localized: "跨桌面空间与全屏应用置顶"),
-                        detail: String(localized: "切到全屏文稿或视频时依然安静陪伴，且不抢焦点")
+                        String(localized: "全屏与多桌面置顶"),
+                        detail: String(localized: "切到全屏文稿或视频时依然显示，且不抢占焦点")
                     ) {
                         captionSwitch(Binding(
                             get: { engine.settings.allSpaces },
@@ -1254,12 +1725,12 @@ struct CaptionSettingsSections: View {
                 }
             }
 
-            if isMac {
-                sectionHeader(String(localized: "防打扰与点击穿透"), note: nil)
+            if isMac && !isMacIsland {
+                sectionHeader(String(localized: "鼠标操作"), note: nil)
                 dividedCard {
                     captionRow(
-                        String(localized: "锁定鼠标穿透"),
-                        detail: String(localized: "点击与滚轮直接透传至底层软件，按 ⌥⇧L 随时解锁")
+                        String(localized: "点击穿透"),
+                        detail: String(localized: "点击与滚轮直接操作底层软件，按 ⌥⇧L 恢复")
                     ) {
                         captionSwitch(Binding(
                             get: { engine.locked },
@@ -1268,8 +1739,8 @@ struct CaptionSettingsSections: View {
                     }
 
                     captionRow(
-                        String(localized: "穿透时鼠标经过自动淡隐避让"),
-                        detail: String(localized: "光标掠过书词区域时柔和退至 16%，绝不遮挡正文")
+                        String(localized: "鼠标经过时自动避让"),
+                        detail: String(localized: "穿透状态下光标移到书词上方时自动变淡，不遮挡内容")
                     ) {
                         captionSwitch(Binding(
                             get: { engine.settings.cursorDodge },
@@ -1277,7 +1748,7 @@ struct CaptionSettingsSections: View {
                         ))
                     }
 
-                    captionRow(String(localized: "双击书词（未锁定时）"), stackWhenNarrow: true) {
+                    captionRow(String(localized: "双击操作"), detail: String(localized: "未开启点击穿透时生效"), stackWhenNarrow: true) {
                         YYSegments(
                             items: [
                                 (CaptionDoubleClickAction.jumpToBook, String(localized: "回原书")),
@@ -1295,10 +1766,10 @@ struct CaptionSettingsSections: View {
                 }
             }
 
-            sectionHeader(String(localized: "适用音源"), note: nil)
+            sectionHeader(String(localized: "适用内容"), note: nil)
             dividedCard {
                 captionRow(
-                    String(localized: "电子书朗读与分角色声剧"),
+                    String(localized: "电子书与分角色声剧"),
                     detail: String(localized: "支持句长推进、角色头像与逐句模式")
                 ) {
                     captionSwitch(Binding(
@@ -1328,64 +1799,21 @@ struct CaptionSettingsSections: View {
                     ))
                 }
             }
-        }
-    }
-
-    // MARK: - Tab 4: 预设与快捷键
-
-    @ViewBuilder
-    private func presetsTabContent(_ s: CaptionSettings) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            sectionHeader(
-                String(localized: "书斋场景预设"),
-                note: isMac ? String(localized: "一键组合样式、行数与穿透策略") : String(localized: "一键组合样式、行数与伴听方案")
-            )
-            plainCard {
-                LazyVGrid(
-                    columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)],
-                    spacing: 8
-                ) {
-                    ForEach(CaptionPreset.all) { preset in
-                        Button {
-                            engine.applyPreset(preset)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(preset.name)
-                                    .font(.yy(size: 12.5, weight: .semibold))
-                                    .foregroundStyle(YYColor.t1)
-                                Text(preset.subtitle)
-                                    .font(.yy(size: 11))
-                                    .lineSpacing(2)
-                                    .foregroundStyle(YYColor.t3)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 10)
-                            .background(YYColor.bg, in: .rect(cornerRadius: 10))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 10)
-                                    .strokeBorder(YYColor.line, lineWidth: 0.5)
-                            )
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(12)
-            }
 
             if isMac {
-                sectionHeader(String(localized: "全局快捷键"), note: String(localized: "在任何应用前台均可触发"))
+                sectionHeader(String(localized: "快捷键"), note: String(localized: "在任意窗口下均可触发"))
                 dividedCard {
                     shortcutRow(String(localized: "显示 / 隐藏桌面书词"), keys: "⌥ ⇧ D")
-                    shortcutRow(String(localized: "锁定 / 解锁鼠标穿透"), keys: "⌥ ⇧ L")
+                    if !isMacIsland {
+                        shortcutRow(String(localized: "开启 / 关闭点击穿透"), keys: "⌥ ⇧ L")
+                    }
                     shortcutRow(
-                        String(localized: "一键金句划线当前句"),
-                        detail: String(localized: "不切回语阅，直接存入本书笔记"),
+                        String(localized: "收藏当前句到笔记"),
+                        detail: String(localized: "不用切回语阅，直接记入本书笔记"),
                         keys: "⌥ ⇧ M"
                     )
-                    shortcutRow(String(localized: "跳回原书定位当前句"), keys: "⌥ ⇧ B")
-                    shortcutRow(String(localized: "按住临时清晰查看译文"), keys: String(localized: "按住 ⌥"))
+                    shortcutRow(String(localized: "跳回原书当前句"), keys: "⌥ ⇧ B")
+                    shortcutRow(String(localized: "按住临时查看译文"), keys: String(localized: "按住 ⌥"))
                 }
             }
         }
@@ -1618,8 +2046,7 @@ struct CaptionSettingsSections: View {
                         .font(.yy(size: 11.5, weight: on ? .medium : .regular))
                         .foregroundStyle(on ? YYColor.t1 : YYColor.t2)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                        .padding(.horizontal, 10)
+                        .padding(.horizontal, 12)
                         .frame(height: 23)
                         .background {
                             if on {
@@ -1862,15 +2289,32 @@ extension Color {
 /// caption and the settings page both use this, so a style card only ever has one look.
 struct CaptionStylePicker: View {
     var columns: Int = 4
+    @AppStorage("appearance.tint") private var tintID = YYTint.byDefault.id
     private var engine: CaptionEngine { .shared }
 
     var body: some View {
         let _ = engine.stateRevision
         let selected = engine.settings.style
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columns), spacing: 6) {
-            ForEach(CaptionStyleId.allOrdered, id: \.self) { style in
-                CaptionStyleCard(style: style, selected: style == selected) {
-                    engine.updateSettings { $0.style = style }
+        let accent = YYTint.resolve(tintID).accent
+        let all = CaptionStyleId.allOrdered
+        let colCount = max(1, columns)
+        let rowCount = (all.count + colCount - 1) / colCount
+
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(0..<rowCount, id: \.self) { row in
+                HStack(spacing: 6) {
+                    ForEach(0..<colCount, id: \.self) { col in
+                        let idx = row * colCount + col
+                        if idx < all.count {
+                            let style = all[idx]
+                            CaptionStyleCard(style: style, selected: style == selected, accent: accent) {
+                                engine.updateSettings { $0.style = style }
+                            }
+                        } else {
+                            Color.clear
+                                .frame(maxWidth: .infinity, minHeight: 1, maxHeight: 1)
+                        }
+                    }
                 }
             }
         }
@@ -1881,9 +2325,8 @@ struct CaptionStylePicker: View {
 struct CaptionStyleCard: View {
     let style: CaptionStyleId
     let selected: Bool
+    var accent: Color = YYTint.byDefault.accent
     let action: () -> Void
-    @AppStorage("appearance.tint") private var tintID = YYTint.byDefault.id
-    private var accent: Color { (YYTint.resolve(tintID)).accent }
 
     var body: some View {
         Button(action: action) {
@@ -1914,7 +2357,6 @@ struct CaptionStyleCard: View {
                 }
             }
             .contentShape(.rect(cornerRadius: 10))
-            .animation(.easeOut(duration: 0.15), value: selected)
         }
         .buttonStyle(.plain)
     }

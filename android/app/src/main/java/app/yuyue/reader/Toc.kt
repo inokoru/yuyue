@@ -184,8 +184,14 @@ fun TocSheet(model: ReaderModel, initialTab: Int = 0, dismiss: () -> Unit) {
                     },
                     dismiss = dismiss,
                 )
+                val tabs = buildList {
+                    add(0 to t("目录"))
+                    if (model.chapterSummaries.isSupported) add(3 to t("摘要"))
+                    add(1 to (if (model.bookmarks.isEmpty()) t("书签") else t("书签 %lld", model.bookmarks.size)))
+                    add(2 to (if (model.marks.isEmpty()) t("笔记") else t("笔记 %lld", model.marks.size)))
+                }
                 YYSegments(
-                    listOf(0 to t("目录"), 1 to (if (model.bookmarks.isEmpty()) t("书签") else t("书签 %lld", model.bookmarks.size)), 2 to (if (model.marks.isEmpty()) t("笔记") else t("笔记 %lld", model.marks.size))),
+                    tabs,
                     tab, { tab = it }, modifier = Modifier.padding(horizontal = YY.s(14)).fillMaxWidth(),
                 )
                 // Another tab's list fades in where the last one was.
@@ -193,6 +199,7 @@ fun TocSheet(model: ReaderModel, initialTab: Int = 0, dismiss: () -> Unit) {
                 androidx.compose.animation.AnimatedContent(tab, transitionSpec = { app.yuyue.design.YYMotion.swap(reduce) }, label = "tocTab") { shownTab ->
                     when (shownTab) {
                         0 -> Chapters(model, chapters, highlighted, dismiss)
+                        3 -> ChapterSummaryTocView(model, onJump = dismiss)
                         1 -> Bookmarks(model, dismiss)
                         else -> Marks(model, ::openEdit, ::shareMark, dismiss)
                     }

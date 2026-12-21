@@ -1195,64 +1195,34 @@ struct YYTag: View {
 }
 
 #if os(macOS)
-/// Pure-SwiftUI small macOS switch (`30 × 18`, `.sw2` geometry) that creates ZERO AppKit NSViews
-/// (`_NSGraphicsView`, `_FocusRingView`, `KeyViewProxy`, `NSSwitch`), cutting switch layout & display
-/// cost by >100× while preserving full VoiceOver label, value, and toggle accessibility.
+/// Native macOS small switch (`Toggle(...).toggleStyle(.switch).controlSize(.small)`) matching the
+/// original system chrome and accent tint across Settings and sheets.
 struct YYMacSwitchControl: View {
     @Binding var isOn: Bool
     var label: String = ""
     var tint: Color = YYTint.standard.fill
-    @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        let on = isOn
-        let trackColor: Color = on
-            ? tint
-            : (scheme == .dark ? Color.white.opacity(0.18) : Color.black.opacity(0.14))
-        ZStack(alignment: on ? .trailing : .leading) {
-            Capsule(style: .continuous)
-                .fill(trackColor)
-                .frame(width: 30, height: 18)
-                .overlay {
-                    Capsule(style: .continuous)
-                        .strokeBorder(
-                            on ? Color.black.opacity(scheme == .dark ? 0.12 : 0.06)
-                               : Color.primary.opacity(scheme == .dark ? 0.10 : 0.07),
-                            lineWidth: 0.5
-                        )
-                }
-            Circle()
-                .fill(Color.white)
-                .frame(width: 14, height: 14)
-                .shadow(color: Color.black.opacity(0.18), radius: 1, y: 0.5)
-                .padding(2)
-        }
-        .contentShape(.rect(cornerRadius: 9))
-        .opacity(isEnabled ? 1 : 0.45)
-        .onTapGesture { toggle() }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(label)
-        .accessibilityValue(on ? String(localized: "开") : String(localized: "关"))
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction { toggle() }
-    }
-
-    private func toggle() {
-        guard isEnabled else { return }
-        let anim: Animation? = YYMotion.reduce ? nil : .easeOut(duration: 0.14)
-        withAnimation(anim) {
-            isOn.toggle()
-        }
+        Toggle(label, isOn: $isOn)
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .tint(tint)
     }
 }
 
-/// ToggleStyle wrapper backed by `YYMacSwitchControl` for existing `Toggle(...).toggleStyle(...)` sites.
+/// ToggleStyle wrapper forwarding to the native small macOS `.switch` style with theme tint.
 struct YYMacSwitchToggleStyle: ToggleStyle {
     var tint: Color = YYTint.standard.fill
 
     func makeBody(configuration: Configuration) -> some View {
-        YYMacSwitchControl(isOn: configuration.$isOn, tint: tint)
+        Toggle(isOn: configuration.$isOn) {
+            configuration.label
+        }
+        .labelsHidden()
+        .toggleStyle(.switch)
+        .controlSize(.small)
+        .tint(tint)
     }
 }
 #endif
@@ -2684,18 +2654,27 @@ struct YYInlineMenuCard<Content: View>: View {
     @AppStorage(EInk.key) private var eink = false
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         VStack(alignment: .leading, spacing: 2) {
             content()
         }
         .padding(padding)
         .frame(width: width)
-        .background(YYColor.card, in: .rect(cornerRadius: 12))
-        .ring(YYColor.line, radius: 12)
-        .shadow(
-            color: eink ? .clear : (scheme == .dark ? .black.opacity(0.54) : Color(yy: YYRGBA(30, 24, 16, 0.14))),
-            radius: eink ? 0 : 18,
-            y: eink ? 0 : 7
-        )
+        .background {
+            shape
+                .fill(YYColor.card)
+                .shadow(
+                    color: eink ? .clear : .black.opacity(scheme == .dark ? 0.22 : 0.035),
+                    radius: eink ? 0 : 1.5,
+                    y: eink ? 0 : 1
+                )
+                .shadow(
+                    color: eink ? .clear : .black.opacity(scheme == .dark ? 0.34 : 0.075),
+                    radius: eink ? 0 : 10,
+                    y: eink ? 0 : 4
+                )
+        }
+        .overlay(shape.strokeBorder(YYColor.line, lineWidth: 0.5))
         .environment(\.yyButtonOnPaper, false)
     }
 }
@@ -3428,7 +3407,7 @@ private final class YYPaperDropdownPanelController {
         p.backgroundColor = .clear
         p.hasShadow = false
         p.acceptsMouseMovedEvents = true
-        p.hidesOnDeactivate = true
+        p.hidesOnDeactivate = win.hidesOnDeactivate
         p.level = NSWindow.Level(rawValue: max(win.level.rawValue + 1, NSWindow.Level.popUpMenu.rawValue))
         p.collectionBehavior = [.transient, .ignoresCycle, .fullScreenAuxiliary]
         p.contentView = hosting

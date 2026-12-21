@@ -143,6 +143,8 @@
 	<string>克隆声音或播客语音插话提问时使用麦克风。录音留在这台设备上，只在你主动开启 ElevenLabs 时才传到你自己的账号。</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>有声书对齐、播客本地转写和语音插话时，在这台设备上把声音转成文字。录音不会离开这台设备。</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
 	<key>SUEnableAutomaticChecks</key>
 	<false/>
 	<key>SUEnableInstallerLauncherService</key>

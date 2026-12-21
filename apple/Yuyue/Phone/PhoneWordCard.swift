@@ -62,8 +62,9 @@ struct PhoneWordCard: View {
                             let word = lookup.definition?.headword ?? lookup.word
                             let ctx = lookup.context
                             let sec = lookup.section
+                            let lang = lookup.lang
                             model.closeLookup()
-                            model.openSelectionShadowing(word, contextSentence: ctx, initialWordInfo: info, forceWord: true, section: sec)
+                            model.openSelectionShadowing(word, contextSentence: ctx, initialWordInfo: info, forceWord: true, section: sec, language: lang)
                         } label: {
                             Image(systemName: "waveform.and.mic").font(YYUI.font(11.5, .medium)).foregroundStyle(YYColor.t1)
                                 .frame(width: YYUI.s(32), height: YYUI.s(32))
@@ -73,7 +74,7 @@ struct PhoneWordCard: View {
                         .buttonStyle(YYPressStyle(scale: 0.92))
                         .accessibilityLabel(Text("跟读这个词"))
                     }
-                    Button { model.say(lookup.word) } label: {
+                    Button { model.say(lookup.word, language: lookup.lang) } label: {
                         Image(systemName: "headphones").font(YYUI.font(12, .medium)).foregroundStyle(YYColor.t1)
                             .frame(width: YYUI.s(32), height: YYUI.s(32))
                             .background(YYColor.inset, in: .circle)

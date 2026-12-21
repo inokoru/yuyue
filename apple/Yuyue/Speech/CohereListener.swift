@@ -292,17 +292,28 @@ nonisolated enum CohereListener {
 
     private static let runtimeCached = Mutex<Bool?>(nil)
 
+    static func cachedRuntimeAvailable() -> Bool? {
+        guard !deviceUnsupported else { return false }
+        return runtimeCached.withLock { $0 }
+    }
+
     static func runtimeAvailable() -> Bool {
         guard !deviceUnsupported else { return false }
         #if os(iOS)
         // The core caches the ABI binding and can also report a later backend failure.
-        return cohereAsrRuntimeAvailable(hintDir: hintDir)
+        let ok = cohereAsrRuntimeAvailable(hintDir: hintDir)
+        runtimeCached.withLock { $0 = ok }
+        return ok
         #else
         if let cached = runtimeCached.withLock({ $0 }) { return cached }
         let ok = cohereAsrRuntimeAvailable(hintDir: hintDir)
         runtimeCached.withLock { $0 = ok }
         return ok
         #endif
+    }
+
+    @concurrent static func probeRuntimeAvailable() async -> Bool {
+        runtimeAvailable()
     }
 
     static let supportedLanguages: Set<String> = Set(cohereAsrSupportedLanguages())
@@ -805,9 +816,11 @@ final class CohereDownload {
     private(set) var vadPhase: Phase = CohereListener.deviceUnsupported ? .unsupported : .idle
     private(set) var diarizePhase: Phase = CohereListener.deviceUnsupported ? .unsupported : .idle
     private(set) var activeBackend: String? = CohereListener.cachedBackend
+    private(set) var runtimeAvailable: Bool = CohereListener.cachedRuntimeAvailable() ?? !CohereListener.deviceUnsupported
     @ObservationIgnored private var tierTasks: [AsrModelTier: Task<Void, Never>] = [:]
     @ObservationIgnored private var vadTask: Task<Void, Never>?
     @ObservationIgnored private var diarizeTask: Task<Void, Never>?
+    @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private var readyToken: NSObjectProtocol?
 
     var phase: Phase {
@@ -845,23 +858,59 @@ final class CohereDownload {
         activeBackend = CohereListener.cachedBackend
         activeTier = CohereListener.modelTier
         if CohereListener.deviceUnsupported {
+            runtimeAvailable = false
             nanoPhase = .unsupported
             fullPhase = .unsupported
             vadPhase = .unsupported
             diarizePhase = .unsupported
             return
         }
-        guard let ctx = LiveVoiceModel.context else { return }
-        for tier in AsrModelTier.allCases {
-            if case .downloading = phase(for: tier) { continue }
-            setPhase(CohereListener.installed(ctx.dataDir, tier: tier) ? .ready : .idle, for: tier)
+        if let cached = CohereListener.cachedRuntimeAvailable() {
+            runtimeAvailable = cached
         }
-        if case .downloading = vadPhase { } else {
-            vadPhase = CohereListener.vadInstalled(ctx.dataDir) ? .ready : .idle
+        let dataDir = LiveVoiceModel.context?.dataDir
+        refreshTask?.cancel()
+        refreshTask = Task { [weak self] in
+            let snap = await Self.probeStatusOffMain(dataDir: dataDir)
+            guard !Task.isCancelled, let self else { return }
+            self.runtimeAvailable = snap.runtimeOK
+            self.activeBackend = CohereListener.cachedBackend
+            guard dataDir != nil else { return }
+            if case .downloading = self.nanoPhase { } else {
+                self.nanoPhase = snap.nanoInstalled ? .ready : .idle
+            }
+            if case .downloading = self.fullPhase { } else {
+                self.fullPhase = snap.fullInstalled ? .ready : .idle
+            }
+            if case .downloading = self.vadPhase { } else {
+                self.vadPhase = snap.vadInstalled ? .ready : .idle
+            }
+            if case .downloading = self.diarizePhase { } else {
+                self.diarizePhase = snap.diarizeInstalled ? .ready : .idle
+            }
         }
-        if case .downloading = diarizePhase { } else {
-            diarizePhase = CohereListener.diarizeInstalled(ctx.dataDir) ? .ready : .idle
+    }
+
+    private struct StatusSnapshot: Sendable {
+        let runtimeOK: Bool
+        let nanoInstalled: Bool
+        let fullInstalled: Bool
+        let vadInstalled: Bool
+        let diarizeInstalled: Bool
+    }
+
+    @concurrent private static func probeStatusOffMain(dataDir: URL?) async -> StatusSnapshot {
+        let runtimeOK = CohereListener.runtimeAvailable()
+        guard let dataDir else {
+            return StatusSnapshot(runtimeOK: runtimeOK, nanoInstalled: false, fullInstalled: false, vadInstalled: false, diarizeInstalled: false)
         }
+        return StatusSnapshot(
+            runtimeOK: runtimeOK,
+            nanoInstalled: CohereListener.installed(dataDir, tier: .nano),
+            fullInstalled: CohereListener.installed(dataDir, tier: .full),
+            vadInstalled: CohereListener.vadInstalled(dataDir),
+            diarizeInstalled: CohereListener.diarizeInstalled(dataDir)
+        )
     }
 
     func start(tier: AsrModelTier? = nil) {

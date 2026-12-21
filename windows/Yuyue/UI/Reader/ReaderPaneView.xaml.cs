@@ -550,6 +550,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
             _bookOpening.Start(_library.Prefs.GlobalEinkMode || PaperAppearance.Resolve(_library, _settings).Preset == Paper.Eink);
             await _pager.InitializeAsync();
             if (_disposed) return;
+            _ = LoadChapterSummariesAsync();
             LoadSection(_currentSection);
             if (transferState is null)
             {
@@ -666,6 +667,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         PushSettingsToReader(save: false);
         UpdateTtsBarVisuals();
         _ = RefreshColorLayersAsync();
+        _ = RefreshAllChapterSummariesAsync();
     }
 
     /// <summary>
@@ -854,8 +856,9 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         HistFwdBtn.Content = YYIcons.Make("arrow-right", 14, fg2);
         IconRecapPill.Content = YYIcons.Make("clock-history", 14, accent);
         RecapTopPillLabel.Foreground = accent;
-        TranslateBtnLabel.Foreground = _translationsActive ? accent : fg2;
-        TranslateBtn.Background = _translationsActive
+        bool trHighlight = _translationsActive || _translateProgress is not null;
+        TranslateBtnLabel.Foreground = trHighlight ? accent : fg2;
+        TranslateBtn.Background = trHighlight
             ? ThemeHelper.Brush(ThemeHelper.TintColors(_library.Prefs.Tint, pDark).Soft)
             : new SolidColorBrush(Colors.Transparent);
         SearchBtn.Content = YYIcons.Make("search", 14.5, fg2);
@@ -3268,6 +3271,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         CloseShadowingOverlay();
         try { _translateCts?.Cancel(); _translateCts?.Dispose(); } catch { }
         try { _sentenceTransCts?.Cancel(); _sentenceTransCts?.Dispose(); } catch { }
+        CancelChapterSummaryTasks();
         CancelCompanionTurn();
         FlushReadCoverage();
         FlushReadingTime(includePartial: true);

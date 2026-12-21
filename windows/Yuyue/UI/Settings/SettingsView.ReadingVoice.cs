@@ -1290,21 +1290,47 @@ public sealed partial class SettingsView
             onClick: () => NavigateTo("tools/translate"),
             dark: dark));
 
-        bool wsOff = string.Equals(_library.Prefs.WebSearchPlacement, "off", StringComparison.OrdinalIgnoreCase);
+        bool wsOn = !string.Equals(_library.Prefs.WebSearchPlacement, "off", StringComparison.OrdinalIgnoreCase);
+        var wsRight = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Center };
         var wsBadge = new TextBlock
         {
-            Text = wsOff
-                ? L10n.T("关")
-                : (L10n.IsEnglish ? $"{wsEnabled} enabled" : L10n.IsTraditional ? $"已開啟 {wsEnabled} 個" : $"已开启 {wsEnabled} 个"),
+            Text = L10n.IsEnglish ? $"{wsEnabled} enabled" : L10n.IsTraditional ? $"已開啟 {wsEnabled} 個" : $"已开启 {wsEnabled} 个",
             FontSize = 12,
             Foreground = ThemeHelper.Brush(p.T3),
             VerticalAlignment = VerticalAlignment.Center,
+            Visibility = wsOn ? Visibility.Visible : Visibility.Collapsed,
         };
+        var wsSw = new ToggleSwitch { IsOn = wsOn, MinWidth = 0, OnContent = null, OffContent = null };
+        wsSw.Toggled += (_, _) =>
+        {
+            if (wsSw.IsOn)
+            {
+                var saved = _library.Prefs.WebSearchLastActivePlacement;
+                _library.Prefs.WebSearchPlacement = string.Equals(saved, "drawer", StringComparison.OrdinalIgnoreCase) ? "drawer" : "rail";
+            }
+            else
+            {
+                if (!string.Equals(_library.Prefs.WebSearchPlacement, "off", StringComparison.OrdinalIgnoreCase))
+                    _library.Prefs.WebSearchLastActivePlacement = _library.Prefs.WebSearchPlacement;
+                _library.Prefs.WebSearchPlacement = "off";
+            }
+            _library.SavePrefs();
+            wsBadge.Visibility = wsSw.IsOn ? Visibility.Visible : Visibility.Collapsed;
+        };
+        var wsSwWrap = new Border
+        {
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            Padding = new Thickness(4, 2, 0, 2),
+            Child = wsSw,
+        };
+        wsSwWrap.PointerPressed += (_, e) => e.Handled = true;
+        wsRight.Children.Add(wsBadge);
+        wsRight.Children.Add(wsSwWrap);
         PageBodyStack.Children.Add(new FluentSettingsCard(
             "搜索引擎",
             "选词栏品牌圆点快捷搜索，中英文书通用",
             "search",
-            action: wsBadge,
+            action: wsRight,
             onClick: () => NavigateTo("tools/search"),
             dark: dark));
 
@@ -1314,10 +1340,10 @@ public sealed partial class SettingsView
         var capSvc = global::Yuyue.UI.Shell.DesktopCaptionService.Shared;
         var capCfg = capSvc.Settings;
         var capMeta = global::Yuyue.UI.Shell.DesktopCaptionService.GetStyleMeta(capCfg.Style);
+        bool capIsland = capSvc.PresentationMode == global::Yuyue.UI.Shell.CaptionPresentationMode.Island;
         string capSummary = capCfg.Enabled
-            ? $"{L10n.T(capMeta.Name)} · {L10n.T(capMeta.Tag)}"
-            : L10n.T("17 款悬浮书词样式、自定义背景、锁定穿透与一键金句划线");
-        var capRight = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Center };
+            ? (capIsland ? L10n.T("刘海灵动岛 · 贴顶悬浮与快捷调速") : $"{L10n.T(capMeta.Name)} · {L10n.T(capMeta.Tag)}")
+            : L10n.T("自由浮卡与刘海灵动岛，支持 17 款同步书词样式");
         var capSw = new ToggleSwitch { IsOn = capCfg.Enabled, MinWidth = 0, OnContent = null, OffContent = null };
         capSw.Toggled += (_, _) =>
         {
@@ -1331,13 +1357,6 @@ public sealed partial class SettingsView
                 App.CurrentApp.CloseDesktopCaption();
             }
         };
-        var capBadge = new TextBlock
-        {
-            Text = L10n.T(capMeta.Name),
-            FontSize = 12,
-            Foreground = ThemeHelper.Brush(p.T3),
-            VerticalAlignment = VerticalAlignment.Center,
-        };
         var capSwWrap = new Border
         {
             Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
@@ -1345,13 +1364,11 @@ public sealed partial class SettingsView
             Child = capSw,
         };
         capSwWrap.PointerPressed += (_, e) => e.Handled = true;
-        capRight.Children.Add(capBadge);
-        capRight.Children.Add(capSwWrap);
         PageBodyStack.Children.Add(new FluentSettingsCard(
             "桌面书词",
             capSummary,
             "text-quote",
-            action: capRight,
+            action: capSwWrap,
             onClick: () => NavigateTo("tools/caption"),
             dark: dark));
 
@@ -1387,7 +1404,13 @@ public sealed partial class SettingsView
         var wsPlaceSeg = YYChrome.MakeSegmentedBar(
             [("rail", "底栏"), ("drawer", "抽屉"), ("off", "关闭")],
             _library.Prefs.WebSearchPlacement,
-            val => { _library.Prefs.WebSearchPlacement = val; _library.SavePrefs(); },
+            val =>
+            {
+                _library.Prefs.WebSearchPlacement = val;
+                if (!string.Equals(val, "off", StringComparison.OrdinalIgnoreCase))
+                    _library.Prefs.WebSearchLastActivePlacement = val;
+                _library.SavePrefs();
+            },
             dark,
             fontSize: 12,
             height: 30);

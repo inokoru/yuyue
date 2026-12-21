@@ -103,6 +103,7 @@ import uniffi.yuyue_core.webSearchPresets
 /** 自定义搜索引擎查词本地偏好（引擎列表存储在 Rust Core CRDT 跨端同步）。 */
 object WebSearchPrefs {
     const val PLACEMENT = "webSearch.placement"
+    const val LAST_ACTIVE_PLACEMENT = "webSearch.lastActivePlacement"
     const val OPEN_MODE = "webSearch.openMode"
     const val SMART_LANG = "webSearch.smartLang"
     const val DEFAULT_PLACEMENT = "off"
@@ -897,7 +898,10 @@ fun WebSearchSettingsSection(core: YuyueCore) {
                 YYSegments(
                     listOf("rail" to t("底栏"), "drawer" to t("抽屉"), "off" to t("关闭")),
                     placement,
-                    { placement = it },
+                    { next ->
+                        placement = next
+                        if (next != "off") Prefs.set(WebSearchPrefs.LAST_ACTIVE_PLACEMENT, next)
+                    },
                     small = true,
                     modifier = Modifier.fillMaxWidth(),
                 )

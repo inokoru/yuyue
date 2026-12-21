@@ -211,7 +211,10 @@
                             Padding="8,0"
                             ToolTipService.ToolTip="原文 / 双语对照 / 仅译文（外文译中、文言译白话）"
                             Click="ToggleTranslate_Click">
-                            <TextBlock x:Name="TranslateBtnLabel" Text="译" FontSize="13.5" FontWeight="Medium" TextLineBounds="Tight" VerticalAlignment="Center" />
+                            <StackPanel Orientation="Horizontal" Spacing="5" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <ProgressRing x:Name="TranslateBtnSpinner" Width="12" Height="12" IsActive="False" Visibility="Collapsed" VerticalAlignment="Center" />
+                                <TextBlock x:Name="TranslateBtnLabel" Text="译" FontSize="13.5" FontWeight="Medium" TextLineBounds="Tight" VerticalAlignment="Center" />
+                            </StackPanel>
                         </Button>
                         <Button
                             x:Name="SearchBtn"
@@ -994,7 +997,7 @@
                     </Grid>
                 </Border>
 
-                <!-- 顶部轻提醒条 -->
+                <!-- 顶部轻提醒 -->
                 <Border
                     x:Name="ReaderAlertBanner"
                     Visibility="Collapsed"

@@ -68,19 +68,29 @@ final class ReaderModel {
     var bookWords: [VocabWord] = []
     /// 双击一句只翻这一句.
     var sentenceTranslation: SentenceTranslation?
+    /// Live in-flight section translation progress for toolbar / title-bar chrome.
+    struct TranslateProgress: Equatable {
+        let section: UInt32
+        let targetLabel: String
+        let engineName: String
+        let completed: Int
+        let total: Int
+        let fallbackFrom: String?
+    }
+
     /// 译: 原文 / 译文对照 / 仅译文.
     var translateMode: TranslateMode = .off
+    /// Per-book target language override (`"auto"`, `"zh-baihua"`, or an ISO language code from `translateSupportedLanguages()`).
+    var translateTargetLang: String = "auto"
     /// Last active translation style remembered for one-tap toolbar toggle.
     var lastActiveTranslateMode: TranslateMode = .bilingual
-    /// Inline failure notice surfaced inside the reader's More sheet when a mode switch fails.
-    var translateNotice: String?
-    /// True while `PhoneReaderMoreSheet` is presented so translation errors show inline without a duplicate top toast.
-    var moreSheetOpen = false
+    /// Non-nil while the active section is actively fetching/streaming translations.
+    var translateProgress: TranslateProgress?
     var translateShown: Bool { translateMode != .off }
     /// In-memory paragraph translation cache per section (populated by `translateParagraphs` or disk warmup)
     /// so Desktop Book-Lyrics can show bilingual translations without blocking playback.
     @ObservationIgnored var cachedSectionTranslations: [UInt32: [String: String]] = [:]
-    @ObservationIgnored private var warmedTranslationSections: Set<UInt32> = []
+    @ObservationIgnored var warmedTranslationSections: Set<UInt32> = []
     @ObservationIgnored let translator = Translator()
     @ObservationIgnored var speaker: AVSpeechSynthesizer?
     /// 只听: the text hidden while the voice reads.
@@ -187,7 +197,8 @@ final class ReaderModel {
         contextSentence: String? = nil,
         initialWordInfo: ShadowingWordInfo? = nil,
         forceWord: Bool = false,
-        section: UInt32? = nil
+        section: UInt32? = nil,
+        language: String? = nil
     ) {
         dismissCards()
         if let req = ShadowingPracticeRequest.forBookSelection(
@@ -196,7 +207,8 @@ final class ReaderModel {
             contextSentence: contextSentence,
             initialWordInfo: initialWordInfo,
             forceWord: forceWord,
-            section: section
+            section: section,
+            languageOverride: language
         ) {
             shadowingRequest = req
         }
@@ -1403,8 +1415,16 @@ final class ReaderModel {
               let dataDir = library?.dataDir else { return }
         let uiChinese = (Bundle.main.preferredLocalizations.first ?? "zh").hasPrefix("zh")
         let target = ParagraphTranslation.target(texts: [sampleText], bookLanguage: detail?.summary.language, uiChinese: uiChinese)
+        let resolved = resolvedBilingualTarget(sampleTexts: [sampleText])
         let suffix = MultiEngineTranslator.cacheSuffix(for: TranslatePrefs.bilingualEngine)
-        let cacheURL = ParagraphTranslation.cacheFile(dataDir: dataDir, bookID: bookID, section: section, target: target, engineSuffix: suffix)
+        let cacheURL = ParagraphTranslation.cacheFile(
+            dataDir: dataDir,
+            bookID: bookID,
+            section: section,
+            target: target,
+            engineSuffix: suffix,
+            cacheTagOverride: resolved.cacheTag
+        )
         Task { [weak self] in
             let loaded = await ParagraphTranslation.loadCache(at: cacheURL)
             guard let self, !loaded.isEmpty else { return }
@@ -1457,6 +1477,19 @@ final class ReaderModel {
             self?.player?.rate = Float(r)
             UserDefaults.standard.set(Float(r), forKey: Self.rateKey)
         }
+        let targetSection = spot.section
+        let sentenceCount = all.count
+        caption.onSeekLine = { [weak self] targetIdx in
+            guard let self, let player = self.player, sentenceCount > 0 else { return }
+            let clamped = max(0, min(sentenceCount - 1, targetIdx))
+            self.followFrom = .distantPast
+            self.pausedOffSpot = false
+            self.lastSpokenSpot = nil
+            player.play(from: Position(section: targetSection, sentence: UInt32(clamped)))
+        }
+        let effRate = max(0.5, Double(player?.rate ?? 1.0))
+        let remChars = all[spot.sentence...].reduce(0) { $0 + max(4, $1.count) }
+        let remSec = max(1, Int((Double(remChars) * 0.21 / effRate).rounded()))
         caption.updatePlayback(
             line: CaptionLiveLine(
                 source: .book,
@@ -1472,12 +1505,14 @@ final class ReaderModel {
                 speaker: speaker,
                 timeLabel: "",
                 seqLabel: String(format: "%02d / %02d", spot.sentence + 1, max(1, all.count)),
-                lineIndex: spot.sentence
+                lineIndex: spot.sentence,
+                totalLines: all.count,
+                remainingSeconds: remSec
             ),
             durationMs: durationMs > 0 ? durationMs : max(1200, Double(text.count) * 210),
             elapsedMs: elapsedMs,
             playing: playing,
-            rate: Double(player?.rate ?? 1.0)
+            rate: effRate
         )
     }
 
@@ -1802,7 +1837,7 @@ extension ReaderModel: ReaderPagerDelegate {
     func pager(_ pager: ReaderPager, contextAt m: ReaderMessage) {
         contextSentence = m.sentence.flatMap { s in section.map { ($0, s) } }
         contextMarkId = m.mark
-        contextWord = isForeign ? m.word : nil
+        contextWord = m.word.flatMap { w in (isForeign || w.isTranslation) ? w : nil }
         contextPoint = CGPoint(x: m.x ?? 0, y: m.y ?? 0)
         guard let s = m.sentence, let section else { contextLine = nil; return }
         locateLine(section: section, sentence: s, offset: m.offset ?? 0, at: contextPoint)
@@ -1972,7 +2007,7 @@ extension ReaderModel: ReaderPagerDelegate {
         if let id = m.mark, let mark = marks.first(where: { $0.id == id }) {
             selection = nil
             overlappingSelectionMark = nil
-            let hitWord = (m.link == nil && isForeign) ? m.word : nil
+            let hitWord = (m.link == nil ? m.word : nil).flatMap { w in (isForeign || w.isTranslation) ? w : nil }
             if openMark?.mark.id == id {
                 openMark = nil
             } else {
@@ -1984,7 +2019,7 @@ extension ReaderModel: ReaderPagerDelegate {
             openMark = nil
             return
         }
-        if let word = m.word, isForeign, m.link == nil {
+        if let word = m.word, (isForeign || word.isTranslation), m.link == nil {
             return look(up: word)
         }
         if openNote != nil, m.link == nil {

@@ -27,8 +27,11 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.text.Editable
+import android.text.SpannableStringBuilder
+import android.text.Spanned
 import android.text.TextUtils
 import android.text.TextWatcher
+import android.text.style.ForegroundColorSpan
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -95,6 +98,20 @@ class FloatingCaptionService : Service() {
     private var builtBackdropSignature: String? = null
     private var builtIdle: Boolean? = null
     private var builtPickerOpen: Boolean? = null
+    private var builtPresentationMode: CaptionPresentationMode? = null
+    private var builtIslandExpanded: Boolean? = null
+    private var builtIslandSpeedStripOpen: Boolean? = null
+    private var builtIslandCompact: CaptionIslandCompactMode? = null
+    private var islandExpanded = false
+    private var islandSpeedStripOpen = false
+    private var islandLyricView: TextView? = null
+    private var islandSubView: TextView? = null
+    private var islandHeaderTitleView: TextView? = null
+    private var islandMetaView: TextView? = null
+    private val islandEqBars = mutableListOf<View>()
+    private var islandTickBar: SentenceTickBarView? = null
+    private var islandAudioSegBar: AudiobookSegmentsView? = null
+    private var islandEqPhase = 0
     private var bgImageView: ImageView? = null
     private var bgVeilView: View? = null
     private var loadedBgImagePath: String? = null
@@ -140,6 +157,16 @@ class FloatingCaptionService : Service() {
     private var verticalHeaderTools: View? = null
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val islandEqRunnable = object : Runnable {
+        override fun run() {
+            if (rootFrame == null || CaptionManager.presentationMode != CaptionPresentationMode.ISLAND) return
+            updateIslandEqualizerBars()
+            if (CaptionManager.isSessionActive && CaptionManager.isPlaying) {
+                islandEqPhase = (islandEqPhase + 1) % 24
+                mainHandler.postDelayed(this, 220L)
+            }
+        }
+    }
     private val hideControlsRunnable = Runnable {
         if (controlsVisible && !coverFlipped && !bookPickerOpen && CaptionManager.isSessionActive) {
             controlsVisible = false
@@ -223,12 +250,20 @@ class FloatingCaptionService : Service() {
                 val isVert = CaptionManager.styleInfo(CaptionManager.settings.style).isVertical
                 val isIdle = !CaptionManager.isSessionActive
                 val bgSig = currentBackdropSignature()
+                val presMode = CaptionManager.presentationMode
+                val islCompact = CaptionManager.islandCompact
                 if (
                     builtVertical != isVert ||
                     builtShowCover != CaptionManager.effectiveShowCover ||
                     builtBackdropSignature != bgSig ||
                     builtIdle != isIdle ||
-                    builtPickerOpen != bookPickerOpen
+                    builtPickerOpen != bookPickerOpen ||
+                    builtPresentationMode != presMode ||
+                    (presMode == CaptionPresentationMode.ISLAND && (
+                        builtIslandExpanded != islandExpanded ||
+                        builtIslandSpeedStripOpen != islandSpeedStripOpen ||
+                        builtIslandCompact != islCompact
+                    ))
                 ) {
                     rebuildCardLayout(isVert)
                 }
@@ -242,7 +277,10 @@ class FloatingCaptionService : Service() {
         CaptionManager.onProgressChanged = { p ->
             mainHandler.post {
                 updateProgressBar(p)
-                if (webLoaded) {
+                if (CaptionManager.presentationMode == CaptionPresentationMode.ISLAND && !bookPickerOpen) {
+                    updateIslandLyricSweep(p)
+                }
+                if (webLoaded && CaptionManager.presentationMode != CaptionPresentationMode.ISLAND) {
                     webView?.evaluateJavascript(
                         String.format(Locale.US, "window.yyCaption&&window.yyCaption.setProgress(%.4f);", p),
                         null,
@@ -509,6 +547,13 @@ class FloatingCaptionService : Service() {
             gravity = Gravity.TOP or Gravity.START
             x = frame.left.toInt()
             y = frame.top.toInt()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode = if (CaptionManager.presentationMode == CaptionPresentationMode.ISLAND) {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                } else {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+                }
+            }
         }
         wm.addView(root, lp)
         windowParams = lp
@@ -527,6 +572,19 @@ class FloatingCaptionService : Service() {
         val showCover = CaptionManager.effectiveShowCover
         builtShowCover = showCover
         builtBackdropSignature = currentBackdropSignature()
+        val presMode = CaptionManager.presentationMode
+        builtPresentationMode = presMode
+        builtIslandExpanded = islandExpanded
+        builtIslandSpeedStripOpen = islandSpeedStripOpen
+        builtIslandCompact = CaptionManager.islandCompact
+        islandLyricView = null
+        islandSubView = null
+        islandHeaderTitleView = null
+        islandMetaView = null
+        islandEqBars.clear()
+        islandTickBar = null
+        islandAudioSegBar = null
+        mainHandler.removeCallbacks(islandEqRunnable)
         val bgImg = ImageView(this).apply {
             visibility = View.GONE
             isClickable = false
@@ -580,6 +638,26 @@ class FloatingCaptionService : Service() {
             verticalHeaderTools = null
             card.addView(
                 buildBookPickerView(pal),
+                FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT),
+            )
+            applyChromeVisibility()
+            return
+        }
+
+        if (presMode == CaptionPresentationMode.ISLAND) {
+            frontFaceView = null
+            backFaceView = null
+            flipStageView = null
+            coverInsetFrame = null
+            kickerText = null
+            timeText = null
+            progressTrack = null
+            progressFill = null
+            verticalHeaderCover = null
+            verticalHeaderTools = null
+            val islPal = resolveIslandBackdrop()
+            card.addView(
+                buildIslandLayoutView(islPal, isIdle),
                 FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT),
             )
             applyChromeVisibility()
@@ -1022,11 +1100,33 @@ class FloatingCaptionService : Service() {
 
     private fun applyChromeVisibility() {
         val card = cardContainer ?: return
+        if (CaptionManager.presentationMode == CaptionPresentationMode.ISLAND && !bookPickerOpen) {
+            val pal = resolveIslandBackdrop()
+            val radius = dp(if (islandExpanded) 24f else 18f).toFloat()
+            card.outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: Outline) {
+                    outline.setRoundRect(0, 0, view.width, view.height, radius)
+                }
+            }
+            card.background = GradientDrawable().apply {
+                cornerRadius = radius
+                setColor(pal.fill)
+                setStroke(dp(0.8f), pal.border)
+            }
+            syncCustomBackdropImageLayer(pal)
+            return
+        }
         val alwaysShow = bookPickerOpen || !CaptionManager.isSessionActive
         val show = !CaptionManager.locked && (controlsVisible || coverFlipped || alwaysShow)
         val pal = resolveBackdrop(active = show)
+        val cardRadius = dp(20f).toFloat()
+        card.outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: Outline) {
+                outline.setRoundRect(0, 0, view.width, view.height, cardRadius)
+            }
+        }
         card.background = GradientDrawable().apply {
-            cornerRadius = dp(20f).toFloat()
+            cornerRadius = cardRadius
             setColor(pal.fill)
             setStroke(dp(0.8f), pal.border)
         }
@@ -1457,6 +1557,10 @@ class FloatingCaptionService : Service() {
         menu.menu.setGroupCheckable(2, true, true)
         menu.menu.add(3, 200, 200, if (CaptionManager.showCover) t("隐藏封面") else t("显示封面"))
         menu.menu.add(3, 201, 201, t("切换词效样式"))
+        menu.menu.add(
+            3, 202, 202,
+            if (CaptionManager.presentationMode == CaptionPresentationMode.ISLAND) t("切换为自由浮卡") else t("切换为灵动岛"),
+        )
         menu.setOnMenuItemClickListener { item ->
             resetControlsHideTimer()
             when {
@@ -1468,6 +1572,14 @@ class FloatingCaptionService : Service() {
                 }
                 item.itemId == 200 -> CaptionManager.updateShowCover(!CaptionManager.showCover)
                 item.itemId == 201 -> cycleStyle()
+                item.itemId == 202 -> {
+                    val next = if (CaptionManager.presentationMode == CaptionPresentationMode.ISLAND) {
+                        CaptionPresentationMode.CARD
+                    } else {
+                        CaptionPresentationMode.ISLAND
+                    }
+                    CaptionManager.setPresentationMode(next)
+                }
             }
             true
         }
@@ -1869,6 +1981,10 @@ class FloatingCaptionService : Service() {
             populateBookPickerList(pal)
             return
         }
+        if (CaptionManager.presentationMode == CaptionPresentationMode.ISLAND) {
+            refreshIslandChrome()
+            return
+        }
         if (!CaptionManager.isSessionActive) {
             applyChromeVisibility()
             return
@@ -2062,6 +2178,34 @@ class FloatingCaptionService : Service() {
         val d = dm.density.toDouble().coerceAtLeast(1.0)
         val screenWDp = dm.widthPixels / d
         val screenHDp = dm.heightPixels / d
+        if (CaptionManager.presentationMode == CaptionPresentationMode.ISLAND && !bookPickerOpen) {
+            val isIdle = !CaptionManager.isSessionActive
+            val widthDp = when {
+                islandExpanded -> (screenWDp - 20.0).coerceAtMost(368.0)
+                isIdle || CaptionManager.islandCompact == CaptionIslandCompactMode.MINIMAL -> 196.0
+                else -> (screenWDp - 24.0).coerceAtMost(344.0)
+            }
+            val heightDp = when {
+                islandExpanded && isIdle -> 132.0
+                islandExpanded -> (if (hasIslandSubLine()) 240.0 else 216.0) + (if (islandSpeedStripOpen) 42.0 else 0.0)
+                isIdle || CaptionManager.islandCompact == CaptionIslandCompactMode.MINIMAL -> 40.0
+                else -> 76.0
+            }
+            val wPx = (widthDp * d).roundToInt().toDouble()
+            val hPx = (heightDp * d).roundToInt().toDouble()
+            val leftPx = ((dm.widthPixels - wPx) * 0.5).coerceAtLeast(0.0)
+            val topPx = cutoutTopPx().toDouble()
+            return uniffi.yuyue_core.CaptionFrame(
+                xRatio = 0.5,
+                yRatio = 0.0,
+                left = leftPx,
+                top = topPx,
+                width = wPx,
+                height = hPx,
+                snappedX = true,
+                snappedY = false,
+            )
+        }
         val style = CaptionManager.settings.style
         val isVert = CaptionManager.styleInfo(style).isVertical
         val isIdle = !CaptionManager.isSessionActive
@@ -2120,6 +2264,13 @@ class FloatingCaptionService : Service() {
         lp.height = frame.height.toInt()
         lp.x = frame.left.toInt()
         lp.y = frame.top.toInt()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            lp.layoutInDisplayCutoutMode = if (CaptionManager.presentationMode == CaptionPresentationMode.ISLAND) {
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            } else {
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+            }
+        }
         runCatching { wm.updateViewLayout(root, lp) }
     }
 
@@ -2153,6 +2304,7 @@ class FloatingCaptionService : Service() {
     }
 
     private fun pushFullState(animateLine: Boolean) {
+        if (CaptionManager.presentationMode == CaptionPresentationMode.ISLAND) return
         if (!webLoaded || !CaptionManager.isSessionActive || bookPickerOpen) return
         val activeSession = CaptionManager.isSessionActive
         val isVert = CaptionManager.styleInfo(CaptionManager.settings.style).isVertical
@@ -2264,6 +2416,19 @@ class FloatingCaptionService : Service() {
         builtBackdropSignature = null
         builtIdle = null
         builtPickerOpen = null
+        builtPresentationMode = null
+        builtIslandExpanded = null
+        builtIslandSpeedStripOpen = null
+        builtIslandCompact = null
+        islandExpanded = false
+        islandSpeedStripOpen = false
+        islandLyricView = null
+        islandSubView = null
+        islandHeaderTitleView = null
+        islandMetaView = null
+        islandEqBars.clear()
+        islandTickBar = null
+        islandAudioSegBar = null
         bgImageView = null
         bgVeilView = null
         loadedBgBitmap?.let { bmp -> if (!bmp.isRecycled) bmp.recycle() }
@@ -2282,5 +2447,781 @@ class FloatingCaptionService : Service() {
         }
         loadedCoverBitmap = null
         loadedCoverPath = null
+    }
+
+    // MARK: - Punch-Hole Dynamic Island Mode (Pure Yuyue Baseline · Zero Highlight · 1-Tap Speed Strip)
+
+    private fun cutoutTopPx(): Int {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val cutout = runCatching { windowManager?.currentWindowMetrics?.windowInsets?.displayCutout }.getOrNull()
+            if (cutout != null && cutout.safeInsetTop > 0) {
+                val topRect = cutout.boundingRectTop
+                if (topRect.height() > 0) return maxOf(dp(3f), topRect.top)
+            }
+        }
+        return dp(6f)
+    }
+
+    private fun resolveIslandBackdrop(): BackdropPalette {
+        val base = resolveBackdrop(active = islandExpanded)
+        if (CaptionManager.backdrop == CaptionBackdropPreset.FROST && !isDarkUi()) {
+            val op = CaptionManager.backdropOpacity.coerceIn(0.88, 0.96)
+            val a = (op * 255.0).roundToInt().coerceIn(220, 255)
+            return BackdropPalette(
+                darkSurface = true,
+                fill = Color.argb(a, 14, 17, 15),
+                border = Color.argb(42, 255, 255, 255),
+                ink = Color.rgb(241, 240, 232),
+                muted = Color.argb(168, 226, 232, 224),
+                pillBg = Color.argb(34, 255, 255, 255),
+                hairline = Color.argb(38, 255, 255, 255),
+                accent = Color.rgb(159, 211, 174),
+            )
+        }
+        return if (base.darkSurface && (CaptionManager.backdrop == CaptionBackdropPreset.PINE || CaptionManager.backdrop == CaptionBackdropPreset.OBSIDIAN || CaptionManager.backdrop == CaptionBackdropPreset.FROST)) {
+            base.copy(accent = Color.rgb(159, 211, 174))
+        } else {
+            base
+        }
+    }
+
+    private fun islandAccentColor(pal: BackdropPalette): Int {
+        val customHex = CaptionManager.settings.accentHex.trim()
+        if (customHex.isNotEmpty()) {
+            CaptionManager.parseHexRgb(customHex)?.let { (r, g, b) ->
+                return Color.rgb(r, g, b)
+            }
+        }
+        return pal.accent
+    }
+
+    private fun resolvedIslandSubLine(live: CaptionLiveLine): String {
+        if (CaptionManager.settings.rows.toInt() < 2) return ""
+        return when (CaptionManager.settings.subMode) {
+            uniffi.yuyue_core.CaptionSubMode.TRANSLATION -> live.translation
+            uniffi.yuyue_core.CaptionSubMode.NEXT_LINE -> live.nextText
+            uniffi.yuyue_core.CaptionSubMode.META -> listOf(live.bookTitle, live.chapterTitle).filter { it.isNotBlank() }.joinToString(" · ")
+            uniffi.yuyue_core.CaptionSubMode.AUTO -> live.translation.ifBlank { live.nextText }
+        }
+    }
+
+    private fun hasIslandSubLine(): Boolean =
+        CaptionManager.isSessionActive && resolvedIslandSubLine(CaptionManager.displayLine()).isNotBlank()
+
+    private fun setIslandExpanded(expanded: Boolean) {
+        if (!expanded) islandSpeedStripOpen = false
+        if (islandExpanded == expanded) return
+        islandExpanded = expanded
+        val isVert = CaptionManager.styleInfo(CaptionManager.settings.style).isVertical
+        rebuildCardLayout(isVert)
+        syncOverlaySizeAndPosition(snap = false)
+        refreshIslandChrome()
+    }
+
+    private fun toggleIslandSpeedStrip() {
+        islandSpeedStripOpen = !islandSpeedStripOpen
+        val isVert = CaptionManager.styleInfo(CaptionManager.settings.style).isVertical
+        rebuildCardLayout(isVert)
+        syncOverlaySizeAndPosition(snap = false)
+        refreshIslandChrome()
+    }
+
+    private fun buildIslandCoverView(widthDp: Float, heightDp: Float, isSquareAudio: Boolean): FrameLayout {
+        val radius = dp(if (isSquareAudio) 6f else 4f).toFloat()
+        val coverBg = GradientDrawable().apply {
+            setColor(0xFF1A241D.toInt())
+            cornerRadius = radius
+        }
+        coverFallbackBg = coverBg
+        val box = FrameLayout(this).apply {
+            background = coverBg
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: Outline) {
+                    outline.setRoundRect(0, 0, view.width, view.height, radius)
+                }
+            }
+            clipToOutline = true
+        }
+        val tv = TextView(this).apply {
+            typeface = Typeface.SERIF
+            textSize = if (widthDp < 20f) 6.5f else 9f
+            setTextColor(0xFFECEAE1.toInt())
+            gravity = Gravity.CENTER
+            maxLines = 1
+        }
+        coverFallbackTitle = tv
+        box.addView(tv, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+
+        val iv = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            visibility = View.GONE
+        }
+        coverImageView = iv
+        box.addView(iv, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+
+        if (!isSquareAudio) {
+            val crease = View(this).apply { setBackgroundColor(Color.argb(62, 0, 0, 0)) }
+            box.addView(
+                crease,
+                FrameLayout.LayoutParams(1, FrameLayout.LayoutParams.MATCH_PARENT).apply {
+                    marginStart = dp(maxOf(2.5f, widthDp * 0.14f))
+                },
+            )
+        }
+        return box
+    }
+
+    private fun buildIslandEqualizerView(accent: Int, maxHeightDp: Float): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        for (i in 0 until 4) {
+            val bar = View(this).apply {
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(1f).toFloat()
+                    setColor(accent)
+                }
+            }
+            islandEqBars.add(bar)
+            val lp = LinearLayout.LayoutParams(dp(2f), dp(maxHeightDp * 0.45f)).apply {
+                if (i > 0) marginStart = dp(2f)
+            }
+            row.addView(bar, lp)
+        }
+        return row
+    }
+
+    private fun updateIslandEqualizerBars() {
+        if (islandEqBars.isEmpty()) return
+        val playing = CaptionManager.isSessionActive && CaptionManager.isPlaying
+        val maxH = if (islandExpanded) 13f else 10.5f
+        val rest = floatArrayOf(0.28f, 0.42f, 0.32f, 0.24f)
+        for ((i, bar) in islandEqBars.withIndex()) {
+            val frac = if (!playing) {
+                rest[i % rest.size]
+            } else {
+                val angle = (islandEqPhase * 0.65) + i * 1.45
+                (0.30 + 0.70 * ((kotlin.math.sin(angle) + 1.0) * 0.5)).toFloat()
+            }
+            val lp = bar.layoutParams
+            lp.height = dp(maxH * frac).coerceAtLeast(dp(2.5f))
+            bar.layoutParams = lp
+        }
+    }
+
+    private fun buildIslandLayoutView(pal: BackdropPalette, isIdle: Boolean): LinearLayout {
+        val accent = islandAccentColor(pal)
+        val live = CaptionManager.displayLine()
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+
+        if (!islandExpanded) {
+            col.setPadding(dp(12f), dp(5f), dp(12f), dp(5f))
+            col.setOnClickListener { setIslandExpanded(true) }
+
+            val earRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            if (isIdle) {
+                earRow.addView(
+                    TextView(this).apply {
+                        text = t("语阅伴听")
+                        textSize = 11f
+                        typeface = Typeface.DEFAULT_BOLD
+                        setTextColor(pal.ink)
+                        maxLines = 1
+                    },
+                    LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+                )
+                earRow.addView(TextView(this).apply {
+                    text = t("选书")
+                    textSize = 10.5f
+                    typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(accent)
+                })
+            } else {
+                val cover = buildIslandCoverView(
+                    widthDp = if (live.isUnpairedAudiobook) 18f else 14f,
+                    heightDp = if (live.isUnpairedAudiobook) 18f else 20f,
+                    isSquareAudio = live.isUnpairedAudiobook,
+                )
+                earRow.addView(cover, LinearLayout.LayoutParams(dp(if (live.isUnpairedAudiobook) 18f else 14f), dp(if (live.isUnpairedAudiobook) 18f else 20f)))
+                earRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+                earRow.addView(buildIslandEqualizerView(accent, 10.5f))
+            }
+            col.addView(earRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(26f)))
+
+            if (!isIdle && CaptionManager.islandCompact == CaptionIslandCompactMode.LYRICS) {
+                val chinTv = TextView(this).apply {
+                    textSize = 12.5f
+                    typeface = Typeface.SERIF
+                    setTextColor(pal.ink)
+                    gravity = Gravity.CENTER
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                }
+                islandLyricView = chinTv
+                col.addView(chinTv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(30f)).apply {
+                    topMargin = dp(2f)
+                })
+            }
+            return col
+        }
+
+        // Expanded pure-baseline `.la` Island card (NO highlight button, NO yellow dots)
+        col.setPadding(dp(14f), dp(8f), dp(14f), dp(10f))
+
+        // Top strip: `换书` | spacer | `回书页` `切浮卡` `收起`
+        val topStrip = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val switchBookPill = TextView(this).apply {
+            text = if (isIdle) "${t("选书听书")} ▾" else "${t("换书")} ▾"
+            textSize = 10.5f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(pal.ink)
+            setPadding(dp(8f), dp(3f), dp(8f), dp(3f))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12f).toFloat()
+                setColor(pal.pillBg)
+            }
+            setOnClickListener { setBookPickerOpen(true) }
+        }
+        topStrip.addView(switchBookPill)
+        topStrip.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        topStrip.addView(TextView(this).apply {
+            text = if (isIdle) t("书架") else t("回书页")
+            textSize = 10.5f
+            setTextColor(pal.muted)
+            setPadding(dp(6f), dp(3f), dp(6f), dp(3f))
+            setOnClickListener { CaptionManager.triggerJumpToSource(this@FloatingCaptionService) }
+        })
+        topStrip.addView(TextView(this).apply {
+            text = t("切浮卡")
+            textSize = 10.5f
+            setTextColor(pal.muted)
+            setPadding(dp(6f), dp(3f), dp(6f), dp(3f))
+            setOnClickListener {
+                islandExpanded = false
+                islandSpeedStripOpen = false
+                CaptionManager.setPresentationMode(CaptionPresentationMode.CARD)
+            }
+        })
+        topStrip.addView(makeIconButton("⌃", pal.muted, Color.TRANSPARENT, 22f, 11f) { setIslandExpanded(false) })
+        col.addView(topStrip, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(26f)))
+
+        if (isIdle) {
+            val idleRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val textCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            textCol.addView(TextView(this).apply {
+                text = if (CaptionManager.hasPlayableBooks) t("暂未朗读") else t("书架还没有可朗读的书")
+                textSize = 13.5f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(pal.ink)
+            })
+            textCol.addView(TextView(this).apply {
+                text = t("选一本书，直接在灵动岛伴听")
+                textSize = 11f
+                setTextColor(pal.muted)
+            })
+            idleRow.addView(textCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            idleRow.addView(TextView(this).apply {
+                text = if (CaptionManager.hasPlayableBooks) t("选书听书") else t("打开书架")
+                textSize = 11f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(pal.ink)
+                setPadding(dp(11f), dp(6f), dp(11f), dp(6f))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(14f).toFloat()
+                    setColor(pal.pillBg)
+                    setStroke(1, accent)
+                }
+                setOnClickListener {
+                    if (CaptionManager.hasPlayableBooks) setBookPickerOpen(true)
+                    else CaptionManager.triggerJumpToSource(this@FloatingCaptionService)
+                }
+            })
+            col.addView(idleRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply {
+                topMargin = dp(8f)
+            })
+            return col
+        }
+
+        // Row 1 (`.la .r1`): 2:3 Portrait Cover + Title/Chapter + Meta + 4-bar Equalizer
+        val r1 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val coverW = if (live.isUnpairedAudiobook) 36f else 28f
+        val coverH = if (live.isUnpairedAudiobook) 36f else 42f
+        r1.addView(
+            buildIslandCoverView(coverW, coverH, live.isUnpairedAudiobook),
+            LinearLayout.LayoutParams(dp(coverW), dp(coverH)).apply { marginEnd = dp(10f) },
+        )
+        val infoCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val hdrTitle = TextView(this).apply {
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(pal.ink)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        val metaTv = TextView(this).apply {
+            textSize = 10f
+            setTextColor(pal.muted)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        islandHeaderTitleView = hdrTitle
+        islandMetaView = metaTv
+        infoCol.addView(hdrTitle)
+        infoCol.addView(metaTv)
+        r1.addView(infoCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(8f) })
+        r1.addView(buildIslandEqualizerView(accent, 13f))
+        col.addView(r1, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(6f)
+        })
+
+        // Row 2 (`.la .sent`): Live Token-Sweeping Serif Lyrics + Optional Sub-Line
+        val lyricTv = TextView(this).apply {
+            textSize = 14.5f
+            typeface = Typeface.SERIF
+            setTextColor(pal.ink)
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            setLineSpacing(dp(2f).toFloat(), 1.0f)
+        }
+        islandLyricView = lyricTv
+        col.addView(lyricTv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(8f)
+        })
+
+        if (hasIslandSubLine()) {
+            val subTv = TextView(this).apply {
+                textSize = 11f
+                setTextColor(pal.muted)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            }
+            islandSubView = subTv
+            col.addView(subTv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(3f)
+            })
+        }
+
+        // Row 3: Clean Sentence Tick Bar OR Segmented Audiobook Chapter Bar (ZERO highlight dots)
+        if (live.isUnpairedAudiobook) {
+            val segBar = AudiobookSegmentsView(this).apply {
+                accentColor = accent
+                doneColor = Color.argb(115, Color.red(pal.ink), Color.green(pal.ink), Color.blue(pal.ink))
+                trackColor = Color.argb(38, Color.red(pal.ink), Color.green(pal.ink), Color.blue(pal.ink))
+                onSeekChapter = { idx -> CaptionManager.seekLine(idx) }
+            }
+            islandAudioSegBar = segBar
+            col.addView(segBar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(16f)).apply {
+                topMargin = dp(6f)
+            })
+        } else {
+            val tickBar = SentenceTickBarView(this).apply {
+                accentColor = accent
+                doneColor = Color.argb(if (pal.darkSurface) 220 else 160, Color.red(pal.ink), Color.green(pal.ink), Color.blue(pal.ink))
+                unreadColor = Color.argb(60, Color.red(pal.ink), Color.green(pal.ink), Color.blue(pal.ink))
+                onSeekSentence = { idx -> CaptionManager.seekLine(idx) }
+            }
+            islandTickBar = tickBar
+            col.addView(tickBar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(18f)).apply {
+                topMargin = dp(8f)
+            })
+        }
+
+        // Optional Inline 1-Tap Speed Preset Bar (`−` · 0.8×..3.0× · `+`)
+        if (islandSpeedStripOpen) {
+            col.addView(
+                buildInlineSpeedStripView(pal, accent),
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(34f)).apply {
+                    topMargin = dp(6f)
+                },
+            )
+        }
+
+        // Row 4 (`.la .ctl`): Speed Pill (left) · Centered Prev / Play-Pause / Next · Close (right) — ZERO highlight button
+        val ctlRow = FrameLayout(this)
+        val transport = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val prev = makeIconButton(if (live.isUnpairedAudiobook) "↺15" else "⏮", pal.muted, Color.TRANSPARENT, 30f, if (live.isUnpairedAudiobook) 10f else 12.5f) {
+            if (CaptionManager.isSessionActive) CaptionManager.onPrevious?.invoke()
+        }
+        val play = makeIconButton("▶", pal.ink, pal.pillBg, 34f, 12f, circle = true) {
+            CaptionManager.triggerPlayOrOpen(this)
+        }
+        val next = makeIconButton(if (live.isUnpairedAudiobook) "30↻" else "⏭", pal.muted, Color.TRANSPARENT, 30f, if (live.isUnpairedAudiobook) 10f else 12.5f) {
+            if (CaptionManager.isSessionActive) CaptionManager.onNext?.invoke()
+        }
+        transport.addView(prev)
+        transport.addView(play, LinearLayout.LayoutParams(dp(34f), dp(34f)).apply {
+            marginStart = dp(8f)
+            marginEnd = dp(8f)
+        })
+        transport.addView(next)
+        prevBtn = prev
+        playBtn = play
+        nextBtn = next
+        ctlRow.addView(
+            transport,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER),
+        )
+
+        val spd = TextView(this).apply {
+            text = "${CaptionManager.rateLabel(CaptionManager.playbackRate)} ${if (islandSpeedStripOpen) "▾" else "▴"}"
+            textSize = 10.5f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(if (islandSpeedStripOpen) accent else pal.ink)
+            setPadding(dp(8f), dp(4f), dp(8f), dp(4f))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12f).toFloat()
+                setColor(if (islandSpeedStripOpen) Color.argb(46, Color.red(accent), Color.green(accent), Color.blue(accent)) else pal.pillBg)
+                setStroke(1, if (islandSpeedStripOpen) accent else pal.border)
+            }
+            setOnClickListener { toggleIslandSpeedStrip() }
+        }
+        speedBtn = spd
+        ctlRow.addView(
+            spd,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER_VERTICAL or Gravity.START),
+        )
+
+        val closeBtn = makeIconButton("✕", pal.muted, Color.TRANSPARENT, 26f, 11f) { closeOverlay() }
+        ctlRow.addView(
+            closeBtn,
+            FrameLayout.LayoutParams(dp(26f), dp(26f), Gravity.CENTER_VERTICAL or Gravity.END),
+        )
+
+        col.addView(ctlRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(36f)).apply {
+            topMargin = dp(8f)
+        })
+        return col
+    }
+
+    private fun buildInlineSpeedStripView(pal: BackdropPalette, accent: Int): HorizontalScrollView {
+        val scroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            background = GradientDrawable().apply {
+                cornerRadius = dp(10f).toFloat()
+                setColor(Color.argb(if (pal.darkSurface) 22 else 14, Color.red(pal.ink), Color.green(pal.ink), Color.blue(pal.ink)))
+            }
+            setPadding(dp(3f), dp(3f), dp(3f), dp(3f))
+        }
+        val strip = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val cur = CaptionManager.playbackRate
+        val activeTextCol = if (pal.darkSurface) Color.rgb(12, 16, 14) else Color.WHITE
+
+        strip.addView(makeIconButton("−", pal.muted, pal.pillBg, 26f, 12f) {
+            CaptionManager.nudgeRate(-0.1)
+        })
+
+        for (rate in CaptionManager.ratePresets) {
+            val selected = CaptionManager.rateMatches(rate, cur)
+            val chip = TextView(this).apply {
+                text = CaptionManager.rateLabel(rate)
+                textSize = 10.5f
+                typeface = if (selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                gravity = Gravity.CENTER
+                setTextColor(if (selected) activeTextCol else pal.ink)
+                setPadding(dp(8f), dp(4f), dp(8f), dp(4f))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(7f).toFloat()
+                    setColor(if (selected) accent else Color.TRANSPARENT)
+                }
+                setOnClickListener {
+                    CaptionManager.setRate(rate)
+                    islandSpeedStripOpen = false
+                    val isVert = CaptionManager.styleInfo(CaptionManager.settings.style).isVertical
+                    rebuildCardLayout(isVert)
+                    syncOverlaySizeAndPosition(snap = false)
+                    refreshIslandChrome()
+                }
+            }
+            strip.addView(chip, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(26f)).apply {
+                marginStart = dp(2f)
+            })
+        }
+
+        strip.addView(
+            makeIconButton("+", pal.muted, pal.pillBg, 26f, 12f) {
+                CaptionManager.nudgeRate(0.1)
+            },
+            LinearLayout.LayoutParams(dp(26f), dp(26f)).apply { marginStart = dp(2f) },
+        )
+
+        scroll.addView(strip)
+        return scroll
+    }
+
+    private fun refreshIslandChrome() {
+        applyChromeVisibility()
+        if (!CaptionManager.isSessionActive) return
+        val live = CaptionManager.displayLine()
+        val (coverPath, _) = CaptionManager.resolvedBookVisual(live)
+        val title = live.bookTitle.ifBlank { t("语阅") }
+        val (surfaceCol, titleInkCol, _) = CaptionManager.clothToneColors(title)
+
+        coverFallbackBg?.setColor(surfaceCol)
+        coverFallbackTitle?.setTextColor(titleInkCol)
+        coverFallbackTitle?.text = title.take(2)
+        if (coverPath != loadedCoverPath) {
+            loadedCoverPath = coverPath
+            val gen = ++coverDecodeGen
+            if (coverPath.isNullOrBlank()) {
+                applyCoverBitmap(null)
+            } else {
+                val maxDim = dp(140f)
+                ioScope.launch {
+                    val decoded = decodeThumbnail(coverPath, maxDim = maxDim)
+                    mainHandler.post {
+                        if (gen != coverDecodeGen || rootFrame == null) {
+                            decoded?.recycle()
+                            return@post
+                        }
+                        applyCoverBitmap(decoded)
+                    }
+                }
+            }
+        } else {
+            val bmp = loadedCoverBitmap
+            if (bmp != null && !bmp.isRecycled) {
+                coverImageView?.setImageBitmap(bmp)
+                coverImageView?.visibility = View.VISIBLE
+                coverFallbackTitle?.visibility = View.GONE
+            } else {
+                coverImageView?.setImageDrawable(null)
+                coverImageView?.visibility = View.GONE
+                coverFallbackTitle?.visibility = View.VISIBLE
+            }
+        }
+
+        val headerStr = listOf(live.bookTitle, live.chapterTitle).filter { it.isNotBlank() }.joinToString(" · ")
+        islandHeaderTitleView?.text = headerStr.ifBlank { t("语阅伴听") }
+        islandMetaView?.text = buildIslandMetaLine(live)
+        islandSubView?.text = resolvedIslandSubLine(live)
+        updateIslandLyricSweep(CaptionManager.progress)
+
+        islandTickBar?.let { bar ->
+            bar.currentIndex = live.lineIndex
+            bar.totalLines = maxOf(1, live.totalLines)
+            bar.invalidate()
+        }
+        islandAudioSegBar?.let { bar ->
+            bar.chapterIndex = live.lineIndex
+            bar.chapterWeights = live.chapterWeights
+            bar.chapterProgress = live.chapterProgress
+            bar.invalidate()
+        }
+
+        val playing = CaptionManager.isSessionActive && CaptionManager.isPlaying
+        playBtn?.text = if (playing) "❚❚" else "▶"
+        speedBtn?.text = "${CaptionManager.rateLabel(CaptionManager.playbackRate)} ${if (islandSpeedStripOpen) "▾" else "▴"}"
+
+        mainHandler.removeCallbacks(islandEqRunnable)
+        updateIslandEqualizerBars()
+        if (playing) {
+            mainHandler.postDelayed(islandEqRunnable, 220L)
+        }
+    }
+
+    private fun buildIslandMetaLine(live: CaptionLiveLine): String {
+        val parts = mutableListOf<String>()
+        if (live.isUnpairedAudiobook) {
+            if (live.timeLabel.isNotBlank()) parts.add(live.timeLabel)
+            if (live.totalLines > 0) parts.add("${t("第")} ${live.lineIndex + 1} / ${live.totalLines} ${t("章")}")
+            val rem = live.remainingSeconds ?: 0
+            if (rem > 0) {
+                val m = rem / 60
+                val s = rem % 60
+                parts.add(String.format(Locale.US, "−%d:%02d", m, s))
+            }
+            return parts.joinToString(" · ").ifBlank { t("正在伴听") }
+        }
+        if (live.totalLines > 0) {
+            parts.add("${t("第")} ${live.lineIndex + 1} / ${live.totalLines} ${t("句")}")
+        } else if (live.seqLabel.isNotBlank()) {
+            parts.add(live.seqLabel)
+        }
+        val rem = live.remainingSeconds ?: 0
+        if (rem > 0) {
+            val mins = maxOf(1, kotlin.math.round(rem / 60.0).toInt())
+            parts.add("${t("还剩")} $mins ${t("分钟")}")
+        } else if (live.timeLabel.isNotBlank()) {
+            parts.add(live.timeLabel)
+        }
+        return parts.joinToString(" · ").ifBlank { t("正在朗读") }
+    }
+
+    private fun updateIslandLyricSweep(progress: Double) {
+        val tv = islandLyricView ?: return
+        val live = CaptionManager.displayLine()
+        val spans = CaptionManager.currentTokenSpans
+        val pal = resolveIslandBackdrop()
+        val accent = islandAccentColor(pal)
+        val unreadAlpha = (CaptionManager.settings.unreadOpacity.toInt().coerceIn(15, 88) * 255) / 100
+        val unreadCol = Color.argb(unreadAlpha, Color.red(pal.ink), Color.green(pal.ink), Color.blue(pal.ink))
+
+        if (spans.isEmpty() || CaptionManager.line.text != live.text) {
+            tv.text = live.text
+            tv.setTextColor(pal.ink)
+            return
+        }
+        val sb = SpannableStringBuilder()
+        for (sp in spans) {
+            val start = sb.length
+            sb.append(sp.text)
+            val col = when {
+                progress >= sp.endRatio - 0.001 -> pal.ink
+                progress > sp.startRatio -> accent
+                else -> unreadCol
+            }
+            sb.setSpan(ForegroundColorSpan(col), start, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        tv.text = sb
+    }
+
+    /** Pure-baseline horizontal segmented sentence tick bar (`.la .tk2` · clickable to seek · zero highlight dots). */
+    private class SentenceTickBarView(context: android.content.Context) : View(context) {
+        var currentIndex: Int = 0
+        var totalLines: Int = 1
+        var accentColor: Int = Color.rgb(159, 211, 174)
+        var doneColor: Int = Color.argb(220, 241, 240, 232)
+        var unreadColor: Int = Color.argb(60, 241, 240, 232)
+        var onSeekSentence: ((Int) -> Unit)? = null
+
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val rect = RectF()
+        private val maxTicks = 24
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+            val total = maxOf(1, totalLines)
+            val count = minOf(maxTicks, total)
+            val activeTick = if (total <= count) {
+                currentIndex.coerceIn(0, count - 1)
+            } else {
+                val ratio = currentIndex.coerceIn(0, total - 1).toDouble() / maxOf(1, total - 1)
+                kotlin.math.round(ratio * (count - 1)).toInt()
+            }
+            val density = resources.displayMetrics.density
+            val gap = 2f * density
+            val segW = maxOf(2f * density, (w - gap * maxOf(0, count - 1)) / count)
+            val midY = h * 0.5f
+            var x = 0f
+            for (i in 0 until count) {
+                val isCur = i == activeTick
+                val isDone = i < activeTick
+                val barH = (if (isCur) 8f else 3f) * density
+                val r = (if (isCur) 2.2f else 1.5f) * density
+                paint.color = when {
+                    isCur -> accentColor
+                    isDone -> doneColor
+                    else -> unreadColor
+                }
+                rect.set(x, midY - barH * 0.5f, x + segW, midY + barH * 0.5f)
+                canvas.drawRoundRect(rect, r, r, paint)
+                x += segW + gap
+            }
+        }
+
+        @SuppressLint("ClickableViewAccessibility")
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (event.actionMasked == MotionEvent.ACTION_UP && width > 0) {
+                val ratio = (event.x / width.toFloat()).coerceIn(0f, 1f)
+                val target = kotlin.math.round(ratio * maxOf(0, totalLines - 1)).toInt()
+                onSeekSentence?.invoke(target)
+                return true
+            }
+            return event.actionMasked == MotionEvent.ACTION_DOWN || super.onTouchEvent(event)
+        }
+    }
+
+    /** Baseline segmented chapter progress bar (`.v-ls-seg`) for unpaired raw audiobooks. */
+    private class AudiobookSegmentsView(context: android.content.Context) : View(context) {
+        var chapterIndex: Int = 0
+        var chapterWeights: List<Double> = emptyList()
+        var chapterProgress: Double = 0.0
+        var accentColor: Int = Color.rgb(159, 211, 174)
+        var doneColor: Int = Color.argb(115, 241, 240, 232)
+        var trackColor: Int = Color.argb(38, 241, 240, 232)
+        var onSeekChapter: ((Int) -> Unit)? = null
+
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val rect = RectF()
+        private val segBounds = mutableListOf<Triple<Float, Float, Int>>()
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            segBounds.clear()
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+            val weights = if (chapterWeights.isEmpty()) listOf(1.0) else chapterWeights
+            val total = weights.size
+            val cur = chapterIndex.coerceIn(0, total - 1)
+            val maxVis = 12
+            val startIdx = if (total <= maxVis) 0 else (cur - maxVis / 2).coerceIn(0, total - maxVis)
+            val endIdx = minOf(total, startIdx + maxVis)
+            val slice = weights.subList(startIdx, endIdx)
+            val sum = maxOf(1.0, slice.sum())
+            val density = resources.displayMetrics.density
+            val gap = 3f * density
+            val usableW = maxOf(16f, w - gap * maxOf(0, slice.size - 1))
+            var x = 0f
+            val midY = h * 0.5f
+            for (offset in slice.indices) {
+                val absIdx = startIdx + offset
+                val segW = maxOf(5f * density, (usableW * (slice[offset] / sum)).toFloat())
+                val segH = (if (absIdx == cur) 4.5f else 3f) * density
+                val r = segH * 0.5f
+                paint.color = trackColor
+                rect.set(x, midY - r, x + segW, midY + r)
+                canvas.drawRoundRect(rect, r, r, paint)
+                val fill = when {
+                    absIdx < cur -> 1.0f
+                    absIdx == cur -> chapterProgress.coerceIn(0.05, 1.0).toFloat()
+                    else -> 0.0f
+                }
+                if (fill > 0f) {
+                    paint.color = if (absIdx == cur) accentColor else doneColor
+                    rect.set(x, midY - r, x + segW * fill, midY + r)
+                    canvas.drawRoundRect(rect, r, r, paint)
+                }
+                segBounds.add(Triple(x, x + segW, absIdx))
+                x += segW + gap
+            }
+        }
+
+        @SuppressLint("ClickableViewAccessibility")
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (event.actionMasked == MotionEvent.ACTION_UP) {
+                val hit = segBounds.firstOrNull { (l, r, _) -> event.x in l..r }
+                if (hit != null) {
+                    onSeekChapter?.invoke(hit.third)
+                    return true
+                }
+            }
+            return event.actionMasked == MotionEvent.ACTION_DOWN || super.onTouchEvent(event)
+        }
     }
 }

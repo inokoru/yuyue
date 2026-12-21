@@ -1393,13 +1393,21 @@ struct PhoneTools: View {
                 NavigationLink {
                     PhoneWebSearchSettings(core: library.core)
                 } label: {
-                    let searchOff = (WebSearchPrefs.Placement(rawValue: searchPlacementRaw) ?? .off) == .off
+                    let searchOn = (WebSearchPrefs.Placement(rawValue: searchPlacementRaw) ?? .off) != .off
                     YYRow(
-                        String(localized: "搜索引擎"),
+                        title: String(localized: "搜索引擎"),
                         icon: "magnifyingglass",
-                        value: searchOff ? String(localized: "关") : String(localized: "已开启 \(searchCount) 个"),
+                        value: searchOn ? String(localized: "已开启 \(searchCount) 个") : nil,
                         chevron: true
-                    )
+                    ) {
+                        YYSwitch(
+                            isOn: Binding(
+                                get: { searchOn },
+                                set: { WebSearchPrefs.setEnabled($0) }
+                            ),
+                            label: String(localized: "搜索引擎")
+                        )
+                    }
                     .frame(minHeight: YYUI.s(38))
                 }
                 .buttonStyle(.plain)

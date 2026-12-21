@@ -550,7 +550,7 @@ features:
           - windows:Yuyue.Tests/ReaderBridgeContractTests.cs::ReaderBridgeContractTests
 
   - id: listening.desktop_caption
-    title: 桌面书词（17 款卡片悬浮动态排印、字样册字体、锁定穿透/鼠标避让、一键金句划线与跨端同步）
+    title: 桌面书词（17 款卡片悬浮动态排印、刘海/灵动岛形态与快捷倍速条、字样册字体、锁定穿透/鼠标避让与跨端同步）
     owner_layer: core+reader+native
     testing_ref: 二.1b
     platforms:
@@ -558,6 +558,7 @@ features:
         status: done
         tests:
           - rust:yuyue-core/src/caption.rs::caption_settings_sync_under_settings_part
+          - rust:yuyue-core/src/caption.rs::caption_island_params_normalize_and_sync_across_devices
           - rust:yuyue-core/src/caption.rs::token_timings_preserve_exact_text_and_weight_punctuation
           - reader:caption.spec.ts
           - apple:YuyueSnapshotTests/CaptionTests.swift::CaptionTests
@@ -565,18 +566,21 @@ features:
         status: done
         tests:
           - rust:yuyue-core/src/caption.rs::caption_settings_sync_under_settings_part
+          - rust:yuyue-core/src/caption.rs::caption_island_params_normalize_and_sync_across_devices
           - reader:caption.spec.ts
           - apple:YuyueSnapshotTests/CaptionTests.swift::CaptionTests
       android:
         status: done
         tests:
           - rust:yuyue-core/src/caption.rs::caption_settings_sync_under_settings_part
+          - rust:yuyue-core/src/caption.rs::caption_island_params_normalize_and_sync_across_devices
           - reader:caption.spec.ts
           - android:app/src/test/java/app/yuyue/caption/CaptionManagerTest.kt::CaptionManagerTest
       windows:
         status: done
         tests:
           - rust:yuyue-core/src/caption.rs::caption_settings_sync_under_settings_part
+          - rust:yuyue-core/src/caption.rs::caption_island_params_normalize_and_sync_across_devices
           - reader:caption.spec.ts
           - windows:Yuyue.Tests/DesktopCaptionTests.cs::DesktopCaptionTests
 
@@ -939,6 +943,41 @@ features:
           - windows:Yuyue.Tests/UpstreamParityTests.cs::CompanionClient_PersistsCachedModelsStarsRecentsAndInfersMakers
           - windows:Yuyue.Tests/CompanionAndCloudVoiceTests.cs::CompanionAndCloudVoiceTests
           - e2e:07-companion-voices-and-about.e2e.ts
+
+  - id: companion.chapter_summaries
+    title: 纸墨章首摘要与结构化要点（元信息行轻入口、折叠预览、本地复制、目录「摘要」页签与四端 CRDT 同步）
+    owner_layer: core+reader+native
+    testing_ref: 六.7
+    platforms:
+      mac:
+        status: done
+        tests:
+          - rust:yuyue-core/tests/companion_properties.rs::chapter_summaries_work_for_unread_chapters_sync_via_crdt_and_respect_companion_scope
+          - rust:yuyue-core/src/companion/summary.rs::clean_summary_preserves_structured_multiline_points
+          - reader:chapter-summary.spec.ts
+          - apple:YuyueSnapshotTests/BookCompanionRedesignTests.swift::ChapterSummaryPrefs global toggle hides chapter-top headnote while preserving saved summaries
+          - apple:YuyueSnapshotTests/BookCompanionRedesignTests.swift::ChapterSummaryController batch cancel and immediate restart keeps new batch active
+      ios:
+        status: done
+        tests:
+          - rust:yuyue-core/tests/companion_properties.rs::chapter_summaries_work_for_unread_chapters_sync_via_crdt_and_respect_companion_scope
+          - rust:yuyue-core/src/companion/summary.rs::clean_summary_preserves_structured_multiline_points
+          - reader:chapter-summary.spec.ts
+          - apple:YuyueSnapshotTests/BookCompanionRedesignTests.swift::ChapterSummaryPrefs global toggle hides chapter-top headnote while preserving saved summaries
+      android:
+        status: done
+        tests:
+          - rust:yuyue-core/tests/companion_properties.rs::chapter_summaries_work_for_unread_chapters_sync_via_crdt_and_respect_companion_scope
+          - rust:yuyue-core/src/companion/summary.rs::clean_summary_preserves_structured_multiline_points
+          - reader:chapter-summary.spec.ts
+          - android:app/src/test/java/app/yuyue/reader/ChapterSummariesTest.kt::ChapterSummariesTest
+      windows:
+        status: done
+        tests:
+          - rust:yuyue-core/tests/companion_properties.rs::chapter_summaries_work_for_unread_chapters_sync_via_crdt_and_respect_companion_scope
+          - rust:yuyue-core/src/companion/summary.rs::clean_summary_preserves_structured_multiline_points
+          - reader:chapter-summary.spec.ts
+          - windows:Yuyue.Tests/ReaderBridgeContractTests.cs::ChapterSummaryFormatStripsPrefixesAndExtractsLeadPreview
 
   - id: companion.notes_retrieval
     title: 书伴自动检索读者划线与想法（search_notes 工具、直连当前划线想法、防剧透围栏、隐私开关与 /notes 指令）

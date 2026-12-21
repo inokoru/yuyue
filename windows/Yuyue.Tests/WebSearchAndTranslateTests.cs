@@ -19,7 +19,7 @@ public sealed class WebSearchAndTranslateTests
     [Fact]
     public void MultiTranslateBatchCapabilitiesAndErrorFormatting()
     {
-        Assert.True(MultiTranslateClient.SupportsNativeBatch(TranslateProviderKind.MicrosoftEdge));
+        Assert.False(MultiTranslateClient.SupportsNativeBatch(TranslateProviderKind.MicrosoftEdge));
         Assert.True(MultiTranslateClient.SupportsNativeBatch(TranslateProviderKind.TencentTmt));
         Assert.True(MultiTranslateClient.SupportsNativeBatch(TranslateProviderKind.VolcengineMt));
         Assert.True(MultiTranslateClient.SupportsNativeBatch(TranslateProviderKind.DeepLFree));

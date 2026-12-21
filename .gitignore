@@ -53,6 +53,7 @@ android/keystore.properties
 /scripts/actor-server/
 /scripts/sound-lab/
 /scripts/drama-gold/
+/fixtures/books/
 
 # Windows
 windows/Yuyue/bin/

@@ -295,6 +295,50 @@ fn normalize_style_params(raw: &str) -> String {
                     }
                 }
             }
+            // Dynamic Island / Notch presentation settings (synced across all 4 platforms
+            // inside `styleParams` without altering the UniFFI `CaptionSettings` record ABI).
+            if let Some(val) = map.get("presentationMode").cloned() {
+                match val.as_str().map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+                    Some("island") => {
+                        map.insert("presentationMode".to_string(), Value::String("island".to_string()));
+                    }
+                    _ => {
+                        map.remove("presentationMode");
+                    }
+                }
+            }
+            if let Some(val) = map.get("islandShape").cloned() {
+                match val.as_str().map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+                    Some("floating") => {
+                        map.insert("islandShape".to_string(), Value::String("floating".to_string()));
+                    }
+                    _ => {
+                        map.remove("islandShape");
+                    }
+                }
+            }
+            if let Some(val) = map.get("islandCompact").cloned() {
+                match val.as_str().map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+                    Some("minimal") => {
+                        map.insert("islandCompact".to_string(), Value::String("minimal".to_string()));
+                    }
+                    _ => {
+                        map.remove("islandCompact");
+                    }
+                }
+            }
+            for bool_key in ["islandHoverExpand", "islandMaxDodge"] {
+                if let Some(val) = map.get(bool_key).cloned() {
+                    match val.as_bool() {
+                        Some(false) => {
+                            map.insert(bool_key.to_string(), Value::Bool(false));
+                        }
+                        _ => {
+                            map.remove(bool_key);
+                        }
+                    }
+                }
+            }
             serde_json::to_string(&Value::Object(map)).unwrap_or_else(|_| "{}".to_string())
         }
         _ => "{}".to_string(),
@@ -874,5 +918,36 @@ mod tests {
 
         let refs = crate::paper::referenced_paper_images(&lock(&core.store)).unwrap();
         assert!(refs.contains(&file), "caption bgImage must be retained by sync & snapshots");
+    }
+
+    #[test]
+    fn caption_island_params_normalize_and_sync_across_devices() {
+        let d1 = TempDir::new();
+        let d2 = TempDir::new();
+        let a = YuyueCore::open(d1.path().to_string_lossy().into_owned(), "mac".into(), "macOS".into()).unwrap();
+        let b = YuyueCore::open(d2.path().to_string_lossy().into_owned(), "win".into(), "Windows".into()).unwrap();
+
+        // Invalid or default island params strip cleanly back to `{}`.
+        let mut bad = a.caption_settings().unwrap();
+        bad.style_params_json = r#"{"presentationMode":"card","islandShape":"weird","islandCompact":"lyrics","islandHoverExpand":true,"islandMaxDodge":"nope"}"#.into();
+        a.set_caption_settings(bad).unwrap();
+        assert_eq!(a.caption_settings().unwrap().style_params_json, "{}");
+
+        // Non-default island settings normalize cleanly and sync across devices.
+        let mut ok = a.caption_settings().unwrap();
+        ok.style_params_json = r#"{"presentationMode":" ISLAND ","islandShape":"floating","islandCompact":"minimal","islandHoverExpand":false,"islandMaxDodge":false}"#.into();
+        a.set_caption_settings(ok).unwrap();
+
+        let vb = b.sync_version().unwrap();
+        let delta = a.export_changes(vb).unwrap();
+        b.import_changes(delta).unwrap();
+
+        let got = b.caption_settings().unwrap();
+        let parsed: Value = serde_json::from_str(&got.style_params_json).unwrap();
+        assert_eq!(parsed["presentationMode"], "island");
+        assert_eq!(parsed["islandShape"], "floating");
+        assert_eq!(parsed["islandCompact"], "minimal");
+        assert_eq!(parsed["islandHoverExpand"], false);
+        assert_eq!(parsed["islandMaxDodge"], false);
     }
 }

@@ -542,6 +542,10 @@ struct WordLookup: Equatable {
     /// The imported MDict dictionary it came from, and its whole entry (完整释义).
     var dictionary: String?
     var html: String?
+    /// BCP-47 language tag when tapped inside a rendered `<yy-tr lang="...">` translation block.
+    var lang: String?
+
+    var isTranslation: Bool { start.tr != nil }
 
     /// What goes into the 生词本: the dictionary's headword, or the word as clicked, lower-cased
     /// unless it looks like a name.
@@ -567,7 +571,7 @@ struct WordLookup: Equatable {
         hasLink: Bool,
         hasMark: Bool
     ) -> TapAction {
-        guard let word = tappedWord, isForeign, !hasLink else {
+        guard let word = tappedWord, (isForeign || word.isTranslation), !hasLink else {
             return .dismiss
         }
         _ = hasMark
@@ -975,6 +979,22 @@ nonisolated enum ParagraphTranslation {
         }
     }
 
+    static func systemPrompt(forLangCode code: String, label: String) -> String {
+        switch code {
+        case "zh-baihua":
+            return Target.zhModern.systemPrompt
+        case "zh-Hans":
+            return "把下面按编号排列的原文逐段准确、自然地译为简体中文。严格保留每段开头的 [编号] 标记，每段译文对应一个编号，不要遗漏、合并或输出额外说明。"
+        case "zh-Hant":
+            return "把下面按编号排列的原文逐段准确、自然地译为繁體中文。严格保留每段开头的 [编号] 标记，每段译文对应一个编号，不要遗漏、合并或输出额外说明。"
+        case "en":
+            return Target.en.systemPrompt
+        default:
+            let targetName = label.isEmpty ? code : label
+            return "把下面按编号排列的原文逐段准确、自然地译为\(targetName)。严格保留每段开头的 [编号] 标记，每段译文对应一个编号，不要遗漏、合并或输出额外说明。"
+        }
+    }
+
     static func target(texts: [String], bookLanguage: String?, uiChinese: Bool) -> Target {
         let prefix = bookLanguage?.lowercased().split(whereSeparator: { $0 == "-" || $0 == "_" }).first.map(String.init) ?? ""
         let sample = texts.prefix(8).joined()
@@ -1110,12 +1130,50 @@ extension ReaderModel {
     func setUpForeign() {
         guard detail?.summary.format != .pdf else { return }
         if let language = detail?.summary.language, isForeign { translator.source = Locale.Language(identifier: language) }
-        pager.translator = { [weak self] section, texts in
+        pager.translator = { [weak self] section, texts, onProgress in
             guard let self else { return ([], "zh-Hans") }
-            return await self.translateParagraphs(section: section, texts: texts)
+            return await self.translateParagraphs(section: section, texts: texts, onProgress: onProgress)
+        }
+        pager.onTranslateStart = { [weak self] section in
+            guard let self else { return }
+            let resolved = self.resolvedBilingualTarget()
+            let preferred = TranslatePrefs.bilingualEngine
+            let providers = MultiEngineTranslator.enabledProviders(core: self.core)
+            let initialEngine: String = if resolved.isBaihua || preferred == "companion_ai" {
+                String(localized: "书伴 AI")
+            } else if let chosen = providers.first(where: { $0.id == preferred }) {
+                chosen.name
+            } else if let first = providers.first {
+                first.name
+            } else {
+                String(localized: "书伴 AI")
+            }
+            self.translateProgress = TranslateProgress(
+                section: section,
+                targetLabel: resolved.activeLabel,
+                engineName: initialEngine,
+                completed: 0,
+                total: 0,
+                fallbackFrom: nil
+            )
+        }
+        pager.onTranslateFinish = { [weak self] section in
+            guard let self else { return }
+            if self.translateProgress?.section == section {
+                self.translateProgress = nil
+            }
+        }
+        pager.onTranslateEmpty = { [weak self] section in
+            guard let self else { return }
+            if self.translateProgress?.section == section {
+                self.translateProgress = nil
+            }
+            let msg = String(localized: "当前页暂无可翻译的正文")
+            self.show(Library.Toast(icon: "exclamationmark.circle", title: msg, detail: ""))
         }
         pager.onTranslateFailed = { [weak self] in
             guard let self else { return }
+            self.translateProgress = nil
             self.setTranslateShown(false)
             let fallback: String
             #if os(macOS)
@@ -1128,11 +1186,12 @@ extension ReaderModel {
                 : String(localized: "请先在「我的 › 书伴」中配置模型，或在「译」菜单切换翻译引擎")
             #endif
             let msg = self.translator.failure ?? fallback
-            self.translateNotice = msg
-            if !self.moreSheetOpen {
-                self.show(Library.Toast(icon: "exclamationmark.circle", title: msg, detail: ""))
-            }
+            self.show(Library.Toast(icon: "exclamationmark.circle", title: msg, detail: ""))
         }
+        // Restore per-book target translation language override (default `"auto"`).
+        let savedTarget = (UserDefaults.standard.string(forKey: translateTargetLangKey) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        translateTargetLang = savedTarget.isEmpty ? "auto" : savedTarget
         // 译 left on last time comes back whenever a free provider or Companion AI is ready.
         let savedMode: TranslateMode? = UserDefaults.standard.string(forKey: translateModeKey)
             .flatMap(TranslateMode.init(rawValue:))
@@ -1144,6 +1203,7 @@ extension ReaderModel {
                 setTranslateMode(savedMode)
             }
         }
+        loadVocab()
         guard isForeign else { return }
         pager.lookup = true
         let core = core, bookID = bookID
@@ -1156,7 +1216,7 @@ extension ReaderModel {
                 return await Self.fetchGlosses(core: core, bookID: bookID, section: section, level: level, vocabOnly: vocabOnly)
             }
         }
-        loadVocab()
+        pager.refreshGlosses()
     }
 
     @concurrent nonisolated private static func fetchGlosses(
@@ -1170,6 +1230,18 @@ extension ReaderModel {
         return list.map { ["form": $0.form, "gloss": $0.gloss] }
     }
 
+    /// Resolved per-book bilingual translation target, shared by the reader toolbar menu,
+    /// iOS More sheet, `translateParagraphs`, and Desktop Book-Lyrics cache warmup.
+    struct ResolvedBilingualTarget: Equatable {
+        let langCode: String
+        let cacheTag: String
+        let isBaihua: Bool
+        let isExplicitOverride: Bool
+        let defaultLabel: String
+        let activeLabel: String
+        let headerTitle: String
+    }
+
     /// Resolves the secondary MT target language used when translating Chinese books with a machine-translation engine.
     func chineseMtTargetLang() -> String {
         let secondary = TranslateLanguageHelper.loadPrefs(core: core).secondaryTarget
@@ -1180,7 +1252,85 @@ extension ReaderModel {
         return secondary
     }
 
-    private func translateParagraphs(section: UInt32, texts: [String]) async -> (texts: [String?], lang: String) {
+    func resolvedBilingualTarget(sampleTexts: [String] = []) -> ResolvedBilingualTarget {
+        let langs = translateSupportedLanguages()
+        let uiChinese = (Bundle.main.preferredLocalizations.first ?? "zh").hasPrefix("zh")
+        let target = ParagraphTranslation.target(
+            texts: sampleTexts,
+            bookLanguage: detail?.summary.language,
+            uiChinese: uiChinese
+        )
+        let preferred = TranslatePrefs.bilingualEngine
+        let providers = MultiEngineTranslator.enabledProviders(core: core)
+        let aiReady = CompanionConfig.current.isReady
+        let chosenProvider = providers.first(where: { $0.id == preferred })
+
+        // Smart default when `translateTargetLang == "auto"`
+        let defaultUseChineseMt = target == .zhModern
+            && preferred != "companion_ai"
+            && (chosenProvider != nil || (!aiReady && !providers.isEmpty))
+        let defaultIsBaihua = (target == .zhModern) && !defaultUseChineseMt
+        let defaultLangCode = defaultUseChineseMt ? chineseMtTargetLang() : target.htmlLang
+        let defaultCacheTag = defaultUseChineseMt ? "mt-\(defaultLangCode)" : target.cacheTag
+        let defaultLabel: String = defaultIsBaihua
+            ? String(localized: "现代白话文")
+            : TranslateLanguageHelper.label(for: defaultLangCode, in: langs)
+
+        let rawOverride = translateTargetLang.trimmingCharacters(in: .whitespacesAndNewlines)
+        let bookPrefix = isForeign ? String(localized: "外文书籍") : String(localized: "中文书籍")
+
+        if rawOverride == "zh-baihua" {
+            let baihuaLabel = String(localized: "现代白话文")
+            return ResolvedBilingualTarget(
+                langCode: "zh-Hans",
+                cacheTag: "zh-baihua",
+                isBaihua: true,
+                isExplicitOverride: true,
+                defaultLabel: defaultLabel,
+                activeLabel: baihuaLabel,
+                headerTitle: String(localized: "中文书籍 · 书伴 AI 白话译解")
+            )
+        }
+
+        if !rawOverride.isEmpty && rawOverride != "auto" {
+            let label = TranslateLanguageHelper.label(for: rawOverride, in: langs)
+            let cacheTag = (!defaultIsBaihua && rawOverride == defaultLangCode)
+                ? defaultCacheTag
+                : "mt-\(rawOverride)"
+            return ResolvedBilingualTarget(
+                langCode: rawOverride,
+                cacheTag: cacheTag,
+                isBaihua: false,
+                isExplicitOverride: true,
+                defaultLabel: defaultLabel,
+                activeLabel: label,
+                headerTitle: isForeign
+                    ? String(localized: "外文书籍 · 译为 \(label)")
+                    : String(localized: "中文书籍 · 译为 \(label)")
+            )
+        }
+
+        let header: String = if defaultIsBaihua {
+            String(localized: "中文书籍 · 书伴 AI 白话译解")
+        } else {
+            "\(bookPrefix) · \(String(localized: "译为 \(defaultLabel)"))"
+        }
+        return ResolvedBilingualTarget(
+            langCode: defaultLangCode,
+            cacheTag: defaultCacheTag,
+            isBaihua: defaultIsBaihua,
+            isExplicitOverride: false,
+            defaultLabel: defaultLabel,
+            activeLabel: defaultLabel,
+            headerTitle: header
+        )
+    }
+
+    private func translateParagraphs(
+        section: UInt32,
+        texts: [String],
+        onProgress: (([String?], String) -> Void)? = nil
+    ) async -> (texts: [String?], lang: String) {
         guard !texts.isEmpty else { return ([], "zh-Hans") }
         let uiChinese = (Bundle.main.preferredLocalizations.first ?? "zh").hasPrefix("zh")
         let target = ParagraphTranslation.target(texts: texts, bookLanguage: detail?.summary.language, uiChinese: uiChinese)
@@ -1189,13 +1339,13 @@ extension ReaderModel {
         let config = CompanionConfig.current
         let chosenProvider = providers.first(where: { $0.id == preferred })
 
-        // On Chinese books: Companion AI (when explicitly chosen, or in "auto" when ready) performs 文言译白话;
-        // an explicit MT engine (or "auto" without Companion AI) translates to the user's secondary target language (default English).
-        let useChineseMt = target == .zhModern
-            && preferred != "companion_ai"
-            && (chosenProvider != nil || (!config.isReady && !providers.isEmpty))
-        let effectiveLang = useChineseMt ? chineseMtTargetLang() : target.htmlLang
-        let effectiveCacheTag = useChineseMt ? "mt-\(effectiveLang)" : target.cacheTag
+        let resolved = resolvedBilingualTarget(sampleTexts: texts)
+        let effectiveLang = resolved.langCode
+        let effectiveCacheTag = resolved.cacheTag
+        let aiSystemPrompt = ParagraphTranslation.systemPrompt(
+            forLangCode: resolved.isBaihua ? "zh-baihua" : effectiveLang,
+            label: resolved.activeLabel
+        )
 
         let suffix = MultiEngineTranslator.cacheSuffix(for: preferred)
         let cacheURL = ParagraphTranslation.cacheFile(
@@ -1207,29 +1357,55 @@ extension ReaderModel {
             cacheTagOverride: effectiveCacheTag
         )
         var cache = await ParagraphTranslation.loadCache(at: cacheURL)
+        func emitProgress() {
+            let partial = texts.map { cache[$0.trimmingCharacters(in: .whitespacesAndNewlines)] }
+            if partial.contains(where: { $0 != nil }) {
+                onProgress?(partial, effectiveLang)
+            }
+        }
         if !cache.isEmpty {
             cachedSectionTranslations[section] = cache
+            emitProgress()
         }
-        var seen = Set<String>()
-        let missing = texts.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty && cache[$0] == nil && seen.insert($0).inserted }
+        var seenAll = Set<String>()
+        let uniqueAll = texts.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && seenAll.insert($0).inserted }
+        let missing = uniqueAll.filter { cache[$0] == nil }
 
         if missing.isEmpty {
             translator.noteFailure(nil)
-            translateNotice = nil
+            if translateProgress?.section == section { translateProgress = nil }
             return (texts.map { cache[$0.trimmingCharacters(in: .whitespacesAndNewlines)] }, effectiveLang)
         }
 
+        let totalUnique = uniqueAll.count
+        var failedEngineName: String?
+        func publishProgress(engineName: String, fallbackFrom: String?) {
+            guard !Task.isCancelled, translateMode != .off else { return }
+            let doneCount = uniqueAll.reduce(0) { $0 + (cache[$1] != nil ? 1 : 0) }
+            translateProgress = TranslateProgress(
+                section: section,
+                targetLabel: resolved.activeLabel,
+                engineName: engineName,
+                completed: doneCount,
+                total: totalUnique,
+                fallbackFrom: fallbackFrom
+            )
+        }
+
         var lastError: String?
+        let aiEngineLabel = String(localized: "书伴 AI")
 
         func runCompanionAI() async -> Bool {
             guard config.isReady else { return false }
+            let fallback = failedEngineName
+            publishProgress(engineName: aiEngineLabel, fallbackFrom: fallback)
             var wroteAny = false
             for batch in ParagraphTranslation.batches(of: missing) {
                 if Task.isCancelled { break }
                 let prompt = batch.enumerated().map { "[\($0.offset + 1)] \($0.element)" }.joined(separator: "\n\n")
                 do {
-                    let raw = try await Companion.answer(config, system: target.systemPrompt, prompt: prompt, maxTokens: 2048, fast: true, source: .companion)
+                    let raw = try await Companion.answer(config, system: aiSystemPrompt, prompt: prompt, maxTokens: 2048, fast: true, source: .companion)
                     let parsed = ParagraphTranslation.parseNumbered(raw, count: batch.count)
                     var wrote = false
                     for (src, dst) in zip(batch, parsed) {
@@ -1241,6 +1417,8 @@ extension ReaderModel {
                     }
                     if wrote {
                         cachedSectionTranslations[section] = cache
+                        publishProgress(engineName: aiEngineLabel, fallbackFrom: nil)
+                        emitProgress()
                         await ParagraphTranslation.saveCache(cache, to: cacheURL)
                     }
                 } catch {
@@ -1254,7 +1432,30 @@ extension ReaderModel {
         func runProviders(_ list: [TranslateProviderConfig]) async -> Bool {
             for provider in list {
                 if Task.isCancelled { return false }
-                let (results, err) = await MultiEngineTranslator.translateBatch(provider: provider, texts: missing, targetLang: effectiveLang)
+                let fallback = failedEngineName
+                publishProgress(engineName: provider.name, fallbackFrom: fallback)
+                let (results, err) = await MultiEngineTranslator.translateBatch(
+                    provider: provider,
+                    texts: missing,
+                    targetLang: effectiveLang,
+                    onBatch: { partial in
+                        guard !Task.isCancelled else { return }
+                        var batchWrote = false
+                        for (src, dst) in zip(missing, partial) {
+                            if let dst, !dst.isEmpty, cache[src] != dst {
+                                cache[src] = dst
+                                batchWrote = true
+                            }
+                        }
+                        if batchWrote {
+                            self.cachedSectionTranslations[section] = cache
+                            publishProgress(engineName: provider.name, fallbackFrom: nil)
+                            emitProgress()
+                            let snap = cache
+                            Task { await ParagraphTranslation.saveCache(snap, to: cacheURL) }
+                        }
+                    }
+                )
                 var wrote = false
                 for (src, dst) in zip(missing, results) {
                     if let dst, !dst.isEmpty {
@@ -1264,16 +1465,27 @@ extension ReaderModel {
                 }
                 if wrote {
                     cachedSectionTranslations[section] = cache
+                    publishProgress(engineName: provider.name, fallbackFrom: nil)
                     await ParagraphTranslation.saveCache(cache, to: cacheURL)
                     return true
                 }
+                failedEngineName = provider.name
                 if let err { lastError = "\(provider.name)：\(err)" }
             }
             return false
         }
 
         var succeeded = false
-        if preferred == "companion_ai" {
+        if resolved.isBaihua {
+            succeeded = await runCompanionAI()
+            if !succeeded && !config.isReady {
+                #if os(macOS)
+                lastError = String(localized: "请先在「设置 · 书伴」中配置模型")
+                #else
+                lastError = String(localized: "请先在「我的 › 书伴」中配置模型")
+                #endif
+            }
+        } else if preferred == "companion_ai" {
             succeeded = await runCompanionAI()
             if !succeeded && !config.isReady {
                 #if os(macOS)
@@ -1284,31 +1496,23 @@ extension ReaderModel {
             }
         } else if let chosen = chosenProvider {
             succeeded = await runProviders([chosen])
-        } else if useChineseMt {
-            succeeded = await runProviders(providers)
         } else {
-            // Auto mode: Chinese literary (文言译白话) uses Companion AI when configured; foreign books use enabled providers in user order, then Companion AI.
-            if target == .zhModern {
+            succeeded = await runProviders(providers)
+            if !succeeded && config.isReady {
                 succeeded = await runCompanionAI()
-                if !succeeded && !config.isReady {
-                    #if os(macOS)
-                    lastError = String(localized: "请先在「设置 · 工具」中启用翻译引擎，或配置书伴模型")
-                    #else
-                    lastError = String(localized: "请先在「我的 › 工具」中启用翻译引擎，或配置书伴模型")
-                    #endif
-                }
-            } else {
-                succeeded = await runProviders(providers)
-                if !succeeded && config.isReady {
-                    succeeded = await runCompanionAI()
-                }
+            }
+            if !succeeded && providers.isEmpty && !config.isReady {
+                #if os(macOS)
+                lastError = String(localized: "请先在「设置 · 工具」中启用翻译引擎，或配置书伴模型")
+                #else
+                lastError = String(localized: "请先在「我的 › 工具」中启用翻译引擎，或配置书伴模型")
+                #endif
             }
         }
 
         let mapped = texts.map { cache[$0.trimmingCharacters(in: .whitespacesAndNewlines)] }
         if mapped.contains(where: { $0 != nil }) {
             translator.noteFailure(nil)
-            translateNotice = nil
             return (mapped, effectiveLang)
         }
         translator.noteFailure(lastError ?? translator.failure)
@@ -1316,13 +1520,14 @@ extension ReaderModel {
     }
 
     private var translateModeKey: String { "translateMode.\(bookID)" }
+    private var translateTargetLangKey: String { "translateTargetLang.\(bookID)" }
 
     /// 生词本 words still being learned, for the dotted line.
     func loadVocab() {
-        guard isForeign else { return }
         let words = (try? core.words()) ?? []
-        pager.setVocab(ForeignPrefs.marks ? words.filter { !$0.known }.map(\.word) : [])
-        pager.refreshGlosses()
+        let shouldMark = ForeignPrefs.marks && (isForeign || translateMode != .off)
+        pager.setVocab(shouldMark ? words.filter { !$0.known }.map(\.word) : [])
+        if isForeign { pager.refreshGlosses() }
         let here = words.filter { $0.book == bookID }.sorted { ($0.section, $0.sentence) < ($1.section, $1.sentence) }
         if here != bookWords { bookWords = here }
     }
@@ -1335,24 +1540,49 @@ extension ReaderModel {
             #else
             let msg = String(localized: "请先在「我的 › 工具」中启用翻译引擎，或配置书伴模型")
             #endif
-            translateNotice = msg
-            if !moreSheetOpen {
-                show(Library.Toast(icon: "exclamationmark.circle", title: msg, detail: ""))
-            }
+            show(Library.Toast(icon: "exclamationmark.circle", title: msg, detail: ""))
             return
         }
-        translateNotice = nil
+        if mode == .off { translateProgress = nil }
         translateMode = mode
         if mode != .off { lastActiveTranslateMode = mode }
+        if mode == .off, lookup?.isTranslation == true { closeLookup() }
         UserDefaults.standard.set(mode.rawValue, forKey: translateModeKey)
         pager.setTranslating(mode != .off, only: mode == .only)
+        loadVocab()
     }
 
-    /// 切换整页双语翻译引擎后立即刷新当前章节译文。
+    /// 切换整页双语翻译引擎后立即刷新当前章节译文；若当前在原文态则自动开启译文。
     func selectBilingualEngine(_ engineID: String) {
         TranslatePrefs.bilingualEngine = engineID
-        translateNotice = nil
-        guard translateMode != .off else { return }
+        translateProgress = nil
+        cachedSectionTranslations.removeAll()
+        warmedTranslationSections.removeAll()
+        if lookup?.isTranslation == true { closeLookup() }
+        pager.clearTranslations()
+        if translateMode == .off {
+            setTranslateMode(lastActiveTranslateMode == .off ? .bilingual : lastActiveTranslateMode)
+            return
+        }
+        pager.setTranslating(false, only: false)
+        pager.setTranslating(true, only: translateMode == .only)
+    }
+
+    /// 切换本书的目标翻译语言（`"auto"` / `"zh-baihua"` / ISO 语言码）并立即刷新当前章节译文；若当前在原文态则自动开启译文。
+    func selectTranslateTargetLang(_ code: String) {
+        let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalized = trimmed.isEmpty ? "auto" : trimmed
+        translateTargetLang = normalized
+        UserDefaults.standard.set(normalized, forKey: translateTargetLangKey)
+        translateProgress = nil
+        cachedSectionTranslations.removeAll()
+        warmedTranslationSections.removeAll()
+        if lookup?.isTranslation == true { closeLookup() }
+        pager.clearTranslations()
+        if translateMode == .off {
+            setTranslateMode(lastActiveTranslateMode == .off ? .bilingual : lastActiveTranslateMode)
+            return
+        }
         pager.setTranslating(false, only: false)
         pager.setTranslating(true, only: translateMode == .only)
     }
@@ -1378,6 +1608,7 @@ extension ReaderModel {
                            definition: definition)
         l.dictionary = entry?.dictionary
         l.html = entry?.html
+        l.lang = word.lang
         #if os(iOS)
         if let short = pager.displayedGloss(for: word.text, section: section) {
             l.readingGloss = ReadingGlosses.expanded(word.text, short: short)
@@ -1388,12 +1619,15 @@ extension ReaderModel {
         fullDefinitionShown = l.html != nil && ForeignPrefs.expandsDefinition
         lookup = l
         pager.setLooking(section: section, start: word.start, end: word.end)
-        if !quiet, ForeignPrefs.speaks { say(word.text) }
+        if !quiet, ForeignPrefs.speaks { say(word.text, language: word.lang) }
         if definition == nil {
             let lookupID = l.id
+            let trimmedLang = word.lang?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let sourceLang = trimmedLang.flatMap { $0.isEmpty ? nil : Locale.Language(identifier: $0) }
             Task {
-                guard await translator.installed() else { return }
-                let gloss = await translator.translate([word.text]).first ?? nil
+                let effectiveSource = sourceLang ?? translator.source
+                guard await Translator.pairStatus(from: effectiveSource, to: Translator.target) == .installed else { return }
+                let gloss = await translator.translate([word.text], source: effectiveSource, target: Translator.target).first ?? nil
                 if lookup?.id == lookupID { lookup?.gloss = gloss }
             }
         }
@@ -1416,12 +1650,13 @@ extension ReaderModel {
                 y: Double(selection.rect.minY),
                 width: Double(selection.rect.width),
                 height: Double(selection.rect.height)
-            )
+            ),
+            lang: nil
         )
         look(up: word)
     }
 
-    /// Looks up a highlight's text in the dictionary card.
+    /// Looks up a highlight's text (or its tapped word when available) in the dictionary card.
     func lookUp(mark: Mark, anchorRect: CGRect) {
         guard let query = WordLookup.query(fromSelection: mark.text) else { return }
         let s = Int(mark.start.sentence)
@@ -1439,7 +1674,8 @@ extension ReaderModel {
                 y: Double(anchorRect.minY),
                 width: Double(anchorRect.width),
                 height: Double(anchorRect.height)
-            )
+            ),
+            lang: nil
         )
         look(up: word)
     }
@@ -1461,9 +1697,11 @@ extension ReaderModel {
         pager.clearLooking()
     }
 
-    /// The word, read in the book's language using the configured lookup voice.
-    func say(_ text: String) {
-        ForeignWordVoice.speak(text, language: detail?.summary.language, onError: { [weak self] msg in
+    /// The word, read in the word's language (from `<yy-tr lang>` when translated) or the book's foreign language.
+    func say(_ text: String, language: String? = nil) {
+        let trimmed = language?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let targetLang: String? = (trimmed?.isEmpty == false) ? trimmed : (isForeign ? detail?.summary.language : "en")
+        ForeignWordVoice.speak(text, language: targetLang, onError: { [weak self] msg in
             self?.show(Library.Toast(icon: "exclamationmark.circle", title: msg, detail: ""))
         })
     }

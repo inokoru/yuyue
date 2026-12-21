@@ -670,6 +670,50 @@ enum CaptionChromePalette {
     ]
 }
 
+// MARK: - Presentation Mode & Dynamic Island Settings (Synced in `styleParamsJson`)
+
+enum CaptionPresentationMode: String, CaseIterable, Identifiable, Sendable {
+    case card
+    case island
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .card: String(localized: "浮卡")
+        case .island: String(localized: "灵动岛")
+        }
+    }
+}
+
+enum CaptionIslandShape: String, CaseIterable, Identifiable, Sendable {
+    case notch
+    case floating
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .notch: String(localized: "贴合刘海")
+        case .floating: String(localized: "悬浮胶囊")
+        }
+    }
+}
+
+enum CaptionIslandCompactMode: String, CaseIterable, Identifiable, Sendable {
+    case lyrics
+    case minimal
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .lyrics: String(localized: "单行书词")
+        case .minimal: String(localized: "仅封面与声波")
+        }
+    }
+}
+
 // MARK: - Live Audio Source Descriptor
 
 enum CaptionSourceKind: String {
@@ -695,6 +739,11 @@ struct CaptionLiveLine: Equatable {
     var timeLabel: String = ""
     var seqLabel: String = ""
     var lineIndex: Int = 0
+    var totalLines: Int = 0
+    var remainingSeconds: Int? = nil
+    var isUnpairedAudiobook: Bool = false
+    var chapterWeights: [Double] = []
+    var chapterProgress: Double = 0
 }
 
 /// Deterministic literary cloth-bound hardcover tones shared by macOS card and iOS PiP
@@ -841,11 +890,33 @@ final class CaptionEngine {
     private static let backdropKey = "caption.local.backdrop"
     private static let backdropOpacityKey = "caption.local.backdropOpacity"
 
-    var xRatio: Double = UserDefaults.standard.object(forKey: CaptionEngine.xRatioKey) as? Double ?? 0.5 {
-        didSet { UserDefaults.standard.set(xRatio, forKey: Self.xRatioKey) }
+    @ObservationIgnored private var _xRatio: Double = UserDefaults.standard.object(forKey: CaptionEngine.xRatioKey) as? Double ?? 0.5
+    @ObservationIgnored private var _yRatio: Double = UserDefaults.standard.object(forKey: CaptionEngine.yRatioKey) as? Double ?? 0.78
+    var xRatio: Double {
+        get { _xRatio }
+        set {
+            _xRatio = newValue
+            UserDefaults.standard.set(newValue, forKey: Self.xRatioKey)
+        }
     }
-    var yRatio: Double = UserDefaults.standard.object(forKey: CaptionEngine.yRatioKey) as? Double ?? 0.78 {
-        didSet { UserDefaults.standard.set(yRatio, forKey: Self.yRatioKey) }
+    var yRatio: Double {
+        get { _yRatio }
+        set {
+            _yRatio = newValue
+            UserDefaults.standard.set(newValue, forKey: Self.yRatioKey)
+        }
+    }
+
+    /// Updates floating panel anchor ratios in memory during drag without hammering UserDefaults.
+    func setPositionTransient(x: Double, y: Double) {
+        _xRatio = x
+        _yRatio = y
+    }
+
+    /// Flushes the current anchor ratios to UserDefaults once drag finishes.
+    func persistPosition() {
+        UserDefaults.standard.set(_xRatio, forKey: Self.xRatioKey)
+        UserDefaults.standard.set(_yRatio, forKey: Self.yRatioKey)
     }
     var locked: Bool = UserDefaults.standard.bool(forKey: CaptionEngine.lockedKey) {
         didSet {
@@ -881,8 +952,6 @@ final class CaptionEngine {
                 return
             }
             UserDefaults.standard.set(clamped, forKey: Self.backdropOpacityKey)
-            stateRevision &+= 1
-            onLineOrSettingsChanged?(false)
         }
     }
 
@@ -925,6 +994,7 @@ final class CaptionEngine {
     @ObservationIgnored var onMarkHeard: (() -> Void)?
     @ObservationIgnored var onJumpToSource: (() -> Void)?
     @ObservationIgnored var onChangeRate: ((Double) -> Void)?
+    @ObservationIgnored var onSeekLine: ((Int) -> Void)?
     // Navigation, headless book switching, and book-picker callbacks
     @ObservationIgnored var onPlayBook: ((String, Bool) -> Bool)?
     @ObservationIgnored var onRequestBookPicker: (() -> Void)?
@@ -939,13 +1009,37 @@ final class CaptionEngine {
     func openCaptionSettings() {
         pendingOpenSettings = true
         UserDefaults.standard.set(SettingsPage.tools.rawValue, forKey: "settings.page")
-        if let open = MacMenuBar.openSettings {
+        NSRunningApplication.current.activate(options: [.activateAllWindows])
+        NSApp.activate()
+        let existingSettings = NSApp.windows.first { win in
+            let id = win.identifier?.rawValue ?? ""
+            return id.localizedCaseInsensitiveContains("settings")
+                || win.title == String(localized: "设置")
+                || win.title == "Settings"
+        }
+        if let existingSettings {
+            if existingSettings.isMiniaturized { existingSettings.deminiaturize(nil) }
+            existingSettings.makeKeyAndOrderFront(nil)
+            existingSettings.orderFrontRegardless()
+        } else if let open = MacMenuBar.openSettings {
             open()
         } else {
             NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
         }
         NotificationCenter.default.post(name: .openCaptionSettings, object: nil)
-        NSApp.activate(ignoringOtherApps: true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+            NSRunningApplication.current.activate(options: [.activateAllWindows])
+            NSApp.activate()
+            if let win = NSApp.windows.first(where: {
+                let id = $0.identifier?.rawValue ?? ""
+                return id.localizedCaseInsensitiveContains("settings")
+                    || $0.title == String(localized: "设置")
+                    || $0.title == "Settings"
+            }) {
+                if win.isMiniaturized { win.deminiaturize(nil) }
+                win.makeKeyAndOrderFront(nil)
+            }
+        }
     }
 
     func consumePendingOpenSettings() -> Bool {
@@ -1021,6 +1115,7 @@ final class CaptionEngine {
         MacCaptionPanelController.shared.attach(engine: self)
         #elseif os(iOS)
         IOSCaptionPiPController.shared.attach(engine: self)
+        IOSLiveActivityController.shared.attach(engine: self)
         #endif
     }
 
@@ -1227,11 +1322,15 @@ final class CaptionEngine {
         stateRevision &+= 1
         onLineOrSettingsChanged?(false)
         syncOverlayVisibility()
+        #if os(iOS)
+        IOSLiveActivityController.shared.syncFromEngine(self)
+        #endif
         pulseSaved()
     }
 
     private static let customBackdropParamKeys: [String] = [
-        "bgColor", "bgImage", "bgImageMode", "bgImageOpacity", "bgTextTheme"
+        "bgColor", "bgImage", "bgImageMode", "bgImageOpacity", "bgTextTheme",
+        "presentationMode", "islandShape", "islandCompact", "islandHoverExpand", "islandMaxDodge",
     ]
 
     private func preservedBackdropParams() -> [String: Any] {
@@ -1241,6 +1340,69 @@ final class CaptionEngine {
             if let v = cur[k] { kept[k] = v }
         }
         return kept
+    }
+
+    var presentationMode: CaptionPresentationMode {
+        let raw = (styleParamsDict()["presentationMode"] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        return raw == "island" ? .island : .card
+    }
+
+    var islandShape: CaptionIslandShape {
+        let raw = (styleParamsDict()["islandShape"] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        return raw == "floating" ? .floating : .notch
+    }
+
+    var islandCompact: CaptionIslandCompactMode {
+        let raw = (styleParamsDict()["islandCompact"] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        return raw == "minimal" ? .minimal : .lyrics
+    }
+
+    var islandHoverExpand: Bool {
+        if let v = styleParamsDict()["islandHoverExpand"] as? Bool { return v }
+        return true
+    }
+
+    var islandMaxDodge: Bool {
+        if let v = styleParamsDict()["islandMaxDodge"] as? Bool { return v }
+        return true
+    }
+
+    func setPresentationMode(_ mode: CaptionPresentationMode) {
+        setOrRemoveStyleParam("presentationMode", value: mode == .island ? "island" : nil)
+    }
+
+    func setIslandShape(_ shape: CaptionIslandShape) {
+        setOrRemoveStyleParam("islandShape", value: shape == .floating ? "floating" : nil)
+    }
+
+    func setIslandCompact(_ compact: CaptionIslandCompactMode) {
+        setOrRemoveStyleParam("islandCompact", value: compact == .minimal ? "minimal" : nil)
+    }
+
+    func setIslandHoverExpand(_ on: Bool) {
+        setOrRemoveStyleParam("islandHoverExpand", value: on ? nil : false)
+    }
+
+    func setIslandMaxDodge(_ on: Bool) {
+        setOrRemoveStyleParam("islandMaxDodge", value: on ? nil : false)
+    }
+
+    private func setOrRemoveStyleParam(_ key: String, value: Any?) {
+        var dict = styleParamsDict()
+        if let value {
+            dict[key] = value
+        } else {
+            dict.removeValue(forKey: key)
+        }
+        guard let data = try? JSONSerialization.data(withJSONObject: dict, options: [.sortedKeys]),
+              let json = String(data: data, encoding: .utf8) else { return }
+        updateSettings { $0.styleParamsJson = json }
     }
 
     var customBgColorHex: String {
@@ -1523,7 +1685,7 @@ final class CaptionEngine {
             lastLineAnimated = true
             stateRevision &+= 1
             onLineOrSettingsChanged?(true)
-        } else if resolved.translation != line.translation || resolved.nextText != line.nextText || resolved.coverPath != line.coverPath {
+        } else if resolved != line {
             line = resolved
             lastLineAnimated = false
             stateRevision &+= 1
@@ -1534,6 +1696,9 @@ final class CaptionEngine {
         updateTickTimer()
         onProgressUpdated?(progress)
         syncOverlayVisibility()
+        #if os(iOS)
+        IOSLiveActivityController.shared.syncFromEngine(self)
+        #endif
     }
 
     func endPlayback(source: CaptionSourceKind? = nil, bookID: String? = nil) {
@@ -1550,6 +1715,7 @@ final class CaptionEngine {
         onMarkHeard = nil
         onJumpToSource = nil
         onChangeRate = nil
+        onSeekLine = nil
         pausedAutoFaded = false
         pauseFadeTask?.cancel()
         pauseFadeTask = nil
@@ -1558,6 +1724,9 @@ final class CaptionEngine {
         onLineOrSettingsChanged?(false)
         updateTickTimer()
         syncOverlayVisibility()
+        #if os(iOS)
+        IOSLiveActivityController.shared.syncFromEngine(self)
+        #endif
     }
 
     /// Subtitle describing when the floating caption appears under the active `triggerMode`.
@@ -1654,12 +1823,52 @@ final class CaptionEngine {
         }
     }
 
-    /// Sets the read-aloud rate from the caption's speed menu (`YYPlaybackRate.presets`).
+    /// Sets the read-aloud rate from the caption's speed menu or inline speed strip (`YYPlaybackRate.presets`).
     func setRate(_ rate: Double) {
-        let next = max(0.5, min(3.0, rate))
+        let next = max(0.5, min(3.0, (rate * 100).rounded() / 100))
         playbackRate = next
         onChangeRate?(next)
         showToast(YYPlaybackRate.label(next))
+        #if os(iOS)
+        IOSLiveActivityController.shared.syncFromEngine(self)
+        #endif
+    }
+
+    /// Steps cleanly to the adjacent preset in `YYPlaybackRate.presets` (`delta` < 0 slower, > 0 faster).
+    func stepRate(delta: Int) {
+        guard delta != 0 else { return }
+        let presets = YYPlaybackRate.presets
+        if delta > 0 {
+            if let next = presets.first(where: { $0 > playbackRate + 0.04 }) {
+                setRate(next)
+            }
+        } else {
+            if let prev = presets.last(where: { $0 < playbackRate - 0.04 }) {
+                setRate(prev)
+            }
+        }
+    }
+
+    /// Fine-adjusts rate by ±0.1× for users who prefer custom rates between presets.
+    func nudgeRate(delta: Double) {
+        let next = ((playbackRate + delta) * 10).rounded() / 10
+        setRate(next)
+    }
+
+    /// Cycles through `YYPlaybackRate.presets`, wrapping from `3.0×` back to `0.8×`.
+    func cycleRate() {
+        let presets = YYPlaybackRate.presets
+        if let next = presets.first(where: { $0 > playbackRate + 0.04 }) {
+            setRate(next)
+        } else if let first = presets.first {
+            setRate(first)
+        }
+    }
+
+    /// Jumps directly to a sentence or chapter index when the active player supports seeking.
+    func seekLine(_ index: Int) {
+        guard isSessionActive else { return }
+        onSeekLine?(index)
     }
 
     func adjustFontSize(delta: Int) {
@@ -1723,7 +1932,7 @@ final class CaptionEngine {
         if isPlaying && (shouldDisplayOverlay || isExternallyPresented) {
             stepProgress()
             if tickTimer == nil {
-                let timer = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
+                let timer = Timer(timeInterval: 1.0 / 24.0, repeats: true) { [weak self] _ in
                     MainActor.assumeIsolated { self?.stepProgress() }
                 }
                 RunLoop.main.add(timer, forMode: .common)
@@ -1739,7 +1948,7 @@ final class CaptionEngine {
         guard isPlaying, durationMs > 0 else { return }
         let elapsed = baseElapsedMs + Date().timeIntervalSince(anchorDate) * 1000.0
         let next = max(0, min(1, elapsed / durationMs))
-        if abs(next - progress) > 0.002 {
+        if abs(next - progress) > 0.003 {
             progress = next
             progressTick &+= 1
             onProgressUpdated?(next)

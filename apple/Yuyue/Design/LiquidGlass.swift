@@ -294,6 +294,8 @@ struct GlassTool: View {
     var asset: String? = nil
     let help: String
     let on: Bool
+    var loading: Bool = false
+    var loadingText: String? = nil
     let accent: Color
     let soft: Color
     let ink: Color
@@ -301,9 +303,25 @@ struct GlassTool: View {
     @State private var hovering = false
 
     var body: some View {
+        let showInlineText = loading && !(loadingText ?? "").isEmpty
         Button(action: action) {
             Group {
-                if let asset {
+                if loading {
+                    HStack(spacing: 4.5) {
+                        ProgressView()
+                            .controlSize(.mini)
+                            .tint(accent)
+                        if let loadingText, !loadingText.isEmpty {
+                            Text(loadingText)
+                                .font(.yy(size: 11, weight: .medium).monospacedDigit())
+                                .foregroundStyle(accent)
+                                .lineLimit(1)
+                                .fixedSize()
+                                .contentTransition(.numericText())
+                        }
+                    }
+                    .padding(.horizontal, showInlineText ? 8 : 0)
+                } else if let asset {
                     Image(asset)
                         .resizable()
                         .renderingMode(.template)
@@ -321,9 +339,10 @@ struct GlassTool: View {
                 }
             }
             .foregroundStyle(on ? accent : ink.opacity(hovering ? 1.0 : 0.82))
-            .frame(width: MacToolbar.toolWidth, height: MacToolbar.toolHeight)
+            .frame(minWidth: MacToolbar.toolWidth, minHeight: MacToolbar.toolHeight, maxHeight: MacToolbar.toolHeight)
             .background(on ? soft : (hovering ? ink.opacity(0.06) : .clear), in: .capsule)
             .animation(YYMotion.quick, value: on)
+            .animation(YYMotion.quick, value: loading)
             .animation(YYMotion.quick, value: hovering)
             .contentShape(.capsule)
         }

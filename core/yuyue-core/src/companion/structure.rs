@@ -1333,7 +1333,15 @@ pub(crate) fn build_section_skeleton(
     let subheadings = extract_authorized_subheadings(text, section, authorized_spans, &label, 5);
     let summary = chapter_summaries
         .get(&section)
-        .map(|s| truncate_chars(s.trim(), 140))
+        .map(|s| {
+            let flat = s
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ");
+            truncate_chars(&flat, 140)
+        })
         .filter(|s| !s.is_empty());
     let keywords = extract_authorized_keywords(sents, authorized_spans, 5);
     let (mark_count, thought_count) = count_authorized_marks_and_thoughts(marks, section, authorized_spans);

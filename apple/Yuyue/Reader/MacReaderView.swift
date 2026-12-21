@@ -221,11 +221,11 @@ struct MacReaderView: View {
     private var translateOverlay: some View {
         YYInlineMenuOverlay(
             isPresented: translateShown,
-            cardWidth: 212,
+            cardWidth: 236,
             alignment: .centered,
             gap: 9,
             edgeMargin: 12,
-            fallbackOrigin: CGPoint(x: max(12, windowWidth - 212 - 110), y: 52),
+            fallbackOrigin: CGPoint(x: max(12, windowWidth - 236 - 110), y: 52),
             respectTitlebar: true,
             triggerBox: translateTriggerBox,
             overlayBox: translateOverlayBox,
@@ -1046,12 +1046,29 @@ struct MacReaderView: View {
                 .presentationBackground(YYColor.card)
             }
             if model.detail?.summary.format != .podcast {
-                let translateHelp: String = switch model.translateMode {
-                case .off: String(localized: "译文：原文 / 双语对照 / 仅译文")
-                case .bilingual: String(localized: "译文：双语对照")
-                case .only: String(localized: "译文：仅译文")
+                let prog = model.translateProgress
+                let translateHelp: String = if let prog {
+                    prog.total > 0
+                        ? String(localized: "正在翻译为 \(prog.targetLabel)（\(prog.completed)/\(prog.total)）")
+                        : String(localized: "正在翻译为 \(prog.targetLabel)")
+                } else {
+                    switch model.translateMode {
+                    case .off: String(localized: "译文：原文 / 双语对照 / 仅译文")
+                    case .bilingual: String(localized: "译文：双语对照")
+                    case .only: String(localized: "译文：仅译文")
+                    }
                 }
-                tool(String(localized: "译"), "translate", help: translateHelp, on: model.translateShown || translateShown) {
+                let inlineProgress: String? = prog.map {
+                    $0.total > 0 ? "\($0.completed)/\($0.total)" : String(localized: "翻译中")
+                }
+                tool(
+                    String(localized: "译"),
+                    "translate",
+                    help: translateHelp,
+                    on: model.translateShown || translateShown || prog != nil,
+                    loading: prog != nil,
+                    loadingText: inlineProgress
+                ) {
                     if !translateShown {
                         let rect = translateTriggerBox.frameInContainer(translateOverlayBox.view)
                         if rect.width > 0 { translateTriggerRect = rect }
@@ -1091,9 +1108,9 @@ struct MacReaderView: View {
         .accessibilityLabel("阅读工具")
     }
 
-    private func tool(_ title: String, _ symbol: String?, asset: String? = nil, help: String, on: Bool, action: @escaping () -> Void) -> some View {
+    private func tool(_ title: String, _ symbol: String?, asset: String? = nil, help: String, on: Bool, loading: Bool = false, loadingText: String? = nil, action: @escaping () -> Void) -> some View {
         let accent = paper.isDark ? tint.paperAccentDark : tint.paperAccentLight
-        return GlassTool(title: title, symbol: symbol, asset: asset, help: help, on: on, accent: accent,
+        return GlassTool(title: title, symbol: symbol, asset: asset, help: help, on: on, loading: loading, loadingText: loadingText, accent: accent,
                          soft: accent.opacity(paper.isDark ? 0.18 : 0.12), ink: paper.ink, action: action)
     }
 
@@ -3143,7 +3160,7 @@ private struct WordList: View {
 
     var body: some View {
         if model.bookWords.isEmpty {
-            if model.isForeign {
+            if model.isForeign || model.translateMode != .off {
                 empty(String(localized: "暂无生词"), String(localized: "点击词句后，在卡片中选择「加入生词本」"))
             } else {
                 empty(String(localized: "没有生词"), String(localized: "读外文书时查过的词会记在这里"))

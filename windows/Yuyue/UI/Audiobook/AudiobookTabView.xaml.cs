@@ -682,6 +682,20 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
                     string next = sIdx + 1 < _captionCachedSentences.Length ? _captionCachedSentences[sIdx + 1] : "";
                     double durWallMs = Math.Max(600.0, (row.T1Ms - row.T0Ms) / effRate);
                     double elWallMs = Math.Clamp((posMs - row.T0Ms) / effRate, 0.0, durWallMs);
+                    int chapRemSec = Math.Max(0, (int)Math.Round((chapDur - chapElapsed) / effRate));
+                    uint targetSec = row.Section;
+                    cap.OnSeekLine = targetSentence =>
+                    {
+                        if (_disposed) return;
+                        foreach (var r in _captionAlignedRows)
+                        {
+                            if (r.Section == targetSec && (int)r.Sentence == targetSentence)
+                            {
+                                SeekGlobalSeconds(r.T0Ms / 1000.0, autoPlay: _playing);
+                                break;
+                            }
+                        }
+                    };
                     cap.UpdatePlayback(
                         new CaptionLiveLine(
                             Source: CaptionSourceKind.Audiobook,
@@ -695,7 +709,10 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
                             SeqLabel: $"{sIdx + 1:00} / {Math.Max(1, _captionCachedSentences.Length):00}",
                             LineIndex: sIdx,
                             Author: author,
-                            CoverPath: _detail.Summary.CoverPath),
+                            CoverPath: _detail.Summary.CoverPath,
+                            TotalLines: _captionCachedSentences.Length,
+                            RemainingSeconds: chapRemSec,
+                            IsUnpairedAudiobook: false),
                         durationMs: durWallMs,
                         elapsedMs: elWallMs,
                         playing: _playing,
@@ -711,6 +728,17 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
         string nextChap = chapIdx + 1 < _recording.Chapters.Length
             ? (_recording.Chapters[chapIdx + 1].Title ?? L10n.T($"第 {chapIdx + 2} 集"))
             : "";
+        double[] chapWeights = _recording.Chapters.Length > 0
+            ? _recording.Chapters.Select(c => Math.Max(1.0, c.Seconds)).ToArray()
+            : [1.0];
+        double chapProg = Math.Clamp(chapElapsed / chapDur, 0.0, 1.0);
+        int rawRemSec = Math.Max(0, (int)Math.Round((chapDur - chapElapsed) / effRate));
+        cap.OnSeekLine = targetChap =>
+        {
+            if (_disposed || _recording is null) return;
+            if (targetChap >= 0 && targetChap < _recording.Chapters.Length)
+                SeekGlobalSeconds(_recording.Chapters[targetChap].Start, autoPlay: _playing);
+        };
         cap.UpdatePlayback(
             new CaptionLiveLine(
                 Source: CaptionSourceKind.Audiobook,
@@ -724,7 +752,12 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
                 SeqLabel: $"{chapIdx + 1:00} / {Math.Max(1, _recording.Chapters.Length):00}",
                 LineIndex: chapIdx,
                 Author: author,
-                CoverPath: _detail.Summary.CoverPath),
+                CoverPath: _detail.Summary.CoverPath,
+                TotalLines: Math.Max(1, _recording.Chapters.Length),
+                RemainingSeconds: rawRemSec,
+                IsUnpairedAudiobook: true,
+                ChapterWeights: chapWeights,
+                ChapterProgress: chapProg),
             durationMs: Math.Max(1000.0, chapDur * 1000.0 / effRate),
             elapsedMs: chapElapsed * 1000.0 / effRate,
             playing: _playing,

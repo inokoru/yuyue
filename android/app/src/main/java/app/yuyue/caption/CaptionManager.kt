@@ -39,6 +39,21 @@ import java.text.BreakIterator
 
 enum class CaptionSourceKind { BOOK, AUDIOBOOK, PODCAST, PDF }
 
+enum class CaptionPresentationMode(val key: String) {
+    CARD("card"),
+    ISLAND("island"),
+}
+
+enum class CaptionIslandShape(val key: String) {
+    NOTCH("notch"),
+    FLOATING("floating"),
+}
+
+enum class CaptionIslandCompactMode(val key: String) {
+    LYRICS("lyrics"),
+    MINIMAL("minimal"),
+}
+
 data class CaptionBookCollection(
     val id: String,
     val name: String,
@@ -128,6 +143,11 @@ data class CaptionLiveLine(
     val timeLabel: String = "",
     val seqLabel: String = "",
     val lineIndex: Int = 0,
+    val totalLines: Int = 0,
+    val remainingSeconds: Int? = null,
+    val isUnpairedAudiobook: Boolean = false,
+    val chapterWeights: List<Double> = emptyList(),
+    val chapterProgress: Double = 0.0,
 )
 
 data class CaptionStyleInfo(
@@ -327,6 +347,7 @@ object CaptionManager {
         private set
 
     private var tokenSpans: List<CaptionTokenSpan> = emptyList()
+    val currentTokenSpans: List<CaptionTokenSpan> get() = tokenSpans
     private var lastSpeaker: String = ""
     private var lastSide: String = "left"
 
@@ -344,6 +365,7 @@ object CaptionManager {
     var onMarkHeard: (() -> Unit)? = null
     var onJumpToSource: (() -> Unit)? = null
     var onChangeRate: ((Double) -> Unit)? = null
+    var onSeekLine: ((Int) -> Unit)? = null
     var onPlayBook: ((String, Boolean) -> Boolean)? = null
     var onRequestBookPicker: (() -> Unit)? = null
 
@@ -566,7 +588,10 @@ object CaptionManager {
         syncOverlayVisibility()
     }
 
-    private val customBackdropParamKeys = listOf("bgColor", "bgImage", "bgImageMode", "bgImageOpacity", "bgTextTheme")
+    private val customBackdropParamKeys = listOf(
+        "bgColor", "bgImage", "bgImageMode", "bgImageOpacity", "bgTextTheme",
+        "presentationMode", "islandShape", "islandCompact", "islandHoverExpand", "islandMaxDodge",
+    )
 
     private fun parseStyleParamsMap(raw: String): LinkedHashMap<String, Any> {
         val out = LinkedHashMap<String, Any>()
@@ -742,6 +767,59 @@ object CaptionManager {
             else -> "auto"
         }
 
+    val presentationMode: CaptionPresentationMode
+        get() = if (((styleParamsMap()["presentationMode"] as? String) ?: "").trim().equals("island", ignoreCase = true)) {
+            CaptionPresentationMode.ISLAND
+        } else {
+            CaptionPresentationMode.CARD
+        }
+
+    val islandShape: CaptionIslandShape
+        get() = if (((styleParamsMap()["islandShape"] as? String) ?: "").trim().equals("floating", ignoreCase = true)) {
+            CaptionIslandShape.FLOATING
+        } else {
+            CaptionIslandShape.NOTCH
+        }
+
+    val islandCompact: CaptionIslandCompactMode
+        get() = if (((styleParamsMap()["islandCompact"] as? String) ?: "").trim().equals("minimal", ignoreCase = true)) {
+            CaptionIslandCompactMode.MINIMAL
+        } else {
+            CaptionIslandCompactMode.LYRICS
+        }
+
+    val islandHoverExpand: Boolean
+        get() = (styleParamsMap()["islandHoverExpand"] as? Boolean) ?: true
+
+    val islandMaxDodge: Boolean
+        get() = (styleParamsMap()["islandMaxDodge"] as? Boolean) ?: true
+
+    private fun setOrRemoveStyleParam(key: String, value: Any?) {
+        val map = styleParamsMap()
+        if (value == null) map.remove(key) else map[key] = value
+        updateSettings { it.copy(styleParamsJson = encodeStyleParamsMap(map)) }
+    }
+
+    fun setPresentationMode(mode: CaptionPresentationMode) {
+        setOrRemoveStyleParam("presentationMode", if (mode == CaptionPresentationMode.ISLAND) "island" else null)
+    }
+
+    fun setIslandShape(shape: CaptionIslandShape) {
+        setOrRemoveStyleParam("islandShape", if (shape == CaptionIslandShape.FLOATING) "floating" else null)
+    }
+
+    fun setIslandCompact(compact: CaptionIslandCompactMode) {
+        setOrRemoveStyleParam("islandCompact", if (compact == CaptionIslandCompactMode.MINIMAL) "minimal" else null)
+    }
+
+    fun setIslandHoverExpand(on: Boolean) {
+        setOrRemoveStyleParam("islandHoverExpand", if (on) null else false)
+    }
+
+    fun setIslandMaxDodge(on: Boolean) {
+        setOrRemoveStyleParam("islandMaxDodge", if (on) null else false)
+    }
+
     fun bgImagePath(): String? = app.yuyue.reader.Papers.imagePath(bgImage)
 
     fun isEffectiveBackdropDark(systemDark: Boolean): Boolean =
@@ -821,12 +899,37 @@ object CaptionManager {
         updateSettings { it.copy(styleParamsJson = encodeStyleParamsMap(map)) }
     }
 
-    /** Sets the read-aloud rate from the caption's speed menu ([ratePresets]). */
+    /** Sets the read-aloud rate from the caption's speed menu or inline speed strip ([ratePresets]). */
     fun setRate(rate: Double) {
-        val next = rate.coerceIn(0.5, 3.0)
+        val next = kotlin.math.round(rate.coerceIn(0.5, 3.0) * 100.0) / 100.0
         playbackRate = next
         onChangeRate?.invoke(next)
         onStateChanged?.invoke(false)
+    }
+
+    fun stepRate(delta: Int) {
+        if (delta == 0) return
+        val next = if (delta > 0) {
+            ratePresets.firstOrNull { it > playbackRate + 0.04 }
+        } else {
+            ratePresets.lastOrNull { it < playbackRate - 0.04 }
+        }
+        if (next != null) setRate(next)
+    }
+
+    fun nudgeRate(delta: Double) {
+        val next = kotlin.math.round((playbackRate + delta) * 10.0) / 10.0
+        setRate(next)
+    }
+
+    fun cycleRate() {
+        val next = ratePresets.firstOrNull { it > playbackRate + 0.04 } ?: ratePresets.first()
+        setRate(next)
+    }
+
+    fun seekLine(index: Int) {
+        if (!isSessionActive) return
+        onSeekLine?.invoke(index)
     }
 
     // 暂停 8 秒淡隐 (`hideOnPause`), as CaptionEngine.handlePauseAutoFade on Apple.
@@ -1184,7 +1287,7 @@ object CaptionManager {
         this.baseElapsedMs = elapsedMs.coerceAtLeast(0.0)
         this.anchorMs = System.nanoTime() / 1_000_000L
         progress = (this.baseElapsedMs / safeDur).coerceIn(0.0, 1.0)
-        if (changed || resolved.translation != line.translation || resolved.nextText != line.nextText || resolved.coverPath != line.coverPath) {
+        if (changed || resolved != line) {
             line = resolved
             if (changed) tokenSpans = runCatching { captionTokenTimings(resolved.text) }.getOrDefault(emptyList())
             revision++
@@ -1210,6 +1313,7 @@ object CaptionManager {
         onMarkHeard = null
         onJumpToSource = null
         onChangeRate = null
+        onSeekLine = null
         mainHandler?.removeCallbacks(pauseFadeRunnable)
         pausedAutoFaded = false
         refreshCatalog()

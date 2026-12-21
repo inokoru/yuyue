@@ -76,6 +76,8 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         fun markRange(m: ReaderMessage) {}
         /** Conservative visible text ranges reported by the active reading viewport after settling. */
         fun visibleSpans(spans: List<uniffi.yuyue_core.TextSpan>, section: Int) {}
+        /** User tapped an action inside the chapter-top summary headnote. */
+        fun chapterSummaryAction(action: String, section: Int) {}
         /** Called when loading the active section fails. */
         fun loadFailed(message: String) {}
         /** Native fallback when the user taps an unready/blank page or the WebView drops a center tap. */
@@ -83,6 +85,8 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
     }
 
     var listener: Listener? = null
+    /** Provides the chapter-top summary headnote state for a given section index. */
+    var chapterSummaryState: ((Int) -> ChapterSummaryHeadnoteState)? = null
     @Volatile
     var mode: LayoutMode = LayoutMode.PAGINATED
     /** Vertical writing mode (`vertical-rl`): paginated single-column pages laid out along Y inside
@@ -2597,6 +2601,7 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
                     page.call("yy.setUi($uiTag)")
                     // First: it rebuilds the section's boxes; the rest are drawn on them.
                     if (bubbles) sendBubbles(page)
+                    sendChapterSummary(page)
                     sendColorLayers(page)
                     sendMarks(page)
                     sendHits(page)
@@ -2732,6 +2737,11 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
                     if (converted.isNotEmpty()) listener?.visibleSpans(converted, sec)
                 }
             }
+            "chapterSummary" -> {
+                val act = m.action ?: return
+                val sec = m.section ?: page.section ?: return
+                listener?.chapterSummaryAction(act, sec)
+            }
         }
     }
 
@@ -2765,6 +2775,22 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
             invalidateCurlCache()
             slots.forEach(::sendBubbles)
         }
+    }
+
+    fun refreshChapterSummaries() {
+        invalidateCurlCache()
+        slots.forEach(::sendChapterSummary)
+    }
+
+    fun refreshChapterSummary(section: Int) {
+        invalidateCurlCache()
+        slots.filter { it.section == section }.forEach(::sendChapterSummary)
+    }
+
+    private fun sendChapterSummary(page: SectionPage) {
+        val sec = page.section ?: return
+        val state = chapterSummaryState?.invoke(sec) ?: ChapterSummaryHeadnoteState(false, null, false, false, null)
+        page.call("yy.setChapterSummary(${state.toJson()})")
     }
 
     /** The lines last drawn per section: a tap on a bubble says which by its place in the list. */
@@ -2948,7 +2974,10 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
     /** The word being looked up. */
     private var looking: Triple<Int, TextPoint, TextPoint>? = null
     /** 译: translates whole paragraphs; the answers are kept per section. */
-    var translator: (suspend (Int, List<String>) -> Pair<List<String?>, String>)? = null
+    var translator: (suspend (Int, List<String>, (List<String?>, String) -> Unit) -> Pair<List<String?>, String>)? = null
+    var onTranslateStart: ((Int) -> Unit)? = null
+    var onTranslateFinish: ((Int) -> Unit)? = null
+    var onTranslateEmpty: ((Int) -> Unit)? = null
     var onTranslateFailed: ((String?) -> Unit)? = null
     var translating: Boolean = false
         private set
@@ -2960,6 +2989,8 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         translatedText[section]?.get(sentence.trim())
 
     private val translatingInFlight = mutableSetOf<Int>()
+    private val translateJobs = mutableMapOf<Int, kotlinx.coroutines.Job>()
+    private var translateGeneration: Long = 0L
     /** 难词注释: the harder words of a section and their meanings, from the core. */
     var glosser: ((Int) -> List<Pair<String, String>>)? = null
     private val glossed = mutableMapOf<Int, List<Pair<String, String>>>()
@@ -2993,9 +3024,27 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         slots.forEach(::sendLooking)
     }
 
+    /** Drops in-memory rendered translations so switching engines or target language re-fetches. */
+    fun clearTranslations() {
+        translateGeneration++
+        translateJobs.values.forEach { it.cancel() }
+        translateJobs.clear()
+        translated.clear()
+        translatedText.clear()
+        translatingInFlight.clear()
+    }
+
     /** 译 on or off, and whether to hide original source paragraphs (仅译文). */
     fun setTranslating(on: Boolean, only: Boolean = false) {
-        if (on == translating && only == translationOnly) return
+        if (on == translating && only == translationOnly) {
+            if (on) {
+                val cur = current
+                if (cur != null && cur.section != null && translated[cur.section] == null && cur.section !in translatingInFlight) {
+                    translate(cur)
+                }
+            }
+            return
+        }
         invalidateCurlCache()
         val wasOn = translating
         translating = on
@@ -3010,6 +3059,10 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
                 if (cur != null && cur.section != null) translate(cur)
             }
         } else {
+            translateGeneration++
+            translateJobs.values.forEach { it.cancel() }
+            translateJobs.clear()
+            translatingInFlight.clear()
             for (p in slots) if (p.section != null) p.call("yy.setTranslations(null)")
         }
     }
@@ -3018,34 +3071,66 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
         val section = page.section ?: return
         translated[section]?.let { done ->
             page.call("yy.setTranslations($done, $translationOnly)")
+            onTranslateFinish?.invoke(section)
             return
         }
         if (!translatingInFlight.add(section)) return
-        scope.launch {
+        onTranslateStart?.invoke(section)
+        val gen = translateGeneration
+        val anchorSentence = page.layout?.firstSentence(page.page) ?: 0
+        translateJobs[section]?.cancel()
+        translateJobs[section] = scope.launch {
             try {
                 val tr = translator ?: return@launch
                 val raw = page.ask("yy.paragraphs()") as? org.json.JSONArray ?: return@launch
-                if (raw.length() == 0) return@launch
+                if (translateGeneration != gen) return@launch
                 val paragraphs = (0 until raw.length()).mapNotNull { raw.optJSONObject(it) }
-                if (paragraphs.isEmpty()) return@launch
-                val texts = paragraphs.map { it.optString("text", "") }
-                val (out, lang) = tr(section, texts)
-                val items = org.json.JSONArray()
-                for ((p, t) in paragraphs.zip(out)) {
-                    if (!t.isNullOrEmpty() && p.has("last")) {
-                        items.put(
-                            org.json.JSONObject()
-                                .put("last", p.optInt("last"))
-                                .put("text", t)
-                                .put("lang", lang),
-                        )
+                if (paragraphs.isEmpty()) {
+                    if (translating && page === current) onTranslateEmpty?.invoke(section)
+                    return@launch
+                }
+
+                // Prioritize paragraphs from the reader's visible page onward so the active view
+                // receives translations in the very first batch.
+                val pivot = paragraphs.indexOfFirst { it.optInt("last", 0) >= anchorSentence }.let { if (it >= 0) it else 0 }
+                val orderedIndices = (pivot until paragraphs.size).toList() + (0 until pivot).toList()
+                val orderedTexts = orderedIndices.map { paragraphs[it].optString("text", "") }
+
+                fun buildItems(outputs: List<String?>, lang: String): org.json.JSONArray {
+                    val entries = mutableListOf<Pair<Int, org.json.JSONObject>>()
+                    for ((ordPos, origIdx) in orderedIndices.withIndex()) {
+                        if (ordPos >= outputs.size) break
+                        val t = outputs[ordPos]
+                        val p = paragraphs[origIdx]
+                        if (!t.isNullOrEmpty() && p.has("last")) {
+                            entries.add(
+                                origIdx to org.json.JSONObject()
+                                    .put("last", p.optInt("last"))
+                                    .put("text", t)
+                                    .put("lang", lang),
+                            )
+                        }
+                    }
+                    entries.sortBy { it.first }
+                    val arr = org.json.JSONArray()
+                    for ((_, obj) in entries) arr.put(obj)
+                    return arr
+                }
+
+                val (out, lang) = tr(section, orderedTexts) { partial, partialLang ->
+                    if (translateGeneration != gen || !translating || page.section != section) return@tr
+                    val partialItems = buildItems(partial, partialLang)
+                    if (partialItems.length() > 0) {
+                        page.call("yy.setTranslations($partialItems, $translationOnly)")
                     }
                 }
+                if (translateGeneration != gen) return@launch
+                val items = buildItems(out, lang)
                 if (items.length() == 0) {
                     if (translating && page === current) onTranslateFailed?.invoke(null)
                     return@launch
                 }
-                translatedText[section] = texts.zip(out).mapNotNull { (source, translatedLine) ->
+                translatedText[section] = orderedTexts.zip(out).mapNotNull { (source, translatedLine) ->
                     translatedLine?.takeIf { it.isNotBlank() }?.let { source.trim() to it }
                 }.toMap()
                 translated[section] = items
@@ -3053,7 +3138,11 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
                     page.call("yy.setTranslations($items, $translationOnly)")
                 }
             } finally {
-                translatingInFlight.remove(section)
+                if (translateGeneration == gen) {
+                    translatingInFlight.remove(section)
+                    translateJobs.remove(section)
+                    onTranslateFinish?.invoke(section)
+                }
             }
         }
     }
@@ -3061,7 +3150,7 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
     private fun sendForeign(page: SectionPage) {
         val section = page.section ?: return
         val foreign = foreignSection?.invoke(section)
-        page.call("yy.setLookup(${foreign != null}, ${foreign == true})")
+        page.call("yy.setLookup(${foreign != null}, ${foreign == true}, ${foreign != null})")
         if (vocab.isNotEmpty()) page.call("yy.setVocab(${org.json.JSONArray(vocab)})")
         sendGlosses(page)
         sendLooking(page)

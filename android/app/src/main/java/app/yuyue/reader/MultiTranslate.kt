@@ -479,10 +479,13 @@ object TranslateHttpClient {
     }
 
     private fun supportsNativeBatch(kind: TranslateProviderKind): Boolean = when (kind) {
-        TranslateProviderKind.MICROSOFT_EDGE,
+        // Only true structured-array batch APIs belong here. `MICROSOFT_EDGE` uses Bing Web v3
+        // (`ttranslatev3`), which concatenates lines into a single URL-encoded `text` parameter
+        // with a strict character limit and an LLM backend that may alter line breaks.
         TranslateProviderKind.TENCENT_TMT,
         TranslateProviderKind.VOLCENGINE_MT,
         TranslateProviderKind.DEEP_L_FREE -> true
+        TranslateProviderKind.MICROSOFT_EDGE,
         TranslateProviderKind.GOOGLE_FREE,
         TranslateProviderKind.BILIBILI_TRANSLATE,
         TranslateProviderKind.MY_MEMORY,
@@ -498,21 +501,36 @@ object TranslateHttpClient {
         provider: TranslateProviderConfig,
         texts: List<String>,
         targetLang: String,
+        onBatch: ((List<String?>) -> Unit)? = null,
     ): Pair<List<String?>, String?> {
         if (texts.isEmpty()) return emptyList<String?>() to null
         val creds = TranslatePrefs.credentials(provider.id)
         val out = MutableList<String?>(texts.size) { null }
         var lastErr: String? = null
         if (supportsNativeBatch(provider.kind)) {
+            val maxBatchItems = 12
+            val maxBatchChars = 1800
             var offset = 0
             while (offset < texts.size) {
-                val end = minOf(offset + 12, texts.size)
+                var end = offset
+                var charCount = 0
+                while (end < texts.size && end - offset < maxBatchItems) {
+                    val len = texts[end].length
+                    if (end > offset && charCount + len > maxBatchChars) break
+                    charCount += len
+                    end++
+                }
                 val slice = texts.subList(offset, end)
                 val res = execute(provider, creds, slice, "auto", targetLang)
                 if (res.ok) {
+                    var wrote = false
                     res.translations.forEachIndexed { idx, tr ->
-                        if (offset + idx < out.size) out[offset + idx] = tr
+                        if (offset + idx < out.size && tr.isNotEmpty()) {
+                            out[offset + idx] = tr
+                            wrote = true
+                        }
                     }
+                    if (wrote) onBatch?.invoke(out.toList())
                 } else {
                     lastErr = res.errorMessage
                     break
@@ -531,7 +549,7 @@ object TranslateHttpClient {
                 }
                 var anyOk = false
                 for ((idx, res) in results) {
-                    if (res.ok && res.translations.isNotEmpty()) {
+                    if (res.ok && res.translations.isNotEmpty() && res.translations.first().isNotEmpty()) {
                         out[offset + idx] = res.translations.first()
                         anyOk = true
                     } else if (lastErr == null) {
@@ -539,6 +557,7 @@ object TranslateHttpClient {
                     }
                 }
                 if (!anyOk) break
+                onBatch?.invoke(out.toList())
                 offset = end
             }
         }
@@ -567,10 +586,30 @@ fun bilingualEngineOptions(core: YuyueCore): List<BilingualEngineOption> = build
 
 fun ReaderModel.selectBilingualEngine(engineId: String) {
     TranslatePrefs.bilingualEngine = engineId
-    if (translateMode != TranslateMode.OFF) {
-        pager.setTranslating(false, only = false)
-        pager.setTranslating(true, only = translateMode == TranslateMode.ONLY)
+    translateProgress = null
+    if (lookup?.isTranslation == true) closeLookup()
+    pager.clearTranslations()
+    if (translateMode == TranslateMode.OFF) {
+        setTranslateMode(if (lastActiveTranslateMode == TranslateMode.OFF) TranslateMode.BILINGUAL else lastActiveTranslateMode)
+        return
     }
+    pager.setTranslating(false, only = false)
+    pager.setTranslating(true, only = translateMode == TranslateMode.ONLY)
+}
+
+fun ReaderModel.selectTranslateTargetLang(code: String) {
+    val normalized = code.trim().ifEmpty { "auto" }
+    translateTargetLang = normalized
+    Prefs.set("translateTargetLang.$bookID", normalized)
+    translateProgress = null
+    if (lookup?.isTranslation == true) closeLookup()
+    pager.clearTranslations()
+    if (translateMode == TranslateMode.OFF) {
+        setTranslateMode(if (lastActiveTranslateMode == TranslateMode.OFF) TranslateMode.BILINGUAL else lastActiveTranslateMode)
+        return
+    }
+    pager.setTranslating(false, only = false)
+    pager.setTranslating(true, only = translateMode == TranslateMode.ONLY)
 }
 
 // MARK: - Multi-Engine Translation Bottom Sheet

@@ -23,6 +23,14 @@ struct ReaderMessage: Decodable {
     struct Point: Codable, Equatable {
         let s: Int
         let o: Int
+        /// Present when pointing inside a rendered `<yy-tr>` translation block (`data-yy-last`).
+        let tr: Int?
+
+        init(s: Int, o: Int, tr: Int? = nil) {
+            self.s = s
+            self.o = o
+            self.tr = tr
+        }
     }
 
     struct VisibleSpan: Codable, Equatable {
@@ -34,7 +42,7 @@ struct ReaderMessage: Decodable {
         let x, y, width, height: Double
     }
 
-    /// 点词: the word clicked in a book read in another language.
+    /// 点词: the word clicked in a foreign book or a foreign-language `<yy-tr>` translation.
     struct Word: Decodable, Equatable {
         let text: String
         let start: Point
@@ -42,6 +50,19 @@ struct ReaderMessage: Decodable {
         /// The sentence it is in.
         let sentence: String
         let rect: Rect
+        /// BCP-47 language tag when tapped inside a rendered `<yy-tr lang="...">` translation block.
+        let lang: String?
+
+        var isTranslation: Bool { start.tr != nil }
+
+        init(text: String, start: Point, end: Point, sentence: String, rect: Rect, lang: String? = nil) {
+            self.text = text
+            self.start = start
+            self.end = end
+            self.sentence = sentence
+            self.rect = rect
+            self.lang = lang
+        }
     }
 
     /// 点图: the illustration or diagram tapped, for the native zoomable lightbox (#192).

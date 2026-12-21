@@ -118,10 +118,9 @@ private val LiteraryAccents = listOf(
 )
 
 private enum class CaptionSettingsTab {
-    Style,
-    Typography,
+    Appearance,
+    Text,
     Behavior,
-    Presets,
 }
 
 /** Compact entry row inside 设置 → 工具. */
@@ -136,59 +135,29 @@ fun CaptionSettingsRow(
     val context = LocalContext.current
     val s = CaptionManager.settings
     val info = CaptionManager.styleInfo(s.style)
-    val accent = YY.tint.accent
+    val isIsland = CaptionManager.presentationMode == CaptionPresentationMode.ISLAND
+    val statusLabel = if (s.enabled) {
+        if (isIsland) t("灵动岛") else t(info.name)
+    } else null
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onOpen)
-            .padding(vertical = YY.s(10)),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(YY.s(10)),
-    ) {
-        Box(
-            modifier = Modifier
-                .size(YY.s(28))
-                .clip(RoundedCornerShape(YY.s(8)))
-                .background(accent.copy(alpha = 0.14f)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(t("词"), style = YY.font(13f, FontWeight.SemiBold), color = accent)
-        }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(YY.s(2))) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(YY.s(6))) {
-                Text(t("悬浮书词"), style = YY.font(12f, FontWeight.Medium), color = YY.c.t1)
-                Text(
-                    t(info.name),
-                    style = YY.font(9.5f, FontWeight.Medium),
-                    color = accent,
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(accent.copy(alpha = 0.12f))
-                        .padding(horizontal = YY.s(6), vertical = YY.s(1.5f)),
-                )
-            }
-            Text(
-                if (s.enabled) "${t(info.tag)} · ${CaptionManager.triggerModeLabel(s.triggerMode)}"
-                else t("17 款悬浮书词样式、锁定穿透与一键金句划线"),
-                style = YY.font(10f),
-                color = YY.c.t3,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+    YYRow(
+        title = t("悬浮书词"),
+        icon = Icons.quote,
+        value = statusLabel,
+        chevron = true,
+        trailing = {
+            Switch(
+                checked = s.enabled,
+                onCheckedChange = { on -> CaptionManager.setEnabledFromUI(context, on) },
+                colors = SwitchDefaults.colors(
+                    checkedTrackColor = YY.tint.fill,
+                    checkedThumbColor = YY.c.card,
+                    uncheckedTrackColor = YY.c.inset,
+                    uncheckedBorderColor = YY.c.line,
+                ),
             )
-        }
-        Switch(
-            checked = s.enabled,
-            onCheckedChange = { on -> CaptionManager.setEnabledFromUI(context, on) },
-            colors = SwitchDefaults.colors(
-                checkedTrackColor = YY.tint.fill,
-                checkedThumbColor = YY.c.card,
-                uncheckedTrackColor = YY.c.inset,
-                uncheckedBorderColor = YY.c.line,
-            ),
-        )
-        Icon(Icons.chevronRight, contentDescription = null, tint = YY.c.t3, modifier = Modifier.size(YY.s(13)))
-    }
+        },
+    ) { onOpen() }
 }
 
 /**
@@ -243,13 +212,16 @@ private fun CaptionSettingsBody(
     val backdrop = CaptionManager.backdrop
     val backdropOpacity = CaptionManager.backdropOpacity
     val showCover = CaptionManager.showCover
+    val presMode = CaptionManager.presentationMode
+    val isIsland = presMode == CaptionPresentationMode.ISLAND
+    val islCompact = CaptionManager.islandCompact
     val info = CaptionManager.styleInfo(s.style)
     val accent = YY.tint.accent
 
     val initialLight = !YY.dark
     var lightPreview by remember { mutableStateOf(initialLight) }
     var demoPlaying by remember { mutableStateOf(true) }
-    var activeTab by rememberSaveable { mutableStateOf(CaptionSettingsTab.Style) }
+    var activeTab by rememberSaveable { mutableStateOf(CaptionSettingsTab.Appearance) }
     var pickerExpanded by remember { mutableStateOf(false) }
     var pickerQuery by remember { mutableStateOf("") }
     var pickerFilter by remember { mutableStateOf<CaptionBookFilter>(CaptionBookFilter.All) }
@@ -415,15 +387,17 @@ private fun CaptionSettingsBody(
                     )
                 }
 
-                Text(
-                    t("恢复默认"),
-                    style = YY.font(11f, FontWeight.Medium),
-                    color = YY.c.t2,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable { CaptionManager.resetCurrentStyleDefaults() }
-                        .padding(horizontal = 6.dp, vertical = 4.dp),
-                )
+                if (!isIsland) {
+                    Text(
+                        t("恢复默认"),
+                        style = YY.font(11f, FontWeight.Medium),
+                        color = YY.c.t2,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { CaptionManager.resetCurrentStyleDefaults() }
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                    )
+                }
 
                 Spacer(Modifier.weight(1f))
 
@@ -716,29 +690,61 @@ private fun CaptionSettingsBody(
                 }
             }
 
-            // 4-Tab Segmented Switcher (aligned with iOS CaptionSettingsTab)
-            YYSegments(
-                items = listOf(
-                    CaptionSettingsTab.Style to t("样式 (17)"),
-                    CaptionSettingsTab.Typography to t("字形与光学"),
-                    CaptionSettingsTab.Behavior to t("伴听设置"),
-                    CaptionSettingsTab.Presets to t("场景预设"),
-                ),
-                selection = activeTab,
-                onSelect = { activeTab = it },
-                small = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            // Two-tier navigation (mirrors macOS VoiceSource-aligned header):
+            // Tier 1: Primary icon-tile presentation mode switcher (自由浮卡 | 挖孔灵动岛)
+            // Tier 2: Unified 3-tab sub-navigation (外观 / 文字 / 行为)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                CaptionPresentationModeBar(
+                    selection = presMode,
+                    onSelect = { next -> CaptionManager.setPresentationMode(next) },
+                )
+
+                YYSegments(
+                    items = listOf(
+                        CaptionSettingsTab.Appearance to t("外观"),
+                        CaptionSettingsTab.Text to t("文字"),
+                        CaptionSettingsTab.Behavior to t("行为"),
+                    ),
+                    selection = activeTab,
+                    onSelect = { activeTab = it },
+                    small = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
 
             when (activeTab) {
-                CaptionSettingsTab.Style -> {
-                    CaptionSection(t("播放样式")) {
-                        PlainCard {
-                            CaptionStylePicker(columns = 4)
+                CaptionSettingsTab.Appearance -> {
+                    if (isIsland) {
+                        CaptionSection(t("形态与展开")) {
+                            YYGroup {
+                                row {
+                                    CaptionStackedRow(
+                                        title = t("收起时显示"),
+                                        detail = t("单行书词会持续显示当前句，仅封面与声波更省空间"),
+                                    ) {
+                                        YYSegments(
+                                            items = listOf(
+                                                CaptionIslandCompactMode.LYRICS to t("单行书词"),
+                                                CaptionIslandCompactMode.MINIMAL to t("仅封面与声波"),
+                                            ),
+                                            selection = islCompact,
+                                            onSelect = { CaptionManager.setIslandCompact(it) },
+                                            small = true,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        CaptionSection(t("样式")) {
+                            PlainCard {
+                                CaptionStylePicker(columns = 4)
+                            }
                         }
                     }
 
-                    CaptionSection(t("卡片背景")) {
+                    CaptionSection(t("背景")) {
                         YYGroup {
                         row {
                             Column(
@@ -984,24 +990,70 @@ private fun CaptionSettingsBody(
                             }
                         }
 
-                        row {
-                            DetailSwitch(
-                                title = t("显示立体书封"),
-                                detail = t("关闭时居中显示纯书词，卡片更紧凑"),
-                                on = showCover,
-                            ) { CaptionManager.updateShowCover(it) }
+                        if (!isIsland) {
+                            row {
+                                DetailSwitch(
+                                    title = t("显示书封"),
+                                    detail = t("关闭时居中显示纯书词，卡片更紧凑"),
+                                    on = showCover,
+                                ) { CaptionManager.updateShowCover(it) }
+                            }
                         }
                     }
                     }
+
+                    if (!isIsland) {
+                        CaptionSection(t("推荐搭配")) {
+                            PlainCard {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    for (pair in CaptionManager.presets.chunked(2)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            for (preset in pair) {
+                                                Column(
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .background(YY.c.bg)
+                                                        .border(0.5.dp, YY.c.line, RoundedCornerShape(10.dp))
+                                                        .clickable { CaptionManager.updateSettings(preset.apply) }
+                                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                                                ) {
+                                                    Text(
+                                                        t(preset.name),
+                                                        style = YY.font(12f, FontWeight.SemiBold),
+                                                        color = YY.c.t1,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                    Text(
+                                                        t(preset.subtitle),
+                                                        style = YY.font(10.5f),
+                                                        color = YY.c.t3,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                }
+                                            }
+                                            if (pair.size == 1) Spacer(Modifier.weight(1f))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
 
-                CaptionSettingsTab.Typography -> {
-                    CaptionSection(t("书词字体")) {
+                CaptionSettingsTab.Text -> {
+                    CaptionSection(t("字体")) {
                         PlainCard {
                             FontTiles(
                                 selected = s.fontId,
                                 titled = false,
-                                title = t("书词字体"),
+                                title = t("字体"),
                                 fallbackId = "system",
                                 strip = true,
                             ) { fid ->
@@ -1011,23 +1063,25 @@ private fun CaptionSettingsBody(
                         }
                     }
 
-                    CaptionSection(t("字号与排印")) {
+                    CaptionSection(if (isIsland) t("字体粗细") else t("大小与间距")) {
                         YYGroup {
-                        row {
-                            CaptionSliderRow(
-                                title = t("主行字号"),
-                                detail = null,
-                                value = s.fontSize.toFloat(),
-                                range = 14f..56f,
-                                valueText = "${s.fontSize} px",
-                            ) { v ->
-                                CaptionManager.updateSettings { it.copy(fontSize = v.roundToInt().coerceIn(14, 56).toUShort()) }
+                        if (!isIsland) {
+                            row {
+                                CaptionSliderRow(
+                                    title = t("字号"),
+                                    detail = null,
+                                    value = s.fontSize.toFloat(),
+                                    range = 14f..56f,
+                                    valueText = "${s.fontSize} px",
+                                ) { v ->
+                                    CaptionManager.updateSettings { it.copy(fontSize = v.roundToInt().coerceIn(14, 56).toUShort()) }
+                                }
                             }
                         }
                         row {
                             CaptionStackedRow(
-                                title = t("字重"),
-                                detail = t("自动遵循各样式最佳视觉权重"),
+                                title = t("粗细"),
+                                detail = t("自动按当前样式匹配合适粗细"),
                             ) {
                                 YYSegments(
                                     items = listOf(
@@ -1044,26 +1098,28 @@ private fun CaptionSettingsBody(
                                 )
                             }
                         }
-                        row {
-                            val trackingText = when {
-                                s.tracking.toInt() == 0 || s.tracking.toInt() == 2 -> t("标准")
-                                s.tracking > 0 -> "+${s.tracking}"
-                                else -> "${s.tracking}"
-                            }
-                            CaptionSliderRow(
-                                title = t("字距"),
-                                detail = null,
-                                value = s.tracking.toFloat(),
-                                range = -4f..24f,
-                                valueText = trackingText,
-                            ) { v ->
-                                CaptionManager.updateSettings { it.copy(tracking = v.roundToInt().coerceIn(-4, 24).toShort()) }
+                        if (!isIsland) {
+                            row {
+                                val trackingText = when {
+                                    s.tracking.toInt() == 0 || s.tracking.toInt() == 2 -> t("标准")
+                                    s.tracking > 0 -> "+${s.tracking}"
+                                    else -> "${s.tracking}"
+                                }
+                                CaptionSliderRow(
+                                    title = t("字距"),
+                                    detail = null,
+                                    value = s.tracking.toFloat(),
+                                    range = -4f..24f,
+                                    valueText = trackingText,
+                                ) { v ->
+                                    CaptionManager.updateSettings { it.copy(tracking = v.roundToInt().coerceIn(-4, 24).toShort()) }
+                                }
                             }
                         }
                     }
                     }
 
-                    CaptionSection(t("双行与光学反差")) {
+                    CaptionSection(t("行数与高亮")) {
                         YYGroup {
                         row {
                             DetailRow(t("显示行数"), null) {
@@ -1081,8 +1137,8 @@ private fun CaptionSettingsBody(
                         if (s.rows.toInt() >= 2) {
                             row {
                                 CaptionStackedRow(
-                                    title = t("副行内容"),
-                                    detail = t("「智能」优先展示外文译文，无译文时预告下句"),
+                                    title = t("第二行显示"),
+                                    detail = t("「智能」优先显示译文，没有译文时显示下一句"),
                                 ) {
                                     YYSegments(
                                         items = listOf(
@@ -1101,7 +1157,7 @@ private fun CaptionSettingsBody(
                         }
                         row {
                             CaptionSliderRow(
-                                title = t("未读文字淡化"),
+                                title = t("未读文字变淡"),
                                 detail = null,
                                 value = s.unreadOpacity.toFloat(),
                                 range = 15f..88f,
@@ -1113,7 +1169,7 @@ private fun CaptionSettingsBody(
                         row {
                             CaptionStackedRow(
                                 title = t("高亮色"),
-                                detail = t("默认跟随各样式专属配色，也可手动统一高亮色"),
+                                detail = t("默认跟随样式配色，也可统一指定高亮颜色"),
                             ) {
                                 CaptionAccentSwatchRow(
                                     currentHex = s.accentHex,
@@ -1128,12 +1184,12 @@ private fun CaptionSettingsBody(
                 }
 
                 CaptionSettingsTab.Behavior -> {
-                    CaptionSection(t("唤起时机")) {
+                    CaptionSection(t("显示时机")) {
                         YYGroup {
                         row {
                             CaptionStackedRow(
-                                title = t("何时浮现悬浮书词"),
-                                detail = t("默认切离阅读页后自动出现，回到书页自动让路"),
+                                title = t("何时显示"),
+                                detail = t("默认切离阅读页后自动出现，回到书页自动隐藏"),
                             ) {
                                 YYSegments(
                                     items = listOf(
@@ -1150,26 +1206,28 @@ private fun CaptionSettingsBody(
                         }
                         row {
                             DetailSwitch(
-                                title = t("暂停朗读 8 秒后静默淡隐"),
-                                detail = t("避免暂停后文字持续停留；恢复播放自动重现"),
+                                title = t("暂停朗读 8 秒后自动隐藏"),
+                                detail = t("避免暂停后持续停留；恢复播放自动重现"),
                                 on = s.hideOnPause,
                             ) { on -> CaptionManager.updateSettings { it.copy(hideOnPause = on) } }
                         }
-                        row {
-                            DetailSwitch(
-                                title = t("锁定触摸穿透"),
-                                detail = t("点击与滑动直接透传至底层应用，解锁后可移动位置"),
-                                on = CaptionManager.locked,
-                            ) { on -> CaptionManager.updateLocked(on) }
+                        if (!isIsland) {
+                            row {
+                                DetailSwitch(
+                                    title = t("触摸穿透"),
+                                    detail = t("点击与滑动直接操作底层应用，关闭后可拖动位置"),
+                                    on = CaptionManager.locked,
+                                ) { on -> CaptionManager.updateLocked(on) }
+                            }
                         }
                     }
                     }
 
-                    CaptionSection(t("适用音源")) {
+                    CaptionSection(t("适用内容")) {
                         YYGroup {
                         row {
                             DetailSwitch(
-                                title = t("电子书朗读与分角色声剧"),
+                                title = t("电子书与分角色声剧"),
                                 detail = t("支持句长推进、角色头像与逐句模式"),
                                 on = s.sourceBook,
                             ) { on -> CaptionManager.updateSettings { it.copy(sourceBook = on) } }
@@ -1194,50 +1252,6 @@ private fun CaptionSettingsBody(
                                 detail = null,
                                 on = s.sourcePdf,
                             ) { on -> CaptionManager.updateSettings { it.copy(sourcePdf = on) } }
-                        }
-                    }
-                    }
-                }
-
-                CaptionSettingsTab.Presets -> {
-                    CaptionSection(t("书斋场景预设")) {
-                        PlainCard {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            for (pair in CaptionManager.presets.chunked(2)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    for (preset in pair) {
-                                        Column(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(YY.c.bg)
-                                                .border(0.5.dp, YY.c.line, RoundedCornerShape(10.dp))
-                                                .clickable { CaptionManager.updateSettings(preset.apply) }
-                                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                                            verticalArrangement = Arrangement.spacedBy(3.dp),
-                                        ) {
-                                            Text(
-                                                t(preset.name),
-                                                style = YY.font(12f, FontWeight.SemiBold),
-                                                color = YY.c.t1,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                            Text(
-                                                t(preset.subtitle),
-                                                style = YY.font(10.5f),
-                                                color = YY.c.t3,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
-                                    }
-                                    if (pair.size == 1) Spacer(Modifier.weight(1f))
-                                }
-                            }
                         }
                     }
                     }
@@ -1489,6 +1503,107 @@ fun CaptionStylePicker(columns: Int = 4) {
                     }
                 }
                 repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+/**
+ * Primary two-option presentation switcher (自由浮卡 | 挖孔灵动岛) with 18dp micro-icon tiles,
+ * aligned with macOS `CaptionPresentationTabs` so Tier 1 mode choice reads clearly distinct
+ * from the compact text-only Tier 2 sub-tabs below.
+ */
+@Composable
+private fun CaptionPresentationModeBar(
+    selection: CaptionPresentationMode,
+    onSelect: (CaptionPresentationMode) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val cardTint = Color(0xFF2E8B6E)
+    val trackShape = RoundedCornerShape(11.dp)
+    val pillShape = RoundedCornerShape(8.dp)
+    val selectedBorder = if (YY.dark) Color.White.copy(alpha = 0.09f) else YY.c.line
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(trackShape)
+            .background(YY.c.inset)
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        val options = listOf(
+            CaptionPresentationMode.CARD to t("自由浮卡"),
+            CaptionPresentationMode.ISLAND to t("挖孔灵动岛"),
+        )
+        for ((mode, label) in options) {
+            val selected = selection == mode
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(34.dp)
+                    .clip(pillShape)
+                    .background(if (selected) YY.c.card else Color.Transparent)
+                    .then(if (selected) Modifier.border(0.5.dp, selectedBorder, pillShape) else Modifier)
+                    .clickable { onSelect(mode) }
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+            ) {
+                val tileShape = RoundedCornerShape(5.dp)
+                if (mode == CaptionPresentationMode.CARD) {
+                    Box(
+                        modifier = Modifier
+                            .size(18.dp)
+                            .clip(tileShape)
+                            .background(
+                                if (selected) cardTint.copy(alpha = if (YY.dark) 0.24f else 0.15f)
+                                else YY.c.t1.copy(alpha = 0.07f),
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.quote,
+                            contentDescription = null,
+                            tint = if (selected) cardTint else YY.c.t2,
+                            modifier = Modifier.size(10.dp),
+                        )
+                    }
+                } else {
+                    val glyphColor = if (selected) YY.c.t1 else YY.c.t2
+                    Box(
+                        modifier = Modifier
+                            .size(18.dp)
+                            .clip(tileShape)
+                            .background(
+                                if (selected) YY.c.t1.copy(alpha = if (YY.dark) 0.18f else 0.11f)
+                                else YY.c.t1.copy(alpha = 0.07f),
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(width = 11.dp, height = 9.dp)
+                                .border(1.1.dp, glyphColor, RoundedCornerShape(2.2.dp)),
+                            contentAlignment = Alignment.TopCenter,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .padding(top = 1.5.dp)
+                                    .size(width = 5.dp, height = 2.2.dp)
+                                    .clip(CircleShape)
+                                    .background(glyphColor),
+                            )
+                        }
+                    }
+                }
+                Text(
+                    label,
+                    style = YY.font(12f, if (selected) FontWeight.SemiBold else FontWeight.Normal),
+                    color = if (selected) YY.c.t1 else YY.c.t2,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }

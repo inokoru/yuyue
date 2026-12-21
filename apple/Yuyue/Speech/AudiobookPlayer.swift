@@ -938,6 +938,7 @@ final class AudiobookPlayer {
             #endif
         }
         caption.onChangeRate = { [weak self] r in self?.rate = Float(r) }
+        let effRate = max(0.5, Double(rate))
 
         if hasMap, let book = heardBookID {
             let matchedRow = captionSyncRow(at: time)
@@ -972,6 +973,14 @@ final class AudiobookPlayer {
                             elapsedMs = 0
                         }
                     }
+                    let sec = target.section
+                    caption.onSeekLine = { [weak self] targetSentence in
+                        guard let self else { return }
+                        if let row = self.captionSyncRows.first(where: { $0.section == sec && Int($0.sentence) == targetSentence }) {
+                            self.seek(to: Double(row.t0Ms) / 1000.0)
+                        }
+                    }
+                    let chapRemain = max(0, Int(((inChapter.of - inChapter.at) / effRate).rounded()))
                     caption.updatePlayback(
                         line: CaptionLiveLine(
                             source: .audiobook,
@@ -985,12 +994,15 @@ final class AudiobookPlayer {
                             nextText: next,
                             timeLabel: Self.clock(inChapter.at),
                             seqLabel: String(format: "%02d / %02d", idx + 1, max(1, all.count)),
-                            lineIndex: idx
+                            lineIndex: idx,
+                            totalLines: all.count,
+                            remainingSeconds: chapRemain,
+                            isUnpairedAudiobook: false
                         ),
                         durationMs: durationMs,
                         elapsedMs: elapsedMs,
                         playing: isPlaying,
-                        rate: Double(rate)
+                        rate: effRate
                     )
                     return
                 }
@@ -998,6 +1010,13 @@ final class AudiobookPlayer {
         }
         let chTitle = title(chapter)
         let chDur = max(1.0, inChapter.of)
+        let chWeights = chapters.map { max(1.0, $0.seconds) }
+        let chProg = min(1.0, max(0.0, inChapter.at / chDur))
+        let chRemain = max(0, Int(((chDur - inChapter.at) / effRate).rounded()))
+        caption.onSeekLine = { [weak self] targetChapter in
+            guard let self, self.chapters.indices.contains(targetChapter) else { return }
+            self.seek(to: self.chapters[targetChapter].start)
+        }
         caption.updatePlayback(
             line: CaptionLiveLine(
                 source: .audiobook,
@@ -1008,12 +1027,18 @@ final class AudiobookPlayer {
                 chapterTitle: chTitle,
                 text: chTitle.isEmpty ? summary.title : chTitle,
                 timeLabel: Self.clock(inChapter.at),
-                lineIndex: chapter
+                seqLabel: String(format: "%02d / %02d", chapter + 1, max(1, chapters.count)),
+                lineIndex: chapter,
+                totalLines: max(1, chapters.count),
+                remainingSeconds: chRemain,
+                isUnpairedAudiobook: true,
+                chapterWeights: chWeights,
+                chapterProgress: chProg
             ),
             durationMs: chDur * 1000.0,
             elapsedMs: inChapter.at * 1000.0,
             playing: isPlaying,
-            rate: Double(rate)
+            rate: effRate
         )
     }
 

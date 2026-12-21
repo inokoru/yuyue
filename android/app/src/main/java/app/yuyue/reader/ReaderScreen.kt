@@ -1244,24 +1244,61 @@ private fun TopBar(
             verticalArrangement = Arrangement.Center,
         ) {
             Text(model.detail?.summary?.title ?: "", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = paper.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (line.isNotEmpty()) {
-                    Text(line, fontSize = 11.sp, color = paper.ink2, style = YY.tnum, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                    Text("·", fontSize = 10.sp, color = paper.ink2.copy(alpha = 0.6f))
+            val translateProg = model.translateProgress
+            if (translateProg != null) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    androidx.compose.material3.CircularProgressIndicator(
+                        modifier = Modifier.size(10.dp),
+                        strokeWidth = 1.4.dp,
+                        color = accent,
+                    )
+                    Text(
+                        if (translateProg.total > 0) t("正在翻译 %lld/%lld", translateProg.completed, translateProg.total)
+                        else t("正在翻译…"),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = accent,
+                        style = YY.tnum,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
-                Text("$pct%", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = accent, style = YY.tnum, maxLines = 1)
-                Icon(
-                    if (model.progressJumpShown) Icons.chevronUp else Icons.chevronDown,
-                    null,
-                    tint = paper.ink2.copy(alpha = 0.6f),
-                    modifier = Modifier.size(9.dp),
-                )
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (line.isNotEmpty()) {
+                        Text(line, fontSize = 11.sp, color = paper.ink2, style = YY.tnum, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                        Text("·", fontSize = 10.sp, color = paper.ink2.copy(alpha = 0.6f))
+                    }
+                    Text("$pct%", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = accent, style = YY.tnum, maxLines = 1)
+                    Icon(
+                        if (model.progressJumpShown) Icons.chevronUp else Icons.chevronDown,
+                        null,
+                        tint = paper.ink2.copy(alpha = 0.6f),
+                        modifier = Modifier.size(9.dp),
+                    )
+                }
             }
         }
         Row(Modifier.heightIn(min = 40.dp).glass(paper, haze).padding(horizontal = 3.dp), verticalAlignment = Alignment.CenterVertically) {
             for (tool in tools) {
                 val visual = readerToolVisual(tool, model, paper, eyeCare)
-                Glyph(visual.icon, visual.label, visual.tint) { onTool(tool) }
+                val busy = tool == ReaderTool.Translate && model.translateProgress != null
+                if (busy) {
+                    Box(
+                        Modifier
+                            .size(width = 36.dp, height = 40.dp)
+                            .pressable(label = t("正在翻译"), scale = 0.92f) { onTool(tool) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        androidx.compose.material3.CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 1.8.dp,
+                            color = visual.tint,
+                        )
+                    }
+                } else {
+                    Glyph(visual.icon, visual.label, visual.tint) { onTool(tool) }
+                }
             }
             Glyph(Icons.more, t("更多"), paper.ink, openMore)
         }
@@ -1288,8 +1325,17 @@ private fun ReaderThumbOrb(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        androidx.compose.animation.Crossfade(visual.icon, animationSpec = YYMotion.quick(), label = "thumbOrbIcon") { icon ->
-            Icon(icon, null, tint = ink, modifier = Modifier.size(18.dp))
+        val busy = tool == ReaderTool.Translate && model.translateProgress != null
+        if (busy) {
+            androidx.compose.material3.CircularProgressIndicator(
+                modifier = Modifier.size(16.dp),
+                strokeWidth = 1.8.dp,
+                color = ink,
+            )
+        } else {
+            androidx.compose.animation.Crossfade(visual.icon, animationSpec = YYMotion.quick(), label = "thumbOrbIcon") { icon ->
+                Icon(icon, null, tint = ink, modifier = Modifier.size(18.dp))
+            }
         }
         Text(
             tool.shortTitle,

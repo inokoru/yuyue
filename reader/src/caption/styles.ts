@@ -528,18 +528,35 @@ export function renderCaption(
       </div>`;
 
     const kws = readTokenNodes(host, '.k-word');
+    const states = new Int8Array(kws.length).fill(-2);
+    const pcts = new Int16Array(kws.length).fill(-1);
     return (p: number) => {
-      for (const k of kws) {
+      for (let i = 0; i < kws.length; i++) {
+        const k = kws[i];
         if (p >= k.e) {
-          k.el.classList.remove('k-word-unread');
-          k.el.classList.add('k-word-done');
+          if (states[i] !== 1) {
+            states[i] = 1;
+            pcts[i] = 1000;
+            k.el.classList.remove('k-word-unread');
+            k.el.classList.add('k-word-done');
+          }
         } else if (p <= k.s) {
-          k.el.classList.remove('k-word-done');
-          k.el.classList.add('k-word-unread');
+          if (states[i] !== -1) {
+            states[i] = -1;
+            pcts[i] = 0;
+            k.el.classList.remove('k-word-done');
+            k.el.classList.add('k-word-unread');
+          }
         } else {
-          const f = ((p - k.s) / Math.max(0.0001, k.e - k.s)) * 100;
-          k.el.classList.remove('k-word-unread', 'k-word-done');
-          k.el.style.setProperty('--k-p', `${f.toFixed(1)}%`);
+          const f10 = Math.round(((p - k.s) / Math.max(0.0001, k.e - k.s)) * 1000);
+          if (states[i] !== 0) {
+            states[i] = 0;
+            k.el.classList.remove('k-word-unread', 'k-word-done');
+          }
+          if (pcts[i] !== f10) {
+            pcts[i] = f10;
+            k.el.style.setProperty('--k-p', `${(f10 / 10).toFixed(1)}%`);
+          }
         }
       }
     };
@@ -1146,18 +1163,35 @@ export function renderCaption(
         </div>
       </div>`;
     const kws = readTokenNodes(host, '.k-word');
+    const states = new Int8Array(kws.length).fill(-2);
+    const pcts = new Int16Array(kws.length).fill(-1);
     return (p: number) => {
-      for (const k of kws) {
+      for (let i = 0; i < kws.length; i++) {
+        const k = kws[i];
         if (p >= k.e) {
-          k.el.classList.remove('k-word-unread');
-          k.el.classList.add('k-word-done');
+          if (states[i] !== 1) {
+            states[i] = 1;
+            pcts[i] = 1000;
+            k.el.classList.remove('k-word-unread');
+            k.el.classList.add('k-word-done');
+          }
         } else if (p <= k.s) {
-          k.el.classList.remove('k-word-done');
-          k.el.classList.add('k-word-unread');
+          if (states[i] !== -1) {
+            states[i] = -1;
+            pcts[i] = 0;
+            k.el.classList.remove('k-word-done');
+            k.el.classList.add('k-word-unread');
+          }
         } else {
-          const f = ((p - k.s) / Math.max(0.0001, k.e - k.s)) * 100;
-          k.el.classList.remove('k-word-unread', 'k-word-done');
-          k.el.style.setProperty('--k-p', `${f.toFixed(1)}%`);
+          const f10 = Math.round(((p - k.s) / Math.max(0.0001, k.e - k.s)) * 1000);
+          if (states[i] !== 0) {
+            states[i] = 0;
+            k.el.classList.remove('k-word-unread', 'k-word-done');
+          }
+          if (pcts[i] !== f10) {
+            pcts[i] = f10;
+            k.el.style.setProperty('--k-p', `${(f10 / 10).toFixed(1)}%`);
+          }
         }
       }
     };

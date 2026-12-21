@@ -236,4 +236,62 @@ class WordCardLayoutTest {
         assertEquals("一举两得", WordLookup.queryFromSelection("一举两得"))
         assertEquals(null, WordLookup.queryFromSelection("这是一整句很长很长的中文句子不应该被当成词典词条来查"))
     }
+
+    @Test
+    fun resolveTapDistinguishesTranslationWordsAndTextPointPreservesTrKey() {
+        val trStart = TextPoint(s = 0, o = 29, tr = 2)
+        val trEnd = TextPoint(s = 0, o = 39, tr = 2)
+        assertEquals(2, trStart.tr)
+        val current = WordLookup(
+            word = "cultivator",
+            section = 1,
+            start = trStart,
+            end = trEnd,
+            context = "The young cultivator gazed across the misty valley!",
+            rect = TextRect(118.0, 286.0, 64.0, 18.0),
+            lang = "en",
+        )
+        assertEquals(true, current.isTranslation)
+        assertEquals("en", current.lang)
+
+        // Same s/o without `tr` is a distinct point in original text, not the same translation word.
+        assertEquals(
+            WordLookup.TapAction.LOOK_UP,
+            WordLookup.resolveTap(
+                current = current,
+                section = 1,
+                tappedStart = TextPoint(s = 0, o = 29),
+                tappedEnd = TextPoint(s = 0, o = 39),
+                hasWord = true,
+                hasLink = false,
+                hasMark = false,
+            ),
+        )
+        // Another word in the same `<yy-tr>` switches immediately.
+        assertEquals(
+            WordLookup.TapAction.LOOK_UP,
+            WordLookup.resolveTap(
+                current = current,
+                section = 1,
+                tappedStart = TextPoint(s = 0, o = 56, tr = 2),
+                tappedEnd = TextPoint(s = 0, o = 62, tr = 2),
+                hasWord = true,
+                hasLink = false,
+                hasMark = false,
+            ),
+        )
+        // Re-tapping the exact same translation word dismisses the card.
+        assertEquals(
+            WordLookup.TapAction.DISMISS,
+            WordLookup.resolveTap(
+                current = current,
+                section = 1,
+                tappedStart = TextPoint(s = 0, o = 29, tr = 2),
+                tappedEnd = TextPoint(s = 0, o = 39, tr = 2),
+                hasWord = true,
+                hasLink = false,
+                hasMark = false,
+            ),
+        )
+    }
 }

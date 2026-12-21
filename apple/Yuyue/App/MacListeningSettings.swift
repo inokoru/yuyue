@@ -406,9 +406,17 @@ final class ListeningFocus {
 
     func reload() {
         syncDefaultBookIfNeeded()
-        added = CloudVoice.Provider.allCases.filter(\.isSetUp)
-        if let p = page, !p.isSetUp { page = nil }
-        tick &+= 1
+        let nextAdded = CloudVoice.Provider.allCases.filter(\.isSetUp)
+        var changed = false
+        if added != nextAdded {
+            added = nextAdded
+            changed = true
+        }
+        if let p = page, !p.isSetUp {
+            page = nil
+            changed = true
+        }
+        if changed { tick &+= 1 }
         probeLocalIfNeeded()
     }
 

@@ -145,6 +145,8 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         DramaWork.updated.collect { if (it == bookID) { pager.bubblesChanged(); player?.speakersChanged() } }
     }
     var lastStyle by mutableStateOf(MarkStyle.YELLOW)
+    /** CRDT-synced per-chapter AI summaries and chapter-top headnote state. */
+    val chapterSummaries = ChapterSummaryController(this)
     /** 书内搜索. */
     var searchShown by mutableStateOf(false)
     var query by mutableStateOf("")
@@ -252,14 +254,24 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
     var txtShown by mutableStateOf(false)
     /** 外文原著: the word tapped, and its card. */
     var lookup by mutableStateOf<WordLookup?>(null)
+    /** Live in-flight section translation progress for toolbar / title-bar chrome. */
+    data class TranslateProgress(
+        val section: Int,
+        val targetLabel: String,
+        val engineName: String,
+        val completed: Int,
+        val total: Int,
+        val fallbackFrom: String? = null,
+    )
+
     /** 译: 原文 / 译文对照 / 仅译文. */
     var translateMode by mutableStateOf(TranslateMode.OFF)
+    /** Per-book target language override (`"auto"`, `"zh-baihua"`, or an ISO language code from `translateSupportedLanguages()`). */
+    var translateTargetLang by mutableStateOf("auto")
     var lastActiveTranslateMode = TranslateMode.BILINGUAL
     var translateFailure: String? = null
-    /** Inline failure notice surfaced inside ReaderMoreSheet when a mode switch fails. */
-    var translateNotice by mutableStateOf<String?>(null)
-    /** True while ReaderMoreSheet is open so translation errors show inline without a duplicate top toast. */
-    var moreSheetOpen = false
+    /** Non-null while the active section is actively fetching/streaming translations. */
+    var translateProgress by mutableStateOf<TranslateProgress?>(null)
     /** 双击一句只翻这一句. */
     var translatingSentence by mutableStateOf<String?>(null)
     private var immersiveState = mutableStateOf(false)
@@ -389,6 +401,8 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         pager.ink = paperTokens.ink.toArgb()
         pager.accent = paperTokens.accent.toArgb()
         pager.chapterTitle = { sec -> detail?.let { chapterTitle(it, sec) } }
+        pager.chapterSummaryState = { sec -> chapterSummaries.state(sec) }
+        chapterSummaries.load()
         // Whether the book has dialogue & initial marks/bookmarks: load off Main thread so first paint isn't blocked.
         library.scope.launch {
             val (hasDlg, initialMarks, initialBookmarks) = withContext(Dispatchers.IO) {
@@ -923,10 +937,21 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         mgr.onChangeRate = { r ->
             player?.changeRate(r.toFloat())
         }
+        val targetSection = spot.section
+        val sentenceCount = all.size
+        mgr.onSeekLine = { targetIdx ->
+            if (sentenceCount > 0) {
+                val clamped = targetIdx.coerceIn(0, sentenceCount - 1)
+                player?.play(uniffi.yuyue_core.Position(targetSection.toUInt(), clamped.toUInt()))
+            }
+        }
         mgr.onJumpToSource = {
             library.presented = bookID
             mgr.bringAppToFront()
         }
+        val effRate = (player?.rate ?: 1f).toDouble().coerceAtLeast(0.5)
+        val remChars = (spot.sentence until all.size).sumOf { maxOf(4, all[it].length) }
+        val remSec = maxOf(1, kotlin.math.round(remChars * 0.21 / effRate).toInt())
         mgr.updatePlayback(
             nextLine = app.yuyue.caption.CaptionLiveLine(
                 source = app.yuyue.caption.CaptionSourceKind.BOOK,
@@ -941,11 +966,13 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
                 speaker = speaker,
                 seqLabel = String.format(java.util.Locale.US, "%02d / %02d", spot.sentence + 1, maxOf(1, all.size)),
                 lineIndex = spot.sentence,
+                totalLines = all.size,
+                remainingSeconds = remSec,
             ),
             durationMs = if (durationMs > 0) durationMs else maxOf(1200.0, text.length * 210.0),
             elapsedMs = elapsedMs,
             playing = playing,
-            rate = (player?.rate ?: 1f).toDouble(),
+            rate = effRate,
             context = app.yuyue.YuyueApp.instance,
         )
     }
@@ -1063,6 +1090,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
 
     private fun refreshAfterSync() {
         reloadNotes()
+        chapterSummaries.load()
         pager.refreshColorLayers()
         val herePos = pager.here() ?: Position(section.toUInt(), sentence.toUInt())
         val mine = runCatching { core.progress(bookID) }.getOrNull()
@@ -2092,6 +2120,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         flushReadCoverage()
         revisionWarmJob?.cancel()
         revisionWarmJob = null
+        chapterSummaries.close()
         tick()
         flush(refreshShelf = true, sync = true)
         library.sync.pushIfDirty()
@@ -2127,6 +2156,10 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
     }
 
     // MARK: ReaderPager.Listener
+
+    override fun chapterSummaryAction(action: String, section: Int) {
+        chapterSummaries.handleWebAction(action, section)
+    }
 
     override fun visibleSpans(spans: List<uniffi.yuyue_core.TextSpan>, section: Int) {
         if (companionReturnSpot != null || spans.isEmpty()) return
@@ -2265,8 +2298,8 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         }
         if (lookup != null) {
             val w = m.word
-            val tappedStart = w?.optJSONObject("start")?.let { TextPoint(it.optInt("s"), it.optInt("o")) }
-            val tappedEnd = w?.optJSONObject("end")?.let { TextPoint(it.optInt("s"), it.optInt("o")) }
+            val tappedStart = w?.optJSONObject("start")?.let(TextPoint::fromJson)
+            val tappedEnd = w?.optJSONObject("end")?.let(TextPoint::fromJson)
             val action = WordLookup.resolveTap(
                 current = lookup,
                 section = section,

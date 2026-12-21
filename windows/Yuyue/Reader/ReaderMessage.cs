@@ -171,6 +171,9 @@ public sealed class ReaderPoint
 
     [JsonPropertyName("o")]
     public int O { get; set; }
+
+    [JsonPropertyName("tr")]
+    public int? Tr { get; set; }
 }
 
 public sealed class ReaderVisibleSpan
@@ -213,6 +216,12 @@ public sealed class ReaderWord
 
     [JsonPropertyName("rect")]
     public ReaderRect Rect { get; set; } = new();
+
+    [JsonPropertyName("lang")]
+    public string? Lang { get; set; }
+
+    [JsonIgnore]
+    public bool IsTranslation => Start.Tr.HasValue;
 }
 
 public sealed class ReaderImage

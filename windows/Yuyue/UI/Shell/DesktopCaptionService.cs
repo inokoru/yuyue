@@ -17,6 +17,24 @@ public enum CaptionSourceKind
     Pdf,
 }
 
+public enum CaptionPresentationMode
+{
+    Card,
+    Island,
+}
+
+public enum CaptionIslandShape
+{
+    Notch,
+    Floating,
+}
+
+public enum CaptionIslandCompactMode
+{
+    Lyrics,
+    Minimal,
+}
+
 public enum CaptionBackdropPreset
 {
     Frost,
@@ -102,7 +120,12 @@ public sealed record CaptionLiveLine(
     string SeqLabel = "",
     int LineIndex = 0,
     string Author = "",
-    string? CoverPath = null);
+    string? CoverPath = null,
+    int TotalLines = 0,
+    int? RemainingSeconds = null,
+    bool IsUnpairedAudiobook = false,
+    IReadOnlyList<double>? ChapterWeights = null,
+    double ChapterProgress = 0.0);
 
 /// <summary>
 /// Cross-window coordinator for Windows 11 Desktop Book-Lyrics.
@@ -232,6 +255,8 @@ public sealed class DesktopCaptionService
     public Action? OnSkipNext { get; set; }
     public Action? OnJumpToSource { get; set; }
     public Action<double>? OnSetRate { get; set; }
+    public Action<int>? OnSeekLine { get; set; }
+    public IReadOnlyList<CaptionTokenSpan> CurrentTokenSpans => _cachedSpans;
 
     public event Action<bool>? StateUpdated;
     public event Action? CatalogUpdated;
@@ -461,6 +486,7 @@ public sealed class DesktopCaptionService
         OnSkipNext = null;
         OnJumpToSource = null;
         OnSetRate = null;
+        OnSeekLine = null;
     }
 
     public void TriggerTogglePlayPause()
@@ -546,14 +572,42 @@ public sealed class DesktopCaptionService
 
     public static bool RateMatches(double a, double b) => Math.Abs(a - b) < 0.04;
 
-    /// <summary>Sets the read-aloud rate from the caption's speed menu.</summary>
+    /// <summary>Sets the read-aloud rate from the caption's speed menu or inline speed strip.</summary>
     public void SetRate(double rate)
     {
-        double next = Math.Clamp(rate, 0.5, 3.0);
+        double next = Math.Round(Math.Clamp(rate, 0.5, 3.0), 2);
         PlaybackRate = next;
         if (OnSetRate is { } fn) fn(next);
         else App.CurrentApp?.ActiveMiniPlayerSource?.SetRate(next);
         StateUpdated?.Invoke(false);
+    }
+
+    public void StepRate(int delta)
+    {
+        if (delta == 0) return;
+        double? next = delta > 0
+            ? RatePresets.Where(r => r > PlaybackRate + 0.04).Cast<double?>().FirstOrDefault()
+            : RatePresets.Where(r => r < PlaybackRate - 0.04).Cast<double?>().LastOrDefault();
+        if (next is double v) SetRate(v);
+    }
+
+    public void NudgeRate(double delta)
+    {
+        double next = Math.Round(PlaybackRate + delta, 1);
+        SetRate(next);
+    }
+
+    public void CycleRate()
+    {
+        double next = RatePresets.Where(r => r > PlaybackRate + 0.04).Cast<double?>().FirstOrDefault()
+            ?? RatePresets[0];
+        SetRate(next);
+    }
+
+    public void SeekLine(int index)
+    {
+        if (!IsSessionActive) return;
+        OnSeekLine?.Invoke(index);
     }
 
     // 暂停 8 秒淡隐 (HideOnPause), as CaptionEngine.handlePauseAutoFade on Apple.
@@ -713,7 +767,68 @@ public sealed class DesktopCaptionService
         _ => L10n.T("冰雾"),
     };
 
-    private static readonly string[] CustomBackdropParamKeys = ["bgColor", "bgImage", "bgImageMode", "bgImageOpacity", "bgTextTheme"];
+    private static readonly string[] CustomBackdropParamKeys =
+    [
+        "bgColor", "bgImage", "bgImageMode", "bgImageOpacity", "bgTextTheme",
+        "presentationMode", "islandShape", "islandCompact", "islandHoverExpand", "islandMaxDodge",
+    ];
+
+    public CaptionPresentationMode PresentationMode =>
+        string.Equals(GetStyleParamString("presentationMode", "card").Trim(), "island", StringComparison.OrdinalIgnoreCase)
+            ? CaptionPresentationMode.Island
+            : CaptionPresentationMode.Card;
+
+    public CaptionIslandShape IslandShape =>
+        string.Equals(GetStyleParamString("islandShape", "notch").Trim(), "floating", StringComparison.OrdinalIgnoreCase)
+            ? CaptionIslandShape.Floating
+            : CaptionIslandShape.Notch;
+
+    public CaptionIslandCompactMode IslandCompact =>
+        string.Equals(GetStyleParamString("islandCompact", "lyrics").Trim(), "minimal", StringComparison.OrdinalIgnoreCase)
+            ? CaptionIslandCompactMode.Minimal
+            : CaptionIslandCompactMode.Lyrics;
+
+    public bool IslandHoverExpand => GetStyleParamBool("islandHoverExpand", true);
+
+    public bool IslandMaxDodge => GetStyleParamBool("islandMaxDodge", true);
+
+    public void SetPresentationMode(CaptionPresentationMode mode) =>
+        SetStyleParam("presentationMode", mode == CaptionPresentationMode.Island ? JsonValue.Create("island") : null);
+
+    public void SetIslandShape(CaptionIslandShape shape) =>
+        SetStyleParam("islandShape", shape == CaptionIslandShape.Floating ? JsonValue.Create("floating") : null);
+
+    public void SetIslandCompact(CaptionIslandCompactMode compact) =>
+        SetStyleParam("islandCompact", compact == CaptionIslandCompactMode.Minimal ? JsonValue.Create("minimal") : null);
+
+    public void SetIslandHoverExpand(bool on) =>
+        SetStyleParam("islandHoverExpand", on ? null : JsonValue.Create(false));
+
+    public void SetIslandMaxDodge(bool on) =>
+        SetStyleParam("islandMaxDodge", on ? null : JsonValue.Create(false));
+
+    public void ApplyPresetPreservingShell(CaptionPresetMeta preset)
+    {
+        var curObj = ParseStyleParams();
+        var preserved = new JsonObject();
+        foreach (var k in CustomBackdropParamKeys)
+        {
+            if (curObj[k] is { } node) preserved[k] = node.DeepClone();
+        }
+        UpdateSettings(s =>
+        {
+            var next = preset.Apply(s);
+            if (preserved.Count == 0) return next;
+            JsonObject merged;
+            try { merged = JsonNode.Parse(next.StyleParamsJson) as JsonObject ?? new JsonObject(); }
+            catch { merged = new JsonObject(); }
+            foreach (var kv in preserved)
+            {
+                if (kv.Value is not null) merged[kv.Key] = kv.Value.DeepClone();
+            }
+            return next with { StyleParamsJson = merged.ToJsonString() };
+        });
+    }
 
     private JsonObject ParseStyleParams()
     {
@@ -1067,7 +1182,11 @@ public sealed class DesktopCaptionService
                 || !string.Equals(nextLine.CoverPath, Line.CoverPath, StringComparison.Ordinal)
                 || !string.Equals(nextLine.Translation, Line.Translation, StringComparison.Ordinal)
                 || !string.Equals(nextLine.ChapterTitle, Line.ChapterTitle, StringComparison.Ordinal)
-                || nextLine.Source != Line.Source;
+                || nextLine.Source != Line.Source
+                || nextLine.TotalLines != Line.TotalLines
+                || nextLine.RemainingSeconds != Line.RemainingSeconds
+                || nextLine.IsUnpairedAudiobook != Line.IsUnpairedAudiobook
+                || Math.Abs(nextLine.ChapterProgress - Line.ChapterProgress) > 0.005;
             IsSessionActive = true;
             IsPlaying = playing;
             PlaybackRate = Math.Clamp(rate, 0.5, 3.0);

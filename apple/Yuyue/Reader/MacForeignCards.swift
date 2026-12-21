@@ -47,8 +47,9 @@ struct WordCard: View {
                         let word = lookup.definition?.headword ?? lookup.word
                         let ctx = lookup.context
                         let sec = lookup.section
+                        let lang = lookup.lang
                         model.closeLookup()
-                        model.openSelectionShadowing(word, contextSentence: ctx, initialWordInfo: info, forceWord: true, section: sec)
+                        model.openSelectionShadowing(word, contextSentence: ctx, initialWordInfo: info, forceWord: true, section: sec, language: lang)
                     } label: {
                         Image(systemName: "waveform.and.mic").font(.yy(size: 11.5, weight: .medium)).foregroundStyle(YYColor.t1)
                             .frame(width: 28, height: 28).background(YYColor.inset, in: .circle)
@@ -56,7 +57,7 @@ struct WordCard: View {
                     .buttonStyle(.plain)
                     .help(String(localized: "跟读这个词"))
                 }
-                Button { model.say(lookup.word) } label: {
+                Button { model.say(lookup.word, language: lookup.lang) } label: {
                     Image(systemName: "headphones").font(.yy(size: 12, weight: .medium)).foregroundStyle(YYColor.t1)
                         .frame(width: 28, height: 28).background(YYColor.inset, in: .circle)
                 }

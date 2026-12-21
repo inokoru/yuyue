@@ -29,7 +29,7 @@ namespace Yuyue.UI.Shell;
 /// 1:1 drag + <c>caption_clamp_frame</c> magnetic snap, dynamic <c>WS_EX_TRANSPARENT</c> click-through lock,
 /// Cursor Dodge (16% fade), and Alt-key bilingual peek.
 /// </summary>
-public sealed class DesktopCaptionWindow : Window
+public sealed partial class DesktopCaptionWindow : Window
 {
     private const int GWL_EXSTYLE = -20;
     private const nint WS_EX_LAYERED = 0x00080000;
@@ -347,8 +347,16 @@ public sealed class DesktopCaptionWindow : Window
     private void BuildVisualTree()
     {
         _root.Background = new SolidColorBrush(Colors.Transparent);
-        _root.PointerEntered += (_, _) => SetHovered(true);
-        _root.PointerExited += (_, _) => { if (!HasOpenPopover && !_coverFlipped) SetHovered(false); };
+        _root.PointerEntered += (_, _) =>
+        {
+            SetHovered(true);
+            HandleIslandPointerEntered();
+        };
+        _root.PointerExited += (_, _) =>
+        {
+            if (!HasOpenPopover && !_coverFlipped) SetHovered(false);
+            HandleIslandPointerExited();
+        };
 
         var initPal = ResolveBackdrop(hovered: false);
         var initSurface = SolidSurface(initPal);
@@ -396,6 +404,12 @@ public sealed class DesktopCaptionWindow : Window
         bool showCover = _service.EffectiveShowCover;
         _builtShowCover = showCover;
         _builtBackdropSignature = CurrentBackdropSignature();
+        _builtPresentationMode = _service.PresentationMode;
+        _builtIslandExpanded = _islandExpanded;
+        _builtIslandSpeedStripOpen = _islandSpeedStripOpen;
+        _builtIslandSettingsOpen = _islandSettingsOpen;
+        _builtIslandCompact = _service.IslandCompact;
+        _builtIslandDodged = _islandMaxDodged;
         _coverFlipped = false;
         _markTileBtn = null;
         _jumpTileBtn = null;
@@ -404,7 +418,9 @@ public sealed class DesktopCaptionWindow : Window
         _shelfCornerBtn = null;
 
         bool sysDark = IsDarkTheme;
-        var pal = ResolveBackdrop(hovered: _hovered || HasOpenPopover || _coverFlipped || isIdle);
+        var pal = IsIslandMode
+            ? ResolveIslandBackdrop()
+            : ResolveBackdrop(hovered: _hovered || HasOpenPopover || _coverFlipped || isIdle);
         bool dark = pal.DarkSurface;
         var themePal = ThemeHelper.Palette(sysDark);
         var ink = pal.Ink;
@@ -413,6 +429,13 @@ public sealed class DesktopCaptionWindow : Window
         var hairline = pal.Hairline;
 
         _quickSheetHost.Background = ThemeHelper.Brush(themePal.Card);
+
+        if (IsIslandMode)
+        {
+            BuildIslandLayout(isIdle);
+            UpdateChromeVisibility();
+            return;
+        }
 
         if (isIdle)
         {
@@ -817,7 +840,7 @@ public sealed class DesktopCaptionWindow : Window
     {
         bool alwaysShow = !_service.IsSessionActive || HasOpenPopover;
         bool show = !_service.Locked && (_hovered || _coverFlipped || alwaysShow);
-        var pal = ResolveBackdrop(hovered: show);
+        var pal = IsIslandMode ? ResolveIslandBackdrop() : ResolveBackdrop(hovered: show);
         SyncSurfaceBackground(pal);
         foreach (var el in _hoverChrome)
         {
@@ -1205,8 +1228,17 @@ public sealed class DesktopCaptionWindow : Window
             BorderThickness = new Thickness(0.75),
             Content = new TextBlock { Text = DesktopCaptionService.RateLabel(_service.PlaybackRate), FontSize = compact ? 10.5 : 11.5, FontWeight = FontWeights.Medium, Foreground = new SolidColorBrush(fg) },
         };
-        ToolTipService.SetToolTip(btn, L10n.T("朗读倍速"));
+        ToolTipService.SetToolTip(btn, L10n.T("点击选倍速，或滚轮直接切换"));
         btn.Click += (_, _) => ShowSpeedMenu(btn);
+        btn.PointerWheelChanged += (_, e) =>
+        {
+            int delta = e.GetCurrentPoint(btn).Properties.MouseWheelDelta;
+            if (delta != 0)
+            {
+                _service.StepRate(delta > 0 ? 1 : -1);
+                e.Handled = true;
+            }
+        };
         return btn;
     }
 
@@ -1249,6 +1281,13 @@ public sealed class DesktopCaptionWindow : Window
 
     private void RefreshCardChrome()
     {
+        if (IsIslandMode)
+        {
+            RefreshIslandChrome();
+            UpdateChromeVisibility();
+            if (_bookPickerOpen) PopulateBookPickerContent();
+            return;
+        }
         if (!_service.IsSessionActive)
         {
             UpdateChromeVisibility();
@@ -1520,7 +1559,7 @@ public sealed class DesktopCaptionWindow : Window
         opRow.Children.Add(solidLbl);
         body.Children.Add(opRow);
 
-        var footer = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(0, 2, 0, 0) };
+        var footerRow1 = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(0, 2, 0, 0) };
         var fontSizeText = new TextBlock
         {
             Text = $"{_service.Settings.FontSize}",
@@ -1528,31 +1567,39 @@ public sealed class DesktopCaptionWindow : Window
             VerticalAlignment = VerticalAlignment.Center,
             Foreground = new SolidColorBrush(ink2),
         };
-        footer.Children.Add(MakeSheetChip("A-", ink, () =>
+        footerRow1.Children.Add(MakeSheetChip("A-", ink, () =>
         {
             _service.UpdateSettings(s => s with { FontSize = (ushort)Math.Clamp(s.FontSize - 2, 14, 56) });
             fontSizeText.Text = $"{_service.Settings.FontSize}";
         }));
-        footer.Children.Add(fontSizeText);
-        footer.Children.Add(MakeSheetChip("A+", ink, () =>
+        footerRow1.Children.Add(fontSizeText);
+        footerRow1.Children.Add(MakeSheetChip("A+", ink, () =>
         {
             _service.UpdateSettings(s => s with { FontSize = (ushort)Math.Clamp(s.FontSize + 2, 14, 56) });
             fontSizeText.Text = $"{_service.Settings.FontSize}";
         }));
-        footer.Children.Add(MakeSheetChip(_service.ShowCover ? L10n.T("封面：开") : L10n.T("封面：关"), ink, () =>
+        footerRow1.Children.Add(MakeSheetChip(_service.ShowCover ? L10n.T("封面：开") : L10n.T("封面：关"), ink, () =>
         {
             _service.SetShowCover(!_service.ShowCover);
             RebuildQuickSheet();
         }));
-        footer.Children.Add(MakeSheetChip(_service.IsSessionActive ? L10n.T("换书") : L10n.T("选书"), ink, ToggleBookPicker));
-        footer.Children.Add(MakeSheetChip(_service.JumpActionLabel, ink, () =>
+        footerRow1.Children.Add(MakeSheetChip(L10n.T("切灵动岛"), ink, () =>
+        {
+            ClosePopovers();
+            _service.SetPresentationMode(CaptionPresentationMode.Island);
+        }));
+        body.Children.Add(footerRow1);
+
+        var footerRow2 = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        footerRow2.Children.Add(MakeSheetChip(_service.IsSessionActive ? L10n.T("换书") : L10n.T("选书"), ink, ToggleBookPicker));
+        footerRow2.Children.Add(MakeSheetChip(_service.JumpActionLabel, ink, () =>
             _service.TriggerJumpToSource()));
-        footer.Children.Add(MakeSheetChip(L10n.T("完整设置"), accent, () =>
+        footerRow2.Children.Add(MakeSheetChip(L10n.T("完整设置"), accent, () =>
         {
             ClosePopovers();
             _service.OnOpenSettings?.Invoke();
         }, opens: true));
-        body.Children.Add(footer);
+        body.Children.Add(footerRow2);
 
         _quickSheetHost.Background = ThemeHelper.Brush(p.Card);
         _quickSheetHost.Child = body;
@@ -1953,6 +2000,7 @@ public sealed class DesktopCaptionWindow : Window
     {
         bool altDown = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
         _service.SetAltPeek(altDown);
+        PollIslandMaximizeDodge();
 
         if (!_service.Locked || !_service.Settings.CursorDodge)
         {
@@ -2026,7 +2074,7 @@ public sealed class DesktopCaptionWindow : Window
         {
             _popoverFlyout?.ShowAt(_cardBorder, new FlyoutShowOptions
             {
-                Placement = FlyoutPlacementMode.Top,
+                Placement = IsIslandMode ? FlyoutPlacementMode.Bottom : FlyoutPlacementMode.Top,
                 ShowMode = PickerNeedsKeyboard ? FlyoutShowMode.Standard : FlyoutShowMode.Transient,
             });
         }
@@ -2102,7 +2150,7 @@ public sealed class DesktopCaptionWindow : Window
 
     private void OnDragPointerPressed(object sender, PointerRoutedEventArgs e)
     {
-        if (_service.Locked || !e.GetCurrentPoint(null).Properties.IsLeftButtonPressed) return;
+        if (IsIslandMode || _service.Locked || !e.GetCurrentPoint(null).Properties.IsLeftButtonPressed) return;
         if (AppWindow is null) return;
         _dragging = true;
         GetCursorPos(out _dragStartCursor);
@@ -2145,6 +2193,7 @@ public sealed class DesktopCaptionWindow : Window
         if (DesktopCaptionService.GetStyleMeta(settings.Style).IsVertical)
             return (showCover ? 176.0 : 116.0, 428.0);
         double w = Math.Clamp((double)settings.WidthPx, 556.0, 860.0);
+        double fontExtra = Math.Max(0.0, (int)settings.FontSize - 24) * 2.2;
         if (showCover)
         {
             double h = settings.Style switch
@@ -2153,21 +2202,27 @@ public sealed class DesktopCaptionWindow : Window
                 CaptionStyleId.Depth => 228.0,
                 _ => 210.0,
             };
-            return (w, h);
+            return (w, h + Math.Min(36.0, fontExtra));
         }
         double compactH = settings.Style switch
         {
-            CaptionStyleId.Stage => 204.0,
-            CaptionStyleId.Depth => 184.0,
-            _ => settings.Rows <= 1 ? 142.0 : 162.0,
+            CaptionStyleId.Stage => 216.0,
+            CaptionStyleId.Depth => 196.0,
+            CaptionStyleId.Typewriter or CaptionStyleId.Cinema or CaptionStyleId.Quote or CaptionStyleId.Swiss => settings.Rows <= 1 ? 168.0 : 196.0,
+            _ => settings.Rows <= 1 ? 156.0 : 186.0,
         };
-        return (w, compactH);
+        return (w, compactH + Math.Min(40.0, fontExtra));
     }
 
     public void SyncGeometry(bool snap)
     {
         if (AppWindow is null) return;
         double scale = ThemeHelper.GetWindowScale(this);
+        if (IsIslandMode)
+        {
+            SyncIslandGeometry(scale);
+            return;
+        }
         var (cardW, cardH) = CardDimensions(_service.Settings, _service.EffectiveShowCover, !_service.IsSessionActive);
         var work = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
 
@@ -2239,7 +2294,18 @@ public sealed class DesktopCaptionWindow : Window
             bool isVert = DesktopCaptionService.GetStyleMeta(_service.Settings.Style).IsVertical;
             bool isIdle = !_service.IsSessionActive;
             string bgSig = CurrentBackdropSignature();
-            if (_builtVertical != isVert || _builtShowCover != _service.EffectiveShowCover || !string.Equals(_builtBackdropSignature, bgSig, StringComparison.Ordinal) || _builtIdle != isIdle)
+            bool needRebuild = _builtVertical != isVert
+                || _builtShowCover != _service.EffectiveShowCover
+                || !string.Equals(_builtBackdropSignature, bgSig, StringComparison.Ordinal)
+                || _builtIdle != isIdle
+                || _builtPresentationMode != _service.PresentationMode
+                || (IsIslandMode && (
+                    _builtIslandExpanded != _islandExpanded
+                    || _builtIslandSpeedStripOpen != _islandSpeedStripOpen
+                    || _builtIslandSettingsOpen != _islandSettingsOpen
+                    || _builtIslandCompact != _service.IslandCompact
+                    || _builtIslandDodged != _islandMaxDodged));
+            if (needRebuild)
             {
                 RebuildCardLayout(isVert);
                 if (_quickSheetOpen) RebuildQuickSheet();
@@ -2320,6 +2386,11 @@ public sealed class DesktopCaptionWindow : Window
         {
             if (_closed) return;
             UpdateProgressBar(p);
+            if (IsIslandMode)
+            {
+                UpdateIslandLyricSweep(p);
+                return;
+            }
             if (!_webReady) return;
             try
             {
@@ -2361,6 +2432,7 @@ public sealed class DesktopCaptionWindow : Window
 
     private void PushFullState(bool animateLine)
     {
+        if (IsIslandMode) return;
         if (!_webReady || _closed || !_service.IsSessionActive) return;
         bool activeSession = _service.IsSessionActive;
         bool isVert = DesktopCaptionService.GetStyleMeta(_service.Settings.Style).IsVertical;
@@ -2393,6 +2465,7 @@ public sealed class DesktopCaptionWindow : Window
         _service.OnRequestBookPicker = null;
         _service.SetOverlayOpen(false);
         _cursorTimer.Stop();
+        DisposeIslandTimers();
         try { _fadeTimer?.Stop(); _fadeTimer = null; } catch { }
         _service.StateUpdated -= OnServiceStateUpdated;
         _service.CatalogUpdated -= OnServiceCatalogUpdated;

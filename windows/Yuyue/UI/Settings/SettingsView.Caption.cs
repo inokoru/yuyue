@@ -77,11 +77,18 @@ public sealed partial class SettingsView
         DisposeCaptionPreview();
         var service = DesktopCaptionService.Shared;
         service.RefreshCatalogInBackground();
+        bool isIsland = service.PresentationMode == CaptionPresentationMode.Island;
+        if (_captionTab is not ("style" or "typography" or "behavior"))
+            _captionTab = "style";
         var p = ThemeHelper.Palette(dark);
         var accent = service.AppAccent(dark);
         bool lightPreview = _captionLightPreview ?? !dark;
 
-        // Top navigation bar: back to Tools + quick overlay toggle & reset
+        string ToggleCaptionLabel() => L10n.T(isIsland
+            ? (App.CurrentApp.IsDesktopCaptionOpen ? "隐藏灵动岛" : "显示灵动岛")
+            : (App.CurrentApp.IsDesktopCaptionOpen ? "隐藏桌面浮窗" : "在桌面显示浮窗"));
+
+        // Top navigation bar (VoiceSource-aligned): back + [自由浮卡 | 顶部灵动岛] + quick overlay toggle & master switch
         var topBar = new Grid { Margin = new Thickness(0, 0, 0, 2) };
         topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -89,7 +96,15 @@ public sealed partial class SettingsView
 
         var backBtn = MakeToolsBackButton();
         backBtn.Margin = new Thickness(0);
-        topBar.Children.Add(backBtn);
+        var topLeft = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        topLeft.Children.Add(backBtn);
+        topLeft.Children.Add(BuildCaptionPresentationTabs(service, dark));
+        topBar.Children.Add(topLeft);
 
         var topRight = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
         var toggleFloatBtn = new Button
@@ -98,12 +113,12 @@ public sealed partial class SettingsView
             Height = 30,
             MinHeight = 30,
             Padding = new Thickness(12, 0, 12, 0),
-            Content = L10n.T(App.CurrentApp.IsDesktopCaptionOpen ? "隐藏桌面浮窗" : "在桌面显示浮窗"),
+            Content = ToggleCaptionLabel(),
         };
         toggleFloatBtn.Click += (_, _) =>
         {
             App.CurrentApp.ToggleDesktopCaption();
-            toggleFloatBtn.Content = L10n.T(App.CurrentApp.IsDesktopCaptionOpen ? "隐藏桌面浮窗" : "在桌面显示浮窗");
+            toggleFloatBtn.Content = ToggleCaptionLabel();
         };
         var enableSw = new ToggleSwitch
         {
@@ -124,7 +139,7 @@ public sealed partial class SettingsView
             {
                 App.CurrentApp.CloseDesktopCaption();
             }
-            toggleFloatBtn.Content = L10n.T(App.CurrentApp.IsDesktopCaptionOpen ? "隐藏桌面浮窗" : "在桌面显示浮窗");
+            toggleFloatBtn.Content = ToggleCaptionLabel();
         };
         topRight.Children.Add(toggleFloatBtn);
         topRight.Children.Add(enableSw);
@@ -244,7 +259,9 @@ public sealed partial class SettingsView
             string bgName = hasImg
                 ? $"{DesktopCaptionService.BackdropName(service.Backdrop)} + {L10n.T("图片")}"
                 : DesktopCaptionService.BackdropName(service.Backdrop);
-            previewMetaText.Text = $"{L10n.T(styleMeta.Name)} · {bgName} · {service.Settings.FontSize}px";
+            previewMetaText.Text = isIsland
+                ? $"{L10n.T("顶部灵动岛")} · {bgName}"
+                : $"{L10n.T(styleMeta.Name)} · {bgName} · {service.Settings.FontSize}px";
             previewWeb.Height = styleMeta.IsVertical ? 210 : 142;
             return surface;
         }
@@ -317,7 +334,8 @@ public sealed partial class SettingsView
             RenderActivePage();
         };
         previewBtns.Children.Add(dayNightBtn);
-        previewBtns.Children.Add(resetStyleBtn);
+        if (!isIsland)
+            previewBtns.Children.Add(resetStyleBtn);
         Grid.SetColumn(previewBtns, 1);
         previewBar.Children.Add(previewBtns);
 
@@ -339,7 +357,7 @@ public sealed partial class SettingsView
         // Companion active book bar + expandable booklist picker
         PageBodyStack.Children.Add(BuildCaptionBookPickerCard(service, dark, accent, () => _ = RefreshPreviewAsync()));
 
-        // 4-Tab Segmented Switcher (mirrors macOS & iOS CaptionSettingsSections)
+        // Unified 3-tab sub-navigation (外观 / 文字 / 行为) aligned across all platforms
         var tabHost = new StackPanel { Spacing = 8 };
         void RebuildTabBody()
         {
@@ -352,23 +370,22 @@ public sealed partial class SettingsView
                 case "behavior":
                     BuildCaptionBehaviorTab(tabHost, service, dark);
                     break;
-                case "presets":
-                    BuildCaptionPresetsTab(tabHost, service, dark, () => RenderActivePage());
-                    break;
                 default:
-                    BuildCaptionStyleTab(tabHost, service, dark, accent, () => _ = RefreshPreviewAsync(), RebuildTabBody);
+                    BuildCaptionStyleTab(tabHost, service, dark, accent, () => _ = RefreshPreviewAsync(), RebuildTabBody, () => RenderActivePage());
                     break;
             }
             UiTypography.ApplyTree(tabHost);
         }
 
+        (string Id, string Label)[] tabItems =
+        [
+            ("style", L10n.T("外观")),
+            ("typography", L10n.T("文字")),
+            ("behavior", L10n.T("行为")),
+        ];
+
         var tabSeg = YYChrome.MakeSegmentedBar(
-            [
-                ("style", L10n.T("样式 (17)")),
-                ("typography", L10n.T("字形与光学")),
-                ("behavior", L10n.T("伴听与穿透")),
-                ("presets", L10n.T("预设与快捷键")),
-            ],
+            tabItems,
             _captionTab,
             next =>
             {
@@ -376,12 +393,151 @@ public sealed partial class SettingsView
                 RebuildTabBody();
             },
             dark,
-            fontSize: 12,
-            height: 32);
+            fontSize: 11.5,
+            height: 28);
         tabSeg.HorizontalAlignment = HorizontalAlignment.Left;
         PageBodyStack.Children.Add(tabSeg);
         PageBodyStack.Children.Add(tabHost);
         RebuildTabBody();
+    }
+
+    private Border BuildCaptionPresentationTabs(DesktopCaptionService service, bool dark)
+    {
+        var p = ThemeHelper.Palette(dark);
+        bool isIsland = service.PresentationMode == CaptionPresentationMode.Island;
+        var cardTint = Color.FromArgb(255, 46, 139, 110);
+        Color activeBorderColor = dark ? Color.FromArgb(26, 255, 255, 255) : Color.FromArgb(20, 42, 43, 46);
+        Color inactiveHoverColor = dark ? Color.FromArgb(18, 255, 255, 255) : Color.FromArgb(12, 42, 43, 46);
+
+        FrameworkElement MakeModeTile(CaptionPresentationMode mode, bool selected)
+        {
+            if (mode == CaptionPresentationMode.Card)
+            {
+                var tileBg = selected
+                    ? Color.FromArgb((byte)(dark ? 60 : 38), cardTint.R, cardTint.G, cardTint.B)
+                    : Color.FromArgb((byte)(dark ? 20 : 18), p.T1.R, p.T1.G, p.T1.B);
+                var iconBrush = new SolidColorBrush(selected ? cardTint : p.T2);
+                return new Border
+                {
+                    Width = 18,
+                    Height = 18,
+                    CornerRadius = new CornerRadius(5),
+                    Background = new SolidColorBrush(tileBg),
+                    Child = new Grid
+                    {
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Children = { YYIcons.Make("text-quote", 10, iconBrush) },
+                    },
+                };
+            }
+            else
+            {
+                var tileBg = selected
+                    ? Color.FromArgb((byte)(dark ? 44 : 28), p.T1.R, p.T1.G, p.T1.B)
+                    : Color.FromArgb((byte)(dark ? 20 : 18), p.T1.R, p.T1.G, p.T1.B);
+                var glyphBrush = new SolidColorBrush(selected ? p.T1 : p.T2);
+                var screen = new Grid
+                {
+                    Width = 11,
+                    Height = 9,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+                screen.Children.Add(new Border
+                {
+                    Width = 11,
+                    Height = 9,
+                    CornerRadius = new CornerRadius(2.2),
+                    BorderBrush = glyphBrush,
+                    BorderThickness = new Thickness(1.1),
+                });
+                screen.Children.Add(new Border
+                {
+                    Width = 5.5,
+                    Height = 3,
+                    CornerRadius = new CornerRadius(0, 0, 1.8, 1.8),
+                    Background = glyphBrush,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Top,
+                });
+                return new Border
+                {
+                    Width = 18,
+                    Height = 18,
+                    CornerRadius = new CornerRadius(5),
+                    Background = new SolidColorBrush(tileBg),
+                    Child = screen,
+                };
+            }
+        }
+
+        Button MakeModeButton(CaptionPresentationMode mode, string label, bool selected)
+        {
+            var bgBrush = new SolidColorBrush(selected ? p.Card : Colors.Transparent);
+            var hoverBgBrush = new SolidColorBrush(selected ? p.Card : inactiveHoverColor);
+            var fgBrush = new SolidColorBrush(selected ? p.T1 : p.T2);
+            var hoverFgBrush = new SolidColorBrush(p.T1);
+
+            var content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 6,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            content.Children.Add(MakeModeTile(mode, selected));
+            content.Children.Add(new TextBlock
+            {
+                Text = L10n.T(label),
+                FontSize = 12,
+                FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal,
+                Foreground = fgBrush,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+
+            var btn = new Button
+            {
+                Content = content,
+                Height = 26,
+                MinHeight = 26,
+                Padding = new Thickness(5, 0, 9, 0),
+                CornerRadius = new CornerRadius(6),
+                BorderThickness = new Thickness(selected ? 1 : 0),
+                BorderBrush = selected ? ThemeHelper.Brush(activeBorderColor) : null,
+                Background = bgBrush,
+                Foreground = fgBrush,
+                UseSystemFocusVisuals = false,
+            };
+            btn.Resources["ButtonBackground"] = bgBrush;
+            btn.Resources["ButtonBackgroundPointerOver"] = hoverBgBrush;
+            btn.Resources["ButtonBackgroundPressed"] = hoverBgBrush;
+            btn.Resources["ButtonForeground"] = fgBrush;
+            btn.Resources["ButtonForegroundPointerOver"] = hoverFgBrush;
+            btn.Resources["ButtonForegroundPressed"] = hoverFgBrush;
+
+            btn.Click += (_, _) =>
+            {
+                if (service.PresentationMode == mode) return;
+                service.SetPresentationMode(mode);
+                RenderActivePage();
+            };
+            return btn;
+        }
+
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
+        row.Children.Add(MakeModeButton(CaptionPresentationMode.Card, "自由浮卡", !isIsland));
+        row.Children.Add(MakeModeButton(CaptionPresentationMode.Island, "顶部灵动岛", isIsland));
+
+        return new Border
+        {
+            CornerRadius = new CornerRadius(8),
+            Background = ThemeHelper.Brush(p.Inset),
+            BorderBrush = ThemeHelper.Brush(p.Line),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(2),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = row,
+        };
     }
 
     private async Task InitCaptionPreviewWebViewAsync(WebView2 previewWeb, Func<Task> refresh)
@@ -649,26 +805,64 @@ public sealed partial class SettingsView
         bool dark,
         Color accent,
         Action refreshPreview,
-        Action rebuildTab)
+        Action rebuildTab,
+        Action onPresetApplied)
     {
         var p = ThemeHelper.Palette(dark);
-        host.Children.Add(MakeSectionHeader("播放样式", dark, first: true));
-        host.Children.Add(new Border
-        {
-            CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(12),
-            BorderThickness = new Thickness(1),
-            BorderBrush = ThemeHelper.Brush(p.Line),
-            Background = ThemeHelper.Brush(p.Card),
-            Child = CaptionStylePicker.Build(dark, columns: 4, () =>
-            {
-                refreshPreview();
-                rebuildTab();
-            }),
-        });
+        bool isIsland = service.PresentationMode == CaptionPresentationMode.Island;
 
-        // Card Backdrop & Custom Color / Image
-        host.Children.Add(MakeSectionHeader("卡片背景与自定义图片", dark));
+        if (isIsland)
+        {
+            host.Children.Add(MakeSectionHeader("形态与展开", dark, first: true));
+
+            var shapeSeg = YYChrome.MakeSegmentedBar(
+                [("notch", L10n.T("贴合刘海")), ("floating", L10n.T("悬浮胶囊"))],
+                service.IslandShape == CaptionIslandShape.Floating ? "floating" : "notch",
+                val => service.SetIslandShape(val == "floating" ? CaptionIslandShape.Floating : CaptionIslandShape.Notch),
+                dark,
+                fontSize: 12,
+                height: 30);
+            host.Children.Add(new FluentSettingsCard("顶部样式", "贴合刘海紧贴屏幕上缘，悬浮胶囊保留轻微留白", "sliders", shapeSeg, dark: dark));
+
+            var compactSeg = YYChrome.MakeSegmentedBar(
+                [("lyrics", L10n.T("单行书词")), ("minimal", L10n.T("仅封面与声波"))],
+                service.IslandCompact == CaptionIslandCompactMode.Minimal ? "minimal" : "lyrics",
+                val => service.SetIslandCompact(val == "minimal" ? CaptionIslandCompactMode.Minimal : CaptionIslandCompactMode.Lyrics),
+                dark,
+                fontSize: 12,
+                height: 30);
+            host.Children.Add(new FluentSettingsCard("收起时显示", "单行书词会持续显示当前句，仅封面与声波更省空间", "wave", compactSeg, dark: dark));
+
+            var hoverSw = new ToggleSwitch { IsOn = service.IslandHoverExpand, MinWidth = 0, OnContent = null, OffContent = null };
+            hoverSw.Toggled += (_, _) => service.SetIslandHoverExpand(hoverSw.IsOn);
+            host.Children.Add(new FluentSettingsCard("悬停自动展开", "关闭后仅点击展开完整面板与倍速条", "eye", hoverSw, dark: dark));
+
+            var dodgeSw = new ToggleSwitch { IsOn = service.IslandMaxDodge, MinWidth = 0, OnContent = null, OffContent = null };
+            dodgeSw.Toggled += (_, _) => service.SetIslandMaxDodge(dodgeSw.IsOn);
+            host.Children.Add(new FluentSettingsCard("最大化窗口自动避让", "当前显示器前台窗口最大化时自动缩为顶部极细提示条，悬停即唤出", "lock", dodgeSw, dark: dark));
+
+            host.Children.Add(MakeSectionHeader("背景", dark));
+        }
+        else
+        {
+            host.Children.Add(MakeSectionHeader("样式", dark, first: true));
+            host.Children.Add(new Border
+            {
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(12),
+                BorderThickness = new Thickness(1),
+                BorderBrush = ThemeHelper.Brush(p.Line),
+                Background = ThemeHelper.Brush(p.Card),
+                Child = CaptionStylePicker.Build(dark, columns: 4, () =>
+                {
+                    refreshPreview();
+                    rebuildTab();
+                }),
+            });
+
+            // Card Backdrop & Custom Color / Image
+            host.Children.Add(MakeSectionHeader("背景", dark));
+        }
 
         var bgCardStack = new StackPanel { Spacing = 12 };
 
@@ -975,9 +1169,14 @@ public sealed partial class SettingsView
             v => { service.SetBackdropOpacity(v / 100.0); refreshPreview(); },
             dark));
 
-        var coverSw = new ToggleSwitch { IsOn = service.ShowCover, MinWidth = 0, OnContent = null, OffContent = null };
-        coverSw.Toggled += (_, _) => service.SetShowCover(coverSw.IsOn);
-        host.Children.Add(new FluentSettingsCard("显示立体书封", "关闭时居中显示纯书词，卡片更紧凑", "book", coverSw, dark: dark));
+        if (!isIsland)
+        {
+            var coverSw = new ToggleSwitch { IsOn = service.ShowCover, MinWidth = 0, OnContent = null, OffContent = null };
+            coverSw.Toggled += (_, _) => service.SetShowCover(coverSw.IsOn);
+            host.Children.Add(new FluentSettingsCard("显示书封", "关闭时居中显示纯书词，卡片更紧凑", "book", coverSw, dark: dark));
+
+            BuildCaptionPresetsSection(host, service, dark, onPresetApplied);
+        }
     }
 
     private void BuildCaptionTypographyTab(
@@ -989,8 +1188,9 @@ public sealed partial class SettingsView
         var p = ThemeHelper.Palette(dark);
         var cur = service.Settings;
         var accent = service.AppAccent(dark);
+        bool isIsland = service.PresentationMode == CaptionPresentationMode.Island;
 
-        host.Children.Add(MakeSectionHeader("字体与排印", dark, first: true));
+        host.Children.Add(MakeSectionHeader(isIsland ? "字体与粗细" : "字体与大小", dark, first: true));
 
         var fontSeg = YYChrome.MakeSegmentedBar(
             [("system", L10n.T("系统")), ("serif", L10n.T("宋体")), ("kai", L10n.T("楷体")), ("wenkai", L10n.T("霞鹜文楷"))],
@@ -999,18 +1199,21 @@ public sealed partial class SettingsView
             dark,
             fontSize: 12,
             height: 30);
-        host.Children.Add(new FluentSettingsCard("书词字体", "独立于正文排版字体，支持跨设备同步", "doc-lines", fontSeg, dark: dark));
+        host.Children.Add(new FluentSettingsCard("字体", "独立于正文排版字体，支持跨设备同步", "doc-lines", fontSeg, dark: dark));
 
-        host.Children.Add(MakeCaptionSliderCard(
-            "主行字号",
-            null,
-            14,
-            56,
-            1,
-            cur.FontSize,
-            v => $"{(int)Math.Round(v)} px",
-            v => { service.UpdateSettings(s => s with { FontSize = (ushort)Math.Clamp((int)Math.Round(v), 14, 56) }); refreshPreview(); },
-            dark));
+        if (!isIsland)
+        {
+            host.Children.Add(MakeCaptionSliderCard(
+                "字号",
+                null,
+                14,
+                56,
+                1,
+                cur.FontSize,
+                v => $"{(int)Math.Round(v)} px",
+                v => { service.UpdateSettings(s => s with { FontSize = (ushort)Math.Clamp((int)Math.Round(v), 14, 56) }); refreshPreview(); },
+                dark));
+        }
 
         var weightSeg = YYChrome.MakeSegmentedBar(
             [
@@ -1037,38 +1240,41 @@ public sealed partial class SettingsView
             dark,
             fontSize: 11.5,
             height: 30);
-        host.Children.Add(new FluentSettingsCard("字重", "自动遵循各样式最佳视觉权重", "sliders", weightSeg, dark: dark));
+        host.Children.Add(new FluentSettingsCard("粗细", "自动按当前样式匹配合适粗细", "sliders", weightSeg, dark: dark));
 
-        host.Children.Add(MakeCaptionSliderCard(
-            "字距",
-            null,
-            -4,
-            24,
-            1,
-            cur.Tracking,
-            v =>
-            {
-                int iv = (int)Math.Round(v);
-                return iv == 0 ? "0" : $"{(iv > 0 ? "+" : "")}{iv / 100.0:0.00}em";
-            },
-            v => { service.UpdateSettings(s => s with { Tracking = (short)Math.Clamp((int)Math.Round(v), -4, 24) }); refreshPreview(); },
-            dark));
-
-        if (!DesktopCaptionService.GetStyleMeta(cur.Style).IsVertical)
+        if (!isIsland)
         {
             host.Children.Add(MakeCaptionSliderCard(
-                "书词宽度",
-                "横排悬浮窗的默认宽度",
-                556,
-                860,
-                10,
-                Math.Clamp((int)cur.WidthPx, 556, 860),
-                v => $"{(int)Math.Round(v)} px",
-                v => { service.UpdateSettings(s => s with { WidthPx = (ushort)Math.Clamp((int)Math.Round(v), 556, 860) }); refreshPreview(); },
+                "字距",
+                null,
+                -4,
+                24,
+                1,
+                cur.Tracking,
+                v =>
+                {
+                    int iv = (int)Math.Round(v);
+                    return iv == 0 ? "0" : $"{(iv > 0 ? "+" : "")}{iv / 100.0:0.00}em";
+                },
+                v => { service.UpdateSettings(s => s with { Tracking = (short)Math.Clamp((int)Math.Round(v), -4, 24) }); refreshPreview(); },
                 dark));
+
+            if (!DesktopCaptionService.GetStyleMeta(cur.Style).IsVertical)
+            {
+                host.Children.Add(MakeCaptionSliderCard(
+                    "卡片宽度",
+                    "横排悬浮窗的默认宽度",
+                    556,
+                    860,
+                    10,
+                    Math.Clamp((int)cur.WidthPx, 556, 860),
+                    v => $"{(int)Math.Round(v)} px",
+                    v => { service.UpdateSettings(s => s with { WidthPx = (ushort)Math.Clamp((int)Math.Round(v), 556, 860) }); refreshPreview(); },
+                    dark));
+            }
         }
 
-        host.Children.Add(MakeSectionHeader("双行与光学反差", dark));
+        host.Children.Add(MakeSectionHeader("行数与高亮", dark));
 
         FluentSettingsCard? subModeCard = null;
         var rowsSeg = YYChrome.MakeSegmentedBar(
@@ -1085,7 +1291,7 @@ public sealed partial class SettingsView
             dark,
             fontSize: 12,
             height: 30);
-        host.Children.Add(new FluentSettingsCard("显示行数", "双行可同时展示外文译文或下一句预告", "text-quote", rowsSeg, dark: dark));
+        host.Children.Add(new FluentSettingsCard("显示行数", "双行可同时显示外文译文或下一句", "text-quote", rowsSeg, dark: dark));
 
         var subModeSeg = YYChrome.MakeSegmentedBar(
             [
@@ -1111,8 +1317,8 @@ public sealed partial class SettingsView
             fontSize: 12,
             height: 30);
         subModeCard = new FluentSettingsCard(
-            "副行内容",
-            "「智能」优先展示外文译文，无译文时预告下句",
+            "第二行显示",
+            "「智能」优先显示译文，没有译文时显示下一句",
             "globe",
             subModeSeg,
             dark: dark);
@@ -1120,7 +1326,7 @@ public sealed partial class SettingsView
         host.Children.Add(subModeCard);
 
         host.Children.Add(MakeCaptionSliderCard(
-            "未读文字淡化",
+            "未读文字变淡",
             null,
             15,
             88,
@@ -1173,14 +1379,15 @@ public sealed partial class SettingsView
             }
         }
         RebuildAccentSwatches();
-        host.Children.Add(new FluentSettingsCard("高亮色", "默认跟随各样式专属配色，也可统一指定高亮色", "sparkles", accentRow, dark: dark));
+        host.Children.Add(new FluentSettingsCard("高亮色", "默认跟随样式配色，也可统一指定高亮颜色", "sparkles", accentRow, dark: dark));
     }
 
     private void BuildCaptionBehaviorTab(StackPanel host, DesktopCaptionService service, bool dark)
     {
         var cur = service.Settings;
+        bool isIsland = service.PresentationMode == CaptionPresentationMode.Island;
 
-        host.Children.Add(MakeSectionHeader("唤起与穿透", dark, first: true));
+        host.Children.Add(MakeSectionHeader("显示时机", dark, first: true));
 
         var triggerSeg = YYChrome.MakeSegmentedBar(
             [
@@ -1207,52 +1414,57 @@ public sealed partial class SettingsView
             dark,
             fontSize: 12,
             height: 30);
-        host.Children.Add(new FluentSettingsCard("何时浮现桌面书词", "默认切离阅读窗后自动出现，回到书页自动让路", "sparkles", triggerSeg, dark: dark));
+        host.Children.Add(new FluentSettingsCard("何时显示", "默认切离阅读窗后自动出现，回到书页自动隐藏", "sparkles", triggerSeg, dark: dark));
 
         var pauseSw = new ToggleSwitch { IsOn = cur.HideOnPause, MinWidth = 0, OnContent = null, OffContent = null };
         pauseSw.Toggled += (_, _) => service.UpdateSettings(s => s with { HideOnPause = pauseSw.IsOn });
-        host.Children.Add(new FluentSettingsCard("暂停朗读 8 秒后静默淡隐", "避免暂停后文字停留在其他窗口上；恢复播放自动重现", "clock", pauseSw, dark: dark));
+        host.Children.Add(new FluentSettingsCard("暂停朗读 8 秒后自动隐藏", "避免暂停后停留在其他窗口上；恢复播放自动重现", "clock", pauseSw, dark: dark));
 
-        var lockSw = new ToggleSwitch { IsOn = service.Locked, MinWidth = 0, OnContent = null, OffContent = null };
-        lockSw.Toggled += (_, _) => service.SetLocked(lockSw.IsOn);
-        host.Children.Add(new FluentSettingsCard("锁定鼠标穿透", "点击与滚轮直接透传至底层软件，按 Alt+Shift+L 随时解锁", "lock", lockSw, dark: dark));
+        if (!isIsland)
+        {
+            host.Children.Add(MakeSectionHeader("鼠标操作", dark));
 
-        var dodgeSw = new ToggleSwitch { IsOn = cur.CursorDodge, MinWidth = 0, OnContent = null, OffContent = null };
-        dodgeSw.Toggled += (_, _) => service.UpdateSettings(s => s with { CursorDodge = dodgeSw.IsOn });
-        host.Children.Add(new FluentSettingsCard("穿透时鼠标经过自动淡隐避让", "光标掠过书词区域时柔和退至 16%，不遮挡底层正文", "eye", dodgeSw, dark: dark));
+            var lockSw = new ToggleSwitch { IsOn = service.Locked, MinWidth = 0, OnContent = null, OffContent = null };
+            lockSw.Toggled += (_, _) => service.SetLocked(lockSw.IsOn);
+            host.Children.Add(new FluentSettingsCard("点击穿透", "点击与滚轮直接操作底层软件，按 Alt+Shift+L 恢复", "lock", lockSw, dark: dark));
 
-        var dblSeg = YYChrome.MakeSegmentedBar(
-            [
-                ("jump", L10n.T("回原书")),
-                ("mark", L10n.T("金句划线")),
-                ("play", L10n.T("播 / 停")),
-            ],
-            cur.DoubleClick switch
-            {
-                CaptionDoubleClickAction.MarkHeard => "mark",
-                CaptionDoubleClickAction.PlayPause => "play",
-                _ => "jump",
-            },
-            val =>
-            {
-                var act = val switch
+            var dodgeSw = new ToggleSwitch { IsOn = cur.CursorDodge, MinWidth = 0, OnContent = null, OffContent = null };
+            dodgeSw.Toggled += (_, _) => service.UpdateSettings(s => s with { CursorDodge = dodgeSw.IsOn });
+            host.Children.Add(new FluentSettingsCard("鼠标经过时自动避让", "穿透状态下光标移到书词上方时自动变淡，不遮挡内容", "eye", dodgeSw, dark: dark));
+
+            var dblSeg = YYChrome.MakeSegmentedBar(
+                [
+                    ("jump", L10n.T("回原书")),
+                    ("mark", L10n.T("金句划线")),
+                    ("play", L10n.T("播 / 停")),
+                ],
+                cur.DoubleClick switch
                 {
-                    "mark" => CaptionDoubleClickAction.MarkHeard,
-                    "play" => CaptionDoubleClickAction.PlayPause,
-                    _ => CaptionDoubleClickAction.JumpToBook,
-                };
-                service.UpdateSettings(s => s with { DoubleClick = act });
-            },
-            dark,
-            fontSize: 12,
-            height: 30);
-        host.Children.Add(new FluentSettingsCard("双击书词（未锁定时）", "快捷回到原书当前句、划线收藏或切换播放暂停", "sliders", dblSeg, dark: dark));
+                    CaptionDoubleClickAction.MarkHeard => "mark",
+                    CaptionDoubleClickAction.PlayPause => "play",
+                    _ => "jump",
+                },
+                val =>
+                {
+                    var act = val switch
+                    {
+                        "mark" => CaptionDoubleClickAction.MarkHeard,
+                        "play" => CaptionDoubleClickAction.PlayPause,
+                        _ => CaptionDoubleClickAction.JumpToBook,
+                    };
+                    service.UpdateSettings(s => s with { DoubleClick = act });
+                },
+                dark,
+                fontSize: 12,
+                height: 30);
+            host.Children.Add(new FluentSettingsCard("双击操作", "未开启点击穿透时生效：回原书、划线收藏或播停", "sliders", dblSeg, dark: dark));
+        }
 
-        host.Children.Add(MakeSectionHeader("适用音源", dark));
+        host.Children.Add(MakeSectionHeader("适用内容", dark));
 
         var srcBookSw = new ToggleSwitch { IsOn = cur.SourceBook, MinWidth = 0, OnContent = null, OffContent = null };
         srcBookSw.Toggled += (_, _) => service.UpdateSettings(s => s with { SourceBook = srcBookSw.IsOn });
-        host.Children.Add(new FluentSettingsCard("电子书朗读与分角色声剧", "支持句长推进、角色头像与逐句模式", "book", srcBookSw, dark: dark));
+        host.Children.Add(new FluentSettingsCard("电子书与分角色声剧", "支持句长推进、角色头像与逐句模式", "book", srcBookSw, dark: dark));
 
         var srcAudioSw = new ToggleSwitch { IsOn = cur.SourceAudiobook, MinWidth = 0, OnContent = null, OffContent = null };
         srcAudioSw.Toggled += (_, _) => service.UpdateSettings(s => s with { SourceAudiobook = srcAudioSw.IsOn });
@@ -1264,13 +1476,15 @@ public sealed partial class SettingsView
 
         var srcPdfSw = new ToggleSwitch { IsOn = cur.SourcePdf, MinWidth = 0, OnContent = null, OffContent = null };
         srcPdfSw.Toggled += (_, _) => service.UpdateSettings(s => s with { SourcePdf = srcPdfSw.IsOn });
-        host.Children.Add(new FluentSettingsCard("PDF 朗读", "朗读 PDF 文档时浮现当前句", "doc-lines", srcPdfSw, dark: dark));
+        host.Children.Add(new FluentSettingsCard("PDF 朗读", "朗读 PDF 文档时显示当前句", "doc-lines", srcPdfSw, dark: dark));
+
+        BuildCaptionShortcutsSection(host, dark, includeClickThrough: !isIsland);
     }
 
-    private void BuildCaptionPresetsTab(StackPanel host, DesktopCaptionService service, bool dark, Action onApplied)
+    private void BuildCaptionPresetsSection(StackPanel host, DesktopCaptionService service, bool dark, Action onApplied)
     {
         var p = ThemeHelper.Palette(dark);
-        host.Children.Add(MakeSectionHeader("书斋场景预设", dark, first: true));
+        host.Children.Add(MakeSectionHeader("推荐搭配", dark));
 
         var grid = new Grid { ColumnSpacing = 10, RowSpacing = 10 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -1310,16 +1524,7 @@ public sealed partial class SettingsView
             };
             btn.Click += (_, _) =>
             {
-                // Preserve user custom background image/color when applying literary style preset
-                var prevBg = service.BgImage;
-                var prevMode = service.BgImageMode;
-                var prevOp = service.BgImageOpacity;
-                var prevColor = service.Backdrop == CaptionBackdropPreset.Custom ? service.CustomBgColorHex : null;
-                var prevTextTheme = service.BgTextTheme;
-                service.UpdateSettings(preset.Apply);
-                if (!string.IsNullOrEmpty(prevColor)) service.SetCustomBgColor(prevColor);
-                if (!string.IsNullOrEmpty(prevBg)) service.SetBgImage(prevBg, prevMode, prevOp);
-                if (prevTextTheme != "auto") service.SetBgTextTheme(prevTextTheme);
+                service.ApplyPresetPreservingShell(preset);
                 onApplied();
             };
             Grid.SetRow(btn, i / 2);
@@ -1327,16 +1532,28 @@ public sealed partial class SettingsView
             grid.Children.Add(btn);
         }
         host.Children.Add(grid);
+    }
 
-        host.Children.Add(MakeSectionHeader("全局快捷键", dark));
-        var shortcuts = new (string Key, string Label)[]
-        {
-            ("Alt + Shift + D", "显示 / 隐藏桌面书词"),
-            ("Alt + Shift + L", "锁定 / 解锁鼠标穿透"),
-            ("Alt + Shift + M", "一键金句划线收藏"),
-            ("Alt + Shift + B", "回到原书当前朗读句"),
-            ("按住 Alt", "双语镜样式下临时破雾看译文"),
-        };
+    private void BuildCaptionShortcutsSection(StackPanel host, bool dark, bool includeClickThrough)
+    {
+        var p = ThemeHelper.Palette(dark);
+        host.Children.Add(MakeSectionHeader("快捷键", dark));
+        var shortcuts = includeClickThrough
+            ? new (string Key, string Label)[]
+            {
+                ("Alt + Shift + D", "显示 / 隐藏桌面书词"),
+                ("Alt + Shift + L", "开启 / 关闭点击穿透"),
+                ("Alt + Shift + M", "收藏当前句到笔记"),
+                ("Alt + Shift + B", "跳回原书当前句"),
+                ("按住 Alt", "按住临时查看译文"),
+            }
+            : new (string Key, string Label)[]
+            {
+                ("Alt + Shift + D", "显示 / 隐藏桌面书词"),
+                ("Alt + Shift + M", "收藏当前句到笔记"),
+                ("Alt + Shift + B", "跳回原书当前句"),
+                ("按住 Alt", "按住临时查看译文"),
+            };
         var scList = new StackPanel { Spacing = 8 };
         foreach (var (key, label) in shortcuts)
         {

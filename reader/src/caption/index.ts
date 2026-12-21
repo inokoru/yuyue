@@ -65,9 +65,14 @@ let demoIdx = 0;
 let nativeLineSupplied = false;
 let resizeObserverInstalled = false;
 let lastRootSize = '';
+let cachedMaxShift = 0;
+let lastAppliedShift = -1;
+let demoLastRenderTs = 0;
 
-function syncOverflowScroll(root: HTMLElement, host: HTMLElement, progress: number, instant: boolean): void {
+function measureOverflow(root: HTMLElement, host: HTMLElement): void {
   if (currentState.previewMode || host.dataset.vertical === 'true') {
+    cachedMaxShift = 0;
+    lastAppliedShift = -1;
     root.dataset.overflow = 'false';
     host.style.transition = '';
     return;
@@ -75,16 +80,28 @@ function syncOverflowScroll(root: HTMLElement, host: HTMLElement, progress: numb
   const availH = root.clientHeight;
   const contentH = host.scrollHeight;
   const maxShift = availH > 20 ? Math.max(0, contentH - availH) : 0;
-  if (maxShift <= 2) {
+  cachedMaxShift = maxShift > 2 ? maxShift : 0;
+  if (cachedMaxShift === 0) {
+    lastAppliedShift = -1;
     root.dataset.overflow = 'false';
     host.style.transition = '';
     host.style.transform = '';
+  } else {
+    root.dataset.overflow = 'true';
+  }
+}
+
+function syncOverflowScroll(host: HTMLElement, progress: number, instant: boolean): void {
+  if (cachedMaxShift <= 0 || currentState.previewMode || host.dataset.vertical === 'true') {
     return;
   }
-  root.dataset.overflow = 'true';
   const clamped = Math.max(0, Math.min(1, Number.isFinite(progress) ? progress : 0));
   const t = Math.max(0, Math.min(1, (clamped - 0.1) / 0.8));
-  const shift = maxShift * t;
+  const shift = cachedMaxShift * t;
+  if (!instant && lastAppliedShift >= 0 && Math.abs(shift - lastAppliedShift) < 0.4) {
+    return;
+  }
+  lastAppliedShift = shift;
   host.style.transition = instant ? 'none' : 'transform 140ms linear';
   host.style.transform = `translate3d(0, ${-shift.toFixed(1)}px, 0)`;
 }
@@ -122,7 +139,8 @@ function ensureDom(): { root: HTMLElement; host: HTMLElement } {
     resizeObserverInstalled = true;
     new ResizeObserver(() => {
       if (!currentState.previewMode) {
-        syncOverflowScroll(root!, host!, currentState.progress ?? 0, true);
+        measureOverflow(root!, host!);
+        syncOverflowScroll(host!, currentState.progress ?? 0, true);
         return;
       }
       // 竖笺 fills the root's height (column count depends on it), so a new height needs a
@@ -175,7 +193,8 @@ function renderNow(): void {
   updater(p);
   updatePrismBlurPeek(host);
   fitPreviewToRoot(root, host);
-  syncOverflowScroll(root, host, p, true);
+  measureOverflow(root, host);
+  syncOverflowScroll(host, p, true);
 }
 
 function stopDemoLoop(): void {
@@ -183,6 +202,7 @@ function stopDemoLoop(): void {
     cancelAnimationFrame(demoRaf);
     demoRaf = 0;
   }
+  demoLastRenderTs = 0;
 }
 
 function demoTick(now: number): void {
@@ -190,6 +210,11 @@ function demoTick(now: number): void {
     demoRaf = 0;
     return;
   }
+  if (demoLastRenderTs > 0 && now - demoLastRenderTs < 40) {
+    demoRaf = requestAnimationFrame(demoTick);
+    return;
+  }
+  demoLastRenderTs = now;
   const dt = Math.min(0.08, (now - (demoLastTs || now)) / 1000);
   demoLastTs = now;
   if (currentState.playing !== false) {
@@ -215,8 +240,8 @@ function demoTick(now: number): void {
     } else {
       currentState.progress = nextP;
       if (updater) updater(nextP);
-      const { root, host } = ensureDom();
-      syncOverflowScroll(root, host, nextP, false);
+      const { host } = ensureDom();
+      syncOverflowScroll(host, nextP, false);
     }
   }
   demoRaf = requestAnimationFrame(demoTick);
@@ -244,8 +269,8 @@ const api: CaptionBridgeApi = {
     const clamped = Math.max(0, Math.min(1, Number.isFinite(progress) ? progress : 0));
     currentState.progress = clamped;
     if (updater) updater(clamped);
-    const { root, host } = ensureDom();
-    syncOverflowScroll(root, host, clamped, false);
+    const { host } = ensureDom();
+    syncOverflowScroll(host, clamped, false);
   },
 
   setPlaying(playing: boolean): void {

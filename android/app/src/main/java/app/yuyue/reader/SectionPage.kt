@@ -28,8 +28,18 @@ import java.util.zip.CRC32
 import kotlin.coroutines.resume
 
 /** A place in the text: sentence and UTF-16 offset (reader contract §8). */
-data class TextPoint(val s: Int, val o: Int) {
-    fun json() = JSONObject().put("s", s).put("o", o)
+data class TextPoint(val s: Int, val o: Int, val tr: Int? = null) {
+    fun json(): JSONObject = JSONObject().put("s", s).put("o", o).apply {
+        if (tr != null) put("tr", tr)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject): TextPoint = TextPoint(
+            s = obj.optInt("s"),
+            o = obj.optInt("o"),
+            tr = if (obj.has("tr") && !obj.isNull("tr")) obj.optInt("tr") else null,
+        )
+    }
 }
 
 data class TextRect(val x: Double, val y: Double, val width: Double, val height: Double)
@@ -82,6 +92,7 @@ class ReaderMessage(val json: JSONObject) {
     /** 气泡: which of the section's bubble lines, and the name picked on it ('' for 别人…). */
     val line: Int? = json.optIntOrNull("line")
     val choice: String? = json.optStringOrNull("choice")
+    val action: String? = json.optStringOrNull("action")
     val sentencePages: List<Int> = json.optJSONArray("sentencePages").ints()
     val pageFirstSentence: List<Int> = json.optJSONArray("pageFirstSentence").ints()
     val layoutGeneration: Int? = json.optIntOrNull("layoutGeneration")

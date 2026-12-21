@@ -2223,10 +2223,11 @@ private fun AsrSettingsSection(library: Library, onChanged: () -> Unit) {
     val cohereState = app.yuyue.speech.CohereListener.stateFor(modelTier)
     val vadState = app.yuyue.speech.CohereListener.vadState
     val diarizeState = app.yuyue.speech.CohereListener.diarizeState
-    val runtimeOK = remember { app.yuyue.speech.CohereListener.runtimeAvailable() }
+    var runtimeOK by remember { mutableStateOf(true) }
     val fullSupported = remember { app.yuyue.speech.CohereListener.fullTierSupported }
 
     LaunchedEffect(library.dataDir, modelTier) {
+        runtimeOK = withContext(Dispatchers.IO) { app.yuyue.speech.CohereListener.runtimeAvailable() }
         app.yuyue.speech.CohereListener.refresh(library.dataDir)
     }
 

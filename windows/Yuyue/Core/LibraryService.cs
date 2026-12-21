@@ -79,9 +79,11 @@ public sealed class DevicePrefs
     public string GlossSize { get; set; } = "md"; // sm | md | lg | xl | xxl
     public string GlossColor { get; set; } = ""; // "" = paper default | palette id | #RRGGBB
     public Dictionary<string, string> BookTranslateModes { get; set; } = new(); // off | bilingual | only（对齐 macOS TranslateMode）
+    public Dictionary<string, string> BookTranslateTargets { get; set; } = new(); // auto | zh-baihua | zh-Hans | zh-Hant | en | ja | ...
 
     // 自定义搜索引擎查词偏好（引擎列表存储在 Rust Core CRDT 跨端同步）
     public string WebSearchPlacement { get; set; } = "off"; // rail | drawer | off
+    public string WebSearchLastActivePlacement { get; set; } = "rail"; // rail | drawer
     public string WebSearchOpenMode { get; set; } = "inApp"; // inApp | external
     public bool WebSearchSmartLang { get; set; } = true;
 
@@ -310,6 +312,7 @@ public sealed class DevicePrefs
     public bool HideReaderFooter { get; set; } = false;
     public bool KeepProgressHairline { get; set; } = true;
     public bool HideChapterMeta { get; set; } = false;
+    public bool ReaderChapterSummaryAtTop { get; set; } = true;
     public bool UseWarmMica { get; set; } = true;
     public double ReaderLeftPaneWidth { get; set; } = 260.0;
     public double ReaderScrollWidth { get; set; } = 0;

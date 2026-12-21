@@ -44,6 +44,7 @@ struct PhoneReaderMoreSheet: View {
     @State private var dramaNotice: DramaUnavailableFeature?
     @State private var timerOpen = false
     @State private var engineSubpageOpen = false
+    @State private var languageSubpageOpen = false
 
     private var dark: Bool { scheme == .dark }
     private var format: BookFormat? { model.detail?.summary.format }
@@ -63,7 +64,7 @@ struct PhoneReaderMoreSheet: View {
         let toggleCount = (!einkOn ? 1 : 0) + 1 + (model.hasDialogue ? 1 : 0) + (model.chapterSummaries.isSupported ? 1 : 0)
         let toggleRows = (toggleCount + 1) / 2
         let coreHeight: CGFloat = CGFloat(toggleRows) * 60 + 114
-        let translateExtra: CGFloat = showTranslate ? (model.translateNotice != nil ? 86 : 54) : 0
+        let translateExtra: CGFloat = showTranslate ? (model.translateProgress != nil ? 86 : 54) : 0
         let tapSwapExtra: CGFloat = TapTurnZone.of(tapTurnZoneRaw) == .vertical ? 0 : 48
         let turnExtra: CGFloat = showTurn ? ((einkOn ? 54 : (pageTurnSound ? 254 : 100)) + tapSwapExtra) : 0
         let headerAndFooter: CGFloat = einkOn ? 190 : 244
@@ -107,6 +108,9 @@ struct PhoneReaderMoreSheet: View {
                         }
                     )
                     .padding(.top, 2)
+                } else if languageSubpageOpen {
+                    translateLanguageSubpage
+                        .padding(.top, 2)
                 } else if engineSubpageOpen {
                     translateEngineSubpage
                         .padding(.top, 2)
@@ -143,6 +147,7 @@ struct PhoneReaderMoreSheet: View {
             }
             .animation(YYMotion.standard, value: timerOpen)
             .animation(YYMotion.standard, value: engineSubpageOpen)
+            .animation(YYMotion.standard, value: languageSubpageOpen)
             .padding(.horizontal, 16)
             .padding(.top, YYUI.sheetGrabberTop)
             .padding(.bottom, 18)
@@ -160,8 +165,6 @@ struct PhoneReaderMoreSheet: View {
         .presentationDragIndicator(.visible)
         .presentationBackground(sheetBg)
         .presentationBackgroundInteraction(.enabled)
-        .onAppear { model.moreSheetOpen = true }
-        .onDisappear { model.moreSheetOpen = false }
         .task(id: model.bookID) {
             guard !isPdf else { return }
             let mine = (try? model.core.replaceRules(book: model.bookID)) ?? []
@@ -591,7 +594,6 @@ struct PhoneReaderMoreSheet: View {
         let currentEngine = bilingualEngine
         let activeEngine = engines.first(where: { $0.id == currentEngine })
         let enginePinned = currentEngine != "auto"
-        let notice = model.translateNotice
         return VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Text("译文")
@@ -652,20 +654,33 @@ struct PhoneReaderMoreSheet: View {
             .padding(.horizontal, 8)
             .frame(height: 44)
 
-            if let notice, !notice.isEmpty {
+            if let prog = model.translateProgress {
                 Rectangle()
                     .fill(borderColor)
                     .frame(height: 0.5)
                     .padding(.horizontal, 10)
                 HStack(spacing: 6) {
-                    Image(systemName: "exclamationmark.circle")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(ink2)
-                    Text(notice)
-                        .font(.yy(size: 11))
-                        .foregroundStyle(ink2)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
+                    ProgressView()
+                        .scaleEffect(0.7)
+                        .tint(einkOn ? ink : YYTint.standard.accent)
+                        .frame(width: 14, height: 14)
+                    Text(
+                        prog.total > 0
+                            ? String(localized: "正在翻译为 \(prog.targetLabel) · \(prog.engineName) \(prog.completed)/\(prog.total)")
+                            : String(localized: "正在翻译为 \(prog.targetLabel) · \(prog.engineName)…")
+                    )
+                    .font(.yy(size: 11, weight: .medium).monospacedDigit())
+                    .foregroundStyle(einkOn ? ink : YYTint.standard.accent)
+                    .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Button {
+                        withAnimation(YYMotion.standard) { model.setTranslateMode(.off) }
+                    } label: {
+                        Text("停止")
+                            .font(.yy(size: 11, weight: .medium))
+                            .foregroundStyle(ink2)
+                    }
+                    .buttonStyle(.plain)
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
@@ -674,24 +689,11 @@ struct PhoneReaderMoreSheet: View {
         }
         .background(cardBg, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).strokeBorder(borderColor, lineWidth: strokeWidth))
-        .animation(YYMotion.standard, value: notice != nil)
+        .animation(YYMotion.standard, value: model.translateProgress != nil)
     }
 
     private var translateDirectionHint: String {
-        let langs = translateSupportedLanguages()
-        let uiChinese = (Bundle.main.preferredLocalizations.first ?? "zh").hasPrefix("zh")
-        if model.isForeign {
-            let targetCode = uiChinese ? (AppLanguage.running == .zhHant ? "zh-Hant" : "zh-Hans") : "en"
-            let targetName = TranslateLanguageHelper.label(for: targetCode, in: langs)
-            return String(localized: "外文书籍 · 译为 \(targetName)")
-        }
-        let aiReady = CompanionConfig.current.isReady
-        let useBaihua = bilingualEngine == "companion_ai" || (bilingualEngine == "auto" && aiReady)
-        if useBaihua {
-            return String(localized: "中文书籍 · 书伴 AI 白话译解")
-        }
-        let targetName = TranslateLanguageHelper.label(for: model.chineseMtTargetLang(), in: langs)
-        return String(localized: "中文书籍 · 译为 \(targetName)")
+        model.resolvedBilingualTarget().headerTitle
     }
 
     private var translateEngineSubpage: some View {
@@ -699,6 +701,7 @@ struct PhoneReaderMoreSheet: View {
         let aiReady = CompanionConfig.current.isReady
         let currentEngine = bilingualEngine
         let accent = einkOn ? ink : YYTint.standard.accent
+        let resolved = model.resolvedBilingualTarget()
 
         return VStack(alignment: .leading, spacing: 12) {
             ZStack {
@@ -735,19 +738,39 @@ struct PhoneReaderMoreSheet: View {
                 }
             }
 
-            HStack(spacing: 6) {
-                Image(systemName: "translate")
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(ink2)
-                Text(translateDirectionHint)
-                    .font(.yy(size: 11.5))
-                    .foregroundStyle(ink2)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
+            Button {
+                withAnimation(YYMotion.standard) { languageSubpageOpen = true }
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "globe")
+                        .font(.yy(size: 13.5, weight: .medium))
+                        .foregroundStyle(model.translateTargetLang == "auto" ? ink2 : accent)
+                        .frame(width: 20)
+                    VStack(alignment: .leading, spacing: 1.5) {
+                        Text("目标语言")
+                            .font(.yy(size: 12.5, weight: .semibold))
+                            .foregroundStyle(ink)
+                        Text(translateDirectionHint)
+                            .font(.yy(size: 11))
+                            .foregroundStyle(ink2)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 6)
+                    Text(resolved.activeLabel)
+                        .font(.yy(size: 12, weight: model.translateTargetLang == "auto" ? .regular : .semibold))
+                        .foregroundStyle(model.translateTargetLang == "auto" ? ink2 : accent)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(ink2)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .background(cardBg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(borderColor, lineWidth: strokeWidth))
+                .contentShape(.rect)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(insetBg, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .buttonStyle(YYPressStyle(scale: 0.98))
 
             VStack(spacing: 0) {
                 engineOptionRow(
@@ -816,6 +839,112 @@ struct PhoneReaderMoreSheet: View {
             }
             .buttonStyle(YYPressStyle(scale: 0.98))
         }
+    }
+
+    private var translateLanguageSubpage: some View {
+        let langs = translateSupportedLanguages()
+        let resolved = model.resolvedBilingualTarget()
+        let canUseBaihua = !model.isForeign && CompanionConfig.current.isReady
+        let current = model.translateTargetLang
+        let accent = einkOn ? ink : YYTint.standard.accent
+
+        return VStack(alignment: .leading, spacing: 12) {
+            ZStack {
+                Text("目标语言")
+                    .font(.yy(size: 14, weight: .semibold))
+                    .foregroundStyle(ink)
+                HStack {
+                    Button {
+                        withAnimation(YYMotion.standard) { languageSubpageOpen = false }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "chevron.left")
+                                .font(.yy(size: 12, weight: .semibold))
+                            Text("翻译引擎")
+                                .font(.yy(size: 13, weight: .medium))
+                        }
+                        .foregroundStyle(accent)
+                        .frame(minHeight: 28)
+                        .contentShape(Rectangle().inset(by: -6))
+                    }
+                    .buttonStyle(YYPressStyle(scale: 0.94))
+                    Spacer()
+                }
+            }
+
+            VStack(spacing: 0) {
+                languageOptionRow(
+                    title: String(localized: "自动（跟随默认）"),
+                    subtitle: resolved.defaultLabel,
+                    selected: current == "auto",
+                    accent: accent
+                ) {
+                    model.selectTranslateTargetLang("auto")
+                    withAnimation(YYMotion.standard) { languageSubpageOpen = false }
+                }
+
+                if canUseBaihua {
+                    Rectangle().fill(borderColor).frame(height: 0.5).padding(.leading, 14)
+                    languageOptionRow(
+                        title: String(localized: "现代白话文"),
+                        subtitle: String(localized: "书伴 AI"),
+                        selected: current == "zh-baihua",
+                        accent: accent
+                    ) {
+                        model.selectTranslateTargetLang("zh-baihua")
+                        withAnimation(YYMotion.standard) { languageSubpageOpen = false }
+                    }
+                }
+
+                ForEach(langs, id: \.code) { lang in
+                    Rectangle().fill(borderColor).frame(height: 0.5).padding(.leading, 14)
+                    languageOptionRow(
+                        title: lang.nativeName,
+                        subtitle: lang.nativeName == lang.displayName ? nil : lang.displayName,
+                        selected: current == lang.code,
+                        accent: accent
+                    ) {
+                        model.selectTranslateTargetLang(lang.code)
+                        withAnimation(YYMotion.standard) { languageSubpageOpen = false }
+                    }
+                }
+            }
+            .background(cardBg, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(borderColor, lineWidth: strokeWidth))
+        }
+    }
+
+    private func languageOptionRow(
+        title: String,
+        subtitle: String?,
+        selected: Bool,
+        accent: Color,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Text(title)
+                    .font(.yy(size: 13, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(ink)
+                    .lineLimit(1)
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.yy(size: 11.5))
+                        .foregroundStyle(ink2)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 6)
+                if selected {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(accent)
+                }
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 42)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
     }
 
     private func engineOptionRow(

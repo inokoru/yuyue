@@ -744,6 +744,9 @@ struct BookCompanionRedesignTests {
         let raw = "<think>先梳理一下人物和情节</think>\n```markdown\n本章摘要：林舟雨夜在渡口接过旧铜钥匙。\n```"
         #expect(ChapterSummaryController.cleanSummaryOutput(raw) == "林舟雨夜在渡口接过旧铜钥匙。")
         #expect(ChapterSummaryController.cleanSummaryOutput("Chapter Summary: Lin Zhou receives the key.") == "Lin Zhou receives the key.")
+        let structured = "一句话总结：鲁迅回溯弃医从文与成书缘由。\n\n要点：\n1. **家道中落**：奔走质铺与药店。"
+        #expect(ChapterSummaryController.cleanSummaryOutput(structured) == "鲁迅回溯弃医从文与成书缘由。\n\n要点：\n1. **家道中落**：奔走质铺与药店。")
+        #expect(ChapterSummaryController.previewLine(from: structured) == "鲁迅回溯弃医从文与成书缘由。")
     }
 
     @MainActor

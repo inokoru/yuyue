@@ -684,13 +684,17 @@ fun buildBookSelectionShadowingRequest(
     initialWordInfo: ShadowingWordInfo? = null,
     forceWord: Boolean = false,
     section: Int? = null,
+    languageOverride: String? = null,
 ): ShadowingPracticeRequest? {
     val (mode, items, fullText) = ShadowingTextSplitter.classify(rawText, forceWord)
     if (items.isEmpty()) return null
     model.player?.pause()
     model.dismissCards()
     val sec = section ?: model.player?.spot?.section ?: model.section
-    val lang = model.player?.language ?: model.detail?.summary?.language ?: "auto"
+    val lang = languageOverride?.trim()?.takeIf { it.isNotEmpty() }
+        ?: model.player?.language
+        ?: model.detail?.summary?.language
+        ?: "auto"
     val cleanCtx = contextSentence?.trim()?.takeIf { it.isNotEmpty() && it != fullText }
     return makeBookShadowingRequest(model, context, mode, items, 0, fullText, cleanCtx, initialWordInfo, lang, sec)
 }

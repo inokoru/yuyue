@@ -1066,6 +1066,8 @@ class AudiobookPlayer(private val context: Context, private val library: Library
             val bounds = runCatching { core.audiobookSentenceBounds(bookID, time) }.getOrNull()
             val rawDurSec = bounds?.let { it.t1 - it.t0 }?.takeIf { it > 0.2 } ?: maxOf(1.4, text.length * 0.2)
             val rawElapsedSec = bounds?.let { (time - it.t0).coerceAtLeast(0.0) } ?: 0.0
+            val chapRemain = kotlin.math.round(maxOf(0.0, (inChapter.second - inChapter.first) / effRate)).toInt()
+            mgr.onSeekLine = null
             mgr.updatePlayback(
                 nextLine = app.yuyue.caption.CaptionLiveLine(
                     source = app.yuyue.caption.CaptionSourceKind.AUDIOBOOK,
@@ -1080,6 +1082,9 @@ class AudiobookPlayer(private val context: Context, private val library: Library
                     timeLabel = clock(inChapter.first),
                     seqLabel = String.format(java.util.Locale.US, "%02d / %02d", sentIdx + 1, maxOf(1, all.size)),
                     lineIndex = sentIdx,
+                    totalLines = all.size,
+                    remainingSeconds = chapRemain,
+                    isUnpairedAudiobook = false,
                 ),
                 durationMs = (rawDurSec * 1000.0) / effRate,
                 elapsedMs = (rawElapsedSec * 1000.0) / effRate,
@@ -1094,6 +1099,13 @@ class AudiobookPlayer(private val context: Context, private val library: Library
             lastCaptionKey = key
             val chTitle = title(ch)
             val chDur = maxOf(1.0, inChapter.second)
+            val allChapters = chapters
+            val chWeights = allChapters.map { maxOf(1.0, it.seconds) }
+            val chProg = (inChapter.first / chDur).coerceIn(0.0, 1.0)
+            val chRemain = kotlin.math.round(maxOf(0.0, (chDur - inChapter.first) / effRate)).toInt()
+            mgr.onSeekLine = { targetChap ->
+                allChapters.getOrNull(targetChap)?.let { seekTo(it.start) }
+            }
             mgr.updatePlayback(
                 nextLine = app.yuyue.caption.CaptionLiveLine(
                     source = app.yuyue.caption.CaptionSourceKind.AUDIOBOOK,
@@ -1104,7 +1116,13 @@ class AudiobookPlayer(private val context: Context, private val library: Library
                     chapterTitle = chTitle,
                     text = chTitle.ifBlank { summary.title },
                     timeLabel = clock(inChapter.first),
+                    seqLabel = String.format(java.util.Locale.US, "%02d / %02d", ch + 1, maxOf(1, allChapters.size)),
                     lineIndex = ch,
+                    totalLines = maxOf(1, allChapters.size),
+                    remainingSeconds = chRemain,
+                    isUnpairedAudiobook = true,
+                    chapterWeights = chWeights,
+                    chapterProgress = chProg,
                 ),
                 durationMs = (chDur * 1000.0) / effRate,
                 elapsedMs = (maxOf(0.0, inChapter.first) * 1000.0) / effRate,

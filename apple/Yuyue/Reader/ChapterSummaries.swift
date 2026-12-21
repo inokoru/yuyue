@@ -391,11 +391,25 @@ final class ChapterSummaryController {
         if text.isEmpty {
             text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        // Strip accidental leading label prefixes like "本章摘要：" or markdown code fences.
+        // Strip accidental markdown code fences and leading label prefixes while preserving structured lines.
         text = text.replacingOccurrences(of: #"^```[a-zA-Z]*\s*"#, with: "", options: .regularExpression)
         text = text.replacingOccurrences(of: #"\s*```$"#, with: "", options: .regularExpression)
-        text = text.replacingOccurrences(of: #"^(?:本章摘要|章节摘要|Chapter Summary)\s*[:：]\s*"#, with: "", options: .regularExpression)
+        text = text.replacingOccurrences(
+            of: #"^(?:本章摘要|章节摘要|章節摘要|一句话总结|一句話總結|核心摘要|摘要|Chapter Summary|One-sentence summary|Summary|Overview)\s*[:：]\s*"#,
+            with: "",
+            options: [.regularExpression, .caseInsensitive]
+        )
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Extracts the single-line lead overview from a structured or legacy summary for compact TOC previews.
+    nonisolated static func previewLine(from summary: String) -> String {
+        let cleaned = cleanSummaryOutput(summary)
+        let firstLine = cleaned
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .first(where: { !$0.isEmpty }) ?? cleaned
+        return firstLine.replacingOccurrences(of: "**", with: "")
     }
 }
 
@@ -589,11 +603,11 @@ struct ChapterSummaryTocView: View {
 
             if isGenerating {
                 if !summaries.streamingText.isEmpty {
-                    Text(summaries.streamingText)
+                    Text(ChapterSummaryController.previewLine(from: summaries.streamingText))
                         .font(.yy(size: 11.5))
                         .foregroundStyle(YYColor.t2)
                         .lineSpacing(3)
-                        .lineLimit(3)
+                        .lineLimit(2)
                         .multilineTextAlignment(.leading)
                 } else {
                     Text("正在梳理本章…")
@@ -606,7 +620,7 @@ struct ChapterSummaryTocView: View {
                     .foregroundStyle(YYColor.t3)
                     .lineLimit(2)
             } else if let record {
-                Text(record.summary)
+                Text(ChapterSummaryController.previewLine(from: record.summary))
                     .font(.yy(size: 11.5))
                     .foregroundStyle(YYColor.t2)
                     .lineSpacing(3)

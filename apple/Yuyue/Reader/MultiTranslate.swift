@@ -262,6 +262,7 @@ actor TranslateHttpClient {
 
     private var edgeToken: String?
     private var edgeTokenExpiry: Date?
+    private var edgeTokenTask: Task<String, Error>?
 
     private static let session: URLSession = {
         let cfg = URLSessionConfiguration.ephemeral
@@ -274,24 +275,37 @@ actor TranslateHttpClient {
         if !forceRefresh, let token = edgeToken, let exp = edgeTokenExpiry, exp > Date() {
             return token
         }
-        let spec = translateEdgeAuthRequest()
-        guard let url = URL(string: spec.url) else {
-            throw URLError(.badURL)
+        if !forceRefresh, let inflight = edgeTokenTask {
+            return try await inflight.value
         }
-        var req = URLRequest(url: url)
-        req.httpMethod = spec.method
-        for h in spec.headers { req.setValue(h.value, forHTTPHeaderField: h.name) }
-        let (data, resp) = try await Self.session.data(for: req)
-        let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
-        let raw = String(decoding: data, as: UTF8.self)
-        guard (200 ..< 300).contains(status), !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw NSError(domain: "TranslateEdgeAuth", code: status, userInfo: [NSLocalizedDescriptionKey: "HTTP \(status)"])
+        let task = Task<String, Error> {
+            let spec = translateEdgeAuthRequest()
+            guard let url = URL(string: spec.url) else {
+                throw URLError(.badURL)
+            }
+            var req = URLRequest(url: url)
+            req.httpMethod = spec.method
+            for h in spec.headers { req.setValue(h.value, forHTTPHeaderField: h.name) }
+            let (data, resp) = try await Self.session.data(for: req)
+            let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            let raw = String(decoding: data, as: UTF8.self)
+            guard (200 ..< 300).contains(status), !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw NSError(domain: "TranslateEdgeAuth", code: status, userInfo: [NSLocalizedDescriptionKey: "HTTP \(status)"])
+            }
+            let finalURL = resp.url?.absoluteString ?? spec.url
+            return try translateParseEdgeAuthResponse(body: raw, finalUrl: finalURL)
         }
-        let finalURL = resp.url?.absoluteString ?? spec.url
-        let sessionToken = try translateParseEdgeAuthResponse(body: raw, finalUrl: finalURL)
-        edgeToken = sessionToken
-        edgeTokenExpiry = Date().addingTimeInterval(3000)
-        return sessionToken
+        edgeTokenTask = task
+        do {
+            let sessionToken = try await task.value
+            edgeToken = sessionToken
+            edgeTokenExpiry = Date().addingTimeInterval(3000)
+            edgeTokenTask = nil
+            return sessionToken
+        } catch {
+            edgeTokenTask = nil
+            throw error
+        }
     }
 
     func execute(
@@ -440,8 +454,11 @@ actor TranslateHttpClient {
 
     nonisolated static func supportsNativeBatch(_ kind: TranslateProviderKind) -> Bool {
         switch kind {
-        case .microsoftEdge, .tencentTmt, .volcengineMt, .deepLFree: true
-        case .googleFree, .bilibiliTranslate, .myMemory, .lingva, .zhipuFree, .siliconFlowFree, .xiaomiMimo, .baiduFanyi, .customHttp: false
+        // Only true structured-array batch APIs belong here. `microsoftEdge` uses Bing Web v3
+        // (`ttranslatev3`), which concatenates lines into a single URL-encoded `text` parameter
+        // with a strict character limit and an LLM backend that may alter line breaks.
+        case .tencentTmt, .volcengineMt, .deepLFree: true
+        case .microsoftEdge, .googleFree, .bilibiliTranslate, .myMemory, .lingva, .zhipuFree, .siliconFlowFree, .xiaomiMimo, .baiduFanyi, .customHttp: false
         }
     }
 }
@@ -452,18 +469,27 @@ enum MultiEngineTranslator {
     static func translateBatch(
         provider: TranslateProviderConfig,
         texts: [String],
-        targetLang: String
+        targetLang: String,
+        onBatch: (([String?]) -> Void)? = nil
     ) async -> (texts: [String?], error: String?) {
         guard !texts.isEmpty else { return ([], nil) }
         let creds = TranslatePrefs.credentials(for: provider.id)
         if TranslateHttpClient.supportsNativeBatch(provider.kind) {
             var out = [String?](repeating: nil, count: texts.count)
             var lastErr: String?
-            let batchSize = 12
+            let maxBatchItems = 12
+            let maxBatchChars = 1800
             var offset = 0
             while offset < texts.count {
                 if Task.isCancelled { break }
-                let end = min(offset + batchSize, texts.count)
+                var end = offset
+                var charCount = 0
+                while end < texts.count, end - offset < maxBatchItems {
+                    let len = texts[end].count
+                    if end > offset, charCount + len > maxBatchChars { break }
+                    charCount += len
+                    end += 1
+                }
                 let slice = Array(texts[offset ..< end])
                 let res = await TranslateHttpClient.shared.execute(
                     provider: provider,
@@ -473,9 +499,14 @@ enum MultiEngineTranslator {
                     targetLang: targetLang
                 )
                 if res.ok {
+                    var wrote = false
                     for (i, tr) in res.translations.enumerated() where offset + i < out.count {
-                        out[offset + i] = tr
+                        if !tr.isEmpty {
+                            out[offset + i] = tr
+                            wrote = true
+                        }
                     }
+                    if wrote { onBatch?(out) }
                 } else {
                     lastErr = res.errorMessage
                     break
@@ -512,7 +543,7 @@ enum MultiEngineTranslator {
                 }
                 var anyOk = false
                 for (localIdx, res) in results {
-                    if res.ok, let first = res.translations.first {
+                    if res.ok, let first = res.translations.first, !first.isEmpty {
                         out[offset + localIdx] = first
                         anyOk = true
                     } else if lastErr == nil {
@@ -520,6 +551,7 @@ enum MultiEngineTranslator {
                     }
                 }
                 if !anyOk { break }
+                onBatch?(out)
                 offset = end
             }
             return (out, lastErr)

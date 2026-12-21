@@ -890,16 +890,29 @@ struct MacReaderTranslatePopover: View {
     }
 
     var body: some View {
-        let uiChinese = (Bundle.main.preferredLocalizations.first ?? "zh").hasPrefix("zh")
         let engines = MultiEngineTranslator.bilingualEngineOptions(core: model.core)
+        let selectedEngine = TranslatePrefs.bilingualEngine
+        let resolved = model.resolvedBilingualTarget()
+        let canUseBaihua = !model.isForeign && CompanionConfig.current.isReady
+        let langs = translateSupportedLanguages()
         MacReaderTranslateMenuContent(
-            header: Self.headerTitle(bookLanguage: model.detail?.summary.language, uiChinese: uiChinese),
+            header: resolved.headerTitle,
             selectedMode: model.translateMode,
+            selectedTargetLang: model.translateTargetLang,
+            defaultTargetLabel: resolved.defaultLabel,
+            activeTargetLabel: resolved.activeLabel,
+            canUseBaihua: canUseBaihua,
+            supportedLanguages: langs,
             engines: engines,
-            selectedEngine: TranslatePrefs.bilingualEngine,
-            width: max(width, 228),
+            selectedEngine: selectedEngine,
+            progress: model.translateProgress,
+            width: max(width, 236),
             onSelect: { mode in
                 model.setTranslateMode(mode)
+                dismiss()
+            },
+            onSelectTargetLang: { code in
+                model.selectTranslateTargetLang(code)
                 dismiss()
             },
             onSelectEngine: { engineID in
@@ -913,12 +926,20 @@ struct MacReaderTranslatePopover: View {
 struct MacReaderTranslateMenuContent: View {
     let header: String
     let selectedMode: TranslateMode
+    var selectedTargetLang: String = "auto"
+    var defaultTargetLabel: String = ""
+    var activeTargetLabel: String = ""
+    var canUseBaihua: Bool = false
+    var supportedLanguages: [TranslateLanguageOption] = []
     var engines: [(id: String, name: String, orb: TranslateBrandOrb.Source?)] = []
     var selectedEngine: String = "auto"
+    var progress: ReaderModel.TranslateProgress? = nil
     var width: CGFloat = 212
     let onSelect: (TranslateMode) -> Void
+    var onSelectTargetLang: ((String) -> Void)? = nil
     var onSelectEngine: ((String) -> Void)? = nil
 
+    @State private var pickingLanguage = false
     @Environment(\.colorScheme) private var scheme
     @AppStorage("appearance.tint") private var tintID = YYTint.byDefault.id
     @AppStorage(EInk.key) private var einkOn = false
@@ -930,6 +951,41 @@ struct MacReaderTranslateMenuContent: View {
 
     var body: some View {
         YYInlineMenuCard(width: width) {
+            if pickingLanguage, let onSelectTargetLang {
+                VStack(alignment: .leading, spacing: 2) {
+                    languagePickerBody(onSelectTargetLang: onSelectTargetLang)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 2) {
+                    mainMenuBody
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .animation(YYMotion.quick, value: pickingLanguage)
+    }
+
+    @ViewBuilder
+    private var mainMenuBody: some View {
+        if let progress {
+            HStack(spacing: 5) {
+                ProgressView()
+                    .controlSize(.mini)
+                    .tint(accent)
+                    .frame(width: 11, height: 11)
+                Text(
+                    progress.total > 0
+                        ? String(localized: "正在翻译为 \(progress.targetLabel) · \(progress.completed)/\(progress.total)")
+                        : String(localized: "正在翻译为 \(progress.targetLabel)…")
+                )
+                .font(.yy(size: 10.5, weight: .medium).monospacedDigit())
+                .foregroundStyle(accent)
+                .lineLimit(1)
+            }
+            .padding(.horizontal, 9)
+            .padding(.top, 4)
+            .padding(.bottom, 3)
+        } else {
             Text(header)
                 .font(.yy(size: 10.5, weight: .medium))
                 .foregroundStyle(YYColor.t3)
@@ -937,59 +993,250 @@ struct MacReaderTranslateMenuContent: View {
                 .padding(.horizontal, 9)
                 .padding(.top, 4)
                 .padding(.bottom, 3)
+        }
 
-            ForEach(MacReaderTranslatePopover.options, id: \.mode.rawValue) { item in
-                MacTranslateOptionRow(
-                    icon: item.icon,
-                    title: item.title,
-                    selected: selectedMode == item.mode,
+        ForEach(MacReaderTranslatePopover.options, id: \.mode.rawValue) { item in
+            MacTranslateOptionRow(
+                icon: item.icon,
+                title: item.title,
+                selected: selectedMode == item.mode,
+                accent: accent,
+                hoverBg: rowHover
+            ) {
+                onSelect(item.mode)
+            }
+        }
+
+        if onSelectTargetLang != nil, !supportedLanguages.isEmpty {
+            Rectangle().fill(YYColor.line).frame(height: 0.5)
+                .padding(.vertical, 4)
+            MacTranslateNavRow(
+                icon: "globe",
+                title: String(localized: "目标语言"),
+                value: selectedTargetLang == "auto"
+                    ? (activeTargetLabel.isEmpty ? String(localized: "自动") : activeTargetLabel)
+                    : activeTargetLabel,
+                isCustom: selectedTargetLang != "auto",
+                accent: accent,
+                hoverBg: rowHover
+            ) {
+                pickingLanguage = true
+            }
+        }
+
+        if !engines.isEmpty, let onSelectEngine {
+            Rectangle().fill(YYColor.line).frame(height: 0.5)
+                .padding(.vertical, 4)
+            Text("翻译引擎")
+                .font(.yy(size: 10.5, weight: .medium))
+                .foregroundStyle(YYColor.t3)
+                .lineLimit(1)
+                .padding(.horizontal, 9)
+                .padding(.bottom, 2)
+            ForEach(engines, id: \.id) { eng in
+                MacTranslateEngineRow(
+                    orb: eng.orb,
+                    name: eng.name,
+                    selected: selectedEngine == eng.id,
                     accent: accent,
                     hoverBg: rowHover
                 ) {
-                    onSelect(item.mode)
-                }
-            }
-
-            if !engines.isEmpty, let onSelectEngine {
-                Rectangle().fill(YYColor.line).frame(height: 0.5)
-                    .padding(.vertical, 4)
-                Text("翻译引擎")
-                    .font(.yy(size: 10.5, weight: .medium))
-                    .foregroundStyle(YYColor.t3)
-                    .lineLimit(1)
-                    .padding(.horizontal, 9)
-                    .padding(.bottom, 2)
-                ForEach(engines, id: \.id) { eng in
-                    Button {
-                        onSelectEngine(eng.id)
-                    } label: {
-                        HStack(spacing: 8) {
-                            if let orb = eng.orb {
-                                TranslateBrandOrb(source: orb, size: 16)
-                            } else {
-                                Image(systemName: "sparkles")
-                                    .font(.system(size: 11, weight: .medium))
-                                    .foregroundStyle(selectedEngine == eng.id ? accent : YYColor.t2)
-                                    .frame(width: 16, height: 16)
-                            }
-                            Text(eng.name)
-                                .font(.yy(size: 12, weight: selectedEngine == eng.id ? .semibold : .regular))
-                                .foregroundStyle(YYColor.t1)
-                                .lineLimit(1)
-                            Spacer(minLength: 6)
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 10.5, weight: .bold))
-                                .foregroundStyle(accent)
-                                .opacity(selectedEngine == eng.id ? 1 : 0)
-                        }
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 5.5)
-                        .contentShape(.rect(cornerRadius: 7))
-                    }
-                    .buttonStyle(.plain)
+                    onSelectEngine(eng.id)
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private func languagePickerBody(onSelectTargetLang: @escaping (String) -> Void) -> some View {
+        Button {
+            pickingLanguage = false
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(YYColor.t2)
+                Text("目标语言")
+                    .font(.yy(size: 12, weight: .semibold))
+                    .foregroundStyle(YYColor.t1)
+                Spacer(minLength: 4)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .contentShape(.rect(cornerRadius: 7))
+        }
+        .buttonStyle(.plain)
+
+        Rectangle().fill(YYColor.line).frame(height: 0.5)
+            .padding(.vertical, 3)
+
+        ScrollView(.vertical, showsIndicators: true) {
+            VStack(alignment: .leading, spacing: 1) {
+                MacTranslateLangRow(
+                    title: String(localized: "自动（跟随默认）"),
+                    subtitle: defaultTargetLabel.isEmpty ? nil : defaultTargetLabel,
+                    selected: selectedTargetLang == "auto",
+                    accent: accent,
+                    hoverBg: rowHover
+                ) {
+                    onSelectTargetLang("auto")
+                }
+
+                if canUseBaihua {
+                    MacTranslateLangRow(
+                        title: String(localized: "现代白话文"),
+                        subtitle: String(localized: "书伴 AI"),
+                        selected: selectedTargetLang == "zh-baihua",
+                        accent: accent,
+                        hoverBg: rowHover
+                    ) {
+                        onSelectTargetLang("zh-baihua")
+                    }
+                }
+
+                Rectangle().fill(YYColor.line).frame(height: 0.5)
+                    .padding(.vertical, 4)
+                    .padding(.horizontal, 6)
+
+                ForEach(supportedLanguages, id: \.code) { lang in
+                    let sub: String? = lang.nativeName == lang.displayName ? nil : lang.displayName
+                    MacTranslateLangRow(
+                        title: lang.nativeName,
+                        subtitle: sub,
+                        selected: selectedTargetLang == lang.code,
+                        accent: accent,
+                        hoverBg: rowHover
+                    ) {
+                        onSelectTargetLang(lang.code)
+                    }
+                }
+            }
+        }
+        .frame(maxHeight: 276)
+    }
+}
+
+private struct MacTranslateNavRow: View {
+    let icon: String
+    let title: String
+    let value: String
+    let isCustom: Bool
+    let accent: Color
+    let hoverBg: Color
+    let action: () -> Void
+
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: icon)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(isCustom ? accent : (hovered ? YYColor.t1 : YYColor.t2))
+                    .frame(width: 16, height: 16)
+                Text(title)
+                    .font(.yy(size: 12, weight: .medium))
+                    .foregroundStyle(YYColor.t1)
+                    .lineLimit(1)
+                Spacer(minLength: 6)
+                Text(value)
+                    .font(.yy(size: 11.5, weight: isCustom ? .semibold : .regular))
+                    .foregroundStyle(isCustom ? accent : YYColor.t2)
+                    .lineLimit(1)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(YYColor.t3)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6)
+            .background(hovered ? hoverBg : .clear, in: .rect(cornerRadius: 8))
+            .contentShape(.rect(cornerRadius: 8))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .animation(YYMotion.quick, value: hovered)
+    }
+}
+
+private struct MacTranslateEngineRow: View {
+    let orb: TranslateBrandOrb.Source?
+    let name: String
+    let selected: Bool
+    let accent: Color
+    let hoverBg: Color
+    let action: () -> Void
+
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                if let orb {
+                    TranslateBrandOrb(source: orb, size: 16)
+                } else {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(selected ? accent : YYColor.t2)
+                        .frame(width: 16, height: 16)
+                }
+                Text(name)
+                    .font(.yy(size: 12, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(YYColor.t1)
+                    .lineLimit(1)
+                Spacer(minLength: 6)
+                Image(systemName: "checkmark")
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundStyle(accent)
+                    .opacity(selected ? 1 : 0)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5.5)
+            .background(hovered ? hoverBg : .clear, in: .rect(cornerRadius: 7))
+            .contentShape(.rect(cornerRadius: 7))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .animation(YYMotion.quick, value: hovered)
+    }
+}
+
+private struct MacTranslateLangRow: View {
+    let title: String
+    let subtitle: String?
+    let selected: Bool
+    let accent: Color
+    let hoverBg: Color
+    let action: () -> Void
+
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Text(title)
+                    .font(.yy(size: 12, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(YYColor.t1)
+                    .lineLimit(1)
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.yy(size: 10.5))
+                        .foregroundStyle(YYColor.t3)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 6)
+                Image(systemName: "checkmark")
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundStyle(accent)
+                    .opacity(selected ? 1 : 0)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5.5)
+            .background(hovered ? hoverBg : .clear, in: .rect(cornerRadius: 7))
+            .contentShape(.rect(cornerRadius: 7))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .animation(YYMotion.quick, value: hovered)
     }
 }
 

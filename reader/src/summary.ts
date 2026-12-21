@@ -1,6 +1,8 @@
-// Refined paper-native chapter summary card ("伴读笺").
+// Paper-and-ink chapter summary headnote ("章首摘要纸笺").
 // Native owns generation, persistence, and the global "章首显示摘要" switch (`enabled`); this module
-// renders the read-only AI summary card or pill trigger and reports button actions back to native.
+// mounts a subtle monochrome trigger directly inside `.yy-meta` (falling back to a quiet bar when
+// `.yy-meta` is absent or hidden), renders the calm structured summary card / collapsed strip, handles
+// local clipboard copy, and reports native actions back through the bridge.
 
 export type ChapterSummaryAction = 'generate' | 'regenerate' | 'delete' | 'collapse' | 'expand' | 'hideAll' | 'cancel';
 
@@ -14,13 +16,17 @@ export interface ChapterSummaryState {
 
 interface Copy {
   title: string;
-  subtitle: string;
+  pointsLabel: string;
   loadingSub: string;
+  metaGenerate: string;
+  metaLoading: string;
+  metaSummary: string;
   generate: string;
+  copy: string;
+  copied: string;
   regen: string;
   remove: string;
   hideAll: string;
-  noShow: string;
   collapse: string;
   stop: string;
   retry: string;
@@ -31,57 +37,184 @@ function copyForUi(): Copy {
   const ui = document.documentElement.getAttribute('data-yy-ui') || 'zh';
   if (ui === 'en') {
     return {
-      title: 'Chapter Summary',
-      subtitle: 'Quick guide',
-      loadingSub: 'Reading…',
+      title: 'Summary',
+      pointsLabel: 'Key points',
+      loadingSub: 'Summarizing…',
+      metaGenerate: 'Summary',
+      metaLoading: 'Summarizing',
+      metaSummary: 'Summary',
       generate: 'Summarize this chapter',
+      copy: 'Copy',
+      copied: 'Copied',
       regen: 'Redo',
       remove: 'Remove',
       hideAll: 'Hide all',
-      noShow: 'Hide all',
       collapse: 'Collapse',
       stop: 'Stop',
       retry: 'Retry',
-      expand: 'Show chapter summary',
+      expand: 'Expand',
     };
   }
   if (ui === 'zh-Hant') {
     return {
-      title: '本章摘要',
-      subtitle: '書伴速覽',
-      loadingSub: '正在梳理…',
+      title: '摘要',
+      pointsLabel: '要點',
+      loadingSub: '梳理中…',
+      metaGenerate: '生成摘要',
+      metaLoading: '梳理中',
+      metaSummary: '摘要',
       generate: '生成本章摘要',
+      copy: '複製',
+      copied: '已複製',
       regen: '重寫',
       remove: '移除',
       hideAll: '全部隱藏',
-      noShow: '全部隱藏',
       collapse: '收起',
       stop: '停止',
       retry: '重試',
-      expand: '展開本章摘要',
+      expand: '展開',
     };
   }
   return {
-    title: '本章摘要',
-    subtitle: '书伴速览',
-    loadingSub: '正在梳理…',
+    title: '摘要',
+    pointsLabel: '要点',
+    loadingSub: '梳理中…',
+    metaGenerate: '生成摘要',
+    metaLoading: '梳理中',
+    metaSummary: '摘要',
     generate: '生成本章摘要',
+    copy: '复制',
+    copied: '已复制',
     regen: '重写',
     remove: '移除',
     hideAll: '全部隐藏',
-    noShow: '全部隐藏',
     collapse: '收起',
     stop: '停止',
     retry: '重试',
-    expand: '展开本章摘要',
+    expand: '展开',
   };
+}
+
+interface ParsedPoint {
+  num: string;
+  title: string | null;
+  body: string;
+}
+
+interface ParsedSummary {
+  lead: string;
+  points: ParsedPoint[];
+  preview: string;
+  plainCopy: string;
+}
+
+const LEAD_PREFIX_RE =
+  /^(?:本章摘要|章节摘要|章節摘要|一句话总结|一句話總結|核心摘要|摘要|chapter\s+summary|one-sentence\s+summary|summary|overview)\s*[:：]\s*/i;
+const STANDALONE_HEADING_RE = /^(?:摘要|本章摘要|章节摘要|章節摘要|summary|chapter\s+summary)$/i;
+const POINTS_HEADING_RE = /^(?:要点|要點|核心要点|核心要點|主要内容|主要內容|key\s*points?|takeaways?)\s*[:：]?$/i;
+const LIST_ITEM_RE = /^(?:(\d+)\s*[.、)）]\s*|[-*•·]\s+)(.+)$/;
+const BOLD_TITLE_RE = /^\*\*([^*]{1,28}?)\*\*\s*([:：])\s*(.*)$/;
+const PLAIN_TITLE_RE = /^([^:：\n]{1,18}?)([:：])\s*(.+)$/;
+
+function stripBoldMarkers(s: string): string {
+  return s.replace(/\*\*([^*]+)\*\*/g, '$1').trim();
+}
+
+function splitPointTitle(rawBody: string): { title: string | null; body: string } {
+  const trimmed = rawBody.trim();
+  const boldMatch = BOLD_TITLE_RE.exec(trimmed);
+  if (boldMatch) {
+    const title = boldMatch[1].trim();
+    const body = stripBoldMarkers(boldMatch[3]);
+    if (title) return { title: title + boldMatch[2], body };
+  }
+  const clean = stripBoldMarkers(trimmed);
+  const plainMatch = PLAIN_TITLE_RE.exec(clean);
+  if (plainMatch) {
+    const candidate = plainMatch[1].trim();
+    const rest = plainMatch[3].trim();
+    // Avoid splitting URLs or long clauses; only treat concise lead-ins as bold labels.
+    if (candidate && rest && !/https?$/i.test(candidate) && !/[。！？.!?]/.test(candidate)) {
+      return { title: candidate + plainMatch[2], body: rest };
+    }
+  }
+  return { title: null, body: clean };
+}
+
+function parseSummary(raw: string, copy: Copy): ParsedSummary {
+  let normalized = raw.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
+  if (normalized.startsWith('```')) {
+    const nl = normalized.indexOf('\n');
+    normalized = (nl >= 0 ? normalized.slice(nl + 1) : normalized.slice(3)).trim();
+    if (normalized.endsWith('```')) normalized = normalized.slice(0, -3).trim();
+  }
+
+  const lines = normalized.split('\n');
+  const leadParts: string[] = [];
+  const points: ParsedPoint[] = [];
+  let inPoints = false;
+  let sawFirst = false;
+
+  for (let i = 0; i < lines.length; i++) {
+    let line = lines[i].trim();
+    if (!line) continue;
+
+    if (!sawFirst) {
+      const unheading = line.replace(/^#+\s*/, '').trim();
+      if (STANDALONE_HEADING_RE.test(unheading)) continue;
+      const withoutPrefix = unheading.replace(LEAD_PREFIX_RE, '').trim();
+      if (!withoutPrefix) continue;
+      line = withoutPrefix;
+      sawFirst = true;
+    }
+
+    const plainCheck = line.replace(/^#+\s*/, '').replace(/\*\*/g, '').trim();
+    if (POINTS_HEADING_RE.test(plainCheck)) {
+      inPoints = true;
+      continue;
+    }
+
+    const itemMatch = LIST_ITEM_RE.exec(line);
+    if (itemMatch) {
+      inPoints = true;
+      const num = itemMatch[1] ? `${itemMatch[1]}.` : `${points.length + 1}.`;
+      const split = splitPointTitle(itemMatch[2]);
+      points.push({ num, title: split.title, body: split.body });
+      continue;
+    }
+
+    if (inPoints && points.length > 0) {
+      const prev = points[points.length - 1];
+      const extra = stripBoldMarkers(line);
+      if (extra) prev.body = prev.body ? `${prev.body} ${extra}` : extra;
+    } else {
+      leadParts.push(stripBoldMarkers(line));
+    }
+  }
+
+  const lead = leadParts.join('\n').trim();
+  const firstPoint = points[0];
+  const preview =
+    lead.split('\n')[0]?.trim() ||
+    (firstPoint ? `${firstPoint.title || ''}${firstPoint.body}`.trim() : normalized);
+
+  const copyParts: string[] = [];
+  if (lead) copyParts.push(lead);
+  if (points.length > 0) {
+    copyParts.push(`${copy.pointsLabel}：`);
+    for (const pt of points) {
+      copyParts.push(`${pt.num} ${pt.title ? pt.title + pt.body : pt.body}`);
+    }
+  }
+  const plainCopy = copyParts.length > 0 ? copyParts.join('\n') : normalized;
+
+  return { lead, points, preview, plainCopy };
 }
 
 let currentState: ChapterSummaryState | null = null;
 let cardEl: HTMLElement | null = null;
-let lastMode: 'none' | 'pill' | 'card' = 'none';
 let lastRenderKey = '';
-let lastUi = '';
+let copyFeedbackTimer: number | null = null;
 
 function contentEl(): HTMLElement {
   return (document.getElementById('yy-content') || document.body) as HTMLElement;
@@ -90,6 +223,13 @@ function contentEl(): HTMLElement {
 function canMount(content: HTMLElement): boolean {
   if (content.getAttribute('data-kind') === 'image') return false;
   return !!content.querySelector('.s');
+}
+
+function visibleMetaEl(content: HTMLElement): HTMLElement | null {
+  if (document.documentElement.getAttribute('data-yy-hide-meta') === '1') return null;
+  const meta = content.querySelector('.yy-meta') as HTMLElement | null;
+  if (!meta || !content.contains(meta)) return null;
+  return meta;
 }
 
 function mountAnchor(content: HTMLElement): Element | null {
@@ -112,7 +252,7 @@ function mountAnchor(content: HTMLElement): Element | null {
   return null;
 }
 
-function ensureMounted(content: HTMLElement): HTMLElement {
+function ensureCardMounted(content: HTMLElement): HTMLElement {
   if (cardEl && content.contains(cardEl)) return cardEl;
   const existing = content.querySelector('aside.yy-ch-summary') as HTMLElement | null;
   if (existing) {
@@ -130,12 +270,9 @@ function ensureMounted(content: HTMLElement): HTMLElement {
   return el;
 }
 
-function removeCard(): boolean {
-  const existing = cardEl || (contentEl().querySelector('aside.yy-ch-summary') as HTMLElement | null);
+function removeCardOnly(content: HTMLElement): boolean {
+  const existing = cardEl || (content.querySelector('aside.yy-ch-summary') as HTMLElement | null);
   cardEl = null;
-  lastMode = 'none';
-  lastRenderKey = '';
-  lastUi = '';
   if (existing && existing.parentNode) {
     existing.parentNode.removeChild(existing);
     return true;
@@ -143,18 +280,38 @@ function removeCard(): boolean {
   return false;
 }
 
-/** Pure-CSS 3-line summary glyph (no <img>/<svg> so layout.ts `fitPictures()` never mistakes it
- *  for book artwork, and zero circle/halo around it). */
-function makeSummaryIcon(size: 'sm' | 'md', loading: boolean): HTMLSpanElement {
+function removeMetaTrigger(content: HTMLElement): boolean {
+  const nodes = content.querySelectorAll('[data-yy-summary-meta="1"]');
+  if (nodes.length === 0) return false;
+  nodes.forEach((n) => n.parentNode && n.parentNode.removeChild(n));
+  return true;
+}
+
+function removeAll(content: HTMLElement): boolean {
+  const a = removeCardOnly(content);
+  const b = removeMetaTrigger(content);
+  lastRenderKey = '';
+  return a || b;
+}
+
+/** Pure-CSS monochrome 3-line summary glyph (no <img>/<svg> so layout.ts `fitPictures()` never
+ *  mistakes it for book artwork). Matches the weight and color of `.yy-rd` / `.yy-ls` meta icons. */
+function makeSummaryIcon(loading: boolean): HTMLSpanElement {
   const icon = document.createElement('span');
-  icon.className =
-    (size === 'sm' ? 'yy-ch-sum-icon yy-ch-sum-icon-sm' : 'yy-ch-sum-icon') +
-    (loading ? ' yy-ch-sum-icon-pulse' : '');
+  icon.className = 'yy-ch-sum-icon' + (loading ? ' yy-ch-sum-icon-pulse' : '');
   icon.setAttribute('aria-hidden', 'true');
   for (let i = 0; i < 3; i++) {
     icon.appendChild(document.createElement('i'));
   }
   return icon;
+}
+
+/** Pure-CSS hairline chevron indicator (zero SVG). */
+function makeChevron(up: boolean): HTMLSpanElement {
+  const chev = document.createElement('span');
+  chev.className = up ? 'yy-ch-sum-chev yy-ch-sum-chev-up' : 'yy-ch-sum-chev';
+  chev.setAttribute('aria-hidden', 'true');
+  return chev;
 }
 
 function makeActionButton(label: string, action: ChapterSummaryAction, extraClass = ''): HTMLButtonElement {
@@ -164,6 +321,177 @@ function makeActionButton(label: string, action: ChapterSummaryAction, extraClas
   btn.setAttribute('data-yy-summary-action', action);
   btn.textContent = label;
   return btn;
+}
+
+function makeCopyButton(label: string): HTMLButtonElement {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'yy-ch-sum-btn';
+  btn.setAttribute('data-yy-summary-copy', '1');
+  btn.textContent = label;
+  return btn;
+}
+
+function writeClipboard(text: string): void {
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      navigator.clipboard.writeText(text).catch(() => fallbackCopy(text));
+      return;
+    }
+  } catch {
+    // Fall through to execCommand fallback.
+  }
+  fallbackCopy(text);
+}
+
+function fallbackCopy(text: string): void {
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    ta.style.pointerEvents = 'none';
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    document.body.removeChild(ta);
+  } catch {
+    // Clipboard unavailable in restricted sandbox.
+  }
+}
+
+function copyCurrentSummary(btn: Element): void {
+  if (!currentState || !currentState.text) return;
+  const copy = copyForUi();
+  const parsed = parseSummary(currentState.text, copy);
+  writeClipboard(parsed.plainCopy);
+  const el = btn as HTMLElement;
+  el.textContent = copy.copied;
+  if (copyFeedbackTimer != null) window.clearTimeout(copyFeedbackTimer);
+  copyFeedbackTimer = window.setTimeout(() => {
+    copyFeedbackTimer = null;
+    if (el.isConnected) el.textContent = copyForUi().copy;
+  }, 1500);
+}
+
+function renderStructuredBody(container: HTMLElement, parsed: ParsedSummary, copy: Copy, streaming: boolean): void {
+  const bodyWrap = document.createElement('div');
+  bodyWrap.className = 'yy-ch-sum-body';
+
+  if (parsed.lead) {
+    const p = document.createElement('p');
+    p.className = 'yy-ch-sum-text';
+    p.textContent = parsed.lead;
+    if (streaming && parsed.points.length === 0) {
+      const cur = document.createElement('span');
+      cur.className = 'yy-ch-sum-cursor';
+      cur.setAttribute('aria-hidden', 'true');
+      p.appendChild(cur);
+    }
+    bodyWrap.appendChild(p);
+  }
+
+  if (parsed.points.length > 0) {
+    const lbl = document.createElement('div');
+    lbl.className = 'yy-ch-sum-points-lbl';
+    lbl.textContent = copy.pointsLabel;
+    bodyWrap.appendChild(lbl);
+
+    const list = document.createElement('ol');
+    list.className = 'yy-ch-sum-list';
+    for (let i = 0; i < parsed.points.length; i++) {
+      const pt = parsed.points[i];
+      const li = document.createElement('li');
+      li.className = 'yy-ch-sum-item';
+
+      const num = document.createElement('span');
+      num.className = 'yy-ch-sum-num';
+      num.textContent = pt.num;
+      li.appendChild(num);
+
+      const span = document.createElement('span');
+      span.className = 'yy-ch-sum-item-txt';
+      if (pt.title) {
+        const strong = document.createElement('strong');
+        strong.className = 'yy-ch-sum-item-title';
+        strong.textContent = pt.title;
+        span.appendChild(strong);
+      }
+      if (pt.body) {
+        span.appendChild(document.createTextNode(pt.body));
+      }
+      if (streaming && i === parsed.points.length - 1) {
+        const cur = document.createElement('span');
+        cur.className = 'yy-ch-sum-cursor';
+        cur.setAttribute('aria-hidden', 'true');
+        span.appendChild(cur);
+      }
+      li.appendChild(span);
+      list.appendChild(li);
+    }
+    bodyWrap.appendChild(list);
+  }
+
+  container.appendChild(bodyWrap);
+}
+
+function renderMetaTrigger(
+  meta: HTMLElement,
+  mode: 'empty' | 'collapsed' | 'loading' | 'ready' | 'error',
+  copy: Copy,
+): void {
+  removeMetaTrigger(meta.parentElement || contentEl());
+  // Ensure clean re-mount inside the active `.yy-meta`.
+  meta.querySelectorAll('[data-yy-summary-meta="1"]').forEach((n) => n.remove());
+
+  const sep = document.createElement('span');
+  sep.className = 'yy-ch-sum-meta-sep';
+  sep.setAttribute('data-yy-summary-meta', '1');
+  sep.setAttribute('aria-hidden', 'true');
+  sep.textContent = '·';
+
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  const active = mode === 'ready' || mode === 'collapsed' || mode === 'loading';
+  btn.className = active ? 'yy-ch-sum-meta-btn yy-ch-sum-meta-btn-active' : 'yy-ch-sum-meta-btn';
+  btn.setAttribute('data-yy-summary-meta', '1');
+  btn.setAttribute('contenteditable', 'false');
+
+  let action: ChapterSummaryAction = 'generate';
+  let label = copy.metaGenerate;
+  let chevron: 'none' | 'down' | 'up' = 'none';
+
+  if (mode === 'loading') {
+    action = 'cancel';
+    label = copy.metaLoading;
+  } else if (mode === 'ready') {
+    action = 'collapse';
+    label = copy.metaSummary;
+    chevron = 'up';
+  } else if (mode === 'collapsed') {
+    action = 'expand';
+    label = copy.metaSummary;
+    chevron = 'down';
+  } else if (mode === 'error') {
+    action = 'generate';
+    label = copy.metaSummary;
+  }
+
+  btn.setAttribute('data-yy-summary-action', action);
+  btn.appendChild(makeSummaryIcon(mode === 'loading'));
+
+  const lbl = document.createElement('span');
+  lbl.className = 'yy-ch-sum-meta-lbl';
+  lbl.textContent = label;
+  btn.appendChild(lbl);
+
+  if (chevron !== 'none') {
+    btn.appendChild(makeChevron(chevron === 'up'));
+  }
+
+  meta.appendChild(sep);
+  meta.appendChild(btn);
 }
 
 /** Applies the summary state to `#yy-content`. Returns true when document height or visibility changed
@@ -177,13 +505,11 @@ export function setChapterSummary(state: ChapterSummaryState | null): boolean {
 export function remountChapterSummary(): void {
   if (!currentState || !currentState.enabled) return;
   cardEl = null;
-  lastMode = 'none';
   lastRenderKey = '';
-  lastUi = '';
   render();
 }
 
-/** Updates rendered summary card labels when the interface language changes. */
+/** Updates rendered summary labels and meta placement when UI language or `hideMeta` changes. */
 export function refreshUi(): boolean {
   if (!currentState || !currentState.enabled) return false;
   return render();
@@ -192,7 +518,7 @@ export function refreshUi(): boolean {
 function render(): boolean {
   const content = contentEl();
   if (!currentState || !currentState.enabled || !canMount(content)) {
-    return removeCard();
+    return removeAll(content);
   }
 
   const text = (currentState.text || '').trim();
@@ -200,83 +526,137 @@ function render(): boolean {
   const error = (currentState.error || '').trim();
   const collapsed = !!currentState.collapsed && !loading && !error;
   const ui = document.documentElement.getAttribute('data-yy-ui') || 'zh';
+  const hideMeta = document.documentElement.getAttribute('data-yy-hide-meta') === '1';
+  const meta = visibleMetaEl(content);
+  const hasInlineMeta = !!meta;
   const copy = copyForUi();
 
-  const wantPill = (!text && !loading && !error) || (!!text && collapsed);
-  const nextMode: 'pill' | 'card' = wantPill ? 'pill' : 'card';
+  const mode: 'empty' | 'collapsed' | 'loading' | 'ready' | 'error' = loading
+    ? 'loading'
+    : error
+      ? 'error'
+      : !text
+        ? 'empty'
+        : collapsed
+          ? 'collapsed'
+          : 'ready';
 
-  const el = ensureMounted(content);
-  el.setAttribute('aria-label', copy.title);
-  const prevHeight = el.offsetHeight;
+  const renderKey = `${ui}|${hideMeta ? 1 : 0}|${hasInlineMeta ? 1 : 0}|${mode}|${error}|${text}`;
+  const existingCard = cardEl && content.contains(cardEl) ? cardEl : null;
+  const prevHeight = existingCard ? existingCard.offsetHeight : 0;
 
-  // Fast streaming path: update body text in-place without rebuilding DOM nodes.
-  if (nextMode === 'card' && lastMode === 'card' && loading && text && ui === lastUi) {
-    const body = el.querySelector('.yy-ch-sum-text') as HTMLElement | null;
-    if (body && el.getAttribute('data-yy-sum-state') === 'streaming') {
-      if (body.textContent !== text) body.textContent = text;
-      return Math.abs(el.offsetHeight - prevHeight) > 1;
-    }
-  }
-
-  const renderKey = `${ui}|${nextMode}|${loading ? 1 : 0}|${collapsed ? 1 : 0}|${error}|${text}|${copy.title}`;
-  if (renderKey === lastRenderKey && el.childNodes.length > 0) {
+  if (renderKey === lastRenderKey) {
     return false;
   }
   lastRenderKey = renderKey;
-  lastMode = nextMode;
-  lastUi = ui;
 
-  el.textContent = '';
+  if (meta) {
+    renderMetaTrigger(meta, mode, copy);
+  } else {
+    removeMetaTrigger(content);
+  }
 
-  if (nextMode === 'pill') {
+  // Empty state with visible `.yy-meta`: trigger lives inline in `.yy-meta`, keeping the flow
+  // below the chapter divider completely pure.
+  if (mode === 'empty' && meta) {
+    const removed = removeCardOnly(content);
+    return removed || prevHeight > 0;
+  }
+
+  // Empty state without `.yy-meta` (or when `hideMeta` is on): calm paper-and-ink fallback pill.
+  if (mode === 'empty') {
+    const el = ensureCardMounted(content);
+    el.setAttribute('aria-label', copy.title);
     el.className = 'yy-ch-summary yy-ch-summary-pill-row';
-    el.setAttribute('data-yy-sum-state', text ? 'collapsed' : 'empty');
+    el.setAttribute('data-yy-sum-state', 'empty');
+    el.textContent = '';
 
     const pill = document.createElement('button');
     pill.type = 'button';
     pill.className = 'yy-ch-sum-pill';
-    pill.setAttribute('data-yy-summary-action', text ? 'expand' : 'generate');
-    pill.appendChild(makeSummaryIcon('sm', false));
+    pill.setAttribute('data-yy-summary-action', 'generate');
+    pill.appendChild(makeSummaryIcon(false));
 
     const lbl = document.createElement('span');
     lbl.className = 'yy-ch-sum-pill-lbl';
-    lbl.textContent = text ? copy.expand : copy.generate;
+    lbl.textContent = copy.generate;
     pill.appendChild(lbl);
 
     el.appendChild(pill);
-    el.appendChild(makeActionButton(copy.noShow, 'hideAll', 'yy-ch-sum-pill-hide'));
+    el.appendChild(makeActionButton(copy.hideAll, 'hideAll', 'yy-ch-sum-pill-hide'));
     return Math.abs(el.offsetHeight - prevHeight) > 1 || prevHeight === 0;
   }
 
+  // Collapsed state: calm single-line paper strip showing serif "摘要" + first-line preview + "展开".
+  if (mode === 'collapsed') {
+    const parsed = parseSummary(text, copy);
+    const el = ensureCardMounted(content);
+    el.setAttribute('aria-label', copy.title);
+    el.className = 'yy-ch-summary yy-ch-summary-collapsed';
+    el.setAttribute('data-yy-sum-state', 'collapsed');
+    el.textContent = '';
+
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'yy-ch-sum-collapse-row';
+    row.setAttribute('data-yy-summary-action', 'expand');
+
+    const left = document.createElement('span');
+    left.className = 'yy-ch-sum-collapse-main';
+
+    const title = document.createElement('span');
+    title.className = 'yy-ch-sum-title';
+    title.textContent = copy.title;
+    left.appendChild(title);
+
+    const preview = document.createElement('span');
+    preview.className = 'yy-ch-sum-preview';
+    preview.textContent = parsed.preview;
+    left.appendChild(preview);
+
+    row.appendChild(left);
+
+    const right = document.createElement('span');
+    right.className = 'yy-ch-sum-collapse-cta';
+    right.appendChild(document.createTextNode(copy.expand));
+    right.appendChild(makeChevron(false));
+    row.appendChild(right);
+
+    el.appendChild(row);
+    return Math.abs(el.offsetHeight - prevHeight) > 1 || prevHeight === 0;
+  }
+
+  // Expanded card (loading / error / ready): pure paper-and-ink typography, no icon or subtitle.
+  const el = ensureCardMounted(content);
+  el.setAttribute('aria-label', copy.title);
   el.className = 'yy-ch-summary yy-ch-summary-card';
   el.setAttribute('data-yy-sum-state', loading ? (text ? 'streaming' : 'skeleton') : error ? 'error' : 'ready');
-
-  const wave = document.createElement('span');
-  wave.className = 'yy-ch-sum-wave';
-  wave.setAttribute('aria-hidden', 'true');
-  el.appendChild(wave);
+  el.textContent = '';
 
   const head = document.createElement('div');
   head.className = 'yy-ch-sum-head';
 
   const brand = document.createElement('div');
   brand.className = 'yy-ch-sum-brand';
-  brand.appendChild(makeSummaryIcon('md', loading));
 
-  const titleWrap = document.createElement('div');
-  titleWrap.className = 'yy-ch-sum-titles';
+  if (loading) {
+    const dot = document.createElement('span');
+    dot.className = 'yy-ch-sum-dot';
+    dot.setAttribute('aria-hidden', 'true');
+    brand.appendChild(dot);
+  }
 
   const title = document.createElement('span');
   title.className = 'yy-ch-sum-title';
   title.textContent = copy.title;
-  titleWrap.appendChild(title);
+  brand.appendChild(title);
 
-  const sub = document.createElement('span');
-  sub.className = 'yy-ch-sum-sub';
-  sub.textContent = loading ? copy.loadingSub : copy.subtitle;
-  titleWrap.appendChild(sub);
-
-  brand.appendChild(titleWrap);
+  if (loading) {
+    const sub = document.createElement('span');
+    sub.className = 'yy-ch-sum-sub';
+    sub.textContent = copy.loadingSub;
+    brand.appendChild(sub);
+  }
   head.appendChild(brand);
 
   const actions = document.createElement('div');
@@ -287,6 +667,7 @@ function render(): boolean {
     actions.appendChild(makeActionButton(copy.retry, 'generate'));
     actions.appendChild(makeActionButton(copy.collapse, 'collapse'));
   } else {
+    actions.appendChild(makeCopyButton(copy.copy));
     actions.appendChild(makeActionButton(copy.regen, 'regenerate'));
     actions.appendChild(makeActionButton(copy.remove, 'delete', 'yy-ch-sum-btn-danger'));
     actions.appendChild(makeActionButton(copy.hideAll, 'hideAll'));
@@ -298,7 +679,7 @@ function render(): boolean {
   if (loading && !text) {
     const sk = document.createElement('div');
     sk.className = 'yy-ch-sum-skel';
-    sk.innerHTML = '<span style="width:100%"></span><span style="width:86%"></span><span style="width:60%"></span>';
+    sk.innerHTML = '<span style="width:94%"></span><span style="width:78%"></span><span style="width:52%"></span>';
     el.appendChild(sk);
   } else if (error) {
     const err = document.createElement('p');
@@ -306,10 +687,8 @@ function render(): boolean {
     err.textContent = error;
     el.appendChild(err);
   } else {
-    const p = document.createElement('p');
-    p.className = 'yy-ch-sum-text';
-    p.textContent = text;
-    el.appendChild(p);
+    const parsed = parseSummary(text, copy);
+    renderStructuredBody(el, parsed, copy, loading);
   }
 
   return Math.abs(el.offsetHeight - prevHeight) > 1 || prevHeight === 0;
@@ -325,12 +704,17 @@ const VALID_ACTIONS: ReadonlySet<string> = new Set([
   'cancel',
 ]);
 
-/** Detects taps inside the mounted chapter summary block so taps.ts can forward actions
- *  without triggering page turns or selection chrome. */
+/** Detects taps inside the chapter summary card or inline `.yy-meta` trigger so taps.ts forwards
+ *  actions without turning pages or raising selection chrome. Local `copy` is executed inline. */
 export function summaryHit(el: Element | null): { inside: boolean; action: ChapterSummaryAction | null } {
   if (!el || !el.closest) return { inside: false, action: null };
-  const box = el.closest('.yy-ch-summary');
+  const box = el.closest('.yy-ch-summary, [data-yy-summary-meta="1"]');
   if (!box) return { inside: false, action: null };
+  const copyBtn = el.closest('[data-yy-summary-copy="1"]');
+  if (copyBtn) {
+    copyCurrentSummary(copyBtn);
+    return { inside: true, action: null };
+  }
   const btn = el.closest('[data-yy-summary-action]');
   const raw = btn ? btn.getAttribute('data-yy-summary-action') : null;
   const action = raw && VALID_ACTIONS.has(raw) ? (raw as ChapterSummaryAction) : null;

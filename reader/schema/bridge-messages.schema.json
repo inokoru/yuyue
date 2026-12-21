@@ -153,6 +153,9 @@
                         },
                         "o": {
                           "type": "number"
+                        },
+                        "tr": {
+                          "type": "number"
                         }
                       },
                       "required": [
@@ -168,6 +171,9 @@
                           "type": "number"
                         },
                         "o": {
+                          "type": "number"
+                        },
+                        "tr": {
                           "type": "number"
                         }
                       },
@@ -202,6 +208,9 @@
                         "width",
                         "height"
                       ]
+                    },
+                    "lang": {
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -733,6 +742,9 @@
                         },
                         "o": {
                           "type": "number"
+                        },
+                        "tr": {
+                          "type": "number"
                         }
                       },
                       "required": [
@@ -748,6 +760,9 @@
                           "type": "number"
                         },
                         "o": {
+                          "type": "number"
+                        },
+                        "tr": {
                           "type": "number"
                         }
                       },
@@ -782,6 +797,9 @@
                         "width",
                         "height"
                       ]
+                    },
+                    "lang": {
+                      "type": "string"
                     }
                   },
                   "required": [

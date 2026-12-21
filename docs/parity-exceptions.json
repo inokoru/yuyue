@@ -46,16 +46,6 @@
       "missing": ["ios", "android"],
       "reason": "LAN recording/voice-card sharing sender side runs on desktop (macOS/Windows); mobile platforms act as receivers."
     },
-    "chapter_summaries": {
-      "category": "tracked_gap",
-      "missing": ["android", "windows"],
-      "reason": "Per-chapter AI summary feature is currently implemented on Apple (macOS + iOS) only; Android and Windows pending."
-    },
-    "companion_prepare_chapter_summary": {
-      "category": "tracked_gap",
-      "missing": ["android", "windows"],
-      "reason": "Per-chapter AI summary prompt builder is currently wired on Apple (macOS + iOS) only; Android and Windows pending."
-    },
     "companion_research_export_note_markdown": {
       "category": "tracked_gap",
       "missing": ["mac", "ios", "android"],
@@ -75,11 +65,6 @@
       "category": "tracked_gap",
       "missing": ["mac", "ios", "android"],
       "reason": "Multi-book research note persistence is absent on Apple/Android (and only wrapped in Windows CompanionStudioService for tests, not wired to UI)."
-    },
-    "delete_chapter_summary": {
-      "category": "tracked_gap",
-      "missing": ["android", "windows"],
-      "reason": "Per-chapter AI summary deletion is currently wired on Apple (macOS + iOS) only; Android and Windows pending."
     },
     "drama_cast": {
       "category": "equivalent_api",
@@ -178,11 +163,6 @@
       "category": "cli_or_internal",
       "missing": ["mac", "ios", "android", "windows"],
       "reason": "Exported low-level coverage span helper unused by native apps (apps use companion_record_read_spans)."
-    },
-    "save_chapter_summary": {
-      "category": "tracked_gap",
-      "missing": ["android", "windows"],
-      "reason": "Per-chapter AI summary persistence is currently wired on Apple (macOS + iOS) only; Android and Windows pending."
     },
     "section_script": {
       "category": "tracked_gap",
@@ -300,11 +280,6 @@
       "missing": ["android"],
       "reason": "Programmatic text selection API is wired on Apple/Windows but not Android."
     },
-    "yy.setChapterSummary": {
-      "category": "tracked_gap",
-      "missing": ["android", "windows"],
-      "reason": "Per-chapter summary headnote rendering in reader is wired on Apple only; Android and Windows pending."
-    },
     "yy.setPlaying": {
       "category": "tracked_gap",
       "missing": ["mac", "ios", "android"],
@@ -322,11 +297,6 @@
     }
   },
   "bridge_messages": {
-    "chapterSummary": {
-      "category": "tracked_gap",
-      "missing": ["android", "windows"],
-      "reason": "Per-chapter summary headnote action bridge message is handled on Apple only; Android and Windows pending."
-    },
     "context": {
       "category": "platform_only",
       "missing": ["android"],

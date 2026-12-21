@@ -445,5 +445,93 @@ struct CaptionTests {
         try await Task.sleep(for: .milliseconds(250))
         #expect(!controller.hasOpenPopover)
     }
+
+    @MainActor @Test func islandPresentationSettingsSpeedSteppingAndNotchSizingWork() async throws {
+        let engine = CaptionEngine.shared
+        let origSettings = engine.settings
+        let origRate = engine.playbackRate
+        let origSeek = engine.onSeekLine
+        let origChangeRate = engine.onChangeRate
+        defer {
+            engine.endPlayback()
+            engine.onSeekLine = origSeek
+            engine.onChangeRate = origChangeRate
+            engine.updateSettings { $0 = origSettings }
+            engine.setRate(origRate)
+        }
+
+        // 1. Synced island presentation settings round-trip & survive style reset / presets.
+        engine.setPresentationMode(.island)
+        engine.setIslandShape(.floating)
+        engine.setIslandCompact(.minimal)
+        engine.setIslandHoverExpand(false)
+        engine.setIslandMaxDodge(false)
+        #expect(engine.presentationMode == .island)
+        #expect(engine.islandShape == .floating)
+        #expect(engine.islandCompact == .minimal)
+        #expect(!engine.islandHoverExpand)
+        #expect(!engine.islandMaxDodge)
+
+        engine.resetCurrentStyleDefaults()
+        #expect(engine.presentationMode == .island)
+        #expect(engine.islandShape == .floating)
+        #expect(engine.islandCompact == .minimal)
+        #expect(!engine.islandHoverExpand)
+        #expect(!engine.islandMaxDodge)
+
+        if let firstPreset = CaptionPreset.all.first {
+            engine.applyPreset(firstPreset)
+            #expect(engine.presentationMode == .island)
+            #expect(engine.islandShape == .floating)
+            #expect(engine.islandCompact == .minimal)
+        }
+
+        // 2. Convenient speed stepping, fine nudging, cycling, and sentence seek hook.
+        var appliedRates: [Double] = []
+        engine.onChangeRate = { appliedRates.append($0) }
+        engine.setRate(1.0)
+        engine.stepRate(delta: 1)
+        #expect(YYPlaybackRate.matches(engine.playbackRate, 1.2))
+        engine.stepRate(delta: 1)
+        #expect(YYPlaybackRate.matches(engine.playbackRate, 1.5))
+        engine.stepRate(delta: -1)
+        #expect(YYPlaybackRate.matches(engine.playbackRate, 1.2))
+        engine.nudgeRate(delta: 0.1)
+        #expect(abs(engine.playbackRate - 1.3) < 0.01)
+        engine.setRate(3.0)
+        engine.cycleRate()
+        #expect(YYPlaybackRate.matches(engine.playbackRate, 0.8))
+        #expect(appliedRates.count >= 5)
+
+        var soughtIdx: Int?
+        engine.onSeekLine = { soughtIdx = $0 }
+        engine.updatePlayback(
+            line: CaptionLiveLine(source: .book, bookID: "b-island", bookTitle: "呼兰河传", chapterTitle: "第一章", text: "花开了。", lineIndex: 2, totalLines: 12, remainingSeconds: 240),
+            durationMs: 1800,
+            elapsedMs: 200,
+            playing: true,
+            rate: 1.2
+        )
+        engine.seekLine(7)
+        #expect(soughtIdx == 7)
+
+        // 3. MacNotchGeometry sizing scales cleanly across compact, chin, expanded, and speed-strip states.
+        let notched = MacNotchGeometry(
+            hasHardwareNotch: true,
+            notchWidth: 184,
+            notchHeight: 34,
+            menuBarHeight: 34,
+            screenFrame: NSRect(x: 0, y: 0, width: 1512, height: 982),
+            visibleFrame: NSRect(x: 0, y: 0, width: 1512, height: 948)
+        )
+        let miniSize = MacNotchGeometry.contentSize(geometry: notched, shape: .notch, compact: .minimal, expanded: false, speedStripOpen: false, bookPickerOpen: false, isIdle: false, hasSubLine: false)
+        let chinSize = MacNotchGeometry.contentSize(geometry: notched, shape: .notch, compact: .lyrics, expanded: false, speedStripOpen: false, bookPickerOpen: false, isIdle: false, hasSubLine: false)
+        let expSize = MacNotchGeometry.contentSize(geometry: notched, shape: .notch, compact: .lyrics, expanded: true, speedStripOpen: false, bookPickerOpen: false, isIdle: false, hasSubLine: true)
+        let expSpeedSize = MacNotchGeometry.contentSize(geometry: notched, shape: .notch, compact: .lyrics, expanded: true, speedStripOpen: true, bookPickerOpen: false, isIdle: false, hasSubLine: true)
+        #expect(miniSize.width > notched.notchWidth)
+        #expect(chinSize.height > miniSize.height)
+        #expect(expSize.height > chinSize.height)
+        #expect(expSpeedSize.height > expSize.height)
+    }
     #endif
 }

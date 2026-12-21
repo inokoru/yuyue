@@ -470,6 +470,15 @@ public sealed partial class ReaderPaneView
                 _library.SavePrefs();
                 App.CurrentApp.BroadcastReaderSettingsChanged();
             }));
+            if (IsChapterSummarySupported())
+            {
+                root.Children.Add(ToggleRow("doc-lines", "章首摘要", null, _library.Prefs.ReaderChapterSummaryAtTop, on =>
+                {
+                    _library.Prefs.ReaderChapterSummaryAtTop = on;
+                    _library.SavePrefs();
+                    App.CurrentApp.BroadcastReaderSettingsChanged();
+                }));
+            }
         }
         root.Children.Add(ToggleRow("bubble-lines", "对话气泡", null, !DramaSynthService.TemporarilyUnavailable && _bubblesOn, on =>
         {
@@ -616,119 +625,316 @@ public sealed partial class ReaderPaneView
         var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
         string current = !_translationsActive ? "off" : (_translateOnly ? "only" : "bilingual");
 
-        var root = new StackPanel
+        var host = new StackPanel
         {
-            Spacing = 2,
-            Width = 220,
-            Padding = new Thickness(8),
+            Width = 232,
             RequestedTheme = dark ? ElementTheme.Dark : ElementTheme.Light,
         };
-        ThemeHelper.ApplyControlThemeResources(root.Resources, dark, _library.Prefs.Tint);
-        root.Children.Add(new TextBlock
-        {
-            Text = L10n.T(IsForeignBook() ? "外文译中文" : "文言 / 古文译白话"),
-            FontSize = 11,
-            Foreground = ThemeHelper.Brush(p.T3),
-            Margin = new Thickness(8, 2, 8, 4),
-        });
-
-        foreach (var (mode, label, icon) in new[] { ("off", "原文", "doc-lines"), ("bilingual", "双语对照", "translate"), ("only", "仅译文", "text-quote") })
-        {
-            bool on = current == mode;
-            var g = new Grid { ColumnSpacing = 8 };
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var ic = YYIcons.Make(icon, 13.5, ThemeHelper.Brush(on ? p.T1 : p.T2));
-            ic.VerticalAlignment = VerticalAlignment.Center;
-            g.Children.Add(ic);
-            var tb = new TextBlock { Text = L10n.T(label), FontSize = 12.5, FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal, Foreground = ThemeHelper.Brush(p.T1), VerticalAlignment = VerticalAlignment.Center };
-            Grid.SetColumn(tb, 1);
-            g.Children.Add(tb);
-            if (on)
-            {
-                var chk = new TextBlock { Text = "✓", FontSize = 12, FontWeight = FontWeights.Bold, Foreground = ThemeHelper.Brush(p.T1), VerticalAlignment = VerticalAlignment.Center };
-                Grid.SetColumn(chk, 2);
-                g.Children.Add(chk);
-            }
-            var b = new Button
-            {
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                Padding = new Thickness(8, 7, 8, 7),
-                CornerRadius = new CornerRadius(6),
-                BorderThickness = new Thickness(0),
-                Background = on ? ThemeHelper.Brush(p.Inset) : new SolidColorBrush(Colors.Transparent),
-                UseSystemFocusVisuals = false,
-                Content = g,
-            };
-            string modeCap = mode;
-            b.Click += async (_, _) =>
-            {
-                closeFlyout();
-                try
-                {
-                    await SetTranslateModeAsync(modeCap, persist: true);
-                }
-                catch (OperationCanceledException) { }
-                catch (Exception ex)
-                {
-                    if (!_disposed) ShowReaderAlert(UserErrorFormatter.Format(ex, "翻译暂不可用，请稍后重试"));
-                }
-            };
-            root.Children.Add(b);
-        }
+        ThemeHelper.ApplyControlThemeResources(host.Resources, dark, _library.Prefs.Tint);
 
         var providers = _library.GetTranslateProviders().Where(x => x.Enabled).ToArray();
-        var engineChoices = new List<(string Id, string Label, TranslateProviderKind? Kind, bool IsAi)>
-        {
-            ("auto", L10n.T("自动选择（免费优先）"), null, false),
-        };
-        foreach (var prov in providers)
-            engineChoices.Add((prov.Id, prov.Name, prov.Kind, false));
-        if (_library.Companion.IsConfigured)
-            engineChoices.Add(("companion_ai", L10n.T("书伴 AI 翻译"), null, true));
+        string curEngine = _library.Prefs.TranslateBilingualEngine;
+        var chosenProvider = providers.FirstOrDefault(x => x.Id == curEngine);
+        var resolvedTarget = ResolveBilingualTarget(providers, chosenProvider, curEngine);
+        string curTargetLang = GetBookTranslateTargetLang();
+        bool canUseBaihua = !IsForeignBook() && _library.Companion.IsConfigured;
+        var supportedLangs = YuyueCoreMethods.TranslateSupportedLanguages();
 
-        if (engineChoices.Count > 1)
+        async Task ApplyTargetLangAsync(string code)
         {
-            root.Children.Add(new Border { Height = 1, Background = ThemeHelper.Brush(p.Line), Margin = new Thickness(4, 4, 4, 4) });
-            root.Children.Add(new TextBlock
+            string norm = string.IsNullOrWhiteSpace(code) ? "auto" : code.Trim();
+            if (norm == "auto") _library.Prefs.BookTranslateTargets.Remove(_bookId);
+            else _library.Prefs.BookTranslateTargets[_bookId] = norm;
+            _library.SavePrefs();
+            closeFlyout();
+            if (_activeWordMsg?.IsTranslation == true) DismissOverlays();
+            try
             {
-                Text = L10n.T("翻译引擎"),
-                FontSize = 11,
-                Foreground = ThemeHelper.Brush(p.T3),
-                Margin = new Thickness(8, 0, 8, 2),
-            });
-            string curEngine = _library.Prefs.TranslateBilingualEngine;
-            foreach (var (eid, elbl, ekind, isAi) in engineChoices)
+                if (!_translationsActive)
+                    await SetTranslateModeAsync("bilingual", persist: true);
+                else
+                    await ApplyCurrentSectionTranslationsAsync();
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
             {
-                bool on = string.Equals(curEngine, eid, StringComparison.OrdinalIgnoreCase);
-                var eg = new Grid { ColumnSpacing = 8 };
-                eg.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
-                eg.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                eg.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                UIElement badge = (ekind is not null || isAi)
-                    ? TranslateUI.CreateProviderOrb(ekind, dark, size: 16, companionAi: isAi)
-                    : YYIcons.Make("translate", 12, ThemeHelper.Brush(on ? p.T1 : p.T2));
-                eg.Children.Add(badge);
-                var etb = new TextBlock
+                if (!_disposed) ShowReaderAlert(UserErrorFormatter.Format(ex, "翻译暂不可用，请稍后重试"));
+            }
+        }
+
+        void ShowMainMenu()
+        {
+            host.Children.Clear();
+            var root = new StackPanel { Spacing = 2, Padding = new Thickness(8) };
+
+            if (_translateProgress is { } prog)
+            {
+                var headerRow = new StackPanel
                 {
-                    Text = elbl,
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 6,
+                    Margin = new Thickness(8, 2, 8, 4),
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+                headerRow.Children.Add(new ProgressRing { Width = 11, Height = 11, IsActive = true, VerticalAlignment = VerticalAlignment.Center });
+                string prefix = L10n.T("正在翻译为 %@").Replace("%@", prog.TargetLabel, StringComparison.Ordinal);
+                string statusText = prog.Total > 0 ? $"{prefix} · {prog.Completed}/{prog.Total}" : $"{prefix}…";
+                headerRow.Children.Add(new TextBlock
+                {
+                    Text = statusText,
+                    FontSize = 11,
+                    FontWeight = FontWeights.Medium,
+                    Foreground = ThemeHelper.Brush(tc.Accent),
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    VerticalAlignment = VerticalAlignment.Center,
+                });
+                root.Children.Add(headerRow);
+            }
+            else
+            {
+                root.Children.Add(new TextBlock
+                {
+                    Text = resolvedTarget.HeaderTitle,
+                    FontSize = 11,
+                    Foreground = ThemeHelper.Brush(p.T3),
+                    Margin = new Thickness(8, 2, 8, 4),
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                });
+            }
+
+            foreach (var (mode, label, icon) in new[] { ("off", "原文", "doc-lines"), ("bilingual", "双语对照", "translate"), ("only", "仅译文", "text-quote") })
+            {
+                bool on = current == mode;
+                var g = new Grid { ColumnSpacing = 8 };
+                g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
+                g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                var ic = YYIcons.Make(icon, 13.5, ThemeHelper.Brush(on ? p.T1 : p.T2));
+                ic.VerticalAlignment = VerticalAlignment.Center;
+                g.Children.Add(ic);
+                var tb = new TextBlock { Text = L10n.T(label), FontSize = 12.5, FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal, Foreground = ThemeHelper.Brush(p.T1), VerticalAlignment = VerticalAlignment.Center };
+                Grid.SetColumn(tb, 1);
+                g.Children.Add(tb);
+                if (on)
+                {
+                    var chk = new TextBlock { Text = "✓", FontSize = 12, FontWeight = FontWeights.Bold, Foreground = ThemeHelper.Brush(p.T1), VerticalAlignment = VerticalAlignment.Center };
+                    Grid.SetColumn(chk, 2);
+                    g.Children.Add(chk);
+                }
+                var b = new Button
+                {
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                    Padding = new Thickness(8, 7, 8, 7),
+                    CornerRadius = new CornerRadius(6),
+                    BorderThickness = new Thickness(0),
+                    Background = on ? ThemeHelper.Brush(p.Inset) : new SolidColorBrush(Colors.Transparent),
+                    UseSystemFocusVisuals = false,
+                    Content = g,
+                };
+                string modeCap = mode;
+                b.Click += async (_, _) =>
+                {
+                    closeFlyout();
+                    try
+                    {
+                        await SetTranslateModeAsync(modeCap, persist: true);
+                    }
+                    catch (OperationCanceledException) { }
+                    catch (Exception ex)
+                    {
+                        if (!_disposed) ShowReaderAlert(UserErrorFormatter.Format(ex, "翻译暂不可用，请稍后重试"));
+                    }
+                };
+                root.Children.Add(b);
+            }
+
+            // Per-book target language selector row
+            if (supportedLangs.Count > 0)
+            {
+                root.Children.Add(new Border { Height = 1, Background = ThemeHelper.Brush(p.Line), Margin = new Thickness(4, 4, 4, 4) });
+                bool isCustomLang = !string.Equals(curTargetLang, "auto", StringComparison.OrdinalIgnoreCase);
+                var lg = new Grid { ColumnSpacing = 8 };
+                lg.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
+                lg.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                lg.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                lg.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                var globeIc = YYIcons.Make("globe", 13, ThemeHelper.Brush(isCustomLang ? tc.Accent : p.T2));
+                globeIc.VerticalAlignment = VerticalAlignment.Center;
+                lg.Children.Add(globeIc);
+                var lTitle = new TextBlock { Text = L10n.T("目标语言"), FontSize = 12, FontWeight = FontWeights.Medium, Foreground = ThemeHelper.Brush(p.T1), VerticalAlignment = VerticalAlignment.Center };
+                Grid.SetColumn(lTitle, 1);
+                lg.Children.Add(lTitle);
+                var lVal = new TextBlock
+                {
+                    Text = resolvedTarget.ActiveLabel,
+                    FontSize = 11.5,
+                    FontWeight = isCustomLang ? FontWeights.SemiBold : FontWeights.Normal,
+                    Foreground = ThemeHelper.Brush(isCustomLang ? tc.Accent : p.T2),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    MaxWidth = 88,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                };
+                Grid.SetColumn(lVal, 2);
+                lg.Children.Add(lVal);
+                var chev = new TextBlock { Text = "›", FontSize = 13, Foreground = ThemeHelper.Brush(p.T3), VerticalAlignment = VerticalAlignment.Center };
+                Grid.SetColumn(chev, 3);
+                lg.Children.Add(chev);
+                var langBtn = new Button
+                {
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                    Padding = new Thickness(8, 6, 8, 6),
+                    CornerRadius = new CornerRadius(6),
+                    BorderThickness = new Thickness(0),
+                    Background = new SolidColorBrush(Colors.Transparent),
+                    UseSystemFocusVisuals = false,
+                    Content = lg,
+                };
+                langBtn.Click += (_, _) => ShowLanguagePicker();
+                root.Children.Add(langBtn);
+            }
+
+            var engineChoices = new List<(string Id, string Label, TranslateProviderKind? Kind, bool IsAi)>
+            {
+                ("auto", L10n.T("自动选择（免费优先）"), null, false),
+            };
+            foreach (var prov in providers)
+                engineChoices.Add((prov.Id, prov.Name, prov.Kind, false));
+            if (_library.Companion.IsConfigured)
+                engineChoices.Add(("companion_ai", L10n.T("书伴 AI 翻译"), null, true));
+
+            if (engineChoices.Count > 1)
+            {
+                root.Children.Add(new Border { Height = 1, Background = ThemeHelper.Brush(p.Line), Margin = new Thickness(4, 4, 4, 4) });
+                root.Children.Add(new TextBlock
+                {
+                    Text = L10n.T("翻译引擎"),
+                    FontSize = 11,
+                    Foreground = ThemeHelper.Brush(p.T3),
+                    Margin = new Thickness(8, 0, 8, 2),
+                });
+                foreach (var (eid, elbl, ekind, isAi) in engineChoices)
+                {
+                    bool on = string.Equals(curEngine, eid, StringComparison.OrdinalIgnoreCase);
+                    var eg = new Grid { ColumnSpacing = 8 };
+                    eg.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
+                    eg.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    eg.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    UIElement badge = (ekind is not null || isAi)
+                        ? TranslateUI.CreateProviderOrb(ekind, dark, size: 16, companionAi: isAi)
+                        : YYIcons.Make("translate", 12, ThemeHelper.Brush(on ? p.T1 : p.T2));
+                    eg.Children.Add(badge);
+                    var etb = new TextBlock
+                    {
+                        Text = elbl,
+                        FontSize = 12,
+                        FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal,
+                        Foreground = ThemeHelper.Brush(p.T1),
+                        VerticalAlignment = VerticalAlignment.Center,
+                        TextTrimming = TextTrimming.CharacterEllipsis,
+                    };
+                    Grid.SetColumn(etb, 1);
+                    eg.Children.Add(etb);
+                    if (on)
+                    {
+                        var echk = new TextBlock { Text = "✓", FontSize = 11.5, FontWeight = FontWeights.Bold, Foreground = ThemeHelper.Brush(p.T1), VerticalAlignment = VerticalAlignment.Center };
+                        Grid.SetColumn(echk, 2);
+                        eg.Children.Add(echk);
+                    }
+                    var eb = new Button
+                    {
+                        HorizontalAlignment = HorizontalAlignment.Stretch,
+                        HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                        Padding = new Thickness(8, 5, 8, 5),
+                        CornerRadius = new CornerRadius(6),
+                        BorderThickness = new Thickness(0),
+                        Background = on ? ThemeHelper.Brush(p.Inset) : new SolidColorBrush(Colors.Transparent),
+                        UseSystemFocusVisuals = false,
+                        Content = eg,
+                    };
+                    string eidCap = eid;
+                    eb.Click += async (_, _) =>
+                    {
+                        _library.Prefs.TranslateBilingualEngine = eidCap;
+                        _library.SavePrefs();
+                        closeFlyout();
+                        if (_activeWordMsg?.IsTranslation == true) DismissOverlays();
+                        try
+                        {
+                            if (!_translationsActive)
+                                await SetTranslateModeAsync("bilingual", persist: true);
+                            else
+                                await ApplyCurrentSectionTranslationsAsync();
+                        }
+                        catch (OperationCanceledException) { }
+                        catch (Exception ex)
+                        {
+                            if (!_disposed) ShowReaderAlert(UserErrorFormatter.Format(ex, "翻译暂不可用，请稍后重试"));
+                        }
+                    };
+                    root.Children.Add(eb);
+                }
+            }
+
+            host.Children.Add(root);
+        }
+
+        void ShowLanguagePicker()
+        {
+            host.Children.Clear();
+            var wrap = new StackPanel { Spacing = 2, Padding = new Thickness(8) };
+            var backRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+            backRow.Children.Add(new TextBlock { Text = "‹", FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = ThemeHelper.Brush(p.T2) });
+            backRow.Children.Add(new TextBlock { Text = L10n.T("目标语言"), FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = ThemeHelper.Brush(p.T1) });
+            var backBtn = new Button
+            {
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Left,
+                Padding = new Thickness(8, 5, 8, 5),
+                CornerRadius = new CornerRadius(6),
+                BorderThickness = new Thickness(0),
+                Background = new SolidColorBrush(Colors.Transparent),
+                UseSystemFocusVisuals = false,
+                Content = backRow,
+            };
+            backBtn.Click += (_, _) => ShowMainMenu();
+            wrap.Children.Add(backBtn);
+            wrap.Children.Add(new Border { Height = 1, Background = ThemeHelper.Brush(p.Line), Margin = new Thickness(4, 3, 4, 4) });
+
+            var list = new StackPanel { Spacing = 1 };
+            void AddLangRow(string code, string title, string? subtitle)
+            {
+                bool on = string.Equals(curTargetLang, code, StringComparison.OrdinalIgnoreCase);
+                var row = new Grid { ColumnSpacing = 6 };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                var labels = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+                labels.Children.Add(new TextBlock
+                {
+                    Text = title,
                     FontSize = 12,
                     FontWeight = on ? FontWeights.SemiBold : FontWeights.Normal,
                     Foreground = ThemeHelper.Brush(p.T1),
-                    VerticalAlignment = VerticalAlignment.Center,
-                    TextTrimming = TextTrimming.CharacterEllipsis,
-                };
-                Grid.SetColumn(etb, 1);
-                eg.Children.Add(etb);
+                });
+                if (!string.IsNullOrEmpty(subtitle))
+                {
+                    labels.Children.Add(new TextBlock
+                    {
+                        Text = subtitle,
+                        FontSize = 10.5,
+                        Foreground = ThemeHelper.Brush(p.T3),
+                        VerticalAlignment = VerticalAlignment.Center,
+                    });
+                }
+                row.Children.Add(labels);
                 if (on)
                 {
-                    var echk = new TextBlock { Text = "✓", FontSize = 11.5, FontWeight = FontWeights.Bold, Foreground = ThemeHelper.Brush(p.T1), VerticalAlignment = VerticalAlignment.Center };
-                    Grid.SetColumn(echk, 2);
-                    eg.Children.Add(echk);
+                    var chk = new TextBlock { Text = "✓", FontSize = 11.5, FontWeight = FontWeights.Bold, Foreground = ThemeHelper.Brush(tc.Accent), VerticalAlignment = VerticalAlignment.Center };
+                    Grid.SetColumn(chk, 1);
+                    row.Children.Add(chk);
                 }
-                var eb = new Button
+                var btn = new Button
                 {
                     HorizontalAlignment = HorizontalAlignment.Stretch,
                     HorizontalContentAlignment = HorizontalAlignment.Stretch,
@@ -737,32 +943,34 @@ public sealed partial class ReaderPaneView
                     BorderThickness = new Thickness(0),
                     Background = on ? ThemeHelper.Brush(p.Inset) : new SolidColorBrush(Colors.Transparent),
                     UseSystemFocusVisuals = false,
-                    Content = eg,
+                    Content = row,
                 };
-                string eidCap = eid;
-                eb.Click += async (_, _) =>
-                {
-                    _library.Prefs.TranslateBilingualEngine = eidCap;
-                    _library.SavePrefs();
-                    closeFlyout();
-                    if (_translationsActive)
-                    {
-                        try
-                        {
-                            await ApplyCurrentSectionTranslationsAsync();
-                        }
-                        catch (OperationCanceledException) { }
-                        catch (Exception ex)
-                        {
-                            if (!_disposed) ShowReaderAlert(UserErrorFormatter.Format(ex, "翻译暂不可用，请稍后重试"));
-                        }
-                    }
-                };
-                root.Children.Add(eb);
+                string codeCap = code;
+                btn.Click += async (_, _) => await ApplyTargetLangAsync(codeCap);
+                list.Children.Add(btn);
             }
+
+            AddLangRow("auto", L10n.T("自动（跟随默认）"), resolvedTarget.DefaultLabel);
+            if (canUseBaihua)
+                AddLangRow("zh-baihua", L10n.T("现代白话文"), L10n.T("书伴 AI"));
+            list.Children.Add(new Border { Height = 1, Background = ThemeHelper.Brush(p.Line), Margin = new Thickness(6, 4, 6, 4) });
+            foreach (var lang in supportedLangs)
+            {
+                string? sub = string.Equals(lang.NativeName, lang.DisplayName, StringComparison.Ordinal) ? null : lang.DisplayName;
+                AddLangRow(lang.Code, lang.NativeName, sub);
+            }
+
+            wrap.Children.Add(new ScrollViewer
+            {
+                MaxHeight = 276,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Content = list,
+            });
+            host.Children.Add(wrap);
         }
 
-        return root;
+        ShowMainMenu();
+        return host;
     }
 
     /// <summary>Sets 原文 (off) / 双语对照 (bilingual) / 仅译文 (only) for this book, mirroring macOS setTranslateMode.</summary>
@@ -773,13 +981,12 @@ public sealed partial class ReaderPaneView
         bool wantOnly = mode == "only";
 
         bool hasFreeProvider = _library.GetTranslateProviders().Any(x => x.Enabled);
-        bool needCompanionOnly = IsChineseBaihuaMode();
-        if (wantActive && !_library.Companion.IsConfigured && (needCompanionOnly || !hasFreeProvider))
+        if (wantActive && !_library.Companion.IsConfigured && !hasFreeProvider)
         {
             ShowReaderAlert(
-                needCompanionOnly ? "文言译白话需要先在「设置 · 书伴」配置模型服务" : "请先在「设置 · 工具」启用免费翻译引擎或配置书伴",
+                "请先在「设置 · 工具」启用免费翻译引擎或配置书伴",
                 "去配置",
-                () => _ownerWindow.ShowSettings(needCompanionOnly ? "companion" : "tools/translate"),
+                () => _ownerWindow.ShowSettings("tools/translate"),
                 seconds: 6);
             return;
         }
@@ -796,9 +1003,25 @@ public sealed partial class ReaderPaneView
         if (!wantActive)
         {
             try { _translateCts?.Cancel(); } catch { }
+            UpdateTranslateProgressUi(null);
+            if (_activeWordMsg?.IsTranslation == true) DismissOverlays();
             CacheSectionTranslationsForCaption(uint.MaxValue, []);
-            if (_pager.IsInitialized) await _pager.Current.SetTranslationsAsync(null);
+            if (_pager.IsInitialized)
+            {
+                await _pager.Current.SetTranslationsAsync(null);
+                if (!IsForeignBook()) await _pager.Current.SetVocabAsync([]);
+            }
             return;
+        }
+
+        if (_pager.IsInitialized && !IsForeignBook() && _library.Prefs.ForeignMarkVocab)
+        {
+            try
+            {
+                var vocabWords = await Task.Run(() => _library.GetWords().Where(w => !w.Known).Select(w => w.Word).ToArray());
+                if (!_disposed) await _pager.Current.SetVocabAsync(vocabWords);
+            }
+            catch { }
         }
 
         if (wasActive && _pager.IsInitialized)

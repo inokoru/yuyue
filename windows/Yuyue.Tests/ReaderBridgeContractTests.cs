@@ -291,6 +291,70 @@ public sealed class ReaderBridgeContractTests
     }
 
     [Fact]
+    public void TranslationWordTap_DeserializesTrAndLangAndDistinguishesSameSpanFromOriginalText()
+    {
+        const string json = """
+        {
+          "type": "tap",
+          "x": 148,
+          "y": 296,
+          "width": 393,
+          "height": 852,
+          "sentence": null,
+          "link": null,
+          "mark": null,
+          "word": {
+            "text": "cultivator",
+            "start": { "s": 0, "o": 29, "tr": 2 },
+            "end": { "s": 0, "o": 39, "tr": 2 },
+            "sentence": "The young cultivator gazed across the misty valley!",
+            "rect": { "x": 118, "y": 286, "width": 64, "height": 18 },
+            "lang": "en"
+          }
+        }
+        """;
+
+        var msg = JsonSerializer.Deserialize<ReaderMessage>(json, ReaderMessage.JsonOptions);
+        Assert.NotNull(msg);
+        Assert.NotNull(msg!.Word);
+        Assert.True(msg.Word!.IsTranslation);
+        Assert.Equal(2, msg.Word.Start.Tr);
+        Assert.Equal(2, msg.Word.End.Tr);
+        Assert.Equal("en", msg.Word.Lang);
+
+        var sameOffsetInOriginal = new ReaderWord
+        {
+            Text = "cultivator",
+            Start = new ReaderPoint { S = 0, O = 29 },
+            End = new ReaderPoint { S = 0, O = 39 },
+        };
+        var nextTrWord = new ReaderWord
+        {
+            Text = "valley",
+            Start = new ReaderPoint { S = 0, O = 56, Tr = 2 },
+            End = new ReaderPoint { S = 0, O = 62, Tr = 2 },
+            Lang = "en",
+        };
+        var sameTrWord = new ReaderWord
+        {
+            Text = "cultivator",
+            Start = new ReaderPoint { S = 0, O = 29, Tr = 2 },
+            End = new ReaderPoint { S = 0, O = 39, Tr = 2 },
+            Lang = "en",
+        };
+
+        Assert.Equal(
+            ReaderPaneView.WordLookupTapAction.LookUp,
+            ReaderPaneView.ResolveWordLookupTap(true, msg.Word, 1, sameOffsetInOriginal, 1, hasLink: false, hasMark: false));
+        Assert.Equal(
+            ReaderPaneView.WordLookupTapAction.LookUp,
+            ReaderPaneView.ResolveWordLookupTap(true, msg.Word, 1, nextTrWord, 1, hasLink: false, hasMark: false));
+        Assert.Equal(
+            ReaderPaneView.WordLookupTapAction.Dismiss,
+            ReaderPaneView.ResolveWordLookupTap(true, msg.Word, 1, sameTrWord, 1, hasLink: false, hasMark: false));
+    }
+
+    [Fact]
     public void SpaceKeyAction_SupportsShiftSpacePageUpAndPreservesSmartListenBehavior()
     {
         // Quiet reading with default "smart" mode: Space pages down, Shift+Space pages up.
@@ -516,5 +580,20 @@ public sealed class ReaderBridgeContractTests
         Assert.Equal(5.0f, ReaderImageLightbox.StepZoom(5.0f, zoomIn: true));
         Assert.Equal(2.0f, ReaderImageLightbox.StepZoom(2.5f, zoomIn: false));
         Assert.Equal(1.0f, ReaderImageLightbox.StepZoom(1.0f, zoomIn: false));
+    }
+
+    [Fact]
+    public void ChapterSummaryFormatStripsPrefixesAndExtractsLeadPreview()
+    {
+        const string raw = "```markdown\n一句话总结：鲁迅回溯弃医从文与成书缘由。\n\n要点：\n1. **家道中落**：奔走质铺与药店。\n```";
+        Assert.Equal(
+            "鲁迅回溯弃医从文与成书缘由。\n\n要点：\n1. **家道中落**：奔走质铺与药店。",
+            ChapterSummaryFormat.CleanOutput(raw));
+        Assert.Equal(
+            "Lin Zhou receives the key.",
+            ChapterSummaryFormat.CleanOutput("Chapter Summary: Lin Zhou receives the key."));
+        Assert.Equal(
+            "鲁迅回溯弃医从文与成书缘由。",
+            ChapterSummaryFormat.PreviewLine("摘要：**鲁迅**回溯弃医从文与成书缘由。\n\n要点：\n1. 家道中落：奔走质铺与药店。"));
     }
 }

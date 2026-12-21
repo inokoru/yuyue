@@ -436,6 +436,7 @@ const api = {
           : anchorNow())
       : null;
     const res = applyToRootDetailed(s);
+    const summaryChanged = 'hideChapterMeta' in s ? summary.refreshUi() : false;
     if ('top' in s || 'bottom' in s) L.invalidateInsets();
     if ('spacingGuide' in s) showSpacingGuide(s.spacingGuide);
     const mode = L.mode();
@@ -445,7 +446,7 @@ const api = {
     if (mode === 'paginated' && document.documentElement.hasAttribute('data-yy-continuous'))
       continuousRes = continuous.configure(content, null, null);
     if (continuousRes.reparented) redrawHighlights();
-    const needsRelayout = res.layoutChanged || continuousRes.changed;
+    const needsRelayout = res.layoutChanged || continuousRes.changed || summaryChanged;
     if (res.changed) continuous.applySettings(s, needsRelayout);
     // Section HTML already carries typography from core. Native often re-applies the same
     // payload on ready; skip the forced relayout when nothing actually changed, or when only
@@ -609,10 +610,10 @@ const api = {
       }
     }
   },
-  setLookup(on: boolean, translate?: boolean): void {
-    foreign.setLookup(on, translate);
+  setLookup(on: boolean, translate?: boolean, translation?: boolean): void {
+    foreign.setLookup(on, translate, translation);
   },
-  setLooking(start: marks.Point | null, end: marks.Point | null): void {
+  setLooking(start: foreign.LookPoint | null, end: foreign.LookPoint | null): void {
     foreign.setLooking(start, end);
   },
   /** 有声书: the paragraphs holding sentences first…last get an amber line beside them, for a
@@ -683,6 +684,7 @@ const api = {
   },
   select(start: marks.Point, end: marks.Point): void {
     marks.select(start, end);
+    if (start) pinInteractionAnchor(start.s, start.o);
   },
   markRect(id: string): { x: number; y: number; width: number; height: number } | null {
     return marks.markRect(id);

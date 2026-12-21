@@ -44,14 +44,42 @@ private final class CaptionPanelContainerView: NSView {
     weak var controller: MacCaptionPanelController?
     weak var engine: CaptionEngine?
 
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let controller, let engine else { return super.hitTest(point) }
         if engine.locked { return nil }
+        if engine.presentationMode == .island {
+            let geo = controller.currentNotchGeometry
+            let hasSub = controller.islandHasSubLine
+            let size = MacNotchGeometry.contentSize(
+                geometry: geo,
+                shape: engine.islandShape,
+                compact: engine.islandCompact,
+                expanded: controller.islandExpanded,
+                speedStripOpen: controller.islandSpeedStripOpen,
+                bookPickerOpen: controller.islandBookPickerOpen,
+                settingsOpen: controller.islandSettingsOpen,
+                isIdle: !engine.isSessionActive,
+                hasSubLine: hasSub
+            )
+            let shoulder: CGFloat = engine.islandShape == .notch ? 14 : 0
+            let totalW = size.width + shoulder * 2
+            let topPad: CGFloat = engine.islandShape == .notch ? 0 : 6
+            let rect = NSRect(
+                x: (bounds.width - totalW) * 0.5,
+                y: bounds.height - topPad - size.height,
+                width: totalW,
+                height: size.height
+            )
+            return rect.contains(point) ? super.hitTest(point) : nil
+        }
         if !controller.hasOpenPopover {
             let cardSize = MacCaptionPanelController.cardSize(
                 for: engine.settings,
                 showCover: engine.effectiveShowCover,
-                isIdle: !engine.isSessionActive
+                isIdle: !engine.isSessionActive,
+                overrideWidthPx: controller.liveResizeWidthPx
             )
             let resizeMargin: CGFloat = engine.settings.style.isVertical ? 0 : 14
             let cardX = (bounds.width - cardSize.width) * 0.5 - resizeMargin
@@ -86,16 +114,22 @@ final class MacCaptionPanelController {
     static let shadowPadBottom: CGFloat = 24
     static let quickSheetWidth: CGFloat = 432
     /// Fallback before the popover reports its real height.
-    static let quickSheetExtraHeight: CGFloat = 468
+    static let quickSheetExtraHeight: CGFloat = 498
     /// Transparent room kept above the popover for its soft shadow.
     static let quickSheetTopPad: CGFloat = 20
     static let quickSheetGap: CGFloat = 10
 
     /// Real height of the active popover (QuickSheet or BookPicker), reported by SwiftUI layout.
     @ObservationIgnored var popoverHeight: CGFloat = 0
+    /// Cached measured heights per popover kind so subsequent opens avoid a double `NSPanel.setFrame`.
+    @ObservationIgnored private var measuredPopoverHeights: [CaptionPopoverKind: CGFloat] = [:]
 
     func notePopoverHeight(_ h: CGFloat) {
-        guard h > 0, abs(h - popoverHeight) > 0.5 else { return }
+        guard h > 0 else { return }
+        if activePopover != .none {
+            measuredPopoverHeights[activePopover] = h
+        }
+        guard abs(h - popoverHeight) > 1.5 else { return }
         popoverHeight = h
         if hasOpenPopover { schedulePanelGeometrySync() }
     }
@@ -132,6 +166,37 @@ final class MacCaptionPanelController {
     var cursorDodging = false
     var snapGuideX = false
     var snapGuideY = false
+    /// Transient width during interactive edge resize so SQLite & WKWebView aren't rebuilt on every drag pixel.
+    var liveResizeWidthPx: UInt16?
+    /// True while an attached dropdown panel (e.g. `1×` speed menu) is open above the card.
+    var hasActiveChildPanel: Bool {
+        !(panel?.childWindows?.isEmpty ?? true)
+    }
+
+    // Notch / Dynamic Island interactive state
+    var islandExpanded = false
+    var islandSpeedStripOpen = false
+    var islandBookPickerOpen = false
+    var islandSettingsOpen = false
+    var currentNotchGeometry = MacNotchGeometry(
+        hasHardwareNotch: false,
+        notchWidth: 0,
+        notchHeight: 34,
+        menuBarHeight: 28,
+        screenFrame: NSRect(x: 0, y: 0, width: 1440, height: 900),
+        visibleFrame: NSRect(x: 0, y: 0, width: 1440, height: 872)
+    )
+
+    var islandHasSubLine: Bool {
+        guard let engine, engine.isSessionActive, engine.settings.rows >= 2 else { return false }
+        let live = engine.displayLine
+        switch engine.settings.subMode {
+        case .translation: return !live.translation.isEmpty
+        case .nextLine: return !live.nextText.isEmpty
+        case .meta: return !live.bookTitle.isEmpty || !live.chapterTitle.isEmpty
+        case .auto: return !live.translation.isEmpty || !live.nextText.isEmpty
+        }
+    }
 
     @ObservationIgnored private var dragOriginPanelFrame: NSRect = .zero
     @ObservationIgnored private var dragOriginScreenPoint: NSPoint = .zero
@@ -227,9 +292,28 @@ final class MacCaptionPanelController {
     }
 
     private func handleShortcut(_ event: NSEvent) -> Bool {
-        if event.keyCode == 53, hasOpenPopover, panel?.isVisible == true {
-            closePopover()
-            return true
+        if event.keyCode == 53, panel?.isVisible == true {
+            if engine?.presentationMode == .island {
+                if islandBookPickerOpen {
+                    closeIslandBookPicker()
+                    return true
+                }
+                if islandSettingsOpen {
+                    closeIslandSettings()
+                    return true
+                }
+                if islandSpeedStripOpen {
+                    closeIslandSpeedStrip()
+                    return true
+                }
+                if islandExpanded {
+                    setIslandExpanded(false)
+                    return true
+                }
+            } else if hasOpenPopover {
+                closePopover()
+                return true
+            }
         }
         let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         guard mods == [.option, .shift] else { return false }
@@ -269,10 +353,35 @@ final class MacCaptionPanelController {
             return
         }
         let loc = NSEvent.mouseLocation
+        if engine.presentationMode == .island {
+            let size = MacNotchGeometry.contentSize(
+                geometry: currentNotchGeometry,
+                shape: engine.islandShape,
+                compact: engine.islandCompact,
+                expanded: islandExpanded,
+                speedStripOpen: islandSpeedStripOpen,
+                bookPickerOpen: islandBookPickerOpen,
+                settingsOpen: islandSettingsOpen,
+                isIdle: !engine.isSessionActive,
+                hasSubLine: islandHasSubLine
+            )
+            let shoulder: CGFloat = engine.islandShape == .notch ? 14 : 0
+            let totalW = size.width + shoulder * 2
+            let topPad: CGFloat = engine.islandShape == .notch ? 0 : 6
+            let islandFrame = NSRect(
+                x: panel.frame.midX - totalW * 0.5,
+                y: panel.frame.maxY - topPad - size.height,
+                width: totalW,
+                height: size.height
+            ).insetBy(dx: -8, dy: -8)
+            setCursorDodging(islandFrame.contains(loc))
+            return
+        }
         let cardSize = Self.cardSize(
             for: engine.settings,
             showCover: engine.effectiveShowCover,
-            isIdle: !engine.isSessionActive
+            isIdle: !engine.isSessionActive,
+            overrideWidthPx: liveResizeWidthPx
         )
         let cardFrame = NSRect(
             x: panel.frame.midX - cardSize.width * 0.5,
@@ -338,6 +447,10 @@ final class MacCaptionPanelController {
             setPopover(.none)
             isHovered = false
             isCoverFlipped = false
+            islandExpanded = false
+            islandSpeedStripOpen = false
+            islandBookPickerOpen = false
+            islandSettingsOpen = false
         }
         panel?.ignoresMouseEvents = locked
         if !locked {
@@ -378,38 +491,51 @@ final class MacCaptionPanelController {
     // MARK: - Geometry & Magnetic Snap (Core `caption_clamp_frame`)
 
     /// Visual overlay bounds (excluding minimal transparent outer padding).
-    static func cardSize(for settings: CaptionSettings, showCover: Bool = true, isIdle: Bool = false) -> CGSize {
+    static func cardSize(
+        for settings: CaptionSettings,
+        showCover: Bool = true,
+        isIdle: Bool = false,
+        overrideWidthPx: UInt16? = nil
+    ) -> CGSize {
         let style = settings.style
+        let resolvedWidthPx = overrideWidthPx ?? settings.widthPx
         if isIdle {
             if style.isVertical {
                 return CGSize(width: 128, height: 224)
             }
-            let w = CGFloat(max(556, min(860, Int(settings.widthPx))))
+            let w = CGFloat(max(556, min(860, Int(resolvedWidthPx))))
             return CGSize(width: w, height: 128)
         }
         if style.isVertical {
             return CGSize(width: showCover ? 176 : 116, height: 428)
         }
-        let w = CGFloat(max(556, min(860, Int(settings.widthPx))))
+        let w = CGFloat(max(556, min(860, Int(resolvedWidthPx))))
+        let fontExtra = max(0, CGFloat(Int(settings.fontSize) - 24)) * 2.2
         if showCover {
-            let h: CGFloat = switch style {
+            let base: CGFloat = switch style {
             case .stage: 244
             case .depth: 228
             default: 210
             }
-            return CGSize(width: w, height: h)
+            return CGSize(width: w, height: base + min(36, fontExtra))
         }
-        let h: CGFloat = switch style {
-        case .stage: 204
-        case .depth: 184
-        default: settings.rows <= 1 ? 142 : 162
+        let base: CGFloat = switch style {
+        case .stage: 216
+        case .depth: 196
+        case .typewriter, .cinema, .quote, .swiss: settings.rows <= 1 ? 168 : 196
+        default: settings.rows <= 1 ? 156 : 186
         }
-        return CGSize(width: w, height: h)
+        return CGSize(width: w, height: base + min(40, fontExtra))
     }
 
     private func basePanelDimensions() -> (width: Double, height: Double) {
         let card = engine.map {
-            Self.cardSize(for: $0.settings, showCover: $0.effectiveShowCover, isIdle: !$0.isSessionActive)
+            Self.cardSize(
+                for: $0.settings,
+                showCover: $0.effectiveShowCover,
+                isIdle: !$0.isSessionActive,
+                overrideWidthPx: liveResizeWidthPx
+            )
         } ?? CGSize(width: 576, height: 128)
         let w = Double(card.width + Self.shadowPadH * 2)
         let h = Double(card.height + Self.shadowPadTop + Self.shadowPadBottom)
@@ -423,6 +549,35 @@ final class MacCaptionPanelController {
 
     private func computePanelNSRect(snap: Bool = false) -> NSRect {
         let screen = activeScreen()
+        let geo = MacNotchGeometry.resolve(for: screen)
+        if currentNotchGeometry != geo {
+            currentNotchGeometry = geo
+        }
+        if let engine, engine.presentationMode == .island {
+            let size = MacNotchGeometry.contentSize(
+                geometry: geo,
+                shape: engine.islandShape,
+                compact: engine.islandCompact,
+                expanded: islandExpanded,
+                speedStripOpen: islandSpeedStripOpen,
+                bookPickerOpen: islandBookPickerOpen,
+                settingsOpen: islandSettingsOpen,
+                isIdle: !engine.isSessionActive,
+                hasSubLine: islandHasSubLine
+            )
+            let isNotch = engine.islandShape == .notch
+            let shoulder: CGFloat = isNotch ? 14 : 0
+            let topPad: CGFloat = isNotch ? 0 : 6
+            let panelW = size.width + shoulder * 2 + 36
+            let panelH = topPad + size.height + 28
+            let topAnchorY = isNotch ? geo.screenFrame.maxY : (geo.visibleFrame.maxY - 4)
+            let panelX = geo.screenFrame.midX - panelW * 0.5
+            let panelY = topAnchorY - panelH
+            snapGuideX = false
+            snapGuideY = false
+            return NSRect(x: panelX, y: panelY, width: panelW, height: panelH)
+        }
+
         let full = screen.frame
         let vis = screen.visibleFrame
         let insetTop = max(0, Double(full.maxY - vis.maxY))
@@ -445,8 +600,10 @@ final class MacCaptionPanelController {
             snappedX: false, snappedY: false
         )
 
-        snapGuideX = snap && clamped.snappedX
-        snapGuideY = snap && clamped.snappedY
+        let nextSnapX = snap && clamped.snappedX
+        let nextSnapY = snap && clamped.snappedY
+        if snapGuideX != nextSnapX { snapGuideX = nextSnapX }
+        if snapGuideY != nextSnapY { snapGuideY = nextSnapY }
 
         let nsX = full.minX + clamped.left
         let nsY = full.maxY - clamped.top - clamped.height
@@ -487,7 +644,15 @@ final class MacCaptionPanelController {
 
     func syncPanelGeometry(snap: Bool) {
         guard let panel else { return }
-        let needsKey = (activePopover == .bookPicker)
+        let isIsland = engine?.presentationMode == .island
+        let wantsNotchLevel = isIsland && (engine?.islandShape == .notch)
+        let targetLevel: NSWindow.Level = wantsNotchLevel
+            ? NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.mainMenuWindow)) + 3)
+            : .floating
+        if panel.level != targetLevel {
+            panel.level = targetLevel
+        }
+        let needsKey = (activePopover == .bookPicker) || (isIsland && islandBookPickerOpen)
         if panel.allowKeyFocus != needsKey {
             panel.allowKeyFocus = needsKey
             if !needsKey && panel.isKeyWindow {
@@ -500,7 +665,11 @@ final class MacCaptionPanelController {
         let originChanged = abs(panel.frame.origin.x - target.origin.x) > 0.5
             || abs(panel.frame.origin.y - target.origin.y) > 0.5
         if sizeChanged {
-            panel.setFrame(target, display: false, animate: false)
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0
+                ctx.allowsImplicitAnimation = false
+                panel.setFrame(target, display: false, animate: false)
+            }
         } else if originChanged {
             panel.setFrameOrigin(target.origin)
         }
@@ -546,34 +715,52 @@ final class MacCaptionPanelController {
         let spanX = max(1.0, usableW - clampedW)
         let spanY = max(1.0, usableH - clampedH)
 
-        engine.xRatio = max(0, min(1, (rawLeft - edgePad) / spanX))
-        engine.yRatio = max(0, min(1, (rawTop - insetTop) / spanY))
+        let nextX = max(0, min(1, (rawLeft - edgePad) / spanX))
+        let nextY = max(0, min(1, (rawTop - insetTop) / spanY))
+        engine.setPositionTransient(x: nextX, y: nextY)
         syncPanelGeometry(snap: true)
     }
 
     func endDrag() {
-        snapGuideX = false
-        snapGuideY = false
+        if snapGuideX { snapGuideX = false }
+        if snapGuideY { snapGuideY = false }
+        engine?.persistPosition()
     }
 
     func beginResize() {
         guard let engine else { return }
         resizeStartWidth = Double(
-            Self.cardSize(for: engine.settings, showCover: engine.effectiveShowCover, isIdle: !engine.isSessionActive).width
+            Self.cardSize(
+                for: engine.settings,
+                showCover: engine.effectiveShowCover,
+                isIdle: !engine.isSessionActive,
+                overrideWidthPx: liveResizeWidthPx
+            ).width
         )
         resizeStartScreenX = NSEvent.mouseLocation.x
     }
 
     func updateResize(isRightEdge: Bool) {
-        guard let engine else { return }
         let delta = Double(NSEvent.mouseLocation.x - resizeStartScreenX) * (isRightEdge ? 2.0 : -2.0)
         let next = UInt16(max(556, min(860, Int((resizeStartWidth + delta).rounded()))))
-        if next != engine.settings.widthPx {
-            engine.updateSettings { $0.widthPx = next }
+        if liveResizeWidthPx != next {
+            liveResizeWidthPx = next
+            syncPanelGeometry(snap: false)
+        }
+    }
+
+    func endResize() {
+        guard let finalWidth = liveResizeWidthPx else { return }
+        liveResizeWidthPx = nil
+        if let engine, engine.settings.widthPx != finalWidth {
+            engine.updateSettings { $0.widthPx = finalWidth }
         }
     }
 
     private func estimatedPopoverHeight(for kind: CaptionPopoverKind) -> CGFloat {
+        if let cached = measuredPopoverHeights[kind], cached > 0 {
+            return cached
+        }
         switch kind {
         case .none:
             return 0
@@ -620,7 +807,77 @@ final class MacCaptionPanelController {
     }
 
     func openBookPicker() {
+        if engine?.presentationMode == .island {
+            openIslandBookPicker()
+            return
+        }
         setPopover(.bookPicker)
+    }
+
+    func setIslandExpanded(_ expanded: Bool) {
+        if !expanded {
+            islandSpeedStripOpen = false
+            islandBookPickerOpen = false
+            islandSettingsOpen = false
+        }
+        guard islandExpanded != expanded else { return }
+        islandExpanded = expanded
+        schedulePanelGeometrySync()
+    }
+
+    func toggleIslandSpeedStrip() {
+        if !islandExpanded { islandExpanded = true }
+        islandBookPickerOpen = false
+        islandSettingsOpen = false
+        islandSpeedStripOpen.toggle()
+        schedulePanelGeometrySync()
+    }
+
+    func closeIslandSpeedStrip() {
+        guard islandSpeedStripOpen else { return }
+        islandSpeedStripOpen = false
+        schedulePanelGeometrySync()
+    }
+
+    func toggleIslandBookPicker() {
+        if islandBookPickerOpen {
+            closeIslandBookPicker()
+        } else {
+            openIslandBookPicker()
+        }
+    }
+
+    func openIslandBookPicker() {
+        engine?.refreshCatalogInBackground()
+        islandExpanded = true
+        islandSpeedStripOpen = false
+        islandSettingsOpen = false
+        islandBookPickerOpen = true
+        syncPanelGeometry(snap: false)
+    }
+
+    func closeIslandBookPicker() {
+        guard islandBookPickerOpen else { return }
+        islandBookPickerOpen = false
+        schedulePanelGeometrySync()
+    }
+
+    func toggleIslandSettings() {
+        if islandSettingsOpen {
+            closeIslandSettings()
+        } else {
+            islandExpanded = true
+            islandSpeedStripOpen = false
+            islandBookPickerOpen = false
+            islandSettingsOpen = true
+            syncPanelGeometry(snap: false)
+        }
+    }
+
+    func closeIslandSettings() {
+        guard islandSettingsOpen else { return }
+        islandSettingsOpen = false
+        schedulePanelGeometrySync()
     }
 
     func closePopover() {
@@ -638,6 +895,7 @@ final class MacCaptionPanelController {
 
 private struct CaptionFrostedBackdrop: NSViewRepresentable {
     let dark: Bool
+    var cornerRadius: CGFloat = 20
 
     func makeNSView(context: Context) -> NSVisualEffectView {
         let v = NSVisualEffectView()
@@ -646,6 +904,10 @@ private struct CaptionFrostedBackdrop: NSViewRepresentable {
         v.isEmphasized = false
         v.material = dark ? .hudWindow : .popover
         v.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        v.wantsLayer = true
+        v.layer?.cornerRadius = cornerRadius
+        v.layer?.cornerCurve = .continuous
+        v.layer?.masksToBounds = true
         return v
     }
 
@@ -659,6 +921,78 @@ private struct CaptionFrostedBackdrop: NSViewRepresentable {
             nsView.appearance = targetApp
         }
         nsView.state = .active
+        if nsView.layer?.cornerRadius != cornerRadius {
+            nsView.layer?.cornerRadius = cornerRadius
+            nsView.layer?.cornerCurve = .continuous
+            nsView.layer?.masksToBounds = true
+        }
+    }
+}
+
+/// Hardware-accelerated analytical `CGPath` drop shadow so CoreAnimation never re-blurs
+/// the live `NSVisualEffectView` + `WKWebView` bitmap on every hover or caption tick.
+private final class AnalyticalCardShadowNSView: NSView {
+    var cornerRadius: CGFloat = 20 { didSet { updateShadowPath() } }
+    var shadowBlurRadius: CGFloat = 12 { didSet { layer?.shadowRadius = shadowBlurRadius } }
+    var shadowYOffset: CGFloat = 5 { didSet { layer?.shadowOffset = CGSize(width: 0, height: -shadowYOffset) } }
+    var shadowNSColor: NSColor = NSColor.black.withAlphaComponent(0.24) {
+        didSet { layer?.shadowColor = shadowNSColor.cgColor }
+    }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        clipsToBounds = false
+        layer?.masksToBounds = false
+        layer?.backgroundColor = nil
+        layer?.shadowOpacity = 1.0
+        layer?.shadowRadius = shadowBlurRadius
+        layer?.shadowOffset = CGSize(width: 0, height: -shadowYOffset)
+        layer?.shadowColor = shadowNSColor.cgColor
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func layout() {
+        super.layout()
+        updateShadowPath()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        layer?.shadowColor = shadowNSColor.cgColor
+    }
+
+    private func updateShadowPath() {
+        guard bounds.width > 1, bounds.height > 1 else { return }
+        let r = min(cornerRadius, min(bounds.width, bounds.height) * 0.5)
+        layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: r, cornerHeight: r, transform: nil)
+    }
+}
+
+private struct CaptionCardShadowView: NSViewRepresentable {
+    let color: Color
+    var cornerRadius: CGFloat = 20
+    var radius: CGFloat = 12
+    var yOffset: CGFloat = 5
+
+    func makeNSView(context: Context) -> AnalyticalCardShadowNSView {
+        let v = AnalyticalCardShadowNSView(frame: .zero)
+        v.cornerRadius = cornerRadius
+        v.shadowBlurRadius = radius
+        v.shadowYOffset = yOffset
+        v.shadowNSColor = NSColor(color)
+        return v
+    }
+
+    func updateNSView(_ nsView: AnalyticalCardShadowNSView, context: Context) {
+        nsView.cornerRadius = cornerRadius
+        nsView.shadowBlurRadius = radius
+        nsView.shadowYOffset = yOffset
+        nsView.shadowNSColor = NSColor(color)
     }
 }
 
@@ -705,11 +1039,27 @@ private struct MacCaptionOverlayRoot: View {
     var body: some View {
         let _ = engine.stateRevision
         let _ = engine.catalogRevision
+        if engine.presentationMode == .island {
+            MacCaptionIslandOverlayView(engine: engine, controller: controller)
+        } else {
+            cardOverlayBody
+        }
+    }
+
+    @ViewBuilder
+    private var cardOverlayBody: some View {
+        let _ = engine.stateRevision
+        let _ = engine.catalogRevision
         let style = engine.settings.style
         let isIdle = !engine.isSessionActive
         let showCover = engine.effectiveShowCover
         let p = palette
-        let cardSize = MacCaptionPanelController.cardSize(for: engine.settings, showCover: showCover, isIdle: isIdle)
+        let cardSize = MacCaptionPanelController.cardSize(
+            for: engine.settings,
+            showCover: showCover,
+            isIdle: isIdle,
+            overrideWidthPx: controller.liveResizeWidthPx
+        )
         let live = activeLine
         let visual = engine.resolvedBookVisual(for: live)
         let tone = CaptionClothTone.forKey(live.bookTitle.isEmpty ? "yuyue" : live.bookTitle)
@@ -735,7 +1085,6 @@ private struct MacCaptionOverlayRoot: View {
                         controller.notePopoverHeight(h)
                     }
                     .padding(.bottom, 10)
-                    .transition(.opacity)
                 } else if controller.bookPickerOpen && !engine.locked {
                     MacCaptionBookPicker(
                         engine: engine,
@@ -746,69 +1095,94 @@ private struct MacCaptionOverlayRoot: View {
                         controller.notePopoverHeight(h)
                     }
                     .padding(.bottom, 10)
-                    .transition(.opacity)
                 }
 
                 ZStack {
-                    Group {
-                        if isIdle {
-                            if style.isVertical {
-                                verticalIdleCard(palette: p, accent: accent)
-                            } else {
-                                horizontalIdleCard(palette: p, accent: accent)
+                    ZStack {
+                        // Drag + double-click live ONLY on the background hit layer behind buttons so
+                        // buttons never wait for double-tap disambiguation or lose clicks to DragGesture.
+                        Color.clear
+                            .contentShape(cardShape)
+                            .gesture(
+                                DragGesture(minimumDistance: 3, coordinateSpace: .global)
+                                    .onChanged { _ in
+                                        guard !engine.locked else { return }
+                                        if !isDragging {
+                                            isDragging = true
+                                            controller.beginDrag()
+                                        }
+                                        controller.updateDrag()
+                                    }
+                                    .onEnded { _ in
+                                        isDragging = false
+                                        controller.endDrag()
+                                    }
+                            )
+                            .onTapGesture(count: 2) {
+                                engine.triggerDoubleClick()
                             }
-                        } else if style.isVertical {
-                            verticalMarginCard(
-                                live: live,
-                                author: visual.author,
-                                cover: displayCover,
-                                tone: tone,
-                                accent: accent,
-                                palette: p,
-                                json: json,
-                                showCover: showCover
-                            )
-                        } else {
-                            horizontalBookCard(
-                                live: live,
-                                author: visual.author,
-                                cover: displayCover,
-                                tone: tone,
-                                accent: accent,
-                                palette: p,
-                                json: json,
-                                showCover: showCover
-                            )
+
+                        Group {
+                            if isIdle {
+                                if style.isVertical {
+                                    verticalIdleCard(palette: p, accent: accent)
+                                } else {
+                                    horizontalIdleCard(palette: p, accent: accent)
+                                }
+                            } else if style.isVertical {
+                                verticalMarginCard(
+                                    live: live,
+                                    author: visual.author,
+                                    cover: displayCover,
+                                    tone: tone,
+                                    accent: accent,
+                                    palette: p,
+                                    json: json,
+                                    showCover: showCover
+                                )
+                            } else {
+                                horizontalBookCard(
+                                    live: live,
+                                    author: visual.author,
+                                    cover: displayCover,
+                                    tone: tone,
+                                    accent: accent,
+                                    palette: p,
+                                    json: json,
+                                    showCover: showCover
+                                )
+                            }
                         }
                     }
                     .frame(width: cardSize.width, height: cardSize.height)
-                    // Liquid frosted glass backdrop: blurs underlying dense UI text cleanly while staying airy;
-                    // seamlessly deepens slightly on hover as original fine-line controls fade in.
+                    // Liquid frosted glass backdrop with analytical CGPath shadow (zero live blur re-rasterization).
                     .background {
                         ZStack {
-                            CaptionFrostedBackdrop(dark: p.darkSurface)
-                            p.fillColor
+                            CaptionCardShadowView(color: p.shadowColor, cornerRadius: 20, radius: 12, yOffset: 5)
+                            CaptionFrostedBackdrop(dark: p.darkSurface, cornerRadius: 20)
+                            cardShape.fill(p.fillColor)
                             if let file = engine.bgImage {
-                                PaperBackgroundImageView(
-                                    file: file,
-                                    mode: engine.bgImageMode,
-                                    opacity: engine.bgImageOpacity,
-                                    maxPixel: 960
-                                )
-                                (p.darkSurface
-                                    ? Color(red: 12 / 255, green: 14 / 255, blue: 18 / 255)
-                                    : Color(red: 252 / 255, green: 250 / 255, blue: 246 / 255))
-                                .opacity(0.26)
+                                ZStack {
+                                    PaperBackgroundImageView(
+                                        file: file,
+                                        mode: engine.bgImageMode,
+                                        opacity: engine.bgImageOpacity,
+                                        maxPixel: 960
+                                    )
+                                    (p.darkSurface
+                                        ? Color(red: 12 / 255, green: 14 / 255, blue: 18 / 255)
+                                        : Color(red: 252 / 255, green: 250 / 255, blue: 246 / 255))
+                                    .opacity(0.26)
+                                }
+                                .clipShape(cardShape)
                             }
                         }
-                        .clipShape(cardShape)
-                        .shadow(color: p.shadowColor, radius: showQuietActions ? 15 : 11, y: showQuietActions ? 7 : 5)
-                        .animation(.easeOut(duration: 0.18), value: showQuietActions)
+                        .allowsHitTesting(false)
                     }
                     .overlay(
                         cardShape
                             .strokeBorder(p.borderColor, lineWidth: 0.9)
-                            .animation(.easeOut(duration: 0.18), value: showQuietActions)
+                            .allowsHitTesting(false)
                     )
                     .overlay(
                         cardShape
@@ -823,25 +1197,6 @@ private struct MacCaptionOverlayRoot: View {
                             )
                             .allowsHitTesting(false)
                     )
-                    .contentShape(cardShape)
-                    .gesture(
-                        DragGesture(minimumDistance: 3, coordinateSpace: .global)
-                            .onChanged { _ in
-                                guard !engine.locked else { return }
-                                if !isDragging {
-                                    isDragging = true
-                                    controller.beginDrag()
-                                }
-                                controller.updateDrag()
-                            }
-                            .onEnded { _ in
-                                isDragging = false
-                                controller.endDrag()
-                            }
-                    )
-                    .onTapGesture(count: 2) {
-                        engine.triggerDoubleClick()
-                    }
                     .contextMenu {
                         captionContextMenu(isVertical: style.isVertical)
                     }
@@ -878,7 +1233,7 @@ private struct MacCaptionOverlayRoot: View {
                 hoverLeaveTask = Task {
                     try? await Task.sleep(for: .milliseconds(220))
                     guard !Task.isCancelled else { return }
-                    if !controller.hasOpenPopover && !controller.isCoverFlipped && !isDragging && !isResizing {
+                    if !controller.hasOpenPopover && !controller.hasActiveChildPanel && !controller.isCoverFlipped && !isDragging && !isResizing {
                         withAnimation(.easeOut(duration: 0.16)) {
                             controller.isHovered = false
                         }
@@ -1253,7 +1608,9 @@ private struct MacCaptionOverlayRoot: View {
                     playing: effectivePlaying,
                     lit: showQuietActions
                 )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+                .clipped()
+                .allowsHitTesting(false)
                 .padding(.vertical, 2)
 
                 ZStack {
@@ -1435,7 +1792,9 @@ private struct MacCaptionOverlayRoot: View {
                 playing: effectivePlaying,
                 lit: showQuietActions
             )
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+            .clipped()
+            .allowsHitTesting(false)
             .padding(.vertical, 6)
 
             Rectangle().fill(hairline).frame(height: 0.75)
@@ -1558,6 +1917,10 @@ private struct MacCaptionOverlayRoot: View {
                 engine.updateStyleParam("dockSide", value: isLeftDock ? "right" : "left")
             }
         }
+        Button(String(localized: "切换为灵动岛")) {
+            controller.closePopover()
+            engine.setPresentationMode(.island)
+        }
         Button(String(localized: "切换样式与调校…")) {
             controller.toggleQuickSheet()
         }
@@ -1599,6 +1962,7 @@ private struct CaptionEdgeResizeHandle: View {
                     }
                     .onEnded { _ in
                         isResizing = false
+                        controller.endResize()
                     }
             )
             .onHover { inside in
@@ -2185,7 +2549,16 @@ private struct CaptionSpeedPillButton: View {
                 .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(border, lineWidth: 0.75))
                 .contentShape(.rect)
         }
+        .onIslandScrollStep { dir in
+            let presets = YYPlaybackRate.presets
+            if dir > 0, let next = presets.first(where: { $0 > rate + 0.04 }) {
+                choose(next)
+            } else if dir < 0, let prev = presets.last(where: { $0 < rate - 0.04 }) {
+                choose(prev)
+            }
+        }
         .onHover { hovering = $0 }
+        .help(String(localized: "点击选倍速，或滚轮直接切换"))
     }
 }
 
@@ -2267,16 +2640,19 @@ private struct MacCaptionQuickSheet: View {
 
             Rectangle().fill(border).frame(height: 0.5)
 
-            HStack(spacing: 8) {
-                HStack(spacing: 2) {
+            HStack(spacing: 6) {
+                HStack(spacing: 0) {
                     sheetMiniBtn("A-") { engine.adjustFontSize(delta: -2) }
                     Text("\(engine.settings.fontSize)px")
-                        .font(.yy(size: 11.5, weight: .medium).monospacedDigit())
+                        .font(.yy(size: 11, weight: .medium).monospacedDigit())
                         .foregroundStyle(YYColor.t2)
-                        .frame(minWidth: 34)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .frame(minWidth: 32)
                     sheetMiniBtn("A+") { engine.adjustFontSize(delta: 2) }
                 }
                 .padding(2)
+                .fixedSize()
                 .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(border, lineWidth: 0.75))
 
                 let coverBg: Color = engine.showCover
@@ -2288,9 +2664,11 @@ private struct MacCaptionQuickSheet: View {
                     }
                 } label: {
                     Text(engine.showCover ? String(localized: "封面：开") : String(localized: "封面：关"))
-                        .font(.yy(size: 11.5, weight: .medium))
+                        .font(.yy(size: 11, weight: .medium))
                         .foregroundStyle(YYColor.t1)
-                        .padding(.horizontal, 9)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.horizontal, 8)
                         .padding(.vertical, 5)
                         .background(
                             coverBg,
@@ -2300,6 +2678,22 @@ private struct MacCaptionQuickSheet: View {
                 }
                 .buttonStyle(.plain)
 
+                Button {
+                    onClose()
+                    engine.setPresentationMode(.island)
+                } label: {
+                    Text(String(localized: "切灵动岛"))
+                        .font(.yy(size: 11, weight: .medium))
+                        .foregroundStyle(YYColor.t1)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(border, lineWidth: 0.75))
+                }
+                .buttonStyle(.plain)
+                .help(String(localized: "切换至顶部刘海 / 灵动岛样式"))
+
                 Spacer(minLength: 4)
 
                 Button {
@@ -2307,14 +2701,17 @@ private struct MacCaptionQuickSheet: View {
                     openCaptionSettingsWindow()
                 } label: {
                     HStack(spacing: 3) {
-                        Text("完整设置与字样册")
+                        Text(String(localized: "完整设置"))
+                            .lineLimit(1)
                         Image(systemName: "arrow.right")
                             .font(.system(size: 9.5, weight: .medium))
                     }
-                    .font(.yy(size: 11.5, weight: .medium))
+                    .font(.yy(size: 11, weight: .medium))
                     .foregroundStyle(YYColor.t1)
+                    .fixedSize()
                 }
                 .buttonStyle(.plain)
+                .help(String(localized: "打开桌面书词完整设置与字样册"))
             }
         }
         .padding(14)
@@ -2404,9 +2801,11 @@ private struct MacCaptionQuickSheet: View {
     private func sheetMiniBtn(_ title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.yy(size: 11.5, weight: .medium))
+                .font(.yy(size: 11, weight: .medium))
                 .foregroundStyle(YYColor.t1)
-                .padding(.horizontal, 8)
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, 7)
                 .padding(.vertical, 4)
                 .contentShape(.rect)
         }

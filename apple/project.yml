@@ -54,6 +54,9 @@ targets:
       - path: Yuyue
         excludes:
           - "**/.DS_Store"
+      - path: YuyueLiveActivityShared
+        excludes:
+          - "**/.DS_Store"
       # Served to the WebView as /app/… (docs/dev/reader-contract.md §1).
       - path: ../reader/dist
         type: folder
@@ -78,6 +81,9 @@ targets:
         destinationFilters: [macOS]
       - package: PostHog
         product: PostHog
+      - target: YuyueLiveActivity
+        destinationFilters: [iOS]
+        embed: true
     scheme: {}
     info:
       path: Yuyue/Info.plist
@@ -103,6 +109,7 @@ targets:
         SUEnableAutomaticChecks: false
         SUEnableInstallerLauncherService: true
         UIBackgroundModes: [audio]
+        NSSupportsLiveActivities: true
         UILaunchScreen:
           UIColorName: LaunchBackground
         UIApplicationSupportsIndirectInputEvents: true
@@ -226,6 +233,34 @@ targets:
     scheme:
       testTargets:
         - YuyueSnapshotTests
+  YuyueLiveActivity:
+    type: app-extension
+    supportedDestinations: [iOS]
+    sources:
+      - path: YuyueLiveActivity
+        excludes:
+          - "**/.DS_Store"
+      - path: YuyueLiveActivityShared
+        excludes:
+          - "**/.DS_Store"
+    info:
+      path: YuyueLiveActivity/Info.plist
+      properties:
+        CFBundleDisplayName: 语阅灵动岛
+        CFBundleName: YuyueLiveActivity
+        CFBundleDevelopmentRegion: zh-Hans
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_NAME: YuyueLiveActivity
+        PRODUCT_BUNDLE_IDENTIFIER: app.yuyue.Yuyue.LiveActivity
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SKIP_INSTALL: YES
+        CODE_SIGN_STYLE: Automatic
+        SUPPORTS_MACCATALYST: NO
   # 界面快照: isolated SwiftUI, recorded as PNGs next to these tests.
   # System permission dialogs, Sparkle and the WebView reader stay on scripts/window-catalog.sh.
   YuyueSnapshotTests:

@@ -2421,6 +2421,12 @@ final class PodcastHub {
             let elapsed = max(0, min(dur, currentTime - cur.t0))
             let mm = Int(currentTime) / 60
             let ss = Int(currentTime) % 60
+            let effRate = max(0.5, Double(rate))
+            let remSec = max(0, Int(((max(0, duration - currentTime)) / effRate).rounded()))
+            caption.onSeekLine = { [weak self] targetIdx in
+                guard let self, all.indices.contains(targetIdx) else { return }
+                self.seek(to: all[targetIdx].t0)
+            }
             caption.updatePlayback(
                 line: CaptionLiveLine(
                     source: .podcast,
@@ -2434,12 +2440,14 @@ final class PodcastHub {
                     speaker: cur.speaker ?? "",
                     timeLabel: String(format: "%02d:%02d", mm, ss),
                     seqLabel: String(format: "%02d / %02d", idx + 1, max(1, all.count)),
-                    lineIndex: idx
+                    lineIndex: idx,
+                    totalLines: all.count,
+                    remainingSeconds: remSec > 0 ? remSec : nil
                 ),
                 durationMs: dur * 1000.0,
                 elapsedMs: elapsed * 1000.0,
                 playing: isPlaying,
-                rate: Double(rate)
+                rate: effRate
             )
         } else {
             caption.updatePlayback(

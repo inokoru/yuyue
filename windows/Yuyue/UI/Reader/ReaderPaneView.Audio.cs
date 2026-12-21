@@ -214,6 +214,16 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
                 var cap = DesktopCaptionService.Shared;
                 cap.ClearSourceActions();
                 cap.OnMarkHeard = () => { if (!_disposed) MarkHeardSentence(idx); };
+                cap.OnSeekLine = targetIdx =>
+                {
+                    if (_disposed || targetIdx < 0 || targetIdx >= _currentSentences.Count) return;
+                    StartListenFromSentence(targetIdx);
+                };
+                double effRate = Math.Max(0.5, _audio?.Rate ?? 1.0);
+                int remChars = 0;
+                for (int ri = idx; ri < _currentSentences.Count; ri++)
+                    remChars += Math.Max(4, _currentSentences[ri].Length);
+                int remSec = Math.Max(1, (int)Math.Round(remChars * 0.21 / effRate));
                 cap.UpdatePlayback(
                     new CaptionLiveLine(
                         Source: CaptionSourceKind.Book,
@@ -227,11 +237,13 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
                         SeqLabel: $"{idx + 1:00} / {Math.Max(1, _currentSentences.Count):00}",
                         LineIndex: idx,
                         Author: _detail?.Summary.Authors.FirstOrDefault() ?? "",
-                        CoverPath: _detail?.Summary.CoverPath),
+                        CoverPath: _detail?.Summary.CoverPath,
+                        TotalLines: _currentSentences.Count,
+                        RemainingSeconds: remSec),
                     durationMs: durMs > 0 ? durMs : Math.Max(1200.0, _currentSentences[idx].Length * 210.0),
                     elapsedMs: 0,
                     playing: playing,
-                    rate: _audio?.Rate ?? 1.0);
+                    rate: effRate);
             }
             RefreshSleepCountdown();
             UpdateFloatingBarContent();
@@ -320,6 +332,16 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
                 var cap = DesktopCaptionService.Shared;
                 cap.ClearSourceActions();
                 cap.OnMarkHeard = () => { if (!_disposed) MarkHeardSentence(idx); };
+                cap.OnSeekLine = targetIdx =>
+                {
+                    if (_disposed || targetIdx < 0 || targetIdx >= _currentSentences.Count) return;
+                    StartListenFromSentence(targetIdx);
+                };
+                double effRate = Math.Max(0.5, _audio?.Rate ?? 1.0);
+                int remChars = 0;
+                for (int ri = idx; ri < _currentSentences.Count; ri++)
+                    remChars += Math.Max(4, _currentSentences[ri].Length);
+                int remSec = Math.Max(1, (int)Math.Round(remChars * 0.21 / effRate));
                 cap.UpdatePlayback(
                     new CaptionLiveLine(
                         Source: CaptionSourceKind.Book,
@@ -333,11 +355,13 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
                         SeqLabel: $"{idx + 1:00} / {Math.Max(1, _currentSentences.Count):00}",
                         LineIndex: idx,
                         Author: _detail?.Summary.Authors.FirstOrDefault() ?? "",
-                        CoverPath: _detail?.Summary.CoverPath),
+                        CoverPath: _detail?.Summary.CoverPath,
+                        TotalLines: _currentSentences.Count,
+                        RemainingSeconds: remSec),
                     durationMs: durMs > 0 ? durMs : Math.Max(1200.0, _currentSentences[idx].Length * 210.0),
                     elapsedMs: elapsedMs,
                     playing: playing,
-                    rate: _audio?.Rate ?? 1.0);
+                    rate: effRate);
             }
             RefreshSleepCountdown();
             UpdateFloatingBarContent();

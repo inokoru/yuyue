@@ -350,6 +350,152 @@ test('touch tap in foreign-book margin or blank line-tail fires immediately with
   expect(elapsed.ms).toBeLessThan(100);
 });
 
+test('Chinese-to-English <yy-tr> translations support word lookup, highlight, and vocab marks in bilingual and only modes', async ({ page }) => {
+  await open(page, 'beiying/s/0.html', { lang: 'zh-CN' });
+  const paras = await page.evaluate(() => (window as any).yy.paragraphs());
+  expect(paras.length).toBeGreaterThan(0);
+  const targetPara = paras[0];
+  const enText = 'He drew his sword. The young cultivator gazed across the misty valley!';
+
+  await page.evaluate(
+    ({ last, text }) => {
+      const y = (window as any).yy;
+      y.setLookup(false, false, true);
+      y.setVocab(['cultivator', 'valley']);
+      y.setTranslations([{ last, text, lang: 'en' }], false);
+    },
+    { last: targetPara.last, text: enText },
+  );
+
+  // Saved vocab words appear dotted inside <yy-tr lang="en">.
+  const vocabTexts = await page.evaluate(() => {
+    const h = (CSS as any).highlights?.get('yy-vocab');
+    if (!h) return [];
+    const out: string[] = [];
+    for (const r of h) out.push(r.toString());
+    return out;
+  });
+  expect(vocabTexts).toEqual(['cultivator', 'valley']);
+
+  // Click "cultivator" in bilingual mode (where <yy-tr> has user-select: none).
+  const wordPos = await page.evaluate(() => {
+    const tr = document.querySelector('#yy-content yy-tr')!;
+    const t = tr.firstChild as Text;
+    const idx = t.data.indexOf('cultivator');
+    const r = document.createRange();
+    r.setStart(t, idx);
+    r.setEnd(t, idx + 'cultivator'.length);
+    const box = r.getBoundingClientRect();
+    return { x: box.left + box.width / 2, y: box.top + box.height / 2, idx };
+  });
+
+  await clearMessages(page);
+  await page.mouse.click(wordPos.x, wordPos.y);
+  const [tap] = await waitMessages(page, 'tap');
+  expect(tap.word).toMatchObject({
+    text: 'cultivator',
+    start: { s: targetPara.first, o: wordPos.idx, tr: targetPara.last },
+    end: { s: targetPara.first, o: wordPos.idx + 'cultivator'.length, tr: targetPara.last },
+    sentence: 'The young cultivator gazed across the misty valley!',
+    lang: 'en',
+  });
+
+  // setLooking highlights the exact word inside <yy-tr>.
+  const lookText = await page.evaluate((w: any) => {
+    (window as any).yy.setLooking(w.start, w.end);
+    const h = (CSS as any).highlights?.get('yy-look');
+    if (!h) return null;
+    for (const r of h) return r.toString();
+    return null;
+  }, tap.word);
+  expect(lookText).toBe('cultivator');
+
+  // Verify the range-scan fallback works when caretRangeFromPoint/caretPositionFromPoint snaps outside unselectable <yy-tr>.
+  const fallbackHit = await page.evaluate(({ x, y }) => {
+    const d = document as any;
+    const origRange = d.caretRangeFromPoint;
+    const origPos = d.caretPositionFromPoint;
+    d.caretRangeFromPoint = () => null;
+    d.caretPositionFromPoint = () => null;
+    try {
+      return (window as any).yy.wordAt(x, y);
+    } finally {
+      d.caretRangeFromPoint = origRange;
+      d.caretPositionFromPoint = origPos;
+    }
+  }, wordPos);
+  expect(fallbackHit).toMatchObject({
+    text: 'cultivator',
+    start: { s: targetPara.first, o: wordPos.idx, tr: targetPara.last },
+    end: { s: targetPara.first, o: wordPos.idx + 'cultivator'.length, tr: targetPara.last },
+    sentence: 'The young cultivator gazed across the misty valley!',
+    lang: 'en',
+  });
+
+  // Switch to translation-only mode (仅译文) and tap "sword" via touch.
+  await page.evaluate(() => (window as any).yy.setTranslationOnly(true));
+  const swordPos = await page.evaluate(() => {
+    const tr = document.querySelector('#yy-content yy-tr')!;
+    const t = tr.firstChild as Text;
+    const idx = t.data.indexOf('sword');
+    const r = document.createRange();
+    r.setStart(t, idx);
+    r.setEnd(t, idx + 'sword'.length);
+    const box = r.getBoundingClientRect();
+    return { x: box.left + box.width / 2, y: box.top + box.height / 2, idx };
+  });
+
+  await clearMessages(page);
+  await page.evaluate(({ x, y }) => {
+    const el = document.elementFromPoint(x, y) || document.body;
+    const opts = { bubbles: true, pointerId: 9, isPrimary: true, pointerType: 'touch', clientX: x, clientY: y };
+    el.dispatchEvent(new PointerEvent('pointerdown', opts));
+    el.dispatchEvent(new PointerEvent('pointerup', opts));
+  }, swordPos);
+  const [onlyTap] = await waitMessages(page, 'tap');
+  expect(onlyTap.word).toMatchObject({
+    text: 'sword',
+    start: { s: targetPara.first, o: swordPos.idx, tr: targetPara.last },
+    end: { s: targetPara.first, o: swordPos.idx + 'sword'.length, tr: targetPara.last },
+    sentence: 'He drew his sword.',
+    lang: 'en',
+  });
+
+  // Disabling translation lookup via setLookup(false, false, false) suppresses <yy-tr> word hits.
+  await page.evaluate(() => (window as any).yy.setLookup(false, false, false));
+  await clearMessages(page);
+  await page.mouse.click(swordPos.x, swordPos.y);
+  const [disabledTap] = await waitMessages(page, 'tap');
+  expect(disabledTap.word).toBeNull();
+
+  // Chinese <yy-tr lang="zh-Hans"> with embedded ASCII never triggers word lookup or vocab marks.
+  await page.evaluate(
+    ({ last }) => {
+      const y = (window as any).yy;
+      y.setLookup(false, false, true);
+      y.setTranslations([{ last, text: '这是一段包含 VIP 词的中文译文。', lang: 'zh-Hans' }], false);
+    },
+    { last: targetPara.last },
+  );
+  const zhCheck = await page.evaluate(() => {
+    const tr = document.querySelector('#yy-content yy-tr')!;
+    const t = tr.firstChild as Text;
+    const idx = t.data.indexOf('VIP');
+    const r = document.createRange();
+    r.setStart(t, idx);
+    r.setEnd(t, idx + 3);
+    const box = r.getBoundingClientRect();
+    return {
+      hit: (window as any).yy.wordAt(box.left + box.width / 2, box.top + box.height / 2),
+      lookPresent: !!(CSS as any).highlights?.get('yy-look'),
+      vocabPresent: !!(CSS as any).highlights?.get('yy-vocab'),
+    };
+  });
+  expect(zhCheck.hit).toBeNull();
+  expect(zhCheck.lookPresent).toBe(false);
+  expect(zhCheck.vocabPresent).toBe(false);
+});
+
 test('tapping and right-clicking a word inside a highlight report both mark and word', async ({ page }) => {
   await open(page, 'gatsby/s/2.html');
   await page.evaluate(() => (window as any).yy.setLookup(true, true, true));

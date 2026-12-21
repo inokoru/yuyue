@@ -884,7 +884,7 @@ private struct PhoneAsrSettingsSection: View {
 
     var body: some View {
         let dl = CohereDownload.shared
-        let runtimeOK = CohereListener.runtimeAvailable()
+        let runtimeOK = dl.runtimeAvailable
         VStack(alignment: .leading, spacing: YYUI.s(8)) {
             PhoneSettingsHeading(String(localized: "离线语音识别"))
             YYGroup {

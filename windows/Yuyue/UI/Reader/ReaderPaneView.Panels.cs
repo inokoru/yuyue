@@ -433,8 +433,13 @@ public sealed partial class ReaderPaneView
         var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
 
         LeftPaneTabsBar.Children.Clear();
+        var leftTabItems = IsChapterSummarySupported()
+            ? new (string Id, string Label)[] { ("toc", "目录"), ("summaries", "摘要"), ("bookmarks", "书签"), ("search", "搜索") }
+            : new (string Id, string Label)[] { ("toc", "目录"), ("bookmarks", "书签"), ("search", "搜索") };
+        if (_leftPaneTab == "summaries" && !IsChapterSummarySupported())
+            _leftPaneTab = "toc";
         var leftSeg = YYChrome.MakeSegmentedBar(
-            [("toc", "目录"), ("bookmarks", "书签"), ("search", "搜索")],
+            leftTabItems,
             _leftPaneTab,
             cap =>
             {
@@ -458,6 +463,9 @@ public sealed partial class ReaderPaneView
         _selectSearchHit = null;
         switch (_leftPaneTab)
         {
+            case "summaries":
+                LeftPaneBody.Children.Add(BuildChapterSummariesPane(dark));
+                break;
             case "bookmarks":
                 LeftPaneBody.Children.Add(BuildBookmarksPane(dark));
                 break;

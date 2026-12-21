@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -35,7 +36,6 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -123,12 +123,8 @@ fun ReaderMoreSheet(
     var dramaNotice by remember { mutableStateOf<app.yuyue.speech.DramaUnavailableFeature?>(null) }
     var timerOpen by remember { mutableStateOf(false) }
     var engineSubpageOpen by remember { mutableStateOf(false) }
+    var languageSubpageOpen by remember { mutableStateOf(false) }
     var selectedEngine by rememberPref(TranslatePrefs.BILINGUAL_ENGINE, "auto")
-
-    DisposableEffect(model) {
-        model.moreSheetOpen = true
-        onDispose { model.moreSheetOpen = false }
-    }
 
     LaunchedEffect(model.bookID, isPdf) {
         if (!isPdf) {
@@ -189,15 +185,30 @@ fun ReaderMoreSheet(
                     backTitle = t("更多"),
                     onBack = { timerOpen = false },
                 )
+            } else if (languageSubpageOpen) {
+                ReaderTranslateLanguageSubpage(
+                    model = model,
+                    selectedEngine = selectedEngine,
+                    onSelectTargetLang = { code ->
+                        model.selectTranslateTargetLang(code)
+                        languageSubpageOpen = false
+                    },
+                    onBack = { languageSubpageOpen = false },
+                    cardBg = cardBg,
+                    borderColor = borderColor,
+                    ink = ink,
+                    ink2 = ink2,
+                    eink = eink,
+                )
             } else if (engineSubpageOpen) {
                 ReaderTranslateEngineSubpage(
                     model = model,
                     selectedEngine = selectedEngine,
                     onSelectEngine = { id ->
                         selectedEngine = id
-                        model.translateNotice = null
                         model.selectBilingualEngine(id)
                     },
+                    onOpenLanguagePicker = { languageSubpageOpen = true },
                     onBack = { engineSubpageOpen = false },
                     onOpenSettings = {
                         dismiss()
@@ -634,6 +645,98 @@ fun ReaderMoreSheet(
                             )
                         }
                     }
+
+                    if (model.chapterSummaries.isSupported && !model.hasDialogue) {
+                        val summaryVersion = ChapterSummaryPrefs.version
+                        val summaryOn = remember(summaryVersion) { ChapterSummaryPrefs.showAtTop }
+                        val sumShape = RoundedCornerShape(16.dp)
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(54.dp)
+                                .clip(sumShape)
+                                .background(cardBg)
+                                .border(if (eink) 1.dp else 0.5.dp, borderColor, sumShape)
+                                .clickable(role = Role.Switch) {
+                                    model.chapterSummaries.setShowAtTop(!summaryOn)
+                                }
+                                .padding(horizontal = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(28.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (summaryOn) iconActiveBg else insetBg),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.list, null, tint = if (summaryOn) ink else ink2, modifier = Modifier.size(15.dp))
+                            }
+                            Column(Modifier.weight(1f)) {
+                                Text(t("章首摘要"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    if (summaryOn) t("已开启") else t("章节开头"),
+                                    fontSize = 10.5.sp,
+                                    color = ink2,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            MoreMiniSwitch(
+                                checked = summaryOn,
+                                onTrack = switchOnTrack,
+                                onKnob = switchOnKnob,
+                                offTrack = switchOffTrack,
+                            )
+                        }
+                    }
+                }
+
+                if (model.chapterSummaries.isSupported && model.hasDialogue) {
+                    val summaryVersion = ChapterSummaryPrefs.version
+                    val summaryOn = remember(summaryVersion) { ChapterSummaryPrefs.showAtTop }
+                    val sumShape = RoundedCornerShape(16.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .clip(sumShape)
+                            .background(cardBg)
+                            .border(if (eink) 1.dp else 0.5.dp, borderColor, sumShape)
+                            .clickable(role = Role.Switch) {
+                                model.chapterSummaries.setShowAtTop(!summaryOn)
+                            }
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(
+                            Modifier
+                                .size(28.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (summaryOn) iconActiveBg else insetBg),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.list, null, tint = if (summaryOn) ink else ink2, modifier = Modifier.size(15.dp))
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(t("章首摘要"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                if (summaryOn) t("已开启") else t("章节开头"),
+                                fontSize = 10.5.sp,
+                                color = ink2,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        MoreMiniSwitch(
+                            checked = summaryOn,
+                            onTrack = switchOnTrack,
+                            onKnob = switchOnKnob,
+                            offTrack = switchOffTrack,
+                        )
+                    }
                 }
 
                 // Row 2: Book Entries (AI Companion + Book Notes)
@@ -707,12 +810,11 @@ fun ReaderMoreSheet(
                 }
             }
 
-            // 3. Translation 3-Mode Strip (原文 / 对照 / 仅译文) + Engine Subpage Trigger + Inline Notice
+            // 3. Translation 3-Mode Strip (原文 / 对照 / 仅译文) + Engine Subpage Trigger
             if (!isPdf && format != BookFormat.PODCAST) {
                 val engineOptions = remember(model.core) { bilingualEngineOptions(model.core) }
                 val activeEngine = engineOptions.firstOrNull { it.id == selectedEngine }
                 val enginePinned = selectedEngine != "auto"
-                val notice = model.translateNotice
                 val trStripShape = RoundedCornerShape(15.dp)
                 Column(
                     modifier = Modifier
@@ -802,7 +904,8 @@ fun ReaderMoreSheet(
                         }
                     }
 
-                    if (!notice.isNullOrEmpty()) {
+                    val prog = model.translateProgress
+                    if (prog != null) {
                         Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp).height(0.5.dp).background(borderColor))
                         Row(
                             modifier = Modifier
@@ -811,11 +914,32 @@ fun ReaderMoreSheet(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Icon(Icons.info, null, tint = ink2, modifier = Modifier.size(13.dp))
+                            androidx.compose.material3.CircularProgressIndicator(
+                                modifier = Modifier.size(13.dp),
+                                strokeWidth = 1.6.dp,
+                                color = if (eink) ink else YY.tint.accent,
+                            )
                             Text(
-                                notice,
+                                if (prog.total > 0) {
+                                    t("正在翻译为 %@ · %@ %lld/%lld", prog.targetLabel, prog.engineName, prog.completed, prog.total)
+                                } else {
+                                    t("正在翻译为 %@ · %@…", prog.targetLabel, prog.engineName)
+                                },
                                 fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = if (eink) ink else YY.tint.accent,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                t("停止"),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
                                 color = ink2,
+                                modifier = Modifier
+                                    .clickable { model.setTranslateMode(TranslateMode.OFF) }
+                                    .padding(horizontal = 4.dp, vertical = 2.dp),
                             )
                         }
                     }
@@ -1304,6 +1428,7 @@ private fun ReaderTranslateEngineSubpage(
     model: ReaderModel,
     selectedEngine: String,
     onSelectEngine: (String) -> Unit,
+    onOpenLanguagePicker: () -> Unit,
     onBack: () -> Unit,
     onOpenSettings: () -> Unit,
     cardBg: Color,
@@ -1319,15 +1444,8 @@ private fun ReaderTranslateEngineSubpage(
     val aiReady = aiCfg?.isReady == true
     val accent = if (eink) ink else YY.tint.accent
 
-    val directionHint = remember(model.isForeign, selectedEngine, aiReady, langs) {
-        if (model.isForeign) {
-            val code = if (app.yuyue.L10n.chinese) (if (app.yuyue.L10n.traditional) "zh-Hant" else "zh-Hans") else "en"
-            t("外文书籍 · 译为 %@", TranslateLanguageHelper.label(code, langs))
-        } else if (selectedEngine == "companion_ai" || (selectedEngine == "auto" && aiReady)) {
-            t("中文书籍 · 书伴 AI 白话译解")
-        } else {
-            t("中文书籍 · 译为 %@", TranslateLanguageHelper.label(model.chineseMtTargetLang(), langs))
-        }
+    val resolved = remember(model.isForeign, model.translateTargetLang, selectedEngine, aiReady, providers, langs) {
+        model.resolvedBilingualTarget(providers = providers, langs = langs)
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1362,17 +1480,32 @@ private fun ReaderTranslateEngineSubpage(
             )
         }
 
+        val langCardShape = RoundedCornerShape(14.dp)
+        val isCustomTarget = model.translateTargetLang != "auto"
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(11.dp))
-                .background(insetBg)
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .clip(langCardShape)
+                .background(cardBg)
+                .border(if (eink) 1.dp else 0.5.dp, borderColor, langCardShape)
+                .pressable(scale = 0.98f, label = t("目标语言"), onClick = onOpenLanguagePicker)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Icon(Icons.translate, null, tint = ink2, modifier = Modifier.size(13.dp))
-            Text(directionHint, fontSize = 11.5.sp, color = ink2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Icon(Icons.translate, null, tint = if (isCustomTarget) accent else ink2, modifier = Modifier.size(15.dp))
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.5.dp)) {
+                Text(t("目标语言"), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = ink, maxLines = 1)
+                Text(resolved.headerTitle, fontSize = 11.sp, color = ink2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Text(
+                resolved.activeLabel,
+                fontSize = 12.sp,
+                fontWeight = if (isCustomTarget) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (isCustomTarget) accent else ink2,
+                maxLines = 1,
+            )
+            Icon(Icons.chevronRight, null, tint = ink2, modifier = Modifier.size(12.dp))
         }
 
         val listShape = RoundedCornerShape(16.dp)
@@ -1454,6 +1587,138 @@ private fun ReaderTranslateEngineSubpage(
                 modifier = Modifier.weight(1f),
             )
             Icon(Icons.chevronRight, null, tint = ink2, modifier = Modifier.size(12.dp))
+        }
+    }
+}
+
+@Composable
+private fun ReaderTranslateLanguageSubpage(
+    model: ReaderModel,
+    selectedEngine: String,
+    onSelectTargetLang: (String) -> Unit,
+    onBack: () -> Unit,
+    cardBg: Color,
+    borderColor: Color,
+    ink: Color,
+    ink2: Color,
+    eink: Boolean,
+) {
+    val providers = remember(model.core) { enabledTranslateProviders(model.core) }
+    val langs = remember { translateSupportedLanguages() }
+    val aiReady = app.yuyue.companion.CompanionConfig.current?.isReady == true
+    val canUseBaihua = !model.isForeign && aiReady
+    val accent = if (eink) ink else YY.tint.accent
+    val resolved = remember(model.isForeign, model.translateTargetLang, selectedEngine, aiReady, providers, langs) {
+        model.resolvedBilingualTarget(providers = providers, langs = langs)
+    }
+    val current = model.translateTargetLang
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(modifier = Modifier.fillMaxWidth().height(32.dp)) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .pressable(scale = 0.94f, label = t("翻译引擎"), onClick = onBack)
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Icon(Icons.chevronLeft, null, tint = accent, modifier = Modifier.size(13.dp))
+                Text(t("翻译引擎"), fontSize = 13.sp, fontWeight = FontWeight.Medium, color = accent)
+            }
+            Text(
+                t("目标语言"),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = ink,
+                modifier = Modifier.align(Alignment.Center),
+            )
+        }
+
+        val listShape = RoundedCornerShape(16.dp)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(listShape)
+                .background(cardBg)
+                .border(if (eink) 1.dp else 0.5.dp, borderColor, listShape),
+        ) {
+            TranslateLangOptionRow(
+                title = t("自动（跟随默认）"),
+                subtitle = resolved.defaultLabel,
+                selected = current == "auto",
+                accent = accent,
+                ink = ink,
+                ink2 = ink2,
+                onClick = { onSelectTargetLang("auto") },
+            )
+            if (canUseBaihua) {
+                Box(Modifier.fillMaxWidth().padding(start = 14.dp).height(0.5.dp).background(borderColor))
+                TranslateLangOptionRow(
+                    title = t("现代白话文"),
+                    subtitle = t("书伴 AI"),
+                    selected = current == "zh-baihua",
+                    accent = accent,
+                    ink = ink,
+                    ink2 = ink2,
+                    onClick = { onSelectTargetLang("zh-baihua") },
+                )
+            }
+            for (lang in langs) {
+                Box(Modifier.fillMaxWidth().padding(start = 14.dp).height(0.5.dp).background(borderColor))
+                TranslateLangOptionRow(
+                    title = lang.nativeName,
+                    subtitle = lang.displayName.takeIf { it != lang.nativeName },
+                    selected = current == lang.code,
+                    accent = accent,
+                    ink = ink,
+                    ink2 = ink2,
+                    onClick = { onSelectTargetLang(lang.code) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TranslateLangOptionRow(
+    title: String,
+    subtitle: String?,
+    selected: Boolean,
+    accent: Color,
+    ink: Color,
+    ink2: Color,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 42.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            title,
+            fontSize = 13.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = ink,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (!subtitle.isNullOrEmpty()) {
+            Text(
+                subtitle,
+                fontSize = 11.5.sp,
+                color = ink2,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.weight(1f))
+        if (selected) {
+            Icon(Icons.check, null, tint = accent, modifier = Modifier.size(13.dp))
         }
     }
 }

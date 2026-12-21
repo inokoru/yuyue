@@ -73,13 +73,19 @@ struct ListeningPage: View {
 
     private var sources: some View {
         let shown = VoiceSource.active()
+        let activeReads: [(VoiceBook, VoiceSource, any Voice)] = VoiceBook.allCases.compactMap { b in
+            b.current.map { (b, VoiceSource.of($0), $0) }
+        }
         return VStack(alignment: .leading, spacing: 12) {
             SettingsHeading(String(localized: "声音来源"), note: String(localized: "选择声音来源以试听音色"))
                 .padding(.bottom, -2)
             FlatCard {
                 ForEach(Array(shown.enumerated()), id: \.element) { i, s in
                     if i > 0 { Rectangle().fill(YYColor.line).frame(height: 0.5).padding(.leading, 53).padding(.trailing, 9) }
-                    SourceRow(source: s)
+                    SourceRow(
+                        source: s,
+                        reads: activeReads.compactMap { $0.1 == s ? ($0.0, $0.2) : nil }
+                    )
                 }
                 Rectangle().fill(YYColor.line).frame(height: 0.5).padding(.leading, 53).padding(.trailing, 9)
                 AddVoiceSourceRow {
@@ -522,6 +528,7 @@ private struct FlatCard<Content: View>: View {
 /// A row of 声音来源: its tile, name, how many voices; which books it reads at the end.
 private struct SourceRow: View {
     let source: VoiceSource
+    let reads: [(VoiceBook, any Voice)]
     @State private var hovering = false
     private var focus: ListeningFocus { .shared }
 
@@ -534,7 +541,6 @@ private struct SourceRow: View {
             }
             return false
         }()
-        let reads = VoiceBook.allCases.compactMap { b in b.current.flatMap { VoiceSource.of($0) == source ? (b, $0) : nil } }
         let selected = focus.isShowingConfig(for: source)
         let openRow = {
             if on && !localOffline {
@@ -2695,7 +2701,7 @@ private struct MacAsrSettingsSection: View {
 
     var body: some View {
         let dl = CohereDownload.shared
-        let runtimeOK = CohereListener.runtimeAvailable()
+        let runtimeOK = dl.runtimeAvailable
         VStack(alignment: .leading, spacing: 12) {
             SettingsHeading(String(localized: "离线语音识别"), note: String(localized: "用于播客边听边转、有声书跟读、语音记想法与外语跟读评分"))
                 .padding(.bottom, -2)

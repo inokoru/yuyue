@@ -205,6 +205,13 @@ struct CaptionWebCanvasView: NSViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSView, context: Context) -> CGSize? {
+        CGSize(
+            width: max(1, proposal.width ?? 300),
+            height: max(1, proposal.height ?? 100)
+        )
+    }
+
     func makeNSView(context: Context) -> NSView {
         let c = context.coordinator
         let host = PassThroughCaptionHostView(webView: c.bridge.webView)

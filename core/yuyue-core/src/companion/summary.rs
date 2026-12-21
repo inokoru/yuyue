@@ -28,7 +28,7 @@ use crate::companion::span::{
 };
 use crate::error::{CoreError, Result};
 
-const MAX_STORED_SUMMARY_CHARS: usize = 600;
+const MAX_STORED_SUMMARY_CHARS: usize = 1_200;
 const CHAPTER_SUMMARY_SOURCE_BUDGET_CHARS: usize = 8_000;
 const CHAPTER_SUMMARY_SLICE_CHARS: usize = 1_600;
 
@@ -134,20 +134,98 @@ fn display_section_label(text: &BookTextSnapshot, section: u32, ui_lang: &str) -
     display_section_label_from_manifest(&text.manifest, section, ui_lang)
 }
 
+fn strip_summary_prefix(line: &str) -> &str {
+    const PREFIXES: &[&str] = &[
+        "本章摘要",
+        "章节摘要",
+        "章節摘要",
+        "一句话总结",
+        "一句話總結",
+        "核心摘要",
+        "摘要",
+        "Chapter Summary",
+        "chapter summary",
+        "One-sentence summary",
+        "Summary",
+        "summary",
+        "Overview",
+    ];
+    let trimmed = line.trim();
+    for p in PREFIXES {
+        if let Some(rest) = trimmed.strip_prefix(p) {
+            let after = rest.trim_start();
+            if let Some(body) = after.strip_prefix('：').or_else(|| after.strip_prefix(':')) {
+                return body.trim_start();
+            }
+        }
+    }
+    trimmed
+}
+
 fn clean_summary_text(raw: &str) -> String {
-    let mut lines: Vec<&str> = raw
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .collect();
-    if lines.len() == 1 {
-        let trimmed = lines[0]
+    let normalized = raw.replace("\r\n", "\n").replace('\r', "\n");
+    let mut trimmed = normalized.trim();
+    // Strip accidental outer markdown code fences (``` or ```markdown).
+    if let Some(after_fence) = trimmed.strip_prefix("```") {
+        let body = after_fence
+            .find('\n')
+            .map(|idx| &after_fence[idx + 1..])
+            .unwrap_or(after_fence);
+        trimmed = body.trim();
+        if let Some(before_end) = trimmed.strip_suffix("```") {
+            trimmed = before_end.trim();
+        }
+    }
+
+    let mut out_lines: Vec<String> = Vec::new();
+    let mut prev_blank = true;
+    let mut first_content = true;
+
+    for raw_line in trimmed.lines() {
+        let mut line = raw_line.trim();
+        if line.is_empty() {
+            if !prev_blank {
+                out_lines.push(String::new());
+                prev_blank = true;
+            }
+            continue;
+        }
+        if first_content {
+            let unbulletted = line
+                .trim_start_matches('#')
+                .trim_start_matches(['-', '*', '•'])
+                .trim();
+            let stripped = strip_summary_prefix(unbulletted);
+            // If the entire first line was just a standalone heading like "摘要" or "本章摘要：", skip it.
+            if stripped.is_empty()
+                || matches!(
+                    unbulletted,
+                    "摘要" | "本章摘要" | "章节摘要" | "章節摘要" | "Summary" | "Chapter Summary"
+                )
+            {
+                continue;
+            }
+            line = stripped;
+            first_content = false;
+        }
+        out_lines.push(line.to_string());
+        prev_blank = false;
+    }
+
+    while out_lines.last().is_some_and(String::is_empty) {
+        out_lines.pop();
+    }
+
+    if out_lines.len() == 1 {
+        let single = out_lines[0]
             .trim_start_matches('#')
             .trim_start_matches(['-', '*', '•'])
-            .trim();
-        lines[0] = trimmed;
+            .trim()
+            .to_string();
+        out_lines[0] = single;
     }
-    let joined = lines.join(" ");
+
+    let joined = out_lines.join("\n");
     let mut chars = joined.chars();
     let head: String = chars.by_ref().take(MAX_STORED_SUMMARY_CHARS).collect();
     head.trim().to_string()
@@ -551,40 +629,43 @@ impl YuyueCore {
         let (system_prompt, user_prompt) = match ui_lang.as_str() {
             "en" => (
                 format!(
-                    "You are writing a concise per-chapter memory gist for the book \"{book_title}\".\n\
+                    "You are writing a clear, structured chapter summary for the book \"{book_title}\".\n\
                      Rules:\n\
                      1. Use ONLY the provided excerpt. Never invent or extrapolate beyond it.\n\
-                     2. Write 1–3 crisp plain-language sentences (under 65 words) capturing who did what, key turning points, or the core argument and concrete example.\n\
-                     3. Output ONLY the summary text — no headings, no bullet list, no preamble."
+                     2. Start with one crisp plain-language overview sentence capturing the chapter's main arc or core thesis (no heading or prefix).\n\
+                     3. Follow with a blank line, \"Key points:\", and 2–4 concise numbered items (\"1. Topic: brief takeaway\") covering key events, turning points, or concrete arguments. If the excerpt is very short, write only the overview sentence.\n\
+                     4. Keep the entire output under 140 words. Output plain text only — no code fences or preamble."
                 ),
                 format!(
-                    "Section: {section_label}\n\n<excerpt>\n{}\n</excerpt>\n\nWrite the 1–3 sentence summary:",
+                    "Section: {section_label}\n\n<excerpt>\n{}\n</excerpt>\n\nWrite the structured chapter summary:",
                     excerpts.join("\n\n")
                 ),
             ),
             "zh-Hant" => (
                 format!(
-                    "你正在為《{book_title}》撰寫極簡的單章摘要梗概。\n\
+                    "你正在為《{book_title}》撰寫清晰克制的單章摘要。\n\
                      要求：\n\
                      1. 嚴格依據下方提供的正文節選，絕不編造或推測未出現的內容。\n\
-                     2. 用 1–3 句大白話（控制在 120 字以內）寫清關鍵人物做了什麼、主要轉折，或核心論點與具體例子。\n\
-                     3. 只輸出摘要正文，不要加標題、編號或「本章講述了」之類的前綴。"
+                     2. 先用 1 句凝練的大白話概括本章主線、轉折或核心論點（直接寫正文，不要加「摘要：」「一句話總結：」等前綴）。\n\
+                     3. 空一行後寫「要點：」，再列出 2–4 條簡潔編號要點（格式如「1. 短標題：一句展開」），寫清關鍵人物行動、轉折或核心論據；若本章正文很短，只輸出開頭總括即可。\n\
+                     4. 整體控制在 260 字以內，語言平實自然，不要使用程式碼區塊或多餘寒暄。"
                 ),
                 format!(
-                    "章節：{section_label}\n\n<excerpt>\n{}\n</excerpt>\n\n請輸出 1–3 句本章摘要：",
+                    "章節：{section_label}\n\n<excerpt>\n{}\n</excerpt>\n\n請輸出本章摘要與要點：",
                     excerpts.join("\n\n")
                 ),
             ),
             _ => (
                 format!(
-                    "你正在为《{book_title}》撰写极简的单章摘要梗概。\n\
+                    "你正在为《{book_title}》撰写清晰克制的单章摘要。\n\
                      要求：\n\
                      1. 严格依据下方提供的正文节选，绝不编造或推测未出现的内容。\n\
-                     2. 用 1–3 句大白话（控制在 120 字以内）写清关键人物做了什么、主要转折，或核心论点与具体例子。\n\
-                     3. 只输出摘要正文，不要加标题、编号或“本章讲述了”之类的前缀。"
+                     2. 先用 1 句凝练的大白话概括本章主线、转折或核心论点（直接写正文，不要加“摘要：”“一句话总结：”等前缀）。\n\
+                     3. 空一行后写“要点：”，再列出 2–4 条简洁编号要点（格式如“1. 短标题：一句展开”），写清关键人物行动、转折或核心论据；若本章正文很短，只输出开头总括即可。\n\
+                     4. 整体控制在 260 字以内，语言平实自然，不要使用代码块或多余寒暄。"
                 ),
                 format!(
-                    "章节：{section_label}\n\n<excerpt>\n{}\n</excerpt>\n\n请输出 1–3 句本章摘要：",
+                    "章节：{section_label}\n\n<excerpt>\n{}\n</excerpt>\n\n请输出本章摘要与要点：",
                     excerpts.join("\n\n")
                 ),
             ),
@@ -599,8 +680,29 @@ impl YuyueCore {
             covers_full_section,
             system_prompt,
             user_prompt,
-            max_output_tokens: 256,
+            max_output_tokens: 512,
             coverage_note,
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clean_summary_preserves_structured_multiline_points() {
+        let raw = "```markdown\n摘要：鲁迅回溯弃医从文与成书缘由。\n\n\n要点：\n1. 家道中落：看尽世态后走出旧途。\n2. 弃医从文：深感医治精神更为紧要。\n```";
+        let cleaned = clean_summary_text(raw);
+        assert_eq!(
+            cleaned,
+            "鲁迅回溯弃医从文与成书缘由。\n\n要点：\n1. 家道中落：看尽世态后走出旧途。\n2. 弃医从文：深感医治精神更为紧要。"
+        );
+    }
+
+    #[test]
+    fn clean_summary_keeps_legacy_single_line_trimming() {
+        assert_eq!(clean_summary_text("  - 一句话总结：林舟拿到铜钥匙。  "), "林舟拿到铜钥匙。");
+        assert_eq!(clean_summary_text("Chapter Summary: Brief overview."), "Brief overview.");
     }
 }

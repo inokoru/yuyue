@@ -11,6 +11,7 @@ import UIKit
 /// 自定义搜索引擎查词偏好（设备本地 UI 行为偏好；引擎列表通过 Rust Core CRDT 跨端同步）。
 enum WebSearchPrefs {
     static let placementKey = "webSearch.placement"
+    static let lastActivePlacementKey = "webSearch.lastActivePlacement"
     static let openModeKey = "webSearch.openMode"
     static let smartLangKey = "webSearch.smartLang"
 
@@ -47,6 +48,22 @@ enum WebSearchPrefs {
 
     static var placement: Placement {
         UserDefaults.standard.string(forKey: placementKey).flatMap(Placement.init(rawValue:)) ?? .off
+    }
+
+    static func setEnabled(_ on: Bool) {
+        let ud = UserDefaults.standard
+        if on {
+            let saved = ud.string(forKey: lastActivePlacementKey).flatMap(Placement.init(rawValue:))
+            let target: Placement = (saved == .drawer) ? .drawer : .rail
+            ud.set(target.rawValue, forKey: placementKey)
+        } else {
+            let cur = placement
+            if cur != .off {
+                ud.set(cur.rawValue, forKey: lastActivePlacementKey)
+            }
+            ud.set(Placement.off.rawValue, forKey: placementKey)
+        }
+        NotificationCenter.default.post(name: .webSearchChanged, object: nil)
     }
 
     static var openMode: OpenMode {
@@ -1134,7 +1151,13 @@ struct WebSearchSettingsSection: View {
     private var placementBinding: Binding<WebSearchPrefs.Placement> {
         Binding(
             get: { WebSearchPrefs.Placement(rawValue: placementRaw) ?? .off },
-            set: { placementRaw = $0.rawValue; NotificationCenter.default.post(name: .webSearchChanged, object: nil) }
+            set: {
+                placementRaw = $0.rawValue
+                if $0 != .off {
+                    UserDefaults.standard.set($0.rawValue, forKey: WebSearchPrefs.lastActivePlacementKey)
+                }
+                NotificationCenter.default.post(name: .webSearchChanged, object: nil)
+            }
         )
     }
 

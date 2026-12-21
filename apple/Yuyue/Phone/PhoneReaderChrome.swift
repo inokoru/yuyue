@@ -969,22 +969,41 @@ struct PhoneReaderChrome: View {
             } label: {
                 VStack(spacing: 1) {
                     Text(model.detail?.summary.title ?? "").font(.yy(size: 13, weight: .semibold)).lineLimit(1)
-                    HStack(spacing: 4) {
-                        Text(whereLine).foregroundStyle(paper.ink2).lineLimit(1)
-                        if !isPodcast {
-                            Text("·").foregroundStyle(paper.ink2.opacity(0.6))
-                            Text("\(pct)%")
-                                .foregroundStyle(accent)
-                                .fontWeight(.semibold)
-                                .contentTransition(.numericText(value: Double(pct)))
-                            Image(systemName: "chevron.down")
-                                .font(.yy(size: 8.5, weight: .semibold))
-                                .foregroundStyle(paper.ink2.opacity(0.65))
-                                .rotationEffect(.degrees(model.progressJumpShown ? 180 : 0))
+                    if let prog = model.translateProgress {
+                        HStack(spacing: 4) {
+                            ProgressView()
+                                .scaleEffect(0.62)
+                                .tint(accent)
+                                .frame(width: 11, height: 11)
+                            Text(
+                                prog.total > 0
+                                    ? String(localized: "正在翻译 \(prog.completed)/\(prog.total)")
+                                    : String(localized: "正在翻译…")
+                            )
+                            .foregroundStyle(accent)
+                            .fontWeight(.medium)
+                            .lineLimit(1)
                         }
+                        .font(.yy(size: 11))
+                        .monospacedDigit()
+                    } else {
+                        HStack(spacing: 4) {
+                            Text(whereLine).foregroundStyle(paper.ink2).lineLimit(1)
+                            if !isPodcast {
+                                Text("·").foregroundStyle(paper.ink2.opacity(0.6))
+                                Text("\(pct)%")
+                                    .foregroundStyle(accent)
+                                    .fontWeight(.semibold)
+                                    .contentTransition(.numericText(value: Double(pct)))
+                                Image(systemName: "chevron.down")
+                                    .font(.yy(size: 8.5, weight: .semibold))
+                                    .foregroundStyle(paper.ink2.opacity(0.65))
+                                    .rotationEffect(.degrees(model.progressJumpShown ? 180 : 0))
+                            }
+                        }
+                        .font(.yy(size: 11))
+                        .monospacedDigit()
                     }
-                    .font(.yy(size: 11))
-                    .monospacedDigit()
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 4)
@@ -997,11 +1016,19 @@ struct PhoneReaderChrome: View {
             HStack(spacing: 0) {
                 ForEach(visibleTopTools) { tool in
                     let visual = toolVisual(for: tool)
+                    let isTranslateBusy = tool == .translate && model.translateProgress != nil
                     Button { runTool(tool) } label: {
-                        readerIcon(visual.symbol)
-                            .foregroundStyle(visual.tint)
-                            .contentTransition(.symbolEffect(.replace))
-                            .animation(YYMotion.quick, value: visual.symbol)
+                        if isTranslateBusy {
+                            ProgressView()
+                                .scaleEffect(0.75)
+                                .tint(visual.tint)
+                                .frame(width: 36, height: 40)
+                        } else {
+                            readerIcon(visual.symbol)
+                                .foregroundStyle(visual.tint)
+                                .contentTransition(.symbolEffect(.replace))
+                                .animation(YYMotion.quick, value: visual.symbol)
+                        }
                     }
                     .buttonStyle(YYPressStyle(scale: 0.92))
                     .accessibilityLabel(visual.label)
@@ -1127,13 +1154,21 @@ struct PhoneReaderChrome: View {
 
     private func readerThumbOrb(_ tool: ReaderTool) -> some View {
         let visual = toolVisual(for: tool)
+        let isTranslateBusy = tool == .translate && model.translateProgress != nil
         return Button { runTool(tool) } label: {
             VStack(spacing: 1) {
-                Image(systemName: visual.symbol)
-                    .font(.yy(size: 16, weight: .medium))
-                    .foregroundStyle(visual.tint)
-                    .contentTransition(.symbolEffect(.replace))
-                    .animation(YYMotion.quick, value: visual.symbol)
+                if isTranslateBusy {
+                    ProgressView()
+                        .scaleEffect(0.72)
+                        .tint(visual.tint)
+                        .frame(width: 20, height: 20)
+                } else {
+                    Image(systemName: visual.symbol)
+                        .font(.yy(size: 16, weight: .medium))
+                        .foregroundStyle(visual.tint)
+                        .contentTransition(.symbolEffect(.replace))
+                        .animation(YYMotion.quick, value: visual.symbol)
+                }
                 Text(tool.shortTitle)
                     .font(.yy(size: 9, weight: .medium))
                     .foregroundStyle(visual.tint)

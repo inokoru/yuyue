@@ -202,8 +202,10 @@ public sealed class MultiTranslateClient
     }
 
     public static bool SupportsNativeBatch(TranslateProviderKind kind) =>
-        kind is TranslateProviderKind.MicrosoftEdge
-            or TranslateProviderKind.TencentTmt
+        // Only true structured-array batch APIs belong here. `MicrosoftEdge` uses Bing Web v3
+        // (`ttranslatev3`), which concatenates lines into a single URL-encoded `text` parameter
+        // with a strict character limit and an LLM backend that may alter line breaks.
+        kind is TranslateProviderKind.TencentTmt
             or TranslateProviderKind.VolcengineMt
             or TranslateProviderKind.DeepLFree;
 
@@ -212,7 +214,8 @@ public sealed class MultiTranslateClient
         TranslateCredentials creds,
         string[] texts,
         string targetLang,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        Func<string?[], Task>? onBatch = null)
     {
         var results = new string?[texts.Length];
         if (texts.Length == 0) return (results, null);
@@ -220,21 +223,42 @@ public sealed class MultiTranslateClient
 
         if (SupportsNativeBatch(provider.Kind))
         {
-            for (int offset = 0; offset < texts.Length; offset += 12)
+            const int maxBatchItems = 12;
+            const int maxBatchChars = 1800;
+            int offset = 0;
+            while (offset < texts.Length)
             {
                 ct.ThrowIfCancellationRequested();
-                var slice = texts.Skip(offset).Take(12).ToArray();
+                int end = offset;
+                int charCount = 0;
+                while (end < texts.Length && end - offset < maxBatchItems)
+                {
+                    int len = texts[end]?.Length ?? 0;
+                    if (end > offset && charCount + len > maxBatchChars) break;
+                    charCount += len;
+                    end++;
+                }
+                var slice = texts[offset..end];
                 var res = await ExecuteAsync(provider, creds, slice, "auto", targetLang, ct);
                 if (res.Ok)
                 {
+                    bool wrote = false;
                     for (int i = 0; i < res.Translations.Length && offset + i < results.Length; i++)
-                        results[offset + i] = res.Translations[i];
+                    {
+                        if (!string.IsNullOrWhiteSpace(res.Translations[i]))
+                        {
+                            results[offset + i] = res.Translations[i];
+                            wrote = true;
+                        }
+                    }
+                    if (wrote && onBatch is not null) await onBatch((string?[])results.Clone());
                 }
                 else
                 {
                     lastErr = res.ErrorMessage;
                     break;
                 }
+                offset = end;
             }
         }
         else
@@ -248,7 +272,7 @@ public sealed class MultiTranslateClient
                 bool anyOk = false;
                 for (int i = 0; i < batch.Length; i++)
                 {
-                    if (batch[i].Ok && batch[i].Translations.Length > 0)
+                    if (batch[i].Ok && batch[i].Translations.Length > 0 && !string.IsNullOrWhiteSpace(batch[i].Translations[0]))
                     {
                         results[offset + i] = batch[i].Translations[0];
                         anyOk = true;
@@ -259,6 +283,7 @@ public sealed class MultiTranslateClient
                     }
                 }
                 if (!anyOk) break;
+                if (onBatch is not null) await onBatch((string?[])results.Clone());
             }
         }
         return (results, lastErr);

@@ -504,7 +504,7 @@ public sealed partial class ReaderPaneView
             int colorRev = _colorLayersRevision;
             bool bubblesOn = _bubblesOn;
             bool isForeign = IsForeignBook();
-            bool markVocab = isForeign && _library.Prefs.ForeignMarkVocab;
+            bool markVocab = (isForeign || _translationsActive) && _library.Prefs.ForeignMarkVocab;
             bool glossEnabled = isForeign && _library.Prefs.ForeignGlossEnabled;
             byte glossLevel = Math.Clamp(_library.Prefs.GlossLevel, (byte)2, (byte)6);
             bool glossVocabOnly = _library.Prefs.GlossVocabOnly;
@@ -578,12 +578,16 @@ public sealed partial class ReaderPaneView
             }
 
             tasks.Add(host.SetMarksAsync(fetched.marks));
+            tasks.Add(PushChapterSummaryToHostAsync(host, section));
             if (colorRev == _colorLayersRevision)
                 tasks.Add(host.SetColorLayersAsync(fetched.colorLayers));
-            tasks.Add(host.SetLookupAsync(isForeign && _library.Prefs.ForeignLookup));
+            tasks.Add(host.SetLookupAsync(
+                on: isForeign && _library.Prefs.ForeignLookup,
+                translate: isForeign && _library.Prefs.ForeignLookup,
+                translationLookup: _library.Prefs.ForeignLookup));
+            tasks.Add(host.SetVocabAsync(markVocab ? (fetched.vocabWords ?? []) : []));
             if (isForeign)
             {
-                tasks.Add(host.SetVocabAsync(fetched.vocabWords ?? []));
                 tasks.Add(host.SetGlossesAsync(fetched.glosses ?? []));
             }
 
@@ -595,19 +599,26 @@ public sealed partial class ReaderPaneView
                 var paragraphs = await host.GetForeignParagraphsAsync();
                 if (paragraphs.Count > 0 && !_disposed)
                 {
+                    string preferred = _library.Prefs.TranslateBilingualEngine;
+                    var providers = _library.GetTranslateProviders().Where(x => x.Enabled).ToArray();
+                    var chosenProvider = providers.FirstOrDefault(x => x.Id == preferred);
+                    bool useChineseMt = UsesChineseMt(providers, chosenProvider, preferred);
+                    bool effectiveBaihua = IsChineseBaihuaMode() && !useChineseMt;
+                    string targetLang = ResolveSectionTargetLang(useChineseMt);
+
                     var cache = await Task.Run(LoadTranslationCache);
                     var cachedItems = new List<(int Last, string Text)>();
                     foreach (var para in paragraphs)
                     {
                         if (string.IsNullOrWhiteSpace(para.text)) continue;
-                        string key = TranslationCacheKey(section, para.last, para.text);
+                        string key = TranslationCacheKey(section, para.last, para.text, effectiveBaihua, targetLang);
                         if (cache.TryGetValue(key, out var cached) && !string.IsNullOrWhiteSpace(cached))
                             cachedItems.Add((para.last, cached));
                     }
                     if (cachedItems.Count > 0 && !_disposed)
                     {
                         CacheSectionTranslationsForCaption(section, cachedItems);
-                        await host.SetTranslationsAsync(cachedItems, _translateOnly);
+                        await host.SetTranslationsAsync(cachedItems, _translateOnly, targetLang);
                     }
                 }
             }
@@ -982,6 +993,13 @@ public sealed partial class ReaderPaneView
                     if (!string.IsNullOrEmpty(msg.Id) && msg.Start is not null && msg.End is not null && !string.IsNullOrWhiteSpace(msg.Text))
                     {
                         ApplyMarkRangeFromReader(msg.Id, msg.Start, msg.End, msg.Text.Trim(), msg.Rect);
+                    }
+                    break;
+
+                case "chapterSummary":
+                    if (!string.IsNullOrWhiteSpace(msg.Action))
+                    {
+                        HandleChapterSummaryWebAction(msg.Action, msg.Section ?? _currentSection);
                     }
                     break;
 
@@ -2171,8 +2189,10 @@ public sealed partial class ReaderPaneView
         if (current is null || tapped is null || currentSection != tappedSection) return false;
         return current.Start.S == tapped.Start.S
             && current.Start.O == tapped.Start.O
+            && current.Start.Tr == tapped.Start.Tr
             && current.End.S == tapped.End.S
-            && current.End.O == tapped.End.O;
+            && current.End.O == tapped.End.O
+            && current.End.Tr == tapped.End.Tr;
     }
 
     internal static WordLookupTapAction ResolveWordLookupTap(
@@ -2661,7 +2681,7 @@ public sealed partial class ReaderPaneView
         _ = _pager.Current.SetLookingAsync(w.Start, w.End);
 
         if (_library.Prefs.ForeignSpeakOnLookup && !string.IsNullOrWhiteSpace(headword))
-            _ = SpeakForeignWordSafeAsync(headword);
+            _ = SpeakForeignWordSafeAsync(headword, w.Lang);
     }
 
     private async Task UpdateWordCountAsync(ReaderWord word, string headword, string source)
@@ -2878,14 +2898,17 @@ public sealed partial class ReaderPaneView
             """;
     }
 
-    private async Task SpeakForeignWordSafeAsync(string word)
+    private async Task SpeakForeignWordSafeAsync(string word, string? languageOverride = null)
     {
         try
         {
+            string lang = !string.IsNullOrWhiteSpace(languageOverride)
+                ? languageOverride.Trim()
+                : (IsForeignBook() ? (_detail.Summary.Language ?? "en") : "en");
             await AudioPlayer.SpeakForeignWordAsync(
                 _library,
                 word,
-                _detail.Summary.Language,
+                lang,
                 onError: msg => DispatcherQueue?.TryEnqueue(() =>
                     ShowReaderAlert(msg, "去设置", () => _ownerWindow.ShowSettings("foreign"), seconds: 6)));
         }
@@ -3260,9 +3283,10 @@ public sealed partial class ReaderPaneView
             ? new ShadowingWordInfo(_activeWordLookup.Phonetic, _activeWordLookup.Summary)
             : null;
         string? ctx = _activeWordMsg?.Sentence;
+        string? lang = _activeWordMsg?.Lang;
         uint sec = _activeWordSection ?? _currentSection;
         DismissOverlays();
-        OpenSelectionShadowing(word, contextSentence: ctx, initialWordInfo: info, forceWord: true, section: sec);
+        OpenSelectionShadowing(word, contextSentence: ctx, initialWordInfo: info, forceWord: true, section: sec, languageOverride: lang);
     }
 
     private void OpenBookShadowingStream()
@@ -3305,12 +3329,15 @@ public sealed partial class ReaderPaneView
         string? contextSentence,
         ShadowingWordInfo? initialWordInfo,
         bool forceWord,
-        uint section)
+        uint section,
+        string? languageOverride = null)
     {
         var (mode, items, fullText) = ShadowingTextSplitter.Classify(rawText, forceWord);
         if (items.Count == 0) return;
         _audio?.Pause();
-        string lang = _detail?.Summary.Language ?? "auto";
+        string lang = !string.IsNullOrWhiteSpace(languageOverride)
+            ? languageOverride.Trim()
+            : (_detail?.Summary.Language ?? "auto");
         string? usableCtx = string.IsNullOrWhiteSpace(contextSentence) || string.Equals(contextSentence.Trim(), fullText, StringComparison.Ordinal)
             ? null
             : contextSentence.Trim();
@@ -3567,7 +3594,7 @@ public sealed partial class ReaderPaneView
     {
         string word = WordHeadwordText.Text;
         if (!string.IsNullOrWhiteSpace(word))
-            await SpeakForeignWordSafeAsync(word);
+            await SpeakForeignWordSafeAsync(word, _activeWordMsg?.Lang);
     }
 
     private void WordSave_Click(object sender, RoutedEventArgs e)
@@ -3756,7 +3783,72 @@ public sealed partial class ReaderPaneView
     }
 
     // ---------- Full-Section Inline Translation (原文 / 双语对照 / 仅译文) ----------
+    private sealed record TranslateProgressState(
+        uint Section,
+        string TargetLabel,
+        string EngineName,
+        int Completed,
+        int Total,
+        string? FallbackFrom);
+
+    private TranslateProgressState? _translateProgress;
+
     private void ToggleTranslate_Click(object sender, RoutedEventArgs e) => ShowTranslateModeFlyout();
+
+    private void UpdateTranslateProgressUi(TranslateProgressState? state)
+    {
+        _translateProgress = state;
+        bool busy = state is not null;
+        TranslateBtnSpinner.IsActive = busy;
+        TranslateBtnSpinner.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+
+        if (state is null)
+        {
+            TranslateBtnLabel.Text = "译";
+            TranslateBtnLabel.FontSize = 13.5;
+            ToolTipService.SetToolTip(TranslateBtn, L10n.T("原文 / 双语对照 / 仅译文（外文译中、文言译白话）"));
+        }
+        else
+        {
+            TranslateBtnLabel.Text = state.Total > 0 ? $"{state.Completed}/{state.Total}" : L10n.T("翻译中");
+            TranslateBtnLabel.FontSize = 11.5;
+
+            string headline;
+            if (!string.IsNullOrEmpty(state.FallbackFrom))
+            {
+                string tpl = L10n.T("改用 %@ 翻译为 %@");
+                int first = tpl.IndexOf("%@", StringComparison.Ordinal);
+                if (first >= 0)
+                {
+                    string step1 = tpl[..first] + state.EngineName + tpl[(first + 2)..];
+                    int second = step1.IndexOf("%@", StringComparison.Ordinal);
+                    headline = second >= 0 ? step1[..second] + state.TargetLabel + step1[(second + 2)..] : step1;
+                }
+                else
+                {
+                    headline = $"{state.EngineName} → {state.TargetLabel}";
+                }
+            }
+            else
+            {
+                headline = L10n.T("正在翻译为 %@").Replace("%@", state.TargetLabel, StringComparison.Ordinal);
+                if (!string.IsNullOrEmpty(state.EngineName))
+                    headline = $"{headline} · {state.EngineName}";
+            }
+
+            ToolTipService.SetToolTip(TranslateBtn, state.Total > 0 ? $"{headline} ({state.Completed}/{state.Total})" : headline);
+        }
+
+        if (CurrentPaperChrome is { } chrome)
+        {
+            bool trHighlight = _translationsActive || busy;
+            var tc = ThemeHelper.TintColors(_library.Prefs.Tint, chrome.IsDark);
+            TranslateBtnLabel.Foreground = ThemeHelper.Brush(trHighlight ? tc.Accent : chrome.Ink2);
+            TranslateBtn.Background = trHighlight
+                ? ThemeHelper.Brush(tc.Soft)
+                : new SolidColorBrush(Colors.Transparent);
+        }
+    }
 
     private string GetTranslationCachePath()
     {
@@ -3782,21 +3874,51 @@ public sealed partial class ReaderPaneView
         && !string.Equals(preferred, "companion_ai", StringComparison.OrdinalIgnoreCase)
         && (chosenProvider is not null || (!_library.Companion.IsConfigured && providers.Length > 0));
 
+    private string GetBookTranslateTargetLang()
+    {
+        if (_library.Prefs.BookTranslateTargets.TryGetValue(_bookId, out var raw))
+        {
+            var trimmed = raw?.Trim();
+            if (!string.IsNullOrEmpty(trimmed)) return trimmed;
+        }
+        return "auto";
+    }
+
+    private (string LangCode, bool ToBaihua, string DefaultLabel, string ActiveLabel, string HeaderTitle) ResolveBilingualTarget(
+        TranslateProviderConfig[] providers,
+        TranslateProviderConfig? chosenProvider,
+        string preferred)
+    {
+        var langs = YuyueCoreMethods.TranslateSupportedLanguages();
+        bool defaultUseChineseMt = UsesChineseMt(providers, chosenProvider, preferred);
+        bool defaultToBaihua = IsChineseBaihuaMode() && !defaultUseChineseMt;
+        string defaultLang = ResolveSectionTargetLang(defaultUseChineseMt);
+        string defaultLabel = defaultToBaihua
+            ? L10n.T("现代白话文")
+            : TranslateUI.ResolveLanguageLabel(defaultLang, langs);
+
+        string rawOverride = GetBookTranslateTargetLang();
+        if (string.Equals(rawOverride, "zh-baihua", StringComparison.OrdinalIgnoreCase))
+        {
+            return ("zh-baihua", true, defaultLabel, L10n.T("现代白话文"), L10n.T("中文书籍 · 书伴 AI 白话译解"));
+        }
+        if (!string.Equals(rawOverride, "auto", StringComparison.OrdinalIgnoreCase))
+        {
+            string label = TranslateUI.ResolveLanguageLabel(rawOverride, langs);
+            string header = (IsForeignBook() ? L10n.T("外文书籍 · 译为 %@") : L10n.T("中文书籍 · 译为 %@")).Replace("%@", label);
+            return (rawOverride, false, defaultLabel, label, header);
+        }
+
+        string defaultHeader = defaultToBaihua
+            ? L10n.T("中文书籍 · 书伴 AI 白话译解")
+            : (IsForeignBook() ? L10n.T("外文书籍 · 译为 %@") : L10n.T("中文书籍 · 译为 %@")).Replace("%@", defaultLabel);
+        return (defaultLang, defaultToBaihua, defaultLabel, defaultLabel, defaultHeader);
+    }
+
     private string ResolveSectionTargetLang(bool useChineseMt = false) =>
         IsForeignBook()
             ? (L10n.IsEnglish ? "en" : (L10n.IsTraditional ? "zh-Hant" : "zh-Hans"))
             : (L10n.IsEnglish ? "en" : (useChineseMt ? ResolveChineseMtTargetLang() : "zh-baihua"));
-
-    private string TranslationCacheKey(uint section, int last, string text)
-    {
-        string preferred = _library.Prefs.TranslateBilingualEngine;
-        var providers = _library.GetTranslateProviders().Where(x => x.Enabled).ToArray();
-        var chosenProvider = providers.FirstOrDefault(x => x.Id == preferred);
-        bool useChineseMt = UsesChineseMt(providers, chosenProvider, preferred);
-        bool effectiveBaihua = IsChineseBaihuaMode() && !useChineseMt;
-        string target = ResolveSectionTargetLang(useChineseMt);
-        return TranslationCacheKey(section, last, text, effectiveBaihua, target);
-    }
 
     private string TranslationCacheKey(uint section, int last, string text, bool effectiveBaihua, string target)
     {
@@ -3837,12 +3959,25 @@ public sealed partial class ReaderPaneView
         string preferred = _library.Prefs.TranslateBilingualEngine;
         var providers = _library.GetTranslateProviders().Where(x => x.Enabled).ToArray();
         var chosenProvider = providers.FirstOrDefault(x => x.Id == preferred);
-        bool useChineseMt = UsesChineseMt(providers, chosenProvider, preferred);
-        bool toBaihua = IsChineseBaihuaMode() && !useChineseMt;
-        string targetLang = ResolveSectionTargetLang(useChineseMt);
+        var resolvedTarget = ResolveBilingualTarget(providers, chosenProvider, preferred);
+        bool toBaihua = resolvedTarget.ToBaihua;
+        string targetLang = resolvedTarget.LangCode;
+        string targetDisplayLabel = resolvedTarget.ActiveLabel;
+        string initialEngine = toBaihua || string.Equals(preferred, "companion_ai", StringComparison.OrdinalIgnoreCase)
+            ? L10n.T("书伴 AI")
+            : (chosenProvider?.Name ?? providers.FirstOrDefault()?.Name ?? L10n.T("书伴 AI"));
 
+        UpdateTranslateProgressUi(new TranslateProgressState(targetSec, targetDisplayLabel, initialEngine, 0, 0, null));
+
+        try
+        {
         var paragraphs = await _pager.Current.GetForeignParagraphsAsync();
-        if (paragraphs.Count == 0 || cts.IsCancellationRequested || _disposed) return;
+        if (cts.IsCancellationRequested || _disposed) return;
+        if (paragraphs.Count == 0)
+        {
+            ShowReaderAlert("当前页暂无可翻译的正文");
+            return;
+        }
 
         var cache = await Task.Run(LoadTranslationCache);
         var results = new List<(int Last, string Text)>();
@@ -3862,12 +3997,26 @@ public sealed partial class ReaderPaneView
         {
             CacheSectionTranslationsForCaption(targetSec, results);
             _pageTurnOverlay.InvalidateSnapshots();
-            await _pager.Current.SetTranslationsAsync(results, _translateOnly);
+            await _pager.Current.SetTranslationsAsync(results, _translateOnly, targetLang);
         }
 
         if (uncached.Count == 0) return;
 
-        bool useHttpFirst = (useChineseMt || !toBaihua)
+        int totalCount = results.Count + uncached.Count;
+        string? failedEngine = null;
+
+        // Prioritize paragraphs at/after the reader's current sentence so the active view receives
+        // translations in the very first batch instead of waiting for the entire chapter.
+        int pivotIdx = uncached.FindIndex(u => u.Last >= _currentSentence);
+        if (pivotIdx > 0)
+        {
+            var reordered = new List<(int Last, string Key, string Text)>(uncached.Count);
+            reordered.AddRange(uncached.Skip(pivotIdx));
+            reordered.AddRange(uncached.Take(pivotIdx));
+            uncached = reordered;
+        }
+
+        bool useHttpFirst = !toBaihua
             && !string.Equals(preferred, "companion_ai", StringComparison.OrdinalIgnoreCase)
             && (chosenProvider is not null || (string.Equals(preferred, "auto", StringComparison.OrdinalIgnoreCase) && providers.Length > 0));
         if (useHttpFirst)
@@ -3875,9 +4024,11 @@ public sealed partial class ReaderPaneView
             var chain = chosenProvider is not null ? [chosenProvider] : providers;
             string? lastErr = null;
             bool anyHttpOk = false;
+            var emittedLasts = new HashSet<int>(results.Select(r => r.Last));
             foreach (var prov in chain)
             {
                 if (cts.IsCancellationRequested || _disposed || !_translationsActive || _currentSection != targetSec) return;
+                UpdateTranslateProgressUi(new TranslateProgressState(targetSec, targetDisplayLabel, prov.Name, results.Count, totalCount, failedEngine));
                 string?[] batchOut;
                 string? err;
                 try
@@ -3887,11 +4038,35 @@ public sealed partial class ReaderPaneView
                         _library.GetTranslateCredentials(prov.Id),
                         uncached.Select(u => u.Text).ToArray(),
                         targetLang,
-                        cts.Token);
+                        cts.Token,
+                        onBatch: async partial =>
+                        {
+                            if (cts.IsCancellationRequested || _disposed || !_translationsActive || _currentSection != targetSec) return;
+                            bool batchWrote = false;
+                            for (int i = 0; i < uncached.Count && i < partial.Length; i++)
+                            {
+                                if (!string.IsNullOrWhiteSpace(partial[i]) && emittedLasts.Add(uncached[i].Last))
+                                {
+                                    cache[uncached[i].Key] = partial[i]!;
+                                    results.Add((uncached[i].Last, partial[i]!));
+                                    anyHttpOk = true;
+                                    batchWrote = true;
+                                }
+                            }
+                            if (batchWrote)
+                            {
+                                UpdateTranslateProgressUi(new TranslateProgressState(targetSec, targetDisplayLabel, prov.Name, results.Count, totalCount, null));
+                                var ordered = results.OrderBy(x => x.Last).ToList();
+                                CacheSectionTranslationsForCaption(targetSec, ordered);
+                                _pageTurnOverlay.InvalidateSnapshots();
+                                await _pager.Current.SetTranslationsAsync(ordered, _translateOnly, targetLang);
+                            }
+                        });
                 }
                 catch (OperationCanceledException) { return; }
                 catch (Exception ex)
                 {
+                    failedEngine = prov.Name;
                     lastErr = UserErrorFormatter.Format(ex, "翻译请求失败，请检查网络后重试");
                     continue;
                 }
@@ -3900,7 +4075,8 @@ public sealed partial class ReaderPaneView
                     if (!string.IsNullOrWhiteSpace(batchOut[i]))
                     {
                         cache[uncached[i].Key] = batchOut[i]!;
-                        results.Add((uncached[i].Last, batchOut[i]!));
+                        if (emittedLasts.Add(uncached[i].Last))
+                            results.Add((uncached[i].Last, batchOut[i]!));
                         anyHttpOk = true;
                     }
                 }
@@ -3909,30 +4085,37 @@ public sealed partial class ReaderPaneView
                     SaveTranslationCache(cache);
                     if (!cts.IsCancellationRequested && !_disposed && _translationsActive && _currentSection == targetSec)
                     {
-                        CacheSectionTranslationsForCaption(targetSec, results);
+                        var ordered = results.OrderBy(x => x.Last).ToList();
+                        CacheSectionTranslationsForCaption(targetSec, ordered);
                         _pageTurnOverlay.InvalidateSnapshots();
-                        await _pager.Current.SetTranslationsAsync(results.OrderBy(x => x.Last), _translateOnly);
+                        await _pager.Current.SetTranslationsAsync(ordered, _translateOnly, targetLang);
                     }
                     return;
                 }
+                failedEngine = prov.Name;
                 lastErr = err;
             }
             if (chosenProvider is not null || !_library.Companion.IsConfigured)
             {
+                string errMsg = string.IsNullOrEmpty(lastErr) ? "翻译暂不可用，请检查网络连接" : $"翻译失败：{lastErr}";
                 await SetTranslateModeAsync("off", persist: true);
-                ShowReaderAlert(string.IsNullOrEmpty(lastErr) ? "翻译暂不可用，请检查网络连接" : $"翻译失败：{lastErr}", "去设置", () => _ownerWindow.ShowSettings("tools/translate"), seconds: 6);
+                ShowReaderAlert(errMsg, "去设置", () => _ownerWindow.ShowSettings("tools/translate"), seconds: 6);
                 return;
             }
         }
 
         if (!_library.Companion.IsConfigured)
         {
+            string errMsg = toBaihua ? "文言译白话需要先在「设置 · 书伴」中配置模型服务" : "请先在「设置 · 工具」中启用翻译引擎或配置书伴";
             await SetTranslateModeAsync("off", persist: true);
-            ShowReaderAlert(toBaihua ? "文言译白话需要先在「设置 · 书伴」中配置模型服务" : "请先在「设置 · 工具」中启用翻译引擎或配置书伴", "去配置", () => _ownerWindow.ShowSettings(toBaihua ? "companion" : "tools/translate"), seconds: 6);
+            ShowReaderAlert(errMsg, "去配置", () => _ownerWindow.ShowSettings(toBaihua ? "companion" : "tools/translate"), seconds: 6);
             return;
         }
 
-        string targetLabel = targetLang == "en" ? "English" : (L10n.IsTraditional ? "繁體中文" : "简体中文");
+        string aiEngineLabel = L10n.T("书伴 AI");
+        UpdateTranslateProgressUi(new TranslateProgressState(targetSec, targetDisplayLabel, aiEngineLabel, results.Count, totalCount, failedEngine));
+
+        string targetLabel = string.IsNullOrEmpty(targetDisplayLabel) ? targetLang : targetDisplayLabel;
         string singlePrompt = toBaihua
             ? "把下面这段原文译为通顺自然的现代简体白话文（若已是明白晓畅的现代汉语，则简明释义或保持通顺直译），只输出译文，不要加任何解释：\n\n"
             : $"请把下面这段原文准确自然地译为{targetLabel}，只输出译文正文，不要加任何解释：\n\n";
@@ -3986,9 +4169,10 @@ public sealed partial class ReaderPaneView
                 SaveTranslationCache(cache);
                 if (!cts.IsCancellationRequested && !_disposed && _translationsActive && _currentSection == targetSec)
                 {
+                    UpdateTranslateProgressUi(new TranslateProgressState(targetSec, targetDisplayLabel, aiEngineLabel, results.Count, totalCount, null));
                     CacheSectionTranslationsForCaption(targetSec, results);
                     _pageTurnOverlay.InvalidateSnapshots();
-                    await _pager.Current.SetTranslationsAsync(results.OrderBy(x => x.Last), _translateOnly);
+                    await _pager.Current.SetTranslationsAsync(results.OrderBy(x => x.Last), _translateOnly, targetLang);
                 }
             }
             catch (OperationCanceledException) { break; }
@@ -4000,6 +4184,14 @@ public sealed partial class ReaderPaneView
                     ShowReaderAlert("翻译暂不可用");
                 }
                 break;
+            }
+        }
+        }
+        finally
+        {
+            if (ReferenceEquals(_translateCts, cts) && !_disposed)
+            {
+                UpdateTranslateProgressUi(null);
             }
         }
     }

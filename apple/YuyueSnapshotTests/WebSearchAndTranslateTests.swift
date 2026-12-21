@@ -16,7 +16,7 @@ struct WebSearchAndTranslateTests {
     }
 
     @Test func multiTranslateStructuredErrorAndBatchSupport() throws {
-        #expect(TranslateHttpClient.supportsNativeBatch(.microsoftEdge))
+        #expect(!TranslateHttpClient.supportsNativeBatch(.microsoftEdge))
         #expect(TranslateHttpClient.supportsNativeBatch(.tencentTmt))
         #expect(TranslateHttpClient.supportsNativeBatch(.volcengineMt))
         #expect(TranslateHttpClient.supportsNativeBatch(.deepLFree))

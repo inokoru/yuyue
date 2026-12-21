@@ -229,4 +229,64 @@ public sealed class DesktopCaptionTests
         Assert.True(DesktopCaptionService.IsBackdropDark(CaptionBackdropPreset.Paper, systemDark: false, textTheme: "light"));
         Assert.False(DesktopCaptionService.IsBackdropDark(CaptionBackdropPreset.Obsidian, systemDark: true, textTheme: "dark"));
     }
+
+    [Fact]
+    public void IslandPresentationSettingsAndSpeedHelpersPreserveAcrossPresets()
+    {
+        var svc = DesktopCaptionService.Shared;
+        var prevParams = svc.Settings.StyleParamsJson;
+        var prevRate = svc.PlaybackRate;
+        var prevSeek = svc.OnSeekLine;
+        try
+        {
+            svc.SetPresentationMode(CaptionPresentationMode.Island);
+            svc.SetIslandShape(CaptionIslandShape.Floating);
+            svc.SetIslandCompact(CaptionIslandCompactMode.Minimal);
+            svc.SetIslandHoverExpand(false);
+            svc.SetIslandMaxDodge(false);
+            Assert.Equal(CaptionPresentationMode.Island, svc.PresentationMode);
+            Assert.Equal(CaptionIslandShape.Floating, svc.IslandShape);
+            Assert.Equal(CaptionIslandCompactMode.Minimal, svc.IslandCompact);
+            Assert.False(svc.IslandHoverExpand);
+            Assert.False(svc.IslandMaxDodge);
+
+            svc.ResetCurrentStyleDefaults();
+            Assert.Equal(CaptionPresentationMode.Island, svc.PresentationMode);
+            Assert.Equal(CaptionIslandShape.Floating, svc.IslandShape);
+            Assert.Equal(CaptionIslandCompactMode.Minimal, svc.IslandCompact);
+
+            svc.ApplyPresetPreservingShell(DesktopCaptionService.Presets[0]);
+            Assert.Equal(CaptionPresentationMode.Island, svc.PresentationMode);
+            Assert.Equal(CaptionIslandCompactMode.Minimal, svc.IslandCompact);
+
+            svc.SetRate(1.0);
+            svc.StepRate(1);
+            Assert.True(DesktopCaptionService.RateMatches(svc.PlaybackRate, 1.2));
+            svc.StepRate(-1);
+            Assert.True(DesktopCaptionService.RateMatches(svc.PlaybackRate, 1.0));
+            svc.NudgeRate(0.1);
+            Assert.Equal(1.1, svc.PlaybackRate, 2);
+            svc.SetRate(3.0);
+            svc.CycleRate();
+            Assert.True(DesktopCaptionService.RateMatches(svc.PlaybackRate, 0.8));
+
+            int? sought = null;
+            svc.OnSeekLine = idx => sought = idx;
+            svc.UpdatePlayback(
+                new CaptionLiveLine(CaptionSourceKind.Book, "b-island", "呐喊", "第一章", "第一句。", LineIndex: 1, TotalLines: 10, RemainingSeconds: 180),
+                durationMs: 2000,
+                elapsedMs: 0,
+                playing: true,
+                rate: 1.2);
+            svc.SeekLine(6);
+            Assert.Equal(6, sought);
+        }
+        finally
+        {
+            svc.EndPlayback();
+            svc.OnSeekLine = prevSeek;
+            svc.SetRate(prevRate);
+            svc.UpdateSettings(s => s with { StyleParamsJson = prevParams });
+        }
+    }
 }

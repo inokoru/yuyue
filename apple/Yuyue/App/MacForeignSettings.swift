@@ -210,6 +210,7 @@ struct ToolsSettings: View {
     @State private var enabledTranslateCount = 0
     @State private var enabledSearchCount = 0
     @State private var langPairText = ""
+    @AppStorage(WebSearchPrefs.placementKey) private var searchPlacementRaw = WebSearchPrefs.Placement.off.rawValue
     private var focus: ToolsFocus { .shared }
 
     var body: some View {
@@ -262,6 +263,7 @@ struct ToolsSettings: View {
         let enabledTranslate = enabledTranslateCount
         let langPair = langPairText
         let enabledSearch = enabledSearchCount
+        let searchOn = (WebSearchPrefs.Placement(rawValue: searchPlacementRaw) ?? .off) != .off
 
         return VStack(alignment: .leading, spacing: 12) {
             SettingsHeading(String(localized: "查译与检索"))
@@ -282,7 +284,11 @@ struct ToolsSettings: View {
                     tint: Color(hex: "#4285F4"),
                     title: String(localized: "搜索引擎"),
                     detail: String(localized: "选词栏品牌圆点快捷搜索，中英文书通用"),
-                    status: WebSearchPrefs.placement == .off ? String(localized: "关") : String(localized: "已开启 \(enabledSearch) 个")
+                    status: searchOn ? String(localized: "已开启 \(enabledSearch) 个") : nil,
+                    toggle: Binding(
+                        get: { searchOn },
+                        set: { WebSearchPrefs.setEnabled($0) }
+                    )
                 ) {
                     withAnimation(YYMotion.standard) { focus.open(.search) }
                 }
@@ -305,42 +311,59 @@ struct ToolsSettings: View {
         tint: Color,
         title: String,
         detail: String,
-        status: String,
+        status: String?,
+        toggle: Binding<Bool>? = nil,
         action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(tint.opacity(0.14))
-                        .frame(width: 30, height: 30)
-                    Image(systemName: symbol)
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(tint)
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.yy(size: 13, weight: .medium))
-                        .foregroundStyle(YYColor.t1)
-                    Text(detail)
-                        .font(.yy(size: 11))
-                        .foregroundStyle(YYColor.t3)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 8)
+        let leadContent = HStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(tint.opacity(0.14))
+                    .frame(width: 30, height: 30)
+                Image(systemName: symbol)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(tint)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.yy(size: 13, weight: .medium))
+                    .foregroundStyle(YYColor.t1)
+                Text(detail)
+                    .font(.yy(size: 11))
+                    .foregroundStyle(YYColor.t3)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            if let status, !status.isEmpty {
                 Text(status)
                     .font(.yy(size: 11).monospacedDigit())
                     .foregroundStyle(YYColor.t3)
                     .lineLimit(1)
+            }
+        }
+        .contentShape(.rect)
+
+        return HStack(spacing: 12) {
+            Button(action: action) {
+                leadContent
+            }
+            .buttonStyle(.plain)
+
+            if let toggle {
+                YYMacSwitchControl(isOn: toggle, label: title, tint: YYTint.standard.fill)
+            }
+
+            Button(action: action) {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(YYColor.t3)
+                    .frame(width: 12, height: 24, alignment: .trailing)
+                    .contentShape(.rect)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .contentShape(.rect)
+            .buttonStyle(.plain)
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
     }
 
     private var translateSubpage: some View {
@@ -417,20 +440,12 @@ struct ToolsSettings: View {
     private var captionSubpage: some View {
         let engine = CaptionEngine.shared
         let _ = engine.stateRevision
-        return VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 10) {
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
                 SquareBackButton(help: String(localized: "回到工具")) {
                     withAnimation(YYMotion.standard) { focus.close() }
                 }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("桌面书词")
-                        .font(.yy(size: 15.5, weight: .semibold))
-                        .foregroundStyle(YYColor.t1)
-                    Text(engine.triggerModeSubtitle)
-                        .font(.yy(size: 11.5))
-                        .foregroundStyle(YYColor.t2)
-                        .lineLimit(1)
-                }
+                CaptionPresentationTabs()
                 Spacer(minLength: 8)
                 HStack(spacing: 8) {
                     Text(engine.settings.enabled ? String(localized: "已开启") : String(localized: "已关闭"))
@@ -444,12 +459,7 @@ struct ToolsSettings: View {
             }
             .padding(.trailing, 6)
 
-            ScrollView {
-                CaptionSettingsSections(isMac: true)
-                    .padding(.bottom, 20)
-            }
-            .scrollBounceBehavior(.basedOnSize)
-            .padding(.trailing, 6)
+            CaptionSettingsSections(isMac: true)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }

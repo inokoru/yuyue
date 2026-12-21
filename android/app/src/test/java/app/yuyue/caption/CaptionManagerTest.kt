@@ -319,4 +319,68 @@ class CaptionManagerTest {
             CaptionManager.updateSettings { it.copy(styleParamsJson = prevParams) }
         }
     }
+
+    @Test
+    fun islandPresentationSettingsAndSpeedHelpersPreserveAcrossPresets() {
+        val prevParams = CaptionManager.settings.styleParamsJson
+        val prevRate = CaptionManager.playbackRate
+        val prevSeek = CaptionManager.onSeekLine
+        try {
+            CaptionManager.setPresentationMode(CaptionPresentationMode.ISLAND)
+            CaptionManager.setIslandShape(CaptionIslandShape.FLOATING)
+            CaptionManager.setIslandCompact(CaptionIslandCompactMode.MINIMAL)
+            CaptionManager.setIslandHoverExpand(false)
+            CaptionManager.setIslandMaxDodge(false)
+            assertEquals(CaptionPresentationMode.ISLAND, CaptionManager.presentationMode)
+            assertEquals(CaptionIslandShape.FLOATING, CaptionManager.islandShape)
+            assertEquals(CaptionIslandCompactMode.MINIMAL, CaptionManager.islandCompact)
+            assertFalse(CaptionManager.islandHoverExpand)
+            assertFalse(CaptionManager.islandMaxDodge)
+
+            CaptionManager.resetCurrentStyleDefaults()
+            assertEquals(CaptionPresentationMode.ISLAND, CaptionManager.presentationMode)
+            assertEquals(CaptionIslandShape.FLOATING, CaptionManager.islandShape)
+            assertEquals(CaptionIslandCompactMode.MINIMAL, CaptionManager.islandCompact)
+
+            CaptionManager.updateSettings(CaptionManager.presets.first().apply)
+            assertEquals(CaptionPresentationMode.ISLAND, CaptionManager.presentationMode)
+            assertEquals(CaptionIslandCompactMode.MINIMAL, CaptionManager.islandCompact)
+
+            CaptionManager.setRate(1.0)
+            CaptionManager.stepRate(1)
+            assertTrue(CaptionManager.rateMatches(CaptionManager.playbackRate, 1.2))
+            CaptionManager.stepRate(-1)
+            assertTrue(CaptionManager.rateMatches(CaptionManager.playbackRate, 1.0))
+            CaptionManager.nudgeRate(0.1)
+            assertEquals(1.1, CaptionManager.playbackRate, 0.01)
+            CaptionManager.setRate(3.0)
+            CaptionManager.cycleRate()
+            assertTrue(CaptionManager.rateMatches(CaptionManager.playbackRate, 0.8))
+
+            var sought: Int? = null
+            CaptionManager.onSeekLine = { sought = it }
+            CaptionManager.updatePlayback(
+                nextLine = CaptionLiveLine(
+                    source = CaptionSourceKind.BOOK,
+                    bookId = "b-island",
+                    bookTitle = "呐喊",
+                    text = "第一句。",
+                    lineIndex = 1,
+                    totalLines = 10,
+                    remainingSeconds = 180,
+                ),
+                durationMs = 2000.0,
+                elapsedMs = 0.0,
+                playing = true,
+                rate = 1.2,
+            )
+            CaptionManager.seekLine(4)
+            assertEquals(4, sought)
+        } finally {
+            CaptionManager.endPlayback()
+            CaptionManager.onSeekLine = prevSeek
+            CaptionManager.setRate(prevRate)
+            CaptionManager.updateSettings { it.copy(styleParamsJson = prevParams) }
+        }
+    }
 }

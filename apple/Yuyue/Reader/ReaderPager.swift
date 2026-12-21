@@ -1492,12 +1492,17 @@ final class ReaderPager: PlatformView {
     /// The word being looked up.
     private var looking: (section: UInt32, start: ReaderMessage.Point, end: ReaderMessage.Point)?
     /// 译: translates whole paragraphs; the answers are kept per section.
-    var translator: ((UInt32, [String]) async -> (texts: [String?], lang: String))?
+    var translator: ((UInt32, [String], @escaping ([String?], String) -> Void) async -> (texts: [String?], lang: String))?
+    var onTranslateStart: ((UInt32) -> Void)?
+    var onTranslateFinish: ((UInt32) -> Void)?
+    var onTranslateEmpty: ((UInt32) -> Void)?
     var onTranslateFailed: (() -> Void)?
     private(set) var translating = false
     private(set) var translationOnly = false
     private var translated: [UInt32: [[String: Any]]] = [:]
     private var inFlight: Set<UInt32> = []
+    private var translateTasks: [UInt32: Task<Void, Never>] = [:]
+    private var translateGeneration: UInt64 = 0
 
     /// 难词注释: the harder words of a section and their meanings, from the core.
     var glosser: ((UInt32) async -> [[String: String]])?
@@ -1603,7 +1608,12 @@ final class ReaderPager: PlatformView {
 
     /// 译 on or off, and whether to hide original source paragraphs (仅译文).
     func setTranslating(_ on: Bool, only: Bool = false) {
-        if on == translating, only == translationOnly { return }
+        if on == translating, only == translationOnly {
+            if on, let current, let section = current.section, translated[section] == nil, !inFlight.contains(section) {
+                translate(current)
+            }
+            return
+        }
         invalidateCurlSnapshots()
         let wasOn = translating
         translating = on
@@ -1621,13 +1631,26 @@ final class ReaderPager: PlatformView {
                 translate(current)
             }
         } else {
+            translateGeneration &+= 1
+            for t in translateTasks.values { t.cancel() }
+            translateTasks.removeAll()
+            inFlight.removeAll()
             for page in slots where page.section != nil { page.call("yy.setTranslations(null)") }
         }
     }
 
+    /// Drops in-memory rendered translations so switching engines or target language re-fetches.
+    func clearTranslations() {
+        translateGeneration &+= 1
+        for t in translateTasks.values { t.cancel() }
+        translateTasks.removeAll()
+        translated.removeAll()
+        inFlight.removeAll()
+    }
+
     private func sendForeign(to page: SectionPage) {
         guard page.section != nil else { return }
-        page.call("yy.setLookup(on)", ["on": lookup])
+        page.call("yy.setLookup(on, tr, trLookup)", ["on": lookup, "tr": lookup, "trLookup": true])
         if !vocab.isEmpty { page.call("yy.setVocab(w)", ["w": vocab]) }
         sendGlosses(to: page)
         sendLooking(to: page)
@@ -1638,29 +1661,77 @@ final class ReaderPager: PlatformView {
 
     private func sendLooking(to page: SectionPage) {
         guard let looking, page.section == looking.section else { return page.call("yy.setLooking(null, null)") }
-        page.call("yy.setLooking(a, b)", ["a": ["s": looking.start.s, "o": looking.start.o], "b": ["s": looking.end.s, "o": looking.end.o]])
+        var a: [String: Any] = ["s": looking.start.s, "o": looking.start.o]
+        var b: [String: Any] = ["s": looking.end.s, "o": looking.end.o]
+        if let tr = looking.start.tr { a["tr"] = tr }
+        if let tr = looking.end.tr { b["tr"] = tr }
+        page.call("yy.setLooking(a, b)", ["a": a, "b": b])
     }
 
     private func translate(_ page: SectionPage) {
         guard let section = page.section else { return }
-        if let done = translated[section] { return page.call("yy.setTranslations(t, o)", ["t": done, "o": translationOnly]) }
+        if let done = translated[section] {
+            page.call("yy.setTranslations(t, o)", ["t": done, "o": translationOnly])
+            onTranslateFinish?(section)
+            return
+        }
         guard !inFlight.contains(section) else { return }
         inFlight.insert(section)
-        Task {
-            defer { inFlight.remove(section) }
-            guard let translator, let list = await page.ask("yy.paragraphs()") as? [[String: Any]], !list.isEmpty else { return }
-            let texts = list.map { $0["text"] as? String ?? "" }
-            let (out, lang) = await translator(section, texts)
-            var items: [[String: Any]] = []
-            for (p, t) in zip(list, out) {
-                if let t, !t.isEmpty, let last = p["last"] { items.append(["last": last, "text": t, "lang": lang]) }
+        onTranslateStart?(section)
+        let gen = translateGeneration
+        let anchorSentence = (position?.section == section) ? Int(position?.sentence ?? 0) : 0
+        translateTasks[section]?.cancel()
+        translateTasks[section] = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if self.translateGeneration == gen {
+                    self.inFlight.remove(section)
+                    self.translateTasks.removeValue(forKey: section)
+                    self.onTranslateFinish?(section)
+                }
             }
-            guard !items.isEmpty else {
-                if translating, page === current { onTranslateFailed?() }
+            guard let translator = self.translator,
+                  let list = await page.ask("yy.paragraphs()") as? [[String: Any]] else { return }
+            guard self.translateGeneration == gen, !Task.isCancelled else { return }
+            guard !list.isEmpty else {
+                if self.translating, page === self.current { self.onTranslateEmpty?(section) }
                 return
             }
-            translated[section] = items
-            if translating, page.section == section { page.call("yy.setTranslations(t, o)", ["t": items, "o": translationOnly]) }
+
+            // Prioritize paragraphs at/after the reader's current visible sentence so the active page
+            // receives translations in the very first batch instead of waiting for earlier pages.
+            let pivot = list.firstIndex { (($0["last"] as? NSNumber)?.intValue ?? 0) >= anchorSentence } ?? 0
+            let orderedIndices = Array(pivot ..< list.count) + Array(0 ..< pivot)
+            let orderedTexts = orderedIndices.map { list[$0]["text"] as? String ?? "" }
+
+            func buildItems(_ outputs: [String?], lang: String) -> [[String: Any]] {
+                var byOrigIdx: [(Int, [String: Any])] = []
+                byOrigIdx.reserveCapacity(orderedIndices.count)
+                for (ordPos, origIdx) in orderedIndices.enumerated() where ordPos < outputs.count {
+                    if let t = outputs[ordPos], !t.isEmpty, let last = list[origIdx]["last"] {
+                        byOrigIdx.append((origIdx, ["last": last, "text": t, "lang": lang]))
+                    }
+                }
+                byOrigIdx.sort { $0.0 < $1.0 }
+                return byOrigIdx.map(\.1)
+            }
+
+            let (out, lang) = await translator(section, orderedTexts) { [weak self] partial, partialLang in
+                guard let self, self.translateGeneration == gen, self.translating, page.section == section else { return }
+                let partialItems = buildItems(partial, lang: partialLang)
+                guard !partialItems.isEmpty else { return }
+                page.call("yy.setTranslations(t, o)", ["t": partialItems, "o": self.translationOnly])
+            }
+            guard self.translateGeneration == gen, !Task.isCancelled else { return }
+            let items = buildItems(out, lang: lang)
+            guard !items.isEmpty else {
+                if self.translating, page === self.current { self.onTranslateFailed?() }
+                return
+            }
+            self.translated[section] = items
+            if self.translating, page.section == section {
+                page.call("yy.setTranslations(t, o)", ["t": items, "o": self.translationOnly])
+            }
         }
     }
 

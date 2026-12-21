@@ -213,4 +213,64 @@ struct ReaderBridgeContractTests {
         )
         #expect(synced == .init(tone: .ok, label: "已同步 · 刚刚", canSyncNow: true))
     }
+
+    @MainActor
+    @Test func `WordLookup tapAction supports translated English words on Chinese books`() throws {
+        let json = """
+        {
+          "type": "tap",
+          "x": 148,
+          "y": 296,
+          "width": 393,
+          "height": 852,
+          "sentence": null,
+          "link": null,
+          "mark": null,
+          "word": {
+            "text": "cultivator",
+            "start": { "s": 0, "o": 29, "tr": 2 },
+            "end": { "s": 0, "o": 39, "tr": 2 },
+            "sentence": "The young cultivator gazed across the misty valley!",
+            "rect": { "x": 118, "y": 286, "width": 64, "height": 18 },
+            "lang": "en"
+          }
+        }
+        """
+        let msg = try JSONDecoder().decode(ReaderMessage.self, from: Data(json.utf8))
+        let trWord = try #require(msg.word)
+        #expect(trWord.isTranslation)
+        #expect(trWord.start == .init(s: 0, o: 29, tr: 2))
+        #expect(trWord.lang == "en")
+
+        let rect = ReaderMessage.Rect(x: 118, y: 286, width: 64, height: 18)
+        let secondTrWord = ReaderMessage.Word(
+            text: "valley",
+            start: .init(s: 0, o: 56, tr: 2),
+            end: .init(s: 0, o: 62, tr: 2),
+            sentence: "The young cultivator gazed across the misty valley!",
+            rect: rect,
+            lang: "en"
+        )
+        let plainWord = ReaderMessage.Word(
+            text: "VIP",
+            start: .init(s: 0, o: 29),
+            end: .init(s: 0, o: 32),
+            sentence: "VIP 章节",
+            rect: rect
+        )
+        let openTrLookup = WordLookup(
+            word: trWord.text,
+            section: 1,
+            start: trWord.start,
+            end: trWord.end,
+            context: trWord.sentence,
+            rect: CGRect(x: rect.x, y: rect.y, width: rect.width, height: rect.height),
+            lang: trWord.lang
+        )
+
+        #expect(WordLookup.tapAction(current: nil, section: 1, tappedWord: trWord, isForeign: false, hasLink: false, hasMark: false) == .lookUp)
+        #expect(WordLookup.tapAction(current: openTrLookup, section: 1, tappedWord: secondTrWord, isForeign: false, hasLink: false, hasMark: false) == .lookUp)
+        #expect(WordLookup.tapAction(current: openTrLookup, section: 1, tappedWord: trWord, isForeign: false, hasLink: false, hasMark: false) == .dismiss)
+        #expect(WordLookup.tapAction(current: nil, section: 1, tappedWord: plainWord, isForeign: false, hasLink: false, hasMark: false) == .dismiss)
+    }
 }

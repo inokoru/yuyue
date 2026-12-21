@@ -80,6 +80,24 @@
       }
     },
     {
+      "type": "tap",
+      "x": 148.0,
+      "y": 296.0,
+      "width": 393,
+      "height": 852,
+      "sentence": null,
+      "link": null,
+      "mark": null,
+      "word": {
+        "text": "cultivator",
+        "start": { "s": 0, "o": 29, "tr": 2 },
+        "end": { "s": 0, "o": 39, "tr": 2 },
+        "sentence": "The young cultivator gazed across the misty valley!",
+        "rect": { "x": 118.0, "y": 286.0, "width": 64.0, "height": 18.0 },
+        "lang": "en"
+      }
+    },
+    {
       "type": "doubleTap",
       "sentence": 3,
       "x": 200.0,
