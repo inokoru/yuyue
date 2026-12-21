@@ -103,6 +103,9 @@ struct Header {
     parts: SnapshotParts,
     counts: SnapshotCounts,
     ops: Vec<Op>,
+    /// Device-local reader font sizes included in manual `.yuyue` backups (never synced via CRDT).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    local_font_sizes: BTreeMap<String, f64>,
 }
 
 /// Kinds of register, by the start of their entity's name, and the part each belongs to.
@@ -545,14 +548,36 @@ impl YuyueCore {
         counts.data_bytes = serde_json::to_vec(&ops)?.len() as u64;
         let books = if parts.files { self.live_books()? } else { Vec::new() };
         counts.file_bytes = books.iter().map(|id| book_file_bytes(&self.books_dir.join(id))).sum();
-        let (device, device_name, platform) = {
+        let (device, device_name, platform, local_font_sizes) = {
             let store = self.read_store()?;
             let me = self.device_id.clone();
             let text = |f: &str| store.get(&format!("device/{me}"), f).ok().flatten().and_then(|v| v.as_str().map(str::to_string));
             let (name, platform) = (text("name").unwrap_or_default(), text("platform").unwrap_or_default());
-            (me, name, platform)
+            let mut font_sizes = BTreeMap::new();
+            if parts.settings {
+                for (key, value) in store.local_prefix(crate::api::LOCAL_FONT_SIZE_SETTINGS_PREFIX)? {
+                    if let (Some(entity), Some(fs)) = (
+                        key.strip_prefix(crate::api::LOCAL_FONT_SIZE_PREFIX),
+                        value.as_f64().filter(|fs| fs.is_finite() && *fs > 0.0),
+                    ) {
+                        font_sizes.insert(entity.to_string(), fs);
+                    }
+                }
+            }
+            (me, name, platform, font_sizes)
         };
-        let header = Header { format: FORMAT.into(), version: 1, device, device_name, platform, made_at: now_ms(), parts, counts, ops };
+        let header = Header {
+            format: FORMAT.into(),
+            version: 1,
+            device,
+            device_name,
+            platform,
+            made_at: now_ms(),
+            parts,
+            counts,
+            ops,
+            local_font_sizes,
+        };
 
         // Written beside the target and moved into place, so a half-written file is never taken for one.
         let target = PathBuf::from(&path);
@@ -785,8 +810,46 @@ impl YuyueCore {
         let local = self.read_store()?.export(&Version::new())?.ops;
         let writes = plan(&local, &header.ops, &header.parts, replace);
         let borrowed: Vec<(&str, &str, Value)> = writes.iter().map(|(e, f, v)| (e.as_str(), f.as_str(), v.clone())).collect();
-        if !borrowed.is_empty() {
-            lock(&self.store).set_many(&borrowed)?;
+        let mut changed = writes.len() as u32;
+        {
+            let mut store = lock(&self.store);
+            if !borrowed.is_empty() {
+                store.set_many(&borrowed)?;
+            }
+            if header.parts.settings {
+                let mut restored_font_sizes = header.local_font_sizes.clone();
+                if restored_font_sizes.is_empty() {
+                    // Legacy snapshots (created before per-device font sizes) stored `fontSize` in CRDT ops.
+                    let snap_state = state_of(&header.ops);
+                    for (entity, fields) in snap_state {
+                        if entity == "settings/reader" || entity.starts_with("settings/book/") {
+                            if let Some(fs) = fields
+                                .get("fontSize")
+                                .and_then(Value::as_f64)
+                                .filter(|fs| fs.is_finite() && *fs > 0.0)
+                            {
+                                restored_font_sizes.insert(entity, fs);
+                            }
+                        }
+                    }
+                }
+                if replace {
+                    store.local_delete_prefix(crate::api::LOCAL_FONT_SIZE_SETTINGS_PREFIX)?;
+                }
+                for (entity, fs) in restored_font_sizes {
+                    if !fs.is_finite() || fs <= 0.0 {
+                        continue;
+                    }
+                    let key = crate::api::local_font_size_key(&entity);
+                    let existing = store.local_get(&key)?.and_then(|v| v.as_f64());
+                    if replace || existing.is_none() {
+                        if existing.map_or(true, |cur| (cur - fs).abs() > 1e-6) {
+                            store.local_set(&key, &serde_json::json!(fs))?;
+                            changed += 1;
+                        }
+                    }
+                }
+            }
         }
         lock(&self.manifests).clear();
         lock(&self.descriptions_cache).clear();
@@ -795,7 +858,7 @@ impl YuyueCore {
         self.forget_all_drama();
         self.companion.clear_caches();
         self.companion.revalidate_active_turns_after_sync(self);
-        Ok(writes.len() as u32)
+        Ok(changed)
     }
 }
 

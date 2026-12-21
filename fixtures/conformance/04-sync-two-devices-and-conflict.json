@@ -17,7 +17,7 @@
       "expect": { "same_id_as": "book" }
     },
     { "op": "set_reader_settings", "device": "a", "paper": "dark" },
-    { "op": "set_reader_settings", "device": "b", "font_size": 22.0 },
+    { "op": "set_reader_settings", "device": "b", "font": "serif", "font_size": 22.0 },
     {
       "op": "add_mark",
       "device": "a",
@@ -34,8 +34,8 @@
     },
     { "op": "sync", "from": "a", "to": "b", "min_changed": 1 },
     { "op": "sync", "from": "b", "to": "a", "min_changed": 1 },
-    { "op": "assert_reader_settings", "device": "a", "paper": "dark", "font_size": 22.0 },
-    { "op": "assert_reader_settings", "device": "b", "paper": "dark", "font_size": 22.0 },
+    { "op": "assert_reader_settings", "device": "a", "paper": "dark", "font": "serif", "font_size": 18.0 },
+    { "op": "assert_reader_settings", "device": "b", "paper": "dark", "font": "serif", "font_size": 22.0 },
     { "op": "sync", "from": "a", "to": "b", "exact_changed": 0 },
     { "op": "set_mark_note", "device": "a", "book": "book", "mark": "m1", "note": "甲的想法" },
     { "op": "sleep_ms", "ms": 5 },

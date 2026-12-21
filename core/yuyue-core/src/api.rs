@@ -477,6 +477,7 @@ impl YuyueCore {
         book::cleanup_and_prune_library(&books_dir);
         let db_path = dir.join("library.db");
         let mut store = Store::open(&db_path)?;
+        migrate_local_font_sizes(&mut store)?;
         let device_id = store.device().to_string();
         let rules_gen = store.rules_gen_atomic();
         let color_rules_gen = store.color_rules_gen_atomic();
@@ -1162,7 +1163,10 @@ impl YuyueCore {
         lock(&self.store).set(&entity, "own", json!(settings.is_some()))?;
         match settings {
             Some(s) => self.set_settings_at(&entity, s),
-            None => Ok(()),
+            None => {
+                lock(&self.store).local_delete(&local_font_size_key(&entity))?;
+                Ok(())
+            }
         }
     }
 }
@@ -1213,7 +1217,8 @@ impl YuyueCore {
     }
 
     fn settings_at(&self, entity: &str) -> Result<ReaderSettings> {
-        let fields = self.read_store()?.fields(entity)?;
+        let store = self.read_store()?;
+        let fields = store.fields(entity)?;
         let d = ReaderSettings::default();
         let get = |k: &str| fields.get(k).cloned().unwrap_or(Value::Null);
         let opt_f64 = |k: &str, default: Option<f64>| match fields.get(k) {
@@ -1224,6 +1229,23 @@ impl YuyueCore {
             Some(v) => v.as_bool(),
             None => default,
         };
+        let font_size = store
+            .local_get(&local_font_size_key(entity))?
+            .and_then(|v| v.as_f64())
+            .filter(|fs| fs.is_finite() && *fs > 0.0)
+            .or_else(|| {
+                if entity != "settings/reader" {
+                    store
+                        .local_get(&local_font_size_key("settings/reader"))
+                        .ok()
+                        .flatten()
+                        .and_then(|v| v.as_f64())
+                        .filter(|fs| fs.is_finite() && *fs > 0.0)
+                } else {
+                    None
+                }
+            })
+            .unwrap_or(d.font_size);
         Ok(ReaderSettings {
             paper: serde_json::from_value(get("paper")).unwrap_or(d.paper),
             mode: serde_json::from_value(get("mode")).unwrap_or(d.mode),
@@ -1231,7 +1253,7 @@ impl YuyueCore {
                 Some(v) => serde_json::from_value(v.clone()).unwrap_or(None),
                 None => d.font,
             },
-            font_size: get("fontSize").as_f64().unwrap_or(d.font_size),
+            font_size,
             line_height: opt_f64("lineHeight", d.line_height),
             paragraph_spacing: opt_f64("paragraphSpacing", d.paragraph_spacing),
             justify: opt_bool("justify", d.justify),
@@ -1278,7 +1300,8 @@ impl YuyueCore {
         put("paper", s.paper != current.paper, json!(s.paper));
         put("mode", s.mode != current.mode, json!(s.mode));
         put("font", s.font != current.font, json!(s.font));
-        put("fontSize", s.font_size != current.font_size, json!(s.font_size));
+        // `fontSize` is strictly device-local (stored in `local_kv`) so phones, tablets, and desktops
+        // keep screen-appropriate font sizes without overwriting each other over sync.
         put("lineHeight", s.line_height != current.line_height, json!(s.line_height));
         put("paragraphSpacing", s.paragraph_spacing != current.paragraph_spacing, json!(s.paragraph_spacing));
         put("justify", s.justify != current.justify, json!(s.justify));
@@ -1292,11 +1315,57 @@ impl YuyueCore {
         put("fontWeight", s.font_weight != current.font_weight, json!(s.font_weight));
         put("insets", s.insets != current.insets, json!(s.insets));
         put("writing", s.writing != current.writing, json!(s.writing));
-        if !fields.is_empty() {
-            lock(&self.store).set_fields(entity, &fields)?;
+        let font_size_changed = (s.font_size - current.font_size).abs() > 1e-6;
+        let need_book_local = entity != "settings/reader"
+            && self.read_store()?.local_get(&local_font_size_key(entity))?.is_none();
+        if !fields.is_empty() || font_size_changed || need_book_local {
+            let mut store = lock(&self.store);
+            if !fields.is_empty() {
+                store.set_fields(entity, &fields)?;
+            }
+            if (font_size_changed || need_book_local) && s.font_size.is_finite() && s.font_size > 0.0 {
+                store.local_set(&local_font_size_key(entity), &json!(s.font_size))?;
+            }
         }
         Ok(())
     }
+}
+
+pub(crate) const LOCAL_FONT_SIZE_PREFIX: &str = "local-font-size/";
+pub(crate) const LOCAL_FONT_SIZE_SETTINGS_PREFIX: &str = "local-font-size/settings/";
+const LOCAL_FONT_SIZE_MIGRATED_KEY: &str = "local-font-size/migrated";
+
+pub(crate) fn local_font_size_key(entity: &str) -> String {
+    format!("{LOCAL_FONT_SIZE_PREFIX}{entity}")
+}
+
+/// One-time migration on library open: copies any pre-existing synced `fontSize` registers into
+/// strictly device-local `local_kv` so upgrading devices preserve their current font size while
+/// preventing future remote syncs (including from older app versions) from overwriting it.
+fn migrate_local_font_sizes(store: &mut Store) -> Result<()> {
+    if store.local_get(LOCAL_FONT_SIZE_MIGRATED_KEY)?.is_some() {
+        return Ok(());
+    }
+    if let Some(fs) = store
+        .get("settings/reader", "fontSize")?
+        .and_then(|v| v.as_f64())
+        .filter(|fs| fs.is_finite() && *fs > 0.0)
+    {
+        store.local_set(&local_font_size_key("settings/reader"), &json!(fs))?;
+    }
+    for (entity, fields) in store.entities("settings/book/")? {
+        if fields.get("own") == Some(&json!(true)) {
+            if let Some(fs) = fields
+                .get("fontSize")
+                .and_then(Value::as_f64)
+                .filter(|fs| fs.is_finite() && *fs > 0.0)
+            {
+                store.local_set(&local_font_size_key(&entity), &json!(fs))?;
+            }
+        }
+    }
+    store.local_set(LOCAL_FONT_SIZE_MIGRATED_KEY, &json!(true))?;
+    Ok(())
 }
 
 #[uniffi::export]
@@ -2326,8 +2395,10 @@ mod tests {
         a.save_progress(book.id.clone(), Position { section: 1, sentence: 2 }).unwrap();
         let mut s = a.reader_settings().unwrap();
         s.paper = Paper::Dark;
+        s.font_size = 16.0;
         a.set_reader_settings(s).unwrap();
         let mut s = b.reader_settings().unwrap();
+        s.font = Some(Font::Serif);
         s.font_size = 22.0;
         b.set_reader_settings(s).unwrap();
 
@@ -2337,11 +2408,11 @@ mod tests {
         };
         assert!(exchange(&a, &b) > 0);
         exchange(&b, &a);
-        // Different settings changed on each device: both survive.
-        for core in [&a, &b] {
-            let s = core.reader_settings().unwrap();
-            assert_eq!((s.paper, s.font_size), (Paper::Dark, 22.0));
-        }
+        // Shared settings merge across devices while each device keeps its own font size.
+        let sa = a.reader_settings().unwrap();
+        let sb = b.reader_settings().unwrap();
+        assert_eq!((sa.paper, sa.font, sa.font_size), (Paper::Dark, Some(Font::Serif), 16.0));
+        assert_eq!((sb.paper, sb.font, sb.font_size), (Paper::Dark, Some(Font::Serif), 22.0));
         let latest = b.latest_progress(book.id.clone()).unwrap().unwrap();
         assert_eq!((latest.position.section, latest.device_name.as_deref(), latest.this_device), (1, Some("iPhone"), false));
         assert!(b.progress(book.id.clone()).unwrap().is_none());
@@ -2354,6 +2425,70 @@ mod tests {
         assert_eq!(b.import_changes(everything).unwrap(), 0);
         std::fs::remove_dir_all(&da).unwrap();
         std::fs::remove_dir_all(&db).unwrap();
+    }
+
+    #[test]
+    fn font_size_stays_device_local_across_global_book_and_legacy_sync() {
+        let (da, db) = (temp("fs-local-a"), temp("fs-local-b"));
+        let a = YuyueCore::open(da.clone(), "iPhone".into(), "ios".into()).unwrap();
+        let b = YuyueCore::open(db.clone(), "Mac".into(), "macos".into()).unwrap();
+        let book = a.import_book(fixture("edge-cases.epub")).unwrap();
+        b.import_book(fixture("edge-cases.epub")).unwrap();
+
+        let exchange = |from: &YuyueCore, to: &YuyueCore| {
+            let changes = from.export_changes(to.sync_version().unwrap()).unwrap();
+            to.import_changes(changes).unwrap()
+        };
+
+        // 1. Global font size is never exported or overwritten over sync.
+        let mut sa = a.reader_settings().unwrap();
+        sa.font_size = 15.0;
+        a.set_reader_settings(sa).unwrap();
+        let mut sb = b.reader_settings().unwrap();
+        sb.font_size = 24.0;
+        b.set_reader_settings(sb).unwrap();
+        exchange(&a, &b);
+        exchange(&b, &a);
+        assert_eq!(a.reader_settings().unwrap().font_size, 15.0);
+        assert_eq!(b.reader_settings().unwrap().font_size, 24.0);
+
+        // 2. Per-book settings share paper/font while keeping font size per device
+        //    (un-customized peers fall back to their own global font size).
+        let mut own_a = a.reader_settings().unwrap();
+        own_a.paper = Paper::Sage;
+        own_a.font_size = 13.5;
+        a.set_book_reader_settings(book.id.clone(), Some(own_a)).unwrap();
+        exchange(&a, &b);
+        let own_b = b.book_reader_settings(book.id.clone()).unwrap().unwrap();
+        assert_eq!(own_b.paper, Paper::Sage);
+        assert_eq!(own_b.font_size, 24.0);
+
+        // Customizing per-book font size on Mac does not overwrite iPhone's per-book font size.
+        let mut own_b_edit = own_b;
+        own_b_edit.font_size = 27.0;
+        b.set_book_reader_settings(book.id.clone(), Some(own_b_edit)).unwrap();
+        exchange(&b, &a);
+        assert_eq!(a.book_reader_settings(book.id.clone()).unwrap().unwrap().font_size, 13.5);
+        assert_eq!(b.book_reader_settings(book.id.clone()).unwrap().unwrap().font_size, 27.0);
+
+        // 3. Clearing per-book settings also clears that device's local per-book font size.
+        b.set_book_reader_settings(book.id.clone(), None).unwrap();
+        assert!(b.book_reader_settings(book.id.clone()).unwrap().is_none());
+
+        // 4. Even a legacy remote CRDT op writing `settings/reader · fontSize` cannot overwrite a
+        //    new-version device's font size.
+        let dc = temp("fs-local-c");
+        let c = YuyueCore::open(dc.clone(), "iPad".into(), "ios".into()).unwrap();
+        assert_eq!(c.reader_settings().unwrap().font_size, ReaderSettings::default().font_size);
+        let mut legacy = Store::in_memory("legacy-mac", Box::new(|| 9_999_999_999_999)).unwrap();
+        legacy.set("settings/reader", "fontSize", json!(30.0)).unwrap();
+        let legacy_delta = serde_json::to_string(&legacy.export(&Default::default()).unwrap()).unwrap();
+        c.import_changes(legacy_delta).unwrap();
+        assert_eq!(c.reader_settings().unwrap().font_size, ReaderSettings::default().font_size);
+
+        std::fs::remove_dir_all(&da).unwrap();
+        std::fs::remove_dir_all(&db).unwrap();
+        std::fs::remove_dir_all(&dc).unwrap();
     }
 
     #[test]

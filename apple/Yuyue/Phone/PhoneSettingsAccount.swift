@@ -58,7 +58,9 @@ struct PhoneSync: View {
             YYGroup {
                 included(String(localized: "进度和书签"), .reading)
                 included(String(localized: "笔记和生词"), .notes)
-                included(String(localized: "设置和替换规则"), .settings)
+                described(String(localized: "设置和替换规则"), String(localized: "字号按设备独立保存")) {
+                    YYSwitch(isOn: Binding(get: { sync.includes(.settings) }, set: { sync.include(.settings, $0) }), label: String(localized: "设置和替换规则"))
+                }
                 described(
                     String(localized: "书文件"),
                     sync.syncsFilesOnCellular

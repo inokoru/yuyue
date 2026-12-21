@@ -163,7 +163,7 @@ struct SyncSettings: View {
             SettingsCard {
                 SettingsRow(String(localized: "进度和书签"), compact: true) { included(.reading) }
                 SettingsRow(String(localized: "笔记和生词"), compact: true) { included(.notes) }
-                SettingsRow(String(localized: "设置和替换规则"), compact: true) { included(.settings) }
+                SettingsRow(String(localized: "设置和替换规则"), detail: String(localized: "字号按设备独立保存"), compact: true) { included(.settings) }
                 SettingsRow(String(localized: "书文件"), detail: filesDetail, compact: true) {
                     SettingsSwitch(isOn: Binding(get: { sync.syncsFiles }, set: { sync.syncFiles($0) }))
                 }

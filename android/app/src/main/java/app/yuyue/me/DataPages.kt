@@ -204,7 +204,7 @@ fun SyncPage(sync: Sync) {
         YYGroup {
             row { DetailSwitch(t("进度和书签"), null, sync.includes(SyncPart.READING)) { sync.include(SyncPart.READING, it) } }
             row { DetailSwitch(t("笔记和生词"), null, sync.includes(SyncPart.NOTES)) { sync.include(SyncPart.NOTES, it) } }
-            row { DetailSwitch(t("设置和替换规则"), null, sync.includes(SyncPart.SETTINGS)) { sync.include(SyncPart.SETTINGS, it) } }
+            row { DetailSwitch(t("设置和替换规则"), t("字号按设备独立保存"), sync.includes(SyncPart.SETTINGS)) { sync.include(SyncPart.SETTINGS, it) } }
             row {
                 DetailSwitch(
                     t("书籍文件"),

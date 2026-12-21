@@ -2028,7 +2028,7 @@ public sealed partial class SettingsView
             }
             partsExp.AddKeyValueRow("进度和书签", "每本书读到的位置、读过状态与阅读时长", MakePartSw(_library.Prefs.SyncReading, v => _library.Prefs.SyncReading = v));
             partsExp.AddKeyValueRow("笔记和生词", "划线、想法、合集与生词本", MakePartSw(_library.Prefs.SyncNotes, v => _library.Prefs.SyncNotes = v));
-            partsExp.AddKeyValueRow("设置和替换规则", "自定义纸张、排版偏好与替换规则", MakePartSw(_library.Prefs.SyncSettings, v => _library.Prefs.SyncSettings = v));
+            partsExp.AddKeyValueRow("设置和替换规则", "自定义纸张、排版偏好与替换规则（字号按设备独立保存）", MakePartSw(_library.Prefs.SyncSettings, v => _library.Prefs.SyncSettings = v));
             partsExp.AddKeyValueRow("书文件", "EPUB / PDF / TXT 原文件", MakePartSw(_library.Prefs.SyncFiles, v => _library.Prefs.SyncFiles = v));
             partsExp.AddKeyValueRow("有声书录音", "音频体积较大，网盘空间充足时再开", MakePartSw(_library.Prefs.SyncRecordings, v => _library.Prefs.SyncRecordings = v));
             PageBodyStack.Children.Add(partsExp);

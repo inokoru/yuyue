@@ -449,6 +449,7 @@
   "夜间纸色": "Night paper",
   "如需回复，可发邮件至": "Need a reply? Email",
   "始终使用轻量 SenseVoice（粤语推荐，约 230 MB）": "Always use lightweight SenseVoice (~230 MB, recommended for Cantonese)",
+  "字号按设备独立保存": "Font size stays per device",
   "字幕中…": "Transcribing…",
   "字幕文件为空或无法读取": "Subtitle file is empty or unreadable",
   "字幕文件无法导入，请确认格式为 SRT、VTT、LRC 或 JSON": "Unable to import subtitle file. Please make sure it is in SRT, VTT, LRC, or JSON format.",
