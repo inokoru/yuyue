@@ -9,6 +9,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import app.yuyue.design.YYFont
 import app.yuyue.library.Library
 import app.yuyue.t
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -580,6 +581,7 @@ class SectionPage(context: Context, private val core: YuyueCore, private val boo
                 }
             }
             html = html.replaceFirst("<html ", "<html $htmlAttrs")
+            html = SystemSans.inject(html, SystemSans.css(YYFont.Sans.css))
             return WebResourceResponse("text/html", "utf-8", ByteArrayInputStream(html.toByteArray())).noStore()
         }
 
