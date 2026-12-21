@@ -55,11 +55,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -99,12 +105,39 @@ fun ColorRuleStyle.cssName(): String = when (this) {
     ColorRuleStyle.TEXT -> "text"
     ColorRuleStyle.TINT -> "tint"
     ColorRuleStyle.UNDERLINE -> "underline"
+    ColorRuleStyle.WAVE -> "wave"
 }
 
 fun ColorRuleStyle.title(): String = when (this) {
     ColorRuleStyle.TEXT -> t("纯变色")
     ColorRuleStyle.TINT -> t("淡底色")
     ColorRuleStyle.UNDERLINE -> t("细下划线")
+    ColorRuleStyle.WAVE -> t("波浪线")
+}
+
+private fun DrawScope.drawFineWave(left: Float, right: Float, y: Float, color: Color) {
+    if (right - left <= 1f) return
+    val period = 10.dp.toPx()
+    val half = period * 0.5f
+    val amp = 1.25.dp.toPx()
+    val path = Path().apply {
+        moveTo(left, y)
+        var x = left
+        var up = true
+        while (x < right) {
+            val nextX = minOf(x + half, right)
+            val ctrlX = x + half * 0.5f
+            val ctrlY = if (up) y - amp else y + amp
+            quadraticTo(ctrlX, ctrlY, nextX, y)
+            x += half
+            up = !up
+        }
+    }
+    drawPath(
+        path = path,
+        color = color.copy(alpha = 0.68f),
+        style = Stroke(width = 1.0.dp.toPx(), cap = StrokeCap.Round),
+    )
 }
 
 internal object ColorRuleHelpers {
@@ -558,6 +591,11 @@ private fun ColorRuleBadge(rule: ColorRule, dark: Boolean) {
             color = fg,
             textDecoration = if (rule.style == ColorRuleStyle.UNDERLINE) TextDecoration.Underline else TextDecoration.None,
             maxLines = 1,
+            modifier = if (rule.style == ColorRuleStyle.WAVE) {
+                Modifier.drawBehind { drawFineWave(0f, size.width, size.height - 1.dp.toPx(), fg) }
+            } else {
+                Modifier
+            },
         )
     }
 }
@@ -629,6 +667,9 @@ private fun ColorRuleLivePreviewCard(
             else -> Triple(t("他说："), t("“我买几个橘子去。”"), t("（实时效果预览）"))
         }
 
+        var previewLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
+        val matchStart = lead.length
+        val matchEnd = lead.length + matched.length
         Text(
             buildAnnotatedString {
                 withStyle(SpanStyle(color = paper.ink)) { append(lead) }
@@ -644,6 +685,28 @@ private fun ColorRuleLivePreviewCard(
             fontFamily = FontFamily.Serif,
             fontSize = 13.5.sp,
             lineHeight = 22.sp,
+            onTextLayout = { previewLayout = it },
+            modifier = if (rule.style == ColorRuleStyle.WAVE) {
+                Modifier.drawBehind {
+                    val layout = previewLayout ?: return@drawBehind
+                    if (matchStart >= matchEnd || matchEnd > layout.layoutInput.text.length) return@drawBehind
+                    val firstLine = layout.getLineForOffset(matchStart)
+                    val lastLine = layout.getLineForOffset((matchEnd - 1).coerceAtLeast(matchStart))
+                    for (line in firstLine..lastLine) {
+                        val segStart = maxOf(matchStart, layout.getLineStart(line))
+                        val segEnd = minOf(matchEnd, layout.getLineEnd(line, visibleEnd = true))
+                        if (segStart >= segEnd) continue
+                        val startBox = layout.getBoundingBox(segStart)
+                        val endBox = layout.getBoundingBox(segEnd - 1)
+                        val left = minOf(startBox.left, endBox.left)
+                        val right = maxOf(startBox.right, endBox.right)
+                        val baselineY = maxOf(startBox.bottom, endBox.bottom) - 1.dp.toPx()
+                        drawFineWave(left, right, baselineY, fg)
+                    }
+                }
+            } else {
+                Modifier
+            },
         )
 
         val chapterTitle = first?.let { s ->
@@ -889,6 +952,11 @@ private fun ColorRuleEditorSubpage(
                                                     textDecoration = if (rule.style == ColorRuleStyle.UNDERLINE) TextDecoration.Underline else TextDecoration.None,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
+                                                    modifier = if (rule.style == ColorRuleStyle.WAVE) {
+                                                        Modifier.drawBehind { drawFineWave(0f, size.width, size.height - 1.dp.toPx(), fg) }
+                                                    } else {
+                                                        Modifier
+                                                    },
                                                 )
                                                 Box(
                                                     modifier = Modifier
@@ -1005,6 +1073,7 @@ private fun ColorRuleEditorSubpage(
                                 ColorRuleStyle.TEXT to t("纯变色"),
                                 ColorRuleStyle.TINT to t("淡底色"),
                                 ColorRuleStyle.UNDERLINE to t("细下划线"),
+                                ColorRuleStyle.WAVE to t("波浪线"),
                             ),
                             rule.style,
                             { rule = rule.copy(style = it) },
@@ -1324,6 +1393,7 @@ fun QuickColorRuleSheet(
                                             ColorRuleStyle.TEXT to t("纯变色"),
                                             ColorRuleStyle.TINT to t("淡底色"),
                                             ColorRuleStyle.UNDERLINE to t("细下划线"),
+                                            ColorRuleStyle.WAVE to t("波浪线"),
                                         ),
                                         style,
                                         { style = it },

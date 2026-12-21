@@ -184,6 +184,20 @@ function anchorNow(): L.Anchor | null {
   return L.captureAnchor();
 }
 
+/** Re-pins the paginated relayout anchor to a sentence the reader actively interacted with on the
+ *  current page (text selection, highlight edit, mark/word tap, context menu), so entering
+ *  fullscreen or resizing keeps that text on screen instead of snapping to an older sticky anchor
+ *  elsewhere on the spread. */
+function pinInteractionAnchor(s: number | null | undefined, offset = 0): void {
+  if (!ready || L.mode() !== 'paginated' || s == null || s < 0) return;
+  const a = L.pointAnchor(s, offset);
+  if (!a) return;
+  const p = L.pageOfAnchor(a);
+  if (p < 0 || p !== L.logicalPage()) return;
+  lastAnchor = a;
+  if (pendingTimer) pendingAnchor = a;
+}
+
 /** Everything that depends on the fonts and the viewport, then the page geometry. */
 function measure(): boolean {
   if (!L.hasUsableViewport()) return false;
@@ -211,9 +225,9 @@ function relayout(anchor: L.Anchor | null, always: boolean, keepAtStart = false)
   continuous.onResize();
   ink.refresh();
   marks.placeSource();
+  colors.placeFills();
   marks.placeFills();
   marks.placeHandles();
-  colors.placeFills();
   foreign.drawGlosses();
   // A re-layout moves the text under the finger, so the position a scrolled section reports has
   // changed even without a scroll event (postScroll drops it when the value is the same).
@@ -539,15 +553,29 @@ const api = {
   },
   setMarks(list: marks.MarkSpec[] | null): void {
     marks.setMarks(list);
+    if (colors.hasWaveLayers()) {
+      colors.placeFills();
+      marks.placeFills();
+      marks.placeHandles();
+    }
   },
   setActiveMark(id: string | null, pulse = false): void {
     marks.setActiveMark(id, !!pulse);
+    if (id) {
+      const pt = marks.markStart(id);
+      if (pt) pinInteractionAnchor(pt.s, pt.o);
+    }
   },
   expandMarkToSentence(id: string): boolean {
     return marks.expandMarkToSentence(id);
   },
   setColorLayers(list: colors.ColorLayerSpec[] | null): void {
+    const hadWaves = colors.hasWaveLayers();
     colors.setColorLayers(list);
+    if (hadWaves || colors.hasWaveLayers()) {
+      marks.placeFills();
+      marks.placeHandles();
+    }
   },
   setHits(query: string | null, current?: { s: number; nth: number } | null): number {
     return marks.setHits(query, current);
@@ -756,12 +784,22 @@ function boot(): void {
     return;
   }
   L.initLayout(content);
-  initTaps(content, L.animating);
-  marks.initSelection((p) => {
-    api.scrollToPage(p, false);
-    // Mobile hosts usually own page turns. Keep their current page in sync with this drag.
-    post({ type: 'page', page: p });
+  initTaps(content, L.animating, (s, o) => pinInteractionAnchor(s, o ?? 0));
+  marks.setMarksLayoutListener(() => {
+    if (colors.hasWaveLayers()) {
+      colors.placeFills();
+      marks.placeFills();
+      marks.placeHandles();
+    }
   });
+  marks.initSelection(
+    (p) => {
+      api.scrollToPage(p, false);
+      // Mobile hosts usually own page turns. Keep their current page in sync with this drag.
+      post({ type: 'page', page: p });
+    },
+    (pt) => pinInteractionAnchor(pt.s, pt.o),
+  );
   window.addEventListener('resize', () => {
     if (!ready) {
       bootRetry?.();

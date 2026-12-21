@@ -269,6 +269,69 @@ let linesEl: HTMLElement | null = null;
 const markNodes = new Map<string, HTMLElement[]>();
 const markHitBoxes = new Map<string, { left: number; right: number; top: number; bottom: number }[]>();
 
+export interface WaveEndExtension {
+  startColorVar?: string;
+  endColorVar?: string;
+}
+
+const WAVE_PROTRUDE = 5.5;
+const WAVE_BLEND = 1.0;
+
+let waveEndExtensions = new Map<string, WaveEndExtension>();
+let marksLayoutListener: (() => void) | null = null;
+
+/** Sets start/end color-rule wave protrusions for overlapping user line marks so wave marks
+ *  render as one unbroken phase-locked wave extending past coincident boundaries. */
+export function setWaveEndExtensions(ext: Map<string, WaveEndExtension>): void {
+  waveEndExtensions = ext;
+}
+
+/** Registers a callback invoked when interactive mark mutations change line-mark coverage. */
+export function setMarksLayoutListener(fn: (() => void) | null): void {
+  marksLayoutListener = fn;
+}
+
+/** Document-space spans of all non-fill (underline / dotted / wave) user marks. */
+export function lineMarkSpans(): { id: string; style: Style; start: Point; end: Point }[] {
+  const out: { id: string; style: Style; start: Point; end: Point }[] = [];
+  for (const m of marks) {
+    if (FILLS.indexOf(m.style) < 0) out.push({ id: m.id, style: m.style, start: m.start, end: m.end });
+  }
+  return out;
+}
+
+function protrudingWaveBackground(
+  bodyLen: number,
+  pStart: number,
+  pEnd: number,
+  startVar: string | undefined,
+  endVar: string | undefined,
+  vert: boolean,
+): string {
+  const total = bodyLen + pStart + pEnd;
+  const bl = Math.min(WAVE_BLEND, bodyLen * 0.4);
+  const stops: string[] = [];
+  if (pStart > 0 && startVar) {
+    stops.push(
+      `${startVar} 0px`,
+      `${startVar} ${Math.max(0, pStart - bl * 0.3).toFixed(1)}px`,
+      `var(--yy-mk-wave) ${(pStart + bl).toFixed(1)}px`,
+    );
+  } else {
+    stops.push(`var(--yy-mk-wave) 0px`);
+  }
+  if (pEnd > 0 && endVar) {
+    stops.push(
+      `var(--yy-mk-wave) ${(pStart + bodyLen - bl).toFixed(1)}px`,
+      `${endVar} ${(pStart + bodyLen + bl * 0.3).toFixed(1)}px`,
+      `${endVar} ${total.toFixed(1)}px`,
+    );
+  } else {
+    stops.push(`var(--yy-mk-wave) ${total.toFixed(1)}px`);
+  }
+  return `linear-gradient(${vert ? 'to bottom' : 'to right'}, ${stops.join(', ')})`;
+}
+
 function buildMarkNodes(m: MarkSpec, dx: number, dy: number): { isFill: boolean; nodes: HTMLElement[] } {
   const boxes = lineBoxesForPoints(m.start, m.end);
   const isFill = FILLS.indexOf(m.style) >= 0;
@@ -293,21 +356,34 @@ function buildMarkNodes(m: MarkSpec, dx: number, dy: number): { isFill: boolean;
   } else {
     const vert = vertical();
     const lineOff = m.style === 'dotted' ? 4.2 : 5.5;
-    for (const b of boxes) {
+    const ext = waveEndExtensions.get(m.id);
+    boxes.forEach((b, bi) => {
+      const boxLeft = b.left + dx;
+      const boxRight = b.right + dx;
+      const boxTop = b.top + dy;
+      const boxBottom = b.bottom + dy;
+      const bodyLen = vert ? boxBottom - boxTop : boxRight - boxLeft;
+      const pStart = m.style === 'wave' && bi === 0 && ext?.startColorVar ? WAVE_PROTRUDE : 0;
+      const pEnd = m.style === 'wave' && bi === boxes.length - 1 && ext?.endColorVar ? WAVE_PROTRUDE : 0;
       const i = document.createElement('i');
       i.className = 'yy-' + m.style;
+      const bg =
+        pStart > 0 || pEnd > 0
+          ? `;background:${protrudingWaveBackground(bodyLen, pStart, pEnd, ext?.startColorVar, ext?.endColorVar, vert)}`
+          : '';
       i.style.cssText = vert
-        ? `left:${b.left + dx - lineOff}px;top:${b.top + dy}px;height:${b.bottom - b.top}px`
-        : `left:${b.left + dx}px;top:${b.bottom + dy + 0.5}px;width:${b.right - b.left}px`;
+        ? `left:${boxLeft - lineOff}px;top:${boxTop - pStart}px;height:${bodyLen + pStart + pEnd}px${bg}`
+        : `left:${boxLeft - pStart}px;top:${boxBottom + 0.5}px;width:${bodyLen + pStart + pEnd}px${bg}`;
       nodes.push(i);
-    }
+    });
     if (m.note) {
       const last = boxes[boxes.length - 1];
+      const pipShift = ext?.endColorVar ? WAVE_PROTRUDE : 0;
       const pip = document.createElement('i');
       pip.className = 'yy-note-pip';
       pip.style.cssText = vert
-        ? `left:${last.left + dx - lineOff - 1}px;top:${last.bottom + dy + 1}px`
-        : `left:${last.right + dx + 1}px;top:${last.bottom + dy + 1}px`;
+        ? `left:${last.left + dx - lineOff - 1}px;top:${last.bottom + dy + pipShift + 1}px`
+        : `left:${last.right + dx + pipShift + 1}px;top:${last.bottom + dy + 1}px`;
       nodes.push(pip);
     }
   }
@@ -735,6 +811,8 @@ function finishHandleDrag(): void {
     draw();
     return;
   }
+  focusPoint?.(m.start);
+  marksLayoutListener?.();
   post({
     type: 'markRange',
     id: m.id,
@@ -783,6 +861,12 @@ export function setActiveMark(id: string | null, pulse = false): void {
   placeHandles(pulse);
 }
 
+/** Start point of a rendered mark by id, or null if not in this section. */
+export function markStart(id: string): Point | null {
+  const m = marks.find((x) => x.id === id);
+  return m ? { ...m.start } : null;
+}
+
 /** Expands a mark's start and end to cover its full sentence(s) and posts `markRange`. */
 export function expandMarkToSentence(id: string): boolean {
   const m = marks.find((x) => x.id === id);
@@ -800,6 +884,8 @@ export function expandMarkToSentence(id: string): boolean {
   draw();
   const text = textBetween(m.start, m.end).trim();
   if (!text) return false;
+  focusPoint?.(m.start);
+  marksLayoutListener?.();
   post({
     type: 'markRange',
     id: m.id,
@@ -1135,6 +1221,7 @@ function postSelection(): void {
     placeHandles();
   }
   posted = true;
+  focusPoint?.(start);
   post({
     type: 'selection',
     start,
@@ -1150,9 +1237,11 @@ function schedule(delay: number): void {
 }
 
 let pressing = false;
+let focusPoint: ((p: Point) => void) | null = null;
 
-export function initSelection(turn: (page: number) => void): void {
+export function initSelection(turn: (page: number) => void, onFocus?: (p: Point) => void): void {
   turnForHandle = turn;
+  focusPoint = onFocus ?? null;
   // While the mouse is down the selection is still being dragged out: report it once released.
   // Touch long-press selection is managed natively and may not deliver pointerup/pointercancel
   // to the DOM on WebKit, so do not block selectionchange for touch pointers.

@@ -285,7 +285,7 @@ public static class BookToolsDialogs
             {
                 listStack.Children.Add(new TextBlock
                 {
-                    Text = L10n.T("从右侧常用替换规则点「＋ 加上」，或点右上角「新建」自定义。"),
+                    Text = L10n.T("从右侧常用替换规则点「使用」，或点右上角「新建」自定义。"),
                     FontSize = 11.5,
                     LineHeight = 18,
                     Foreground = ThemeHelper.Brush(p.T3),
@@ -456,23 +456,30 @@ public static class BookToolsDialogs
             };
 
             var leftFoot = new Grid { ColumnSpacing = 6 };
-            leftFoot.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            leftFoot.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            if (!showsCommon)
+            {
+                leftFoot.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                leftFoot.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            var commonBtn = YYChrome.MakeDialogButton(
-                L10n.T("＋ 常用规则"),
-                () =>
-                {
-                    showsCommon = true;
-                    RenderStudio();
-                },
-                dark,
-                library.Prefs.Tint,
-                kind: showsCommon ? "active" : "secondary",
-                height: 32,
-                horizontalPadding: 10,
-                stretch: true);
-            leftFoot.Children.Add(commonBtn);
+                var commonBtn = YYChrome.MakeDialogButton(
+                    L10n.T("＋ 常用规则"),
+                    () =>
+                    {
+                        showsCommon = true;
+                        RenderStudio();
+                    },
+                    dark,
+                    library.Prefs.Tint,
+                    kind: "secondary",
+                    height: 32,
+                    horizontalPadding: 10,
+                    stretch: true);
+                leftFoot.Children.Add(commonBtn);
+            }
+            else
+            {
+                leftFoot.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            }
 
             var importBtn = YYChrome.MakeDialogButton(
                 L10n.T("导入"),
@@ -508,9 +515,10 @@ public static class BookToolsDialogs
                 kind: "secondary",
                 height: 32,
                 horizontalPadding: 10,
+                stretch: showsCommon,
                 opens: true);
             ToolTipService.SetToolTip(importBtn, L10n.T("导入替换规则 JSON（支持阅读 Legado 净化规则）"));
-            Grid.SetColumn(importBtn, 1);
+            Grid.SetColumn(importBtn, showsCommon ? 0 : 1);
             leftFoot.Children.Add(importBtn);
 
             leftHost.Children.Clear();

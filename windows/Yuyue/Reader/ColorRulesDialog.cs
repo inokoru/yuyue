@@ -158,7 +158,43 @@ public static class ColorRulesDialog
         (ColorRuleStyle.Text, "纯变色"),
         (ColorRuleStyle.Tint, "淡底色"),
         (ColorRuleStyle.Underline, "细下划线"),
+        (ColorRuleStyle.Wave, "波浪线"),
     ];
+
+    /// <summary>
+    /// Wraps a sample <see cref="TextBlock"/> with a tight, translucent high-frequency sine wave
+    /// matching reader Scheme A (`period=9`, `stroke=0.9`, `opacity=0.55`).
+    /// </summary>
+    private static FrameworkElement WrapWithFineWave(TextBlock tb, Color col, double approxWidth)
+    {
+        double w = Math.Max(18, Math.Min(approxWidth, 380));
+        var wave = new Microsoft.UI.Xaml.Shapes.Polyline
+        {
+            Stroke = ThemeHelper.Brush(col),
+            StrokeThickness = 1.0,
+            Opacity = 0.68,
+            StrokeLineJoin = PenLineJoin.Round,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            Height = 4.6,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            Margin = new Thickness(0, 0, 0, 0),
+        };
+        const double period = 10.0;
+        const double step = 1.25;
+        for (double x = 0; x <= w; x += step)
+        {
+            double y = 2.3 + Math.Sin((x / period) * Math.PI * 2.0) * 1.1;
+            wave.Points.Add(new Point(x, y));
+        }
+        return new StackPanel
+        {
+            Spacing = 0,
+            HorizontalAlignment = tb.HorizontalAlignment,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children = { tb, wave },
+        };
+    }
 
     public static string ReadHighlightCss(ReadHighlightStyle? style) => style switch
     {
@@ -672,6 +708,9 @@ public static class ColorRulesDialog
                 HorizontalAlignment = HorizontalAlignment.Center,
             });
             if (st == ColorRuleStyle.Underline) sampleTb.TextDecorations = TextDecorations.Underline;
+            FrameworkElement sampleContent = st == ColorRuleStyle.Wave
+                ? WrapWithFineWave(sampleTb, col, 26)
+                : sampleTb;
             var sampleView = new Border
             {
                 CornerRadius = new CornerRadius(4),
@@ -680,7 +719,7 @@ public static class ColorRulesDialog
                     : new SolidColorBrush(Colors.Transparent),
                 Padding = new Thickness(5, 1, 5, 1),
                 HorizontalAlignment = HorizontalAlignment.Center,
-                Child = sampleTb,
+                Child = sampleContent,
             };
 
             var stBtn = new Button
@@ -1315,6 +1354,9 @@ public static class ColorRulesDialog
             });
             if (rule.Style == ColorRuleStyle.Underline)
                 tb.TextDecorations = TextDecorations.Underline;
+            FrameworkElement badgeChild = rule.Style == ColorRuleStyle.Wave
+                ? WrapWithFineWave(tb, col, Math.Max(22, tb.Text.Length * 9))
+                : tb;
 
             return new Border
             {
@@ -1326,7 +1368,7 @@ public static class ColorRulesDialog
                 BorderBrush = ThemeHelper.Brush(WithAlpha(col, (byte)(badgeDark ? 90 : 75))),
                 BorderThickness = new Thickness(1),
                 VerticalAlignment = VerticalAlignment.Center,
-                Child = tb,
+                Child = badgeChild,
             };
         }
 
@@ -1420,7 +1462,7 @@ public static class ColorRulesDialog
             {
                 listStack.Children.Add(new TextBlock
                 {
-                    Text = L10n.T("从右侧常用着色规则点「＋ 加上」，或点右上角「新建」自定义。"),
+                    Text = L10n.T("从右侧常用着色规则点「使用」，或点右上角「新建」自定义。"),
                     FontSize = 11.5,
                     LineHeight = 18,
                     Foreground = ThemeHelper.Brush(p.T3),
@@ -1561,22 +1603,24 @@ public static class ColorRulesDialog
                 Content = bodyStack,
             };
 
-            var commonBtn = YYChrome.MakeDialogButton(
-                L10n.T("＋ 常用规则"),
-                () =>
-                {
-                    showsCommon = true;
-                    RenderStudio();
-                },
-                dark,
-                library.Prefs.Tint,
-                kind: showsCommon ? "active" : "secondary",
-                height: 32,
-                horizontalPadding: 12,
-                stretch: true);
+            FrameworkElement? leftFooter = showsCommon
+                ? null
+                : YYChrome.MakeDialogButton(
+                    L10n.T("＋ 常用规则"),
+                    () =>
+                    {
+                        showsCommon = true;
+                        RenderStudio();
+                    },
+                    dark,
+                    library.Prefs.Tint,
+                    kind: "secondary",
+                    height: 32,
+                    horizontalPadding: 12,
+                    stretch: true);
 
             leftHost.Children.Clear();
-            leftHost.Children.Add(RulesStudioChrome.MakeColumnScaffold(header, leftScroll, commonBtn, dark, bottomLeftCorner: true));
+            leftHost.Children.Add(RulesStudioChrome.MakeColumnScaffold(header, leftScroll, leftFooter, dark, bottomLeftCorner: true));
             L10n.ApplyTree(leftHost);
         }
 
@@ -1999,6 +2043,18 @@ public static class ColorRulesDialog
                         };
                         para.Inlines.Add(new InlineUIContainer { Child = pill });
                     }
+                    else if (draft.Style == ColorRuleStyle.Wave)
+                    {
+                        var matchedTb = L10n.Skip(new TextBlock
+                        {
+                            Text = sample.Matched,
+                            FontFamily = serif,
+                            FontSize = 14,
+                            Foreground = ThemeHelper.Brush(hlInk),
+                            HorizontalAlignment = HorizontalAlignment.Left,
+                        });
+                        para.Inlines.Add(new InlineUIContainer { Child = WrapWithFineWave(matchedTb, hlInk, Math.Max(24, sample.Matched.Length * 13)) });
+                    }
                     else
                     {
                         var run = new Run
@@ -2267,6 +2323,9 @@ public static class ColorRulesDialog
                             });
                             if (draft.Style == ColorRuleStyle.Underline)
                                 lbl.TextDecorations = TextDecorations.Underline;
+                            FrameworkElement chipLabel = draft.Style == ColorRuleStyle.Wave
+                                ? WrapWithFineWave(lbl, col, Math.Max(18, tCap.Length * 9))
+                                : lbl;
 
                             var rmBtn = new Button
                             {
@@ -2301,7 +2360,7 @@ public static class ColorRulesDialog
                                 {
                                     Orientation = Orientation.Horizontal,
                                     Spacing = 4,
-                                    Children = { lbl, rmBtn },
+                                    Children = { chipLabel, rmBtn },
                                 },
                             };
                             wrap.Children.Add(pill);
@@ -2589,6 +2648,9 @@ public static class ColorRulesDialog
                 HorizontalAlignment = HorizontalAlignment.Center,
             });
             if (rule.Style == ColorRuleStyle.Underline) tb.TextDecorations = TextDecorations.Underline;
+            FrameworkElement badgeChild = rule.Style == ColorRuleStyle.Wave
+                ? WrapWithFineWave(tb, col, Math.Max(22, tb.Text.Length * 9))
+                : tb;
             return new Border
             {
                 MinWidth = 42,
@@ -2598,7 +2660,7 @@ public static class ColorRulesDialog
                 Background = ThemeHelper.Brush(badgeBg),
                 BorderBrush = ThemeHelper.Brush(WithAlpha(col, (byte)(dark ? 90 : 75))),
                 BorderThickness = new Thickness(1),
-                Child = tb,
+                Child = badgeChild,
             };
         }
 
@@ -2758,6 +2820,11 @@ public static class ColorRulesDialog
                             Child = L10n.Skip(new TextBlock { Text = matched, FontFamily = serif, FontSize = 14, Foreground = ThemeHelper.Brush(hlInk) }),
                         },
                     });
+                }
+                else if (style == ColorRuleStyle.Wave)
+                {
+                    var matchedTb = L10n.Skip(new TextBlock { Text = matched, FontFamily = serif, FontSize = 14, Foreground = ThemeHelper.Brush(hlInk), HorizontalAlignment = HorizontalAlignment.Left });
+                    para.Inlines.Add(new InlineUIContainer { Child = WrapWithFineWave(matchedTb, hlInk, Math.Max(24, matched.Length * 13)) });
                 }
                 else
                 {

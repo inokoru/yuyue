@@ -65,7 +65,7 @@ internal static class RulesStudioChrome
     public static Grid MakeColumnScaffold(
         FrameworkElement header,
         FrameworkElement body,
-        FrameworkElement footer,
+        FrameworkElement? footer,
         bool dark,
         bool bottomLeftCorner = false,
         bool bottomRightCorner = false)
@@ -75,8 +75,6 @@ internal static class RulesStudioChrome
         grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(HeaderHeight) });
         grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1) });
         grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1) });
-        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
         Grid.SetRow(header, 0);
         grid.Children.Add(header);
@@ -88,19 +86,25 @@ internal static class RulesStudioChrome
         Grid.SetRow(body, 2);
         grid.Children.Add(body);
 
-        var botLine = new Border { Background = ThemeHelper.Brush(p.Line) };
-        Grid.SetRow(botLine, 3);
-        grid.Children.Add(botLine);
-
-        var footerWrap = new Border
+        if (footer is not null)
         {
-            Background = ThemeHelper.Brush(FooterBg(dark)),
-            CornerRadius = new CornerRadius(0, 0, bottomRightCorner ? 10 : 0, bottomLeftCorner ? 10 : 0),
-            Padding = new Thickness(14, 10, 14, 10),
-            Child = footer,
-        };
-        Grid.SetRow(footerWrap, 4);
-        grid.Children.Add(footerWrap);
+            grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1) });
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            var botLine = new Border { Background = ThemeHelper.Brush(p.Line) };
+            Grid.SetRow(botLine, 3);
+            grid.Children.Add(botLine);
+
+            var footerWrap = new Border
+            {
+                Background = ThemeHelper.Brush(FooterBg(dark)),
+                CornerRadius = new CornerRadius(0, 0, bottomRightCorner ? 10 : 0, bottomLeftCorner ? 10 : 0),
+                Padding = new Thickness(14, 10, 14, 10),
+                Child = footer,
+            };
+            Grid.SetRow(footerWrap, 4);
+            grid.Children.Add(footerWrap);
+        }
 
         return grid;
     }

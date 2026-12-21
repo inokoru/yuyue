@@ -20298,34 +20298,36 @@
         }
       }
     },
-    "从右侧常用替换规则点「＋ 加上」，或点右上角「新建」自定义。" : {
+    "从右侧常用替换规则点「使用」，或点右上角「新建」自定义。" : {
+      "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tap “+ Add” on a preset rule on the right, or click “New” above to create your own."
+            "value" : "Click 'Use' on a common replace rule on the right, or click 'New' above to create your own."
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "從右側常用替換規則點「＋ 加上」，或點右上角「新建」自定義。"
+            "value" : "從右側常用取代規則點「使用」，或點右上角「新增」自訂。"
           }
         }
       }
     },
-    "从右侧常用着色规则点「＋ 加上」，或点右上角「新建」自定义。" : {
+    "从右侧常用着色规则点「使用」，或点右上角「新建」自定义。" : {
+      "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tap “+ Add” on a preset rule on the right, or click “New” above to create your own."
+            "value" : "Click 'Use' on a common color rule on the right, or click 'New' above to create your own."
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "從右側常用著色規則點「＋ 加上」，或點右上角「新建」自定義。"
+            "value" : "從右側常用著色規則點「使用」，或點右上角「新增」自訂。"
           }
         }
       }

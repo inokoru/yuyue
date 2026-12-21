@@ -7,7 +7,7 @@ import { bubbleHit } from './bubbles';
 import { summaryHit } from './summary';
 import { post, Link } from './bridge';
 import { caretAt, sentenceOf } from './layout';
-import { markAt, pointOf, isHandleEvent, hasTouchSelection } from './marks';
+import { markAt, markStart, pointOf, isHandleEvent, hasTouchSelection } from './marks';
 import { translatesOnDoubleTap, wordAt } from './foreign';
 
 interface Down {
@@ -283,16 +283,34 @@ function onUp(e: PointerEvent): void {
     root.getAttribute('data-yy-step') === '1' && d.type === 'mouse' && !translatesOnDoubleTap();
   const deferTouchForeign = translatesOnDoubleTap() && (msg.word != null || sentenceOf(target) != null);
   if (!link && msg.sentence != null && stepImmediate) {
+    notifyTapFocus(msg);
     post(msg);
     lastStepTap = { sentence: msg.sentence, x: e.clientX, y: e.clientY, at: now() };
   } else if (!link && msg.sentence != null && (d.type === 'mouse' || deferTouchForeign)) {
     const timer = window.setTimeout(() => {
       pending = null;
-      if (!hasSelection()) post(msg);
+      if (!hasSelection()) {
+        notifyTapFocus(msg);
+        post(msg);
+      }
     }, DOUBLE_CLICK_MS);
     pending = { timer, x: e.clientX, y: e.clientY, type: d.type };
   } else {
+    notifyTapFocus(msg);
     post(msg);
+  }
+}
+
+let onInteract: ((s: number, o?: number) => void) | null = null;
+
+function notifyTapFocus(msg: { sentence: number | null; mark: string | null; word: { start: { s: number; o: number } } | null }): void {
+  if (!onInteract) return;
+  if (msg.word) {
+    onInteract(msg.word.start.s, msg.word.start.o);
+  } else if (msg.mark) {
+    const pt = markStart(msg.mark);
+    if (pt) onInteract(pt.s, pt.o);
+    else if (msg.sentence != null) onInteract(msg.sentence, 0);
   }
 }
 
@@ -311,10 +329,13 @@ function onContext(e: MouseEvent): void {
   const c = caretAt(e.clientX, e.clientY);
   const p = c ? pointOf(c.node, c.offset, true) : null;
   const t = e.target as Element | null;
+  const sentence = p ? p.s : sentenceOf(t);
+  const offset = p ? p.o : null;
+  if (sentence != null) onInteract?.(sentence, offset ?? 0);
   post({
     type: 'context',
-    sentence: p ? p.s : sentenceOf(t),
-    offset: p ? p.o : null,
+    sentence,
+    offset,
     x: e.clientX,
     y: e.clientY,
     mark: markAt(e.clientX, e.clientY),
@@ -322,9 +343,10 @@ function onContext(e: MouseEvent): void {
   });
 }
 
-export function initTaps(c: HTMLElement, animating: () => boolean): void {
+export function initTaps(c: HTMLElement, animating: () => boolean, interact?: (s: number, o?: number) => void): void {
   content = c;
   isScrollAnimating = animating;
+  onInteract = interact ?? null;
   document.addEventListener('pointerdown', onDown, true);
   document.addEventListener('pointermove', onMove, true);
   document.addEventListener('pointerup', onUp, true);

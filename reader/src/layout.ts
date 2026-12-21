@@ -921,6 +921,19 @@ export function sentenceAnchor(s: number): Anchor | null {
   return null;
 }
 
+/** Character anchor at `(s, offset)` inside sentence `s`, falling back to `sentenceAnchor(s)`. */
+export function pointAnchor(s: number, offset = 0): Anchor | null {
+  if (offset > 0) {
+    const q = charsOf(textNodesOf(fragmentsOf(s)));
+    if (q.total) {
+      const i = Math.max(0, Math.min(q.total - 1, Math.floor(offset)));
+      const c = boxAt(q, i, 1) || boxAt(q, i, -1);
+      if (c) return { node: c.node, offset: c.offset, s };
+    }
+  }
+  return sentenceAnchor(s);
+}
+
 function anchorOfChar(c: { node: Text; offset: number; r: ClientRect }): Anchor {
   const s = sentenceOf(c.node.parentElement);
   return { node: c.node, offset: c.offset, s: s == null ? -1 : s, dy: c.r.top - band().top };

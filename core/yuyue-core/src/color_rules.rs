@@ -70,6 +70,9 @@ pub enum ColorRuleStyle {
     Tint,
     /// 细下划线: text color + subtle underline.
     Underline,
+    /// 波浪线: text color + fine, tight, translucent high-frequency sine wave
+    /// (distinct from user vermilion wave highlights on the outer track).
+    Wave,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -1199,6 +1202,38 @@ mod tests {
         assert_eq!(pv.count, 0);
         assert!(pv.error.is_none());
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn wave_style_persists_and_surfaces_in_section_layers() {
+        let dir = temp("wave-style");
+        let core = YuyueCore::open(dir.clone(), "Mac".into(), "macos".into()).unwrap();
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/books/beiying.epub")
+            .to_string_lossy()
+            .into_owned();
+        let book = core.import_book(fixture).unwrap();
+        let detail = core.book(book.id.clone()).unwrap();
+
+        let saved = core
+            .save_color_rule(pair_template("对话波浪", "“", "”", "#C0504D", ColorRuleStyle::Wave))
+            .unwrap();
+        assert_eq!(saved.style, ColorRuleStyle::Wave);
+
+        let listed = core.color_rules(None).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].style, ColorRuleStyle::Wave);
+
+        let mut saw_wave_layer = false;
+        for sec in 0..(detail.sections.len() as u32) {
+            let layers = core.section_color_layers(book.id.clone(), sec).unwrap();
+            if layers.iter().any(|l| l.rule_id == saved.id && l.style == ColorRuleStyle::Wave && !l.spans.is_empty()) {
+                saw_wave_layer = true;
+                break;
+            }
+        }
+        assert!(saw_wave_layer, "expected wave color rule to emit at least one section layer");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

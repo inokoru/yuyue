@@ -803,7 +803,7 @@ struct ReplaceRulesView: View {
                     }
 
                     if rules.isEmpty && !isCreating {
-                        Text("从右侧常用替换规则点「＋ 加上」，或点右上角「新建」自定义。")
+                        Text("从右侧常用替换规则点「使用」，或点右上角「新建」自定义。")
                             .font(YYUI.font(11))
                             .foregroundStyle(YYColor.t3)
                             .fixedSize(horizontal: false, vertical: true)
@@ -873,18 +873,20 @@ struct ReplaceRulesView: View {
             }
             .scrollIndicators(.hidden)
 
-            Rectangle().fill(YYColor.line).frame(height: 0.5)
+            if !macShowsCommon {
+                Rectangle().fill(YYColor.line).frame(height: 0.5)
 
-            Button(String(localized: "＋ 常用规则")) {
-                withAnimation(YYMotion.quick) {
-                    saveFeedback.reset()
-                    macShowsCommon = true
+                Button(String(localized: "＋ 常用规则")) {
+                    withAnimation(YYMotion.quick) {
+                        saveFeedback.reset()
+                        macShowsCommon = true
+                    }
                 }
+                .buttonStyle(YYButtonStyle(kind: .raised, wide: true))
+                .padding(.horizontal, YYUI.s(14))
+                .padding(.vertical, YYUI.s(11))
+                .background(YYColor.bg)
             }
-            .buttonStyle(YYButtonStyle(kind: macShowsCommon ? .active : .raised, wide: true))
-            .padding(.horizontal, YYUI.s(14))
-            .padding(.vertical, YYUI.s(11))
-            .background(YYColor.bg)
         }
     }
 

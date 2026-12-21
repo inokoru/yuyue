@@ -19,6 +19,7 @@ extension ColorRuleStyle {
         case .text: String(localized: "纯变色")
         case .tint: String(localized: "淡底色")
         case .underline: String(localized: "细下划线")
+        case .wave: String(localized: "波浪线")
         }
     }
 
@@ -27,7 +28,41 @@ extension ColorRuleStyle {
         case .text: "text"
         case .tint: "tint"
         case .underline: "underline"
+        case .wave: "wave"
         }
+    }
+}
+
+private struct ColorRuleFineWave: View {
+    let color: Color
+
+    var body: some View {
+        Canvas { ctx, size in
+            guard size.width > 1 else { return }
+            let period: CGFloat = 10
+            let amp: CGFloat = 1.25
+            let midY = size.height * 0.55
+            var path = Path()
+            path.move(to: CGPoint(x: 0, y: midY))
+            var x: CGFloat = 0
+            var up = true
+            while x < size.width {
+                let half = period * 0.5
+                let nextX = min(x + half, size.width)
+                let ctrlX = x + half * 0.5
+                let ctrlY = up ? (midY - amp) : (midY + amp)
+                path.addQuadCurve(to: CGPoint(x: nextX, y: midY), control: CGPoint(x: ctrlX, y: ctrlY))
+                x += half
+                up.toggle()
+            }
+            ctx.stroke(
+                path,
+                with: .color(color.opacity(0.68)),
+                style: StrokeStyle(lineWidth: 1.0, lineCap: .round, lineJoin: .round)
+            )
+        }
+        .frame(height: 4)
+        .allowsHitTesting(false)
     }
 }
 
@@ -1180,7 +1215,7 @@ struct ColorRulesView: View {
                     }
 
                     if rules.isEmpty && !isCreating {
-                        Text("从右侧常用着色规则点「＋ 加上」，或点右上角「新建」自定义。")
+                        Text("从右侧常用着色规则点「使用」，或点右上角「新建」自定义。")
                             .font(YYUI.font(11))
                             .foregroundStyle(YYColor.t3)
                             .fixedSize(horizontal: false, vertical: true)
@@ -1249,19 +1284,21 @@ struct ColorRulesView: View {
             }
             .scrollIndicators(.hidden)
 
-            Rectangle().fill(YYColor.line).frame(height: 0.5)
+            if !macShowsCommon {
+                Rectangle().fill(YYColor.line).frame(height: 0.5)
 
-            // Pinned left bottom bar: aligned seamlessly with right bottom bar, opens iPhone-identical 常用着色规则
-            Button(String(localized: "＋ 常用规则")) {
-                withAnimation(YYMotion.quick) {
-                    saveFeedback.reset()
-                    macShowsCommon = true
+                // Pinned left bottom bar: aligned seamlessly with right bottom bar, opens iPhone-identical 常用着色规则
+                Button(String(localized: "＋ 常用规则")) {
+                    withAnimation(YYMotion.quick) {
+                        saveFeedback.reset()
+                        macShowsCommon = true
+                    }
                 }
+                .buttonStyle(YYButtonStyle(kind: .raised, wide: true))
+                .padding(.horizontal, YYUI.s(14))
+                .padding(.vertical, YYUI.s(11))
+                .background(YYColor.bg)
             }
-            .buttonStyle(YYButtonStyle(kind: macShowsCommon ? .active : .raised, wide: true))
-            .padding(.horizontal, YYUI.s(14))
-            .padding(.vertical, YYUI.s(11))
-            .background(YYColor.bg)
         }
     }
 
@@ -1715,6 +1752,11 @@ private struct ColorRuleBadge: View {
                 .font(rule.kind == .regex ? .system(size: 11, weight: .semibold, design: .monospaced) : .system(size: 11.5, weight: .semibold, design: .serif))
                 .foregroundStyle(fg)
                 .underline(rule.style == .underline, color: fg)
+                .overlay(alignment: .bottom) {
+                    if rule.style == .wave {
+                        ColorRuleFineWave(color: fg).offset(y: 2)
+                    }
+                }
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
                 .padding(.horizontal, 4)
@@ -2171,6 +2213,7 @@ private struct ColorRuleLivePreviewCard: View {
         hit.foregroundColor = fg
         if rule.style == .tint { hit.backgroundColor = bg }
         if rule.style == .underline { hit.underlineStyle = Text.LineStyle(pattern: .solid, color: fg) }
+        if rule.style == .wave { hit.underlineStyle = Text.LineStyle(pattern: .dot, color: fg.opacity(0.65)) }
         var end = AttributedString(tail)
         end.foregroundColor = baseInk
         return head + hit + end
@@ -2329,6 +2372,7 @@ private struct ColorRuleEditorForm: View {
                             (ColorRuleStyle.text, String(localized: "纯变色")),
                             (.tint, String(localized: "淡底色")),
                             (.underline, String(localized: "细下划线")),
+                            (.wave, String(localized: "波浪线")),
                         ],
                         selection: $draft.rule.style,
                         small: true
@@ -2488,6 +2532,11 @@ private struct ColorRuleEditorForm: View {
                                 .font(.system(size: YYUI.s(11.5), weight: .semibold, design: .serif))
                                 .foregroundStyle(fg)
                                 .underline(draft.rule.style == .underline, color: fg)
+                                .overlay(alignment: .bottom) {
+                                    if draft.rule.style == .wave {
+                                        ColorRuleFineWave(color: fg).offset(y: 1.5)
+                                    }
+                                }
                                 .lineLimit(1)
                             Button {
                                 withAnimation(YYMotion.quick) { draft.removeKeywordTerm(term) }
@@ -2858,6 +2907,7 @@ struct SelectionColorRuleSheet: View {
                                             (ColorRuleStyle.text, String(localized: "纯变色")),
                                             (.tint, String(localized: "淡底色")),
                                             (.underline, String(localized: "细下划线")),
+                                            (.wave, String(localized: "波浪线")),
                                         ],
                                         selection: $style,
                                         small: true
