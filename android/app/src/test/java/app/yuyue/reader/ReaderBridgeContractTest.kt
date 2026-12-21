@@ -32,5 +32,11 @@ class ReaderBridgeContractTest {
             assertTrue("Canonical fixture missing type $t", fixtureText.contains("\"type\": \"$t\""))
             assertTrue("Android ReaderPager.kt missing handler for $t", pagerText.contains("\"$t\""))
         }
+
+        // Verify tap.image schema + canonical fixture + Android decoder wiring stay aligned.
+        val sectionPageText = File(root, "android/app/src/main/java/app/yuyue/reader/SectionPage.kt").readText(Charsets.UTF_8)
+        assertTrue("Schema missing tap.image property", schemaText.contains("\"image\""))
+        assertTrue("Canonical fixture missing tap.image sample", fixtureText.contains("\"image\": {"))
+        assertTrue("Android ReaderMessage missing image decoder", sectionPageText.contains("val image: ReaderImage?"))
     }
 }

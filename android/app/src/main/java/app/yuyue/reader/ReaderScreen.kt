@@ -300,6 +300,7 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
     LaunchedEffect(fonts) { if (fonts != initialFonts) model.pager.reload() }
     BackHandler {
         when {
+            model.openImage != null -> model.openImage = null
             model.progressJumpShown -> model.progressJumpShown = false
             model.selection != null || model.openMark != null || model.openNote != null -> model.dismissCards()
             model.searchShown -> model.endSearch()
@@ -367,7 +368,7 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
     var chromeActivity by remember { mutableIntStateOf(0) }
 
     val chromeBusy = moreShown || timerDirectShown || RestReminderManager.bannerVisible || toolbarSettingsShown || model.listenShown || model.settingsShown || model.tocShown
-        || model.progressJumpShown
+        || model.progressJumpShown || model.openImage != null
         || model.castShown || model.immersiveShown || model.rulesShown || model.colorRulesShown || model.quickColorText != null || model.txtShown
         || model.infoShown || model.companionShown || readyVoicePickerShown
         || model.searchShown || thought != null || translating != null || webSearchRequest != null || model.translatingSentence != null
@@ -395,7 +396,7 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
     }
 
     val haze = rememberHazeState()
-    val popupOpen = model.selection != null || model.openMark != null || model.lookup != null || model.speakerPick != null
+    val popupOpen = model.selection != null || model.openMark != null || model.lookup != null || model.speakerPick != null || model.openImage != null
     val topBarVisible = (model.chromeShown || model.searchShown) && !popupOpen
     val showsStepCapsule = model.stepMode && model.player != null && !model.chromeShown && !model.searchShown && !popupOpen && !chromeBusy
     var stepCapsuleX by rememberPref(STEP_CAPSULE_X_KEY, 1.0f)
@@ -487,6 +488,15 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
             }
             if (model.detail == null) app.yuyue.shelf.BookFailure(model.failure, close)
             else model.failure?.let { app.yuyue.shelf.FailureDialog(it) { model.failure = null } }
+            model.openImage?.let { img ->
+                ReaderImageLightbox(
+                    image = img,
+                    core = library.core,
+                    bookID = bookID,
+                    paper = paper,
+                    dismiss = { model.openImage = null },
+                )
+            }
             if (eyeCareAlpha > 0.001f) {
                 Box(Modifier.fillMaxSize().background(Color(0xFFF5A63B).copy(alpha = eyeCareAlpha)))
             }

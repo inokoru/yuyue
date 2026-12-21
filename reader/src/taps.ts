@@ -9,6 +9,7 @@ import { post, Link } from './bridge';
 import { caretAt, sentenceOf } from './layout';
 import { markAt, markStart, pointOf, isHandleEvent, hasTouchSelection } from './marks';
 import { translatesOnDoubleTap, wordAt } from './foreign';
+import { imageAt, rasterizeInlineSvg } from './images';
 
 interface Down {
   id: number;
@@ -264,6 +265,8 @@ function onUp(e: PointerEvent): void {
     return;
   }
   const link = linkOf(target);
+  const imageMatch = link ? null : imageAt(target, content);
+  const image = imageMatch ? imageMatch.hit : null;
   const msg = {
     type: 'tap' as const,
     x: Math.round(e.clientX),
@@ -272,9 +275,18 @@ function onUp(e: PointerEvent): void {
     height: window.innerHeight,
     sentence: link ? sentenceOf(target) : sentenceAt(target, e.clientX, e.clientY),
     link,
-    mark: link ? null : markAt(e.clientX, e.clientY),
-    word: link ? null : wordAt(e.clientX, e.clientY),
+    mark: link || image ? null : markAt(e.clientX, e.clientY),
+    word: link || image ? null : wordAt(e.clientX, e.clientY),
+    image,
   };
+  if (imageMatch?.asyncSvg) {
+    void rasterizeInlineSvg(imageMatch.asyncSvg, imageMatch.hit).then((resolved) => {
+      if (!hasSelection()) {
+        post({ ...msg, image: resolved });
+      }
+    });
+    return;
+  }
   // Touch taps fire at once unless foreign-language lookup is active AND the tap actually hit
   // a word or sentence element (so tapping empty margin/line-tail turn zones in English books
   // turns pages with 0ms lag instead of waiting DOUBLE_CLICK_MS). In step-by-sentence read-aloud
@@ -282,11 +294,11 @@ function onUp(e: PointerEvent): void {
   const stepImmediate =
     root.getAttribute('data-yy-step') === '1' && d.type === 'mouse' && !translatesOnDoubleTap();
   const deferTouchForeign = translatesOnDoubleTap() && (msg.word != null || sentenceOf(target) != null);
-  if (!link && msg.sentence != null && stepImmediate) {
+  if (!link && !image && msg.sentence != null && stepImmediate) {
     notifyTapFocus(msg);
     post(msg);
     lastStepTap = { sentence: msg.sentence, x: e.clientX, y: e.clientY, at: now() };
-  } else if (!link && msg.sentence != null && (d.type === 'mouse' || deferTouchForeign)) {
+  } else if (!link && !image && msg.sentence != null && (d.type === 'mouse' || deferTouchForeign)) {
     const timer = window.setTimeout(() => {
       pending = null;
       if (!hasSelection()) {

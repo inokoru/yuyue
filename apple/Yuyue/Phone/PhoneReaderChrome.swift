@@ -107,6 +107,7 @@ struct PhoneReaderChrome: View {
             && model.selection == nil
             && model.openMark == nil
             && model.openNote == nil
+            && model.openImage == nil
             && !chromeBusy
     }
 
@@ -139,6 +140,7 @@ struct PhoneReaderChrome: View {
             || model.settingsShown || model.tocShown || model.rulesShown || model.colorRulesShown || model.quickColorSelection != nil || model.txtShown
             || model.panel != nil || model.askingFinished || model.searchShown
             || model.progressJumpShown
+            || model.openImage != nil
             || model.capsuleMode != .idle || exported != nil
     }
 
@@ -324,6 +326,20 @@ struct PhoneReaderChrome: View {
                 model.chromeShown = false
             }
         }
+        .overlay {
+            if let img = model.openImage {
+                ReaderImageLightbox(
+                    image: img,
+                    core: model.core,
+                    bookID: model.bookID,
+                    paper: paper
+                ) {
+                    model.openImage = nil
+                }
+                .transition(.opacity)
+            }
+        }
+        .animation(YYMotion.quick, value: model.openImage != nil)
         .sheet(isPresented: $moreShown, onDismiss: {
             if let action = pendingMoreAction {
                 pendingMoreAction = nil

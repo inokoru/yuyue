@@ -121,6 +121,7 @@ fun ShelfScreen(
     openRemote: () -> Unit,
     openWatched: () -> Unit,
     openFeedback: () -> Unit = {},
+    openSync: () -> Unit = {},
     openRecord: (String) -> Unit = {},
     fixedPlace: ShelfPlace? = null,
     isForeground: Boolean = true,
@@ -332,15 +333,26 @@ fun ShelfScreen(
                         onDone = { selecting = false; selected = emptySet() },
                         onToggleAll = { selected = if (selected.size == shown.size) emptySet() else shown.map { it.id }.toSet() },
                     )
-                } else if (fixedPlace != null) {
-                    PageTitle(now.icon, now.name, Modifier.padding(top = 14.dp, end = 150.dp))
                 } else {
-                    // Room at the right for the buttons, which stay at the top as the shelf scrolls.
-                    PlaceTitle(
-                        now,
-                        Modifier.padding(top = 14.dp, end = 150.dp).alpha(if (panel == PanelFrom.Title) 0f else 1f),
-                        interactive = hasSwitcher,
-                    ) { if (hasSwitcher) panel = PanelFrom.Title }
+                    Column(Modifier.fillMaxWidth()) {
+                        if (fixedPlace != null) {
+                            PageTitle(now.icon, now.name, Modifier.padding(top = 14.dp, end = 150.dp))
+                        } else {
+                            // Room at the right for the buttons, which stay at the top as the shelf scrolls.
+                            PlaceTitle(
+                                now,
+                                Modifier.padding(top = 14.dp, end = 150.dp).alpha(if (panel == PanelFrom.Title) 0f else 1f),
+                                interactive = hasSwitcher,
+                            ) { if (hasSwitcher) panel = PanelFrom.Title }
+                        }
+                        if (place != ShelfPlace.Podcasts) {
+                            ShelfSyncIndicator(
+                                sync = library.sync,
+                                onOpenSync = openSync,
+                                modifier = Modifier.padding(top = 10.dp),
+                            )
+                        }
+                    }
                 }
             }
             // 在读 — shown only when there is at least one book being read.

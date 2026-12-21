@@ -1271,6 +1271,13 @@
             Grid.ColumnSpan="2"
             Visibility="Collapsed" />
 
+        <!-- 图片放大悬浮预览层 (#192) -->
+        <Grid
+            x:Name="ImageLightboxHost"
+            Grid.Column="0"
+            Grid.ColumnSpan="2"
+            Visibility="Collapsed" />
+
         <!-- 阅读窗口护眼柔光与亮度遮罩（覆盖整页含左侧栏，不拦截鼠标） -->
         <Border
             x:Name="EyeCareOverlay"

@@ -59,6 +59,9 @@ public sealed class ReaderMessage
     [JsonPropertyName("word")]
     public ReaderWord? Word { get; set; }
 
+    [JsonPropertyName("image")]
+    public ReaderImage? Image { get; set; }
+
     [JsonPropertyName("start")]
     public ReaderPoint? Start { get; set; }
 
@@ -210,6 +213,24 @@ public sealed class ReaderWord
 
     [JsonPropertyName("rect")]
     public ReaderRect Rect { get; set; } = new();
+}
+
+public sealed class ReaderImage
+{
+    [JsonPropertyName("src")]
+    public string Src { get; set; } = "";
+
+    [JsonPropertyName("caption")]
+    public string? Caption { get; set; }
+
+    [JsonPropertyName("naturalWidth")]
+    public int NaturalWidth { get; set; }
+
+    [JsonPropertyName("naturalHeight")]
+    public int NaturalHeight { get; set; }
+
+    [JsonPropertyName("rect")]
+    public ReaderRect? Rect { get; set; }
 }
 
 /// <summary>

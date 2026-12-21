@@ -176,6 +176,8 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
     /** 脚注: a note marker tapped, shown in place instead of jumping away from the page. */
     var openNote by mutableStateOf<OpenNote?>(null)
         private set
+    /** 放大图片: a book illustration or diagram tapped, shown in a zoomable lightbox (#192). */
+    var openImage by mutableStateOf<ReaderImage?>(null)
     private var noteLookupJob: kotlinx.coroutines.Job? = null
     private var dismissedElsewhereKey: String? = null
     private var seenSyncRevision = library.sync.revision.value
@@ -2317,6 +2319,10 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
                 }
                 return
             }
+        }
+        m.image?.takeIf { it.src.isNotBlank() }?.let { img ->
+            openImage = img
+            return
         }
         // In step-by-sentence mode, tapping any sentence jumps to it and plays immediately.
         // Tapping empty margins or the very top/bottom edge still opens chrome / turns pages.

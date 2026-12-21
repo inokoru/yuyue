@@ -279,6 +279,20 @@ struct MacReaderView: View {
             .overlay { translateOverlay }
             .overlay { spacingOverlay }
             .overlay { eyeCareAndBrightnessOverlay }
+            .overlay {
+                if let img = model.openImage {
+                    ReaderImageLightbox(
+                        image: img,
+                        core: model.core,
+                        bookID: model.bookID,
+                        paper: paper
+                    ) {
+                        model.openImage = nil
+                    }
+                    .transition(.opacity)
+                }
+            }
+            .animation(YYMotion.quick, value: model.openImage != nil)
             .overlay { quickSearchOverlay }
             .background(paper.bg.ignoresSafeArea())
             .preferredColorScheme(paper.isDark ? .dark : .light)
@@ -1882,6 +1896,17 @@ struct MacReaderView: View {
 
     /// Keys the page hands over before turning pages.
     private static func key(_ event: NSEvent, model: ReaderModel) -> Bool {
+        if model.openImage != nil {
+            if event.keyCode == 53 { // esc
+                model.openImage = nil
+                return true
+            }
+            // Swallow page-turn navigation keys while inspecting a zoomed illustration.
+            if [49, 116, 121, 123, 124, 125, 126].contains(event.keyCode) {
+                return true
+            }
+            return false
+        }
         guard event.modifierFlags.intersection([.command, .option, .control]).isEmpty else { return false }
         if event.keyCode == 53, model.capsuleMode != .idle {
             model.dismissCapsuleMode()

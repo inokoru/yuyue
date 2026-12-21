@@ -24,6 +24,7 @@ struct PhoneShelf: View {
     @State private var wifiShown = false
     @State private var remoteShown = false
     @State private var watchShown = false
+    @State private var syncShown = false
 
     private enum PendingImportAction {
         case files, wifi, remote, watch
@@ -140,10 +141,15 @@ struct PhoneShelf: View {
                         if regular, library.shelfBooks.isEmpty, place == .books {
                             welcomeSplit
                                 .safeAreaInset(edge: .top, spacing: 0) {
-                                    placeHeader
-                                        .padding(.horizontal, inset)
-                                        .padding(.top, 14)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    VStack(alignment: .leading, spacing: 10) {
+                                        placeHeader
+                                        PhoneShelfSyncIndicator(sync: library.sync, tint: tint) {
+                                            syncShown = true
+                                        }
+                                    }
+                                    .padding(.horizontal, inset)
+                                    .padding(.top, 14)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
                                 }
                         } else {
                             shelf
@@ -210,6 +216,7 @@ struct PhoneShelf: View {
                     .navigationDestination(isPresented: $wifiShown) { PhoneWifi(library: library) }
                     .navigationDestination(isPresented: $remoteShown) { PhoneRemoteStart(library: library) }
                     .navigationDestination(isPresented: $watchShown) { PhoneWatchedFolder(library: library) }
+                    .navigationDestination(isPresented: $syncShown) { PhoneSync(library: library) }
                     .navigationDestination(item: $showing) { id in
                         BookRecordPage(library: library, bookID: id) { book, intent in open(book, intent) } pickCollection: { picking = $0 }
                             .toolbar(.hidden, for: .tabBar)
@@ -365,6 +372,13 @@ struct PhoneShelf: View {
                     placeHeader
                         .padding(.horizontal, inset)
                         .padding(.top, 14)
+                    if !selecting && kind != .podcasts && kind != .notes {
+                        PhoneShelfSyncIndicator(sync: library.sync, tint: tint) {
+                            syncShown = true
+                        }
+                        .padding(.horizontal, inset)
+                        .padding(.top, 10)
+                    }
                     if let book = continuing {
                         continueRow(book)
                             .padding(.horizontal, inset)
@@ -851,7 +865,7 @@ struct PhoneShelf: View {
 
     /// The shelf itself, not a page pushed over it, not Notes (which draws its own header), and not picking books.
     private var barShown: Bool {
-        kind != .notes && !selecting && showing == nil && !wifiShown && !remoteShown && !watchShown
+        kind != .notes && !selecting && showing == nil && !wifiShown && !remoteShown && !watchShown && !syncShown
     }
 
     /// 反馈, 导入 (omitted in 进度) and 选择, at the top right, staying there as the shelf scrolls.

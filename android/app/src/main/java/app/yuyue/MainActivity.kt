@@ -266,6 +266,7 @@ sealed interface Page {
     data object Remote : Page
     data object Watched : Page
     data object Feedback : Page
+    data object Sync : Page
     data class Record(val book: String) : Page
 }
 
@@ -418,10 +419,10 @@ fun Root(library: Library) {
                 PersistentTabHost(activeTab = tab, visitedTabs = visitedTabs) { currentTab ->
                     val isTabForeground = rootTabForeground && tab == currentTab
                     when (currentTab) {
-                        BottomTab.Shelf -> ShelfScreen(library, chrome, openWifi = { pages += Page.Wifi }, openRemote = { pages += Page.Remote }, openWatched = { pages += Page.Watched }, openFeedback = { pages += Page.Feedback }, openRecord = { pages += Page.Record(it) }, isForeground = isTabForeground)
-                        BottomTab.Podcasts -> ShelfScreen(library, chrome, openWifi = { pages += Page.Wifi }, openRemote = { pages += Page.Remote }, openWatched = { pages += Page.Watched }, openFeedback = { pages += Page.Feedback }, openRecord = { pages += Page.Record(it) }, fixedPlace = app.yuyue.shelf.ShelfPlace.Podcasts, isForeground = isTabForeground)
-                        BottomTab.Audio -> ShelfScreen(library, chrome, openWifi = { pages += Page.Wifi }, openRemote = { pages += Page.Remote }, openWatched = { pages += Page.Watched }, openFeedback = { pages += Page.Feedback }, openRecord = { pages += Page.Record(it) }, fixedPlace = app.yuyue.shelf.ShelfPlace.Audio, isForeground = isTabForeground)
-                        BottomTab.Progress -> ShelfScreen(library, chrome, openWifi = { pages += Page.Wifi }, openRemote = { pages += Page.Remote }, openWatched = { pages += Page.Watched }, openFeedback = { pages += Page.Feedback }, openRecord = { pages += Page.Record(it) }, fixedPlace = app.yuyue.shelf.ShelfPlace.Progress, isForeground = isTabForeground)
+                        BottomTab.Shelf -> ShelfScreen(library, chrome, openWifi = { pages += Page.Wifi }, openRemote = { pages += Page.Remote }, openWatched = { pages += Page.Watched }, openFeedback = { pages += Page.Feedback }, openSync = { pages += Page.Sync }, openRecord = { pages += Page.Record(it) }, isForeground = isTabForeground)
+                        BottomTab.Podcasts -> ShelfScreen(library, chrome, openWifi = { pages += Page.Wifi }, openRemote = { pages += Page.Remote }, openWatched = { pages += Page.Watched }, openFeedback = { pages += Page.Feedback }, openSync = { pages += Page.Sync }, openRecord = { pages += Page.Record(it) }, fixedPlace = app.yuyue.shelf.ShelfPlace.Podcasts, isForeground = isTabForeground)
+                        BottomTab.Audio -> ShelfScreen(library, chrome, openWifi = { pages += Page.Wifi }, openRemote = { pages += Page.Remote }, openWatched = { pages += Page.Watched }, openFeedback = { pages += Page.Feedback }, openSync = { pages += Page.Sync }, openRecord = { pages += Page.Record(it) }, fixedPlace = app.yuyue.shelf.ShelfPlace.Audio, isForeground = isTabForeground)
+                        BottomTab.Progress -> ShelfScreen(library, chrome, openWifi = { pages += Page.Wifi }, openRemote = { pages += Page.Remote }, openWatched = { pages += Page.Watched }, openFeedback = { pages += Page.Feedback }, openSync = { pages += Page.Sync }, openRecord = { pages += Page.Record(it) }, fixedPlace = app.yuyue.shelf.ShelfPlace.Progress, isForeground = isTabForeground)
                         BottomTab.Notes -> app.yuyue.notes.NotesScreen(library, notesPop, isForeground = isTabForeground)
                         BottomTab.Me -> app.yuyue.me.MeScreen(
                             library = library,
@@ -446,6 +447,7 @@ fun Root(library: Library) {
                                 Page.Remote -> app.yuyue.shelf.RemotePage(library) { pages.removeAt(pages.lastIndex) }
                                 Page.Watched -> app.yuyue.me.SubPage(t("自动导入文件夹"), { pages.removeAt(pages.lastIndex) }) { app.yuyue.shelf.WatchedPage(library) }
                                 Page.Feedback -> app.yuyue.me.SubPage(t("反馈"), { pages.removeAt(pages.lastIndex) }) { app.yuyue.feedback.FeedbackPage { pages.removeAt(pages.lastIndex) } }
+                                Page.Sync -> app.yuyue.me.SubPage(t("同步"), { pages.removeAt(pages.lastIndex) }) { app.yuyue.me.SyncPage(library.sync) }
                                 is Page.Record -> app.yuyue.shelf.BookRecordPage(library, page.book) { pages.removeAt(pages.lastIndex) }
                             }
                         }
