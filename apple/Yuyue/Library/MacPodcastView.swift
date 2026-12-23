@@ -1694,7 +1694,7 @@ struct MacPodcastView: View {
             .padding(.horizontal, 2)
 
             compactTextControl("+15s", action: onSkipForward)
-            YYSpeedMenu(rate: Double(hub.rate), choose: onChooseRate) {
+            YYSpeedMenu(rate: Double(hub.rate), align: .center, preferAbove: true, choose: onChooseRate) {
                 Text(PodcastHub.formatRate(hub.rate))
                     .font(.yy(size: 11, weight: .medium))
                     .monospacedDigit()

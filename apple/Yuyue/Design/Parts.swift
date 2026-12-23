@@ -3586,7 +3586,14 @@ enum YYPlaybackRate {
 
     /// "1×", "1.2×", "0.75×".
     static func label(_ rate: Double) -> String {
-        (rate == rate.rounded() ? String(format: "%.0f", rate) : String(format: "%g", rate)) + "×"
+        let r = (rate * 100).rounded() / 100
+        if abs(r - r.rounded()) < 0.005 {
+            return String(format: "%.0f×", r.rounded())
+        }
+        if abs(r * 10 - (r * 10).rounded()) < 0.05 {
+            return String(format: "%.1f×", r)
+        }
+        return String(format: "%.2f×", r)
     }
 
     static func detail(_ rate: Double) -> String? {
@@ -3606,36 +3613,49 @@ enum YYPlaybackRate {
         return nil
     }
 
-    static func matches(_ a: Double, _ b: Double) -> Bool { abs(a - b) < 0.03 }
+    static func matches(_ a: Double, _ b: Double) -> Bool { abs(a - b) < 0.025 }
 }
 
-/// Tap → floating paper preset menu with the speed in use highlighted. `label` keeps each player's own look.
+/// Tap → floating frosted vertical live-tempo rhythm card (`3× … 0.8×`, matching Prototype 03
+/// pixel-for-pixel: clean `118pt` rounded-15 frosted card, no bulky system popover arrow, active
+/// row breathing & rippling at its real playback cadence) on macOS; native picker menu on iOS.
 struct YYSpeedMenu<Label: View>: View {
     let rate: Double
     var presets: [Double] = YYPlaybackRate.presets
+    #if os(macOS)
+    var align: YYPaperDropdownAlign = .center
+    var preferAbove: Bool = false
+    #endif
     let choose: (Double) -> Void
     @ViewBuilder let label: () -> Label
 
+    #if os(macOS)
+    @Environment(\.colorScheme) private var scheme
+    @State private var anchorBox = YYViewBox()
+    @State private var panelController = YYSpeedPopoverController()
+    #endif
+
     var body: some View {
         #if os(macOS)
-        YYPaperDropdown(
-            entries: presets.map { r in
-                .option(
-                    id: "rate-\(r)",
-                    title: YYPlaybackRate.label(r),
-                    detail: YYPlaybackRate.detail(r),
-                    monospacedDigits: true,
-                    selected: YYPlaybackRate.matches(r, rate)
-                ) {
-                    choose(r)
-                }
-            },
-            align: .trailing,
-            minWidth: 148,
-            maxWidth: 184
-        ) {
+        Button {
+            panelController.toggle(
+                from: anchorBox.view,
+                rate: rate,
+                presets: presets,
+                align: align,
+                preferAbove: preferAbove,
+                colorScheme: scheme,
+                choose: choose
+            )
+        } label: {
             label()
         }
+        .buttonStyle(YYPressStyle(scale: 0.96))
+        .background(YYViewAnchor(box: anchorBox))
+        .onChange(of: rate) { _, next in
+            panelController.sync(rate: next)
+        }
+        .onDisappear { panelController.dismiss() }
         .fixedSize()
         .help(String(localized: "朗读倍速"))
         #else
@@ -3660,3 +3680,473 @@ struct YYSpeedMenu<Label: View>: View {
         #endif
     }
 }
+
+#if os(macOS)
+/// Floating non-activating NSPanel controller hosting `YYSpeedPopoverCard` so every macOS surface
+/// (Audiobook, Podcast, Desktop Caption HUD, Theatre, Settings, Shadowing) renders the exact same
+/// sleek floating frosted glass card without bulky system `.popover` chrome or focus stealing.
+@MainActor
+private final class YYSpeedPopoverController {
+    private final class FloatingPanel: NSPanel {
+        override var canBecomeKey: Bool { false }
+        override var canBecomeMain: Bool { false }
+        override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+            frameRect
+        }
+    }
+
+    @MainActor @Observable
+    final class PanelState {
+        var rate: Double
+        var shown = false
+        var flipAbove = false
+        var anchor: UnitPoint = .bottom
+
+        init(rate: Double) { self.rate = rate }
+    }
+
+    private var panel: FloatingPanel?
+    private var state: PanelState?
+    private weak var parentWindow: NSWindow?
+    private weak var anchorView: NSView?
+    private var localMonitor: Any?
+    private var globalMonitor: Any?
+    private var resignObserver: NSObjectProtocol?
+    private var closeObserver: NSObjectProtocol?
+    private var lastDismissedAt: TimeInterval = 0
+    private var scrollAccumulator: CGFloat = 0
+
+    var isOpen: Bool { panel != nil }
+
+    func sync(rate: Double) {
+        if let state, abs(state.rate - rate) >= 0.005 {
+            state.rate = rate
+        }
+    }
+
+    func toggle(
+        from anchor: NSView?,
+        rate: Double,
+        presets: [Double],
+        align: YYPaperDropdownAlign,
+        preferAbove: Bool,
+        colorScheme: ColorScheme,
+        choose: @escaping (Double) -> Void
+    ) {
+        if isOpen {
+            dismiss()
+            return
+        }
+        if ProcessInfo.processInfo.systemUptime - lastDismissedAt < 0.16 { return }
+        guard let anchor, let win = anchor.window else { return }
+
+        let appearance = NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua)
+        let shadowPad: CGFloat = 36
+        let orderedDesc = presets.sorted(by: >)
+        let orderedAsc = presets.sorted()
+        let state = PanelState(rate: rate)
+        let cardSize = YYSpeedPopoverCard.measuredSize(count: orderedDesc.count)
+        let cardWidth = cardSize.width
+        let visibleCardH = cardSize.height
+        let contentW = cardWidth + shadowPad * 2
+        let contentH = visibleCardH + shadowPad * 2
+
+        let apply: (Double) -> Void = { [weak state] next in
+            state?.rate = next
+            choose(next)
+        }
+
+        let hostView = YYSpeedPopoverHostView(
+            state: state,
+            presets: orderedDesc,
+            cardSize: cardSize,
+            shadowPad: shadowPad,
+            preferredScheme: colorScheme,
+            onPick: { [weak self, weak state] next in
+                if let cur = state?.rate, YYPlaybackRate.matches(cur, next) {
+                    self?.dismiss()
+                    return
+                }
+                apply(next)
+            }
+        )
+        let hosting = NSHostingView(rootView: hostView)
+        hosting.appearance = appearance
+
+        let triggerInWin = anchor.convert(anchor.bounds, to: nil)
+        let triggerScreen = win.convertToScreen(triggerInWin)
+        let screenFrame = (win.screen ?? NSScreen.main)?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let margin: CGFloat = 10
+        let belowGap: CGFloat = 8
+        let aboveGap: CGFloat = preferAbove ? 18 : 10
+
+        let rawX: CGFloat = switch align {
+        case .leading: triggerScreen.minX
+        case .trailing: triggerScreen.maxX - cardWidth
+        case .center: triggerScreen.midX - cardWidth / 2
+        }
+        let useWindowHorizontal = win.frame.width >= cardWidth + margin * 2
+        let minX = useWindowHorizontal
+            ? max(screenFrame.minX + margin, win.frame.minX + margin)
+            : (screenFrame.minX + margin)
+        let maxX = useWindowHorizontal
+            ? min(screenFrame.maxX - margin, win.frame.maxX - margin) - cardWidth
+            : (screenFrame.maxX - margin - cardWidth)
+        let clampedCardX = min(max(rawX, minX), max(minX, maxX))
+
+        let useWindowBottom = win.frame.height >= 160
+        let minBottomY = useWindowBottom
+            ? max(screenFrame.minY + margin, win.frame.minY + margin)
+            : (screenFrame.minY + margin)
+        let belowCardY = triggerScreen.minY - belowGap - visibleCardH
+        let aboveCardY = triggerScreen.maxY + aboveGap
+        let fitsAbove = aboveCardY + visibleCardH <= screenFrame.maxY - margin
+        let flipAbove = (preferAbove || belowCardY < minBottomY) && fitsAbove
+        let cardY = flipAbove ? aboveCardY : max(screenFrame.minY + margin, belowCardY)
+
+        state.flipAbove = flipAbove
+        state.anchor = switch (align, flipAbove) {
+        case (.leading, false): .topLeading
+        case (.trailing, false): .topTrailing
+        case (.center, false): .top
+        case (.leading, true): .bottomLeading
+        case (.trailing, true): .bottomTrailing
+        case (.center, true): .bottom
+        }
+
+        let panelRect = NSRect(
+            x: clampedCardX - shadowPad,
+            y: cardY - shadowPad,
+            width: contentW,
+            height: contentH
+        )
+        let p = FloatingPanel(
+            contentRect: panelRect,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        p.appearance = appearance
+        p.isOpaque = false
+        p.backgroundColor = .clear
+        p.hasShadow = false
+        p.acceptsMouseMovedEvents = true
+        p.hidesOnDeactivate = win.hidesOnDeactivate
+        p.level = NSWindow.Level(rawValue: max(win.level.rawValue + 1, NSWindow.Level.popUpMenu.rawValue))
+        p.collectionBehavior = [.transient, .ignoresCycle, .fullScreenAuxiliary]
+        p.contentView = hosting
+
+        self.panel = p
+        self.state = state
+        self.parentWindow = win
+        self.anchorView = anchor
+        self.scrollAccumulator = 0
+
+        win.addChildWindow(p, ordered: .above)
+        p.orderFront(nil)
+
+        DispatchQueue.main.async {
+            withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.18)) {
+                state.shown = true
+            }
+        }
+
+        localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown, .scrollWheel]) { [weak self] event in
+            let type = event.type
+            let keyCode = type == .keyDown ? event.keyCode : 0
+            let loc = event.locationInWindow
+            let evWin = event.window
+            let scrollDelta = type == .scrollWheel ? (abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) ? -event.scrollingDeltaX : event.scrollingDeltaY) : 0
+            let shouldConsume = MainActor.assumeIsolated { () -> Bool in
+                guard let self, let panel = self.panel else { return false }
+                if type == .keyDown {
+                    if keyCode == 53 { // Escape
+                        self.dismiss()
+                        return true
+                    }
+                    return false
+                }
+                if type == .scrollWheel {
+                    if evWin === panel, let state = self.state {
+                        self.scrollAccumulator += scrollDelta
+                        let threshold: CGFloat = 14
+                        if abs(self.scrollAccumulator) >= threshold {
+                            let dir = self.scrollAccumulator > 0 ? 1 : -1
+                            self.scrollAccumulator = 0
+                            if dir > 0, let next = orderedAsc.first(where: { $0 > state.rate + 0.025 }) {
+                                if abs(next - 1.0) < 0.015 {
+                                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                                }
+                                apply(next)
+                            } else if dir < 0, let prev = orderedAsc.last(where: { $0 < state.rate - 0.025 }) {
+                                if abs(prev - 1.0) < 0.015 {
+                                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                                }
+                                apply(prev)
+                            }
+                        }
+                        return true
+                    }
+                    self.dismiss()
+                    return false
+                }
+                if evWin === panel {
+                    let cardRect = NSRect(
+                        x: shadowPad,
+                        y: shadowPad,
+                        width: panel.frame.width - shadowPad * 2,
+                        height: panel.frame.height - shadowPad * 2
+                    )
+                    if cardRect.contains(loc) { return false }
+                    self.dismiss()
+                    return true
+                }
+                if type == .leftMouseDown, let anchor = self.anchorView, evWin === anchor.window {
+                    let pt = anchor.convert(loc, from: nil)
+                    if anchor.bounds.contains(pt) {
+                        self.dismiss()
+                        return true
+                    }
+                }
+                self.dismiss()
+                return false
+            }
+            return shouldConsume ? nil : event
+        }
+
+        globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.dismiss() }
+        }
+
+        resignObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didResignKeyNotification,
+            object: win,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.dismiss() }
+        }
+        closeObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification,
+            object: win,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.dismiss() }
+        }
+    }
+
+    func dismiss() {
+        if let localMonitor { NSEvent.removeMonitor(localMonitor) }
+        localMonitor = nil
+        if let globalMonitor { NSEvent.removeMonitor(globalMonitor) }
+        globalMonitor = nil
+        if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
+        resignObserver = nil
+        if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
+        closeObserver = nil
+        if let panel {
+            parentWindow?.removeChildWindow(panel)
+            panel.orderOut(nil)
+            lastDismissedAt = ProcessInfo.processInfo.systemUptime
+        }
+        panel = nil
+        state = nil
+        parentWindow = nil
+        anchorView = nil
+    }
+
+    private struct YYSpeedPopoverHostView: View {
+        let state: PanelState
+        let presets: [Double]
+        let cardSize: CGSize
+        let shadowPad: CGFloat
+        let preferredScheme: ColorScheme
+        let onPick: (Double) -> Void
+
+        var body: some View {
+            let shape = RoundedRectangle(cornerRadius: 15, style: .continuous)
+            YYSpeedPopoverCard(
+                rate: state.rate,
+                presets: presets,
+                onPick: onPick
+            )
+            .frame(width: cardSize.width, height: cardSize.height)
+            .background {
+                shape
+                    .fill(
+                        preferredScheme == .dark
+                            ? Color(yy: YYRGBA(36, 38, 44, 0.96))
+                            : Color.white.opacity(0.97)
+                    )
+                    .shadow(
+                        color: preferredScheme == .dark
+                            ? Color.black.opacity(0.50)
+                            : Color(yy: YYRGBA(15, 23, 42, 0.14)),
+                        radius: preferredScheme == .dark ? 18 : 16,
+                        y: 8
+                    )
+            }
+            .overlay {
+                shape
+                    .strokeBorder(
+                        preferredScheme == .dark
+                            ? Color.white.opacity(0.11)
+                            : Color(yy: YYRGBA(15, 23, 42, 0.09)),
+                        lineWidth: 0.75
+                    )
+                    .allowsHitTesting(false)
+            }
+            .opacity(state.shown ? 1 : 0)
+            .scaleEffect(state.shown || YYMotion.reduce ? 1 : 0.94, anchor: state.anchor)
+            .offset(y: state.shown || YYMotion.reduce ? 0 : (state.flipAbove ? 6 : -6))
+            .padding(shadowPad)
+            .environment(\.colorScheme, preferredScheme)
+        }
+    }
+}
+
+/// Vertical live-tempo rhythm speed column (`3× … 0.8×`) matching Prototype 03:
+/// Clean `118pt` floating frosted card, `26pt` rows, bold active numeral in accent soft pill,
+/// proportional pace bars tapering from fast to slow, and a live breathing pulse + ripple dot
+/// oscillating at the selected speed's real cadence.
+private struct YYSpeedPopoverCard: View {
+    let rate: Double
+    let presets: [Double]
+    let onPick: (Double) -> Void
+
+    @Environment(\.colorScheme) private var scheme
+    @State private var hoveredPreset: Double?
+    @State private var activeRate: Double
+    private var tint: YYTint { YYTint.standard }
+
+    static let cardWidth: CGFloat = 118
+    private static let rowHeight: CGFloat = 26
+    private static let rowSpacing: CGFloat = 2
+    private static let cardPad: CGFloat = 6
+
+    init(rate: Double, presets: [Double], onPick: @escaping (Double) -> Void) {
+        self.rate = rate
+        self.presets = presets
+        self.onPick = onPick
+        _activeRate = State(initialValue: rate)
+    }
+
+    static func measuredSize(count: Int) -> CGSize {
+        let n = max(1, count)
+        let h = CGFloat(n) * rowHeight + CGFloat(n - 1) * rowSpacing + cardPad * 2
+        return CGSize(width: cardWidth, height: h)
+    }
+
+    var body: some View {
+        let minR = presets.min() ?? 0.8
+        let maxR = presets.max() ?? 3.0
+        let span = max(0.01, maxR - minR)
+        let accent = tint.accent
+        let accentSoft = tint.accentSoft
+
+        VStack(spacing: Self.rowSpacing) {
+            ForEach(presets, id: \.self) { preset in
+                let selected = YYPlaybackRate.matches(preset, activeRate)
+                let hovered = hoveredPreset == preset
+                let norm = max(0, min(1, (preset - minR) / span))
+                let idleBarWidth: CGFloat = 10 + CGFloat(norm) * 24
+                let activeBarWidth: CGFloat = 10 + CGFloat(norm) * 18
+
+                Button {
+                    if abs(preset - 1.0) < 0.015 {
+                        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                    }
+                    activeRate = preset
+                    onPick(preset)
+                } label: {
+                    HStack(spacing: 0) {
+                        Text(YYPlaybackRate.label(preset))
+                            .font(.yy(size: 12, weight: selected ? .bold : .regular))
+                            .monospacedDigit()
+                            .foregroundStyle(selected ? accent : (hovered ? YYColor.t1 : YYColor.t2))
+                            .lineLimit(1)
+                            .fixedSize()
+
+                        Spacer(minLength: 6)
+
+                        if selected {
+                            LiveTempoPulseIndicator(
+                                rate: preset,
+                                barWidth: activeBarWidth,
+                                accent: accent
+                            )
+                        } else {
+                            Capsule()
+                                .fill(YYColor.t3.opacity(hovered ? 0.50 : 0.25))
+                                .frame(width: idleBarWidth, height: 2)
+                                .frame(width: 42, alignment: .trailing)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .frame(height: Self.rowHeight)
+                    .background {
+                        if selected {
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .fill(accentSoft)
+                        } else if hovered {
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .fill(YYColor.t1.opacity(scheme == .dark ? 0.075 : 0.045))
+                        }
+                    }
+                    .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .background(YYAlwaysHoverProbe { over in
+                        if over { hoveredPreset = preset } else if hoveredPreset == preset { hoveredPreset = nil }
+                    })
+                }
+                .buttonStyle(.plain)
+                .animation(YYMotion.quick, value: selected)
+                .animation(YYMotion.quick, value: hovered)
+            }
+        }
+        .padding(Self.cardPad)
+        .onChange(of: rate) { _, next in
+            if abs(activeRate - next) >= 0.005 { activeRate = next }
+        }
+    }
+}
+
+/// Real-tempo breathing bar + soft concentric ripple dot driven by `TimelineView` (pauses cleanly
+/// when Reduce Motion is enabled).
+private struct LiveTempoPulseIndicator: View {
+    let rate: Double
+    let barWidth: CGFloat
+    let accent: Color
+
+    var body: some View {
+        let period = max(0.28, 1.15 / max(0.5, rate))
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: YYMotion.reduce)) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            let phase = YYMotion.reduce ? 0.5 : (t / period).truncatingRemainder(dividingBy: 1.0)
+            let wave = YYMotion.reduce ? 1.0 : (0.5 - 0.5 * cos(phase * 2.0 * .pi))
+            let scaleX = 0.45 + 0.55 * wave
+            let barOpacity = 0.55 + 0.45 * wave
+            let ringT = min(1.0, phase / 0.60)
+            let ringScale = 0.85 + 0.80 * ringT
+            let ringOpacity = YYMotion.reduce ? 0.0 : max(0.0, 0.80 * (1.0 - ringT))
+
+            HStack(spacing: 6) {
+                Capsule()
+                    .fill(accent.opacity(barOpacity))
+                    .frame(width: barWidth, height: 3)
+                    .scaleEffect(x: scaleX, y: 1.0, anchor: .leading)
+
+                ZStack {
+                    Circle()
+                        .fill(accent.opacity(ringOpacity))
+                        .frame(width: 6, height: 6)
+                        .scaleEffect(ringScale)
+                    Circle()
+                        .fill(accent)
+                        .frame(width: 6, height: 6)
+                }
+                .frame(width: 6, height: 6)
+            }
+            .frame(width: 42, alignment: .trailing)
+        }
+    }
+}
+#endif

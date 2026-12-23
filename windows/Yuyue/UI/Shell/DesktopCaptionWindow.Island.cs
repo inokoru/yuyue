@@ -618,6 +618,8 @@ public sealed partial class DesktopCaptionWindow
         ctl.Children.Add(transport);
 
         // Left: Convenient speed pill (click → inline 1-tap preset bar, scroll wheel → instant step)
+        var spdOpenBg = pal.DarkSurface ? Color.FromArgb(46, 255, 255, 255) : Color.FromArgb(240, 255, 255, 255);
+        var spdOpenBorder = pal.DarkSurface ? Color.FromArgb(40, 255, 255, 255) : Color.FromArgb(24, 0, 0, 0);
         var spdPill = new Button
         {
             Height = 25,
@@ -626,15 +628,15 @@ public sealed partial class DesktopCaptionWindow
             CornerRadius = new CornerRadius(12.5),
             HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Center,
-            Background = new SolidColorBrush(_islandSpeedStripOpen ? Color.FromArgb(46, accent.R, accent.G, accent.B) : pal.Pill),
-            BorderBrush = new SolidColorBrush(_islandSpeedStripOpen ? accent : pal.Border),
-            BorderThickness = new Thickness(0.75),
+            Background = new SolidColorBrush(_islandSpeedStripOpen ? spdOpenBg : pal.Pill),
+            BorderBrush = new SolidColorBrush(_islandSpeedStripOpen ? spdOpenBorder : pal.Border),
+            BorderThickness = new Thickness(_islandSpeedStripOpen ? 0.6 : 0.75),
             Content = new TextBlock
             {
                 Text = $"{DesktopCaptionService.RateLabel(_service.PlaybackRate)} {(_islandSpeedStripOpen ? "▾" : "▴")}",
                 FontSize = 11,
                 FontWeight = FontWeights.SemiBold,
-                Foreground = new SolidColorBrush(_islandSpeedStripOpen ? accent : pal.Ink),
+                Foreground = new SolidColorBrush(pal.Ink),
             },
         };
         ToolTipService.SetToolTip(spdPill, L10n.T("点击展开快捷倍速条，或滚动滚轮直接调节倍速"));
@@ -878,7 +880,7 @@ public sealed partial class DesktopCaptionWindow
 
     private Border BuildIslandSpeedStrip(BackdropPalette pal, Color accent)
     {
-        var row = new Grid { ColumnSpacing = 3 };
+        var row = new Grid { ColumnSpacing = 2 };
         var presets = DesktopCaptionService.RatePresets;
         int totalCols = presets.Length + 2;
         for (int i = 0; i < totalCols; i++)
@@ -889,6 +891,11 @@ public sealed partial class DesktopCaptionWindow
             });
         }
 
+        var trackBg = Color.FromArgb(pal.DarkSurface ? (byte)20 : (byte)14, pal.Ink.R, pal.Ink.G, pal.Ink.B);
+        var activePillBg = pal.DarkSurface ? Color.FromArgb(46, 255, 255, 255) : Color.FromArgb(242, 255, 255, 255);
+        var activePillBorder = pal.DarkSurface ? Color.FromArgb(40, 255, 255, 255) : Color.FromArgb(22, 0, 0, 0);
+        var inactiveInk = Color.FromArgb(pal.DarkSurface ? (byte)184 : (byte)168, pal.Ink.R, pal.Ink.G, pal.Ink.B);
+
         var minusBtn = new Button
         {
             Height = 24,
@@ -896,7 +903,7 @@ public sealed partial class DesktopCaptionWindow
             HorizontalAlignment = HorizontalAlignment.Stretch,
             Padding = new Thickness(0),
             CornerRadius = new CornerRadius(6),
-            Background = new SolidColorBrush(pal.Pill),
+            Background = new SolidColorBrush(Colors.Transparent),
             BorderThickness = new Thickness(0),
             Content = new TextBlock { Text = "−", FontSize = 12, Foreground = new SolidColorBrush(pal.Muted) },
         };
@@ -905,7 +912,6 @@ public sealed partial class DesktopCaptionWindow
         row.Children.Add(minusBtn);
 
         double cur = _service.PlaybackRate;
-        var activeFg = pal.DarkSurface ? Color.FromArgb(255, 14, 17, 15) : Colors.White;
         for (int i = 0; i < presets.Length; i++)
         {
             double rate = presets[i];
@@ -917,14 +923,15 @@ public sealed partial class DesktopCaptionWindow
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 Padding = new Thickness(0),
                 CornerRadius = new CornerRadius(6),
-                Background = new SolidColorBrush(selected ? accent : Color.FromArgb(18, pal.Ink.R, pal.Ink.G, pal.Ink.B)),
-                BorderThickness = new Thickness(0),
+                Background = new SolidColorBrush(selected ? activePillBg : Colors.Transparent),
+                BorderBrush = new SolidColorBrush(selected ? activePillBorder : Colors.Transparent),
+                BorderThickness = new Thickness(selected ? 0.6 : 0),
                 Content = new TextBlock
                 {
                     Text = DesktopCaptionService.RateLabel(rate),
                     FontSize = 10.5,
                     FontWeight = selected ? FontWeights.SemiBold : FontWeights.Normal,
-                    Foreground = new SolidColorBrush(selected ? activeFg : pal.Ink),
+                    Foreground = new SolidColorBrush(selected ? pal.Ink : inactiveInk),
                 },
             };
             chip.Click += (_, _) =>
@@ -944,7 +951,7 @@ public sealed partial class DesktopCaptionWindow
             HorizontalAlignment = HorizontalAlignment.Stretch,
             Padding = new Thickness(0),
             CornerRadius = new CornerRadius(6),
-            Background = new SolidColorBrush(pal.Pill),
+            Background = new SolidColorBrush(Colors.Transparent),
             BorderThickness = new Thickness(0),
             Content = new TextBlock { Text = "+", FontSize = 12, Foreground = new SolidColorBrush(pal.Muted) },
         };
@@ -958,7 +965,7 @@ public sealed partial class DesktopCaptionWindow
             Margin = new Thickness(0, 7, 0, 0),
             Padding = new Thickness(3),
             CornerRadius = new CornerRadius(9),
-            Background = new SolidColorBrush(Color.FromArgb(16, pal.Ink.R, pal.Ink.G, pal.Ink.B)),
+            Background = new SolidColorBrush(trackBg),
             BorderBrush = new SolidColorBrush(pal.Border),
             BorderThickness = new Thickness(0.6),
             Child = row,

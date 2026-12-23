@@ -1113,6 +1113,12 @@ struct MacCaptionIslandOverlayView: View {
                             controller.toggleIslandSpeedStrip()
                         }
                     } label: {
+                        let openFill: Color = p.darkSurface
+                            ? Color.white.opacity(0.16)
+                            : Color.white.opacity(0.95)
+                        let openBorder: Color = p.darkSurface
+                            ? Color.white.opacity(0.14)
+                            : Color.black.opacity(0.08)
                         HStack(spacing: 3) {
                             Text(YYPlaybackRate.label(engine.playbackRate))
                                 .font(.system(size: 11, weight: .semibold).monospacedDigit())
@@ -1120,20 +1126,25 @@ struct MacCaptionIslandOverlayView: View {
                                 .font(.system(size: 7.5, weight: .semibold))
                                 .opacity(0.75)
                         }
-                        .foregroundStyle(controller.islandSpeedStripOpen ? accent : p.primaryInk.opacity(0.9))
+                        .foregroundStyle(controller.islandSpeedStripOpen ? p.primaryInk : p.primaryInk.opacity(0.9))
                         .padding(.horizontal, 8)
                         .frame(height: 25)
                         .background(
                             controller.islandSpeedStripOpen
-                                ? accent.opacity(p.darkSurface ? 0.22 : 0.14)
+                                ? openFill
                                 : p.primaryInk.opacity(p.darkSurface ? 0.09 : 0.06),
                             in: Capsule()
                         )
                         .overlay(
                             Capsule().strokeBorder(
-                                controller.islandSpeedStripOpen ? accent.opacity(0.6) : p.borderColor,
-                                lineWidth: 0.75
+                                controller.islandSpeedStripOpen ? openBorder : p.borderColor,
+                                lineWidth: controller.islandSpeedStripOpen ? 0.5 : 0.75
                             )
+                        )
+                        .shadow(
+                            color: controller.islandSpeedStripOpen ? .black.opacity(p.darkSurface ? 0.22 : 0.06) : .clear,
+                            radius: 1.5,
+                            y: 0.5
                         )
                     }
                     .buttonStyle(.plain)
@@ -1188,58 +1199,71 @@ struct MacCaptionIslandOverlayView: View {
 
     private func inlineSpeedStrip(palette p: CaptionBackdropPalette, accent: Color) -> some View {
         let cur = engine.playbackRate
-        return HStack(spacing: 3) {
+        let activeFill = p.darkSurface ? Color.white.opacity(0.16) : Color.white.opacity(0.95)
+        let activeBorder = p.darkSurface ? Color.white.opacity(0.14) : Color.black.opacity(0.08)
+        return HStack(spacing: 4) {
             Button {
                 engine.nudgeRate(delta: -0.1)
             } label: {
-                Text("−")
-                    .font(.system(size: 12, weight: .medium))
+                Image(systemName: "minus")
+                    .font(.system(size: 9.5, weight: .semibold))
                     .foregroundStyle(p.mutedInk)
-                    .frame(width: 22, height: 24)
-                    .background(p.primaryInk.opacity(p.darkSurface ? 0.08 : 0.05), in: RoundedRectangle(cornerRadius: 6))
+                    .frame(width: 24, height: 24)
+                    .background(p.primaryInk.opacity(p.darkSurface ? 0.08 : 0.05), in: RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+                    .contentShape(.rect)
             }
             .buttonStyle(.plain)
             .help(String(localized: "减慢 0.1×"))
 
-            ForEach(YYPlaybackRate.presets, id: \.self) { rate in
-                let selected = YYPlaybackRate.matches(rate, cur)
-                Button {
-                    engine.setRate(rate)
-                    withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.16)) {
-                        controller.closeIslandSpeedStrip()
+            HStack(spacing: 2) {
+                ForEach(YYPlaybackRate.presets, id: \.self) { rate in
+                    let selected = YYPlaybackRate.matches(rate, cur)
+                    Button {
+                        engine.setRate(rate)
+                        withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.16)) {
+                            controller.closeIslandSpeedStrip()
+                        }
+                    } label: {
+                        Text(YYPlaybackRate.label(rate))
+                            .font(.system(size: 11, weight: selected ? .semibold : .regular).monospacedDigit())
+                            .foregroundStyle(selected ? p.primaryInk : p.primaryInk.opacity(p.darkSurface ? 0.72 : 0.66))
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 24)
+                            .background {
+                                if selected {
+                                    RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                                        .fill(activeFill)
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                                                .strokeBorder(activeBorder, lineWidth: 0.5)
+                                        )
+                                        .shadow(color: .black.opacity(p.darkSurface ? 0.25 : 0.07), radius: 1.5, y: 0.5)
+                                }
+                            }
+                            .contentShape(.rect)
                     }
-                } label: {
-                    Text(YYPlaybackRate.label(rate))
-                        .font(.system(size: 10.5, weight: selected ? .semibold : .regular).monospacedDigit())
-                        .foregroundStyle(selected ? (p.darkSurface ? Color.black : Color.white) : p.primaryInk.opacity(0.84))
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 24)
-                        .background(
-                            selected ? accent : p.primaryInk.opacity(p.darkSurface ? 0.07 : 0.045),
-                            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        )
-                        .contentShape(.rect)
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
             }
 
             Button {
                 engine.nudgeRate(delta: 0.1)
             } label: {
-                Text("+")
-                    .font(.system(size: 12, weight: .medium))
+                Image(systemName: "plus")
+                    .font(.system(size: 9.5, weight: .semibold))
                     .foregroundStyle(p.mutedInk)
-                    .frame(width: 22, height: 24)
-                    .background(p.primaryInk.opacity(p.darkSurface ? 0.08 : 0.05), in: RoundedRectangle(cornerRadius: 6))
+                    .frame(width: 24, height: 24)
+                    .background(p.primaryInk.opacity(p.darkSurface ? 0.08 : 0.05), in: RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+                    .contentShape(.rect)
             }
             .buttonStyle(.plain)
             .help(String(localized: "加快 0.1×"))
         }
-        .padding(3)
-        .background(p.primaryInk.opacity(p.darkSurface ? 0.06 : 0.04), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .padding(3.5)
+        .background(p.primaryInk.opacity(p.darkSurface ? 0.07 : 0.045), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .strokeBorder(p.borderColor.opacity(0.6), lineWidth: 0.6)
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(p.borderColor.opacity(0.65), lineWidth: 0.5)
         )
     }
 

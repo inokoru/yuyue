@@ -2539,7 +2539,7 @@ private struct CaptionSpeedPillButton: View {
             ? Color.white.opacity(0.14)
             : Color(red: 24 / 255, green: 24 / 255, blue: 27 / 255).opacity(0.08)
 
-        YYSpeedMenu(rate: rate, choose: choose) {
+        YYSpeedMenu(rate: rate, align: .center, choose: choose) {
             Text(YYPlaybackRate.label(rate))
                 .font(.system(size: compact ? 10.5 : 11.5, weight: .medium).monospacedDigit())
                 .foregroundStyle(fg)

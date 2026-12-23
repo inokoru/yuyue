@@ -2880,17 +2880,19 @@ class FloatingCaptionService : Service() {
             FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER),
         )
 
+        val spdOpenBg = if (pal.darkSurface) Color.argb(46, 255, 255, 255) else Color.argb(240, 255, 255, 255)
+        val spdOpenBorder = if (pal.darkSurface) Color.argb(40, 255, 255, 255) else Color.argb(24, 0, 0, 0)
         val spd = TextView(this).apply {
             text = "${CaptionManager.rateLabel(CaptionManager.playbackRate)} ${if (islandSpeedStripOpen) "▾" else "▴"}"
             textSize = 10.5f
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-            setTextColor(if (islandSpeedStripOpen) accent else pal.ink)
+            setTextColor(pal.ink)
             setPadding(dp(8f), dp(4f), dp(8f), dp(4f))
             background = GradientDrawable().apply {
                 cornerRadius = dp(12f).toFloat()
-                setColor(if (islandSpeedStripOpen) Color.argb(46, Color.red(accent), Color.green(accent), Color.blue(accent)) else pal.pillBg)
-                setStroke(1, if (islandSpeedStripOpen) accent else pal.border)
+                setColor(if (islandSpeedStripOpen) spdOpenBg else pal.pillBg)
+                setStroke(1, if (islandSpeedStripOpen) spdOpenBorder else pal.border)
             }
             setOnClickListener { toggleIslandSpeedStrip() }
         }
@@ -2926,9 +2928,11 @@ class FloatingCaptionService : Service() {
             gravity = Gravity.CENTER_VERTICAL
         }
         val cur = CaptionManager.playbackRate
-        val activeTextCol = if (pal.darkSurface) Color.rgb(12, 16, 14) else Color.WHITE
+        val activePillBg = if (pal.darkSurface) Color.argb(46, 255, 255, 255) else Color.argb(242, 255, 255, 255)
+        val activePillBorder = if (pal.darkSurface) Color.argb(40, 255, 255, 255) else Color.argb(22, 0, 0, 0)
+        val inactiveInk = Color.argb(if (pal.darkSurface) 184 else 168, Color.red(pal.ink), Color.green(pal.ink), Color.blue(pal.ink))
 
-        strip.addView(makeIconButton("−", pal.muted, pal.pillBg, 26f, 12f) {
+        strip.addView(makeIconButton("−", pal.muted, Color.TRANSPARENT, 26f, 12f) {
             CaptionManager.nudgeRate(-0.1)
         })
 
@@ -2939,11 +2943,12 @@ class FloatingCaptionService : Service() {
                 textSize = 10.5f
                 typeface = if (selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
                 gravity = Gravity.CENTER
-                setTextColor(if (selected) activeTextCol else pal.ink)
+                setTextColor(if (selected) pal.ink else inactiveInk)
                 setPadding(dp(8f), dp(4f), dp(8f), dp(4f))
                 background = GradientDrawable().apply {
                     cornerRadius = dp(7f).toFloat()
-                    setColor(if (selected) accent else Color.TRANSPARENT)
+                    setColor(if (selected) activePillBg else Color.TRANSPARENT)
+                    if (selected) setStroke(1, activePillBorder)
                 }
                 setOnClickListener {
                     CaptionManager.setRate(rate)
@@ -2960,7 +2965,7 @@ class FloatingCaptionService : Service() {
         }
 
         strip.addView(
-            makeIconButton("+", pal.muted, pal.pillBg, 26f, 12f) {
+            makeIconButton("+", pal.muted, Color.TRANSPARENT, 26f, 12f) {
                 CaptionManager.nudgeRate(0.1)
             },
             LinearLayout.LayoutParams(dp(26f), dp(26f)).apply { marginStart = dp(2f) },
