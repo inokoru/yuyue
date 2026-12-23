@@ -17,7 +17,7 @@ object TextPolish {
 
     /** Runs every request of `book` (a 文字版), `progress` told after each: (done, of, fixed so far). */
     suspend fun run(core: YuyueCore, book: String, progress: (Int, Int, Int) -> Unit): Outcome {
-        val config = app.yuyue.reader.DramaWork.config ?: throw CompanionError(app.yuyue.t("尚未配置大模型，请在「设置 · 书伴」中添加服务商"))
+        val config = CastScriptWorker.llmConfig ?: throw CompanionError(app.yuyue.t("尚未配置大模型，请在「设置 · 书伴」中添加服务商"))
         val asks = withContext(Dispatchers.IO) { core.audiobookPolishAsks(book) }
         var fixed = 0
         var failed = 0

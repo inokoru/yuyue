@@ -906,6 +906,18 @@ fun ReadingPage(library: Library, push: (MePage) -> Unit) {
             row { DetailSwitch(t("首行缩进两字"), null, s.indent ?: true) { v -> change { it.copy(indent = v) } } }
             row { DetailSwitch(t("中文标点挤压"), t("收紧连续标点的留白"), s.compress) { v -> change { it.copy(compress = v) } } }
             row {
+                val summaryVersion = app.yuyue.reader.ChapterSummaryPrefs.version
+                val showChapterSummaryAtTop = remember(summaryVersion) { app.yuyue.reader.ChapterSummaryPrefs.showAtTop }
+                DetailSwitch(
+                    t("章首显示摘要"),
+                    t("在每章开头显示 AI 生成的章节梗概"),
+                    showChapterSummaryAtTop,
+                ) { next ->
+                    app.yuyue.reader.ChapterSummaryPrefs.setShowAtTop(next)
+                    (library.nowPlaying as? app.yuyue.reader.ReaderModel)?.chapterSummaries?.syncPager()
+                }
+            }
+            row {
                 YYRow(
                     t("着色规则"),
                     Icons.dropHalffull,

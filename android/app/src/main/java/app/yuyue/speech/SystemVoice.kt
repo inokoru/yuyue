@@ -48,6 +48,21 @@ class Speech(val samples: ShortArray, val rate: Int) {
     }
 }
 
+/** Structured + natural-language acting context passed from `CastPlaySegment` straight to TTS engines. */
+data class VoiceActing(
+    val direction: String = "",
+    val mood: uniffi.yuyue_core.CastMood = uniffi.yuyue_core.CastMood.NEUTRAL,
+    val utteranceKind: uniffi.yuyue_core.UtteranceKind = uniffi.yuyue_core.UtteranceKind.DIALOGUE,
+    val voicePersona: String = "",
+    val prevContext: String? = null,
+) {
+    val isFlat: Boolean
+        get() = direction.trim().isEmpty() &&
+            mood == uniffi.yuyue_core.CastMood.NEUTRAL &&
+            utteranceKind == uniffi.yuyue_core.UtteranceKind.DIALOGUE &&
+            voicePersona.trim().isEmpty()
+}
+
 /** Something that reads a sentence aloud: the system's voices now, the cloud ones too. */
 interface BookVoice {
     val id: String
@@ -58,6 +73,8 @@ interface BookVoice {
     fun speaks(tag: String): Boolean
     /** The sentence as audio; null when there is nothing to say. */
     suspend fun render(text: String, language: String): Speech?
+    /** Renders with optional structured + natural-language acting cues (defaults to plain `render`). */
+    suspend fun render(text: String, language: String, acting: VoiceActing?): Speech? = render(text, language)
 }
 
 /** Book languages are BCP 47 tags (zh-Hans, en, …); voices use locales (zh-CN, zh-Hans-CN, cmn-CN, zho-CHN, en-US, …). */
@@ -1464,48 +1481,28 @@ object Voices {
         sortBuiltinCards(cards, tag).firstOrNull()
 
     fun recommendedCards(core: uniffi.yuyue_core.YuyueCore, dataDir: File, tag: String): List<uniffi.yuyue_core.VoiceCard> {
+        val _unused = core to dataDir
         if (!CardVoice.speaksLanguage(tag)) return emptyList()
-        LiveVoiceModel.register(core, dataDir)
-        return sortBuiltinCards(core.cardsBuiltin(), tag)
+        return emptyList()
     }
 
-    /** Default narrator voice when Kokoro or LiveVoice bundle is ready. */
+    /** Default narrator voice when Kokoro is ready. */
     fun defaultNarrator(tag: String): BookVoice? {
         if (!CardVoice.speaksLanguage(tag)) return null
-        KokoroModel.defaultNarrator(tag)?.let { return it }
-        val app = runCatching { app.yuyue.YuyueApp.instance }.getOrNull() ?: return null
-        val dataDir = app.library.dataDir
-        val core = app.library.core
-        if (!LiveVoiceModel.canRun(dataDir)) return null
-        LiveVoiceModel.register(core, dataDir)
-        return pickDefaultNarrator(core.cardsBuiltin(), tag)?.let { CardVoice(it) }
+        return KokoroModel.defaultNarrator(tag)
     }
 
     suspend fun all(tag: String, bookID: String? = null): List<BookVoice> {
+        val _book = bookID
         val app = runCatching { app.yuyue.YuyueApp.instance }.getOrNull()
         val kokoro = if (app != null && KokoroModel.canRun(app.library.dataDir)) {
             KokoroModel.voices(app.library.core, app.library.dataDir, tag)
-        } else emptyList()
-        val cards = if (app != null && LiveVoiceModel.canRun(app.library.dataDir)) {
-            val core = app.library.core
-            val dataDir = app.library.dataDir
-            LiveVoiceModel.register(core, dataDir)
-            val rec = recommendedCards(core, dataDir, tag).map { CardVoice(it) }
-            val designed = if (bookID != null && CardVoice.speaksLanguage(tag)) {
-                runCatching { core.cardsOfBook(bookID) }.getOrDefault(emptyList())
-                    .filter { cardMatchesTag(it.lang, tag) }
-                    .map { CardVoice(it, bookID) }
-            } else emptyList()
-            val cloned = if (CardVoice.speaksLanguage(tag)) {
-                core.cardsCloned().map { CardVoice(it) }
-            } else emptyList()
-            rec + cloned + designed
         } else emptyList()
         val sys = SystemVoice.Engine.voices()
             .filter { it.speaks(tag) }
             .sortedWith(compareByDescending<SystemVoice> { it.isSystemDefault }.thenByDescending { it.isOffline })
         val cloud = CloudVoice.all().filter { it.speaks(tag) }
-        return kokoro + cards + cloud + sys
+        return kokoro + cloud + sys
     }
 
     suspend fun find(id: String, bookID: String? = null): BookVoice? {
@@ -1516,17 +1513,9 @@ object Voices {
                 else KokoroModel.voices(app.library.core, app.library.dataDir).firstOrNull { it.id == id }
             }
             id.startsWith("card.") -> {
-                if (app == null || !LiveVoiceModel.canRun(app.library.dataDir)) null
-                else {
-                    LiveVoiceModel.register(app.library.core, app.library.dataDir)
-                    app.library.core.cardFind(bookID, id)?.let { CardVoice(it, bookID) }
-                }
+                app?.library?.core?.cardFind(bookID, id)?.let { CardVoice(it, bookID) }
             }
             id.startsWith("cloned.") -> {
-                if (app != null && LiveVoiceModel.canRun(app.library.dataDir)) {
-                    LiveVoiceModel.register(app.library.core, app.library.dataDir)
-                    app.library.core.cardFind(null, id)?.let { return CardVoice(it) }
-                }
                 ClonedVoices.find(id)?.takeIf { it.isReady }?.let { return it }
                 if (app != null) {
                     app.library.core.cardFind(null, id)?.let { return CardVoice(it) }

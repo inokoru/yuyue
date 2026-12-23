@@ -1,9 +1,9 @@
-//! What the apps call for 有声书: the work queue (find speech, transcribe, align), the map, and
+//! What the apps call for 有声书: the work queue (find speech, transcribe), the map, and
 //! the player's questions (where is this moment, where does this sentence start, where to go
 //! back to after a pause).
 //!
-//! Kept on this device beside the recording (`<book>/align/`): transcript, pauses, coarse and
-//! refined times — megabytes, not synced. Synced: the map (packed), the user's pins, the pairing,
+//! Kept on this device beside the recording (`<book>/align/`): transcript, pauses, and coarse
+//! times — megabytes, not synced. Synced: the map (packed), the user's pins, the pairing,
 //! skip settings. Another device with the same recording picks the map up and does no work.
 
 use std::collections::{HashMap, HashSet};
@@ -14,17 +14,17 @@ use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::anchor::{BookToks, Class, Coarse, HeardToks, HeardWord, SentCoarse, Units, coarse_in};
+use super::anchor::{BookToks, Class, Coarse, HeardToks, HeardWord, SentCoarse, coarse};
 use super::grade::{SyncBy, grade};
 use super::map::{ExtraKind, ExtraPlace, ExtraSpan, SyncHit, SyncChapter, SyncMap};
 use super::matchbook::{KIndex, MatchKind, best};
 use super::progress::resume_at;
-use super::refine::{SpeechPause, Refined, AlignWindow, snap, windows};
+use super::refine::{SpeechPause, Refined, sentence_unit_times, snap};
 use crate::api::{BookFormat, YuyueCore, lock};
 use crate::error::{CoreError, Result};
 
 /// The aligner's version: part of every map, so a better one redoes the work.
-pub const ALIGNER: &str = "2";
+pub const ALIGNER: &str = "3";
 /// How far before a word's first sound a jump to it starts.
 pub const WORD_LEAD: f64 = 0.1;
 /// Transcribed a block at a time.
@@ -34,9 +34,6 @@ pub const BLOCK: f64 = 600.0;
 pub struct AudiobookCaps {
     pub vad: bool,
     pub transcribe: bool,
-    /// The transcript comes as the alignment model's letters, one a word (no transcriber here).
-    pub letters: bool,
-    pub align: bool,
     /// Plugged in, or the user said “现在就做”: the whole book may be done now (phones).
     pub whole_book_now: bool,
 }
@@ -53,15 +50,12 @@ pub enum AudiobookTask {
     Vad { id: String, file: u32, from: f64, to: f64, file_offset: f64 },
     /// Transcribe these stretches, word times in the whole recording's seconds.
     Transcribe { id: String, file: u32, spans: Vec<AudioSpan>, lang: String, careful: bool, file_offset: f64 },
-    /// Give each of these sentences its start and end inside [from, to).
-    Align { id: String, file: u32, from: f64, to: f64, sentences: Vec<String>, lang: String, file_offset: f64 },
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Enum)]
 pub enum AudiobookResult {
     Vad { speech: Vec<AudioSpan>, music: Vec<AudioSpan> },
     Transcribe { words: Vec<HeardWord> },
-    Align { sentences: Vec<Refined> },
     Failed { reason: String },
     /// Not done, and not the task's fault (paused, stopped): handed back without counting.
     Returned,
@@ -229,16 +223,10 @@ struct Work {
     words: Vec<HeardWord>,
     book: Option<String>,
     kind: Option<MatchKind>,
-    /// Coarse sentences (when paired) and the windows asked for.
+    /// Coarse sentences (when paired).
     coarse: Vec<SentCoarse>,
     sec_per_tok: f64,
-    windows: Vec<AlignWindow>,
-    windows_done: Vec<u32>,
-    refined: HashMap<u32, Refined>,
     extras: Vec<(f64, f64, String)>,
-    /// What the transcript is made of.
-    #[serde(default)]
-    units: Units,
 }
 
 fn entity(id: &str) -> String {
@@ -342,12 +330,6 @@ impl YuyueCore {
             .to_ascii_lowercase()
     }
 
-    /// Meta MMS forced alignment (`forced.rs`) only models Chinese pinyin and English letters;
-    /// for the other 12 Cohere languages we finish directly from word-level timestamps.
-    fn mms_supports_book(&self, book: &str) -> bool {
-        matches!(self.primary_lang_of_book(book).as_str(), "zh" | "en" | "auto")
-    }
-
     fn book_sections(&self, book: &str) -> Vec<Vec<String>> {
         let Ok(manifest) = self.manifest(book) else { return Vec::new() };
         let Ok(dir) = self.book_dir(book) else { return Vec::new() };
@@ -391,9 +373,9 @@ impl YuyueCore {
             let zh = self.lang_of_book(&b);
             // The first three minutes and a few minutes from the middle.
             let sample: Vec<HeardWord> = w.words.iter().filter(|x| x.t0 < 180.0).cloned().chain(w.words.iter().skip(w.words.len() / 2).take(400).cloned()).collect();
-            let heard = HeardToks::of(&sample, zh, w.units);
-            let bt = BookToks::of(&self.book_sections(&b), zh, w.units);
-            let ix = KIndex::build(&bt.toks, w.units.k(zh));
+            let heard = HeardToks::build(&sample, zh);
+            let bt = BookToks::build(&self.book_sections(&b), zh);
+            let ix = KIndex::build(&bt.toks, super::matchbook::k_for(zh));
             if let Some((_, r, kind)) = best([&ix], &heard.toks)
                 && best_of.as_ref().is_none_or(|x| r > x.1) {
                     best_of = Some((b.clone(), r, kind));
@@ -407,15 +389,15 @@ impl YuyueCore {
         Ok(())
     }
 
-    /// The coarse pass and the windows for the fine one.
+    /// The coarse pass from Cohere Transcribe 2.0 word timestamps.
     fn lay_coarse(&self, id: &str, w: &mut Work) -> Result<()> {
         let Some(book) = w.book.clone() else { return Ok(()) };
         if !matches!(w.kind, Some(MatchKind::Same | MatchKind::Revised)) {
             return Ok(());
         }
         let zh = self.lang_of_book(&book);
-        let bt = BookToks::of(&self.book_sections(&book), zh, w.units);
-        let ht = HeardToks::of(&w.words, zh, w.units);
+        let bt = BookToks::build(&self.book_sections(&book), zh);
+        let ht = HeardToks::build(&w.words, zh);
         let r = self.audio_recording(id.to_string())?;
         // The recording's chapters as transcript ranges.
         let mut chunks = Vec::new();
@@ -429,20 +411,17 @@ impl YuyueCore {
         if chunks.is_empty() {
             chunks.push((0, ht.toks.len()));
         }
-        let c: Coarse = coarse_in(&bt, &ht, &chunks, zh, w.units);
+        let c: Coarse = coarse(&bt, &ht, &chunks, zh);
         w.extras = c.extras.iter().map(|e| {
             let text = e.text.split('-').filter_map(|x| x.parse::<usize>().ok()).collect::<Vec<_>>();
             let words = match text.as_slice() {
-                [a, b] => w.words[*a..=*b].iter().map(|x| x.text.as_str()).collect::<Vec<_>>().join(if zh || w.units == Units::Letters { "" } else { " " }),
+                [a, b] => w.words[*a..=*b].iter().map(|x| x.text.as_str()).collect::<Vec<_>>().join(if zh { "" } else { " " }),
                 _ => String::new(),
             };
             (e.t0, e.t1, words)
         }).collect();
         w.sec_per_tok = c.sec_per_tok;
         w.coarse = c.sentences;
-        w.windows = windows(&w.coarse, &Self::pauses_of(w));
-        w.windows_done.clear();
-        w.refined.clear();
         Ok(())
     }
 
@@ -451,33 +430,25 @@ impl YuyueCore {
         let book = w.book.clone().unwrap_or_default();
         let pauses = Self::pauses_of(w);
         let zh = self.lang_of_book(&book);
-        let bt = BookToks::of(&self.book_sections(&book), zh, w.units);
+        let bt = BookToks::build(&self.book_sections(&book), zh);
         let sounds: Vec<u32> = bt.sentences.iter().map(|s| s.3 - s.2).collect();
-        // Snap each refined start into its pause.
+        // Snap each aligned sentence's start (from word timestamps) into its preceding VAD pause.
         let mut refined: Vec<Option<(Refined, bool)>> = vec![None; w.coarse.len()];
-        // Without the model's answer, a placed sentence's own coarse times, marked by a NaN
-        // score: they snap into the pauses the same way and are graded more strictly.
-        let mut answers: HashMap<u32, Refined> = w.refined.clone();
-        for (i, c) in w.coarse.iter().enumerate() {
-            if c.class == Class::Aligned && !answers.contains_key(&(i as u32)) {
-                answers.insert(i as u32, Refined { index: i as u32, t0: c.t0, t1: c.t1, score: f32::NAN, units: Vec::new() });
-            }
-        }
-        let mut keys: Vec<&u32> = answers.keys().collect();
-        keys.sort();
         let mut prev_end: Option<f64> = None;
-        for k in keys {
-            let mut r = answers[k].clone();
+        for (i, c) in w.coarse.iter().enumerate() {
+            if c.class != Class::Aligned || c.t0 < 0.0 {
+                continue;
+            }
+            let mut r = Refined { index: i as u32, t0: c.t0, t1: c.t1, score: f32::NAN, units: Vec::new() };
             let (e, s, found) = snap(prev_end.unwrap_or(r.t0), r.t0, &pauses);
-            if let (Some(p), true) = (prev_end, found) {
-                let _ = p;
-                if let Some(Some(last)) = refined.iter_mut().rev().find(|x| x.is_some()) {
-                    last.0.t1 = last.0.t1.min(e.max(last.0.t0));
-                }
+            if prev_end.is_some() && found
+                && let Some(Some(last)) = refined.iter_mut().rev().find(|x| x.is_some())
+            {
+                last.0.t1 = last.0.t1.min(e.max(last.0.t0));
             }
             r.t0 = s;
             prev_end = Some(r.t1);
-            refined[*k as usize] = Some((r, found));
+            refined[i] = Some((r, found));
         }
         let pins: Vec<(u32, f64)> = self.pins(id).into_iter().filter_map(|(sec, sen, t)| w.coarse.iter().position(|c| c.section == sec && c.sentence == sen).map(|i| (i as u32, t))).collect();
         let g = grade(&w.coarse, &refined, &sounds, w.sec_per_tok.max(0.05), &pins);
@@ -513,9 +484,12 @@ impl YuyueCore {
         if first > 1.0 && first < f64::MAX && !extras.iter().any(|e| e.place == ExtraPlace::Head) {
             extras.push(ExtraSpan { t0: 0.0, t1: first - 0.2, kind: ExtraKind::Speech, place: ExtraPlace::Head, text: None });
         }
-        // What the model found of the book isn't talk outside it: an extra is cut back off any
-        // sentence it heard (the transcript can't match a sentence of two characters).
-        let heard: Vec<(f64, f64)> = g.iter().zip(&refined).filter(|(x, r)| matches!(x.by, SyncBy::Auto | SyncBy::User) && r.as_ref().is_some_and(|r| !r.0.score.is_nan())).map(|(x, _)| (x.t0, x.t1)).collect();
+        // Confirmed book sentences aren't talk outside it: trim any overlapping extra span.
+        let heard: Vec<(f64, f64)> = g
+            .iter()
+            .filter(|x| matches!(x.by, SyncBy::Auto | SyncBy::User))
+            .map(|x| (x.t0, x.t1))
+            .collect();
         for e in extras.iter_mut().filter(|e| e.kind == ExtraKind::Speech) {
             for &(a, b) in &heard {
                 if a < e.t1 && b > e.t0 {
@@ -624,20 +598,8 @@ impl YuyueCore {
         Ok(Some(indexed))
     }
 
-    fn map_of(&self, id: &str) -> Result<Option<std::sync::Arc<SyncMap>>> {
+    pub(crate) fn map_of(&self, id: &str) -> Result<Option<std::sync::Arc<SyncMap>>> {
         Ok(self.indexed_map_of(id)?.map(|im| im.map.clone()))
-    }
-
-    /// Windows the fine pass has still to do: the model is here, the book's language is supported
-    /// by Meta MMS (`zh` / `en`), and they're neither done nor given up on (failed three times).
-    fn fine_left(&self, book_id: &str, w: &Work) -> bool {
-        if let Some(book) = w.book.as_deref()
-            && !self.mms_supports_book(book)
-        {
-            return false;
-        }
-        let rt = lock(&self.audiobook);
-        rt.caps.align && (0..w.windows.len()).any(|i| !w.windows_done.contains(&(i as u32)) && rt.failures.get(&format!("align:{book_id}:{i}")).copied().unwrap_or(0) < 3)
     }
 
     fn claim(&self, id: String) -> bool {
@@ -791,10 +753,7 @@ impl YuyueCore {
         let caps = lock(&self.audiobook).caps.clone();
         let rec = self.audio_recording(book_id.clone())?;
         let w = self.work_arc(&book_id)?;
-        // A map made already is done with, unless it was made without the fine pass and the
-        // model is here now (or the work for it was never kept on this device: another one's).
-        let fine_left = self.fine_left(&book_id, &w);
-        if self.stored_map(&book_id)?.is_some() && !fine_left {
+        if self.stored_map(&book_id)?.is_some() {
             return Ok(None);
         }
         let total = rec.seconds;
@@ -812,7 +771,6 @@ impl YuyueCore {
             .as_deref()
             .map(|b| self.primary_lang_of_book(b))
             .unwrap_or_else(|| "auto".to_string());
-        let allow_mms_fine = w.book.as_deref().is_none_or(|b| self.mms_supports_book(b));
         for b in &order {
             let from = *b as f64 * BLOCK;
             let to = (from + BLOCK).min(total);
@@ -828,28 +786,6 @@ impl YuyueCore {
                 let id = format!("asr:{book_id}:{b}");
                 if self.claim(id.clone()) {
                     return Ok(Some(AudiobookTask::Transcribe { id, file, spans, lang: lang.clone(), careful: false, file_offset: offset }));
-                }
-            }
-        }
-        if caps.align && allow_mms_fine && !w.windows.is_empty() {
-            let book = w.book.clone().unwrap_or_default();
-            let sections = self.book_sections(&book);
-            for (i, win) in w.windows.iter().enumerate() {
-                if w.windows_done.contains(&(i as u32)) {
-                    continue;
-                }
-                // Near what's being listened to first, unless the whole book may be done.
-                if !caps.whole_book_now && focus.is_some_and(|f| (win.from - f).abs() > BLOCK * 3.0) {
-                    continue;
-                }
-                let sentences: Vec<String> = win.sentences.iter().map(|&k| {
-                    let c = &w.coarse[k as usize];
-                    sections[c.section as usize][c.sentence as usize].clone()
-                }).collect();
-                let (file, offset) = self.file_at(&book_id, win.from)?;
-                let id = format!("align:{book_id}:{i}");
-                if self.claim(id.clone()) {
-                    return Ok(Some(AudiobookTask::Align { id, file, from: win.from, to: win.to, sentences, lang: lang.clone(), file_offset: offset }));
                 }
             }
         }
@@ -874,15 +810,6 @@ impl YuyueCore {
                 }
             }
             (Some("asr"), AudiobookResult::Transcribe { words }) => {
-                let units = if lock(&self.audiobook).caps.letters { Units::Letters } else { Units::Sounds };
-                // A transcript of the other kind (another transcriber now) starts over.
-                if units != w.units {
-                    w.units = units;
-                    w.words.clear();
-                    w.transcribed.clear();
-                    w.book = None;
-                    w.kind = None;
-                }
                 let from = n as f64 * BLOCK;
                 w.words.retain(|x| x.t0 < from || x.t0 >= from + BLOCK);
                 w.words.extend(words);
@@ -893,42 +820,17 @@ impl YuyueCore {
                 self.pair(&book_id, &mut w)?;
                 self.lay_coarse(&book_id, &mut w)?;
             }
-            (Some("align"), AudiobookResult::Align { sentences }) => {
-                let i = n as u32;
-                if let Some(win) = w.windows.get(i as usize).cloned() {
-                    for r in sentences {
-                        // The app answers by the window's own order.
-                        if let Some(&k) = win.sentences.get(r.index as usize) {
-                            w.refined.insert(k, Refined { index: k, ..r });
-                        }
-                    }
-                    if !w.windows_done.contains(&i) {
-                        w.windows_done.push(i);
-                    }
-                }
-            }
             _ => {}
         }
         let rec = self.audio_recording(book_id.clone())?;
         let all_heard = w.transcribed.len() as u64 >= (rec.seconds / BLOCK).ceil() as u64;
-        // A window that failed three times stays as the coarse pass placed it.
-        let given_up = {
-            let rt = lock(&self.audiobook);
-            (0..w.windows.len()).filter(|i| !w.windows_done.contains(&(*i as u32)) && rt.failures.get(&format!("align:{book_id}:{i}")).copied().unwrap_or(0) >= 3).count()
-        };
-        let all_fine = !w.windows.is_empty() && w.windows_done.len() + given_up >= w.windows.len();
-        let caps = lock(&self.audiobook).caps.clone();
-        let allow_mms_fine = w.book.as_deref().is_none_or(|b| self.mms_supports_book(b));
-        // Without the fine pass (or for the 12 non-zh/en languages that MMS cannot align), finish
-        // directly from Cohere's word-level timestamps.
-        let coarse_will_do = (!caps.align || !allow_mms_fine) && self.listening(book_id.clone())?.is_none_or(|l| l.sentences.is_empty());
-        if all_heard && rec.chapters.len() <= 1 && w.units == Units::Sounds {
+        if all_heard && rec.chapters.len() <= 1 {
             let spoken = super::import::spoken_chapters(&w.words);
             if spoken.len() >= 2 {
                 let _ = self.set_inferred_chapters(&book_id, &spoken);
             }
         }
-        if all_heard && w.book.is_some() && (all_fine || coarse_will_do) {
+        if all_heard && w.book.is_some() {
             self.finish(&book_id, &w)?;
         }
         self.save_work(&book_id, &w)?;
@@ -949,9 +851,7 @@ impl YuyueCore {
             exact: count(SyncBy::Auto) + count(SyncBy::User),
             spread: count(SyncBy::Spread),
             unread: count(SyncBy::Unread) + w.coarse.iter().filter(|c| c.class == Class::Unread).count() as u32 * map.is_none() as u32,
-            // This pipeline's own map, with the fine pass through when the model is here: a
-            // lay-out from the alignment model alone doesn't count (the work goes on past it).
-            done: self.stored_map(&book_id)?.is_some() && !self.fine_left(&book_id, &w),
+            done: self.stored_map(&book_id)?.is_some(),
         })
     }
 
@@ -1088,52 +988,133 @@ impl YuyueCore {
         super::vad::speech(&levels, frame_seconds, from)
     }
 
-    /// 精修 one window from the alignment model's output over it: `emissions` is `frames` rows
-    /// of the model's letters, covering `seconds` from `from`. The app hands the answer back as
-    /// the Align result.
-    pub fn audiobook_align_window(&self, sentences: Vec<String>, lang: String, emissions: Vec<f32>, frames: u32, seconds: f64, from: f64) -> Vec<Refined> {
-        let classes = crate::forced::LETTERS.chars().count();
-        if emissions.len() != frames as usize * classes {
-            return Vec::new();
+    /// Aligns a book's sentences against transcribed `words` (from Cohere Transcribe 2.0 or system
+    /// ASR) and optional VAD `pauses` (falls back to inter-word gaps ≥ 0.15 s when empty), returning
+    /// graded sentence/section `Alignment` timings. Used for incremental per-file audiobook pairing
+    /// across all 14+ languages with zero MMS dependency.
+    pub fn audiobook_align_words(&self, book_id: String, words: Vec<HeardWord>, pauses: Vec<AudioSpan>) -> Result<crate::align::Alignment> {
+        let zh = self.lang_of_book(&book_id);
+        let sections_text = self.book_sections(&book_id);
+        let bt = BookToks::build(&sections_text, zh);
+        let ht = HeardToks::build(&words, zh);
+        let c = coarse(&bt, &ht, &[(0, ht.toks.len())], zh);
+        let sounds: Vec<u32> = bt.sentences.iter().map(|s| s.3 - s.2).collect();
+        let pause_list: Vec<SpeechPause> = if pauses.is_empty() {
+            words
+                .windows(2)
+                .filter(|w| w[1].t0 - w[0].t1 >= 0.15)
+                .map(|w| SpeechPause { t0: w[0].t1, t1: w[1].t0 })
+                .collect()
+        } else {
+            let mut ps: Vec<SpeechPause> = pauses.into_iter().map(|p| SpeechPause { t0: p.t0, t1: p.t1 }).collect();
+            ps.sort_by(|a, b| a.t0.total_cmp(&b.t0));
+            ps
+        };
+        let mut refined: Vec<Option<(Refined, bool)>> = vec![None; c.sentences.len()];
+        let mut prev_end: Option<f64> = None;
+        for (i, s) in c.sentences.iter().enumerate() {
+            if s.class != Class::Aligned || s.t0 < 0.0 {
+                continue;
+            }
+            let mut r = Refined { index: i as u32, t0: s.t0, t1: s.t1, score: f32::NAN, units: Vec::new() };
+            let (e, snapped_start, found) = snap(prev_end.unwrap_or(r.t0), r.t0, &pause_list);
+            if prev_end.is_some() && found
+                && let Some(Some(last)) = refined.iter_mut().rev().find(|x| x.is_some())
+            {
+                last.0.t1 = last.0.t1.min(e.max(last.0.t0));
+            }
+            r.t0 = snapped_start;
+            prev_end = Some(r.t1);
+            refined[i] = Some((r, found));
         }
-        super::refine::align_window(&sentences, !lang.starts_with("en"), &emissions, frames as usize, seconds, from)
-    }
-
-    /// 听写 by the alignment model, for a device with no transcriber: its letters over a
-    /// stretch (`emissions`: `frames` rows covering `seconds` from `from`), handed back as the
-    /// Transcribe result with `letters` set in the caps.
-    pub fn audiobook_heard_letters(&self, emissions: Vec<f32>, frames: u32, seconds: f64, from: f64) -> Vec<HeardWord> {
-        super::anchor::heard_letters(&emissions, frames as usize, seconds, from)
-    }
-
-    /// `audiobook_heard_letters` over [from, to) of the whole recording, from the model's output
-    /// the app saved for one file (`path`: little-endian f32, `file_seconds` long, the file
-    /// starting `offset` into the recording). Empty when there's no such output.
-    pub fn audiobook_heard_letters_saved(&self, path: String, file_seconds: f64, offset: f64, from: f64, to: f64) -> Vec<HeardWord> {
-        match saved_slice(&path, file_seconds, from - offset, to - offset) {
-            Some((em, frames, a, b)) => super::anchor::heard_letters(&em, frames, b - a, a + offset),
-            None => Vec::new(),
+        let g = grade(&c.sentences, &refined, &sounds, c.sec_per_tok.max(0.05), &[]);
+        let sentences: Vec<crate::align::SentenceTime> = g
+            .iter()
+            .map(|x| {
+                if x.by == SyncBy::Unread || x.t0 < 0.0 || x.t1 <= x.t0 {
+                    crate::align::SentenceTime {
+                        section: x.section,
+                        sentence: x.sentence,
+                        start: -1.0,
+                        end: -1.0,
+                        heard: 0.0,
+                    }
+                } else {
+                    crate::align::SentenceTime {
+                        section: x.section,
+                        sentence: x.sentence,
+                        start: x.t0,
+                        end: x.t1,
+                        heard: x.conf.clamp(0.0, 1.0),
+                    }
+                }
+            })
+            .collect();
+        let intro = sentences.iter().filter(|t| t.start >= 0.0).map(|t| t.start).fold(f64::MAX, f64::min);
+        let intro = if intro == f64::MAX { 0.0 } else { intro };
+        let mut by_sec: HashMap<u32, (u32, f32, u32, u32, u32)> = HashMap::new();
+        for (idx, t) in sentences.iter().enumerate() {
+            let e = by_sec.entry(t.section).or_insert((0, 0.0, 0, 0, 0));
+            e.0 += 1;
+            if sounds.get(idx).copied().unwrap_or(0) > 0 {
+                e.1 += t.heard;
+                e.2 += 1;
+                if t.start < 0.0 {
+                    e.3 += 1;
+                } else if t.heard < crate::align::UNSURE_BELOW {
+                    e.4 += 1;
+                }
+            }
         }
+        let sections: Vec<crate::align::SectionFit> = (0..sections_text.len() as u32)
+            .map(|sec| {
+                let (count, heard_sum, worded, missing, unsure) = by_sec.get(&sec).copied().unwrap_or((0, 0.0, 0, 0, 0));
+                crate::align::SectionFit {
+                    section: sec,
+                    sentences: count,
+                    heard: if worded == 0 { 1.0 } else { heard_sum / worded as f32 },
+                    missing,
+                    unsure,
+                }
+            })
+            .collect();
+        Ok(crate::align::Alignment {
+            sentences,
+            sections,
+            intro,
+            unit_seconds: c.sec_per_tok.max(0.05),
+        })
     }
 
-    /// `audiobook_align_window` from the model's output the app saved for one file, as above.
-    /// None when there's no such output (the app runs the model on the window instead).
-    pub fn audiobook_align_window_saved(&self, sentences: Vec<String>, lang: String, path: String, file_seconds: f64, offset: f64, from: f64, to: f64) -> Option<Vec<Refined>> {
-        let (em, frames, a, b) = saved_slice(&path, file_seconds, from - offset, to - offset)?;
-        Some(super::refine::align_window(&sentences, !lang.starts_with("en"), &em, frames, b - a, a + offset))
-    }
-
-    /// 字级时间: when each character (Chinese) or word (English) of a sentence is read, where the
-    /// fine pass placed it; kept on this device only. For 搜索 to jump to a word, 点一个词从这里念,
-    /// and the word-by-word highlight.
+    /// 字级时间: when each character (Chinese) or word (other languages) of a sentence is read,
+    /// derived from Cohere Transcribe 2.0 word timestamps (`work.words`) and bounded by the
+    /// sentence's aligned time span. For 搜索 to jump to a word, 点一个词从这里念, and 逐词跟读.
     pub fn audiobook_units(&self, book_id: String, section: u32, sentence: u32) -> Result<Vec<UnitTime>> {
         let w = self.work_arc(&book_id)?;
-        let Some(k) = w.coarse.iter().position(|c| c.section == section && c.sentence == sentence) else { return Ok(Vec::new()) };
-        let Some(r) = w.refined.get(&(k as u32)) else { return Ok(Vec::new()) };
-        let book = w.book.clone().unwrap_or_default();
+        let map = self.map_of(&book_id)?;
+        let (book, t0, t1) = if let Some(m) = map.as_ref()
+            && let Some(row) = m
+                .rows
+                .iter()
+                .find(|r| r.section == section && r.sentence == sentence && r.by != SyncBy::Unread && r.t1_ms > r.t0_ms)
+        {
+            (m.book_id.clone(), row.t0_ms as f64 / 1000.0, row.t1_ms as f64 / 1000.0)
+        } else if let Some(c) = w
+            .coarse
+            .iter()
+            .find(|c| c.section == section && c.sentence == sentence && c.class != Class::Unread && c.t0 >= 0.0 && c.t1 > c.t0)
+            && let Some(book) = w.book.clone()
+        {
+            (book, c.t0, c.t1)
+        } else {
+            return Ok(Vec::new());
+        };
         let zh = self.lang_of_book(&book);
         let text = self.sentences(book, section)?.into_iter().nth(sentence as usize).unwrap_or_default();
-        Ok(crate::forced::units(&text, zh).into_iter().zip(&r.units).filter(|(_, t)| **t >= 0.0).map(|((at, _), t)| UnitTime { at, seconds: *t }).collect())
+        Ok(sentence_unit_times(&text, zh, &w.words, t0, t1)
+            .into_iter()
+            .map(|(at, seconds)| UnitTime { at, seconds })
+            .collect())
     }
 
     /// Where the word at character `at` of a sentence is read: its own time when the fine pass
@@ -1353,30 +1334,6 @@ pub struct UnitTime {
     /// Where it starts in the sentence (characters).
     pub at: u32,
     pub seconds: f64,
-}
-
-/// The frames of a saved model output (f32 rows of the model's letters over a whole file) from
-/// `a` to `b` seconds into the file: (values, frames, start, end) with the edges as found.
-fn saved_slice(path: &str, file_seconds: f64, a: f64, b: f64) -> Option<(Vec<f32>, usize, f64, f64)> {
-    use std::io::{Read, Seek, SeekFrom};
-    let classes = crate::forced::LETTERS.chars().count();
-    let mut f = std::fs::File::open(path).ok()?;
-    let bytes = f.metadata().ok()?.len() as usize;
-    if bytes == 0 || bytes % (4 * classes) != 0 || file_seconds <= 0.0 {
-        return None;
-    }
-    let total = bytes / (4 * classes);
-    let fps = total as f64 / file_seconds;
-    let lo = ((a.max(0.0) * fps) as usize).min(total);
-    let hi = ((b.min(file_seconds) * fps).ceil() as usize).min(total);
-    if hi <= lo {
-        return None;
-    }
-    f.seek(SeekFrom::Start((lo * classes * 4) as u64)).ok()?;
-    let mut buf = vec![0u8; (hi - lo) * classes * 4];
-    f.read_exact(&mut buf).ok()?;
-    let em: Vec<f32> = buf.chunks_exact(4).map(|x| f32::from_le_bytes([x[0], x[1], x[2], x[3]])).collect();
-    Some((em, hi - lo, lo as f64 / fps, hi as f64 / fps))
 }
 
 /// Speech stretches of a block cut into units of at most 30 s, at the longest pauses.

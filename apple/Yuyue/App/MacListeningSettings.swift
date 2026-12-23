@@ -457,9 +457,11 @@ extension CloudVoice.Provider {
         case .volcengine: String(localized: "火山引擎豆包语音")
         case .fish: "Fish Audio"
         case .xiaomi: String(localized: "小米开放平台")
+        case .moss: String(localized: "MOSS 开放平台")
         case .siliconflow: String(localized: "硅基流动")
         case .dashscope: String(localized: "阿里云百炼")
         case .minimax: "MiniMax"
+        case .gemini: "Google AI Studio"
         case .openai: "OpenAI"
         case .azure: "Microsoft Azure"
         case .elevenlabs: "ElevenLabs"
@@ -475,10 +477,12 @@ extension CloudVoice.Provider {
         case .free: String(localized: "0 MB 免下载、免注册免密钥，已读句子缓存在本机")
         case .volcengine: String(localized: "豆包大模型语音，中文播客与小说自然度高")
         case .fish: String(localized: "S3 Pro / Drama 3 高表现力中英音色与社区声音库")
-        case .xiaomi: String(localized: "中英 8 个精品音色，支持语气指令")
+        case .xiaomi: String(localized: "中英 8 个精品音色，支持导演语气指令")
+        case .moss: String(localized: "MOSS-TTS-2.0-Pro · 48 kHz 高性价比演播语音")
         case .siliconflow: String(localized: "CosyVoice2 音色与克隆，可复用书伴密钥")
-        case .dashscope: String(localized: "千问3-TTS，约 0.1 元/千字，可复用书伴密钥")
+        case .dashscope: String(localized: "千问3-TTS，约 0.1 元/千字，支持语气指令")
         case .minimax: String(localized: "Speech-2.8 高拟真情绪与呼吸感")
+        case .gemini: String(localized: "Gemini 3.8 Flash TTS，支持自然语言导演控情，可复用书伴密钥")
         case .openai: String(localized: "10 个音色，支持中英双语与语气指令")
         case .azure: String(localized: "中文音色丰富，每月 50 万字免费")
         case .elevenlabs: String(localized: "自然度高，适合外文朗读与克隆")
@@ -513,6 +517,10 @@ extension CloudVoice.Provider {
             (String(localized: "获取小米 MiMo 密钥"),
              String(localized: "platform.xiaomimimo.com › API Keys › 新建密钥，当前限时免费"),
              URL(string: "https://platform.xiaomimimo.com")!)
+        case .moss:
+            (String(localized: "获取 MOSS-TTS 密钥"),
+             String(localized: "studio.mosi.cn 控制台新建 API Key，支持 MOSS-TTS-2.0-Pro 48 kHz 导演级语音"),
+             URL(string: "https://studio.mosi.cn")!)
         case .siliconflow:
             (String(localized: "获取硅基流动密钥"),
              String(localized: "cloud.siliconflow.cn › API 密钥 › 新建密钥"),
@@ -525,6 +533,10 @@ extension CloudVoice.Provider {
             (String(localized: "获取 MiniMax 密钥"),
              String(localized: "platform.minimaxi.com › 账户管理 › 接口密钥"),
              URL(string: "https://platform.minimaxi.com/user-center/basic-information/interface-key")!)
+        case .gemini:
+            (String(localized: "获取 Google Gemini 密钥"),
+             String(localized: "aistudio.google.com/apikey 新建或直接复用书伴 Gemini 密钥"),
+             URL(string: "https://aistudio.google.com/apikey")!)
         case .openai:
             (String(localized: "获取 OpenAI 密钥"),
              String(localized: "前往 platform.openai.com › API keys 新建并复制密钥"),
@@ -595,9 +607,11 @@ extension CloudVoice.Provider {
         case .volcengine: "openspeech.bytedance.com"
         case .fish: "api.fish.audio"
         case .xiaomi: "api.xiaomimimo.com"
+        case .moss: "studio.mosi.cn"
         case .siliconflow: "api.siliconflow.cn"
         case .dashscope: "dashscope.aliyuncs.com"
         case .minimax: "api.minimaxi.com"
+        case .gemini: "generativelanguage.googleapis.com"
         case .openai: "api.openai.com"
         case .azure: "\(Self.region).tts.speech.microsoft.com"
         case .elevenlabs: "api.elevenlabs.io"
@@ -898,7 +912,7 @@ struct VoiceProviderSheet: View {
             HStack(spacing: YYUI.s(8)) {
                 ZStack(alignment: .topTrailing) {
                     ServiceTile(mark: .cloud(p), size: YYUI.s(18))
-                    if p.companionSharedKey != nil || p.isFreeOnline || p == .xiaomi || p == .azure || p == .deepgram {
+                    if p.companionSharedKey != nil || p.isFreeOnline || p == .xiaomi || p == .moss || p == .gemini || p == .azure || p == .deepgram {
                         Circle()
                             .fill(YYColor.ok)
                             .frame(width: 5, height: 5)
@@ -1102,7 +1116,6 @@ struct MacVoicePanel: View {
 
     var body: some View {
         let _ = KokoroDownload.shared.phase
-        let _ = LiveVoiceDownload.shared.phase
         VStack(alignment: .leading, spacing: 10) {
             if source == .neural {
                 PanelHeader(title: source.title, detail: String(localized: "跨端轻量离线朗读语音")) {
@@ -1112,10 +1125,6 @@ struct MacVoicePanel: View {
                     PanelRow { Text("Kokoro 引擎") } trailing: {
                         SettingsPill(KokoroModel.isInstalled ? String(localized: "已就绪 · \(KokoroModel.fallbackSpeakers.count) 音色") : String(localized: "待下载 · \(KokoroModel.totalMegabytes) MB"),
                                      tone: KokoroModel.isInstalled ? .ok : .warn)
-                    }
-                    PanelRow { Text("角色与克隆") } trailing: {
-                        Text(LiveVoiceModel.isInstalled ? String(localized: "已就绪") : String(localized: "按需准备"))
-                            .font(.yy(size: 12)).foregroundStyle(YYColor.t2)
                     }
                     PanelRow { Text("费用") } trailing: {
                         Text("免费 · 不联网").font(.yy(size: 12)).foregroundStyle(YYColor.t2)

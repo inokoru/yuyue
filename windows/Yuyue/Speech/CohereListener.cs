@@ -32,8 +32,6 @@ public sealed record CohereTierSpec(
 /// Cross-platform offline ASR via <c>transcribe.cpp v0.6.0</c> + <c>Cohere Transcribe 2.0 Nano / Full (Q4_K_M)</c>.
 /// Supports 14 languages with Vulkan / AVX2 GPU batch acceleration, optional Silero neural VAD (1.2 MB),
 /// and optional NVIDIA Sortformer 4-speaker diarization (133 MB).
-/// Routes Cantonese (<c>yue</c>) and architectures without <c>transcribe.dll</c> (such as Windows ARM64)
-/// cleanly back to <see cref="SenseVoiceListener"/>.
 /// </summary>
 public static class CohereListener
 {
@@ -244,24 +242,15 @@ public static class CohereListener
         return File.Exists(p2) ? p2 : null;
     }
 
-    public static bool ShouldUse(LibraryService library, string? language)
-    {
-        if (string.Equals(library.Prefs.AsrEngine, "sensevoice", StringComparison.OrdinalIgnoreCase))
-            return false;
-        return ResolveInstalledModelPath(library.DataDir, ActiveTier(library)) is not null
-            && RuntimeAvailable()
-            && SupportsLanguage(language);
-    }
+    public static bool ShouldUse(LibraryService library, string? language) =>
+        ResolveInstalledModelPath(library.DataDir, ActiveTier(library)) is not null
+        && RuntimeAvailable()
+        && SupportsLanguage(language);
 
-    public static bool WillDownloadCohere(LibraryService library, string? language)
-    {
-        if (string.Equals(library.Prefs.AsrEngine, "sensevoice", StringComparison.OrdinalIgnoreCase))
-            return false;
-        if (!RuntimeAvailable() || !SupportsLanguage(language) || ResolveInstalledModelPath(library.DataDir, ActiveTier(library)) is not null)
-            return false;
-        bool explicitCohere = string.Equals(library.Prefs.AsrEngine, "cohere", StringComparison.OrdinalIgnoreCase);
-        return explicitCohere || !SenseVoiceListener.IsInstalled(library.DataDir);
-    }
+    public static bool WillDownloadCohere(LibraryService library, string? language) =>
+        RuntimeAvailable()
+        && SupportsLanguage(language)
+        && ResolveInstalledModelPath(library.DataDir, ActiveTier(library)) is null;
 
     public static void RefreshState(string dataDir, AsrModelTier? tier = null)
     {
@@ -271,7 +260,7 @@ public static class CohereListener
             if (!RuntimeAvailable())
             {
                 State = CohereStateKind.Unsupported;
-                StatusMessage = L10n.T("当前设备暂不支持该高精度识别引擎，将自动使用轻量离线识别");
+                StatusMessage = L10n.T("当前设备暂不支持离线语音识别引擎");
             }
             else if (IsInstalled(dataDir, spec.Tier))
             {

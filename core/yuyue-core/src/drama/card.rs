@@ -3,15 +3,15 @@
 //! six acting styles optional) with their exact transcripts, metadata, and versioned cache keys.
 
 use std::collections::BTreeMap;
-use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::path::{Component, Path};
 
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 
-use super::casting::VoiceInfo;
-use super::{ActEmotion, ActVolume, CharacterAge, CharacterGender, DramaAct};
+use super::{CharacterAge, CharacterGender};
+
+/// Canonical sample rate (24 kHz) for prepared voice-cloning reference WAVs.
+pub const CLONE_SAMPLE_RATE: u32 = 24_000;
 
 /// Seven reference acting styles on a voice card.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, uniffi::Enum)]
@@ -62,29 +62,6 @@ impl CardStyle {
                 CardStyle::Shout => "Call out loudly",
             }
         }
-    }
-}
-
-/// Maps fine-grained director notes (`DramaAct`) onto the 7 card styles (top-down).
-pub fn style_for(act: &DramaAct) -> CardStyle {
-    if act.volume == ActVolume::Shout {
-        return CardStyle::Shout;
-    }
-    if act.volume == ActVolume::Whisper {
-        return CardStyle::Soft;
-    }
-    if act.level <= 1 {
-        return if act.volume == ActVolume::Low { CardStyle::Soft } else { CardStyle::Neutral };
-    }
-    match act.emotion {
-        ActEmotion::Neutral => CardStyle::Neutral,
-        ActEmotion::Joy => CardStyle::Joy,
-        ActEmotion::Anger | ActEmotion::Disgust => CardStyle::Anger,
-        ActEmotion::Sadness | ActEmotion::Weary => CardStyle::Sad,
-        ActEmotion::Fear | ActEmotion::Anxious | ActEmotion::Surprise => CardStyle::Tense,
-        ActEmotion::Tender => CardStyle::Soft,
-        // Small zero-shot models can't imitate a sneer cleanly; forcing one breaks immersion.
-        ActEmotion::Mocking => CardStyle::Neutral,
     }
 }
 
@@ -307,36 +284,6 @@ fn phonetic_cer(text: &str, heard: &str, chinese: bool) -> f32 {
         prev = cur;
     }
     prev[m] as f32 / n as f32
-}
-
-/// Versioned voice token folded into `clip_key` so re-recording or redesigning a card (`version`
-/// bumped) invalidates every cached clip in both layers.
-pub fn voice_key_of(card: &VoiceCard, act: &DramaAct, engine: &str) -> String {
-    if engine.starts_with("live-") {
-        format!("{}@{}/{}", card.id, card.version, style_for(act).as_str())
-    } else {
-        format!("{}@{}", card.id, card.version)
-    }
-}
-
-/// Converts a `VoiceCard` into a `VoiceInfo` for `drama_cast_voices`.
-pub fn to_voice_info(card: &VoiceCard, embedding: Vec<f32>, acts: bool) -> VoiceInfo {
-    let emb = if !embedding.is_empty() { embedding } else { card.embedding.clone() };
-    let narrator_ok = match card.origin {
-        CardOrigin::Builtin => card.narrator || card.clips.iter().any(|c| c.style == CardStyle::Neutral),
-        _ => true,
-    };
-    VoiceInfo {
-        id: card.id.clone(),
-        langs: vec![card.lang.clone()],
-        gender: card.gender,
-        age: card.age,
-        tags: card.tags.clone(),
-        embedding: emb,
-        acts,
-        narrator_ok,
-        loudness_lufs: -20.0,
-    }
 }
 
 /// Rejects any path that is empty, absolute, has Windows drive letters, or climbs out via `..`.
@@ -669,102 +616,9 @@ impl PackedCard {
     }
 }
 
-/// Built-in voice pack (`models/voices-1/voices.json`), registered once per process like `library.rs`.
-#[derive(Default)]
-struct BuiltinPack {
-    dir: PathBuf,
-    cards: Vec<VoiceCard>,
-}
-
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum PackFile {
-    List(Vec<VoiceCard>),
-    Wrapped { cards: Vec<VoiceCard> },
-}
-
-fn pack() -> &'static Mutex<BuiltinPack> {
-    static P: OnceLock<Mutex<BuiltinPack>> = OnceLock::new();
-    P.get_or_init(|| Mutex::new(BuiltinPack::default()))
-}
-
-static PACK_GEN: AtomicU64 = AtomicU64::new(0);
-
-pub(crate) fn pack_generation() -> u64 {
-    PACK_GEN.load(Ordering::Relaxed)
-}
-
-/// Registers the built-in voice pack folder (`voices.json` + Ogg clips) and returns how many valid
-/// cards it holds. Passing a folder without `voices.json` clears the pack.
-pub fn set_pack(dir: &Path) -> usize {
-    if let Ok(p) = pack().lock()
-        && p.dir == dir
-        && !p.cards.is_empty()
-    {
-        return p.cards.len();
-    }
-    let raw: Vec<VoiceCard> = std::fs::read(dir.join("voices.json"))
-        .ok()
-        .and_then(|b| serde_json::from_slice::<PackFile>(&b).ok())
-        .map(|pf| match pf {
-            PackFile::List(v) => v,
-            PackFile::Wrapped { cards } => cards,
-        })
-        .unwrap_or_default();
-    let valid: Vec<VoiceCard> = raw.into_iter().filter_map(|c| validate_in_dir(c, dir)).collect();
-    let n = valid.len();
-    if let Ok(mut p) = pack().lock() {
-        *p = BuiltinPack { dir: dir.to_path_buf(), cards: valid };
-        PACK_GEN.fetch_add(1, Ordering::Relaxed);
-    }
-    n
-}
-
-pub fn builtin_cards() -> Vec<VoiceCard> {
-    pack().lock().map(|p| p.cards.clone()).unwrap_or_default()
-}
-
-pub fn builtin_clip(id: &str, style: CardStyle) -> Option<(PathBuf, CardClip)> {
-    let p = pack().lock().ok()?;
-    let card = p.cards.iter().find(|c| c.id == id)?;
-    let clip = card.clips.iter().find(|c| c.style == style).or_else(|| card.clips.iter().find(|c| c.style == CardStyle::Neutral))?;
-    Some((p.dir.join(&clip.file), clip.clone()))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::drama::{ActDistance, ActPace};
-
-    fn act(emotion: ActEmotion, level: u8, volume: ActVolume) -> DramaAct {
-        DramaAct { emotion, level, volume, pace: ActPace::Normal, nonverbal: vec![], distance: ActDistance::Normal, from_text: false }
-    }
-
-    #[test]
-    fn every_row_of_the_style_mapping_table() {
-        // 1. Shout wins regardless of level or emotion.
-        assert_eq!(style_for(&act(ActEmotion::Neutral, 0, ActVolume::Shout)), CardStyle::Shout);
-        assert_eq!(style_for(&act(ActEmotion::Sadness, 3, ActVolume::Shout)), CardStyle::Shout);
-        // 2. Whisper -> Soft regardless of level or emotion.
-        assert_eq!(style_for(&act(ActEmotion::Anger, 3, ActVolume::Whisper)), CardStyle::Soft);
-        assert_eq!(style_for(&act(ActEmotion::Neutral, 0, ActVolume::Whisper)), CardStyle::Soft);
-        // 3. level <= 1 -> Soft when volume == Low, else Neutral.
-        assert_eq!(style_for(&act(ActEmotion::Anger, 1, ActVolume::Low)), CardStyle::Soft);
-        assert_eq!(style_for(&act(ActEmotion::Anger, 1, ActVolume::Normal)), CardStyle::Neutral);
-        assert_eq!(style_for(&act(ActEmotion::Joy, 0, ActVolume::Loud)), CardStyle::Neutral);
-        // 4. level >= 2 -> mapped by emotion.
-        assert_eq!(style_for(&act(ActEmotion::Neutral, 2, ActVolume::Normal)), CardStyle::Neutral);
-        assert_eq!(style_for(&act(ActEmotion::Joy, 2, ActVolume::Normal)), CardStyle::Joy);
-        assert_eq!(style_for(&act(ActEmotion::Anger, 2, ActVolume::Normal)), CardStyle::Anger);
-        assert_eq!(style_for(&act(ActEmotion::Disgust, 3, ActVolume::Normal)), CardStyle::Anger);
-        assert_eq!(style_for(&act(ActEmotion::Sadness, 2, ActVolume::Normal)), CardStyle::Sad);
-        assert_eq!(style_for(&act(ActEmotion::Weary, 2, ActVolume::Normal)), CardStyle::Sad);
-        assert_eq!(style_for(&act(ActEmotion::Fear, 2, ActVolume::Normal)), CardStyle::Tense);
-        assert_eq!(style_for(&act(ActEmotion::Anxious, 3, ActVolume::Normal)), CardStyle::Tense);
-        assert_eq!(style_for(&act(ActEmotion::Surprise, 2, ActVolume::Normal)), CardStyle::Tense);
-        assert_eq!(style_for(&act(ActEmotion::Tender, 2, ActVolume::Normal)), CardStyle::Soft);
-        assert_eq!(style_for(&act(ActEmotion::Mocking, 3, ActVolume::Normal)), CardStyle::Neutral);
-    }
 
     #[test]
     fn outside_paths_and_missing_neutral_are_rejected_and_ogg_seconds_override() {
@@ -846,143 +700,44 @@ mod tests {
     }
 
     #[test]
-    fn version_and_style_go_into_live_and_studio_voice_keys() {
-        let card = VoiceCard {
-            id: "card.b.07".into(),
-            name: "林清".into(),
-            gender: CharacterGender::F,
-            age: CharacterAge::Young,
-            tags: vec![],
-            lang: "zh".into(),
-            origin: CardOrigin::Builtin,
-            clips: vec![],
-            description: String::new(),
-            version: 2,
-            narrator: false,
-            rate: 4.2,
-            embedding: vec![],
-            sync: false,
-        };
-        let angry = act(ActEmotion::Anger, 3, ActVolume::Normal);
-        assert_eq!(voice_key_of(&card, &angry, "live-zipvoice-1"), "card.b.07@2/anger");
-        assert_eq!(voice_key_of(&card, &angry, "studio-qwen3tts-1.7b-1"), "card.b.07@2");
-    }
-
-    #[test]
-    fn core_saves_syncs_falls_back_to_neutral_and_switches_layer_by_whole_chapter() {
+    fn core_saves_syncs_and_falls_back_to_neutral() {
         use crate::api::YuyueCore;
-        use crate::drama::api::{DramaCaps, DramaResult, DramaTask};
-        use crate::drama::queue::ClipCheck;
-        use crate::drama::timeline::MadeClip;
 
         let tmp = std::env::temp_dir().join(format!("yy-card-e2e-{}", getrandom::u64().unwrap()));
         std::fs::create_dir_all(&tmp).unwrap();
         let root = env!("CARGO_MANIFEST_DIR");
         let ogg = format!("{root}/../../fixtures/sounds/tone-48k-mono.ogg");
 
-        // 1. Register a built-in pack with 1 valid card + 1 path-traversal card.
-        let pack_dir = tmp.join("voices-1");
-        std::fs::create_dir_all(pack_dir.join("b01")).unwrap();
-        std::fs::copy(&ogg, pack_dir.join("b01/neutral.ogg")).unwrap();
-        let pack_json = r#"{
-            "license": "CC0 1.0",
-            "cards": [
-                {"id": "card.b.01", "name": "沉舟", "gender": "M", "age": "Middle", "tags": ["厚", "稳"], "lang": "zh", "origin": {"kind": "builtin"}, "clips": [{"style": "neutral", "file": "b01/neutral.ogg", "text": "山雨欲来风满楼。", "seconds": 50.0}], "narrator": true},
-                {"id": "card.b.02", "name": "越界", "gender": "F", "age": "Young", "lang": "zh", "origin": {"kind": "builtin"}, "clips": [{"style": "neutral", "file": "../outside.ogg", "text": "坏", "seconds": 1.0}]}
-            ]
-        }"#;
-        std::fs::write(pack_dir.join("voices.json"), pack_json).unwrap();
-
         let dev1 = YuyueCore::open(tmp.join("d1").to_string_lossy().into_owned(), "Mac".into(), "macos".into()).unwrap();
-        assert_eq!(dev1.cards_set_pack(pack_dir.to_string_lossy().into_owned()), 1);
-        // Anger isn't on card.b.01 -> falls back to neutral.ogg.
-        let clip_p = dev1.card_clip_path(None, "card.b.01".into(), CardStyle::Anger).unwrap();
-        assert!(clip_p.ends_with("b01/neutral.ogg"));
-
-        // 2. Import a short book, design a card for it, and verify sync to dev2 + layer switching.
-        let book_txt = tmp.join("book.txt");
-        std::fs::write(&book_txt, "试音记\n\n第一章\n\n宝玉笑道：“妹妹来了。”黛玉道：“早来了。”宝玉道：“快请坐。”黛玉笑道：“好。”\n").unwrap();
-        let book = dev1.import_book(book_txt.to_string_lossy().into_owned()).unwrap();
 
         let stage = tmp.join("stage");
         std::fs::create_dir_all(&stage).unwrap();
         std::fs::copy(&ogg, stage.join("neutral.ogg")).unwrap();
-        let designed = VoiceCard {
-            id: format!("card.d.{}.1", &book.id[..8]),
-            name: "宝玉".into(),
+        let cloned = VoiceCard {
+            id: "cloned.test01".into(),
+            name: "测试克隆声".into(),
             gender: CharacterGender::M,
-            age: CharacterAge::Teen,
+            age: CharacterAge::Young,
             tags: vec!["亮".into()],
             lang: "zh".into(),
-            origin: CardOrigin::Designed { book: book.id.clone(), character: 1 },
+            origin: CardOrigin::Cloned,
             clips: vec![CardClip { style: CardStyle::Neutral, file: "neutral.ogg".into(), text: "今天天气很好。".into(), seconds: 8.0 }],
-            description: "少年男声".into(),
+            description: "测试音色".into(),
             version: 1,
             narrator: false,
             rate: 0.0,
             embedding: vec![1.0, 0.0],
             sync: true,
         };
-        let saved = dev1.card_save(Some(book.id.clone()), designed.clone(), stage.to_string_lossy().into_owned()).unwrap();
+        let saved = dev1.card_save(None, cloned, stage.to_string_lossy().into_owned()).unwrap();
         assert!((saved.clips[0].seconds - 1.0).abs() < 0.15);
 
-        // Sync changes to a second device and confirm the designed card materializes with its Ogg file.
         let dev2 = YuyueCore::open(tmp.join("d2").to_string_lossy().into_owned(), "Phone".into(), "ios".into()).unwrap();
-        let _ = dev2.import_book(book_txt.to_string_lossy().into_owned()).unwrap();
         let batch = dev1.export_changes(dev2.sync_version().unwrap()).unwrap();
         dev2.import_changes(batch).unwrap();
-        let synced_cards = dev2.cards_of_book(book.id.clone()).unwrap();
+        let synced_cards = dev2.cards_cloned();
         assert_eq!(synced_cards.len(), 1);
-        assert!(dev2.card_clip_path(Some(book.id.clone()), saved.id.clone(), CardStyle::Joy).unwrap().ends_with("neutral.ogg"));
-
-        let n_secs = dev1.book(book.id.clone()).unwrap().sections.len() as u32;
-        let (dialogue_sec, speech_sent, speech_start) = (0..n_secs)
-            .find_map(|s| {
-                let ds = dev1.drama_section(book.id.clone(), s).unwrap();
-                ds.segments
-                    .iter()
-                    .find(|seg| seg.kind == crate::drama::SegKind::Speech)
-                    .map(|seg| (s, seg.sentence, seg.start))
-            })
-            .expect("section with character dialogue");
-        dev1.drama_set_speaker(
-            book.id.clone(),
-            dialogue_sec,
-            speech_sent,
-            speech_start,
-            crate::drama::attribute::UserChoice::Person { name: "宝玉".into() },
-        )
-        .unwrap();
-        // 3. Section layer stays Live until EVERY clip of the chapter is made under studio_engine.
-        dev1.set_book_role(book.id.clone(), "宝玉".into(), crate::roles::RoleVoice { voice: Some(saved.id.clone()), rate: 1.0, pitch: 1.0, right: false }).unwrap();
-        let vi_narr = dev1.card_voice_info(dev1.cards_builtin()[0].clone(), vec![0.0, 1.0], true);
-        let vi_char = dev1.card_voice_info(saved.clone(), vec![1.0, 0.0], true);
-        dev1.drama_cast_voices(book.id.clone(), vec![vi_narr.clone(), vi_char], vi_narr.id.clone()).unwrap();
-        let studio = "studio-qwen3tts-1.7b-1";
-        dev1.drama_set_caps(DramaCaps { tts: true, engine: studio.into(), tts_same_each_time: true, ..Default::default() });
-        assert_eq!(dev1.drama_section_layer(book.id.clone(), dialogue_sec, studio.into()).unwrap(), DramaLayer::Live);
-
-        // Complete all clips of `dialogue_sec` under studio_engine.
-        let mut made_in_sec = 0;
-        while let Some(task) = dev1.drama_next_task(book.id.clone(), dialogue_sec).unwrap() {
-            let DramaTask::Tts { id, clip } = task else { break };
-            if clip.section == dialogue_sec && made_in_sec == 1 {
-                assert_eq!(dev1.drama_section_layer(book.id.clone(), dialogue_sec, studio.into()).unwrap(), DramaLayer::Live);
-            }
-            if clip.section == dialogue_sec {
-                made_in_sec += 1;
-            }
-            let check = ClipCheck { cer: 0.0, longest_missing: 0, voice_sim: 0.95, clipped: false, silence_head: 0.05, silence_tail: 0.05, seconds: 1.2, chars: 5 };
-            dev1.drama_submit(book.id.clone(), id, DramaResult::Clip { clip: MadeClip { key: clip.key, seconds: 1.2, char_times: vec![] }, check }).unwrap();
-        }
-        assert!(made_in_sec >= 2);
-        assert_eq!(dev1.drama_section_layer(book.id.clone(), dialogue_sec, studio.into()).unwrap(), DramaLayer::Studio);
-
-        // Bumping the card's version invalidates its studio clips -> flips back to Live!
-        let mut v2 = saved;
-        v2.version = 2;
-        dev1.card_save(Some(book.id.clone()), v2, stage.to_string_lossy().into_owned()).unwrap();
-        assert_eq!(dev1.drama_section_layer(book.id.clone(), dialogue_sec, studio.into()).unwrap(), DramaLayer::Live);
+        assert!(dev2.card_clip_path(None, saved.id.clone(), CardStyle::Joy).unwrap().ends_with("neutral.ogg"));
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

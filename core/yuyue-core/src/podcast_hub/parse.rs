@@ -659,7 +659,7 @@ pub fn estimate_subtitle_words(text: String, t0: f64, t1: f64) -> Vec<SubtitleWo
     out
 }
 
-/// Groups word-level ASR output (`HeardWord` from SenseVoice / Apple SpeechTranscriber / Whisper)
+/// Groups word-level ASR output (`HeardWord` from Cohere Transcribe 2.0 / Apple SpeechTranscriber / Whisper)
 /// into punctuated `MagazineSentence`s while preserving exact word/character-level `SubtitleWord`
 /// timings for word-by-word follow-along.
 fn is_unspaced_cjk_char(c: char) -> bool {

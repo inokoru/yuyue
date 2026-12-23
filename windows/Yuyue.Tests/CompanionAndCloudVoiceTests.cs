@@ -58,9 +58,9 @@ public sealed class CompanionAndCloudVoiceTests : IDisposable
     }
 
     [Fact]
-    public void CloudVoiceService_ParsesAll17ProvidersAndEndpointsAndEvictsLruCache()
+    public void CloudVoiceService_ParsesAll19ProvidersAndEndpointsAndEvictsLruCache()
     {
-        Assert.Equal(17, CloudVoiceService.AllProviders.Length);
+        Assert.Equal(19, CloudVoiceService.AllProviders.Length);
         Assert.False(CloudVoiceService.IsPaidCloud(CloudTtsProvider.Edge));
         Assert.False(CloudVoiceService.NeedsKey(CloudTtsProvider.Edge));
         Assert.False(CloudVoiceService.IsPaidCloud(CloudTtsProvider.Free));

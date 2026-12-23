@@ -73,8 +73,8 @@ import app.yuyue.speech.BookVoice
 import app.yuyue.speech.CardVoice
 import app.yuyue.speech.ClonedVoices
 import app.yuyue.speech.CohereListener
+import app.yuyue.speech.KokoroModel
 import app.yuyue.speech.Listener
-import app.yuyue.speech.LiveVoiceModel
 import app.yuyue.speech.PlaybackService
 import app.yuyue.speech.Session
 import app.yuyue.speech.Speech
@@ -339,7 +339,7 @@ fun PodcastShowMark(
  * - External RSS / webpage / OPML / local audio playback via Media3 ExoPlayer.
  * - Private Studio ("书房电台") & cross-lingual `.DUB` playback via Yuyue's on-device `CardVoice` / `ClonedVoices` / `SystemVoice` with parallel next-sentence prefetching.
  * - Live microphone cut-in interjection ("语音插话") via Android `SpeechRecognizer` with live RMS waveform levels, audio ducking, and 3-second rewind on resume.
- * - Blind clip marking ("原声划线") & on-device SenseVoice transcription (`Listener`) for local audio.
+ * - Blind clip marking ("原声划线") & on-device Cohere Transcribe 2.0 transcription (`Listener`) for local audio.
  */
 @androidx.annotation.OptIn(UnstableApi::class)
 @Stable
@@ -532,22 +532,13 @@ class PodcastHub(
             PodcastVoiceOption("warm_duo", t("书房双人 · 温润对谈"), t("男女双声道自然交替，适合导读与圆桌")),
             PodcastVoiceOption("calm_solo", t("夜读单人 · 沉静主理"), t("舒缓叙述，适合睡前书房周刊")),
         )
-        if (LiveVoiceModel.canRun(library.dataDir)) {
-            val cards = Voices.recommendedCards(core, library.dataDir, if (L10n.chinese) "zh-Hans" else "en")
-            cards.take(4).forEach { card ->
+        val lang = if (L10n.chinese) "zh-Hans" else "en"
+        if (KokoroModel.canRun(library.dataDir)) {
+            KokoroModel.voices(core, library.dataDir, lang).take(4).forEach { kv ->
                 options += PodcastVoiceOption(
-                    id = "card:${card.id}",
-                    title = card.name,
-                    subtitle = t("本机声音卡 · 离线自然合成"),
-                )
-            }
-            val clonedCards = runCatching { core.cardsCloned() }.getOrDefault(emptyList())
-            clonedCards.forEach { card ->
-                options += PodcastVoiceOption(
-                    id = "card:${card.id}",
-                    title = card.name,
-                    subtitle = t("我的克隆声音 · 本机离线"),
-                    isCloned = true,
+                    id = "card:${kv.id}",
+                    title = kv.name,
+                    subtitle = t("Kokoro 离线语音 · 自然人声"),
                 )
             }
         }
@@ -979,8 +970,8 @@ class PodcastHub(
         isPlaying = true
         spokenJob = scope.launch {
             SystemVoice.Engine.init(context)
-            if (LiveVoiceModel.state is LiveVoiceModel.State.Idle) {
-                LiveVoiceModel.onFirstListen(context, core, library.dataDir)
+            if (KokoroModel.state is KokoroModel.State.Idle && !KokoroModel.deviceUnsupported) {
+                KokoroModel.onFirstListen(context, core, library.dataDir)
             }
             val lang = if (issue.track == PodcastTrack.DUB) "zh-Hans" else issue.language.ifBlank { "zh-Hans" }
             val (hostA, hostB) = resolveStudioVoicePair(lang)
@@ -1072,27 +1063,25 @@ class PodcastHub(
 
     private suspend fun resolveStudioVoicePair(language: String): Pair<BookVoice?, BookVoice?> {
         val style = studioVoiceStyle
+        val kokoro = if (KokoroModel.canRun(library.dataDir)) KokoroModel.voices(core, library.dataDir, language) else emptyList()
         if (style.startsWith("card:")) {
             val id = style.removePrefix("card:")
             val chosen = Voices.find(id)
-            val fallback = Voices.recommendedCards(core, library.dataDir, language)
-                .firstOrNull { it.id != id }
-                ?.let { CardVoice(it) }
+            val fallback = kokoro.firstOrNull { it.id != id }
             if (chosen != null) return chosen to (fallback ?: chosen)
         } else if (style.startsWith("cloned:")) {
             val id = style.removePrefix("cloned:")
             val chosen = ClonedVoices.find(id)?.takeIf { it.isReady } ?: Voices.find(id)
-            val partner = Voices.best(language)
+            val partner = kokoro.firstOrNull() ?: Voices.best(language)
             if (chosen != null) return chosen to (partner ?: chosen)
         }
-        if (LiveVoiceModel.canRun(library.dataDir)) {
-            val cards = Voices.recommendedCards(core, library.dataDir, language)
-            if (cards.isNotEmpty()) {
-                val primary = CardVoice(cards[0])
-                if (style == "calm_solo" || cards.size == 1) return primary to primary
-                val secondary = cards.firstOrNull { it.id != cards[0].id }?.let { CardVoice(it) } ?: primary
-                return primary to secondary
-            }
+        if (kokoro.isNotEmpty()) {
+            val primary = kokoro[0]
+            if (style == "calm_solo" || kokoro.size == 1) return primary to primary
+            val secondary = kokoro.firstOrNull { it.speaker.gender != primary.speaker.gender }
+                ?: kokoro.firstOrNull { it.id != primary.id }
+                ?: primary
+            return primary to secondary
         }
         val sys = SystemVoice.Engine.voices().filter { it.speaks(language) }
         if (sys.isNotEmpty()) {
@@ -1363,7 +1352,7 @@ class PodcastHub(
             val cohereLang = CohereListener.normalizeRequestLanguage(langTag)
 
             fun tryOfflineCohereFallback(sessionAlreadyBegun: Boolean): Boolean {
-                if (!CohereListener.shouldUse(library.dataDir, cohereLang) && !Listener.installed(library.dataDir)) {
+                if (!CohereListener.shouldUse(library.dataDir, cohereLang)) {
                     return false
                 }
                 val rec = VoiceSampleRecorder()
@@ -2235,7 +2224,7 @@ class PodcastHub(
         }
     }.getOrNull()
 
-    // MARK: - On-Device SenseVoice Transcription (`Listener`)
+    // MARK: - On-Device Cohere 2.0 Transcription (`Listener`)
 
     fun cancelTranscription() {
         isTranscribingIssueID?.let { autoTranscribeSkippedIDs = autoTranscribeSkippedIDs + it }
@@ -2296,13 +2285,12 @@ class PodcastHub(
                 }
                 val lang = CohereListener.normalizeRequestLanguage(target.language)
                 if (!Listener.preferredInstalled(library.dataDir, lang)) {
-                    val useCohereDownload = Listener.willDownloadCohere(library.dataDir, lang)
-                    transcribeStatus = if (useCohereDownload) {
-                        val tier = CohereListener.modelTier
-                        t("正在准备 Cohere 2.0 离线识别模型（约 %lld MB）…", tier.totalMb)
-                    } else {
-                        t("正在准备本机语音识别模型（约 230 MB）…")
+                    if (!Listener.willDownloadCohere(library.dataDir, lang)) {
+                        lastNotice = t("当前设备或语言暂不支持本机 Cohere 2.0 离线转写")
+                        return@launch
                     }
+                    val tier = CohereListener.modelTier
+                    transcribeStatus = t("正在准备 Cohere 2.0 离线识别模型（约 %lld MB）…", tier.totalMb)
                     lastNotice = transcribeStatus
                     Listener.ensurePreferred(library.dataDir, lang) { p ->
                         transcribeStatus = t("正在下载语音识别模型 · %lld%%", (p * 100).roundToInt())
@@ -2442,33 +2430,7 @@ class PodcastHub(
                     return@launch
                 }
 
-                transcribeStatus = t("正在本机识别逐字字幕…")
-                lastNotice = transcribeStatus
-                val words = Listener.filePreferred(library.dataDir, path, lang, 0.0, vadSplit = true) { sec ->
-                    val total = max(1.0, target.durationSec.toDouble())
-                    val pct = ((sec / total) * 100.0).roundToInt().coerceIn(1, 99)
-                    transcribeStatus = t("正在本机识别逐字字幕 · %lld%%", pct)
-                    lastNotice = transcribeStatus
-                }
-                if (words.isNullOrEmpty()) {
-                    lastNotice = t("未能从该音频中识别出清晰语音")
-                    return@launch
-                }
-                val built = withContext(Dispatchers.Default) {
-                    podcastSentencesFromWords(
-                        words,
-                        target.showTitle.takeIf { it.isNotBlank() },
-                        target.language.ifBlank { "zh-Hans" },
-                    )
-                }
-                if (built.isEmpty()) return@launch
-                withContext(Dispatchers.IO) {
-                    core.podcastSetTranscript(issueID, built, PodcastFidelity.L2_MAGAZINE)
-                }
-                transcriptCache[issueID] = runCatching { core.podcastTranscript(issueID) }.getOrDefault(built)
-                highlightCache[issueID] = runCatching { core.podcastHighlightSentenceIds(issueID).toSet() }.getOrDefault(emptySet())
-                reload()
-                lastNotice = t("已生成逐字字幕（共 %lld 句）", built.size)
+                lastNotice = t("当前设备或语言暂不支持本机 Cohere 2.0 离线转写")
             } catch (e: CancellationException) {
                 lastNotice = t("已取消生成字幕")
                 throw e

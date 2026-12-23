@@ -1203,12 +1203,7 @@ public sealed partial class ReaderPaneView
                     {
                         if (lineIdx >= 0 && lineIdx < _sectionBubbles.Length)
                         {
-                            var bl = _sectionBubbles[lineIdx];
-                            ShowBubbleSpeakerFlyout((int)bl.First, (int)bl.LineStart, msg.Choice, new Point(bx, by));
-                        }
-                        else
-                        {
-                            ShowBubbleSpeakerFlyout(lineIdx, msg.Offset ?? 0, msg.Choice, new Point(bx, by));
+                            ShowBubbleSpeakerFlyout(_sectionBubbles[lineIdx], msg.Choice, new Point(bx, by));
                         }
                     }
                     break;
@@ -4225,13 +4220,13 @@ public sealed partial class ReaderPaneView
         return arr;
     }
 
-    // ---------- Bubble Speaker Assignment & Native Page Context Menu ----------
-    private void ShowBubbleSpeakerFlyout(int sentenceIdx, int startOffset, string? quickChoice, Point pos)
+    // ---------- In-Place Single-Line Bubble Speaker Assignment (Invalidates ONLY This Line) ----------
+    private void ShowBubbleSpeakerFlyout(BubbleLine line, string? quickChoice, Point pos)
     {
         void RefreshAfterSpeakerEdit()
         {
-            DramaSynthService.InvalidateCast(_bookId);
             _audio.InvalidateRolesAndSpeakers();
+            CastScriptWorker.NotifyUpdated(_bookId);
             _ = ApplySectionBubblesAsync();
             if (_rightPaneOpen && _rightPaneTab == "cast") RenderRightPane();
         }
@@ -4240,7 +4235,8 @@ public sealed partial class ReaderPaneView
         {
             try
             {
-                _library.Core.DramaSetSpeaker(_bookId, _currentSection, (uint)sentenceIdx, (uint)Math.Max(0, startOffset), new UserChoice.Person(quickChoice));
+                _library.Core.CastSetLineSpeaker(_bookId, _currentSection, line.QuoteIndex,
+                    new CastLinePick.NewCharacter(quickChoice, CharacterGender.Unknown));
                 RefreshAfterSpeakerEdit();
             }
             catch { }
@@ -4248,20 +4244,19 @@ public sealed partial class ReaderPaneView
         }
 
         var menu = new MenuFlyout();
-        string? topPerson = null;
         try
         {
-            var people = _library.Core.DramaLinePeople(_bookId, _currentSection, (uint)sentenceIdx);
-            foreach (var person in people.Take(8))
+            var chars = _library.Core.CastCharacters(_bookId, _currentSection);
+            foreach (var ch in chars.Take(6))
             {
-                topPerson ??= person.Name;
-                string nameCap = person.Name;
-                var mi = new MenuFlyoutItem { Text = nameCap };
+                string charId = ch.Id;
+                string label = line.RoleId == ch.Id ? $"✓ {ch.Name}" : ch.Name;
+                var mi = new MenuFlyoutItem { Text = label };
                 mi.Click += (_, _) =>
                 {
                     try
                     {
-                        _library.Core.DramaSetSpeaker(_bookId, _currentSection, (uint)sentenceIdx, (uint)Math.Max(0, startOffset), new UserChoice.Person(nameCap));
+                        _library.Core.CastSetLineSpeaker(_bookId, _currentSection, line.QuoteIndex, new CastLinePick.Character(charId));
                         RefreshAfterSpeakerEdit();
                     }
                     catch { }
@@ -4273,16 +4268,16 @@ public sealed partial class ReaderPaneView
 
         if (menu.Items.Count > 0) menu.Items.Add(new MenuFlyoutSeparator());
 
-        var otherItem = new MenuFlyoutItem { Text = L10n.T("其他角色…") };
+        var otherItem = new MenuFlyoutItem { Text = L10n.T("其他角色或新建…") };
         otherItem.Click += async (_, _) =>
         {
             if (RootGrid.XamlRoot is not { } xr) return;
-            var picked = await VoiceCloneAndDramaDialogs.ShowPeoplePickerDialogAsync(xr, _library, _bookId, _currentSection, L10n.T("角色台词"));
+            var picked = await VoiceCloneAndDramaDialogs.ShowNewOrPickCharacterDialogAsync(xr, _library, _bookId, _currentSection);
             if (picked is not null && !_disposed)
             {
                 try
                 {
-                    _library.Core.DramaSetSpeaker(_bookId, _currentSection, (uint)sentenceIdx, (uint)Math.Max(0, startOffset), picked);
+                    _library.Core.CastSetLineSpeaker(_bookId, _currentSection, line.QuoteIndex, picked);
                     RefreshAfterSpeakerEdit();
                 }
                 catch { }
@@ -4295,52 +4290,29 @@ public sealed partial class ReaderPaneView
         {
             try
             {
-                _library.Core.DramaSetSpeaker(_bookId, _currentSection, (uint)sentenceIdx, (uint)Math.Max(0, startOffset), new UserChoice.Group("众人"));
+                _library.Core.CastSetLineSpeaker(_bookId, _currentSection, line.QuoteIndex, new CastLinePick.Group());
                 RefreshAfterSpeakerEdit();
             }
             catch { }
         };
         menu.Items.Add(grpItem);
 
-        if (!string.IsNullOrEmpty(topPerson))
-        {
-            string capWho = topPerson;
-            var voiceOfItem = new MenuFlyoutItem { Text = $"{capWho}{L10n.T("的声音…")}" };
-            voiceOfItem.Click += async (_, _) =>
-            {
-                if (RootGrid.XamlRoot is { } xr)
-                    await VoiceCloneAndDramaDialogs.ShowRoleDetailDialogAsync(
-                        _ownerWindow, xr, _library, _bookId, capWho,
-                        (vt, sel, cb) => ShowVoicePickerSheetAsync(vt, sel, cb, capWho),
-                        RefreshAfterSpeakerEdit);
-            };
-            menu.Items.Add(voiceOfItem);
-        }
-
-        menu.Items.Add(new MenuFlyoutSeparator());
-        var narrItem = new MenuFlyoutItem { Text = L10n.T("不是台词") };
+        var narrItem = new MenuFlyoutItem { Text = L10n.T("不是台词（改回旁白）") };
         narrItem.Click += (_, _) =>
         {
             try
             {
-                _library.Core.DramaSetSpeaker(_bookId, _currentSection, (uint)sentenceIdx, (uint)Math.Max(0, startOffset), new UserChoice.NotSpeech());
+                _library.Core.CastSetLineSpeaker(_bookId, _currentSection, line.QuoteIndex, new CastLinePick.NotSpeech());
                 RefreshAfterSpeakerEdit();
             }
             catch { }
         };
         menu.Items.Add(narrItem);
 
-        var clrItem = new MenuFlyoutItem { Text = L10n.T("恢复自动识别") };
-        clrItem.Click += (_, _) =>
-        {
-            try
-            {
-                _library.Core.DramaClearSpeaker(_bookId, _currentSection, (uint)sentenceIdx, (uint)Math.Max(0, startOffset));
-                RefreshAfterSpeakerEdit();
-            }
-            catch { }
-        };
-        menu.Items.Add(clrItem);
+        menu.Items.Add(new MenuFlyoutSeparator());
+        var openCastItem = new MenuFlyoutItem { Text = L10n.T("管理全部角色…") };
+        openCastItem.Click += (_, _) => OpenRightPane("cast");
+        menu.Items.Add(openCastItem);
 
         UiTypography.ApplyFlyout(menu);
         menu.ShowAt(BookStage, new FlyoutShowOptions { Position = pos });
@@ -4565,7 +4537,11 @@ public sealed partial class ReaderPaneView
             {
                 AddItem("从此处朗读", () => StartListenFromSentence(ts));
                 if (_bubblesOn || _dramaModeOn)
-                    AddItem("设置说话人…", () => ShowBubbleSpeakerFlyout(ts, targetOffset ?? 0, null, pos));
+                {
+                    var matchLine = _sectionBubbles.FirstOrDefault(b => ts >= b.First && ts <= b.Last);
+                    if (matchLine is not null)
+                        AddItem("设置说话人…", () => ShowBubbleSpeakerFlyout(matchLine, null, pos));
+                }
                 menu.Items.Add(new MenuFlyoutSeparator());
             }
             AddItem(_audio.IsPlaying ? "暂停朗读" : "从这页读", ToggleListenPlayback);

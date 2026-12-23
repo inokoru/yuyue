@@ -141,7 +141,7 @@ public sealed class DevicePrefs
     public string VoiceId { get; set; } = "";
     public string VoiceIdEn { get; set; } = "";
     public double SpeechRate { get; set; } = 1.0;
-    public string AsrEngine { get; set; } = "auto"; // auto | cohere | sensevoice
+    public string AsrEngine { get; set; } = "cohere"; // legacy JSON field kept for prefs compatibility
     public string AsrModelTier { get; set; } = "nano"; // nano | full
     public bool AsrCleanMode { get; set; } = true;
     public bool AsrDiarizeEnabled { get; set; } = true;
@@ -157,8 +157,6 @@ public sealed class DevicePrefs
     public string CaptionBackdrop { get; set; } = "frost";
     public double CaptionBackdropOpacity { get; set; } = 0.72;
     public string CloudVoiceAzureRegion { get; set; } = "eastasia";
-    public bool DramaPreRenderPhone { get; set; } = false;
-    public HashSet<string> DramaPreparingBooks { get; set; } = new();
     public Dictionary<string, List<string[]>> CachedCloudVoices { get; set; } = new();
     public Dictionary<string, List<string[]>> CustomCloudVoices { get; set; } = new();
     public Dictionary<string, FishCatalogPaginationMeta> FishCatalogMeta { get; set; } = new();
@@ -672,7 +670,6 @@ public sealed class LibraryService : IDisposable
         {
             Prefs.SetVoiceForLanguage(langKey, vid);
             SavePrefs();
-            Yuyue.Speech.DramaSynthService.InvalidateAllCasts();
         });
         LiveVoice = new LiveVoiceModel(Core, DataDir);
         AudiobookWork = new AudiobookWork(Core, DataDir, () => Analytics.TrackAudioFeatureUsed("audiobook_align"), library: this);
@@ -695,15 +692,6 @@ public sealed class LibraryService : IDisposable
         {
             PersistentActuator = ApplyPersistedHistoryRecord,
         };
-
-        // Register downloaded sound library if present (1:1 SoundLibrary.swift)
-        try
-        {
-            string soundsDir = Path.Combine(DataDir, "models", "sounds-1");
-            if (File.Exists(Path.Combine(soundsDir, "library.json")))
-                Core.DramaSetSoundLibrary(soundsDir);
-        }
-        catch { }
 
         // Background purge of books deleted more than 30 days ago (1:1 Apple Library.swift)
         var coreRef = Core;

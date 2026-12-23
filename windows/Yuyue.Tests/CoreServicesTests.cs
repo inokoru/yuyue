@@ -101,26 +101,6 @@ public sealed class CoreServicesTests : IDisposable
     }
 
     [Fact]
-    public async Task SoundLibraryService_ImportLocalZip_RejectsZipWithoutManifest()
-    {
-        string libDir = Path.Combine(_tempDir, "rust-lib");
-        Directory.CreateDirectory(libDir);
-        using var core = YuyueCore.Open(libDir, "yuyue-tests", "windows");
-
-        // SoundLibraryService: importing a zip without library.json throws InvalidDataException
-        string badZip = Path.Combine(_tempDir, "bad-sounds.zip");
-        using (var archive = ZipFile.Open(badZip, ZipArchiveMode.Create))
-        {
-            var entry = archive.CreateEntry("readme.txt");
-            using var sw = new StreamWriter(entry.Open());
-            await sw.WriteAsync("not a sound library");
-        }
-        await Assert.ThrowsAsync<InvalidDataException>(() =>
-            SoundLibraryService.ImportLocalZipAsync(core, libDir, badZip));
-        Assert.False(SoundLibraryService.IsInstalled(libDir));
-    }
-
-    [Fact]
     public void ReadingHeatmapBuilder_AlignsWeeksOnMondayAndComputesStreaks()
     {
         // 2026-03-11 is a Wednesday

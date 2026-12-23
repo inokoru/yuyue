@@ -44,6 +44,7 @@
             <Grid x:Name="TitleBarLeftSlot" Grid.Column="0" Height="40" VerticalAlignment="Top">
                 <Button
                     x:Name="SidebarToggleBtn"
+                    AutomationProperties.AutomationId="yy.reader.toc"
                     Style="{StaticResource YYTitleBarIconButtonStyle}"
                     Width="54"
                     MinWidth="54"

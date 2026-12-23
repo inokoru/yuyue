@@ -1,4 +1,8 @@
 import Foundation
+import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
 import Testing
 import YuyueCore
 @testable import Yuyue
@@ -898,8 +902,16 @@ struct BookCompanionRedesignTests {
         let model = ReaderModel(library: library, bookID: book.id)
         defer { model.close() }
         let section = try #require(model.detail?.start)
+        let hostWindow = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 640, height: 480),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        hostWindow.contentView = model.pager
         model.pager.setFrameSize(NSSize(width: 640, height: 480))
         model.pager.open(section: section, target: .start)
+        defer { hostWindow.contentView = nil }
         let originalPage = try #require(model.pager.current)
         let originalGeneration = originalPage.generation
         let oldRevision = try library.core.bookTextRevision(bookId: book.id).digest
@@ -921,6 +933,122 @@ struct BookCompanionRedesignTests {
         let coverage = try library.core.readCoverageSummary(bookId: book.id, uiLang: "zh")
         #expect(coverage.revision.digest != oldRevision)
         #expect(coverage.sections.first { $0.section == section }?.spans == [span(2, 3)])
+    }
+
+    @MainActor
+    @Test func `PanelTextEditor aligns caret and hides idle scroller until content overflows`() async throws {
+        func findTextViews(in root: NSView) -> [NSTextView] {
+            var found: [NSTextView] = []
+            if let tv = root as? NSTextView { found.append(tv) }
+            for sub in root.subviews {
+                found.append(contentsOf: findTextViews(in: sub))
+            }
+            return found
+        }
+
+        func renderWindow(_ view: some View) async throws -> (NSWindow, NSHostingView<AnyView>, NSTextView, NSScrollView) {
+            let wrapped = AnyView(
+                view
+                    .frame(width: 304, alignment: .topLeading)
+                    .padding(.vertical, 12)
+                    .background(Color(nsColor: SettingsSidebar.header))
+                    .environment(\.colorScheme, .light)
+            )
+            let hosting = NSHostingView(rootView: wrapped)
+            hosting.appearance = NSAppearance(named: .aqua)
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 304, height: 480),
+                styleMask: [.titled],
+                backing: .buffered,
+                defer: false
+            )
+            window.appearance = NSAppearance(named: .aqua)
+            window.contentView = hosting
+            hosting.frame = NSRect(x: 0, y: 0, width: 304, height: 480)
+            window.makeKeyAndOrderFront(nil)
+            hosting.layoutSubtreeIfNeeded()
+            for _ in 0..<6 {
+                try await Task.sleep(for: .milliseconds(30))
+                hosting.layoutSubtreeIfNeeded()
+            }
+            let textViews = findTextViews(in: hosting)
+            let tv = try #require(textViews.first)
+            let scroll = try #require(tv.enclosingScrollView)
+            return (window, hosting, tv, scroll)
+        }
+
+        // 1. Empty "添加常用提问": zero lineFragmentPadding, no idle vertical scroller, auto-focused.
+        do {
+            let (win, _, tv, scroll) = try await renderWindow(CompanionPromptPanel(promptID: "new"))
+            defer { win.orderOut(nil); win.contentView = nil }
+            #expect(tv.textContainer?.lineFragmentPadding == 0)
+            #expect(tv.textContainerInset == NSSize(width: 2, height: 2))
+            #expect(!scroll.hasVerticalScroller)
+            #expect(scroll.scrollerStyle == .overlay)
+            #expect(scroll.autohidesScrollers)
+        }
+
+        // 2. Existing 1-line "/logic": flush-left alignment, no idle vertical scroller.
+        do {
+            let (win, _, tv, scroll) = try await renderWindow(CompanionPromptPanel(promptID: "default-logic"))
+            defer { win.orderOut(nil); win.contentView = nil }
+            #expect(tv.string == "提炼核心论点与逻辑")
+            #expect(tv.textContainer?.lineFragmentPadding == 0)
+            #expect(!scroll.hasVerticalScroller)
+            #expect(scroll.scrollerStyle == .overlay)
+        }
+
+        // 3. Overflowing multiline text enables overlay scroller; clearing hides it again & keeps typography.
+        do {
+            var boundText = ""
+            var boundFocused = true
+            let editor = VStack(alignment: .leading, spacing: 6) {
+                Text("提问内容").font(.yy(size: 12.5))
+                PanelTextEditor(
+                    text: Binding(get: { boundText }, set: { boundText = $0 }),
+                    placeholder: "例如：拆解这句语法与长难句（可粘贴长模板，不限字数）",
+                    minHeight: 110,
+                    maxHeight: 240,
+                    focused: Binding(get: { boundFocused }, set: { boundFocused = $0 })
+                )
+            }
+            .padding(13)
+            let (win, hosting, tv, scroll) = try await renderWindow(editor)
+            defer { win.orderOut(nil); win.contentView = nil }
+            #expect(!scroll.hasVerticalScroller)
+
+            let longPrompt = (1...30).map { "第 \($0) 行：请逐段分析论证结构并举例说明。" }.joined(separator: "\n")
+            tv.string = longPrompt
+            tv.didChangeText()
+            for _ in 0..<6 {
+                try await Task.sleep(for: .milliseconds(30))
+                hosting.layoutSubtreeIfNeeded()
+            }
+            #expect(boundText == longPrompt)
+            #expect(scroll.hasVerticalScroller)
+            #expect(scroll.scrollerStyle == .overlay)
+            #expect(scroll.autohidesScrollers)
+
+            tv.string = ""
+            tv.didChangeText()
+            for _ in 0..<6 {
+                try await Task.sleep(for: .milliseconds(30))
+                hosting.layoutSubtreeIfNeeded()
+            }
+            #expect(boundText.isEmpty)
+            #expect(!scroll.hasVerticalScroller)
+            let para = tv.typingAttributes[.paragraphStyle] as? NSParagraphStyle
+            #expect(para?.lineSpacing == 3)
+        }
+
+        // 4. Global prompt panel also renders cleanly without idle scroller.
+        do {
+            let (win, _, tv, scroll) = try await renderWindow(CompanionGlobalPromptPanel())
+            defer { win.orderOut(nil); win.contentView = nil }
+            #expect(tv.textContainer?.lineFragmentPadding == 0)
+            #expect(!scroll.hasVerticalScroller)
+            #expect(scroll.scrollerStyle == .overlay)
+        }
     }
     #endif
 }

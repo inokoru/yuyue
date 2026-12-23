@@ -50,10 +50,108 @@ class CloudVoice(
         val style: String?,
         val degree: Double,
         val emotion: String? = null,
+        val direction: String = "",
+        val prevContext: String? = null,
     ) {
-        val isFlat get() = instruction.isEmpty() && head.isEmpty() && tail.isEmpty() && style == null && emotion.isNullOrEmpty()
-        val key get() = if (emotion.isNullOrEmpty()) "$instruction|$head|$tail|${style ?: ""}|$degree"
-            else "$instruction|$head|$tail|${style ?: ""}|$degree|$emotion"
+        val isFlat
+            get() = instruction.isEmpty() && head.isEmpty() && tail.isEmpty() &&
+                style == null && emotion.isNullOrEmpty() && direction.isEmpty()
+        val key
+            get() = "$instruction|$head|$tail|${style ?: ""}|$degree|${emotion ?: ""}|$direction"
+
+        companion object {
+            /** Converts structured + natural-language [VoiceActing] into provider cues (zero keyword guessing). */
+            fun from(va: VoiceActing?): Acting? {
+                if (va == null || va.isFlat) return null
+                val dir = va.direction.trim()
+                val persona = va.voicePersona.trim()
+
+                val instParts = mutableListOf<String>()
+                if (persona.isNotEmpty()) instParts += "声线特征：$persona"
+                when (va.utteranceKind) {
+                    uniffi.yuyue_core.UtteranceKind.INNER_THOUGHT -> instParts += "内心独白，轻声贴耳"
+                    uniffi.yuyue_core.UtteranceKind.SYSTEM_ANNOUNCE -> instParts += "平稳清晰的播报口吻"
+                    uniffi.yuyue_core.UtteranceKind.DIALOGUE -> Unit
+                }
+                if (dir.isNotEmpty()) {
+                    instParts += "演播要求：$dir"
+                } else if (va.mood != uniffi.yuyue_core.CastMood.NEUTRAL) {
+                    instParts += "情绪：${moodLabel(va.mood)}"
+                }
+
+                val emotion = when (va.mood) {
+                    uniffi.yuyue_core.CastMood.HAPPY -> "happy"
+                    uniffi.yuyue_core.CastMood.ANGRY, uniffi.yuyue_core.CastMood.SHOUT -> "angry"
+                    uniffi.yuyue_core.CastMood.SAD -> "sad"
+                    uniffi.yuyue_core.CastMood.TENSE -> "fearful"
+                    uniffi.yuyue_core.CastMood.CALM,
+                    uniffi.yuyue_core.CastMood.WARM,
+                    uniffi.yuyue_core.CastMood.SOFT,
+                    uniffi.yuyue_core.CastMood.WHISPER,
+                    uniffi.yuyue_core.CastMood.TENDER,
+                    -> "calm"
+                    uniffi.yuyue_core.CastMood.MOCKING -> "disgusted"
+                    uniffi.yuyue_core.CastMood.NEUTRAL -> null
+                }
+
+                val azureStyle = when (va.mood) {
+                    uniffi.yuyue_core.CastMood.HAPPY -> "cheerful"
+                    uniffi.yuyue_core.CastMood.ANGRY -> "angry"
+                    uniffi.yuyue_core.CastMood.SAD -> "sad"
+                    uniffi.yuyue_core.CastMood.TENSE -> "fearful"
+                    uniffi.yuyue_core.CastMood.SOFT, uniffi.yuyue_core.CastMood.TENDER -> "gentle"
+                    uniffi.yuyue_core.CastMood.WHISPER -> "whispering"
+                    uniffi.yuyue_core.CastMood.SHOUT -> "shouting"
+                    uniffi.yuyue_core.CastMood.CALM -> "calm"
+                    uniffi.yuyue_core.CastMood.WARM -> "affectionate"
+                    uniffi.yuyue_core.CastMood.MOCKING -> "disgruntled"
+                    uniffi.yuyue_core.CastMood.NEUTRAL ->
+                        if (va.utteranceKind == uniffi.yuyue_core.UtteranceKind.INNER_THOUGHT) "whispering" else null
+                }
+
+                val head = when (va.mood) {
+                    uniffi.yuyue_core.CastMood.WHISPER -> "[whispering] "
+                    uniffi.yuyue_core.CastMood.SOFT, uniffi.yuyue_core.CastMood.TENDER -> "[softly] "
+                    uniffi.yuyue_core.CastMood.HAPPY -> "[cheerfully] "
+                    uniffi.yuyue_core.CastMood.SAD -> "[sadly] "
+                    uniffi.yuyue_core.CastMood.ANGRY -> "[angrily] "
+                    uniffi.yuyue_core.CastMood.SHOUT -> "[shouting] "
+                    uniffi.yuyue_core.CastMood.TENSE -> "[nervously] "
+                    uniffi.yuyue_core.CastMood.MOCKING -> "[sarcastically] "
+                    uniffi.yuyue_core.CastMood.CALM,
+                    uniffi.yuyue_core.CastMood.WARM,
+                    uniffi.yuyue_core.CastMood.NEUTRAL,
+                    -> if (va.utteranceKind == uniffi.yuyue_core.UtteranceKind.INNER_THOUGHT) "[softly] " else ""
+                }
+
+                val acting = Acting(
+                    instruction = instParts.joinToString("；"),
+                    head = head,
+                    tail = "",
+                    style = azureStyle,
+                    degree = if (va.mood == uniffi.yuyue_core.CastMood.SHOUT || va.mood == uniffi.yuyue_core.CastMood.ANGRY) 1.3 else 1.0,
+                    emotion = emotion,
+                    direction = dir,
+                    prevContext = va.prevContext,
+                )
+                return acting.takeIf { !it.isFlat }
+            }
+
+            private fun moodLabel(mood: uniffi.yuyue_core.CastMood): String = when (mood) {
+                uniffi.yuyue_core.CastMood.NEUTRAL -> "自然平静"
+                uniffi.yuyue_core.CastMood.CALM -> "沉着平静"
+                uniffi.yuyue_core.CastMood.WARM -> "温和亲切"
+                uniffi.yuyue_core.CastMood.HAPPY -> "愉悦带笑"
+                uniffi.yuyue_core.CastMood.ANGRY -> "克制怒意"
+                uniffi.yuyue_core.CastMood.SAD -> "低落哀伤"
+                uniffi.yuyue_core.CastMood.TENSE -> "紧张急促"
+                uniffi.yuyue_core.CastMood.SOFT -> "轻声柔和"
+                uniffi.yuyue_core.CastMood.WHISPER -> "压低耳语"
+                uniffi.yuyue_core.CastMood.SHOUT -> "高声急呼"
+                uniffi.yuyue_core.CastMood.MOCKING -> "讥讽冷笑"
+                uniffi.yuyue_core.CastMood.TENDER -> "温柔深情"
+            }
+        }
     }
 
     enum class Group {
@@ -72,10 +170,12 @@ class CloudVoice(
         Free("free", Group.Domestic),
         Volcengine("volcengine", Group.Domestic),
         Xiaomi("xiaomi", Group.Domestic),
+        Moss("moss", Group.Domestic),
         SiliconFlow("siliconflow", Group.Domestic),
         DashScope("dashscope", Group.Domestic),
         MiniMax("minimax", Group.Domestic),
         Fish("fish", Group.Global),
+        Gemini("gemini", Group.Global),
         Azure("azure", Group.Global),
         OpenAI("openai", Group.Global),
         ElevenLabs("elevenlabs", Group.Global),
@@ -97,9 +197,11 @@ class CloudVoice(
                 Volcengine -> t("火山引擎（豆包）")
                 Fish -> "Fish Audio"
                 Xiaomi -> t("小米 MiMo")
+                Moss -> "MOSS-TTS"
                 SiliconFlow -> t("硅基流动")
                 DashScope -> t("阿里云百炼")
                 MiniMax -> "MiniMax"
+                Gemini -> "Google Gemini"
                 OpenAI -> "OpenAI"
                 Azure -> t("微软 Azure")
                 ElevenLabs -> "ElevenLabs"
@@ -118,9 +220,11 @@ class CloudVoice(
                 Volcengine -> "volcengine 火山 豆包 字节 doubao seedtts"
                 Fish -> "fish audio fishspeech openaudio s1 s2 s3 drama 克隆"
                 Xiaomi -> "xiaomi mimo 小米 小爱 冰糖 茉莉"
+                Moss -> "moss mosi openmoss 2.0 复旦 48khz 导演"
                 SiliconFlow -> "siliconflow 硅基 cosyvoice indextts fish"
                 DashScope -> "dashscope aliyun qwen 阿里 百炼 通义 千问"
-                MiniMax -> "minimax 海螺 稀宇 speech"
+                MiniMax -> "minimax 海螺 稀宇 speech 2.8"
+                Gemini -> "google gemini flash tts 谷歌 多角色 导演"
                 Azure -> "microsoft azure 微软 晓晓 云希"
                 OpenAI -> "openai gpt chatgpt alloy nova"
                 ElevenLabs -> "elevenlabs 11labs"
@@ -138,7 +242,8 @@ class CloudVoice(
                 Volcengine -> t("豆包语音")
                 Fish -> "S3 Pro"
                 Xiaomi -> t("限时免费")
-                Azure, Deepgram -> t("含免费额度")
+                Moss -> t("高性价比")
+                Gemini, Azure, Deepgram -> t("含免费额度")
                 VoiceStudio, Voicebox, MlxAudio, Speaches -> t("局域网开源")
                 else -> null
             }
@@ -163,6 +268,8 @@ class CloudVoice(
         val defaultModel: String
             get() = when (this) {
                 Fish -> DEFAULT_FISH_MODEL
+                Moss -> "moss-tts-2.0-pro"
+                Gemini -> "gemini-3.8-flash-tts"
                 VoiceStudio -> "omnivoice"
                 Voicebox -> "tts-1"
                 MlxAudio -> "mlx-community/Kokoro-82M-bf16"
@@ -182,6 +289,7 @@ class CloudVoice(
                     SiliconFlow -> "siliconflow"
                     DashScope -> "dashscope"
                     MiniMax -> "minimax"
+                    Gemini -> "gemini"
                     OpenAI -> "openai"
                     else -> null
                 } ?: return null
@@ -204,7 +312,8 @@ class CloudVoice(
                 Edge, Free -> t("无需填写密钥")
                 Volcengine -> "Access Token…"
                 Fish -> t("API 密钥…")
-                Xiaomi, SiliconFlow, DashScope, OpenAI -> "sk-…"
+                Xiaomi, Moss, SiliconFlow, DashScope, OpenAI -> "sk-…"
+                Gemini -> "AIza…"
                 MiniMax -> "eyJ…"
                 Azure -> t("资源的密钥 1")
                 ElevenLabs -> "sk_…"
@@ -216,12 +325,14 @@ class CloudVoice(
             get() = when (this) {
                 Edge -> t("免注册免填密钥，直连微软 Edge 自然神经语音（晓晓、云希、Ava 等），已朗读句子自动缓存在本机。")
                 Free -> t("0 MB 免下载、免注册免填密钥，直连百度翻译公共语音接口，已朗读句子自动缓存在本机。")
-                Volcengine -> t("火山引擎控制台 › 豆包语音 › 语音合成大模型，获取 AppID 与 Access Token。")
-                Fish -> t("fish.audio › API Keys 新建密钥，默认使用最新 S3 Pro 引擎（可切 Drama 3 / S2.1 Pro 等），自动拉取自建音色、社区声音库与最新模型。")
-                Xiaomi -> t("platform.xiaomimimo.com 控制台新建 API 密钥，当前限时免费，支持自然语言语气控制。")
+                Volcengine -> t("火山引擎控制台 › 豆包语音 › 语音合成大模型，获取 AppID 与 Access Token，支持 Seed TTS 2.0/3.0 与情绪演播。")
+                Fish -> t("fish.audio › API Keys 新建密钥，默认使用最新 S3 Pro 引擎（可切 Drama 3 / S2.1 Pro 等），支持演播提示词与社区声音库。")
+                Xiaomi -> t("platform.xiaomimimo.com 控制台新建 API 密钥，当前限时免费，支持自然语言导演语气控制。")
+                Moss -> t("studio.mosi.cn 控制台新建 API 密钥，MOSS-TTS-2.0-Pro 支持原生 48 kHz 高保真与导演级演播指令。")
                 SiliconFlow -> t("cloud.siliconflow.cn › API 密钥新建。内置 CosyVoice2 音色并支持你在控制台克隆的声音。")
-                DashScope -> t("阿里云百炼控制台获取 API 密钥，千问3-TTS 按字计费（约 0.1 元/千字），新开通含免费体验包。")
-                MiniMax -> t("platform.minimaxi.com › 接口密钥新建。支持高拟真呼吸感与情绪朗读。")
+                DashScope -> t("阿里云百炼控制台获取 API 密钥，千问3-TTS 按字计费（约 0.1 元/千字），支持语气指令，新开通含免费体验包。")
+                MiniMax -> t("platform.minimaxi.com › 接口密钥新建。默认使用 Speech-2.8-HD，支持高拟真呼吸感与情绪朗读。")
+                Gemini -> t("aistudio.google.com 获取 Gemini API 密钥（可一键复用书伴密钥），支持自然语言导演控情与精准中英多音字。")
                 OpenAI -> t("platform.openai.com › API keys 中新建密钥。费用按字数计费，由你的账号直接结算。")
                 Azure -> t("在 Azure 门户创建「语音」资源，复制密钥和区域（如 eastasia），含免费额度。")
                 ElevenLabs -> t("elevenlabs.io › 个人资料 › API Keys。额度按字数算。")
@@ -253,9 +364,14 @@ class CloudVoice(
         return renderWithCacheAndDedup(text, cacheKey, language, parts, acted)
     }
 
-    override suspend fun render(text: String, language: String): Speech? {
+    override suspend fun render(text: String, language: String): Speech? =
+        render(text, language, null)
+
+    override suspend fun render(text: String, language: String, acting: VoiceActing?): Speech? {
         if (text.none { it.isLetterOrDigit() }) return null
-        return renderWithCacheAndDedup(text, text, language)
+        val acted = Acting.from(acting)
+        val cacheKey = if (acted == null) text else text + "\u0002" + acted.key
+        return renderWithCacheAndDedup(text, cacheKey, language, null, acted)
     }
 
     private suspend fun renderWithCacheAndDedup(
@@ -347,16 +463,40 @@ class CloudVoice(
             Provider.Free -> fetchFreeOnline(voiceID, text, language)
 
             Provider.Volcengine -> {
-                val (appId, token) = volcengineCredentials()
+                val rawKey = provider.apiKey?.trim().orEmpty()
+                if (rawKey.isEmpty()) throw Failure(t("尚未填写 %@ 的密钥", provider.title))
+                val pair = runCatching { volcengineCredentials() }.getOrNull()
+                val v3 = tryFetchVolcengineV3(
+                    rawKey = rawKey,
+                    credentials = pair,
+                    voiceID = voiceID,
+                    text = text,
+                    acting = acting,
+                    resourceOverride = provider.savedModel,
+                )
+                if (v3 != null) return v3
+
+                val (appId, token) = pair ?: throw Failure(t("请先填写火山引擎 AppID"))
+                val audioObj = JSONObject().put("voice_type", voiceID).put("encoding", "mp3").put("speed_ratio", 1.0)
+                acting?.emotion?.takeIf { it.isNotEmpty() }?.let {
+                    audioObj.put("emotion", it).put("enable_emotion", true)
+                }
                 val reqObj = JSONObject()
                     .put("reqid", java.util.UUID.randomUUID().toString())
                     .put("text", text)
                     .put("text_type", "plain")
                     .put("operation", "query")
+                acting?.instruction?.takeIf { it.isNotEmpty() }?.let { inst ->
+                    val extra = JSONObject().put("instruction", inst)
+                    acting.prevContext?.takeIf { it.isNotEmpty() }?.let { prev ->
+                        extra.put("context_texts", JSONArray().put(prev))
+                    }
+                    reqObj.put("extra_param", extra.toString())
+                }
                 val payload = JSONObject()
                     .put("app", JSONObject().put("appid", appId).put("token", token).put("cluster", "volcano_tts"))
                     .put("user", JSONObject().put("uid", "yuyue-reader"))
-                    .put("audio", JSONObject().put("voice_type", voiceID).put("encoding", "mp3").put("speed_ratio", 1.0))
+                    .put("audio", audioObj)
                     .put("request", reqObj)
                 val resp = postJSON(provider, "https://openspeech.bytedance.com/api/v1/tts", payload.toString().toByteArray(), "Authorization" to "Bearer;$token")
                 val json = JSONObject(String(resp))
@@ -381,14 +521,16 @@ class CloudVoice(
                     key = key,
                     model = resolveFishTtsModel(provider),
                     text = text,
+                    acting = acting,
                 )
             }
 
             Provider.Xiaomi -> {
                 val key = provider.apiKey ?: throw Failure(t("尚未填写 %@ 的密钥", provider.title))
                 val msgs = JSONArray()
-                acting?.instruction?.takeIf { it.isNotEmpty() }?.let {
-                    msgs.put(JSONObject().put("role", "user").put("content", it))
+                acting?.instruction?.takeIf { it.isNotEmpty() }?.let { inst ->
+                    val prompt = acting.prevContext?.takeIf { it.isNotEmpty() }?.let { "$inst（上文：$it）" } ?: inst
+                    msgs.put(JSONObject().put("role", "user").put("content", prompt))
                 }
                 msgs.put(JSONObject().put("role", "assistant").put("content", text))
                 val payload = JSONObject()
@@ -402,6 +544,50 @@ class CloudVoice(
                 if (b64.isEmpty()) throw Failure(t("无法解析音频数据"))
                 val audio = Base64.decode(b64, Base64.DEFAULT)
                 audio to sniffExt(audio, "mp3")
+            }
+
+            Provider.Moss -> {
+                val key = provider.apiKey ?: throw Failure(t("尚未填写 %@ 的密钥", provider.title))
+                val modelName = provider.savedModel.ifEmpty { provider.defaultModel }
+                val payload = JSONObject()
+                    .put("model", modelName)
+                    .put("voice", voiceID)
+                    .put("input", text)
+                    .put("response_format", "mp3")
+                acting?.instruction?.takeIf { it.isNotEmpty() }?.let { payload.put("instructions", it) }
+                val audio = postJSON(provider, "https://studio.mosi.cn/api/v1/audio/speech", payload.toString().toByteArray(), "Authorization" to "Bearer $key")
+                audio to sniffExt(audio, "mp3")
+            }
+
+            Provider.Gemini -> {
+                val key = provider.apiKey ?: throw Failure(t("尚未填写 %@ 的密钥", provider.title))
+                val modelName = provider.savedModel.ifEmpty { provider.defaultModel }
+                val encodedModel = URLEncoder.encode(modelName, "UTF-8")
+                val promptText = acting?.instruction?.takeIf { it.isNotEmpty() }
+                    ?.let { "Read aloud verbatim with this performance direction ($it):\n$text" }
+                    ?: text
+                val payload = JSONObject()
+                    .put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", promptText)))))
+                    .put(
+                        "generationConfig",
+                        JSONObject()
+                            .put("responseModalities", JSONArray().put("AUDIO"))
+                            .put(
+                                "speechConfig",
+                                JSONObject().put(
+                                    "voiceConfig",
+                                    JSONObject().put("prebuiltVoiceConfig", JSONObject().put("voiceName", voiceID)),
+                                ),
+                            ),
+                    )
+                val resp = postJSON(
+                    provider,
+                    "https://generativelanguage.googleapis.com/v1beta/models/$encodedModel:generateContent",
+                    payload.toString().toByteArray(),
+                    "x-goog-api-key" to key,
+                    readTimeoutMs = 40_000,
+                )
+                decodeGeminiAudioResponse(resp)
             }
 
             Provider.SiliconFlow -> {
@@ -418,9 +604,11 @@ class CloudVoice(
 
             Provider.DashScope -> {
                 val key = provider.apiKey ?: throw Failure(t("尚未填写 %@ 的密钥", provider.title))
+                val inputObj = JSONObject().put("text", text).put("voice", voiceID)
+                acting?.instruction?.takeIf { it.isNotEmpty() }?.let { inputObj.put("instructions", it) }
                 val payload = JSONObject()
                     .put("model", "qwen3-tts-flash")
-                    .put("input", JSONObject().put("text", text).put("voice", voiceID))
+                    .put("input", inputObj)
                 val resp = postJSON(provider, "https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation", payload.toString().toByteArray(), "Authorization" to "Bearer $key")
                 val audioObj = JSONObject(String(resp)).optJSONObject("output")?.optJSONObject("audio") ?: throw Failure(t("无法解析音频数据"))
                 val b64 = audioObj.optString("data")
@@ -439,7 +627,7 @@ class CloudVoice(
                 val voiceSetting = JSONObject().put("voice_id", voiceID).put("speed", 1.0).put("vol", 1.0).put("pitch", 0)
                 acting?.emotion?.takeIf { it.isNotEmpty() }?.let { voiceSetting.put("emotion", it) }
                 val payload = JSONObject()
-                    .put("model", "speech-02-hd")
+                    .put("model", "speech-2.8-hd")
                     .put("text", text)
                     .put("stream", false)
                     .put("voice_setting", voiceSetting)
@@ -525,6 +713,7 @@ class CloudVoice(
                         key = provider.apiKey,
                         model = resolveFishTtsModel(provider),
                         text = text,
+                        acting = acting,
                     )
                 }
                 val o = JSONObject()
@@ -549,9 +738,20 @@ class CloudVoice(
         }
     }
 
-    private fun fetchFishTTS(endpoint: String, key: String?, model: String, text: String): Pair<ByteArray, String> {
+    private fun fetchFishTTS(
+        endpoint: String,
+        key: String?,
+        model: String,
+        text: String,
+        acting: Acting? = null,
+    ): Pair<ByteArray, String> {
+        val directedText = when {
+            !acting?.direction.isNullOrEmpty() -> "[${acting!!.direction}] $text"
+            !acting?.head.isNullOrEmpty() -> acting!!.head + text
+            else -> text
+        }
         val payload = JSONObject()
-            .put("text", text)
+            .put("text", directedText)
             .put("format", "mp3")
             .put("mp3_bitrate", 128)
             .put("latency", "normal")
@@ -575,6 +775,85 @@ class CloudVoice(
             throw Failure(t("暂时无法连接「%@」，请检查网络后重试", provider.title))
         }
         return audio to sniffExt(audio, "mp3")
+    }
+
+    /** Volcengine Seed TTS v3 unidirectional HTTP endpoint (`/api/v3/tts/unidirectional`) with clean v1 fallback. */
+    private fun tryFetchVolcengineV3(
+        rawKey: String,
+        credentials: Pair<String, String>?,
+        voiceID: String,
+        text: String,
+        acting: Acting?,
+        resourceOverride: String,
+    ): Pair<ByteArray, String>? {
+        val resourceId = resourceOverride.trim().ifEmpty { "seed-tts-2.0" }
+        val audioParams = JSONObject().put("format", "mp3").put("sample_rate", 24000)
+        acting?.emotion?.takeIf { it.isNotEmpty() }?.let { audioParams.put("emotion", it) }
+        val additions = JSONObject().put("disable_markdown_filter", true)
+        acting?.prevContext?.takeIf { it.isNotEmpty() }?.let { additions.put("context_texts", JSONArray().put(it)) }
+        acting?.instruction?.takeIf { it.isNotEmpty() }?.let { additions.put("instruction", it) }
+        val reqParams = JSONObject()
+            .put("text", text)
+            .put("speaker", voiceID)
+            .put("audio_params", audioParams)
+            .put("additions", additions.toString())
+        val payload = JSONObject()
+            .put("user", JSONObject().put("uid", "yuyue-reader"))
+            .put("req_params", reqParams)
+
+        val conn = (URL("https://openspeech.bytedance.com/api/v3/tts/unidirectional").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            connectTimeout = 15_000
+            readTimeout = 35_000
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("X-Api-Resource-Id", resourceId)
+            setRequestProperty("X-Api-Request-Id", java.util.UUID.randomUUID().toString())
+            if (credentials != null) {
+                setRequestProperty("X-Api-App-Id", credentials.first)
+                setRequestProperty("X-Api-Access-Key", credentials.second)
+            } else {
+                setRequestProperty("X-Api-Key", rawKey)
+            }
+        }
+        return try {
+            conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            val httpCode = conn.responseCode
+            if (httpCode == 401 || httpCode == 403) {
+                if (credentials == null) throw Failure(t("%@ 的密钥无效，请核对后重试", Provider.Volcengine.title))
+                return null
+            }
+            if (httpCode !in 200..299) return null
+            val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val out = java.io.ByteArrayOutputStream()
+            for (rawLine in body.lineSequence()) {
+                val line = rawLine.trim()
+                if (line.isEmpty()) continue
+                val obj = runCatching { JSONObject(line) }.getOrNull() ?: continue
+                val code = obj.optInt("code", 0)
+                if (code == 20_000_000) break
+                if (code != 0) {
+                    if (credentials != null) return null
+                    val msg = obj.optString("message").trim()
+                    throw Failure(
+                        if (msg.isNotEmpty()) t("%@ 服务返回异常（%lld）：%@", Provider.Volcengine.title, code.toLong(), msg)
+                        else t("%@ 服务返回异常（%lld），请稍后重试", Provider.Volcengine.title, code.toLong()),
+                    )
+                }
+                val b64 = obj.optString("data")
+                if (b64.isNotEmpty()) {
+                    runCatching { Base64.decode(b64, Base64.DEFAULT) }.getOrNull()?.let { out.write(it) }
+                }
+            }
+            val bytes = out.toByteArray()
+            if (bytes.isEmpty()) null else (bytes to sniffExt(bytes, "mp3"))
+        } catch (e: Failure) {
+            throw e
+        } catch (_: Exception) {
+            null
+        } finally {
+            conn.disconnect()
+        }
     }
 
     internal class InFlightDeduplicator<T>(
@@ -1440,6 +1719,51 @@ class CloudVoice(
             return if (realExt == "wav") SystemVoice.Engine.wav(file) else decodeCompressed(file)
         }
 
+        /** Decodes in-memory MP3/WAV cloud response bytes into a playable [Speech]. */
+        internal fun decodeAudioBytes(data: ByteArray, ext: String): Speech? {
+            val realExt = sniffExt(data, ext)
+            val tmp = File.createTempFile("yuyue-zs-", ".$realExt")
+            return try {
+                tmp.writeBytes(data)
+                decodeFile(tmp, realExt)
+            } finally {
+                tmp.delete()
+            }
+        }
+
+        /** Zero-shot Fish Audio synthesis powered by a local [VoiceCard] (6–10s WAV + transcript). */
+        internal fun fetchFishZeroShot(
+            text: String,
+            referenceWav: ByteArray,
+            referenceText: String,
+            acting: Acting?,
+        ): Pair<ByteArray, String> {
+            val key = Provider.Fish.apiKey ?: throw Failure(t("尚未填写 %@ 的密钥", Provider.Fish.title))
+            val directedText = when {
+                !acting?.direction.isNullOrEmpty() -> "[${acting!!.direction}] $text"
+                !acting?.head.isNullOrEmpty() -> acting!!.head + text
+                else -> text
+            }
+            val refObj = JSONObject()
+                .put("audio", Base64.encodeToString(referenceWav, Base64.NO_WRAP))
+                .put("text", referenceText)
+            val payload = JSONObject()
+                .put("text", directedText)
+                .put("format", "mp3")
+                .put("mp3_bitrate", 128)
+                .put("latency", "normal")
+                .put("references", JSONArray().put(refObj))
+            val audio = postJSON(
+                Provider.Fish,
+                "https://api.fish.audio/v1/tts",
+                payload.toString().toByteArray(Charsets.UTF_8),
+                "Authorization" to "Bearer $key",
+                "model" to resolveFishTtsModel(Provider.Fish),
+                readTimeoutMs = 40_000,
+            )
+            return audio to sniffExt(audio, "mp3")
+        }
+
         private fun decodeCompressed(file: File): Speech? {
             val ex = android.media.MediaExtractor()
             try {
@@ -1772,6 +2096,27 @@ class CloudVoice(
             PresetVoice("male-qn-jingying", "精英沉稳 · 男声", null, "male", "middle_aged"),
         )
 
+        val mossVoices = listOf(
+            PresetVoice("moss-narrator-f", "墨韵 · 温润旁白女声", "zh-CN", "female", "young"),
+            PresetVoice("moss-narrator-m", "青松 · 沉稳旁白男声", "zh-CN", "male", "middle_aged"),
+            PresetVoice("moss-youth-f", "清荷 · 灵动少女声", "zh-CN", "female", "young"),
+            PresetVoice("moss-youth-m", "朗星 · 清朗少年声", "zh-CN", "male", "young"),
+            PresetVoice("moss-elder-m", "沧澜 · 厚重长者男声", "zh-CN", "male", "old"),
+            PresetVoice("moss-en-f", "Clara · Natural Female", "en-US", "female", "young"),
+            PresetVoice("moss-en-m", "Arthur · Warm Male", "en-US", "male", "middle_aged"),
+        )
+
+        val geminiVoices = listOf(
+            PresetVoice("Kore", "Kore · 沉稳知性女声", null, "female", "middle_aged"),
+            PresetVoice("Aoede", "Aoede · 轻快自然女声", null, "female", "young"),
+            PresetVoice("Leda", "Leda · 清甜少女声", null, "female", "young"),
+            PresetVoice("Zephyr", "Zephyr · 明朗活力女声", null, "female", "young"),
+            PresetVoice("Puck", "Puck · 阳光少年男声", null, "male", "young"),
+            PresetVoice("Charon", "Charon · 深沉叙事男声", null, "male", "middle_aged"),
+            PresetVoice("Fenrir", "Fenrir · 浑厚磁性男声", null, "male", "middle_aged"),
+            PresetVoice("Orus", "Orus · 稳重长者男声", null, "male", "old"),
+        )
+
         val deepgramVoices = listOf(
             PresetVoice("aura-2-thalia-en", "Thalia · 温暖女声", "en-US", "female", "young"),
             PresetVoice("aura-2-andromeda-en", "Andromeda · 知性女声", "en-US", "female", "middle_aged"),
@@ -1817,6 +2162,28 @@ class CloudVoice(
             })
         }
 
+        fun decodeGeminiAudioResponse(resp: ByteArray): Pair<ByteArray, String> {
+            val parts = JSONObject(String(resp))
+                .optJSONArray("candidates")?.optJSONObject(0)
+                ?.optJSONObject("content")?.optJSONArray("parts")
+                ?: throw Failure(t("无法解析音频数据"))
+            for (i in 0 until parts.length()) {
+                val inline = parts.optJSONObject(i)?.optJSONObject("inlineData") ?: continue
+                val b64 = inline.optString("data")
+                if (b64.isEmpty()) continue
+                val raw = Base64.decode(b64, Base64.DEFAULT)
+                if (raw.isEmpty()) continue
+                val mime = inline.optString("mimeType").lowercase()
+                if ("pcm" in mime || "l16" in mime) {
+                    val rate = Regex("rate=(\\d+)").find(mime)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                        ?.takeIf { it in 8_000..96_000 } ?: 24_000
+                    return wav(raw, rate) to "wav"
+                }
+                return raw to sniffExt(raw, if ("mpeg" in mime) "mp3" else "wav")
+            }
+            throw Failure(t("无法解析音频数据"))
+        }
+
         fun wav(pcm: ByteArray, rate: Int): ByteArray {
             val b = java.nio.ByteBuffer.allocate(44 + pcm.size).order(java.nio.ByteOrder.LITTLE_ENDIAN)
             b.put("RIFF".toByteArray()).putInt(36 + pcm.size).put("WAVEfmt ".toByteArray()).putInt(16).putShort(1).putShort(1)
@@ -1839,6 +2206,8 @@ class CloudVoice(
                 Provider.Fish -> fishVoicesForProvider(p)
                 Provider.OpenAI -> openAIVoices.map { CloudVoice(p, it, it.replaceFirstChar(Char::uppercase), null) }
                 Provider.Xiaomi -> xiaomiVoices.map { CloudVoice(p, it.id, it.name, it.lang, it.gender, it.age) }
+                Provider.Moss -> mossVoices.map { CloudVoice(p, it.id, it.name, it.lang, it.gender, it.age) }
+                Provider.Gemini -> geminiVoices.map { CloudVoice(p, it.id, it.name, it.lang, it.gender, it.age) }
                 Provider.DashScope -> dashScopeVoices.map { CloudVoice(p, it.id, it.name, it.lang, it.gender, it.age) }
                 Provider.SiliconFlow -> savedTuples(p) + siliconFlowPresets.map { CloudVoice(p, it.id, it.name, it.lang, it.gender, it.age) }
                 Provider.MiniMax -> savedTuples(p) + miniMaxPresets.map { CloudVoice(p, it.id, it.name, it.lang, it.gender, it.age) }
@@ -2038,6 +2407,16 @@ class CloudVoice(
                     get("https://api.xiaomimimo.com/v1/models", "Authorization" to "Bearer $key")
                     xiaomiVoices.size
                 }
+                Provider.Moss -> {
+                    val key = p.apiKey ?: throw Failure(t("尚未填写 %@ 的密钥", p.title))
+                    get("https://studio.mosi.cn/api/v1/models", "Authorization" to "Bearer $key")
+                    mossVoices.size
+                }
+                Provider.Gemini -> {
+                    val key = p.apiKey ?: throw Failure(t("尚未填写 %@ 的密钥", p.title))
+                    get("https://generativelanguage.googleapis.com/v1beta/models", "x-goog-api-key" to key)
+                    geminiVoices.size
+                }
                 Provider.SiliconFlow -> {
                     val key = p.apiKey ?: throw Failure(t("尚未填写 %@ 的密钥", p.title))
                     val raw = get("https://api.siliconflow.cn/v1/audio/voice/list", "Authorization" to "Bearer $key")
@@ -2062,7 +2441,7 @@ class CloudVoice(
                 Provider.MiniMax -> {
                     val key = p.apiKey ?: throw Failure(t("尚未填写 %@ 的密钥", p.title))
                     val probe = JSONObject()
-                        .put("model", "speech-02-turbo")
+                        .put("model", "speech-2.8-turbo")
                         .put("text", "好")
                         .put("stream", false)
                         .put("voice_setting", JSONObject().put("voice_id", "female-tianmei"))

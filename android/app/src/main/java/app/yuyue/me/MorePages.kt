@@ -523,7 +523,7 @@ internal val GLOSS_LEVELS = listOf(2 to "四级", 3 to "六级", 4 to "考研", 
 
 private class Usage(
     val total: Long, val free: Long, val books: List<Pair<String, Long>>, val deleted: List<uniffi.yuyue_core.BookSummary>, val deletedBytes: Long,
-    val audio: Long, val voiceModel: Long, val aligner: Long, val cohere: Long, val fonts: Long, val companion: Long, val sectionCacheClearable: Long,
+    val audio: Long, val voiceModel: Long, val cohere: Long, val fonts: Long, val companion: Long, val sectionCacheClearable: Long,
 )
 
 private fun bytes(f: File): Long = if (f.isFile) f.length() else f.listFiles()?.sumOf(::bytes) ?: 0
@@ -567,16 +567,14 @@ private fun measure(library: Library): Usage {
     val deleted = library.core.deletedBooks()
     val deletedIds = deleted.map { it.id }.toSet()
     val deletedBytes = totalSizes.filterKeys { it in deletedIds }.values.sum()
-    val alignerFile = app.yuyue.speech.Aligner.file(library.dataDir)
-    val aligner = bytes(alignerFile) + bytes(File(alignerFile.parentFile, ".${alignerFile.name}.part"))
     val modelsDir = File(library.dataDir, "models")
     val cohere = app.yuyue.speech.CohereListener.allManagedModelFiles.sumOf { name ->
         bytes(File(modelsDir, name)) + bytes(File(modelsDir, ".$name.part"))
     }
-    val voiceModel = maxOf(0L, bytes(File(library.dataDir, "models")) - aligner - cohere)
+    val voiceModel = maxOf(0L, bytes(modelsDir) - cohere)
     return Usage(
         bytes(library.dataDir), StatFs(library.dataDir.path).availableBytes, kept.sortedByDescending { it.second }, deleted, deletedBytes,
-        audio = bytes(File(library.dataDir, "audiobooks")), voiceModel = voiceModel, aligner = aligner, cohere = cohere,
+        audio = bytes(File(library.dataDir, "audiobooks")), voiceModel = voiceModel, cohere = cohere,
         fonts = bytes(File(library.dataDir, "fonts")),
         companion = bytes(File(library.dataDir, "companion")),
         sectionCacheClearable = sectionCacheClearable,
@@ -609,21 +607,18 @@ fun StoragePage(library: Library) {
     val sectionCache = u?.sectionCacheClearable ?: 0L
     val audio = u?.audio ?: 0
     val voiceModel = u?.voiceModel ?: 0
-    val aligner = u?.aligner ?: 0
     val cohere = u?.cohere ?: 0
     val fonts = u?.fonts ?: 0
     val deletedBytes = u?.deletedBytes ?: 0
-    // As the Mac's bar: books, layout cache, recordings, voice models, aligner, cohere ASR, fonts, what's deleted, the rest; the empty ones left out.
     val parts = listOf(
         t("书籍文件") to bookBytes,
         t("排版缓存") to sectionCache,
         t("有声书录音") to audio,
         t("朗读模型") to voiceModel,
         t("识别模型") to cohere,
-        t("对齐模型") to aligner,
         t("字体") to fonts,
         t("已删除") to deletedBytes,
-        t("其他") to maxOf(0L, (u?.total ?: 0L) - bookBytes - sectionCache - audio - voiceModel - cohere - aligner - fonts - deletedBytes),
+        t("其他") to maxOf(0L, (u?.total ?: 0L) - bookBytes - sectionCache - audio - voiceModel - cohere - fonts - deletedBytes),
     ).filterIndexed { i, p -> i == 0 || p.second > 0 }
     val fill = YY.tint.fill
     val colors = mapOf(
@@ -632,7 +627,6 @@ fun StoragePage(library: Library) {
         t("有声书录音") to fill.copy(alpha = 0.6f),
         t("朗读模型") to YY.c.t2,
         t("识别模型") to fill.copy(alpha = 0.48f),
-        t("对齐模型") to YY.c.t3,
         t("字体") to fill.copy(alpha = 0.35f),
         t("已删除") to YY.c.danger.copy(alpha = 0.7f),
         t("其他") to YY.c.tint,
@@ -688,15 +682,8 @@ fun StoragePage(library: Library) {
         if (voiceModel > 0) {
             Spacer(Modifier.height(YY.s(12)))
             YYGroup {
-                row { DetailRow(t("朗读模型与声音包 · %@", size(voiceModel)), t("离线朗读模型、自带声音与音效包；移除后可在听书设置里重新下载")) }
-                row { DestructiveRow(t("移除"), enabled = app.yuyue.speech.LiveVoiceModel.state !is app.yuyue.speech.LiveVoiceModel.State.Downloading) { asking = "voiceModel" } }
-            }
-        }
-        if (aligner > 0) {
-            Spacer(Modifier.height(YY.s(12)))
-            YYGroup {
-                row { DetailRow(t("语音对齐模型 · %@", size(aligner)), t("用于有声书句级对齐；移除后下次合成时重新下载（约 300 MB）")) }
-                row { DestructiveRow(t("移除")) { asking = "model" } }
+                row { DetailRow(t("离线朗读模型 · %@", size(voiceModel)), t("Kokoro 离线语音模型；移除后可在听书设置里重新下载")) }
+                row { DestructiveRow(t("移除"), enabled = app.yuyue.speech.KokoroModel.state !is app.yuyue.speech.KokoroModel.State.Downloading) { asking = "voiceModel" } }
             }
         }
         if (cohere > 0) {
@@ -750,22 +737,21 @@ fun StoragePage(library: Library) {
                     version++
                 }
             }) { asking = null }
-            "voiceModel" -> ConfirmDialog(t("移除朗读模型与声音包？"), t("移除后将改用在线或系统声音朗读，随时可以在听书设置里重新下载。"), t("移除"), {
+            "voiceModel" -> ConfirmDialog(t("移除离线朗读模型？"), t("移除后将改用在线或系统声音朗读，随时可以在听书设置里重新下载。"), t("移除"), {
                 scope.launch {
                     withContext(Dispatchers.IO) {
                         app.yuyue.speech.KokoroVoice.Engine.close()
+                        File(library.dataDir, "cast-vc-cache").deleteRecursively()
                         val modelsDir = File(library.dataDir, "models")
-                        val alignerName = app.yuyue.speech.Aligner.file(library.dataDir).name
                         val cohereNames = app.yuyue.speech.CohereListener.allManagedModelFiles
                             .flatMap { listOf(it, ".$it.part") }
                             .toSet()
                         modelsDir.listFiles()?.forEach { f ->
-                            if (f.name != alignerName && f.name != ".$alignerName.part" && f.name !in cohereNames) {
+                            if (f.name !in cohereNames) {
                                 f.deleteRecursively()
                             }
                         }
                         app.yuyue.speech.KokoroModel.refresh(library.dataDir)
-                        app.yuyue.speech.LiveVoiceModel.refresh(library.dataDir)
                     }
                     version++
                 }
@@ -776,16 +762,6 @@ fun StoragePage(library: Library) {
                         app.yuyue.speech.CohereListener.deleteModel(library.dataDir)
                         app.yuyue.speech.CohereListener.deleteVad(library.dataDir)
                         app.yuyue.speech.CohereListener.deleteDiarize(library.dataDir)
-                    }
-                    version++
-                }
-            }) { asking = null }
-            "model" -> ConfirmDialog(t("移除语音对齐模型？"), t("已合成的有声书不受影响；下次合成时将重新下载（约 300 MB）。"), t("移除"), {
-                scope.launch {
-                    withContext(Dispatchers.IO) {
-                        val f = app.yuyue.speech.Aligner.file(library.dataDir)
-                        f.delete()
-                        File(f.parentFile, ".${f.name}.part").delete()
                     }
                     version++
                 }

@@ -962,7 +962,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
                 vid =>
                 {
                     picked = true;
-                    string norm = DramaSynthService.NormalizeVoiceId(vid) ?? vid;
+                    string norm = CastScriptWorker.NormalizeVoiceId(vid) ?? vid;
                     _library.Prefs.SetVoiceForLanguage(_detail?.Summary.Language, norm);
                     _library.SavePrefs();
                     int resumeIdx = _speakingSentence >= 0 ? _speakingSentence : CurrentReadingSentence();
@@ -1084,7 +1084,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
         bool dialogOpen = true;
 
         var allVoices = new List<SpeechVoiceOption>(AudioPlayer.GetAllVoiceOptions(library, bookId));
-        string normCurrent = DramaSynthService.NormalizeVoiceId(currentVoiceId) ?? (currentVoiceId ?? "");
+        string normCurrent = CastScriptWorker.NormalizeVoiceId(currentVoiceId) ?? (currentVoiceId ?? "");
 
         string activeLang = languageFilter is "zh" or "en" ? languageFilter : "all";
         string activeSource = string.IsNullOrWhiteSpace(initialSourceFilter) ? "all" : initialSourceFilter;
@@ -1295,7 +1295,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
         Border MakeVoiceRowCard(SpeechVoiceOption v, bool isPinnedCurrent)
         {
             var vCap = v;
-            string normV = DramaSynthService.NormalizeVoiceId(vCap.Id) ?? vCap.Id;
+            string normV = CastScriptWorker.NormalizeVoiceId(vCap.Id) ?? vCap.Id;
             bool isSel = !string.IsNullOrEmpty(normCurrent)
                 && (string.Equals(normV, normCurrent, StringComparison.OrdinalIgnoreCase)
                     || string.Equals(vCap.Id, currentVoiceId, StringComparison.OrdinalIgnoreCase));
@@ -1585,7 +1585,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
             // Pinned currently active voice (when no search query filtering it out)
             SpeechVoiceOption? currentOpt = !string.IsNullOrEmpty(normCurrent)
                 ? allVoices.FirstOrDefault(v =>
-                    string.Equals(DramaSynthService.NormalizeVoiceId(v.Id) ?? v.Id, normCurrent, StringComparison.OrdinalIgnoreCase)
+                    string.Equals(CastScriptWorker.NormalizeVoiceId(v.Id) ?? v.Id, normCurrent, StringComparison.OrdinalIgnoreCase)
                     || string.Equals(v.Id, currentVoiceId, StringComparison.OrdinalIgnoreCase))
                 : null;
 

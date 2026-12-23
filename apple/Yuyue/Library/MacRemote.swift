@@ -44,6 +44,7 @@ struct MacImportSplitPill: View {
             .buttonStyle(.plain)
             .onHover { hoverLeft = $0 }
             .help("从本地文件导入（⌘O）；也可以直接拖进窗口")
+            .accessibilityIdentifier("yy.shelf.import")
 
             Rectangle()
                 .fill(YYColor.pillLine)

@@ -389,6 +389,41 @@ public sealed partial class SettingsView
             hideChapterMetaSw,
             dark: dark));
 
+        var footerModeSeg = YYChrome.MakeSegmentedBar(
+            [("bookPage", "页数"), ("chapterRemain", "本章"), ("bookRemain", "剩余")],
+            Yuyue.Reader.ReaderFooterModeHelper.Parse(_library.Prefs.ReaderFooterMode).ToKey(),
+            v =>
+            {
+                _library.Prefs.ReaderFooterMode = Yuyue.Reader.ReaderFooterModeHelper.Parse(v).ToKey();
+                _library.SavePrefs();
+                BroadcastReaderSettingsWithoutSelfRefresh();
+            },
+            dark,
+            fontSize: 12,
+            height: 30,
+            stretch: true);
+        footerModeSeg.Width = 192;
+        PageBodyStack.Children.Add(new FluentSettingsCard(
+            "底栏显示",
+            "页面底部的阅读进度展示方式",
+            "doc-lines",
+            footerModeSeg,
+            dark: dark));
+
+        var chapterSummarySw = new ToggleSwitch { IsOn = _library.Prefs.ReaderChapterSummaryAtTop, MinWidth = 0 };
+        chapterSummarySw.Toggled += (_, _) =>
+        {
+            _library.Prefs.ReaderChapterSummaryAtTop = chapterSummarySw.IsOn;
+            _library.SavePrefs();
+            BroadcastReaderSettingsWithoutSelfRefresh();
+        };
+        PageBodyStack.Children.Add(new FluentSettingsCard(
+            "章首显示摘要",
+            "在每章开头显示 AI 生成的章节梗概",
+            "doc-lines",
+            chapterSummarySw,
+            dark: dark));
+
         string writingKey = rs.Writing switch
         {
             WritingDirection.Horizontal => "horizontal",
@@ -792,7 +827,7 @@ public sealed partial class SettingsView
                 foreignVoiceMode == AudioPlayer.ForeignWordVoiceMode.Explicit ? foreignVoicePref : "",
                 vid =>
                 {
-                    _library.Prefs.ForeignVoiceId = DramaSynthService.NormalizeVoiceId(vid) ?? vid;
+                    _library.Prefs.ForeignVoiceId = CastScriptWorker.NormalizeVoiceId(vid) ?? vid;
                     _library.SavePrefs();
                     BroadcastForeignPrefsWithoutSelfRefresh();
                     RenderActivePage();
@@ -1683,31 +1718,6 @@ public sealed partial class SettingsView
                     : "免费、离线、接近真人的本地神经网络朗读模型";
         }
 
-        if (_liveVoiceCard is not null && _liveVoiceBtn is not null)
-        {
-            bool liveOk = _library.LiveVoice.IsReady;
-            bool liveDl = _library.LiveVoice.State == LiveVoiceStateKind.Downloading;
-            bool liveFail = _library.LiveVoice.State == LiveVoiceStateKind.Failed;
-            var desiredLiveStyle = (Style)Application.Current.Resources[(liveOk || liveDl) ? "YYFluentButtonStyle" : "YYFluentAccentButtonStyle"];
-            if (!ReferenceEquals(_liveVoiceBtn.Style, desiredLiveStyle))
-                _liveVoiceBtn.Style = desiredLiveStyle;
-            _liveVoiceBtn.Content = liveOk
-                ? L10n.T("已就绪")
-                : liveDl
-                    ? $"{L10n.T("下载中")} {(int)Math.Round(_library.LiveVoice.DownloadProgress * 100)}%"
-                    : liveFail
-                        ? L10n.T("重试下载 (163 MB)")
-                        : L10n.T("下载离线模型 (163 MB)");
-            _liveVoiceBtn.IsEnabled = !liveOk && !liveDl;
-            if (_liveVoiceCancelBtn is not null)
-                _liveVoiceCancelBtn.Visibility = liveDl ? Visibility.Visible : Visibility.Collapsed;
-            _liveVoiceCard.Description = liveOk
-                ? "已完成安装，支持本地离线声音克隆合成与内置情感音色包"
-                : (liveDl || liveFail) && !string.IsNullOrWhiteSpace(_library.LiveVoice.StatusMessage)
-                    ? _library.LiveVoice.StatusMessage
-                    : "免费、离线驱动声音克隆与高表现力情感朗读（模型 + 音色包共约 163 MB）";
-        }
-
         if (_cohereCard is not null && _cohereBtn is not null)
         {
             var activeTier = Speech.CohereListener.ActiveTier(_library);
@@ -1739,9 +1749,9 @@ public sealed partial class SettingsView
             if (_cohereRemoveBtn is not null)
                 _cohereRemoveBtn.Visibility = cohereOk ? Visibility.Visible : Visibility.Collapsed;
             _cohereCard.Description = unsupported
-                ? "当前设备暂不支持该高精度识别引擎，将自动使用轻量离线识别"
+                ? "当前设备暂不支持离线语音识别引擎"
                 : cohereOk
-                    ? $"14 语通用离线识别模型已就绪（约 {sizeLabel} · 粤语自动回退 SenseVoice）"
+                    ? $"14 语通用离线识别模型已就绪（约 {sizeLabel}）"
                     : (cohereDl || cohereFail) && !string.IsNullOrWhiteSpace(Speech.CohereListener.StatusMessage)
                         ? Speech.CohereListener.StatusMessage
                         : $"14 语通用离线识别模型，用于播客秒出字幕、离线语音笔记、开口跟读与有声书转写（约 {sizeLabel}）";
@@ -1791,11 +1801,6 @@ public sealed partial class SettingsView
                 : _library.Kokoro.State == KokoroStateKind.Downloading
                     ? $"下载中 {(int)Math.Round(_library.Kokoro.DownloadProgress * 100)}%"
                     : "未下载";
-            string liveStatus = _library.LiveVoice.IsReady
-                ? "已安装 (163 MB)"
-                : _library.LiveVoice.State == LiveVoiceStateKind.Downloading
-                    ? $"下载中 {(int)Math.Round(_library.LiveVoice.DownloadProgress * 100)}%"
-                    : "未下载";
             long cohereInstalledBytes = Speech.CohereListener.InstalledTotalBytes(_library.DataDir);
             string cohereSizeText = cohereInstalledBytes >= 1024L * 1024L * 1024L
                 ? $"{cohereInstalledBytes / (1024.0 * 1024.0 * 1024.0):0.0} GB"
@@ -1805,7 +1810,7 @@ public sealed partial class SettingsView
                 : Speech.CohereListener.State == Speech.CohereStateKind.Downloading
                     ? $"下载中 {(int)Math.Round(Speech.CohereListener.DownloadProgress * 100)}%"
                     : "未下载";
-            _storageModelsCard.Description = $"语阅离线语音：{kokoroStatus} · 角色与克隆：{liveStatus} · Cohere 2.0 识别：{cohereStatus} · 音效库：{(SoundLibraryService.IsInstalled(_library.DataDir) ? "已安装" : "未安装")}";
+            _storageModelsCard.Description = $"语阅离线语音：{kokoroStatus} · Cohere 2.0 识别：{cohereStatus}";
         }
     }
 
@@ -1815,14 +1820,14 @@ public sealed partial class SettingsView
     private (string DisplayLabel, string? BrandId, string FallbackIcon, string EffectiveVoiceId, string? ActiveSourceKey) ResolveBookVoiceDisplay(string? prefVoiceId, bool isEnglish)
     {
         string raw = (prefVoiceId ?? "").Trim();
-        string norm = DramaSynthService.NormalizeVoiceId(raw) ?? raw;
+        string norm = CastScriptWorker.NormalizeVoiceId(raw) ?? raw;
         var allOpts = AudioPlayer.GetAllVoiceOptions(_library);
 
         if (!string.IsNullOrEmpty(norm))
         {
             var hit = allOpts.FirstOrDefault(v =>
                 string.Equals(v.Id, raw, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(DramaSynthService.NormalizeVoiceId(v.Id) ?? v.Id, norm, StringComparison.OrdinalIgnoreCase));
+                || string.Equals(CastScriptWorker.NormalizeVoiceId(v.Id) ?? v.Id, norm, StringComparison.OrdinalIgnoreCase));
             if (hit is not null)
             {
                 string? brand = hit.Kind == SpeechVoiceKind.Cloud && CloudVoiceService.TryParseFullId(hit.Id, out var cp, out _)
@@ -1838,12 +1843,10 @@ public sealed partial class SettingsView
             }
         }
 
-        // Auto fallback resolution matching AudioPlayer.SetVoice("") exact priority: Kokoro -> LiveVoice -> Free -> Edge -> System
+        // Auto fallback resolution matching AudioPlayer.SetVoice("") exact priority: Kokoro -> Free -> Edge -> System
         string lang = isEnglish ? "en" : "zh-Hans";
         if (_library.Kokoro.IsInstalled && _library.Kokoro.DefaultNarrator(lang) is { } kDef)
             return ($"{L10n.T("自动")} · {kDef.Name}（Kokoro 离线）", null, "wave", kDef.Id, "kokoro");
-        if (_library.LiveVoice.IsReady && DramaSynthService.DefaultNarratorCard(_library, lang) is { } liveDef)
-            return ($"{L10n.T("自动")} · {liveDef.Name}（{L10n.T("离线人声")}）", null, "wave", liveDef.Id, "kokoro");
         if (_library.CloudVoices.IsConfigured(CloudTtsProvider.Free))
         {
             bool preferUk = isEnglish && string.Equals(_library.Prefs.ForeignAccent, "uk", StringComparison.OrdinalIgnoreCase);
@@ -1955,7 +1958,7 @@ public sealed partial class SettingsView
                     curPrefId,
                     vid =>
                     {
-                        onSaveVoice(DramaSynthService.NormalizeVoiceId(vid) ?? vid);
+                        onSaveVoice(CastScriptWorker.NormalizeVoiceId(vid) ?? vid);
                         _library.SavePrefs();
                         BroadcastVoiceWithoutSelfRefresh();
                         RenderActivePage();
@@ -2171,7 +2174,7 @@ public sealed partial class SettingsView
                 _library.Prefs.VoiceId,
                 vid =>
                 {
-                    string norm = DramaSynthService.NormalizeVoiceId(vid) ?? vid;
+                    string norm = CastScriptWorker.NormalizeVoiceId(vid) ?? vid;
                     var hit = AudioPlayer.GetAllVoiceOptions(_library).FirstOrDefault(x => string.Equals(x.Id, vid, StringComparison.OrdinalIgnoreCase));
                     bool isEnVoice = (hit?.Language ?? "").StartsWith("en", StringComparison.OrdinalIgnoreCase);
                     if (isEnVoice) _library.Prefs.VoiceIdEn = norm;
@@ -2302,40 +2305,8 @@ public sealed partial class SettingsView
             onClick: () => _ = ShowVoiceSourceCatalogDialogAsync(dark),
             dark: dark));
 
-        // 3. Clones & Drama Cast Section
-        PageBodyStack.Children.Add(MakeSectionHeader("克隆与演播", dark));
-
-        var liveActs = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        var liveBtn = new Button();
-        liveBtn.Click += (_, _) =>
-        {
-            _ = _library.LiveVoice.DownloadAsync();
-            _ownerWindow.ShowToast("正在后台下载角色与克隆语音包…");
-            UpdateVoiceModelCards();
-        };
-        var liveCancelBtn = new Button
-        {
-            Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
-            Content = L10n.T("取消"),
-            Visibility = Visibility.Collapsed,
-        };
-        liveCancelBtn.Click += (_, _) =>
-        {
-            _library.LiveVoice.CancelDownload();
-            UpdateVoiceModelCards();
-        };
-        liveActs.Children.Add(liveBtn);
-        liveActs.Children.Add(liveCancelBtn);
-        var liveCard = new FluentSettingsCard(
-            "角色与克隆模型",
-            "免费、离线驱动声音克隆与高表现力情感朗读（模型 + 音色包共约 163 MB）",
-            "mic",
-            liveActs,
-            dark: dark);
-        _liveVoiceCard = liveCard;
-        _liveVoiceBtn = liveBtn;
-        _liveVoiceCancelBtn = liveCancelBtn;
-        PageBodyStack.Children.Add(liveCard);
+        // 3. Reference Voice Cards & Clones Section
+        PageBodyStack.Children.Add(MakeSectionHeader("参考音色与克隆", dark));
         UpdateVoiceModelCards();
 
         var cloneBtn = new Button { Style = (Style)Application.Current.Resources["YYFluentButtonStyle"], Content = YYChrome.MakeOpenContent("克隆一个声音", dark) };
@@ -2367,69 +2338,12 @@ public sealed partial class SettingsView
             PageBodyStack.Children.Add(new FluentSettingsCard(vcCap.Name, string.IsNullOrWhiteSpace(vcCap.Description) ? vcCap.Lang : vcCap.Description, "wave", detBtn, dark: dark));
         }
 
-        // Drama Sound Effects Library card
-        bool sfxOk = SoundLibraryService.IsInstalled(_library.DataDir);
-        var sfxPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        var sfxImportBtn = new Button { Style = (Style)Application.Current.Resources["YYFluentButtonStyle"], Content = YYChrome.MakeOpenContent("导入本地音效包", dark) };
-        sfxImportBtn.Click += async (_, _) =>
-        {
-            if (DramaSynthService.TemporarilyUnavailable)
-            {
-                var (title, message) = DramaSynthService.GetUnavailableNotice(DramaUnavailableFeature.DramaMode);
-                await YYChrome.ShowNoticeAsync(RootGrid.XamlRoot, dark, title, message, tint: _library.Prefs.Tint);
-                return;
-            }
-            string? zip = await NativePickerHelper.PickSingleFileAsync(_ownerWindow, [".zip"]);
-            if (!string.IsNullOrEmpty(zip))
-            {
-                try
-                {
-                    uint cnt = await SoundLibraryService.ImportLocalZipAsync(_library.Core, _library.DataDir, zip);
-                    _ownerWindow.ShowToast($"已导入声剧音效库（{cnt} 条音效）");
-                    RenderActivePage();
-                }
-                catch (Exception ex) { _ownerWindow.ShowToast(UserErrorFormatter.Format(ex, "导入音效包失败，请确认压缩包完整后重试")); }
-            }
-        };
-        sfxPanel.Children.Add(sfxImportBtn);
-        if (sfxOk)
-        {
-            var sfxDelBtn = new Button { Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"], Content = L10n.T("清理"), Foreground = ThemeHelper.Brush(pVoice.Danger) };
-            sfxDelBtn.Click += (_, _) => { SoundLibraryService.DeleteLibrary(_library.DataDir); RenderActivePage(); };
-            sfxPanel.Children.Add(sfxDelBtn);
-        }
-        PageBodyStack.Children.Add(new FluentSettingsCard(
-            "声剧环境音效库",
-            sfxOk ? "已安装环境拟音库，多人演播时自动配声" : "可选扩展包：为声剧演播提供翻书、雨声、风声等拟音",
-            "cast",
-            sfxPanel,
-            dark: dark));
-
-        // 3.5 Offline ASR (Cohere Transcribe 2.0 Nano/Full + Silero VAD + Sortformer Diarize + SenseVoice)
+        // 3.5 Offline ASR (Cohere Transcribe 2.0 Nano/Full + Silero VAD + Sortformer Diarize)
         var curTier = Speech.CohereListener.ActiveTier(_library);
         Speech.CohereListener.RefreshState(_library.DataDir, curTier);
         PageBodyStack.Children.Add(MakeSectionHeader("离线语音识别", dark));
-        string curAsrEngine = string.IsNullOrWhiteSpace(_library.Prefs.AsrEngine) ? "auto" : _library.Prefs.AsrEngine;
-        var asrEngineSeg = YYChrome.MakeSegmentedBar(
-            [("auto", "自动"), ("cohere", "Cohere 2.0"), ("sensevoice", "SenseVoice")],
-            curAsrEngine,
-            s =>
-            {
-                _library.Prefs.AsrEngine = s;
-                _library.SavePrefs();
-                RenderActivePage();
-            },
-            dark,
-            fontSize: 11.5,
-            height: 28);
-        PageBodyStack.Children.Add(new FluentSettingsCard(
-            "识别引擎",
-            "自动模式下优先使用 Cohere 2.0（首次按需下载；粤语与 ARM64 设备自动使用 SenseVoice）",
-            "waveform",
-            asrEngineSeg,
-            dark: dark));
 
-        if (Speech.CohereListener.RuntimeAvailable() && Speech.CohereListener.FullTierSupported && !string.Equals(curAsrEngine, "sensevoice", StringComparison.OrdinalIgnoreCase))
+        if (Speech.CohereListener.RuntimeAvailable() && Speech.CohereListener.FullTierSupported)
         {
             string curTierKey = curTier == Speech.AsrModelTier.Full ? "full" : "nano";
             var asrTierSeg = YYChrome.MakeSegmentedBar(
@@ -3110,12 +3024,14 @@ public sealed partial class SettingsView
     {
         CloudTtsProvider.Edge => "microsoft 微软 edge 晓晓 云希 免费 免key",
         CloudTtsProvider.Free => "baidu 百度 fanyi 翻译 free 在线 免费 公共 免key",
-        CloudTtsProvider.Volcengine => "volcengine doubao 豆包 火山 字节 bytedance",
-        CloudTtsProvider.Xiaomi => "xiaomi mimo 小米 限时免费",
+        CloudTtsProvider.Volcengine => "volcengine doubao 豆包 火山 字节 bytedance seed",
+        CloudTtsProvider.Xiaomi => "xiaomi mimo 小米 限时免费 导演",
+        CloudTtsProvider.Moss => "moss mosi openmoss 2.0 复旦 48khz 导演",
         CloudTtsProvider.SiliconFlow => "siliconflow 硅基 cosyvoice",
         CloudTtsProvider.DashScope => "dashscope 阿里 百炼 千问 qwen aliyun",
-        CloudTtsProvider.MiniMax => "minimax 海螺 稀宇",
+        CloudTtsProvider.MiniMax => "minimax 海螺 稀宇 2.8",
         CloudTtsProvider.Fish => "fish audio fishspeech openaudio s1 s2 s3 drama",
+        CloudTtsProvider.Gemini => "google gemini flash tts 谷歌 多角色 导演",
         CloudTtsProvider.Azure => "microsoft azure 微软",
         CloudTtsProvider.OpenAi => "openai gpt chatgpt",
         CloudTtsProvider.ElevenLabs => "elevenlabs 11labs",
@@ -3266,6 +3182,7 @@ public sealed partial class SettingsView
                 CloudTtsProvider.Free,
                 CloudTtsProvider.Volcengine,
                 CloudTtsProvider.Xiaomi,
+                CloudTtsProvider.Moss,
                 CloudTtsProvider.SiliconFlow,
                 CloudTtsProvider.DashScope,
                 CloudTtsProvider.MiniMax,
@@ -3273,6 +3190,7 @@ public sealed partial class SettingsView
             CloudTtsProvider[] globalGroup =
             [
                 CloudTtsProvider.Fish,
+                CloudTtsProvider.Gemini,
                 CloudTtsProvider.Azure,
                 CloudTtsProvider.OpenAi,
                 CloudTtsProvider.ElevenLabs,

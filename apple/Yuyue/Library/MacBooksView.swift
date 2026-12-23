@@ -188,7 +188,11 @@ struct MacBooksView: View {
                 Button {
                     open(book, nil)
                 } label: {
-                    Text(book.progress > 0 && book.status != .finished ? String(localized: "接着读") : String(localized: "翻开"))
+                    if book.format == .audio {
+                        Text(book.progress > 0 && book.status != .finished ? String(localized: "接着听") : String(localized: "开始听"))
+                    } else {
+                        Text(book.progress > 0 && book.status != .finished ? String(localized: "接着读") : String(localized: "翻开"))
+                    }
                 }
                 .buttonStyle(YYButtonStyle(kind: .card, size: .small, height: 22))
             }

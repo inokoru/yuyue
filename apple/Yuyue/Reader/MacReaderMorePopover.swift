@@ -9,10 +9,11 @@ enum MacReaderBrightness {
     static let eyeCareKey = "reader.eyeCare"
 }
 
-/// The macOS reader window's top-right `···` popover (304pt wide, matching TypesetCard):
-/// 1. Display: 3-paper segmented strip + mobile-styled screen brightness bar
-/// 2. Reading controls: page-turn animation, page-turn sound, Focus Reading (⌃⌘F), and Dialogue Bubbles
-/// 3. Book tools (deduplicated from the toolbar): Replace Rules, Export Notes, Book Info (⌘I), TXT Encoding
+/// The macOS reader window's top-right `···` popover (280pt wide):
+/// Focused strictly on high-frequency mid-reading actions (one-time preferences live in `Aa › 更多` and `设置 › 阅读`):
+/// 1. Display: Day/Night polarity, window brightness bar, Eye-Care warmth
+/// 2. Reading session: Unified Timer, Focus Reading (⌃⌘F), Dialogue Bubbles
+/// 3. Book tools: Cast & Audio Drama, Color Rules, Replace Rules, Export Notes, Book Info (⌘I), TXT Encoding, Reading Settings (⌘,)
 struct MacReaderMorePopover: View {
     @Bindable var model: ReaderModel
     let openInfo: () -> Void
@@ -20,21 +21,17 @@ struct MacReaderMorePopover: View {
     let dismiss: () -> Void
 
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.openSettings) private var openSettings
     @AppStorage(MacReaderBrightness.followKey) private var followSystem = true
     @AppStorage(MacReaderBrightness.valueKey) private var readerBrightness = 0.72
     @AppStorage(MacReaderBrightness.eyeCareKey) private var eyeCare = false
-    @AppStorage(PageTurnPrefs.key) private var pageTurnRaw = PageTurn.slide.rawValue
-    @AppStorage(PageTurnPrefs.tapZoneKey) private var tapTurnZoneRaw = TapTurnZone.horizontal.rawValue
-    @AppStorage(PageTurnPrefs.tapSwapKey) private var tapTurnSwap = false
-    @AppStorage(PageTurnPrefs.soundKey) private var pageTurnSound = false
-    @AppStorage(PageTurnPrefs.soundStyleKey) private var pageTurnSoundStyleRaw = PageTurnSoundStyle.softPaper.rawValue
     @AppStorage(EInk.key) private var einkOn = false
-    @AppStorage(ChapterSummaryPrefs.showAtTopKey) private var showChapterSummaryAtTop = true
-    @AppStorage(MacReaderCapsulePrefs.pinnedKey) private var capsulePinned = false
-    @AppStorage(ReaderFooterMode.storageKey) private var footerModeRaw = ReaderFooterMode.bookPage.rawValue
     @State private var activeRuleCount = 0
     @State private var activeColorRuleCount = 0
-    @State private var highlightOpen = false
+    @State private var castEnabled = false
+    @State private var castMode: CastMode = .off
+    @State private var castCharCount = 0
+    @State private var theatreSceneCount = 0
     @State private var timerOpen = false
 
     private var dark: Bool { scheme == .dark }
@@ -57,11 +54,7 @@ struct MacReaderMorePopover: View {
 
     var body: some View {
         Group {
-            if highlightOpen {
-                ReadHighlightMoreSubpage(model: model) {
-                    withAnimation(YYMotion.layout) { highlightOpen = false }
-                }
-            } else if timerOpen {
+            if timerOpen {
                 ReaderTimerView(
                     player: model.player,
                     unit: format == .podcast ? String(localized: "集") : String(localized: "章"),
@@ -78,7 +71,6 @@ struct MacReaderMorePopover: View {
         }
         .frame(width: timerOpen ? 304 : 280)
         .padding(12)
-        .animation(YYMotion.layout, value: highlightOpen)
         .animation(YYMotion.layout, value: timerOpen)
         .task(id: model.bookID) {
             guard !isPdf else { return }
@@ -88,6 +80,16 @@ struct MacReaderMorePopover: View {
             let colorMine = (try? model.core.colorRules(book: model.bookID)) ?? []
             let colorShared = (try? model.core.colorRules(book: nil)) ?? []
             activeColorRuleCount = colorMine.filter(\.enabled).count + colorShared.filter(\.enabled).count
+            if model.hasDialogue {
+                let sec = model.section ?? 0
+                let cfg = try? model.core.castConfig(bookId: model.bookID)
+                castEnabled = (cfg?.enabled == true && cfg?.mode != .off)
+                castMode = (cfg?.enabled == true) ? (cfg?.mode ?? .off) : .off
+                let chars = (try? model.core.castCharacters(bookId: model.bookID, uptoSection: sec)) ?? []
+                castCharCount = chars.count
+                let ep = try? model.core.theatreEpisode(bookId: model.bookID, section: sec)
+                theatreSceneCount = ep?.scenes.count ?? 0
+            }
         }
     }
 
@@ -120,7 +122,7 @@ struct MacReaderMorePopover: View {
 
             divider
 
-            // Section 2: Reading Modes & Switches (deduplicated from toolbar)
+            // Section 2: Mid-Reading Controls (high-frequency only; one-time preferences live in 设置 › 阅读)
             VStack(spacing: 4) {
                 let timerActive = ReaderTimerSummary.isAnyActive(player: model.player)
                 let timerUnit = format == .podcast ? String(localized: "集") : String(localized: "章")
@@ -144,63 +146,6 @@ struct MacReaderMorePopover: View {
                 } action: {
                     withAnimation(YYMotion.layout) { timerOpen = true }
                 }
-                if model.effectiveMode == .paginated {
-                    if !einkOn {
-                        pageTurnRow
-                    }
-                    tapTurnRow
-                    if TapTurnZone.of(tapTurnZoneRaw) != .vertical {
-                        MacPopoverToggleRow(
-                            icon: "arrow.left.arrow.right",
-                            title: String(localized: "左右点击互换"),
-                            shortcut: nil,
-                            isOn: tapTurnSwap,
-                            ink: ink,
-                            ink2: ink2,
-                            ink3: ink3,
-                            hoverBg: rowHover,
-                            onTrack: switchOnTrack,
-                            onKnob: switchOnKnob,
-                            offTrack: switchOffTrack
-                        ) {
-                            PageTurnPrefs.setTapSwap(!tapTurnSwap)
-                        }
-                    }
-                    if !einkOn {
-                        MacPopoverToggleRow(
-                            icon: pageTurnSound ? "speaker.wave.2" : "speaker.slash",
-                            title: String(localized: "翻页音效"),
-                            shortcut: nil,
-                            isOn: pageTurnSound,
-                            ink: ink,
-                            ink2: ink2,
-                            ink3: ink3,
-                            hoverBg: rowHover,
-                            onTrack: switchOnTrack,
-                            onKnob: switchOnKnob,
-                            offTrack: switchOffTrack
-                        ) {
-                            let next = !pageTurnSound
-                            pageTurnSound = next
-                            if next { PageTurnSound.shared.previewSelection(pageTurnSoundStyleRaw) }
-                        }
-                        if pageTurnSound {
-                            PageTurnSoundStyleGrid(
-                                selectedRaw: $pageTurnSoundStyleRaw,
-                                showSubtitle: false,
-                                compact: true,
-                                cardBg: cardBg,
-                                insetBg: insetBg,
-                                ink: ink,
-                                ink2: ink2,
-                                borderColor: lineColor,
-                                eink: einkOn
-                            )
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                        }
-                    }
-                }
                 MacPopoverToggleRow(
                     icon: "viewfinder",
                     title: String(localized: "沉浸阅读"),
@@ -218,47 +163,12 @@ struct MacReaderMorePopover: View {
                     if next { dismiss() }
                     model.immersive = next
                 }
-                MacPopoverToggleRow(
-                    icon: capsulePinned ? "pin.fill" : "pin",
-                    title: String(localized: "锁定底部胶囊"),
-                    shortcut: nil,
-                    isOn: capsulePinned,
-                    ink: ink,
-                    ink2: ink2,
-                    ink3: ink3,
-                    hoverBg: rowHover,
-                    onTrack: switchOnTrack,
-                    onKnob: switchOnKnob,
-                    offTrack: switchOffTrack
-                ) {
-                    capsulePinned.toggle()
-                }
-                if !isPdf, format != .podcast {
-                    footerModeRow
-                }
-                if model.chapterSummaries.isSupported {
-                    MacPopoverToggleRow(
-                        icon: "text.alignleft",
-                        title: String(localized: "章首显示摘要"),
-                        shortcut: nil,
-                        isOn: showChapterSummaryAtTop,
-                        ink: ink,
-                        ink2: ink2,
-                        ink3: ink3,
-                        hoverBg: rowHover,
-                        onTrack: switchOnTrack,
-                        onKnob: switchOnKnob,
-                        offTrack: switchOffTrack
-                    ) {
-                        ChapterSummaryPrefs.setShowAtTop(!showChapterSummaryAtTop)
-                    }
-                }
                 if model.hasDialogue {
                     MacPopoverToggleRow(
                         icon: "bubble.left.and.bubble.right",
                         title: String(localized: "对话气泡"),
                         shortcut: nil,
-                        isOn: DramaSynth.temporarilyUnavailable ? false : model.bubbles,
+                        isOn: model.bubbles,
                         ink: ink,
                         ink2: ink2,
                         ink3: ink3,
@@ -267,12 +177,7 @@ struct MacReaderMorePopover: View {
                         onKnob: switchOnKnob,
                         offTrack: switchOffTrack
                     ) {
-                        if DramaSynth.temporarilyUnavailable {
-                            dismiss()
-                            model.dramaUnavailableNotice = .bubbles
-                        } else {
-                            model.bubbles.toggle()
-                        }
+                        model.bubbles.toggle()
                     }
                 }
             }
@@ -280,9 +185,34 @@ struct MacReaderMorePopover: View {
 
             divider
 
-            // Section 3: Book Tools (deduplicated from toolbar)
+            // Section 3: Book Tools
             actionRows
                 .padding(.top, 4)
+
+            divider
+                .padding(.top, 4)
+
+            MacPopoverActionRow(
+                icon: "slider.horizontal.3",
+                iconColor: ink2,
+                title: String(localized: "更多阅读设置"),
+                ink: ink,
+                hoverBg: rowHover
+            ) {
+                HStack(spacing: 5) {
+                    Text("翻页 · 底栏")
+                        .font(.yy(size: 11))
+                        .foregroundStyle(ink3)
+                    Text("⌘,")
+                        .font(.yy(size: 10.5))
+                        .foregroundStyle(ink3)
+                }
+            } action: {
+                dismiss()
+                UserDefaults.standard.set(SettingsPage.reading.rawValue, forKey: "settings.page")
+                openSettings()
+            }
+            .padding(.top, 2)
         }
     }
 
@@ -403,127 +333,7 @@ struct MacReaderMorePopover: View {
         }
     }
 
-    // MARK: 2. Page Turn Segmented Row
-
-    private var pageTurnRow: some View {
-        let current = PageTurn.of(pageTurnRaw)
-        let turns: [(PageTurn, String)] = [
-            (.slide, String(localized: "滑动")),
-            (.cover, String(localized: "覆盖")),
-            (.curl, String(localized: "仿真")),
-            (.none, String(localized: "无")),
-        ]
-        return HStack(spacing: 8) {
-            Image(systemName: "book.pages")
-                .font(.yy(size: 13, weight: .medium))
-                .foregroundStyle(ink2)
-                .frame(width: 16)
-            Text("翻页动画")
-                .font(.yy(size: 12.5, weight: .medium))
-                .foregroundStyle(ink)
-            Spacer(minLength: 4)
-            HStack(spacing: 2) {
-                ForEach(turns, id: \.0.rawValue) { pt, label in
-                    let on = current == pt
-                    Button {
-                        pageTurnRaw = pt.rawValue
-                        model.pager.pageTurn = pt
-                    } label: {
-                        Text(label)
-                            .font(.yy(size: 11, weight: .medium))
-                            .foregroundStyle(on ? ink : ink2)
-                            .lineLimit(1)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 22)
-                            .background(on ? cardBg : .clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            .shadow(color: on ? .black.opacity(0.08) : .clear, radius: 1.5, y: 1)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(2)
-            .frame(width: 168)
-            .background(insetBg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        }
-        .padding(.horizontal, 8)
-        .frame(height: 32)
-    }
-
-    private var tapTurnRow: some View {
-        let current = TapTurnZone.of(tapTurnZoneRaw)
-        return HStack(spacing: 8) {
-            Image(systemName: "hand.tap")
-                .font(.yy(size: 13, weight: .medium))
-                .foregroundStyle(ink2)
-                .frame(width: 16)
-            Text("点击翻页")
-                .font(.yy(size: 12.5, weight: .medium))
-                .foregroundStyle(ink)
-            Spacer(minLength: 4)
-            HStack(spacing: 2) {
-                ForEach(TapTurnZone.allCases, id: \.rawValue) { zone in
-                    let on = current == zone
-                    Button {
-                        PageTurnPrefs.setTapZone(zone)
-                    } label: {
-                        Text(zone.title)
-                            .font(.yy(size: 11, weight: .medium))
-                            .foregroundStyle(on ? ink : ink2)
-                            .lineLimit(1)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 22)
-                            .background(on ? cardBg : .clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            .shadow(color: on && !einkOn ? .black.opacity(0.08) : .clear, radius: 1.5, y: 1)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(2)
-            .frame(width: 168)
-            .background(insetBg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        }
-        .padding(.horizontal, 8)
-        .frame(height: 32)
-    }
-
-    private var footerModeRow: some View {
-        let current = ReaderFooterMode.of(footerModeRaw)
-        return HStack(spacing: 8) {
-            Image(systemName: "doc.plaintext")
-                .font(.yy(size: 13, weight: .medium))
-                .foregroundStyle(ink2)
-                .frame(width: 16)
-            Text("底栏显示")
-                .font(.yy(size: 12.5, weight: .medium))
-                .foregroundStyle(ink)
-            Spacer(minLength: 4)
-            HStack(spacing: 2) {
-                ForEach(ReaderFooterMode.allCases, id: \.rawValue) { mode in
-                    let on = current == mode
-                    Button {
-                        footerModeRaw = mode.rawValue
-                    } label: {
-                        Text(mode.shortLabel)
-                            .font(.yy(size: 11, weight: .medium))
-                            .foregroundStyle(on ? ink : ink2)
-                            .lineLimit(1)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 22)
-                            .background(on ? cardBg : .clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            .shadow(color: on ? .black.opacity(0.08) : .clear, radius: 1.5, y: 1)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(2)
-            .frame(width: 150)
-            .background(insetBg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        }
-        .padding(.horizontal, 8)
-        .frame(height: 32)
-    }
-
-    // MARK: 3. Book Tools
+    // MARK: 2. Book Tools
 
     private var actionRows: some View {
         let pctRead = min(max(Int((model.bookFraction * 100).rounded()), 0), 100)
@@ -537,62 +347,66 @@ struct MacReaderMorePopover: View {
         }
         return VStack(spacing: 2) {
             if model.hasDialogue {
+                let sec = model.section ?? 0
+                let castDetail: String = switch castMode {
+                case .dualVoice: String(localized: "双声")
+                case .troupe: castCharCount > 0 ? String(localized: "多角色 · \(castCharCount) 人") : String(localized: "多角色")
+                case .off: castCharCount > 0 ? String(localized: "\(castCharCount) 位人物") : String(localized: "关闭")
+                }
                 MacPopoverActionRow(
                     asset: "cast",
-                    iconColor: ink2,
-                    title: String(localized: "声剧"),
+                    iconColor: castEnabled ? YYTint.standard.accent : ink2,
+                    title: String(localized: "分角色朗读"),
                     ink: ink,
                     hoverBg: rowHover
                 ) {
                     HStack(spacing: 4) {
-                        Text("实验性")
-                            .font(.yy(size: 9.5, weight: .semibold))
-                            .foregroundStyle(ink2)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1.5)
-                            .background(ink.opacity(0.08), in: Capsule())
-                        Text("人物 · 配音")
-                            .font(.yy(size: 11))
-                            .foregroundStyle(ink3)
+                        Text(castDetail)
+                            .font(.yy(size: 11, weight: castEnabled ? .semibold : .regular))
+                            .foregroundStyle(castEnabled ? YYTint.standard.accent : ink3)
                         Image(systemName: "chevron.right")
                             .font(.yy(size: 9.5, weight: .semibold))
                             .foregroundStyle(ink3)
                     }
                 } action: {
                     dismiss()
-                    if !model.interceptDramaFeature(.cast) {
-                        model.panel = model.panel == .cast ? nil : .cast
-                    }
+                    model.panel = model.panel == .cast ? nil : .cast
                 }
-            }
 
-            if !isPdf {
-                let hlStyle = model.settings.readHighlight ?? .text
-                let hlAccent = YYHexColor.previewColors(
-                    spec: model.settings.readHighlightColor,
-                    dark: PaperAppearance.shared.resolve(model.settings).isDark,
-                    style: hlStyle,
-                    paper: PaperAppearance.shared.resolve(model.settings).tokens
-                ).fg
+                let theatreBg = TheatreWorker.shared.backgroundStatusText(bookID: model.bookID, section: sec)
+                let theatrePlaying = TheatreWorker.shared.isPlayingEpisode(bookID: model.bookID, section: sec)
+                let theatreHighlighted = theatrePlaying || theatreBg != nil || theatreSceneCount > 0
+                let theatreDetail: String = if let theatreBg {
+                    theatreBg
+                } else if theatrePlaying {
+                    String(localized: "播放中")
+                } else if theatreSceneCount > 0 {
+                    String(localized: "\(theatreSceneCount) 场就绪")
+                } else {
+                    String(localized: "生成本章")
+                }
                 MacPopoverActionRow(
-                    icon: "highlighter",
-                    iconColor: hlAccent,
-                    title: String(localized: "朗读高亮"),
+                    icon: "waveform",
+                    iconColor: theatreHighlighted ? YYTint.standard.accent : ink2,
+                    title: String(localized: "本章有声剧"),
                     ink: ink,
                     hoverBg: rowHover
                 ) {
-                    HStack(spacing: 5) {
-                        Circle().fill(hlAccent).frame(width: 7, height: 7)
-                        Text(hlStyle.title)
-                            .font(.yy(size: 11))
-                            .foregroundStyle(ink3)
+                    HStack(spacing: 4) {
+                        Text(theatreDetail)
+                            .font(.yy(size: 11, weight: theatreHighlighted ? .semibold : .regular))
+                            .foregroundStyle(theatreHighlighted ? YYTint.standard.accent : ink3)
                         Image(systemName: "chevron.right")
                             .font(.yy(size: 9.5, weight: .semibold))
                             .foregroundStyle(ink3)
                     }
                 } action: {
-                    withAnimation(YYMotion.layout) { highlightOpen = true }
+                    dismiss()
+                    model.panel = model.panel == .theatre ? nil : .theatre
                 }
+            }
+
+            if !isPdf {
                 MacPopoverActionRow(
                     icon: "paintbrush",
                     iconColor: ink2,

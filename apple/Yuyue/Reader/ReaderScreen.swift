@@ -625,7 +625,6 @@ private struct ReaderContent: View {
                     .presentationBackgroundInteraction(.enabled(upThrough: .medium))
             }
             .sheet(item: $sharing) { PhoneQuoteShare(quote: $0) }
-            .dramaUnavailableAlert(Binding(get: { model.dramaUnavailableNotice }, set: { model.dramaUnavailableNotice = $0 }))
             .animation(.easeOut(duration: 0.2), value: model.bookmarkHere?.id)
             .onChange(of: tapHintTrigger, initial: true) { _, trigger in
                 guard !trigger.shown, trigger.paginated, !trigger.blocked else { return }
@@ -733,7 +732,7 @@ private struct ReaderContent: View {
                 ZStack(alignment: .topLeading) {
                     Color.black.opacity(0.001).contentShape(.rect).onTapGesture { model.speakerPick = nil }
                     SpeakerCard(pick: pick, choose: { model.setSpeaker($0, section: pick.section, line: pick.line) },
-                                others: { model.speakerOthers = pick; model.speakerPick = nil }, voice: nil)
+                                others: { model.speakerOthers = pick; model.speakerPick = nil }, openCast: nil)
                         .modifier(AtPoint(point: pick.at, size: g.size))
                 }
             }

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["yuyue-core", "uniffi-bindgen", "yuyue-cli", "yuyue-mix"]
+members = ["yuyue-core", "uniffi-bindgen", "yuyue-cli"]
 
 [workspace.package]
 edition = "2024"

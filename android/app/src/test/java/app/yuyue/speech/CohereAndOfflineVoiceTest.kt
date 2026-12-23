@@ -113,12 +113,7 @@ class CohereAndOfflineVoiceTest {
     }
 
     @Test
-    fun cohereEngineAndTierPreferencesParseStably() {
-        assertEquals(AsrEnginePref.AUTO, AsrEnginePref.parse("auto"))
-        assertEquals(AsrEnginePref.COHERE, AsrEnginePref.parse("cohere"))
-        assertEquals(AsrEnginePref.SENSEVOICE, AsrEnginePref.parse("sensevoice"))
-        assertEquals(AsrEnginePref.AUTO, AsrEnginePref.parse("unknown"))
-
+    fun cohereTierPreferencesParseStably() {
         assertEquals(AsrModelTier.NANO, AsrModelTier.parse("nano"))
         assertEquals(AsrModelTier.FULL, AsrModelTier.parse("full"))
         assertEquals(AsrModelTier.NANO, AsrModelTier.parse("unknown"))

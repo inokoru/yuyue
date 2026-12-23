@@ -864,7 +864,6 @@ public sealed class ReaderWebViewHost : IDisposable
             avatar = b.Avatar,
             color = b.Color,
             right = b.Right,
-            choices = b.Choices,
         });
         var json = JsonSerializer.Serialize(payload);
         return CallAsync($"window.yy && window.yy.setBubbles({json});");

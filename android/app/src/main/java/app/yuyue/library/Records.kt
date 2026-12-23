@@ -37,7 +37,8 @@ val BookSummary.recordLine: String
             return status.title
         }
         if (progress <= 0) return if (readMinutes > 0u) t("约 %@", hoursText(readMinutes.toInt())) else t("未开始")
-        return t("读到 %@", percent) + " · " + remaining
+        val lead = if (format == uniffi.yuyue_core.BookFormat.AUDIO) t("听到 %@", percent) else t("读到 %@", percent)
+        return "$lead · $remaining"
     }
 
 /** The line under a book's title when it isn't being read: when, and how it went. */

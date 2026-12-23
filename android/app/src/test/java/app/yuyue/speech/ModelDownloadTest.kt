@@ -15,10 +15,10 @@ class ModelDownloadTest {
 
     @Test
     fun candidateUrlsIncludeModelScopeAndGitHubWithoutDuplicates() {
-        val urls = ModelDownload.candidateUrls("live-zipvoice-1.zip")
+        val urls = ModelDownload.candidateUrls("kokoro-v1.1-zh.zip")
         assertEquals(2, urls.size)
-        assertTrue(urls.any { it == "${ModelDownload.MODELSCOPE_BASE}live-zipvoice-1.zip" })
-        assertTrue(urls.any { it == "${ModelDownload.GITHUB_RELEASE_BASE}live-zipvoice-1.zip" })
+        assertTrue(urls.any { it == "${ModelDownload.MODELSCOPE_BASE}kokoro-v1.1-zh.zip" })
+        assertTrue(urls.any { it == "${ModelDownload.GITHUB_RELEASE_BASE}kokoro-v1.1-zh.zip" })
 
         val fontUrls = ModelDownload.candidateUrls(
             asset = "LXGWWenKaiLite-Regular.ttf",

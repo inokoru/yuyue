@@ -880,6 +880,7 @@ struct PhoneShelf: View {
                         ProgressView().frame(width: 40, height: 40)
                     } else {
                         TopButton(title: "导入", symbol: "plus") { importShown = true }
+                            .accessibilityIdentifier("yy.shelf.import")
                     }
                 }
                 TopButton(title: "选择", symbol: "checkmark.circle") { withAnimation(YYMotion.layout) { selecting = true } }

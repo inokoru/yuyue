@@ -10,9 +10,6 @@ struct CloneVoiceView: View {
     let core: YuyueCore
     let dataDir: URL
     let language: String
-    var castContext: CastContext? = nil
-    var forName: String? = nil
-    var pathBinding: Binding<[CastSheet.Route]>? = nil
     var existingID: String? = nil
     var initialName: String = ""
     var previewSentence: String? = nil
@@ -40,17 +37,6 @@ struct CloneVoiceView: View {
     @State private var failure: String?
     @State private var recordError: String?
     @State private var recordTask: Task<Void, Never>?
-
-    init(context: CastContext, forName: String?, path: Binding<[CastSheet.Route]>) {
-        self.core = context.core
-        self.dataDir = LiveVoiceModel.context?.dataDir ?? ClonedVoices.dir.deletingLastPathComponent()
-        self.language = context.language
-        self.castContext = context
-        self.forName = forName
-        self.pathBinding = path
-        self.previewSentence = Self.nextBookSentence(core: context.core, bookID: context.bookID, section: context.section, player: context.player, language: context.language)
-        self.bookTitle = (try? context.core.book(id: context.bookID))?.summary.title
-    }
 
     init(
         core: YuyueCore,
@@ -92,16 +78,12 @@ struct CloneVoiceView: View {
     }
 
     var body: some View {
-        let _ = LiveVoiceDownload.shared.phase
         CloneCardPage {
             VStack(alignment: .leading, spacing: YYUI.s(12)) {
                 header
                     #if os(iOS)
                     .padding(.top, YYUI.s(8))
                     #endif
-                if !LiveVoiceModel.isModelInstalled && !LiveVoiceModel.deviceUnsupported {
-                    LiveVoicePrepBanner(language: language, alwaysShowIdle: true, pill: true)
-                }
                 if decodedPCM == nil { consentCard }
                 if checkResult?.ok != true { promptCard }
                 Group {
@@ -168,11 +150,8 @@ struct CloneVoiceView: View {
             isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })
         )
         .onAppear {
-            if !LiveVoiceModel.isModelInstalled && !LiveVoiceModel.deviceUnsupported {
-                LiveVoiceDownload.shared.startIfWifi(for: language)
-            }
             if name.isEmpty {
-                name = initialName.isEmpty ? (forName ?? String(localized: "我的声音")) : initialName
+                name = initialName.isEmpty ? String(localized: "我的声音") : initialName
             }
             recorder.onSilenceStop = {
                 stopRecording()
@@ -218,7 +197,7 @@ struct CloneVoiceView: View {
     private func cancel() {
         recordError = nil
         recorder.stop()
-        if pathBinding == nil, let onClose { onClose() } else { dismiss() }
+        if let onClose { onClose() } else { dismiss() }
     }
 
     private var consentCard: some View {
@@ -490,9 +469,6 @@ struct CloneVoiceView: View {
             .background(YYColor.bg, in: .rect(cornerRadius: YYUI.s(10)))
             .overlay(RoundedRectangle(cornerRadius: YYUI.s(10)).strokeBorder(YYColor.line, lineWidth: 0.5))
 
-            if let card = savedCard, let ctx = castContext {
-                useWhere(card, ctx)
-            } else {
             HStack(spacing: YYUI.s(8)) {
                 Spacer(minLength: 0)
                 Button(String(localized: "再录一次"), action: redo)
@@ -505,36 +481,6 @@ struct CloneVoiceView: View {
                 }
                 .buttonStyle(YYButtonStyle(kind: .soft, size: .regular, height: 28))
                 .disabled(saving || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-            }
-        }
-    }
-
-    /// Saved from 人物声音: 用在哪, as the card's last row instead of a system dialog.
-    private func useWhere(_ card: VoiceCard, _ ctx: CastContext) -> some View {
-        VStack(alignment: .leading, spacing: YYUI.s(8)) {
-            Text("已经存在这台设备上。用在哪？")
-                .font(YYUI.font(11.5))
-                .foregroundStyle(YYColor.t2)
-            HStack(spacing: YYUI.s(8)) {
-                Spacer(minLength: 0)
-                Button(String(localized: "暂不处理")) { finishCastFlow() }
-                    .buttonStyle(YYButtonStyle(kind: .plain, size: .regular, height: 28))
-                Button(String(localized: "全书（旁白）")) {
-                    let voice = ClonedVoices.resolveVoice(card.id, bookID: ctx.bookID) ?? CardVoice(card: card, bookID: ctx.bookID)
-                    ctx.player?.choose(voice, for: ctx.language)
-                    finishCastFlow()
-                }
-                .buttonStyle(YYButtonStyle(kind: forName == nil ? .soft : .plain, size: .regular, height: 28))
-                if let forName {
-                    Button { 
-                        var v = ctx.role(forName) ?? RoleVoice(voice: nil, rate: 1, pitch: 0, right: false)
-                        v.voice = card.id
-                        ctx.set(forName, v)
-                        finishCastFlow()
-                    } label: { Text("给\(forName)").fontWeight(.semibold) }
-                    .buttonStyle(YYButtonStyle(kind: .soft, size: .regular, height: 28))
-                }
             }
         }
     }
@@ -556,7 +502,6 @@ struct CloneVoiceView: View {
                 #endif
                 return
             }
-            castContext?.player?.pause()
             Voices.stopPreview()
             if !recorder.start() {
                 recordError = String(localized: "麦克风启动失败，请重试，或改用下方「导入一段录音…」")
@@ -742,32 +687,10 @@ struct CloneVoiceView: View {
                     name: cleanName
                 )
                 onSaved?(card)
-                if castContext != nil {
-                    if let ctx = castContext, forName == nil {
-                        // 从“旁白的声音”进入时直接设为当前书语言旁白并返回。
-                        let voice = ClonedVoices.resolveVoice(card.id, bookID: ctx.bookID) ?? CardVoice(card: card, bookID: ctx.bookID)
-                        ctx.player?.choose(voice, for: ctx.language)
-                        NotificationCenter.default.post(name: CastContext.changed, object: nil)
-                        finishCastFlow()
-                    } else {
-                        savedCard = card
-                    }
-                } else {
-                    onClose?()
-                }
+                onClose?()
             } catch {
                 failure = Library.userMessage(for: error, fallback: String(localized: "保存克隆声音失败，请重试"))
             }
-        }
-    }
-
-    private func finishCastFlow() {
-        savedCard = nil
-        if var p = pathBinding?.wrappedValue, !p.isEmpty {
-            p.removeLast()
-            pathBinding?.wrappedValue = p
-        } else {
-            onClose?()
         }
     }
 
@@ -825,7 +748,6 @@ struct ClonedCardDetailView: View {
     ]
 
     var body: some View {
-        let _ = LiveVoiceDownload.shared.phase
         CloneCardPage {
             if let entry {
               VStack(alignment: .leading, spacing: YYUI.s(12)) {
@@ -833,10 +755,6 @@ struct ClonedCardDetailView: View {
                     #if os(iOS)
                     .padding(.top, YYUI.s(8))
                     #endif
-
-                if !LiveVoiceModel.isModelInstalled && !LiveVoiceModel.deviceUnsupported && !entry.useElevenLabs {
-                    LiveVoicePrepBanner(language: language, alwaysShowIdle: true, pill: true)
-                }
 
                 let card = entry.card
                 HStack {
@@ -925,14 +843,10 @@ struct ClonedCardDetailView: View {
     }
 
     private func reload() {
-        if !LiveVoiceModel.isModelInstalled && !LiveVoiceModel.deviceUnsupported {
-            LiveVoiceDownload.shared.startIfWifi(for: language)
-        }
         #if DEBUG
-        if entryID == "debug", var card = LiveVoiceModel.context?.core.cardsBuiltin().first {
+        if entryID == "debug", var card = LiveVoiceModel.context?.core.cardsCloned().first {
             card.name = String(localized: "我的声音")
             card.origin = .cloned
-            card.clips = card.clips.filter { [.neutral, .joy, .anger].contains($0.style) }
             entry = ClonedEntry(id: "debug", name: card.name, card: card, meta: nil)
             return
         }
@@ -986,8 +900,14 @@ struct ClonedCardDetailView: View {
             if clip != nil {
                 Button {
                     Task {
-                        let cv = CardVoice(card: card, bookID: nil)
-                        if let sp = try? await cv.render(core.cardScript(lang: card.lang, style: style), language: card.lang, style: style) {
+                        if let resolved = core.cardClipResolved(bookId: nil, id: card.id, style: style),
+                           let sp = try? await CardVoice.previewReference(
+                               path: resolved.file,
+                               refText: resolved.text,
+                               refLang: card.lang,
+                               text: resolved.text,
+                               language: card.lang
+                           ) {
                             ClonePreviewPlayer.shared.play(sp)
                         }
                     }

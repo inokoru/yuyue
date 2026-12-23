@@ -1,5 +1,22 @@
 @preconcurrency import AVFoundation
 import os
+import YuyueCore
+
+/// Structured + natural-language acting context passed from `CastPlaySegment` straight to TTS engines.
+nonisolated struct VoiceActing: Sendable, Hashable {
+    var direction: String = ""
+    var mood: CastMood = .neutral
+    var utteranceKind: UtteranceKind = .dialogue
+    var voicePersona: String = ""
+    var prevContext: String? = nil
+
+    var isFlat: Bool {
+        direction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && mood == .neutral
+            && utteranceKind == .dialogue
+            && voicePersona.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+}
 
 /// Something that reads a sentence aloud: the system voices and the cloud ones. Every voice
 /// hands its audio to the same `Player`, which plays it, shows it on the lock screen and tells
@@ -15,6 +32,14 @@ protocol Voice: Sendable {
     func speaks(_ language: String) -> Bool
     /// The sentence as audio in `Speech.format`; nil when there is nothing to say.
     func render(_ text: String, language: String) async throws -> Speech?
+    /// Renders with optional structured + natural-language acting direction (defaults to plain `render`).
+    func render(_ text: String, language: String, acting: VoiceActing?) async throws -> Speech?
+}
+
+extension Voice {
+    func render(_ text: String, language: String, acting: VoiceActing?) async throws -> Speech? {
+        try await render(text, language: language)
+    }
 }
 
 /// One rendered sentence.
@@ -127,28 +152,17 @@ enum Voices {
         let recommended: RecommendedState?
         if !CardVoice.supportsLanguage(tag) {
             recommended = nil
-        } else if KokoroModel.isInstalled || LiveVoiceModel.isInstalled {
-            var list: [any Voice] = []
-            if KokoroModel.isInstalled {
-                list += KokoroModel.builtinVoices(for: tag)
-            }
-            if LiveVoiceModel.isInstalled {
-                list += VoicePack.builtinCards(for: tag).map { CardVoice(card: $0, bookID: nil) }
-            }
+        } else if KokoroModel.isInstalled {
+            let list: [any Voice] = KokoroModel.builtinVoices(for: tag)
             recommended = list.isEmpty ? .needsDownload : .ready(list)
-        } else if KokoroModel.deviceUnsupported && LiveVoiceModel.deviceUnsupported {
+        } else if KokoroModel.deviceUnsupported {
             recommended = .unsupported
         } else {
             recommended = .needsDownload
         }
 
         let clones = ClonedVoices.entries()
-        let bookCards: [CardVoice] = if let bookID, LiveVoiceModel.isModelInstalled,
-                                        let cards = try? LiveVoiceModel.context?.core.cardsOfBook(bookId: bookID) {
-            cards.map { CardVoice(card: $0, bookID: bookID) }
-        } else {
-            []
-        }
+        let bookCards: [CardVoice] = []
         return Catalog(
             recommended: recommended.map { state in
                 if case .ready(let list) = state { return .ready(unique(list)) }
@@ -217,13 +231,20 @@ enum Voices {
         }
         if id.hasPrefix("cloned.") { return ClonedVoices.resolveVoice(id, bookID: bookID) }
         if id.hasPrefix("cloud.") { return CloudVoice.all().first(where: { $0.id == id }) }
-        if id.hasPrefix("actor.") { return ActorVoice.all().first { $0.id == id } }
         return SystemVoice.find(id: id)
     }
 
     /// "名字 · 高级"
     static func title(_ v: any Voice) -> String {
         [v.name, v.qualityName].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    nonisolated static func sampleText(_ language: String) -> String {
+        let lower = language.lowercased()
+        if lower.hasPrefix("en") {
+            return "The morning rain had just stopped, so we walked slowly along the quiet river bank."
+        }
+        return "今天早上下了一场小雨，我们沿着河边慢慢走回家。"
     }
 
     #if os(iOS)
@@ -261,6 +282,7 @@ enum Voices {
         _ voice: any Voice,
         text: String,
         language: String? = nil,
+        acting: VoiceActing? = nil,
         onFinished: (@MainActor () -> Void)? = nil,
         failed: @escaping (String) -> Void = { _ in }
     ) {
@@ -278,7 +300,7 @@ enum Voices {
             ?? ""
         previewing = Task {
             do {
-                guard let speech = try await voice.render(text, language: lang), !Task.isCancelled else {
+                guard let speech = try await voice.render(text, language: lang, acting: acting), !Task.isCancelled else {
                     PreviewState.shared.ended(voice.id)
                     onFinished?()
                     return

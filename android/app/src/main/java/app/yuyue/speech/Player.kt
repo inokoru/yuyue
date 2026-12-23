@@ -67,9 +67,12 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         }
     }
 
+    private val isCustomScript: Boolean = script != null
     private val script: Script = script ?: Script.book(core, detail)
-    /** 分角色: the characters' own voices, where the reader has given any (a book's, not a PDF's). */
-    private val roles: BookRoles? = if (script == null) BookRoles(core, detail.summary.id) else null
+    /** Speaker name per sentence populated during multi-voice rendering for live captions. */
+    private val speakerNames = java.util.concurrent.ConcurrentHashMap<Spot, String>()
+
+    fun speakerFor(spot: Spot): String? = speakerNames[spot]
 
     enum class State { Stopped, Loading, Playing, Paused }
 
@@ -299,8 +302,6 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
     private var failedVoiceId: String? = null
     /** Remember which character role failed (if any) so explicit recovery buttons update that role. */
     private var failedRoleName: String? = null
-    private var chapterLayer: Pair<Int, uniffi.yuyue_core.DramaLayer>? = null
-    private var chapterLiveAllMade: Pair<Int, Boolean>? = null
     private var lastRenderedSection: Int? = null
     private var lastBufferMode = BufferMode.Standard
     private var ttsTrackedForSession = false
@@ -366,12 +367,6 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
             runCatching { app.yuyue.YuyueApp.instance.library }.getOrNull()?.let { lib ->
                 if (chosenId.isEmpty() && !KokoroModel.installed(lib.dataDir) && !KokoroModel.deviceUnsupported) {
                     KokoroModel.onFirstListen(context, core, lib.dataDir)
-                }
-                if ((chosenId.startsWith("cloned.") || chosenId.startsWith("card.")) &&
-                    !LiveVoiceModel.canRun(lib.dataDir) &&
-                    !LiveVoiceModel.deviceUnsupported
-                ) {
-                    LiveVoiceModel.onFirstListen(context, core, lib.dataDir)
                 }
             }
         }
@@ -670,8 +665,6 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         voices[language] = voice
         voiceVersion++
         ttsTrackedForSession = false
-        runCatching { app.yuyue.YuyueApp.instance.library.dramaSynth.invalidateCast(detail.summary.id) }
-        chapterLayer = null
         restartHere()
     }
 
@@ -701,11 +694,11 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         failedRoleName = null
         missingVoice = null
         if (targetRole != null) {
-            val prev = roles?.role(targetRole)
-            val updated = prev?.copy(voice = offline.id)
-                ?: uniffi.yuyue_core.RoleVoice(voice = offline.id, rate = 1.0, pitch = 0.0, right = false)
-            runCatching { core.setBookRole(detail.summary.id, targetRole, updated) }
-            roles?.reload()
+            val chars = runCatching { core.castCharacters(detail.summary.id, (resumeAt?.section ?: 0).coerceAtLeast(0).toUInt()) }.getOrDefault(emptyList())
+            val found = chars.firstOrNull { it.name == targetRole }
+            if (found != null) {
+                runCatching { core.castEditCharacter(detail.summary.id, uniffi.yuyue_core.CastEditOp.SetVoice(found.id, offline.id)) }
+            }
         } else {
             saveVoicePreference(langTag, offline.id, notify = false)
             val cacheKey = canonicalLanguage(langTag).ifEmpty { langTag }
@@ -714,9 +707,6 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         }
         voiceVersion++
         ttsTrackedForSession = false
-        runCatching { app.yuyue.YuyueApp.instance.library.dramaSynth.invalidateCast(detail.summary.id) }
-        chapterLayer = null
-        chapterLiveAllMade = null
         invalidateRenderedSpeech()
         if (resumeAt != null) play(resumeAt.position) else restartHere()
     }
@@ -751,11 +741,11 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
                 return@launch
             }
             if (targetRole != null) {
-                val prev = roles?.role(targetRole)
-                val updated = prev?.copy(voice = sys.id)
-                    ?: uniffi.yuyue_core.RoleVoice(voice = sys.id, rate = 1.0, pitch = 0.0, right = false)
-                runCatching { core.setBookRole(detail.summary.id, targetRole, updated) }
-                roles?.reload()
+                val chars = runCatching { core.castCharacters(detail.summary.id, (resumeAt?.section ?: 0).coerceAtLeast(0).toUInt()) }.getOrDefault(emptyList())
+                val found = chars.firstOrNull { it.name == targetRole }
+                if (found != null) {
+                    runCatching { core.castEditCharacter(detail.summary.id, uniffi.yuyue_core.CastEditOp.SetVoice(found.id, sys.id)) }
+                }
             } else {
                 saveVoicePreference(langTag, sys.id, notify = false)
                 val cacheKey = canonicalLanguage(langTag).ifEmpty { langTag }
@@ -764,9 +754,6 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
             }
             voiceVersion++
             ttsTrackedForSession = false
-            runCatching { app.yuyue.YuyueApp.instance.library.dramaSynth.invalidateCast(detail.summary.id) }
-            chapterLayer = null
-            chapterLiveAllMade = null
             invalidateRenderedSpeech()
             if (resumeAt != null) play(resumeAt.position) else restartHere()
         }
@@ -891,18 +878,12 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         staged.clear()
         preRenderedNext = null
         nextToRender = null
-        chapterLayer = null
-        chapterLiveAllMade = null
         lastRenderedSection = null
         lastBufferMode = BufferMode.Standard
         trackRecoveries = 0
-        val cardsChanged = runCatching {
-            app.yuyue.YuyueApp.instance.library.recordingFetch.applyPendingCards(detail.summary.id)
-        }.getOrDefault(false)
-        if (cardsChanged) roles?.reload()
         clearTrack()
         main.removeCallbacks(watch)
-        return cardsChanged
+        return false
     }
 
     private fun clearTrack() {
@@ -1042,16 +1023,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
                 try {
                 val lib = runCatching { app.yuyue.YuyueApp.instance.library }.getOrNull()
                 if (lastRenderedSection != s.section) {
-                    val enteringNextChapter = lastRenderedSection != null
                     lastRenderedSection = s.section
-                    if (lib?.recordingFetch?.applyPendingCards(detail.summary.id) == true) {
-                        roles?.reload()
-                    }
-                    if (enteringNextChapter) {
-                        if (lib != null && lib.dramaSynth.isDramaActive(detail.summary.id)) {
-                            lib.recordingFetch.want(detail.summary.id, s.section.toUInt())
-                        }
-                    }
                 }
                 val gd = guide
                 val n0 = narrator
@@ -1098,98 +1070,59 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
                 } else if (thermalNotice != null) {
                     thermalNotice = null
                 }
-                // 听成一部剧: whole-chapter Studio vs Live layer switching with instant Live synthesis.
-                if (lib != null && lib.dramaSynth.isDramaActive(detail.summary.id)) {
-                    val synth = lib.dramaSynth
-                    val layer = chapterLayer?.takeIf { it.first == s.section }?.second ?: run {
-                        val l = runCatching { core.dramaSectionLayer(detail.summary.id, s.section.toUInt(), DramaSynth.STUDIO_ENGINE) }
-                            .getOrDefault(uniffi.yuyue_core.DramaLayer.LIVE)
-                        chapterLayer = s.section to l
-                        l
-                    }
-                    val chosenNarrator = savedVoiceId(language).ifEmpty { null }
-                    val usesLiveModel = layer == uniffi.yuyue_core.DramaLayer.LIVE && LiveVoiceModel.canRun(lib.dataDir)
-                    lastBufferMode = if (layer == uniffi.yuyue_core.DramaLayer.LIVE &&
-                        (usesLiveModel || chosenNarrator?.startsWith("kokoro.") == true)
-                    ) BufferMode.Neural else BufferMode.Standard
-                    val played: Speech? = try {
-                        when (layer) {
-                            uniffi.yuyue_core.DramaLayer.STUDIO -> {
-                                val studio = kotlinx.coroutines.withContext(Dispatchers.IO) { synth.sentence(detail.summary.id, s.section, s.sentence) }
-                                if (studio == null && text(s).any { it.isLetterOrDigit() }) {
-                                    throw SpeechFailure(t("声剧这一句预制音频缺失，请重试或切换其他声音"))
-                                }
-                                studio
-                            }
-                            uniffi.yuyue_core.DramaLayer.LIVE -> {
-                                synth.liveSentence(detail.summary.id, s.section, s.sentence, language, chosenNarrator)
-                            }
-                        }
+                // 分角色朗读: native multi-voice casting + full acting pass-through + 1ms Rust DSP polish.
+                if (lib != null && !isCustomScript) {
+                    val defaultNarratorId = runCatching { resolveVoiceForPlayback(language)?.id }.getOrNull().orEmpty()
+                    val castRendered = try {
+                        CastScriptWorker.renderSentence(
+                            core = core,
+                            dataDir = lib.dataDir,
+                            bookId = detail.summary.id,
+                            section = s.section,
+                            sentence = s.sentence,
+                            language = language,
+                            defaultNarratorId = defaultNarratorId,
+                        )
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
                     } catch (e: Throwable) {
                         if (renderToken != token) return@launch
-                        failed(playbackErrorMessage(e), voiceId = chosenNarrator)
+                        failed(playbackErrorMessage(e), voiceId = defaultNarratorId.ifEmpty { null })
                         return@launch
                     }
                     if (renderToken != token) return@launch
-                    if (played != null) {
-                        if (!ttsTrackedForSession) {
-                            ttsTrackedForSession = true
-                            val engine = if (usesLiveModel) "other" else app.yuyue.analytics.AirTraffic.ttsEngineForVoiceId(chosenNarrator)
-                            app.yuyue.analytics.AirTraffic.trackTtsStarted(engine, "reader")
+                    if (castRendered != null) {
+                        val roleName = castRendered.roleName
+                        if (!roleName.isNullOrBlank()) speakerNames[s] = roleName else speakerNames.remove(s)
+                        if (castRendered.speech != null) {
+                            lastBufferMode = BufferMode.Standard
+                            if (!ttsTrackedForSession) {
+                                ttsTrackedForSession = true
+                                app.yuyue.analytics.AirTraffic.trackTtsStarted(
+                                    app.yuyue.analytics.AirTraffic.ttsEngineForVoiceId(defaultNarratorId.ifEmpty { null }),
+                                    "reader",
+                                )
+                            }
+                            if (!stepMode) {
+                                CastScriptWorker.prefetchAhead(
+                                    core = core,
+                                    dataDir = lib.dataDir,
+                                    bookId = detail.summary.id,
+                                    section = s.section,
+                                    fromSentence = s.sentence,
+                                    language = language,
+                                    defaultNarratorId = defaultNarratorId,
+                                )
+                            }
+                            nextToRender = after(s)
+                            schedule(Line(s, castRendered.speech))
+                            continue
+                        } else {
+                            // Skipped speech tag (轻剧化) or empty segment.
+                            nextToRender = after(s)
+                            continue
                         }
-                        nextToRender = after(s)
-                        schedule(Line(s, played))
-                        continue
-                    } else if (!text(s).any { it.isLetterOrDigit() }) {
-                        nextToRender = after(s)
-                        continue
                     }
-                }
-                val segPlan = try {
-                    roles?.segmentPlan(s.section, s.sentence, language) { resolveVoiceForPlayback(language) }
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (e: Throwable) {
-                    if (renderToken != token) return@launch
-                    failed(playbackErrorMessage(e))
-                    return@launch
-                }
-                if (segPlan != null) {
-                    lastBufferMode = when {
-                        segPlan.any { bufferModeForVoice(it.voice) == BufferMode.Neural } -> BufferMode.Neural
-                        segPlan.any { bufferModeForVoice(it.voice) == BufferMode.OfflineSystem } -> BufferMode.OfflineSystem
-                        else -> BufferMode.Standard
-                    }
-                    val speech = try {
-                        roles?.renderSegments(segPlan, language)
-                    } catch (e: kotlinx.coroutines.CancellationException) {
-                        throw e
-                    } catch (e: Throwable) {
-                        if (renderToken != token) return@launch
-                        val segErr = e as? BookRoles.SegmentFailure
-                        val root = segErr?.cause ?: e
-                        val failedId = segErr?.voiceId ?: segPlan.firstOrNull()?.voice?.let(BookRoles::baseVoiceId)
-                        val failedRole = segErr?.role
-                        val baseMsg = playbackErrorMessage(root)
-                        val msg = if (!failedRole.isNullOrBlank()) t("角色「%@」：%@", failedRole, baseMsg) else baseMsg
-                        failed(msg, voiceId = failedId, roleName = failedRole)
-                        return@launch
-                    }
-                    if (renderToken != token) return@launch
-                    nextToRender = after(s)
-                    if (speech != null) {
-                        if (!ttsTrackedForSession) {
-                            ttsTrackedForSession = true
-                            app.yuyue.analytics.AirTraffic.trackTtsStarted(
-                                app.yuyue.analytics.AirTraffic.ttsEngineForVoice(segPlan.firstOrNull()?.voice),
-                                "reader",
-                            )
-                        }
-                        schedule(Line(s, speech.trimmingExcessTrailingSilence()))
-                    }
-                    continue
                 }
                 val voice = try {
                     resolveVoiceForPlayback(language)
@@ -1207,7 +1140,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
                     return@launch
                 }
                 lastBufferMode = bufferModeForVoice(voice)
-                if (!stepMode && voice is CloudVoice && roles?.any != true) fetchAhead(voice, s, language)
+                if (!stepMode && voice is CloudVoice) fetchAhead(voice, s, language)
                 val speech = try {
                     voice.render(text(s), language)
                 } catch (e: kotlinx.coroutines.CancellationException) {
@@ -2181,7 +2114,6 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
             if (canon.isNotEmpty()) {
                 write("player.voice.$canon", voiceId.ifEmpty { null })
             }
-            runCatching { app.yuyue.YuyueApp.instance.library.dramaSynth.invalidateCast(null) }
             if (notify) voicePrefChanged.tryEmit(Unit)
         }
     }
@@ -2199,10 +2131,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
                 readyOfflineVoice = null
                 invalidateRenderedSpeech()
                 voices.clear()
-                chapterLayer = null
-                chapterLiveAllMade = null
                 voiceVersion++
-                runCatching { app.yuyue.YuyueApp.instance.library.dramaSynth.invalidateCast(detail.summary.id) }
                 if (state != State.Stopped) restartHere()
             }
         }
@@ -2212,13 +2141,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
             }
         }
         scope.launch {
-            LiveVoiceModel.readyEvents.collect {
-                onOfflineVoiceReady()
-            }
-        }
-        scope.launch {
-            val lib = runCatching { app.yuyue.YuyueApp.instance.library }.getOrNull() ?: return@launch
-            lib.dramaSynth.settingsChanged.collect { book ->
+            CastScriptWorker.updated.collect { book ->
                 if (book == detail.summary.id) rolesChanged()
             }
         }
@@ -2229,10 +2152,7 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         if (state == State.Stopped) {
             readyOfflineVoice = null
             voices.clear()
-            chapterLayer = null
-            chapterLiveAllMade = null
             voiceVersion++
-            runCatching { app.yuyue.YuyueApp.instance.library.dramaSynth.invalidateCast(detail.summary.id) }
             return
         }
         if (narrator != null) return
@@ -2246,20 +2166,14 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
 
     /** 分角色: who says a line changed; committed sentences finish, later ones use whoever says them now. */
     fun speakersChanged() {
-        runCatching { app.yuyue.YuyueApp.instance.library.dramaSynth.invalidateCast(detail.summary.id) }
-        roles?.reload()
-        chapterLayer = null
-        chapterLiveAllMade = null
+        speakerNames.clear()
         invalidateRenderedSpeech()
         render()
     }
 
     /** 分角色: committed sentences on the audio track finish with their current voice; later ones use the new role. */
     fun rolesChanged() {
-        runCatching { app.yuyue.YuyueApp.instance.library.dramaSynth.invalidateCast(detail.summary.id) }
-        roles?.reload()
-        chapterLayer = null
-        chapterLiveAllMade = null
+        speakerNames.clear()
         invalidateRenderedSpeech()
         render()
     }

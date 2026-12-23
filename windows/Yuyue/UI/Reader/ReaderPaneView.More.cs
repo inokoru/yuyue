@@ -12,8 +12,9 @@ namespace Yuyue.UI.Reader;
 
 /// <summary>
 /// macOS-parity reader「更多」card (MacReaderMorePopover.swift) and the 译 mode popover (MacReaderTranslatePopover):
-/// Day/Night polarity, window brightness with Follow-System, Eye-Care warmth, page-turn animation, immersive &amp;
-/// dialogue-bubble switches, and deduplicated book tools with right-aligned status hints.
+/// Focused on high-frequency mid-reading actions (one-time preferences live in `Aa › 更多` and `阅读设置`):
+/// Day/Night polarity, window brightness with Follow-System, Eye-Care warmth, Timer, Focus Reading, Dialogue Bubbles,
+/// and book tools with a direct `阅读设置…` link at the bottom.
 /// </summary>
 public sealed partial class ReaderPaneView
 {
@@ -281,7 +282,7 @@ public sealed partial class ReaderPaneView
             root.Children.Add(Divider());
         }
 
-        // Section 2: Reading modes & switches
+        // Section 2: Mid-reading controls (one-time preferences live in 设置 › 阅读)
         if (openTimer is not null)
         {
             var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
@@ -325,176 +326,31 @@ public sealed partial class ReaderPaneView
             timerBtn.Click += (_, _) => openTimer();
             root.Children.Add(timerBtn);
         }
-        if (EffectiveLayoutMode == LayoutMode.Paginated && !eink)
-        {
-            var ptRow = new Grid { ColumnSpacing = 8, Padding = new Thickness(8, 2, 0, 2), MinHeight = 34 };
-            ptRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
-            ptRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            ptRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var ptIc = YYIcons.Make("book-open", 13.5, ThemeHelper.Brush(p.T2));
-            ptIc.VerticalAlignment = VerticalAlignment.Center;
-            ptRow.Children.Add(ptIc);
-            var ptTb = new TextBlock { Text = L10n.T("翻页动画"), FontSize = 12.5, Foreground = ThemeHelper.Brush(p.T1), VerticalAlignment = VerticalAlignment.Center };
-            Grid.SetColumn(ptTb, 1);
-            ptRow.Children.Add(ptTb);
-            var ptSeg = YYChrome.MakeSegmentedBar(
-                [("slide", "滑动"), ("cover", "覆盖"), ("curl", "仿真"), ("none", "无")],
-                _library.Prefs.EffectivePageTurnStyle().Key(),
-                v =>
-                {
-                    _library.Prefs.SetPageTurnStyle(PageTurnStyleHelper.Parse(v));
-                    _library.SavePrefs();
-                    ++_pageTurnToken;
-                    _pageTurnOverlay.Cancel();
-                    PushGeometryToReader();
-                },
-                dark,
-                fontSize: 11,
-                height: 26,
-                stretch: true);
-            ptSeg.Width = 172;
-            Grid.SetColumn(ptSeg, 2);
-            ptRow.Children.Add(ptSeg);
-            root.Children.Add(ptRow);
-        }
-
-        if (EffectiveLayoutMode == LayoutMode.Paginated)
-        {
-            var tapSwapRow = ToggleRow("arrow-left-right", "左右点击互换", null, _library.Prefs.TapTurnSwap, on =>
-            {
-                _library.Prefs.TapTurnSwap = on;
-                _library.SavePrefs();
-            });
-            tapSwapRow.Visibility = _library.Prefs.EffectiveTapTurnZone() != TapTurnZone.Vertical
-                ? Visibility.Visible
-                : Visibility.Collapsed;
-
-            var tapZoneRow = new Grid { ColumnSpacing = 8, Padding = new Thickness(8, 2, 0, 2), MinHeight = 34 };
-            tapZoneRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
-            tapZoneRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            tapZoneRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var tzIc = YYIcons.Make("tap-zone", 13.5, ThemeHelper.Brush(p.T2));
-            tzIc.VerticalAlignment = VerticalAlignment.Center;
-            tapZoneRow.Children.Add(tzIc);
-            var tzTb = new TextBlock { Text = L10n.T("点击翻页"), FontSize = 12.5, Foreground = ThemeHelper.Brush(p.T1), VerticalAlignment = VerticalAlignment.Center };
-            Grid.SetColumn(tzTb, 1);
-            tapZoneRow.Children.Add(tzTb);
-            var tzSeg = YYChrome.MakeSegmentedBar(
-                [("horizontal", "左右"), ("vertical", "上下"), ("both", "上下左右")],
-                TapTurnZoneHelper.Key(_library.Prefs.EffectiveTapTurnZone()),
-                v =>
-                {
-                    var nextZone = TapTurnZoneHelper.Parse(v);
-                    _library.Prefs.SetTapTurnZone(nextZone);
-                    _library.SavePrefs();
-                    tapSwapRow.Visibility = nextZone != TapTurnZone.Vertical
-                        ? Visibility.Visible
-                        : Visibility.Collapsed;
-                },
-                dark,
-                fontSize: 11,
-                height: 26,
-                stretch: true);
-            tzSeg.Width = 172;
-            Grid.SetColumn(tzSeg, 2);
-            tapZoneRow.Children.Add(tzSeg);
-            root.Children.Add(tapZoneRow);
-            root.Children.Add(tapSwapRow);
-
-            var soundPickerWrap = new Border
-            {
-                Padding = new Thickness(8, 2, 4, 6),
-                Visibility = _library.Prefs.PageTurnSound ? Visibility.Visible : Visibility.Collapsed,
-                Child = PageTurnSoundUi.BuildSoundPicker(
-                    _library,
-                    dark,
-                    showSubtitle: false,
-                    compact: true,
-                    showVolume: true,
-                    getXamlRoot: () => RootGrid.XamlRoot,
-                    eink: eink),
-            };
-            root.Children.Add(ToggleRow("speaker", "翻页音效", null, _library.Prefs.PageTurnSound, on =>
-            {
-                _library.Prefs.PageTurnSound = on;
-                _library.SavePrefs();
-                soundPickerWrap.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
-                if (on) _library.PageTurnSounds.PreviewSelection(_library.Prefs.PageTurnSoundStyle);
-            }));
-            root.Children.Add(soundPickerWrap);
-        }
 
         root.Children.Add(ToggleRow("fullscreen", "沉浸阅读", "F11", _isFullScreen, on =>
         {
             closeFlyout();
             if (on != _isFullScreen) _ownerWindow.ToggleFullScreen();
         }));
-        if (_detail.Summary.Format != BookFormat.Podcast)
+        if (_hasDialogue)
         {
-            var fmRow = new Grid { ColumnSpacing = 8, Padding = new Thickness(8, 2, 0, 2), MinHeight = 34 };
-            fmRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
-            fmRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            fmRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var fmIc = YYIcons.Make("doc-lines", 13.5, ThemeHelper.Brush(p.T2));
-            fmIc.VerticalAlignment = VerticalAlignment.Center;
-            fmRow.Children.Add(fmIc);
-            var fmTb = new TextBlock { Text = L10n.T("底栏显示"), FontSize = 12.5, Foreground = ThemeHelper.Brush(p.T1), VerticalAlignment = VerticalAlignment.Center };
-            Grid.SetColumn(fmTb, 1);
-            fmRow.Children.Add(fmTb);
-            var fmSeg = YYChrome.MakeSegmentedBar(
-                [("bookPage", "页数"), ("chapterRemain", "本章"), ("bookRemain", "剩余")],
-                ReaderFooterModeHelper.Parse(_library.Prefs.ReaderFooterMode).ToKey(),
-                v =>
+            root.Children.Add(ToggleRow("bubble-lines", "对话气泡", null, _bubblesOn, on =>
+            {
+                _bubblesOn = on;
+                try { _library.Core.SetBookBubbles(_bookId, on); } catch { }
+                if (on && _library.Companion.IsConfigured)
                 {
-                    _library.Prefs.ReaderFooterMode = ReaderFooterModeHelper.Parse(v).ToKey();
-                    _library.SavePrefs();
-                    UpdateHeaderAndStatus();
-                },
-                dark,
-                fontSize: 11,
-                height: 26,
-                stretch: true);
-            fmSeg.Width = 156;
-            Grid.SetColumn(fmSeg, 2);
-            fmRow.Children.Add(fmSeg);
-            root.Children.Add(fmRow);
-            root.Children.Add(ToggleRow("eye-slash", "隐藏底部进度", null, _library.Prefs.HideReaderFooter, on =>
-            {
-                _library.Prefs.HideReaderFooter = on;
-                _library.SavePrefs();
-                App.CurrentApp.BroadcastReaderSettingsChanged();
-            }));
-            root.Children.Add(ToggleRow("doc-lines", "隐藏每章读/听时间", null, _library.Prefs.HideChapterMeta, on =>
-            {
-                _library.Prefs.HideChapterMeta = on;
-                _library.SavePrefs();
-                App.CurrentApp.BroadcastReaderSettingsChanged();
-            }));
-            if (IsChapterSummarySupported())
-            {
-                root.Children.Add(ToggleRow("doc-lines", "章首摘要", null, _library.Prefs.ReaderChapterSummaryAtTop, on =>
-                {
-                    _library.Prefs.ReaderChapterSummaryAtTop = on;
-                    _library.SavePrefs();
-                    App.CurrentApp.BroadcastReaderSettingsChanged();
-                }));
-            }
-        }
-        root.Children.Add(ToggleRow("bubble-lines", "对话气泡", null, !DramaSynthService.TemporarilyUnavailable && _bubblesOn, on =>
-        {
-            if (DramaSynthService.TemporarilyUnavailable)
-            {
-                if (on)
-                {
-                    closeFlyout();
-                    _ = ShowDramaUnavailableDialogAsync(DramaUnavailableFeature.Bubbles);
+                    try
+                    {
+                        var st = _library.Core.CastSectionStatus(_bookId, _currentSection);
+                        if (st.TotalQuotes > 0 && st.AttributedQuotes == 0)
+                            CastScriptWorker.AttributeSection(_library, _bookId, _currentSection);
+                    }
+                    catch { }
                 }
-                return;
-            }
-            _bubblesOn = on;
-            try { _library.Core.SetBookBubbles(_bookId, on); } catch { }
-            _ = ApplySectionBubblesAsync();
-        }));
+                _ = ApplySectionBubblesAsync();
+            }));
+        }
         root.Children.Add(Divider());
 
         // Section 3: Book tools

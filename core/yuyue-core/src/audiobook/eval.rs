@@ -11,9 +11,9 @@ use std::collections::HashMap;
 
 use pinyin::ToPinyin;
 
-use super::anchor::{BookToks, HeardToks, HeardWord, coarse};
+use super::anchor::{BookToks, Class, HeardToks, HeardWord, coarse};
 use super::grade::{SyncBy, grade};
-use super::refine::{SpeechPause, Refined, snap, windows};
+use super::refine::{SpeechPause, Refined, snap};
 
 /// A small deterministic random source (tests must repeat).
 pub struct Rng(u64);
@@ -198,20 +198,25 @@ pub fn run_in(sections: &[Vec<String>], made: &Made, jitter: f64, seed: u64, chi
     let bt = BookToks::build(sections, chinese);
     let ht = HeardToks::build(&made.words, chinese);
     let c = coarse(&bt, &ht, &[(0, ht.toks.len())], chinese);
-    let wins = windows(&c.sentences, &made.pauses);
-    // The stand-in acoustic model: the truth, a little off, for the sentences of each window.
+    // Word-level transcript timing (Cohere Transcribe 2.0) snapped into VAD pauses.
     let mut refined: Vec<Option<(Refined, bool)>> = vec![None; c.sentences.len()];
     let mut prev_end: Option<f64> = None;
-    for w in &wins {
-        for &k in &w.sentences {
-            let Some((t0, t1)) = made.truth[k as usize] else { continue };
-            let d0 = (rng.f() - 0.5) * 2.0 * jitter;
-            let d1 = (rng.f() - 0.5) * 2.0 * jitter;
-            let r = Refined { index: k, t0: t0 + d0, t1: t1 + d1, score: -1.0 - rng.f() as f32 * 0.2, units: vec![] };
-            let (_e, s, found) = snap(prev_end.unwrap_or(r.t0), r.t0, &made.pauses);
-            prev_end = Some(r.t1);
-            refined[k as usize] = Some((Refined { t0: s, ..r }, found));
+    for (k, s) in c.sentences.iter().enumerate() {
+        if s.class != Class::Aligned || s.t0 < 0.0 {
+            continue;
         }
+        let d0 = (rng.f() - 0.5) * 2.0 * jitter;
+        let d1 = (rng.f() - 0.5) * 2.0 * jitter;
+        let t0 = (s.t0 + d0).max(0.0);
+        let t1 = (s.t1 + d1).max(t0);
+        let (e, snapped_start, found) = snap(prev_end.unwrap_or(t0), t0, &made.pauses);
+        if prev_end.is_some() && found
+            && let Some(Some(last)) = refined.iter_mut().rev().find(|x| x.is_some())
+        {
+            last.0.t1 = last.0.t1.min(e.max(last.0.t0));
+        }
+        prev_end = Some(t1);
+        refined[k] = Some((Refined { index: k as u32, t0: snapped_start, t1, score: f32::NAN, units: vec![] }, found));
     }
     let sounds: Vec<u32> = bt.sentences.iter().map(|s| s.3 - s.2).collect();
     let g = grade(&c.sentences, &refined, &sounds, c.sec_per_tok, &[]);

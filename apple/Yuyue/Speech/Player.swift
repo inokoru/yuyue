@@ -19,7 +19,7 @@ final class Player {
     enum State { case stopped, loading, playing, paused }
 
     /// A sentence of the book.
-    nonisolated struct Spot: Equatable, Sendable {
+    nonisolated struct Spot: Equatable, Hashable, Sendable {
         var section: UInt32
         var sentence: Int
 
@@ -179,8 +179,6 @@ final class Player {
         var title: (UInt32) -> String?
         /// 播客: the voice for one sentence (its host's); none reads the whole book in one voice.
         var voice: ((UInt32, Int, String) -> (any Voice)?)? = nil
-        /// 分角色: the characters' own voices, where the reader has given any.
-        var roles: BookRoles? = nil
 
         static func book(_ core: YuyueCore, _ detail: BookDetail) -> Script {
             let id = detail.summary.id
@@ -321,8 +319,8 @@ final class Player {
     @ObservationIgnored private var voices: [String: (any Voice)?] = [:]
     /// 上一次因朗读出错而停下时的位置，供「重试」或「换成系统声音」后从原地续播。
     @ObservationIgnored private var failedSpot: Spot?
-    /// 整章锁定的声剧音质层（`Studio` vs `Live`），绝不在章内句间切换音质。
-    @ObservationIgnored private var sectionLayers: [UInt32: DramaLayer] = [:]
+    /// Resolved character speaker name per sentence for caption / UI display.
+    @ObservationIgnored private var speakerNames: [Spot: String] = [:]
     @ObservationIgnored private var thermalState: ProcessInfo.ThermalState = ProcessInfo.processInfo.thermalState
     @ObservationIgnored private var fetchingAhead: (section: UInt32, sentence: Int, voice: String, task: Task<Void, Never>)?
     /// Sliding prefetch window for paid cloud voices: keeps the next few sentences warm
@@ -337,15 +335,14 @@ final class Player {
     #endif
     private static weak var remoteOwner: Player?
     private static let nodeAhead = 2
-    private static let studioEngineID = "studio-qwen3tts-1.7b-1"
 
-    /// For 听成一部剧's clips.
+    /// For multi-voice cast & playback plans.
     @ObservationIgnored private let core: YuyueCore
 
     init(core: YuyueCore, detail: BookDetail, script: Script? = nil) {
         self.detail = detail
         self.core = core
-        self.script = script ?? .book(core, detail, roles: BookRoles(core: core, bookID: detail.summary.id))
+        self.script = script ?? .book(core, detail)
         let savedVol = BookVolumeStore.load(bookID: detail.summary.id)
         followSystemVolume = savedVol.followSystem
         bookVolume = savedVol.clampedVolume
@@ -373,7 +370,7 @@ final class Player {
                 self.releaseRemote()
             }
         })
-        observers.append(center.addObserver(forName: DramaSynth.settingsChanged, object: nil, queue: .main) { [weak self] note in
+        observers.append(center.addObserver(forName: CastScriptWorker.updated, object: nil, queue: .main) { [weak self] note in
             let targetBook = note.object as? String
             MainActor.assumeIsolated {
                 guard let self, targetBook == nil || targetBook == self.detail.summary.id else { return }
@@ -389,8 +386,7 @@ final class Player {
                 self.readyOfflineVoice = nil
                 self.invalidateRenderedSpeech()
                 self.voices.removeAll()
-                self.sectionLayers.removeAll()
-                LiveCastCache.shared.invalidate(book: self.detail.summary.id)
+                self.speakerNames.removeAll()
                 if self.state != .stopped { self.restartHere() }
             }
         })
@@ -518,7 +514,6 @@ final class Player {
         if !narrated {
             let startLang = language(of: start.section)
             KokoroDownload.shared.startIfWifi(for: startLang)
-            LiveVoiceDownload.shared.startIfWifi(for: startLang)
         }
     }
 
@@ -532,7 +527,6 @@ final class Player {
         rendering?.cancel()
         rendering = nil
         cancelFetchAhead()
-        RecordingFetch.shared.stopReadingDrama(bookID: detail.summary.id)
         heard = heardNow()
         resumedAt = nil
         syncTask?.cancel()
@@ -576,9 +570,6 @@ final class Player {
         }
         clearFadeIfNeeded()
         claimRemote()
-        if !narrated, let current = spot, DramaSynth.isDramaActive(core, detail.summary.id) {
-            RecordingFetch.shared.readingDrama(bookID: detail.summary.id, section: current.section, core: core)
-        }
         if queued.isEmpty { feedNode() }
         guard !queued.isEmpty else {
             state = .loading
@@ -605,10 +596,9 @@ final class Player {
         #endif
         let wasStopped = state == .stopped
         cancelFetchAhead()
-        RecordingFetch.shared.stopReadingDrama(bookID: detail.summary.id)
         reset()
         lastPlayedLine = nil
-        sectionLayers.removeAll()
+        speakerNames.removeAll()
         voices.removeAll()
         readyOfflineVoice = nil
         thermalNotice = nil
@@ -819,7 +809,6 @@ final class Player {
 
         init(voice: any Voice) {
             switch voice {
-            case let tuned as TunedVoice: self.init(voice: tuned.base)
             case is CardVoice: self = .voiceCard
             case is KokoroVoice: self = .kokoro
             case is SystemVoice: self = .system
@@ -986,8 +975,7 @@ final class Player {
         let key = Self.cacheKey(for: lang)
         let current = voices[key].flatMap { $0 } ?? voices[lang].flatMap { $0 }
         if current is KokoroVoice || current is CardVoice { return }
-        let candidate: (any Voice)? = (KokoroModel.isInstalled ? KokoroModel.defaultNarrator(for: lang) : nil)
-            ?? (LiveVoiceModel.isInstalled ? VoicePack.defaultNarrator(for: lang) : nil)
+        let candidate: (any Voice)? = KokoroModel.isInstalled ? KokoroModel.defaultNarrator(for: lang) : nil
         if let candidate {
             readyOfflineVoice = candidate
         }
@@ -996,18 +984,6 @@ final class Player {
     /// 用户暂不切换，收起就绪提示并继续使用当前声音。
     func dismissReadyOfflineVoice() {
         readyOfflineVoice = nil
-    }
-
-    private func dramaLayer(for section: UInt32) -> DramaLayer {
-        if let locked = sectionLayers[section] { return locked }
-        RecordingFetch.shared.applyPendingCards(for: detail.summary.id, core: core)
-        let layer = (try? core.dramaSectionLayer(
-            bookId: detail.summary.id,
-            section: section,
-            studioEngine: Self.studioEngineID
-        )) ?? .live
-        sectionLayers[section] = layer
-        return layer
     }
 
     /// Renders sentences until enough are queued.
@@ -1062,117 +1038,91 @@ final class Player {
                     self.startWord = nil
                     speech = await Self.narrate(recording, spot, from: word)
                 }
-                // 听成一部剧: whole-chapter Studio vs Live layer switching.
+                // Multi-voice & real-time same-gender VC pipeline (works with ANY Yuyue voice).
+                var castHandled = false
                 if speech == nil, !self.narrated,
-                   DramaSynth.isDramaActive(self.core, self.detail.summary.id),
-                   let dir = Audiobooks.shared?.dataDir {
-                    if self.spot?.section == spot.section {
-                        RecordingFetch.shared.readingDrama(bookID: self.detail.summary.id, section: spot.section, core: self.core)
-                    }
-                    let layer = self.dramaLayer(for: spot.section)
-                    let chosenNarrator = Self.savedVoiceID(for: language)
-                    let hasSpoken = self.text(at: spot).unicodeScalars.contains { CharacterSet.alphanumerics.contains($0) }
+                   self.script.voice == nil,
+                   let dataDir = LiveVoiceModel.context?.dataDir ?? Audiobooks.shared?.dataDir {
+                    let defaultNarrator = (try? self.resolveVoiceForPlayback(for: language))?.id
+                        ?? Self.savedVoiceID(for: language)
+                        ?? ""
                     do {
-                        switch layer {
-                        case .studio:
-                            self.buffering = KokoroModel.isInstalled || LiveVoiceModel.isInstalled ? .system : .standard
-                            speech = await Self.play(self.core, dir, book: self.detail.summary.id, spot)
-                            if speech == nil, hasSpoken {
-                                throw DramaSynth.PlaybackError.studioClipMissing
-                            }
-                        case .live:
-                            if LiveVoiceModel.isInstalled {
-                                self.buffering = .voiceCard
-                            } else if chosenNarrator?.hasPrefix("kokoro.") == true || (chosenNarrator == nil && KokoroModel.isInstalled) {
-                                self.buffering = .kokoro
+                        if let castResult = try await CastScriptWorker.renderSentence(
+                            core: self.core,
+                            dataDir: dataDir,
+                            bookID: self.detail.summary.id,
+                            section: spot.section,
+                            sentence: spot.sentence,
+                            language: language,
+                            defaultNarratorID: defaultNarrator
+                        ) {
+                            castHandled = true
+                            self.buffering = .standard
+                            speech = castResult.speech
+                            if let rn = castResult.roleName {
+                                self.speakerNames[spot] = rn
                             } else {
-                                self.buffering = .standard
+                                self.speakerNames.removeValue(forKey: spot)
                             }
-                            speech = try await Self.playLive(self.core, dir, book: self.detail.summary.id, spot, language: language, narrator: chosenNarrator)
+                            if !self.stepMode {
+                                CastScriptWorker.shared.prefetchAhead(
+                                    core: self.core,
+                                    dataDir: dataDir,
+                                    bookID: self.detail.summary.id,
+                                    section: spot.section,
+                                    fromSentence: spot.sentence,
+                                    language: language,
+                                    defaultNarratorID: defaultNarrator
+                                )
+                            }
+                            if speech != nil, !self.ttsTrackedForRun {
+                                self.ttsTrackedForRun = true
+                                AirTraffic.trackTtsStarted(
+                                    engine: AirTraffic.ttsEngine(forVoiceID: defaultNarrator),
+                                    surface: "reader"
+                                )
+                            }
                         }
                     } catch {
                         if error is CancellationError || Task.isCancelled || self.renderToken != token { return }
                         self.failed(Self.failureMessage(for: error))
                         return
-                    }
-                    if speech != nil, !self.ttsTrackedForRun {
-                        self.ttsTrackedForRun = true
-                        AirTraffic.trackTtsStarted(
-                            engine: AirTraffic.ttsEngine(forVoiceID: chosenNarrator),
-                            surface: "reader"
-                        )
                     }
                 }
-                if speech == nil {
+                if speech == nil, !castHandled {
                     let customScriptVoice = self.script.voice?(spot.section, spot.sentence, language)
-                    let segPlan: [(voice: any Voice, text: String)]?
+                    let chosenVoice: (any Voice)?
                     do {
-                        if customScriptVoice == nil, let roles = self.script.roles, roles.any {
-                            let playbackNarrator = try self.resolveVoiceForPlayback(for: language)
-                            segPlan = try roles.segmentPlan(section: spot.section, sentence: spot.sentence, language: language) {
-                                playbackNarrator
-                            }
-                        } else {
-                            segPlan = nil
-                        }
+                        chosenVoice = try customScriptVoice ?? self.resolveVoiceForPlayback(for: language)
                     } catch {
                         if error is CancellationError || Task.isCancelled || self.renderToken != token { return }
                         self.failed(Self.failureMessage(for: error))
                         return
                     }
-                    if let segPlan {
-                        self.buffering = segPlan.map { Buffering(voice: $0.voice) }
-                            .max(by: { $0.rawValue < $1.rawValue }) ?? .standard
-                        do {
-                            speech = try await BookRoles.renderSegments(segPlan, language: language)
-                            if !self.ttsTrackedForRun {
-                                self.ttsTrackedForRun = true
-                                AirTraffic.trackTtsStarted(
-                                    engine: AirTraffic.ttsEngine(for: segPlan.first?.voice),
-                                    surface: "reader"
-                                )
-                            }
-                        } catch {
-                            if error is CancellationError || Task.isCancelled || self.renderToken != token { return }
-                            self.failed(Self.failureMessage(for: error))
-                            return
+                    guard let voice = chosenVoice else {
+                        let name = Locale.current.localizedString(forLanguageCode: language) ?? language
+                        #if os(macOS)
+                        self.failed(String(localized: "当前设备尚未安装\(name)系统语音，可在「系统设置 › 辅助功能 › 朗读内容」中下载。"))
+                        #else
+                        self.failed(String(localized: "当前设备尚未安装\(name)系统语音，可在「设置 › 辅助功能 › 朗读内容」中下载。"))
+                        #endif
+                        return
+                    }
+                    self.buffering = Buffering(voice: voice)
+                    if !self.stepMode, let cloud = voice as? CloudVoice { self.fetchAhead(cloud, from: spot, language: language) }
+                    do {
+                        speech = try await voice.render(self.text(at: spot), language: language)
+                        if !self.ttsTrackedForRun {
+                            self.ttsTrackedForRun = true
+                            AirTraffic.trackTtsStarted(
+                                engine: AirTraffic.ttsEngine(for: voice),
+                                surface: "reader"
+                            )
                         }
-                    } else {
-                        let chosenVoice: (any Voice)?
-                        do {
-                            chosenVoice = try customScriptVoice ?? self.resolveVoiceForPlayback(for: language)
-                        } catch {
-                            if error is CancellationError || Task.isCancelled || self.renderToken != token { return }
-                            self.failed(Self.failureMessage(for: error))
-                            return
-                        }
-                        guard let voice = chosenVoice else {
-                            let name = Locale.current.localizedString(forLanguageCode: language) ?? language
-                            #if os(macOS)
-                            self.failed(String(localized: "当前设备尚未安装\(name)系统语音，可在「系统设置 › 辅助功能 › 朗读内容」中下载。"))
-                            #else
-                            self.failed(String(localized: "当前设备尚未安装\(name)系统语音，可在「设置 › 辅助功能 › 朗读内容」中下载。"))
-                            #endif
-                            return
-                        }
-                        self.buffering = Buffering(voice: voice)
-                        if !self.stepMode, let cloud = voice as? CloudVoice { self.fetchAhead(cloud, from: spot, language: language) }
-                        do {
-                            speech = try await voice.render(self.text(at: spot), language: language)
-                            if !self.ttsTrackedForRun {
-                                self.ttsTrackedForRun = true
-                                AirTraffic.trackTtsStarted(
-                                    engine: AirTraffic.ttsEngine(for: voice),
-                                    surface: "reader"
-                                )
-                            }
-                        } catch {
-                            // Another voice chosen, or a jump: this sentence was called off, nothing failed.
-                            if error is CancellationError || Task.isCancelled || self.renderToken != token { return }
-                            // 不静默切换成其他声音，明确停下并告知用户原因，由用户决定重试或换声音。
-                            self.failed(Self.failureMessage(for: error))
-                            return
-                        }
+                    } catch {
+                        if error is CancellationError || Task.isCancelled || self.renderToken != token { return }
+                        self.failed(Self.failureMessage(for: error))
+                        return
                     }
                     speech = speech?.trimmingExcessTrailingSilence()
                 }
@@ -1209,17 +1159,6 @@ final class Player {
         let end = min(all.count, start + Self.cloudPrefetchWindow)
         let texts = Array(all[start ..< end])
         fetchingAhead = (spot.section, spot.sentence, voice.id, Task(priority: .utility) { await voice.prefetch(texts, language: language) })
-    }
-
-    /// A sentence of the play: its stretch of the scene, mixed — the voices where they stand,
-    /// the room's echo, the room tone and the sounds the book writes, and the pause after it.
-    /// nil while any of its clips isn't made (the voice reads it as usual).
-    @concurrent nonisolated private static func play(_ core: YuyueCore, _ dir: URL, book: String, _ spot: Spot) async -> Speech? {
-        await DramaSynth.sentence(core, dir, book: book, section: spot.section, sentence: UInt32(spot.sentence))
-    }
-
-    @concurrent nonisolated private static func playLive(_ core: YuyueCore, _ dir: URL, book: String, _ spot: Spot, language: String, narrator: String?) async throws -> Speech? {
-        try await DramaSynth.liveSentence(core, dir, book: book, section: spot.section, sentence: UInt32(spot.sentence), language: language, narratorFallback: narrator)
     }
 
     @concurrent nonisolated private static func narrate(_ recording: Recording, _ spot: Spot, from: Double? = nil) async -> Speech? {
@@ -1469,9 +1408,6 @@ final class Player {
             if thermalState != .critical {
                 thermalNotice = nil
             }
-            if !narrated, DramaSynth.isDramaActive(core, detail.summary.id) {
-                RecordingFetch.shared.readingDrama(bookID: detail.summary.id, section: line.spot.section, core: core)
-            }
         }
         started = true
         heard = 0
@@ -1581,23 +1517,20 @@ final class Player {
     /// 分角色: who says a line changed. Committed sentences on the audio node finish;
     /// later ones are read by whoever says them now without cutting off or jumping the page.
     func speakersChanged() {
-        script.roles?.reload()
-        LiveCastCache.shared.invalidate(book: detail.summary.id)
+        speakerNames.removeAll()
         invalidateRenderedSpeech()
         render()
     }
 
     /// 分角色: committed sentences on the audio node finish with their current voice; later ones use the new role.
     func rolesChanged() {
-        script.roles?.reload()
-        sectionLayers.removeAll()
-        LiveCastCache.shared.invalidate(book: detail.summary.id)
+        speakerNames.removeAll()
         invalidateRenderedSpeech()
         render()
     }
 
     func speakerName(for spot: Spot) -> String? {
-        script.roles?.speakerName(section: spot.section, sentence: spot.sentence)
+        speakerNames[spot]
     }
 
     private func restartHere() {
@@ -1696,7 +1629,6 @@ final class Player {
             defaults.removeObject(forKey: key)
         }
         if notify {
-            LiveCastCache.shared.invalidateAll()
             NotificationCenter.default.post(name: voicePreferenceChanged, object: nil)
         }
     }
@@ -1737,8 +1669,7 @@ final class Player {
         readyOfflineVoice = nil
         invalidateRenderedSpeech()
         voices[key] = voice
-        sectionLayers.removeAll()
-        LiveCastCache.shared.invalidate(book: detail.summary.id)
+        speakerNames.removeAll()
         restartHere()
     }
 
@@ -1752,8 +1683,7 @@ final class Player {
             invalidateRenderedSpeech()
             Self.saveVoicePreference(sys.id, for: lang, notify: false)
             voices[key] = sys
-            sectionLayers.removeAll()
-            LiveCastCache.shared.invalidate(book: detail.summary.id)
+            speakerNames.removeAll()
             if let resumeAt {
                 play(from: resumeAt.position)
             } else {
@@ -1802,10 +1732,6 @@ final class Player {
             return chosen
         }
         if KokoroModel.isInstalled, let def = KokoroModel.defaultNarrator(for: language) {
-            voices[key] = def
-            return def
-        }
-        if LiveVoiceModel.isInstalled, let def = VoicePack.defaultNarrator(for: language) {
             voices[key] = def
             return def
         }

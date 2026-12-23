@@ -722,7 +722,7 @@ features:
 
   # ==================== 三、分角色与声剧 ====================
   - id: drama.bubbles_and_cast
-    title: 分角色认人、气泡模式与角色换声
+    title: 分角色认人、气泡模式与原生多音色/导演控情朗读
     owner_layer: core+reader+native
     testing_ref: 三.1-3
     platforms:
@@ -730,23 +730,27 @@ features:
         status: done
         tests:
           - reader:bubbles.spec.ts
-          - rust:yuyue-core/src/roles.rs::roles_default_back_to_nothing
+          - rust:yuyue-core/src/cast/api.rs::end_to_end_streaming_attribution_bubbles_edit_yyscript_and_plan
+          - apple:YuyueSnapshotTests/AirTrafficTests.swift::DramaNarratorTests
       ios:
         status: done
         tests:
           - reader:bubbles.spec.ts
-          - rust:yuyue-core/src/roles.rs::roles_default_back_to_nothing
+          - rust:yuyue-core/src/cast/api.rs::end_to_end_streaming_attribution_bubbles_edit_yyscript_and_plan
+          - apple:YuyueSnapshotTests/AirTrafficTests.swift::DramaNarratorTests
       android:
         status: done
         tests:
           - reader:bubbles.spec.ts
-          - rust:yuyue-core/src/roles.rs::roles_default_back_to_nothing
+          - rust:yuyue-core/src/cast/api.rs::end_to_end_streaming_attribution_bubbles_edit_yyscript_and_plan
+          - android:app/src/test/java/app/yuyue/speech/CastScriptWorkerTest.kt::defaultEdgeSlotsHaveBalancedGenderAndUniqueIds
       windows:
         status: partial
-        note: 核心认人与气泡已接通，声剧混音与 M4B 导出仍在真机验收
+        note: 新一代整章分角色认人、气泡、原生多音色与 L2 导演控情管道（含 MOSS/Gemini/MiniMax 2.8）及单测已同步落地，待 Windows 实机 dotnet 编译验收
         tests:
           - reader:bubbles.spec.ts
-          - windows:Yuyue.Tests/SpeechAndDramaTests.cs::SpeechAndDramaTests
+          - rust:yuyue-core/src/cast/api.rs::end_to_end_streaming_attribution_bubbles_edit_yyscript_and_plan
+          - windows:Yuyue.Tests/SpeechAndDramaTests.cs::CastScriptWorker_NormalizeVoiceIdAndDefaultTroupeSlots
 
   # ==================== 四、有声书 ====================
   - id: audiobook.align_and_play
@@ -766,7 +770,7 @@ features:
           - reader:flag.spec.ts
       android:
         status: partial
-        note: 主干已实现（含 SenseVoice 转写），仍在真机验收打磨中
+        note: 主干已实现（含 Cohere 2.0 转写与对齐），仍在真机验收打磨中
         tests:
           - reader:flag.spec.ts
       windows:

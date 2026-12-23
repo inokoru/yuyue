@@ -160,11 +160,13 @@ private val CloudVoice.Provider.blurb: String
         CloudVoice.Provider.Free -> t("0 MB 免下载、免注册免密钥，已读句子缓存在本机")
         CloudVoice.Provider.Volcengine -> t("豆包大模型语音，中文播客与小说自然度高")
         CloudVoice.Provider.Fish -> t("S3 Pro / Drama 3 高表现力中英音色与社区声音库")
-        CloudVoice.Provider.Xiaomi -> t("中英 8 个精品音色，支持语气指令")
+        CloudVoice.Provider.Xiaomi -> t("中英 8 个精品音色，支持导演语气指令")
+        CloudVoice.Provider.Moss -> t("MOSS-TTS-2.0-Pro · 48 kHz 高性价比演播语音")
         CloudVoice.Provider.SiliconFlow -> t("CosyVoice2 音色与克隆，可复用书伴密钥")
-        CloudVoice.Provider.DashScope -> t("千问3-TTS，约 0.1 元/千字，可复用书伴密钥")
+        CloudVoice.Provider.DashScope -> t("千问3-TTS，约 0.1 元/千字，支持语气指令")
         CloudVoice.Provider.MiniMax -> t("Speech-2.8 高拟真情绪与呼吸感")
-        CloudVoice.Provider.OpenAI -> t("10 个音色，支持中英双语")
+        CloudVoice.Provider.Gemini -> t("Gemini 3.8 Flash TTS，支持自然语言导演控情，可复用书伴密钥")
+        CloudVoice.Provider.OpenAI -> t("10 个音色，支持中英双语与语气指令")
         CloudVoice.Provider.Azure -> t("中文音色丰富，每月 50 万字免费")
         CloudVoice.Provider.ElevenLabs -> t("自然度高，适合外文朗读")
         CloudVoice.Provider.Deepgram -> t("Aura-2 英文自然极速语音，注册含体验金")
@@ -182,9 +184,11 @@ private val CloudVoice.Provider.keyPage: String
         CloudVoice.Provider.Volcengine -> "https://console.volcengine.com/speech/app"
         CloudVoice.Provider.Fish -> "https://fish.audio/app/api-keys/"
         CloudVoice.Provider.Xiaomi -> "https://platform.xiaomimimo.com"
+        CloudVoice.Provider.Moss -> "https://studio.mosi.cn"
         CloudVoice.Provider.SiliconFlow -> "https://cloud.siliconflow.cn/account/ak"
         CloudVoice.Provider.DashScope -> "https://bailian.console.aliyun.com/?apiKey=1"
         CloudVoice.Provider.MiniMax -> "https://platform.minimaxi.com/user-center/basic-information/interface-key"
+        CloudVoice.Provider.Gemini -> "https://aistudio.google.com/apikey"
         CloudVoice.Provider.OpenAI -> "https://platform.openai.com/api-keys"
         CloudVoice.Provider.Azure -> "https://portal.azure.com/#create/Microsoft.CognitiveServicesSpeechServices"
         CloudVoice.Provider.ElevenLabs -> "https://elevenlabs.io/app/settings/api-keys"
@@ -377,9 +381,16 @@ private fun SourceTile(id: String, size: Float = 26f) {
             ) {
                 Text("mi", style = YY.font(size * 0.34f, FontWeight.Bold), color = Color.White)
             }
+            CloudVoice.Provider.Moss -> Box(
+                Modifier.size(YY.s(size * 0.64f)).background(Color(0xFF2B856E), RoundedCornerShape(YY.s(size * 0.16f))),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("M", style = YY.font(size * 0.36f, FontWeight.Bold), color = Color.White)
+            }
             CloudVoice.Provider.SiliconFlow -> Image(painterResource(R.drawable.provider_siliconflow), null, modifier = Modifier.size(YY.s(size * 0.6f)))
             CloudVoice.Provider.DashScope -> Image(painterResource(R.drawable.provider_dashscope), null, modifier = Modifier.size(YY.s(size * 0.6f)))
             CloudVoice.Provider.MiniMax -> Image(painterResource(R.drawable.provider_minimax), null, modifier = Modifier.size(YY.s(size * 0.6f)))
+            CloudVoice.Provider.Gemini -> Image(painterResource(R.drawable.provider_gemini), null, modifier = Modifier.size(YY.s(size * 0.6f)))
             CloudVoice.Provider.OpenAI -> Icon(painterResource(R.drawable.provider_openai), null, tint = YY.c.t1, modifier = Modifier.size(YY.s(size * 0.62f)))
             CloudVoice.Provider.Azure -> Image(painterResource(R.drawable.brand_azure), null, modifier = Modifier.size(YY.s(size * 0.6f)))
             CloudVoice.Provider.ElevenLabs -> Text("E", style = YY.font(size * 0.45f, FontWeight.SemiBold), color = YY.c.t2)
@@ -398,7 +409,6 @@ fun ListeningPage(library: Library, open: (String) -> Unit) {
     val context = LocalContext.current
     val lib = app.yuyue.YuyueApp.instance.library
     val kokoroState = app.yuyue.speech.KokoroModel.state
-    val liveState = app.yuyue.speech.LiveVoiceModel.state
     var rate by rememberPref(Player.RATE_KEY, 1f)
     val zh by rememberPref(VoiceBook.ZH.key, "")
     val en by rememberPref(VoiceBook.EN.key, "")
@@ -420,19 +430,15 @@ fun ListeningPage(library: Library, open: (String) -> Unit) {
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    LaunchedEffect(zh, en, resumeTick, kokoroState::class, liveState::class) {
+    LaunchedEffect(zh, en, resumeTick, kokoroState::class) {
         val loaded = withContext(Dispatchers.IO) {
             if (resumeTick > 0) SystemVoice.Engine.refresh(context) else SystemVoice.Engine.init(context)
             val system = SystemVoice.Engine.voices()
             val kokoro = app.yuyue.speech.KokoroModel.voices(lib.core, lib.dataDir)
-            val cards = if (app.yuyue.speech.LiveVoiceModel.ready(lib.dataDir)) {
-                runCatching { lib.core.cardsBuiltin() }.getOrDefault(emptyList())
-            } else emptyList()
             val cloned = runCatching { lib.core.cardsCloned() }.getOrDefault(emptyList())
             val names = buildMap {
                 kokoro.forEach { put(it.id, it.name) }
                 system.forEach { put(it.id, it.name) }
-                cards.forEach { put(it.id, it.name) }
                 cloned.forEach { put(it.id, it.name) }
             }
             val readingMap = VoiceBook.entries.mapNotNull { b ->
@@ -440,7 +446,7 @@ fun ListeningPage(library: Library, open: (String) -> Unit) {
                 val v = (if (id.isNotEmpty()) Voices.find(id)?.takeIf { it.speaks(b.tag) } else null) ?: Voices.best(b.tag)
                 v?.let { b to it }
             }.toMap()
-            Triple(kokoro.size + cards.size + cloned.size to system.size, names, readingMap)
+            Triple(kokoro.size + cloned.size to system.size, names, readingMap)
         }
         neuralCount = loaded.first.first
         systemCount = loaded.first.second
@@ -602,7 +608,7 @@ private fun VoiceProviderSheet(close: () -> Unit, pick: (CloudVoice.Provider) ->
                                 ) {
                                     Box {
                                         SourceTile(p.key, 18f)
-                                        if (p.companionSharedKey != null || p.isFreeOnline || p == CloudVoice.Provider.Xiaomi || p == CloudVoice.Provider.Azure || p == CloudVoice.Provider.Deepgram) {
+                                        if (p.companionSharedKey != null || p.isFreeOnline || p == CloudVoice.Provider.Xiaomi || p == CloudVoice.Provider.Moss || p == CloudVoice.Provider.Gemini || p == CloudVoice.Provider.Azure || p == CloudVoice.Provider.Deepgram) {
                                             Box(Modifier.align(Alignment.TopEnd).offset(x = 1.5.dp, y = (-1.5).dp).size(5.dp).background(YY.c.ok, CircleShape))
                                         }
                                     }
@@ -650,7 +656,6 @@ fun VoiceSourcePage(id: String, openSettings: () -> Unit) {
     val context = LocalContext.current
     val lib = app.yuyue.YuyueApp.instance.library
     val kokoroState = app.yuyue.speech.KokoroModel.state
-    val liveState = app.yuyue.speech.LiveVoiceModel.state
     val p = cloud(id)
     var version by remember { mutableIntStateOf(0) }
     val setUp = remember(version) { p == null || p.isSetUp }
@@ -755,7 +760,7 @@ fun VoiceSourcePage(id: String, openSettings: () -> Unit) {
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    LaunchedEffect(book, chosenID, version, resumeTick, kokoroState::class, liveState::class) {
+    LaunchedEffect(book, chosenID, version, resumeTick, kokoroState::class) {
         val loaded = withContext(Dispatchers.IO) {
             if (resumeTick > 0) SystemVoice.Engine.refresh(context) else SystemVoice.Engine.init(context)
             val all = Voices.all(book.tag)
@@ -1618,7 +1623,6 @@ fun VoiceSourceSettings(id: String, back: () -> Unit) {
     val book = ListeningFocus.book
     val chosenID by rememberPref(book.key, "")
     val kokoroState = app.yuyue.speech.KokoroModel.state
-    val liveState = app.yuyue.speech.LiveVoiceModel.state
     var count by remember { mutableIntStateOf(0) }
     var version by remember { mutableIntStateOf(0) }
     var current by remember { mutableStateOf<BookVoice?>(null) }
@@ -1636,7 +1640,7 @@ fun VoiceSourceSettings(id: String, back: () -> Unit) {
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    LaunchedEffect(id, book, chosenID, version, resumeTick, kokoroState::class, liveState::class) {
+    LaunchedEffect(id, book, chosenID, version, resumeTick, kokoroState::class) {
         if (id == SYSTEM) {
             val (c, label) = withContext(Dispatchers.IO) {
                 if (resumeTick > 0) SystemVoice.Engine.refresh(context) else SystemVoice.Engine.init(context)
@@ -1660,20 +1664,11 @@ fun VoiceSourceSettings(id: String, back: () -> Unit) {
     YYPage {
         if (id == NEURAL) {
             val kokoroReady = app.yuyue.speech.KokoroModel.installed(lib.dataDir)
-            val liveReady = app.yuyue.speech.LiveVoiceModel.canRun(lib.dataDir)
             val cur = current
             val usingOffline = cur != null && sourceOf(cur) == NEURAL
             PanelHeader(voiceSourceTitle(NEURAL), t("跨端轻量离线模型"), YY.c.ok) { SourceTile(NEURAL, 34f) }
             YYGroup {
                 row { YYRow(t("旁白模型"), value = if (kokoroReady) t("已就绪 · 16 音色") else t("待下载 · 125 MB")) }
-                if (!app.yuyue.speech.LiveVoiceModel.deviceUnsupported) {
-                    val liveVal = when {
-                        liveReady -> t("已就绪 · 支持声音克隆与角色")
-                        liveState is app.yuyue.speech.LiveVoiceModel.State.Downloading -> t("下载中 %lld%%", (liveState.progress * 100).roundToInt().toLong())
-                        else -> t("待下载 · %lld MB", app.yuyue.speech.LiveVoiceModel.TOTAL_MB)
-                    }
-                    row { YYRow(t("声音克隆模型"), value = liveVal) }
-                }
                 if (kokoroReady) {
                     val statusVal = when {
                         usingOffline -> t("已启用 · %@", cur.name)
@@ -1724,11 +1719,7 @@ fun VoiceSourceSettings(id: String, back: () -> Unit) {
                 Spacer(Modifier.height(YY.s(10)))
                 app.yuyue.reader.PrepareBetterVoiceRow(lib.core, lib.dataDir, "zh")
             }
-            if (!liveReady && !app.yuyue.speech.LiveVoiceModel.deviceUnsupported) {
-                Spacer(Modifier.height(YY.s(10)))
-                app.yuyue.reader.PrepareLiveVoiceRow(lib.core, lib.dataDir)
-            }
-            YYNote(t("轻量级离线朗读语音用于离线自然旁白；本机声音克隆引擎用于克隆声音与多语气角色演绎，均无需联网。"))
+            YYNote(t("轻量级离线朗读语音，无需联网即可自然朗读中英文书籍。"))
         } else if (p == null) {
             PanelHeader(voiceSourceTitle(SYSTEM), t("系统自带 · 免下载离线朗读"), YY.c.t2) { SourceTile(SYSTEM, 34f) }
             YYGroup {
@@ -2213,11 +2204,9 @@ private fun FishCustomVoicesCard(p: CloudVoice.Provider, externalTick: Int = 0, 
 
 @Composable
 private fun AsrSettingsSection(library: Library, onChanged: () -> Unit) {
-    var engine by remember { mutableStateOf(app.yuyue.speech.CohereListener.enginePref) }
     var modelTier by remember { mutableStateOf(app.yuyue.speech.CohereListener.modelTier) }
     var cleanMode by remember { mutableStateOf(app.yuyue.speech.CohereListener.cleanMode) }
     var diarizeEnabled by remember { mutableStateOf(app.yuyue.speech.CohereListener.diarizeEnabled) }
-    var menuOpen by remember { mutableStateOf(false) }
     var tierMenuOpen by remember { mutableStateOf(false) }
     var confirmingRemove by remember { mutableStateOf(false) }
     val cohereState = app.yuyue.speech.CohereListener.stateFor(modelTier)
@@ -2229,18 +2218,6 @@ private fun AsrSettingsSection(library: Library, onChanged: () -> Unit) {
     LaunchedEffect(library.dataDir, modelTier) {
         runtimeOK = withContext(Dispatchers.IO) { app.yuyue.speech.CohereListener.runtimeAvailable() }
         app.yuyue.speech.CohereListener.refresh(library.dataDir)
-    }
-
-    fun engineTitle(pref: app.yuyue.speech.AsrEnginePref): String = when (pref) {
-        app.yuyue.speech.AsrEnginePref.AUTO -> t("自动（优先 Cohere 2.0）")
-        app.yuyue.speech.AsrEnginePref.COHERE -> "Cohere Transcribe 2.0"
-        app.yuyue.speech.AsrEnginePref.SENSEVOICE -> "SenseVoice"
-    }
-
-    fun engineSummary(pref: app.yuyue.speech.AsrEnginePref): String = when (pref) {
-        app.yuyue.speech.AsrEnginePref.AUTO -> t("优先使用 Cohere 2.0（首次按需下载），粤语或低内存/32 位设备自动回退 SenseVoice")
-        app.yuyue.speech.AsrEnginePref.COHERE -> t("播客与有声书首次转写按需下载 Cohere 2.0（支持 14 语）")
-        app.yuyue.speech.AsrEnginePref.SENSEVOICE -> t("始终使用轻量 SenseVoice（粤语推荐，约 230 MB）")
     }
 
     fun tierTitle(tier: app.yuyue.speech.AsrModelTier): String = when (tier) {
@@ -2255,39 +2232,7 @@ private fun AsrSettingsSection(library: Library, onChanged: () -> Unit) {
 
     YYLabel(t("离线语音识别"))
     YYGroup {
-        row {
-            DetailRow(t("识别引擎"), engineSummary(engine)) {
-                Box {
-                    Row(
-                        Modifier
-                            .clip(RoundedCornerShape(YY.s(7)))
-                            .background(YY.c.bg)
-                            .clickable { menuOpen = true }
-                            .padding(horizontal = YY.s(9), vertical = YY.s(5)),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(YY.s(4)),
-                    ) {
-                        Text(engineTitle(engine), style = YY.font(11f, FontWeight.Medium), color = YY.c.t1)
-                        Icon(Icons.chevronRight, null, tint = YY.c.t3, modifier = Modifier.size(YY.s(10)))
-                    }
-                    DropdownMenu(menuOpen, { menuOpen = false }, containerColor = YY.c.card) {
-                        for (choice in app.yuyue.speech.AsrEnginePref.entries) {
-                            DropdownMenuItem(
-                                text = { Text(engineTitle(choice), style = YY.font(11.5f, if (choice == engine) FontWeight.SemiBold else FontWeight.Normal), color = YY.c.t1) },
-                                trailingIcon = { if (choice == engine) Icon(Icons.check, null, tint = YY.c.t1, modifier = Modifier.size(YY.s(13))) },
-                                onClick = {
-                                    engine = choice
-                                    app.yuyue.speech.CohereListener.enginePref = choice
-                                    menuOpen = false
-                                    onChanged()
-                                },
-                            )
-                        }
-                    }
-                }
-            }
-        }
-        if (runtimeOK && fullSupported && engine != app.yuyue.speech.AsrEnginePref.SENSEVOICE) {
+        if (runtimeOK && fullSupported) {
             row {
                 DetailRow(t("模型档位"), tierSummary(modelTier)) {
                     Box {
@@ -2342,8 +2287,8 @@ private fun AsrSettingsSection(library: Library, onChanged: () -> Unit) {
         }
         row {
             val detail = when {
-                !runtimeOK -> t("当前设备暂不支持该高精度识别引擎，将自动使用轻量离线识别")
-                else -> t("14 语通用离线模型 · 约 %lld MB（粤语自动回退 SenseVoice）", modelTier.totalMb)
+                !runtimeOK -> t("当前设备暂不支持离线语音识别引擎")
+                else -> t("14 语通用离线识别模型 · 约 %lld MB", modelTier.totalMb)
             }
             DetailRow(
                 if (modelTier == app.yuyue.speech.AsrModelTier.FULL) "Cohere Transcribe 2.0 Full" else "Cohere Transcribe 2.0 Nano",

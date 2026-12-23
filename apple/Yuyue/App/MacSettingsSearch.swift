@@ -720,7 +720,7 @@ enum SettingsSearchIndex {
                 title: String(localized: "添加声音来源"),
                 detail: String(localized: "火山豆包、Fish Audio、小米 MiMo、硅基流动、本机 VoiceStudio 等"),
                 section: String(localized: "声音来源"),
-                keywords: ["add voice", "cloud tts", "volcengine", "doubao", "fish audio", "xiaomi", "siliconflow", "dashscope", "minimax", "openai", "azure", "elevenlabs", "deepgram", "voicestudio", "voicebox", "mlx", "speaches", "添加声音", "语音服务", "豆包", "火山", "阿里云", "本地语音"],
+                keywords: ["add voice", "cloud tts", "volcengine", "doubao", "fish audio", "xiaomi", "moss", "gemini", "siliconflow", "dashscope", "minimax", "openai", "azure", "elevenlabs", "deepgram", "voicestudio", "voicebox", "mlx", "speaches", "添加声音", "语音服务", "豆包", "火山", "阿里云", "本地语音"],
                 isPopular: false
             ),
             SettingsSearchItem(

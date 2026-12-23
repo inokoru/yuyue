@@ -907,7 +907,7 @@ struct PodcastDrawerContentView: View {
 
     @ViewBuilder
     private var localStatusList: some View {
-        let dlPhase = LiveVoiceDownload.shared.phase
+        let dlPhase = KokoroDownload.shared.phase
         VStack(alignment: .leading, spacing: 9) {
             statusCard(
                 title: String(localized: "本机播客书库"),
@@ -915,13 +915,13 @@ struct PodcastDrawerContentView: View {
             )
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
-                    Text(LiveVoiceModel.isInstalled
+                    Text(KokoroModel.isInstalled
                          ? String(localized: "本机语音引擎已就绪")
                          : String(localized: "系统朗读回退模式"))
                         .font(.yy(size: 13, weight: .medium))
                         .foregroundStyle(YYColor.t1)
                     Spacer()
-                    if !LiveVoiceModel.isInstalled {
+                    if !KokoroModel.isInstalled {
                         switch dlPhase {
                         case .downloading(let frac):
                             Text("\(Int((frac * 100).rounded()))%")
@@ -935,16 +935,16 @@ struct PodcastDrawerContentView: View {
                                 height: 22,
                                 horizontalPadding: 9
                             ) {
-                                LiveVoiceDownload.shared.start()
+                                KokoroDownload.shared.start()
                             }
                         default:
                             EmptyView()
                         }
                     }
                 }
-                Text(LiveVoiceModel.isInstalled
-                     ? String(localized: "书房电台与双语中文配音均使用本机离线神经声卡合成，不经过云端。")
-                     : String(localized: "未安装本机声音包时，书房电台自动使用系统双人语音朗读；下载后自动切换为本机神经声卡。"))
+                Text(KokoroModel.isInstalled
+                     ? String(localized: "书房电台与双语中文配音均使用本机离线 Kokoro 语音合成，不经过云端。")
+                     : String(localized: "未安装本机离线语音时，书房电台自动使用系统双人语音朗读；下载 Kokoro 后自动切换为本机自然人声。"))
                     .font(.yy(size: 11.5))
                     .foregroundStyle(YYColor.t3)
                     .lineSpacing(3)

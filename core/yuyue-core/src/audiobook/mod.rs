@@ -6,8 +6,8 @@
 //!   ① import   containers, order, chapters, identity
 //!   ② listen   speech found and transcribed (apps)
 //!   ③ match    which book, which edition
-//!   ④ anchor   sounds → anchors → sentence by sentence (coarse, ±1 s)
-//!   ⑤ refine   acoustic forced alignment (apps) → snapped into pauses (fine, ±50 ms)
+//!   ④ anchor   sounds → anchors → sentence by sentence
+//!   ⑤ refine   word timestamps (Cohere Transcribe 2.0) → snapped into pauses (fine, ±50 ms)
 //!   ⑥ grade    how sure each sentence is: exact / spread / chapter only; extras and unread
 //!
 //! Wrong is worse than rough: where it can't be sure, a sentence gets a rough time between two

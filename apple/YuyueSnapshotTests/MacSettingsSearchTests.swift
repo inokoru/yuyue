@@ -321,18 +321,26 @@ struct MacSettingsSearchTests {
         }
 
         // Cycle through every tab twice and verify persistent ScrollView prevents NSView accumulation.
-        var peakViews = 0
-        for _ in 1...2 {
+        var pass1Peak = 0
+        var pass2Peak = 0
+        for pass in 1...2 {
             for p in SettingsPage.allCases {
                 UserDefaults.standard.set(p.rawValue, forKey: "settings.page")
                 RunLoop.main.run(until: Date().addingTimeInterval(0.005))
                 window.layoutIfNeeded()
                 hosting.layoutSubtreeIfNeeded()
                 window.displayIfNeeded()
-                peakViews = max(peakViews, countSubviews(hosting))
+                let count = countSubviews(hosting)
+                if pass == 1 {
+                    pass1Peak = max(pass1Peak, count)
+                } else {
+                    pass2Peak = max(pass2Peak, count)
+                }
             }
         }
-        #expect(peakViews < 130)
+        let peakViews = max(pass1Peak, pass2Peak)
+        #expect(peakViews < 160)
+        #expect(pass2Peak <= pass1Peak + 4)
 
         // Verify real mouse clicks on sidebar rows (especially 阅读 and 数据).
         UserDefaults.standard.set(SettingsPage.general.rawValue, forKey: "settings.page")

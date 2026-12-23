@@ -404,6 +404,502 @@ private final class SecretNSTextView: NSTextView {
 }
 #endif
 
+/// Multiline borderless editor for settings inspector cards (`CompanionPromptPanel`,
+/// `CompanionGlobalPromptPanel`).
+/// - macOS: backed by `NSTextView` so the insertion caret, placeholder, and typed text share the
+///   exact same `NSLayoutManager` origin/metrics (flush with the section header above, no 5pt
+///   `lineFragmentPadding` indent or 0pt-top-inset caret bug), and the vertical scrollbar only
+///   appears as an auto-hiding overlay when content actually overflows `maxHeight`.
+/// - iOS: uses vertical `TextField` so placeholder and caret align natively without `TextEditor`'s
+///   default `(top: 8, leading: 5)` inset mismatch.
+struct PanelTextEditor: View {
+    @Binding var text: String
+    let placeholder: String
+    var minHeight: CGFloat = 110
+    var maxHeight: CGFloat = 240
+    @Binding var focused: Bool
+    var onCommandReturn: (() -> Void)? = nil
+
+    #if os(macOS)
+    @Environment(\.colorScheme) private var scheme
+    @AppStorage("appearance.tint") private var tintID = YYTint.byDefault.id
+    @State private var measuredHeight: CGFloat = 0
+    private var tint: YYTint { YYTint.resolve(tintID) }
+
+    private var resolvedFont: NSFont {
+        let scaled = PanelScale.k * 12.5 * TextScale.shared.factor
+        if let family = UITypography.shared.activeFamily {
+            if let custom = NSFont(name: family, size: scaled) {
+                return custom
+            }
+            if let custom = NSFontManager.shared.font(withFamily: family, traits: [], weight: 5, size: scaled) {
+                return custom
+            }
+        }
+        return .systemFont(ofSize: scaled)
+    }
+    #endif
+
+    var body: some View {
+        #if os(macOS)
+        let effectiveHeight = min(max(measuredHeight, minHeight), maxHeight)
+        MacPanelTextEditor(
+            text: $text,
+            focused: $focused,
+            measuredHeight: $measuredHeight,
+            placeholder: placeholder,
+            minHeight: minHeight,
+            maxHeight: maxHeight,
+            font: resolvedFont,
+            accentColor: tint.accent,
+            scheme: scheme,
+            onCommandReturn: onCommandReturn
+        )
+        .frame(height: effectiveHeight)
+        // Compensate the 2pt textContainerInset so text & caret align flush with the header above
+        // while keeping headroom inside the clip view so macOS's insertion indicator never clips.
+        .padding(.horizontal, -2)
+        .padding(.top, -2)
+        #else
+        PanelIOSTextEditor(
+            text: $text,
+            placeholder: placeholder,
+            minHeight: minHeight,
+            maxHeight: maxHeight,
+            focused: $focused
+        )
+        #endif
+    }
+}
+
+#if os(iOS)
+private struct PanelIOSTextEditor: View {
+    @Binding var text: String
+    let placeholder: String
+    let minHeight: CGFloat
+    let maxHeight: CGFloat
+    @Binding var focused: Bool
+    @FocusState private var fieldFocused: Bool
+
+    var body: some View {
+        let minLines = max(4, Int((minHeight / 20).rounded()))
+        let maxLines = max(minLines + 2, Int((maxHeight / 20).rounded()))
+        TextField(
+            "",
+            text: $text,
+            prompt: Text(placeholder).foregroundStyle(YYColor.t3),
+            axis: .vertical
+        )
+        .font(.yy(size: PanelScale.k * 12.5))
+        .foregroundStyle(YYColor.t1)
+        .lineLimit(minLines...maxLines)
+        .focused($fieldFocused)
+        .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .topLeading)
+        .onAppear {
+            if focused { fieldFocused = true }
+        }
+        .onChange(of: focused) { _, now in
+            if fieldFocused != now { fieldFocused = now }
+        }
+        .onChange(of: fieldFocused) { _, now in
+            if focused != now { focused = now }
+        }
+    }
+}
+#endif
+
+#if os(macOS)
+private struct MacPanelTextEditor: NSViewRepresentable {
+    @Binding var text: String
+    @Binding var focused: Bool
+    @Binding var measuredHeight: CGFloat
+    let placeholder: String
+    let minHeight: CGFloat
+    let maxHeight: CGFloat
+    let font: NSFont
+    let accentColor: Color
+    let scheme: ColorScheme
+    var onCommandReturn: (() -> Void)? = nil
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(
+            text: $text,
+            focused: $focused,
+            measuredHeight: $measuredHeight,
+            minHeight: minHeight,
+            maxHeight: maxHeight,
+            onCommandReturn: onCommandReturn
+        )
+    }
+
+    func makeNSView(context: Context) -> PanelTextScrollView {
+        let scroll = PanelTextScrollView()
+        scroll.hasVerticalScroller = false
+        scroll.hasHorizontalScroller = false
+        scroll.autohidesScrollers = true
+        scroll.scrollerStyle = .overlay
+        scroll.drawsBackground = false
+        scroll.borderType = .noBorder
+        scroll.automaticallyAdjustsContentInsets = false
+        scroll.contentInsets = NSEdgeInsets()
+
+        let storage = NSTextStorage()
+        let layoutManager = NSLayoutManager()
+        storage.addLayoutManager(layoutManager)
+        let container = NSTextContainer(containerSize: NSSize(width: 240, height: CGFloat.greatestFiniteMagnitude))
+        container.widthTracksTextView = false
+        container.heightTracksTextView = false
+        container.lineFragmentPadding = 0
+        layoutManager.addTextContainer(container)
+
+        let tv = PanelTextNSTextView(frame: .zero, textContainer: container)
+        tv.minSize = NSSize(width: 0, height: minHeight)
+        tv.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        tv.isHorizontallyResizable = false
+        tv.isVerticallyResizable = true
+        tv.autoresizingMask = [.width]
+        tv.allowsUndo = true
+        tv.isRichText = false
+        tv.importsGraphics = false
+        tv.drawsBackground = false
+        tv.isAutomaticQuoteSubstitutionEnabled = false
+        tv.isAutomaticDashSubstitutionEnabled = false
+        tv.textContainerInset = NSSize(width: 2, height: 2)
+        tv.delegate = context.coordinator
+
+        applyStyling(to: tv, forceAttributes: true)
+        tv.placeholder = placeholder
+        tv.setAccessibilityPlaceholderValue(placeholder)
+        tv.string = text
+        applyStorageAttributes(to: tv)
+
+        tv.onFocusChange = { [weak coordinator = context.coordinator] isFocused in
+            DispatchQueue.main.async {
+                guard let coordinator, coordinator.focused.wrappedValue != isFocused else { return }
+                coordinator.focused.wrappedValue = isFocused
+            }
+        }
+        tv.onMoveToWindow = { [weak coordinator = context.coordinator, weak tv, weak scroll] in
+            guard let coordinator, let tv, let scroll else { return }
+            coordinator.recalculateLayout(tv, in: scroll)
+            if coordinator.focused.wrappedValue, scroll.window?.firstResponder !== tv {
+                DispatchQueue.main.async {
+                    guard coordinator.focused.wrappedValue,
+                          let window = scroll.window,
+                          window.firstResponder !== tv else { return }
+                    window.makeFirstResponder(tv)
+                }
+            }
+        }
+        tv.onCommandReturn = { [weak coordinator = context.coordinator] in
+            coordinator?.onCommandReturn?()
+        }
+
+        scroll.documentView = tv
+        scroll.onLayout = { [weak coordinator = context.coordinator, weak tv, weak scroll] in
+            guard let tv, let scroll else { return }
+            coordinator?.recalculateLayout(tv, in: scroll)
+        }
+        return scroll
+    }
+
+    func updateNSView(_ scroll: PanelTextScrollView, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.text = $text
+        coordinator.focused = $focused
+        coordinator.measuredHeight = $measuredHeight
+        coordinator.minHeight = minHeight
+        coordinator.maxHeight = maxHeight
+        coordinator.onCommandReturn = onCommandReturn
+
+        guard let tv = scroll.documentView as? PanelTextNSTextView else { return }
+        let styleChanged = coordinator.lastScheme != scheme
+            || coordinator.lastFont != font
+            || coordinator.lastAccent != accentColor
+        if styleChanged {
+            coordinator.lastScheme = scheme
+            coordinator.lastFont = font
+            coordinator.lastAccent = accentColor
+        }
+        applyStyling(to: tv, forceAttributes: styleChanged)
+
+        if tv.placeholder != placeholder {
+            tv.placeholder = placeholder
+            tv.setAccessibilityPlaceholderValue(placeholder)
+            tv.needsDisplay = true
+        }
+
+        if tv.string != text, !tv.hasMarkedText() {
+            tv.string = text
+            applyStorageAttributes(to: tv)
+            tv.needsDisplay = true
+            coordinator.recalculateLayout(tv, in: scroll)
+        } else if styleChanged, !tv.hasMarkedText() {
+            applyStorageAttributes(to: tv)
+            tv.needsDisplay = true
+            coordinator.recalculateLayout(tv, in: scroll)
+        }
+
+        if focused, scroll.window?.firstResponder !== tv {
+            DispatchQueue.main.async {
+                guard coordinator.focused.wrappedValue,
+                      let window = scroll.window,
+                      window.firstResponder !== tv else { return }
+                window.makeFirstResponder(tv)
+                let end = (tv.string as NSString).length
+                tv.setSelectedRange(NSRange(location: end, length: 0))
+            }
+        }
+    }
+
+    private func paragraphStyle() -> NSMutableParagraphStyle {
+        let para = NSMutableParagraphStyle()
+        para.lineSpacing = 3
+        return para
+    }
+
+    private func applyStyling(to tv: PanelTextNSTextView, forceAttributes: Bool) {
+        let ink = NSColor(YYColor.t1)
+        let placeholderInk = NSColor(YYColor.t3)
+        let para = paragraphStyle()
+        if tv.font != font { tv.font = font }
+        tv.textColor = ink
+        tv.placeholderColor = placeholderInk
+        tv.insertionPointColor = NSColor(accentColor)
+        tv.defaultParagraphStyle = para
+        if forceAttributes || tv.string.isEmpty {
+            tv.typingAttributes = [
+                .font: font,
+                .foregroundColor: ink,
+                .paragraphStyle: para,
+            ]
+        }
+    }
+
+    private func applyStorageAttributes(to tv: PanelTextNSTextView) {
+        guard let storage = tv.textStorage, storage.length > 0 else { return }
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: NSColor(YYColor.t1),
+            .paragraphStyle: paragraphStyle(),
+        ]
+        storage.addAttributes(attrs, range: NSRange(location: 0, length: storage.length))
+    }
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var text: Binding<String>
+        var focused: Binding<Bool>
+        var measuredHeight: Binding<CGFloat>
+        var minHeight: CGFloat
+        var maxHeight: CGFloat
+        var onCommandReturn: (() -> Void)?
+        var lastScheme: ColorScheme?
+        var lastFont: NSFont?
+        var lastAccent: Color?
+        private var lastReportedHeight: CGFloat = 0
+
+        init(
+            text: Binding<String>,
+            focused: Binding<Bool>,
+            measuredHeight: Binding<CGFloat>,
+            minHeight: CGFloat,
+            maxHeight: CGFloat,
+            onCommandReturn: (() -> Void)?
+        ) {
+            self.text = text
+            self.focused = focused
+            self.measuredHeight = measuredHeight
+            self.minHeight = minHeight
+            self.maxHeight = maxHeight
+            self.onCommandReturn = onCommandReturn
+        }
+
+        func textDidChange(_ notification: Notification) {
+            guard let tv = notification.object as? PanelTextNSTextView else { return }
+            let raw = tv.string
+            if text.wrappedValue != raw {
+                text.wrappedValue = raw
+            }
+            if raw.isEmpty, let font = tv.font {
+                let para = (tv.defaultParagraphStyle?.mutableCopy() as? NSMutableParagraphStyle) ?? NSMutableParagraphStyle()
+                tv.typingAttributes = [
+                    .font: font,
+                    .foregroundColor: NSColor(YYColor.t1),
+                    .paragraphStyle: para,
+                ]
+            }
+            tv.needsDisplay = true
+            if let scroll = tv.enclosingScrollView as? PanelTextScrollView {
+                recalculateLayout(tv, in: scroll)
+            }
+        }
+
+        func recalculateLayout(_ tv: NSTextView, in scroll: PanelTextScrollView) {
+            guard let lm = tv.layoutManager, let tc = tv.textContainer else { return }
+            lm.ensureLayout(for: tc)
+            let used = lm.usedRect(for: tc)
+            let extra = lm.extraLineFragmentRect
+            let insetY = tv.textContainerInset.height
+            let contentH = ceil(max(used.maxY, extra.maxY) + insetY * 2)
+            let targetH = min(max(contentH, minHeight), maxHeight)
+
+            let needsScroll = contentH > maxHeight + 1
+            if scroll.hasVerticalScroller != needsScroll {
+                scroll.hasVerticalScroller = needsScroll
+            }
+            if needsScroll {
+                if scroll.scrollerStyle != .overlay { scroll.scrollerStyle = .overlay }
+                if !scroll.autohidesScrollers { scroll.autohidesScrollers = true }
+            } else if scroll.contentView.bounds.origin.y != 0 {
+                scroll.contentView.scroll(to: .zero)
+                scroll.reflectScrolledClipView(scroll.contentView)
+            }
+
+            let minDocH = max(scroll.contentSize.height, targetH)
+            let desiredDocH = max(contentH, minDocH)
+            if abs(tv.frame.height - desiredDocH) > 0.5 {
+                tv.frame.size.height = desiredDocH
+            }
+
+            guard abs(targetH - lastReportedHeight) > 0.5 else { return }
+            lastReportedHeight = targetH
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                if abs(self.measuredHeight.wrappedValue - targetH) > 0.5 {
+                    self.measuredHeight.wrappedValue = targetH
+                }
+            }
+        }
+    }
+}
+
+private final class PanelTextScrollView: NSScrollView {
+    var onLayout: (() -> Void)?
+    private var lastSize: NSSize = .zero
+
+    override func layout() {
+        if super.scrollerStyle != .overlay {
+            super.scrollerStyle = .overlay
+        }
+        super.layout()
+        let targetWidth = contentSize.width
+        let targetHeight = contentSize.height
+        if let tv = documentView as? NSTextView, targetWidth > 0 {
+            let insetX = tv.textContainerInset.width
+            let desiredContainerWidth = max(1, targetWidth - insetX * 2)
+            if abs(tv.frame.width - targetWidth) > 0.5 {
+                tv.frame.size.width = targetWidth
+            }
+            if let tc = tv.textContainer, abs(tc.containerSize.width - desiredContainerWidth) > 0.5 {
+                tc.containerSize = NSSize(width: desiredContainerWidth, height: CGFloat.greatestFiniteMagnitude)
+            }
+            if abs(tv.minSize.width - targetWidth) > 0.5 || abs(tv.minSize.height - targetHeight) > 0.5 {
+                tv.minSize = NSSize(width: targetWidth, height: targetHeight)
+                if tv.frame.height < targetHeight {
+                    tv.frame.size.height = targetHeight
+                }
+            }
+        }
+        if abs(bounds.width - lastSize.width) > 0.5 || abs(bounds.height - lastSize.height) > 0.5 {
+            lastSize = bounds.size
+            onLayout?()
+        }
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        if hasVerticalScroller {
+            super.scrollWheel(with: event)
+        } else {
+            nextResponder?.scrollWheel(with: event)
+        }
+    }
+}
+
+private final class PanelTextNSTextView: NSTextView {
+    var placeholder = ""
+    var placeholderColor: NSColor = .tertiaryLabelColor
+    var onFocusChange: ((Bool) -> Void)?
+    var onMoveToWindow: (() -> Void)?
+    var onCommandReturn: (() -> Void)?
+
+    private let placeholderStorage = NSTextStorage()
+    private let placeholderLayout = NSLayoutManager()
+    private let placeholderContainer = NSTextContainer()
+    private var placeholderLayoutReady = false
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil {
+            onMoveToWindow?()
+        }
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        let ok = super.becomeFirstResponder()
+        if ok { onFocusChange?(true) }
+        return ok
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let ok = super.resignFirstResponder()
+        if ok { onFocusChange?(false) }
+        return ok
+    }
+
+    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+        needsDisplay = true
+    }
+
+    override func unmarkText() {
+        super.unmarkText()
+        needsDisplay = true
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.command),
+           event.keyCode == 36 || event.keyCode == 76,
+           !hasMarkedText(),
+           let onCommandReturn {
+            onCommandReturn()
+            return
+        }
+        super.keyDown(with: event)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        if string.isEmpty, !hasMarkedText(), !placeholder.isEmpty {
+            drawPlaceholder()
+        }
+        super.draw(dirtyRect)
+    }
+
+    private func drawPlaceholder() {
+        guard let container = textContainer else { return }
+        if !placeholderLayoutReady {
+            placeholderLayoutReady = true
+            placeholderLayout.addTextContainer(placeholderContainer)
+            placeholderStorage.addLayoutManager(placeholderLayout)
+        }
+        placeholderContainer.containerSize = NSSize(
+            width: max(1, container.containerSize.width),
+            height: CGFloat.greatestFiniteMagnitude
+        )
+        placeholderContainer.lineFragmentPadding = container.lineFragmentPadding
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: font ?? NSFont.systemFont(ofSize: 12.5),
+            .foregroundColor: placeholderColor,
+            .paragraphStyle: defaultParagraphStyle ?? NSParagraphStyle.default,
+        ]
+        placeholderStorage.setAttributedString(NSAttributedString(string: placeholder, attributes: attrs))
+        let range = placeholderLayout.glyphRange(for: placeholderContainer)
+        if range.length > 0 {
+            placeholderLayout.drawGlyphs(forGlyphRange: range, at: textContainerOrigin)
+        }
+    }
+}
+#endif
+
 /// Tries what was typed once it looks whole, a moment after the typing stops; a new keystroke
 /// starts over. What it found goes up as ticks, then a green line, then `done`.
 @MainActor @Observable

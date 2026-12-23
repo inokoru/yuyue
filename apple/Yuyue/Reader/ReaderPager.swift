@@ -1279,7 +1279,7 @@ final class ReaderPager: PlatformView {
             self.bubbleLines[section] = got
             let lines = got.map { l -> [String: Any] in
                 ["first": Int(l.first), "last": Int(l.last), "start": Int(l.start), "end": Int(l.end), "who": l.who ?? NSNull(),
-                 "avatar": l.avatar, "color": l.color, "right": l.right, "choices": l.choices]
+                 "avatar": l.avatar, "color": l.color, "right": l.right]
             }
             page.call("yy.setBubbles(l)", ["l": lines])
         }

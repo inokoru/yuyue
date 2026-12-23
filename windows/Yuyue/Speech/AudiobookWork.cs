@@ -24,7 +24,7 @@ public sealed record AudiobookWorkStatus(
 /// <summary>
 /// 1:1 Windows implementation of <c>android/.../speech/AudiobookWork.kt</c> and <c>apple/Yuyue/Speech/AudiobookWork.swift</c>:
 /// drives Rust core's <see cref="YuyueCore.AudiobookNextTask"/> / <see cref="YuyueCore.AudiobookSubmit"/> pipeline
-/// (VAD -> MMS letter emissions -> forced sentence alignment) in the background on desktop Windows.
+/// (VAD -> Cohere Transcribe 2.0 word timestamps -> pause-snapped sentence alignment) in the background on desktop Windows.
 /// </summary>
 public sealed class AudiobookWork : IDisposable
 {
@@ -75,8 +75,8 @@ public sealed class AudiobookWork : IDisposable
     }
 
     /// <summary>
-    /// Starts (or reprioritizes) background forced alignment for <paramref name="recordingId"/>.
-    /// If <paramref name="autoDownloadModel"/> is true and <c>mms_fa.int8.onnx</c> is missing,
+    /// Starts (or reprioritizes) background alignment for <paramref name="recordingId"/>.
+    /// If <paramref name="autoDownloadModel"/> is true and Cohere Transcribe 2.0 is missing,
     /// downloads and verifies the model first with live progress reporting.
     /// </summary>
     public void Start(string recordingId, string? ebookId = null, double? focusSec = null, bool autoDownloadModel = false, bool trackAnalytics = true)
@@ -126,7 +126,7 @@ public sealed class AudiobookWork : IDisposable
                 if (_running.TryRemove(recordingId, out var doneCts))
                     doneCts.Dispose();
                 if (_running.IsEmpty)
-                    Aligner.Unload();
+                    CohereListener.Unload();
             }
         });
     }
@@ -139,14 +139,14 @@ public sealed class AudiobookWork : IDisposable
             cts.Dispose();
         }
         if (_running.IsEmpty)
-            Aligner.Unload();
+            CohereListener.Unload();
     }
 
     public void Dispose()
     {
         foreach (var kv in _running.ToArray())
             Stop(kv.Key);
-        Aligner.Unload();
+        CohereListener.Unload();
     }
 
     private void Publish(AudiobookWorkStatus status)
@@ -165,17 +165,18 @@ public sealed class AudiobookWork : IDisposable
             return;
         }
 
-        if (autoDownloadModel && !Aligner.IsInstalled(_dataDir))
+        if (autoDownloadModel && CohereListener.RuntimeAvailable() && CohereListener.ResolveInstalledModelPath(_dataDir) is null)
         {
-            Publish(new AudiobookWorkStatus(recordingId, AudiobookWorkPhase.DownloadingModel, 0, "正在下载听读对齐模型（约 303 MB）…"));
-            await Aligner.EnsureAsync(_dataDir, frac =>
+            var tierSpec = CohereListener.SpecFor(CohereListener.ActiveTier(_library ?? App.CurrentApp?.Library));
+            Publish(new AudiobookWorkStatus(recordingId, AudiobookWorkPhase.DownloadingModel, 0, $"正在下载 Cohere 2.0 离线识别模型（约 {tierSpec.TotalMb} MB）…"));
+            await CohereListener.EnsureAsync(_dataDir, frac =>
             {
                 Publish(new AudiobookWorkStatus(
                     recordingId,
                     AudiobookWorkPhase.DownloadingModel,
                     frac,
-                    $"正在下载听读对齐模型… {Math.Round(frac * 100)}%"));
-            }, ct);
+                    $"正在下载 Cohere 2.0 离线识别模型… {Math.Round(frac * 100)}%"));
+            }, ct, tierSpec.Tier);
         }
 
         string folder = WorkFolderOf(recordingId);
@@ -189,17 +190,11 @@ public sealed class AudiobookWork : IDisposable
                 string rawLang = "";
                 try { rawLang = _core.Book(pairedId).Summary.Language ?? ""; } catch { }
                 string primaryLang = CohereListener.NormalizeRequestLanguage(rawLang);
-                bool nonZhEn = primaryLang is not ("zh" or "en" or "auto");
-                bool cohereForLang = nonZhEn && ShouldUseCohereForLanguage(primaryLang);
-                bool modelInstalled = Aligner.IsInstalled(_dataDir);
-                bool useLettersCap = !cohereForLang;
-                bool canTranscribe = modelInstalled || cohereForLang;
+                bool cohereReady = ShouldUseCohereForLanguage(primaryLang);
 
                 _core.AudiobookSetCaps(new AudiobookCaps(
                     Vad: true,
-                    Transcribe: canTranscribe,
-                    Letters: useLettersCap,
-                    Align: modelInstalled,
+                    Transcribe: cohereReady,
                     WholeBookNow: true));
 
                 double? focus = _focus.TryGetValue(recordingId, out var fv) ? fv : null;
@@ -224,7 +219,7 @@ public sealed class AudiobookWork : IDisposable
                             recordingId,
                             AudiobookWorkPhase.Idle,
                             ComputeProgressFraction(curProg),
-                            modelInstalled ? "对齐暂告一段落" : "需要下载听读对齐模型（约 303 MB）后继续",
+                            cohereReady ? "对齐暂告一段落" : "需要下载 Cohere 2.0 离线识别模型后继续",
                             curProg));
                     }
                     break;
@@ -243,21 +238,15 @@ public sealed class AudiobookWork : IDisposable
                     case AudiobookTask.Transcribe trTask:
                         taskId = trTask.Id;
                         string taskLang = CohereListener.NormalizeRequestLanguage(trTask.Lang);
-                        bool useCohereForTask = taskLang is not ("zh" or "en" or "auto") && ShouldUseCohereForLanguage(taskLang);
-                        if (useCohereForTask)
+                        if (ShouldUseCohereForLanguage(taskLang))
                         {
                             usedCohere = true;
                             result = await RunCohereTranscribeAsync(recordingId, rec, folder, (int)trTask.File, trTask.Spans, taskLang, trTask.FileOffset, ct);
                         }
                         else
                         {
-                            result = await RunLettersAsync(recordingId, rec, folder, (int)trTask.File, trTask.Spans, trTask.FileOffset, ct);
+                            result = new AudiobookResult.Failed("请先下载 Cohere 2.0 离线识别模型后重试");
                         }
-                        break;
-
-                    case AudiobookTask.Align alTask:
-                        taskId = alTask.Id;
-                        result = await RunAlignAsync(recordingId, rec, folder, (int)alTask.File, alTask.From, alTask.To, alTask.Sentences, alTask.Lang, alTask.FileOffset, ct);
                         break;
 
                     default:
@@ -381,42 +370,6 @@ public sealed class AudiobookWork : IDisposable
         catch (Exception ex) { return new AudiobookResult.Failed(UserErrorFormatter.Format(ex, "有声书对齐未完成，请稍后重试")); }
     }
 
-    private async Task<AudiobookResult> RunLettersAsync(
-        string recordingId, AudioRecording rec, string folder, int fileIndex, AudioSpan[] spans, double offset, CancellationToken ct)
-    {
-        try
-        {
-            string emPath = await EnsureEmissionsFileAsync(recordingId, rec, folder, fileIndex, ct);
-            double fileSec = rec.Files[Math.Clamp(fileIndex, 0, rec.Files.Length - 1)].Seconds;
-            var allWords = new List<HeardWord>();
-            foreach (var sp in spans)
-            {
-                ct.ThrowIfCancellationRequested();
-                var w = _core.AudiobookHeardLettersSaved(emPath, fileSec, offset, sp.T0, sp.T1);
-                allWords.AddRange(w);
-            }
-            return new AudiobookResult.Transcribe(allWords.ToArray());
-        }
-        catch (OperationCanceledException) { throw; }
-        catch (Exception ex) { return new AudiobookResult.Failed(UserErrorFormatter.Format(ex, "有声书对齐未完成，请稍后重试")); }
-    }
-
-    private async Task<AudiobookResult> RunAlignAsync(
-        string recordingId, AudioRecording rec, string folder, int fileIndex, double from, double to, string[] sentences, string lang, double offset, CancellationToken ct)
-    {
-        try
-        {
-            string emPath = await EnsureEmissionsFileAsync(recordingId, rec, folder, fileIndex, ct);
-            double fileSec = rec.Files[Math.Clamp(fileIndex, 0, rec.Files.Length - 1)].Seconds;
-            var refined = _core.AudiobookAlignWindowSaved(sentences, lang, emPath, fileSec, offset, from, to);
-            return refined is not null
-                ? new AudiobookResult.Align(refined)
-                : new AudiobookResult.Failed("该音频轨尚未完成分析，请重新对齐");
-        }
-        catch (OperationCanceledException) { throw; }
-        catch (Exception ex) { return new AudiobookResult.Failed(UserErrorFormatter.Format(ex, "有声书对齐未完成，请稍后重试")); }
-    }
-
     private async Task<string> EnsureLevelsFileAsync(AudioRecording rec, string folder, int fileIndex, CancellationToken ct)
     {
         string path = Path.Combine(folder, $"levels-{fileIndex}.f32");
@@ -430,47 +383,6 @@ public sealed class AudiobookWork : IDisposable
         await File.WriteAllBytesAsync(part, MemoryMarshal.AsBytes(levels.AsSpan()).ToArray(), ct);
         if (File.Exists(path)) File.Delete(path);
         File.Move(part, path);
-        return path;
-    }
-
-    private async Task<string> EnsureEmissionsFileAsync(string recordingId, AudioRecording rec, string folder, int fileIndex, CancellationToken ct)
-    {
-        string path = Path.Combine(folder, $"emissions-{fileIndex}.f32");
-        long frameStrideBytes = 4L * Aligner.Letters;
-        if (File.Exists(path))
-        {
-            long len = new FileInfo(path).Length;
-            if (len > 0 && len % frameStrideBytes == 0) return path;
-        }
-
-        int safeIdx = Math.Clamp(fileIndex, 0, rec.Files.Length - 1);
-        var fileInfo = rec.Files[safeIdx];
-        Publish(new AudiobookWorkStatus(
-            recordingId,
-            AudiobookWorkPhase.DecodingAudio,
-            0.1,
-            $"正在解码音频（第 {safeIdx + 1} / {rec.Files.Length} 轨）…",
-            SafeProgress(recordingId)));
-
-        string pcmPath = await Aligner.EnsurePcm16kWavAsync(fileInfo.Path, folder, safeIdx, ct);
-
-        double totalSec = Math.Max(fileInfo.Seconds, 1.0);
-        Aligner.ComputeEmissionsToFile(
-            _dataDir,
-            pcmPath,
-            path,
-            doneSec =>
-            {
-                double f = Math.Clamp(doneSec / totalSec, 0.0, 1.0);
-                Publish(new AudiobookWorkStatus(
-                    recordingId,
-                    AudiobookWorkPhase.RunningAlignment,
-                    f,
-                    $"正在分析音频内容（第 {safeIdx + 1}/{rec.Files.Length} 轨 · {Math.Round(f * 100)}%）…",
-                    SafeProgress(recordingId)));
-            },
-            ct);
-
         return path;
     }
 
@@ -494,47 +406,122 @@ public sealed class AudiobookWork : IDisposable
     }
 
     /// <summary>
-    /// Fast re-alignment reusing already cached <c>emissions-*.f32</c> acoustic matrices via
-    /// <see cref="YuyueCore.AlignRecordingSaved"/> without re-running ONNX inference.
+    /// True when Cohere Transcribe 2.0 is installed locally and ready for whole-recording word-timestamp re-alignment.
     /// </summary>
-    public Alignment? RealignFromSavedEmissions(string recordingId)
-    {
-        AudioRecording rec;
-        try { rec = _core.AudioRecording(recordingId); }
-        catch { return null; }
-
-        string folder = WorkFolderOf(recordingId);
-        var saved = new List<SavedEmissions>(rec.Files.Length);
-        for (int i = 0; i < rec.Files.Length; i++)
-        {
-            string emPath = Path.Combine(folder, $"emissions-{i}.f32");
-            if (!File.Exists(emPath) || new FileInfo(emPath).Length == 0)
-                return null;
-            saved.Add(new SavedEmissions(emPath, rec.Files[i].Seconds));
-        }
-        if (saved.Count == 0) return null;
-
-        var alignment = _core.AlignRecordingSaved(recordingId, saved.ToArray());
-        SyncListeningGuide(recordingId);
-        return alignment;
-    }
-
-    public bool HasSavedEmissions(string recordingId)
+    public bool CanRealignWithCohere(string recordingId)
     {
         try
         {
             var rec = _core.AudioRecording(recordingId);
             if (rec.Files.Length == 0) return false;
-            string folder = Path.Combine(_dataDir, "audiobook-work", recordingId);
-            for (int i = 0; i < rec.Files.Length; i++)
-            {
-                string emPath = Path.Combine(folder, $"emissions-{i}.f32");
-                if (!File.Exists(emPath) || new FileInfo(emPath).Length == 0)
-                    return false;
-            }
-            return true;
+            return CohereListener.RuntimeAvailable() && CohereListener.ResolveInstalledModelPath(_dataDir) is not null;
         }
         catch { return false; }
+    }
+
+    /// <summary>
+    /// Re-aligns a paired recording against its e-book via Cohere Transcribe 2.0 word timestamps + VAD pauses
+    /// using <see cref="YuyueCore.AudiobookAlignWords"/>, preserving manual hand-adjusted timings.
+    /// </summary>
+    public async Task<Alignment?> RealignWithCohereAsync(string recordingId, CancellationToken ct = default)
+    {
+        AudioRecording rec;
+        try { rec = _core.AudioRecording(recordingId); }
+        catch { return null; }
+
+        string? pairedId = SafeProgress(recordingId)?.PairedWith;
+        if (string.IsNullOrEmpty(pairedId)) return null;
+
+        string rawLang = "";
+        try { rawLang = _core.Book(pairedId).Summary.Language ?? ""; } catch { }
+        string lang = CohereListener.NormalizeRequestLanguage(rawLang);
+        if (!ShouldUseCohereForLanguage(lang)) return null;
+
+        string folder = WorkFolderOf(recordingId);
+        var allWords = new List<HeardWord>();
+        var allPauses = new List<AudioSpan>();
+        double offset = 0.0;
+
+        try
+        {
+            for (int i = 0; i < rec.Files.Length; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                string wavPath = await Aligner.EnsurePcm16kWavAsync(rec.Files[i].Path, folder, i, ct);
+                if (!Aligner.TryReadWavInfo(wavPath, out var wavInfo) || wavInfo.SampleCount <= 0)
+                {
+                    offset += rec.Files[i].Seconds;
+                    continue;
+                }
+
+                string levelsPath = await EnsureLevelsFileAsync(rec, folder, i, ct);
+                int totalFrames = (int)(new FileInfo(levelsPath).Length / 4L);
+                if (totalFrames > 0)
+                {
+                    float[] levels = ReadFloatSlice(levelsPath, 0, totalFrames);
+                    AudioSpan[] speech = _core.AudiobookSpeech(levels, 0.03, offset);
+                    for (int k = 1; k < speech.Length; k++)
+                    {
+                        if (speech[k].T0 - speech[k - 1].T1 >= 0.15)
+                            allPauses.Add(new AudioSpan(speech[k - 1].T1, speech[k].T0));
+                    }
+                }
+
+                var words = await CohereListener.TranscribePcm16kWavAsync(
+                    _dataDir,
+                    wavPath,
+                    wavInfo,
+                    lang,
+                    globalOffsetSec: offset,
+                    cleanMode: false,
+                    vadSplit: true,
+                    onLocalSecondsDone: null,
+                    ct: ct);
+                if (words is { Length: > 0 })
+                    allWords.AddRange(words);
+
+                offset += rec.Files[i].Seconds;
+            }
+        }
+        finally
+        {
+            CohereListener.Unload();
+        }
+
+        if (allWords.Count == 0) return null;
+
+        var alignment = _core.AudiobookAlignWords(pairedId, allWords.ToArray(), allPauses.ToArray());
+        var existing = ReadSyncedListening(_core, recordingId);
+        var byHand = new Dictionary<(uint Section, uint Sentence), ListenSentence>();
+        if (existing is not null && string.Equals(existing.Book, pairedId, StringComparison.Ordinal))
+        {
+            foreach (var s in existing.Sentences)
+            {
+                if (s.Adjusted && s.Start >= 0.0)
+                    byHand[(s.Section, s.Sentence)] = s;
+            }
+        }
+
+        var rawSentences = alignment.Sentences
+            .Select(s => byHand.TryGetValue((s.Section, s.Sentence), out var hand)
+                ? hand
+                : new ListenSentence(s.Section, s.Sentence, s.Start, s.End, s.Heard, false))
+            .ToArray();
+        var sentences = ClampSentenceEnds(rawSentences);
+        var skip = _core.AudiobookSkipSettings(recordingId);
+        var listening = new Listening(
+            Recording: recordingId,
+            Book: pairedId,
+            Sentences: sentences,
+            Sections: alignment.Sections,
+            Intro: alignment.Intro,
+            Through: rec.Seconds,
+            IntroSkipped: skip.HeadTail,
+            MadeMs: DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            Took: null);
+        _core.SaveListening(listening);
+        TimingsChanged?.Invoke(recordingId);
+        return alignment;
     }
 
     /// <summary>

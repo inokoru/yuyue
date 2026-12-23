@@ -22,10 +22,12 @@ class CloudVoiceTest {
     @Test
     fun providerCatalogGroupsAndPaidFlagsMatchCurrentProviders() {
         val gridTiles = CloudVoice.Provider.entries.filter { it != CloudVoice.Provider.Local }
-        assertEquals(16, gridTiles.size)
-        assertEquals(6, gridTiles.count { it.group == CloudVoice.Group.Domestic })
-        assertEquals(6, gridTiles.count { it.group == CloudVoice.Group.Global })
+        assertEquals(18, gridTiles.size)
+        assertEquals(7, gridTiles.count { it.group == CloudVoice.Group.Domestic })
+        assertEquals(7, gridTiles.count { it.group == CloudVoice.Group.Global })
         assertEquals(4, gridTiles.count { it.group == CloudVoice.Group.Local })
+        assertTrue(CloudVoice.Provider.Moss.isPaidCloud)
+        assertTrue(CloudVoice.Provider.Gemini.isPaidCloud)
         assertTrue(CloudVoice.Provider.Local.isLocal)
         assertTrue(!CloudVoice.Provider.Local.isPaidCloud)
         assertTrue(CloudVoice.Provider.Edge.isFreeOnline)

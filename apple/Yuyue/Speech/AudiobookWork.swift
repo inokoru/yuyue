@@ -95,23 +95,15 @@ final class AudiobookWork {
             }
         }
         while !Task.isCancelled {
-            // Asked each time: the model may have come down meanwhile, the phone plugged in.
-            // With the alignment model here it does the hearing too, by its letters: measured on a
-            // reading with known times, its rough times are closer than the system transcriber's
-            // and its edges of talk outside the book exact. The transcriber (macOS 26 / iOS 26 on)
-            // starts the work while the model isn't here yet.
+            // Asked each time: Cohere 2.0 may have come down meanwhile, or the phone plugged in.
+            // All languages route through Cohere Transcribe 2.0 (word timestamps + VAD pause
+            // snapping), falling back to system SpeechTranscriber / SFSpeechRecognizer for
+            // Cantonese or when Cohere is not installed.
             let pairedID = (try? core.audiobookProgress(bookId: id))?.pairedWith ?? id
             let rawLang = (try? core.book(id: pairedID).summary.language) ?? ""
             let primaryLang = CohereListener.normalizeRequestLanguage(rawLang)
-            let nonZhEn = !["zh", "en", "auto"].contains(primaryLang)
-            let model = Aligner.installed(dataDir)
-            var letters = nonZhEn ? false : (model || !Transcriber.available)
-            #if DEBUG
-            // `-debugAudiobookLetters 1`: hear by the model's letters whatever's here.
-            if UserDefaults.standard.bool(forKey: "debugAudiobookLetters") { letters = true }
-            #endif
-            let canTranscribe = (Transcriber.available && !letters) || model || (nonZhEn && CohereListener.shouldUse(dataDir: dataDir, lang: primaryLang))
-            core.audiobookSetCaps(caps: AudiobookCaps(vad: true, transcribe: canTranscribe, letters: letters, align: model, wholeBookNow: Self.mayDoAll))
+            let canTranscribe = CohereListener.shouldUse(dataDir: dataDir, lang: primaryLang) || Transcriber.available
+            core.audiobookSetCaps(caps: AudiobookCaps(vad: true, transcribe: canTranscribe, wholeBookNow: Self.mayDoAll))
             guard let task = try? core.audiobookNextTask(bookId: id, focus: focus[id]) else { break }
             let taskID: String
             let result: AudiobookResult
@@ -121,21 +113,10 @@ final class AudiobookWork {
                 result = await Self.vad(core, url: Self.url(rec, file), from: from, to: to, offset: offset)
             case let .transcribe(tid, file, spans, lang, _, offset):
                 taskID = tid
-                let taskPrimary = CohereListener.normalizeRequestLanguage(lang)
-                let useLetters = letters && ["zh", "en", "auto"].contains(taskPrimary)
-                if useLetters {
-                    let cache = folder.appending(path: "emissions-\(file).f32")
-                    result = await Self.letters(core, dataDir, url: Self.url(rec, file), cache: cache, fileSeconds: rec.files[Int(file)].seconds, spans: spans, offset: offset)
-                } else {
-                    if CohereListener.shouldUse(dataDir: dataDir, lang: lang) {
-                        usedCohere = true
-                    }
-                    result = await Transcriber.words(url: Self.url(rec, file), spans: spans, lang: lang, offset: offset, dataDir: dataDir)
+                if CohereListener.shouldUse(dataDir: dataDir, lang: lang) {
+                    usedCohere = true
                 }
-            case let .align(tid, file, from, to, sentences, lang, offset):
-                taskID = tid
-                let cache = folder.appending(path: "emissions-\(file).f32")
-                result = await Self.align(core, dataDir, url: Self.url(rec, file), cache: cache, fileSeconds: rec.files[Int(file)].seconds, from: from, to: to, sentences: sentences, lang: lang, offset: offset)
+                result = await Transcriber.words(url: Self.url(rec, file), spans: spans, lang: lang, offset: offset, dataDir: dataDir)
             }
             let back = Task.isCancelled ? AudiobookResult.returned : result
             guard let progress = try? core.audiobookSubmit(bookId: id, taskId: taskID, result: back) else { break }
@@ -166,7 +147,6 @@ final class AudiobookWork {
         switch r {
         case let .vad(speech, _): "\(speech.count) speech"
         case let .transcribe(words): "\(words.count) words: \(words.prefix(24).map(\.text).joined())"
-        case let .align(sentences): "\(sentences.count) refined"
         case let .failed(reason): "failed \(reason)"
         case .returned: "returned"
         }
@@ -220,50 +200,6 @@ final class AudiobookWork {
             return .returned
         } catch {
             return .failed(reason: Library.backgroundErrorMessage(for: error, fallback: String(localized: "音频分析未完成，请稍后重试")))
-        }
-    }
-
-    // MARK: 精修
-
-    /// The model's letters over the window, from what 合成 saved for the whole file when it's
-    /// there, else run now; the core lays the sentences along them.
-    @concurrent nonisolated private static func align(_ core: YuyueCore, _ dataDir: URL, url: URL, cache: URL, fileSeconds: Double, from: Double, to: Double, sentences: [String], lang: String, offset: Double) async -> AudiobookResult {
-        do {
-            if let done = core.audiobookAlignWindowSaved(sentences: sentences, lang: lang, path: cache.path(percentEncoded: false), fileSeconds: fileSeconds, offset: offset, from: from, to: to) {
-                return .align(sentences: done)
-            }
-            let (a, b) = (max(0, from - offset), min(fileSeconds, to - offset))
-            guard b > a else { return .align(sentences: []) }
-            let out = try await Aligner.emissions(dataDir, file: url, from: a, to: b) { _ in }
-            return .align(sentences: core.audiobookAlignWindow(sentences: sentences, lang: lang, emissions: out.em, frames: UInt32(out.frames), seconds: out.seconds, from: a + offset))
-        } catch is CancellationError {
-            return .returned
-        } catch {
-            return .failed(reason: Library.backgroundErrorMessage(for: error, fallback: String(localized: "语音对齐未完成，请稍后重试")))
-        }
-    }
-
-    /// 听写 by the alignment model's letters (no system transcriber here).
-    @concurrent nonisolated private static func letters(_ core: YuyueCore, _ dataDir: URL, url: URL, cache: URL, fileSeconds: Double, spans: [AudioSpan], offset: Double) async -> AudiobookResult {
-        do {
-            var words: [HeardWord] = []
-            let saved = FileManager.default.fileExists(atPath: cache.path(percentEncoded: false))
-            for span in spans {
-                try Task.checkCancellation()
-                if saved {
-                    words += core.audiobookHeardLettersSaved(path: cache.path(percentEncoded: false), fileSeconds: fileSeconds, offset: offset, from: span.t0, to: span.t1)
-                } else {
-                    let (a, b) = (max(0, span.t0 - offset), min(fileSeconds, span.t1 - offset))
-                    guard b > a else { continue }
-                    let out = try await Aligner.emissions(dataDir, file: url, from: a, to: b) { _ in }
-                    words += core.audiobookHeardLetters(emissions: out.em, frames: UInt32(out.frames), seconds: out.seconds, from: a + offset)
-                }
-            }
-            return .transcribe(words: words)
-        } catch is CancellationError {
-            return .returned
-        } catch {
-            return .failed(reason: Library.backgroundErrorMessage(for: error, fallback: String(localized: "语音识别未完成，请稍后重试")))
         }
     }
 }

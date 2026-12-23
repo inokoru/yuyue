@@ -62,7 +62,6 @@ import app.yuyue.speech.ClonedVoice
 import app.yuyue.speech.ClonedVoices
 import app.yuyue.speech.CloudVoice
 import app.yuyue.speech.Listener
-import app.yuyue.speech.LiveVoiceModel
 import app.yuyue.speech.SystemVoice
 import app.yuyue.speech.Voices
 import app.yuyue.t
@@ -112,7 +111,6 @@ fun ClonedCardDetailPanel(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val liveState = LiveVoiceModel.state
     var card by remember { mutableStateOf<VoiceCard?>(null) }
     var alsoEleven by remember { mutableStateOf(false) }
     var busyEleven by remember { mutableStateOf(false) }
@@ -134,12 +132,6 @@ fun ClonedCardDetailPanel(
     }
 
     DisposableEffect(Unit) { onDispose { stopStylePreview() } }
-
-    LaunchedEffect(Unit) {
-        if (!LiveVoiceModel.canRun(dataDir) && !LiveVoiceModel.deviceUnsupported) {
-            LiveVoiceModel.onFirstListen(context, core, dataDir)
-        }
-    }
 
     LaunchedEffect(cardId, tick) {
         card = withContext(Dispatchers.IO) { core.cardFind(null, cardId) }
@@ -185,11 +177,7 @@ fun ClonedCardDetailPanel(
         previewJob = scope.launch {
             try {
                 val sp = withContext(Dispatchers.IO) {
-                    if (LiveVoiceModel.canRun(dataDir)) {
-                        CardVoice(currentCard).render(previewText, language, style)
-                    } else {
-                        core.cardClipPath(null, currentCard.id, style)?.let { SystemVoice.Engine.wav(File(it)) }
-                    }
+                    core.cardClipPath(null, currentCard.id, style)?.let { SystemVoice.Engine.wav(File(it)) }
                 }
                 if (previewingStyle != style) return@launch
                 if (sp != null) {
@@ -258,12 +246,6 @@ fun ClonedCardDetailPanel(
 
     errorMsg?.let {
         YYNote(it, YY.c.danger)
-    }
-
-    if (LiveVoiceModel.deviceUnsupported && !alsoEleven) {
-        YYNote(t("当前设备内存不足 6 GB，暂不支持使用本机克隆声音朗读"), YY.c.t3)
-    } else if (!LiveVoiceModel.canRun(dataDir) && !alsoEleven && liveState !is LiveVoiceModel.State.Unsupported) {
-        PrepareLiveVoiceRow(core, dataDir, Modifier.padding(bottom = 8.dp))
     }
 
     // Six acting tones

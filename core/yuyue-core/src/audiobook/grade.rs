@@ -90,7 +90,7 @@ pub fn grade(coarse: &[SentCoarse], refined: &[Option<(Refined, bool)>], sounds:
         .enumerate()
         .map(|(i, c)| {
             let (t0, t1, z, moved, snapped, fine) = match refined.get(i).and_then(|r| r.as_ref()) {
-                Some((r, snapped)) if r.score.is_nan() => (r.t0, r.t1, -1.0, 0.0, *snapped, false),
+                Some((r, snapped)) if r.score.is_nan() => (r.t0, r.t1, 0.0, 0.0, *snapped, false),
                 // Heard well (the model's own odds at least even) isn't held against a sentence
                 // for being below the book's average: a steady reader makes the spread narrow.
                 Some((r, snapped)) => (r.t0, r.t1, if r.score.exp() >= crate::align::UNSURE_BELOW { ((r.score - mean) / sd).max(0.0) } else { (r.score - mean) / sd }, if c.class == Class::Weak { 0.0 } else { (r.t0 - c.t0).abs() }, *snapped, true),

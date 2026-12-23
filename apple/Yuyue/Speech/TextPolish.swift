@@ -13,7 +13,7 @@ enum TextPolish {
 
     /// Runs every request of `book` (a 文字版), `progress` told after each: (done, of).
     static func run(core: YuyueCore, book: String, progress: @escaping @MainActor (Int, Int) -> Void, fixedSoFar: (@MainActor (Int) -> Void)? = nil) async throws -> Outcome {
-        guard let config = await MainActor.run(body: { DramaWork.config }) else { throw CompanionError.notReady }
+        guard let config = await MainActor.run(body: { CastScriptWorker.llmConfig }) else { throw CompanionError.notReady }
         let asks = try await polishAsks(core, book: book)
         var out = Outcome()
         for (i, ask) in asks.enumerated() {

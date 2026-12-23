@@ -21,7 +21,7 @@
 //! 10. `rules` script-only vs general HTML equivalence (phrase-split `<em>皇</em>后`, numeric
 //!     entities `&#x7D05;`, quoted `title="a > b"`).
 //! 11. `normalize` SVG sanitizer blocking `<svg><style>`, `<svg><script>`, `<svg><a>` JS links.
-//! 12. `forced::letters` & `forced::align` panic-freedom & non-inverted intervals.
+//! 12. `audiobook::refine::sentence_unit_times` panic-freedom, monotonicity & bounds.
 //! 13. `words::word_counts` order-independence & agreement with `book_word_count`.
 //! 14. `changelog::compare_versions` strict weak order, SemVer pre-release `<` final, big ints.
 //! 15. `txtlayout` mark carry-over never inverting ranges; `snapshot` `replace = true` clearing
@@ -44,7 +44,8 @@ use yuyue_core::companion::span::{
 use yuyue_core::document::Paging;
 use yuyue_core::dom::{parse_markup, to_html};
 use yuyue_core::drama::spans::{segments as drama_segments, split as drama_split, split_unquoted};
-use yuyue_core::forced;
+use yuyue_core::audiobook::anchor::HeardWord;
+use yuyue_core::audiobook::refine::sentence_unit_times;
 use yuyue_core::m4b;
 use yuyue_core::mobi;
 use yuyue_core::normalize::{Context, Link, normalize};
@@ -59,7 +60,8 @@ use yuyue_core::{
     CompanionCapability, CompanionScope, CompanionToolStatus, CompanionTurnRequest, PageGeometry,
     Position, YuyueCore,
 };
-use yuyue_mix::{Bus, Controls, Filter, Item, Mixer, wav};
+use yuyue_core::cast::UtteranceKind;
+use yuyue_core::cast::audio::{polish_pcm, polish_pcm_for_utterance};
 
 static COUNTER: AtomicU64 = AtomicU64::new(1);
 
@@ -329,21 +331,29 @@ proptest! {
         }
     }
 
-    // 6. forced::letters & forced::align never panic on arbitrary text (incl. long Roman C's).
+    // 6. audiobook::refine::sentence_unit_times never panics and yields bounded monotonic timestamps.
     #[test]
-    fn prop_forced_letters_and_align_never_panic(
-        text in "(Chapter |chapter )?[IVXLCivxlc]{0,25}[a-zA-Z0-9 甲乙丙。？！.,'’]{0,40}",
+    fn prop_audiobook_sentence_unit_times_monotonic_and_bounded(
+        text in "(Chapter |chapter )?[IVXLCivxlc]{0,12}[a-zA-Z0-9 甲乙丙。？！.,'’]{0,40}",
         chinese in any::<bool>(),
-        seconds in prop_oneof![Just(-5.0f64), Just(0.0f64), Just(0.001f64), Just(10.0f64), Just(10000.0f64)],
+        t0 in -5.0f64..1000.0,
+        dur in -2.0f64..30.0,
     ) {
-        let _ = forced::letters(&text, chinese);
-        let book = vec![(0u32, vec![text])];
-        let frames = 10usize;
-        let em = vec![-1.0f32; frames * forced::LETTERS.len()];
-        let al = forced::align(&book, chinese, &em, frames, seconds);
-        for st in &al.sentences {
-            if st.start >= 0.0 {
-                prop_assert!(st.end >= st.start, "inverted interval: {:?}", st);
+        let t1 = t0 + dur;
+        let words = vec![
+            HeardWord { text: "甲".into(), t0: t0 + 0.1, t1: t0 + 0.3 },
+            HeardWord { text: "chapter".into(), t0: t0 + 0.4, t1: t0 + 0.8 },
+        ];
+        let units = sentence_unit_times(&text, chinese, &words, t0, t1);
+        if dur <= 0.0 {
+            prop_assert!(units.is_empty());
+        } else {
+            for &(_, s) in &units {
+                prop_assert!(s >= t0 && s <= t1, "unit timestamp out of bounds: {s} not in [{t0}, {t1}]");
+            }
+            for w in units.windows(2) {
+                prop_assert!(w[0].0 < w[1].0, "char offsets not strictly increasing: {units:?}");
+                prop_assert!(w[0].1 <= w[1].1, "timestamps not monotonic: {units:?}");
             }
         }
     }
@@ -404,40 +414,22 @@ proptest! {
         }
     }
 
-    // 9. yuyue-mix Mixer always outputs finite samples within [-ceiling, ceiling] & render_all is idempotent.
+    // 9. cast::audio::polish_pcm & inner-thought EQ always output finite bounded samples.
     #[test]
-    fn prop_mixer_finite_within_ceiling_and_idempotent(
-        gain_db in prop_oneof![Just(f32::NAN), Just(f32::INFINITY), Just(-200.0f32), Just(0.0f32), Just(1000.0f32), -60.0f32..80.0f32],
-        pan in prop_oneof![Just(f32::NAN), -2.0f32..2.0f32],
-        reverb_send in prop_oneof![Just(f32::NAN), Just(f32::INFINITY), -1.0f32..5.0f32],
-        cutoff in prop_oneof![Just(f32::NAN), Just(0.0f32), Just(400.0f32), Just(24000.0f32), Just(36000.0f32)],
-        sample_val in prop_oneof![Just(0.0f32), Just(0.5f32), Just(f32::NAN), Just(f32::INFINITY), Just(-2.0f32)],
+    fn prop_cast_audio_polish_and_inner_thought_finite_and_bounded(
+        sample_val in prop_oneof![Just(0.0f32), Just(0.5f32), Just(f32::NAN), Just(f32::INFINITY), Just(-2.0f32), -5.0f32..5.0f32],
+        pause_ms in 0u32..800u32,
     ) {
-        let item = Item {
-            bus: Bus::Voice,
-            samples: Arc::new(vec![sample_val; 128]),
-            stereo: false,
-            at: 0.0,
-            len: Some(0.01),
-            looped: false,
-            gain_db,
-            pan,
-            reverb_send,
-            filter: Filter::LowPass(cutoff),
-            fade_in: 0.002,
-            fade_out: 0.002,
-        };
-        let mut mixer = Mixer::new(vec![item], "hall", Arc::new(Controls::default()));
-        let ceiling = mixer.ceiling;
-        let out1 = mixer.render_all();
-        let out2 = mixer.render_all();
-        prop_assert_eq!(&out1, &out2, "render_all must be idempotent");
-        for &s in &out1 {
-            prop_assert!(s.is_finite(), "non-finite mixer output: {}", s);
-            prop_assert!(s.abs() <= ceiling + 1e-6, "output {} exceeded ceiling {}", s, ceiling);
+        let samples = vec![sample_val; 512];
+        let out = polish_pcm(&samples, 24_000, pause_ms);
+        for &s in &out.samples {
+            prop_assert!(s.is_finite(), "non-finite polished sample: {}", s);
+            prop_assert!(s.abs() <= 0.90, "polished sample {} exceeded ceiling", s);
         }
-        let bytes = wav(&out1[..out1.len().min(64)]);
-        prop_assert!(bytes.starts_with(b"RIFF"));
+        let thought = polish_pcm_for_utterance(&samples, 24_000, pause_ms, UtteranceKind::InnerThought);
+        for &v in &thought.samples {
+            prop_assert!(v.is_finite() && v.abs() <= 0.90, "bad inner-thought sample: {}", v);
+        }
     }
 }
 
@@ -757,10 +749,10 @@ fn counterexample_companion_cjk_search_returns_canonical_span_and_forward_skips_
     assert_eq!(compare_versions("1.0.0-beta".into(), "1.0.0".into()), -1);
     assert_eq!(compare_versions("1.0.0".into(), "1.0.0-beta".into()), 1);
     assert_eq!(compare_versions("18446744073709551616".into(), "1".into()), 1);
-    // And forced::letters on "Chapter CCCCCCCCCCCCCCCCCCCC" must not panic!
-    let _ = forced::letters("Chapter CCCCCCCCCCCCCCCCCCCC", false);
-    assert_eq!(forced::letters("chapter civil", false), forced::letters("chapter civil", false));
-    assert!(!forced::letters("chapter civil", false).is_empty());
+    // And sentence_unit_times handles arbitrary punctuation/Roman text monotonically without panic.
+    let units = sentence_unit_times("Chapter CCCCCCCCCCCCCCCCCCCC civil", false, &[], 1.0, 5.0);
+    assert_eq!(units.len(), 3);
+    assert!(units.windows(2).all(|w| w[0].1 <= w[1].1));
 
     // Position unused warning suppression
     let _ = Position { section: 0, sentence: 0 };

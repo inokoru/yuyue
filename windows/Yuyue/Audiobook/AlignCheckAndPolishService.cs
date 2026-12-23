@@ -1324,43 +1324,6 @@ public sealed class RecordingShareServer : IDisposable
     {
         try
         {
-            if (path == "/card")
-            {
-                string json = _library.Core.CardsPackBookJson(bookId);
-                return (200, "application/json", Encoding.UTF8.GetBytes(string.IsNullOrEmpty(json) ? "[]" : json));
-            }
-            if (path == "/drama")
-            {
-                string? manifest = _library.Core.DramaClipManifest(bookId);
-                if (string.IsNullOrEmpty(manifest)) return (404, "application/json", []);
-                // 1:1 RecordingShare.swift:80 — only expose keys whose rendered files actually exist on disk
-                var keys = _library.Core.DramaManifestKeys(manifest)
-                    .Where(k => DramaSynthService.IsClipMade(_library.DataDir, bookId, k))
-                    .ToArray();
-                var payload = JsonSerializer.SerializeToUtf8Bytes(new { manifest, keys });
-                return (200, "application/json", payload);
-            }
-            if (path == "/want")
-            {
-                uint sec = query.TryGetValue("section", out var ss) && uint.TryParse(ss, out var sv) ? sv : 0u;
-                DramaSynthService.EnqueuePhoneWant(_library, bookId, sec);
-                return (200, "application/json", "{\"ok\":true}"u8.ToArray());
-            }
-            if (path == "/clip")
-            {
-                if (!query.TryGetValue("key", out var key) || string.IsNullOrEmpty(key) || !key.All(char.IsLetterOrDigit))
-                    return (404, "application/json", []);
-                string clipPath = DramaSynthService.ClipPath(_library.DataDir, bookId, key);
-                if (!File.Exists(clipPath)) return (404, "application/json", []);
-                byte[] wav = File.ReadAllBytes(clipPath);
-                var (samples, rate) = SpeakerPrintService.DecodeWavToMonoFloat(wav);
-                if (samples.Length == 0) return (404, "application/json", []);
-                // Resample to 48 kHz mono float32 little-endian (1:1 RecordingShare.swift:89-93)
-                float[] out48 = rate == 48_000 ? samples : ResampleFloat(samples, rate, 48_000);
-                byte[] rawFloat = MemoryMarshal.AsBytes(out48.AsSpan()).ToArray();
-                return (200, "application/octet-stream", rawFloat);
-            }
-
             var rec = _library.Core.AudioRecording(bookId);
             string ResolveRecFile(string rawPath) =>
                 Path.IsPathRooted(rawPath) ? rawPath : Path.Combine(_library.DataDir, rawPath);

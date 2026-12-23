@@ -102,9 +102,9 @@ struct WalkthroughRegressionTests {
         try writeBytes("books/active1/original.epub", count: 8_192)
         try writeBytes("books/deleted1/original.epub", count: 4_096)
         try writeBytes("audiobooks/rec1/part1.m4a", count: 16_384)
-        try writeBytes("models/\(Aligner.file)/weights.bin", count: 32_768)
-        try writeBytes("models/\(LiveVoiceModel.modelFolderName)/encoder.int8.onnx", count: 65_536)
-        try writeBytes("models/\(LiveVoiceModel.packFolderName)/voices.json", count: 4_096)
+        try writeBytes("models/\(AsrModelTier.nano.fileName)", count: 32_768)
+        try writeBytes("models/\(KokoroModel.folderName)/kokoro-v1.1-zh.onnx", count: 65_536)
+        try writeBytes("models/\(KokoroModel.folderName)/voices-v1.1-zh.bin", count: 4_096)
         try writeBytes("fonts/LXGWWenKai.ttf", count: 12_288)
         try writeBytes("library.db", count: 4_096)
 
@@ -112,17 +112,17 @@ struct WalkthroughRegressionTests {
         #expect(usage.bookBytes > 0)
         #expect(usage.deletedBytes > 0)
         #expect(usage.audioBytes > 0)
-        #expect(usage.alignerBytes > 0)
-        #expect(usage.voiceModelBytes > usage.alignerBytes)
+        #expect(usage.cohereBytes > 0)
+        #expect(usage.voiceModelBytes > usage.cohereBytes)
         #expect(usage.fontBytes > 0)
         // Voice models must NOT be lumped into "other"
         #expect(usage.otherBytes < usage.voiceModelBytes)
 
-        // Removing the aligner must preserve live voice models and packs
-        StorageUsage.removeAligner(in: root)
-        let afterAligner = await StorageUsage.measure(dir: root, active: ["active1": "红楼梦"])
-        #expect(afterAligner.alignerBytes == 0)
-        #expect(afterAligner.voiceModelBytes == usage.voiceModelBytes)
+        // Removing Cohere ASR models must preserve voice models
+        StorageUsage.removeCohere(in: root)
+        let afterCohere = await StorageUsage.measure(dir: root, active: ["active1": "红楼梦"])
+        #expect(afterCohere.cohereBytes == 0)
+        #expect(afterCohere.voiceModelBytes == usage.voiceModelBytes)
 
         // Removing voice models leaves books and audiobooks intact
         StorageUsage.removeVoiceModels(in: root)

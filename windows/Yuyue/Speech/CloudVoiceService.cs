@@ -25,11 +25,13 @@ public enum CloudTtsProvider
     Free,
     Volcengine,
     Xiaomi,
+    Moss,
     SiliconFlow,
     DashScope,
     MiniMax,
     // Global
     Fish,
+    Gemini,
     Azure,
     OpenAi,
     ElevenLabs,
@@ -69,10 +71,12 @@ public sealed record CloudVoiceEntry(
         CloudTtsProvider.Free => "free",
         CloudTtsProvider.Volcengine => "volcengine",
         CloudTtsProvider.Xiaomi => "xiaomi",
+        CloudTtsProvider.Moss => "moss",
         CloudTtsProvider.SiliconFlow => "siliconflow",
         CloudTtsProvider.DashScope => "dashscope",
         CloudTtsProvider.MiniMax => "minimax",
         CloudTtsProvider.Fish => "fish",
+        CloudTtsProvider.Gemini => "gemini",
         CloudTtsProvider.Azure => "azure",
         CloudTtsProvider.OpenAi => "openai",
         CloudTtsProvider.ElevenLabs => "elevenlabs",
@@ -93,7 +97,9 @@ public sealed record CloudVoiceEntry(
             case "free": provider = CloudTtsProvider.Free; return true;
             case "volcengine": provider = CloudTtsProvider.Volcengine; return true;
             case "fish": provider = CloudTtsProvider.Fish; return true;
+            case "gemini": provider = CloudTtsProvider.Gemini; return true;
             case "xiaomi": provider = CloudTtsProvider.Xiaomi; return true;
+            case "moss": provider = CloudTtsProvider.Moss; return true;
             case "siliconflow": provider = CloudTtsProvider.SiliconFlow; return true;
             case "dashscope": provider = CloudTtsProvider.DashScope; return true;
             case "minimax": provider = CloudTtsProvider.MiniMax; return true;
@@ -117,12 +123,114 @@ public sealed record CloudVoiceActing(
     string Tail = "",
     string? Style = null,
     double Degree = 1.0,
-    string? Emotion = null)
+    string? Emotion = null,
+    string Direction = "",
+    string? PrevContext = null)
 {
-    public bool IsFlat => string.IsNullOrEmpty(Instruction) && string.IsNullOrEmpty(Head) && string.IsNullOrEmpty(Tail) && string.IsNullOrEmpty(Style) && string.IsNullOrEmpty(Emotion);
-    public string CacheKeyPart => string.IsNullOrEmpty(Emotion)
-        ? $"{Instruction}|{Head}|{Tail}|{Style ?? ""}|{Degree:0.0}"
-        : $"{Instruction}|{Head}|{Tail}|{Style ?? ""}|{Degree:0.0}|{Emotion}";
+    public bool IsFlat =>
+        string.IsNullOrEmpty(Instruction) &&
+        string.IsNullOrEmpty(Head) &&
+        string.IsNullOrEmpty(Tail) &&
+        string.IsNullOrEmpty(Style) &&
+        string.IsNullOrEmpty(Emotion) &&
+        string.IsNullOrEmpty(Direction);
+
+    public string CacheKeyPart =>
+        $"{Instruction}|{Head}|{Tail}|{Style ?? ""}|{Degree:0.0}|{Emotion ?? ""}|{Direction}";
+
+    /// <summary>
+    /// Converts structured + natural-language fields from <see cref="CastPlaySegment"/> into
+    /// provider-ready acting cues strictly from structured fields (no keyword guessing on prose).
+    /// </summary>
+    public static CloudVoiceActing? FromSegment(CastPlaySegment seg)
+    {
+        string dir = (seg.Direction ?? "").Trim();
+        string persona = (seg.VoicePersona ?? "").Trim();
+        if (string.IsNullOrEmpty(dir) &&
+            seg.Mood == CastMood.Neutral &&
+            seg.UtteranceKind == UtteranceKind.Dialogue &&
+            string.IsNullOrEmpty(persona))
+        {
+            return null;
+        }
+
+        var instParts = new List<string>(3);
+        if (!string.IsNullOrEmpty(persona)) instParts.Add($"声线特征：{persona}");
+        if (seg.UtteranceKind == UtteranceKind.InnerThought)
+            instParts.Add("内心独白，轻声贴耳");
+        else if (seg.UtteranceKind == UtteranceKind.SystemAnnounce)
+            instParts.Add("平稳清晰的播报口吻");
+        if (!string.IsNullOrEmpty(dir))
+            instParts.Add($"演播要求：{dir}");
+        else if (seg.Mood != CastMood.Neutral)
+            instParts.Add($"情绪：{MoodLabel(seg.Mood)}");
+
+        string? emotion = seg.Mood switch
+        {
+            CastMood.Happy => "happy",
+            CastMood.Angry or CastMood.Shout => "angry",
+            CastMood.Sad => "sad",
+            CastMood.Tense => "fearful",
+            CastMood.Calm or CastMood.Warm or CastMood.Soft or CastMood.Whisper or CastMood.Tender => "calm",
+            CastMood.Mocking => "disgusted",
+            _ => null,
+        };
+
+        string? azureStyle = seg.Mood switch
+        {
+            CastMood.Happy => "cheerful",
+            CastMood.Angry => "angry",
+            CastMood.Sad => "sad",
+            CastMood.Tense => "fearful",
+            CastMood.Soft or CastMood.Tender => "gentle",
+            CastMood.Whisper => "whispering",
+            CastMood.Shout => "shouting",
+            CastMood.Calm => "calm",
+            CastMood.Warm => "affectionate",
+            CastMood.Mocking => "disgruntled",
+            _ => seg.UtteranceKind == UtteranceKind.InnerThought ? "whispering" : null,
+        };
+
+        string head = seg.Mood switch
+        {
+            CastMood.Whisper => "[whispering] ",
+            CastMood.Soft or CastMood.Tender => "[softly] ",
+            CastMood.Happy => "[cheerfully] ",
+            CastMood.Sad => "[sadly] ",
+            CastMood.Angry => "[angrily] ",
+            CastMood.Shout => "[shouting] ",
+            CastMood.Tense => "[nervously] ",
+            CastMood.Mocking => "[sarcastically] ",
+            _ => seg.UtteranceKind == UtteranceKind.InnerThought ? "[softly] " : "",
+        };
+
+        var acting = new CloudVoiceActing(
+            Instruction: string.Join("；", instParts),
+            Head: head,
+            Tail: "",
+            Style: azureStyle,
+            Degree: seg.Mood is CastMood.Shout or CastMood.Angry ? 1.3 : 1.0,
+            Emotion: emotion,
+            Direction: dir,
+            PrevContext: string.IsNullOrWhiteSpace(seg.PrevContext) ? null : seg.PrevContext.Trim());
+        return acting.IsFlat ? null : acting;
+    }
+
+    private static string MoodLabel(CastMood mood) => mood switch
+    {
+        CastMood.Calm => "沉着平静",
+        CastMood.Warm => "温和亲切",
+        CastMood.Happy => "愉悦带笑",
+        CastMood.Angry => "克制怒意",
+        CastMood.Sad => "低落哀伤",
+        CastMood.Tense => "紧张急促",
+        CastMood.Soft => "轻声柔和",
+        CastMood.Whisper => "压低耳语",
+        CastMood.Shout => "高声急呼",
+        CastMood.Mocking => "讥讽冷笑",
+        CastMood.Tender => "温柔深情",
+        _ => "自然平静",
+    };
 }
 
 /// <summary>
@@ -522,10 +630,12 @@ public sealed class CloudVoiceService
         CloudTtsProvider.Free,
         CloudTtsProvider.Volcengine,
         CloudTtsProvider.Xiaomi,
+        CloudTtsProvider.Moss,
         CloudTtsProvider.SiliconFlow,
         CloudTtsProvider.DashScope,
         CloudTtsProvider.MiniMax,
         CloudTtsProvider.Fish,
+        CloudTtsProvider.Gemini,
         CloudTtsProvider.Azure,
         CloudTtsProvider.OpenAi,
         CloudTtsProvider.ElevenLabs,
@@ -539,8 +649,8 @@ public sealed class CloudVoiceService
 
     public static CloudProviderGroup ProviderGroup(CloudTtsProvider p) => p switch
     {
-        CloudTtsProvider.Free or CloudTtsProvider.Volcengine or CloudTtsProvider.Xiaomi or CloudTtsProvider.SiliconFlow or CloudTtsProvider.DashScope or CloudTtsProvider.MiniMax => CloudProviderGroup.Domestic,
-        CloudTtsProvider.Edge or CloudTtsProvider.Fish or CloudTtsProvider.Azure or CloudTtsProvider.OpenAi or CloudTtsProvider.ElevenLabs or CloudTtsProvider.Deepgram => CloudProviderGroup.Global,
+        CloudTtsProvider.Free or CloudTtsProvider.Volcengine or CloudTtsProvider.Xiaomi or CloudTtsProvider.Moss or CloudTtsProvider.SiliconFlow or CloudTtsProvider.DashScope or CloudTtsProvider.MiniMax => CloudProviderGroup.Domestic,
+        CloudTtsProvider.Edge or CloudTtsProvider.Fish or CloudTtsProvider.Gemini or CloudTtsProvider.Azure or CloudTtsProvider.OpenAi or CloudTtsProvider.ElevenLabs or CloudTtsProvider.Deepgram => CloudProviderGroup.Global,
         _ => CloudProviderGroup.Local,
     };
 
@@ -555,7 +665,9 @@ public sealed class CloudVoiceService
         CloudTtsProvider.Free => "百度在线语音",
         CloudTtsProvider.Volcengine => "火山引擎（豆包）",
         CloudTtsProvider.Fish => "Fish Audio",
+        CloudTtsProvider.Gemini => "Google Gemini",
         CloudTtsProvider.Xiaomi => "小米 MiMo",
+        CloudTtsProvider.Moss => "MOSS-TTS",
         CloudTtsProvider.SiliconFlow => "硅基流动",
         CloudTtsProvider.DashScope => "阿里云百炼",
         CloudTtsProvider.MiniMax => "MiniMax",
@@ -579,6 +691,7 @@ public sealed class CloudVoiceService
     {
         CloudTtsProvider.Edge or CloudTtsProvider.Free => "免密钥",
         CloudTtsProvider.Xiaomi => "限时免费",
+        CloudTtsProvider.Moss => "高性价比",
         CloudTtsProvider.Volcengine or CloudTtsProvider.Fish or CloudTtsProvider.Azure or CloudTtsProvider.Deepgram => "含免费额度",
         CloudTtsProvider.VoiceStudio or CloudTtsProvider.Voicebox or CloudTtsProvider.MlxAudio or CloudTtsProvider.Speaches => "本机开源",
         _ => null,
@@ -589,7 +702,8 @@ public sealed class CloudVoiceService
         CloudTtsProvider.Edge or CloudTtsProvider.Free => "免填密钥",
         CloudTtsProvider.Volcengine => "AppID|Access Token 或单独填写 Access Token",
         CloudTtsProvider.Fish => "Fish Audio API 密钥",
-        CloudTtsProvider.Xiaomi or CloudTtsProvider.SiliconFlow or CloudTtsProvider.DashScope or CloudTtsProvider.OpenAi => "sk-…",
+        CloudTtsProvider.Gemini => "AIza…",
+        CloudTtsProvider.Xiaomi or CloudTtsProvider.Moss or CloudTtsProvider.SiliconFlow or CloudTtsProvider.DashScope or CloudTtsProvider.OpenAi => "sk-…",
         CloudTtsProvider.MiniMax => "eyJ…",
         CloudTtsProvider.Azure => "资源的密钥 1",
         CloudTtsProvider.ElevenLabs => "sk_…",
@@ -601,12 +715,14 @@ public sealed class CloudVoiceService
     {
         CloudTtsProvider.Edge => "免注册、免填密钥，直连微软 Edge 自然神经语音（晓晓、云希、Ava 等），已朗读句子自动缓存在本机。",
         CloudTtsProvider.Free => "免注册、免填密钥，直连百度翻译公共语音接口，已朗读句子自动缓存在本机；高频朗读建议下载本机离线语音。",
-        CloudTtsProvider.Volcengine => "火山引擎语音合成（豆包大模型音色），在控制台新建应用获取 AppID 与 Access Token。",
-        CloudTtsProvider.Fish => "在 fish.audio 控制台新建 API 密钥，默认使用最新 S3 Pro 引擎（可切 Drama 3 / S2.1 Pro 等），自动拉取自建音色、社区声音库与最新模型。",
-        CloudTtsProvider.Xiaomi => "在 platform.xiaomimimo.com 控制台新建 API 密钥，支持自然语言语气控制。",
+        CloudTtsProvider.Volcengine => "火山引擎语音合成（豆包 Seed TTS 2.0/3.0），在控制台新建应用获取 AppID 与 Access Token，支持情绪演播。",
+        CloudTtsProvider.Fish => "在 fish.audio 控制台新建 API 密钥，默认使用最新 S3 Pro 引擎（可切 Drama 3 / S2.1 Pro 等），支持演播提示词与社区声音库。",
+        CloudTtsProvider.Gemini => "在 aistudio.google.com 获取 Gemini API 密钥（可一键复用书伴密钥），支持自然语言导演控情与精准中英多音字。",
+        CloudTtsProvider.Xiaomi => "在 platform.xiaomimimo.com 控制台新建 API 密钥，当前限时免费，支持自然语言导演语气控制。",
+        CloudTtsProvider.Moss => "在 studio.mosi.cn 控制台获取 API 密钥，MOSS-TTS-2.0-Pro 支持原生 48 kHz 高保真音质与自然语言演播指令。",
         CloudTtsProvider.SiliconFlow => "cloud.siliconflow.cn › API 密钥新建。内置 CosyVoice2 音色并支持控制台克隆音色。",
-        CloudTtsProvider.DashScope => "在阿里云百炼控制台获取 API 密钥，千问3-TTS 按字计费，新开通含免费体验包。",
-        CloudTtsProvider.MiniMax => "platform.minimaxi.com › 接口密钥新建。支持高拟真呼吸感与情绪朗读。",
+        CloudTtsProvider.DashScope => "在阿里云百炼控制台获取 API 密钥，千问3-TTS 按字计费（约 0.1 元/千字），支持语气指令，新开通含免费体验包。",
+        CloudTtsProvider.MiniMax => "platform.minimaxi.com › 接口密钥新建。默认使用 Speech-2.8-HD，支持高拟真呼吸感、情绪与角色朗读。",
         CloudTtsProvider.OpenAi => "在 platform.openai.com › API keys 创建密钥。费用按字数计算，由你的账号直接结算。",
         CloudTtsProvider.Azure => "在 Azure 门户创建「语音」资源，复制密钥和区域（如 eastasia），含免费额度。",
         CloudTtsProvider.ElevenLabs => "在 elevenlabs.io › 个人资料 › API Keys 创建密钥，额度按字数计算。",
@@ -1291,6 +1407,8 @@ public sealed class CloudVoiceService
     public static string DefaultLocalModel(CloudTtsProvider p) => p switch
     {
         CloudTtsProvider.Fish => DefaultFishModel,
+        CloudTtsProvider.Moss => "moss-tts-2.0-pro",
+        CloudTtsProvider.Gemini => "gemini-3.8-flash-tts",
         CloudTtsProvider.VoiceStudio => "omnivoice",
         CloudTtsProvider.Voicebox => "tts-1",
         CloudTtsProvider.MlxAudio => "mlx-community/Kokoro-82M-bf16",
@@ -1304,6 +1422,7 @@ public sealed class CloudVoiceService
         CloudTtsProvider.SiliconFlow => "siliconflow",
         CloudTtsProvider.DashScope => "dashscope",
         CloudTtsProvider.MiniMax => "minimax",
+        CloudTtsProvider.Gemini => "gemini",
         CloudTtsProvider.OpenAi => "openai",
         _ => null,
     };
@@ -1400,6 +1519,29 @@ public sealed class CloudVoiceService
         ("Chloe", "Chloe · 知性女声", "en-US", "female", "middle_aged"),
         ("Milo", "Milo · 明亮男声", "en-US", "male", "young"),
         ("Dean", "Dean · 浑厚男声", "en-US", "male", "middle_aged"),
+    ];
+
+    public static readonly (string Id, string Name, string Lang, string Gender, string Age)[] MossVoices =
+    [
+        ("moss-narrator-f", "墨韵 · 温润旁白女声", "zh-CN", "female", "young"),
+        ("moss-narrator-m", "青松 · 沉稳旁白男声", "zh-CN", "male", "middle_aged"),
+        ("moss-youth-f", "清荷 · 灵动少女声", "zh-CN", "female", "young"),
+        ("moss-youth-m", "朗星 · 清朗少年声", "zh-CN", "male", "young"),
+        ("moss-elder-m", "沧澜 · 厚重长者男声", "zh-CN", "male", "old"),
+        ("moss-en-f", "Clara · Natural Female", "en-US", "female", "young"),
+        ("moss-en-m", "Arthur · Warm Male", "en-US", "male", "middle_aged"),
+    ];
+
+    public static readonly (string Id, string Name, string Gender, string Age)[] GeminiVoices =
+    [
+        ("Kore", "Kore · 沉稳知性女声", "female", "middle_aged"),
+        ("Aoede", "Aoede · 轻快自然女声", "female", "young"),
+        ("Leda", "Leda · 清甜少女声", "female", "young"),
+        ("Zephyr", "Zephyr · 明朗活力女声", "female", "young"),
+        ("Puck", "Puck · 阳光少年男声", "male", "young"),
+        ("Charon", "Charon · 深沉叙事男声", "male", "middle_aged"),
+        ("Fenrir", "Fenrir · 浑厚磁性男声", "male", "middle_aged"),
+        ("Orus", "Orus · 稳重长者男声", "male", "old"),
     ];
 
     public static readonly (string Id, string Name, string Gender, string Age)[] SiliconFlowPresets =
@@ -1583,6 +1725,16 @@ public sealed class CloudVoiceService
                     .Select(v => new CloudVoiceEntry(provider, v.Id, v.Name, v.Lang, v.Gender, v.Age))
                     .ToArray();
 
+            case CloudTtsProvider.Moss:
+                return MossVoices
+                    .Select(v => new CloudVoiceEntry(provider, v.Id, v.Name, v.Lang, v.Gender, v.Age))
+                    .ToArray();
+
+            case CloudTtsProvider.Gemini:
+                return GeminiVoices
+                    .Select(v => new CloudVoiceEntry(provider, v.Id, v.Name, null, v.Gender, v.Age))
+                    .ToArray();
+
             case CloudTtsProvider.DashScope:
                 return DashScopeVoices
                     .Select(v => new CloudVoiceEntry(provider, v.Id, v.Name, null, v.Gender, v.Age))
@@ -1744,6 +1896,24 @@ public sealed class CloudVoiceService
                     return (true, XiaomiVoices.Length, $"已连通小米 MiMo（{XiaomiVoices.Length} 个音色可用）");
                 }
 
+                case CloudTtsProvider.Moss:
+                {
+                    using var req = new HttpRequestMessage(HttpMethod.Get, "https://studio.mosi.cn/api/v1/models");
+                    req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+                    using var resp = await Http.SendAsync(req, ct);
+                    if (!resp.IsSuccessStatusCode) return (false, 0, await FormatHttpErrorAsync(name, resp));
+                    return (true, MossVoices.Length, $"已连通 MOSS-TTS（{MossVoices.Length} 个高保真音色可用）");
+                }
+
+                case CloudTtsProvider.Gemini:
+                {
+                    using var req = new HttpRequestMessage(HttpMethod.Get, "https://generativelanguage.googleapis.com/v1beta/models");
+                    req.Headers.Add("x-goog-api-key", apiKey);
+                    using var resp = await Http.SendAsync(req, ct);
+                    if (!resp.IsSuccessStatusCode) return (false, 0, await FormatHttpErrorAsync(name, resp));
+                    return (true, GeminiVoices.Length, $"已连通 Google Gemini（{GeminiVoices.Length} 个导演级音色可用）");
+                }
+
                 case CloudTtsProvider.SiliconFlow:
                 {
                     using var req = new HttpRequestMessage(HttpMethod.Get, "https://api.siliconflow.cn/v1/audio/voice/list");
@@ -1787,7 +1957,7 @@ public sealed class CloudVoiceService
                     req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
                     req.Content = new StringContent(JsonSerializer.Serialize(new
                     {
-                        model = "speech-02-turbo",
+                        model = "speech-2.8-turbo",
                         text = "好",
                         stream = false,
                         voice_setting = new { voice_id = "female-tianmei" },
@@ -2062,45 +2232,6 @@ public sealed class CloudVoiceService
         return (true, rows, MergedFishModels(discoveredModels), communityMeta, "");
     }
 
-    public CloudVoiceActing MapDramaActing(DramaAct? act, bool chinese)
-    {
-        if (act is null) return new CloudVoiceActing();
-        string instruction = "";
-        string head = "", tail = "";
-        try
-        {
-            instruction = _library.Core.DramaActInstruction(act, chinese);
-            var tags = _library.Core.DramaActTags(act);
-            head = tags.Head;
-            tail = tags.Tail;
-        }
-        catch { }
-
-        string? azureStyle = act.Volume switch
-        {
-            ActVolume.Whisper => "whispering",
-            ActVolume.Shout => "shouting",
-            _ when act.Level > 0 => act.Emotion switch
-            {
-                ActEmotion.Joy => "cheerful",
-                ActEmotion.Anger => "angry",
-                ActEmotion.Sadness => "sad",
-                ActEmotion.Fear or ActEmotion.Anxious => "fearful",
-                ActEmotion.Disgust => "disgruntled",
-                ActEmotion.Tender => "gentle",
-                ActEmotion.Mocking => "unfriendly",
-                ActEmotion.Surprise => "excited",
-                ActEmotion.Weary => "depressed",
-                _ => null,
-            },
-            _ => null,
-        };
-        string? miniMaxEmotion = MapMiniMaxEmotion(act.Emotion, (int)act.Level);
-        double[] degrees = [0.8, 0.8, 1.2, 1.6];
-        double degree = degrees[Math.Min((int)act.Level, 3)];
-        return new CloudVoiceActing(instruction, head, tail, azureStyle, degree, miniMaxEmotion);
-    }
-
     public async Task<byte[]?> SynthesizeWavAsync(
         string fullVoiceId,
         string rawText,
@@ -2134,7 +2265,7 @@ public sealed class CloudVoiceService
         {
             try
             {
-                parts = _library.Core.DramaSpokenParts(rawText);
+                parts = _library.Core.CardSpokenParts(rawText);
                 var poly = parts.Where(p => !string.IsNullOrEmpty(p.Reading)).Select(p => $"{p.Text}={p.Reading}").ToArray();
                 if (poly.Length > 0) readingsKey = string.Join(",", poly);
             }
@@ -2248,16 +2379,53 @@ public sealed class CloudVoiceService
 
             case CloudTtsProvider.Volcengine:
             {
-                var (appId, token) = ResolveVolcengineCredentials(apiKey);
-                if (string.IsNullOrEmpty(appId) || string.IsNullOrEmpty(token))
-                    throw new UserFacingException("请先填写火山引擎 AppID 与 Access Token");
                 string volcVoiceId = NormalizeVolcengineVoiceId(voiceId);
-                var body = new
+                var (appId, token) = ResolveVolcengineCredentials(apiKey);
+                bool hasPair = !string.IsNullOrEmpty(appId) && !string.IsNullOrEmpty(token);
+                byte[]? v3Audio = await TryFetchVolcengineV3Async(
+                    rawKey: apiKey.Trim(),
+                    appId: hasPair ? appId : null,
+                    token: hasPair ? token : null,
+                    voiceId: volcVoiceId,
+                    plain: plain,
+                    act: act,
+                    resourceOverride: GetSavedModel(provider),
+                    ct: ct);
+                if (v3Audio is { Length: > 0 })
+                    return v3Audio;
+
+                if (!hasPair)
+                    throw new UserFacingException("请先填写火山引擎 AppID 与 Access Token");
+                var audioObj = new Dictionary<string, object>
                 {
-                    app = new { appid = appId, token = token, cluster = "volcano_tts" },
-                    user = new { uid = "yuyue" },
-                    audio = new { voice_type = volcVoiceId, encoding = "mp3", speed_ratio = 1.0 },
-                    request = new { reqid = Guid.NewGuid().ToString(), text = plain, operation = "query" },
+                    ["voice_type"] = volcVoiceId,
+                    ["encoding"] = "mp3",
+                    ["speed_ratio"] = 1.0,
+                };
+                if (!string.IsNullOrEmpty(act.Emotion))
+                {
+                    audioObj["emotion"] = act.Emotion;
+                    audioObj["enable_emotion"] = true;
+                }
+                var reqObj = new Dictionary<string, object>
+                {
+                    ["reqid"] = Guid.NewGuid().ToString(),
+                    ["text"] = plain,
+                    ["operation"] = "query",
+                };
+                if (!string.IsNullOrWhiteSpace(act.Instruction))
+                {
+                    var additions = new Dictionary<string, object> { ["instruction"] = act.Instruction };
+                    if (!string.IsNullOrWhiteSpace(act.PrevContext))
+                        additions["context_texts"] = new[] { act.PrevContext };
+                    reqObj["extra_param"] = JsonSerializer.Serialize(additions);
+                }
+                var body = new Dictionary<string, object>
+                {
+                    ["app"] = new { appid = appId, token = token, cluster = "volcano_tts" },
+                    ["user"] = new { uid = "yuyue" },
+                    ["audio"] = audioObj,
+                    ["request"] = reqObj,
                 };
                 using var req = new HttpRequestMessage(HttpMethod.Post, "https://openspeech.bytedance.com/api/v1/tts");
                 req.Headers.TryAddWithoutValidation("Authorization", $"Bearer;{token}");
@@ -2284,6 +2452,7 @@ public sealed class CloudVoiceService
                     ResolveFishTtsModel(provider),
                     voiceId,
                     plain,
+                    act,
                     "Fish Audio",
                     isLocal: false,
                     ct);
@@ -2292,7 +2461,12 @@ public sealed class CloudVoiceService
             {
                 var msgs = new List<object>();
                 if (!string.IsNullOrWhiteSpace(act.Instruction))
-                    msgs.Add(new { role = "user", content = act.Instruction });
+                {
+                    string prompt = !string.IsNullOrWhiteSpace(act.PrevContext)
+                        ? $"{act.Instruction}（上文：{act.PrevContext}）"
+                        : act.Instruction;
+                    msgs.Add(new { role = "user", content = prompt });
+                }
                 msgs.Add(new { role = "assistant", content = plain });
                 using var req = new HttpRequestMessage(HttpMethod.Post, "https://api.xiaomimimo.com/v1/chat/completions");
                 req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
@@ -2316,6 +2490,58 @@ public sealed class CloudVoiceService
                 return Convert.FromBase64String(b64);
             }
 
+            case CloudTtsProvider.Moss:
+            {
+                string modelName = GetSavedModel(provider);
+                if (string.IsNullOrWhiteSpace(modelName)) modelName = "moss-tts-2.0-pro";
+                var body = new Dictionary<string, object>
+                {
+                    ["model"] = modelName,
+                    ["voice"] = voiceId,
+                    ["input"] = plain,
+                    ["response_format"] = "mp3",
+                };
+                if (!string.IsNullOrWhiteSpace(act.Instruction))
+                    body["instructions"] = act.Instruction;
+                using var req = new HttpRequestMessage(HttpMethod.Post, "https://studio.mosi.cn/api/v1/audio/speech");
+                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+                req.Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
+                using var resp = await Http.SendAsync(req, ct);
+                if (!resp.IsSuccessStatusCode) throw new UserFacingException(await FormatHttpErrorAsync(name, resp));
+                return await resp.Content.ReadAsByteArrayAsync(ct);
+            }
+
+            case CloudTtsProvider.Gemini:
+            {
+                string modelName = GetSavedModel(provider);
+                if (string.IsNullOrWhiteSpace(modelName)) modelName = "gemini-3.8-flash-tts";
+                string promptText = !string.IsNullOrWhiteSpace(act.Instruction)
+                    ? $"Read aloud verbatim with this performance direction ({act.Instruction}):\n{plain}"
+                    : plain;
+                var body = new
+                {
+                    contents = new[] { new { parts = new[] { new { text = promptText } } } },
+                    generationConfig = new
+                    {
+                        responseModalities = new[] { "AUDIO" },
+                        speechConfig = new
+                        {
+                            voiceConfig = new
+                            {
+                                prebuiltVoiceConfig = new { voiceName = voiceId },
+                            },
+                        },
+                    },
+                };
+                string url = $"https://generativelanguage.googleapis.com/v1beta/models/{Uri.EscapeDataString(modelName)}:generateContent";
+                using var req = new HttpRequestMessage(HttpMethod.Post, url);
+                req.Headers.Add("x-goog-api-key", apiKey);
+                req.Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
+                using var resp = await Http.SendAsync(req, ct);
+                if (!resp.IsSuccessStatusCode) throw new UserFacingException(await FormatHttpErrorAsync(name, resp));
+                return DecodeGeminiAudioResponse(await resp.Content.ReadAsStringAsync(ct));
+            }
+
             case CloudTtsProvider.SiliconFlow:
             {
                 var (modelName, actualVoice) = SplitSiliconFlowVoice(voiceId);
@@ -2335,12 +2561,19 @@ public sealed class CloudVoiceService
 
             case CloudTtsProvider.DashScope:
             {
+                var inputObj = new Dictionary<string, object>
+                {
+                    ["text"] = plain,
+                    ["voice"] = voiceId,
+                };
+                if (!string.IsNullOrWhiteSpace(act.Instruction))
+                    inputObj["instructions"] = act.Instruction;
                 using var req = new HttpRequestMessage(HttpMethod.Post, "https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation");
                 req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
                 req.Content = new StringContent(JsonSerializer.Serialize(new
                 {
                     model = "qwen3-tts-flash",
-                    input = new { text = plain, voice = voiceId },
+                    input = inputObj,
                 }), Encoding.UTF8, "application/json");
                 using var resp = await Http.SendAsync(req, ct);
                 if (!resp.IsSuccessStatusCode) throw new UserFacingException(await FormatHttpErrorAsync(name, resp));
@@ -2373,7 +2606,7 @@ public sealed class CloudVoiceService
                 req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
                 req.Content = new StringContent(JsonSerializer.Serialize(new
                 {
-                    model = "speech-02-hd",
+                    model = "speech-2.8-hd",
                     text = plain,
                     stream = false,
                     voice_setting = voiceSetting,
@@ -2482,6 +2715,7 @@ public sealed class CloudVoiceService
                         ResolveFishTtsModel(provider),
                         voiceId,
                         plain,
+                        act,
                         name,
                         isLocal: true,
                         ct);
@@ -2519,13 +2753,17 @@ public sealed class CloudVoiceService
         string model,
         string voiceId,
         string plain,
+        CloudVoiceActing act,
         string providerName,
         bool isLocal,
         CancellationToken ct)
     {
+        string directedText = !string.IsNullOrWhiteSpace(act.Direction)
+            ? $"[{act.Direction}] {plain}"
+            : (!string.IsNullOrEmpty(act.Head) ? $"{act.Head}{plain}" : plain);
         object payload = string.IsNullOrEmpty(voiceId) || voiceId == "default"
-            ? new { text = plain, format = "wav", sample_rate = 24000, latency = "normal" }
-            : new { text = plain, reference_id = voiceId, format = "wav", sample_rate = 24000, latency = "normal" };
+            ? new { text = directedText, format = "wav", sample_rate = 24000, latency = "normal" }
+            : new { text = directedText, reference_id = voiceId, format = "wav", sample_rate = 24000, latency = "normal" };
         using var req = new HttpRequestMessage(HttpMethod.Post, endpoint);
         if (!string.IsNullOrWhiteSpace(apiKey))
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
@@ -2545,6 +2783,161 @@ public sealed class CloudVoiceService
             if (!resp.IsSuccessStatusCode) throw new UserFacingException(await FormatHttpErrorAsync(providerName, resp));
             return await resp.Content.ReadAsByteArrayAsync(ct);
         }
+    }
+
+    /// <summary>
+    /// Volcengine Seed TTS v3 unidirectional HTTP endpoint (<c>/api/v3/tts/unidirectional</c>).
+    /// Returns null to trigger legacy v1 fallback when credentials are an AppID+Token pair and the voice is v1-only.
+    /// </summary>
+    private async Task<byte[]?> TryFetchVolcengineV3Async(
+        string rawKey,
+        string? appId,
+        string? token,
+        string voiceId,
+        string plain,
+        CloudVoiceActing act,
+        string resourceOverride,
+        CancellationToken ct)
+    {
+        string resourceId = string.IsNullOrWhiteSpace(resourceOverride) ? "seed-tts-2.0" : resourceOverride.Trim();
+        var audioParams = new Dictionary<string, object>
+        {
+            ["format"] = "mp3",
+            ["sample_rate"] = 24000,
+        };
+        if (!string.IsNullOrEmpty(act.Emotion))
+            audioParams["emotion"] = act.Emotion;
+
+        var additions = new Dictionary<string, object> { ["disable_markdown_filter"] = true };
+        if (!string.IsNullOrWhiteSpace(act.PrevContext))
+            additions["context_texts"] = new[] { act.PrevContext };
+        if (!string.IsNullOrWhiteSpace(act.Instruction))
+            additions["instruction"] = act.Instruction;
+
+        var body = new Dictionary<string, object>
+        {
+            ["user"] = new { uid = "yuyue" },
+            ["req_params"] = new Dictionary<string, object>
+            {
+                ["text"] = plain,
+                ["speaker"] = voiceId,
+                ["audio_params"] = audioParams,
+                ["additions"] = JsonSerializer.Serialize(additions),
+            },
+        };
+
+        using var req = new HttpRequestMessage(HttpMethod.Post, "https://openspeech.bytedance.com/api/v3/tts/unidirectional");
+        req.Headers.TryAddWithoutValidation("X-Api-Resource-Id", resourceId);
+        req.Headers.TryAddWithoutValidation("X-Api-Request-Id", Guid.NewGuid().ToString());
+        if (!string.IsNullOrEmpty(appId) && !string.IsNullOrEmpty(token))
+        {
+            req.Headers.TryAddWithoutValidation("X-Api-App-Id", appId);
+            req.Headers.TryAddWithoutValidation("X-Api-Access-Key", token);
+        }
+        else
+        {
+            req.Headers.TryAddWithoutValidation("X-Api-Key", rawKey);
+        }
+        req.Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
+
+        try
+        {
+            using var resp = await Http.SendAsync(req, ct);
+            int httpCode = (int)resp.StatusCode;
+            if (httpCode is 401 or 403)
+            {
+                if (string.IsNullOrEmpty(appId))
+                    throw new UserFacingException("火山引擎 API 密钥无效，请核对后重试");
+                return null;
+            }
+            if (!resp.IsSuccessStatusCode) return null;
+
+            string textBody = await resp.Content.ReadAsStringAsync(ct);
+            using var ms = new MemoryStream();
+            foreach (string rawLine in textBody.Split('\n'))
+            {
+                string line = rawLine.Trim();
+                if (line.Length == 0) continue;
+                try
+                {
+                    using var doc = JsonDocument.Parse(line);
+                    int code = doc.RootElement.TryGetProperty("code", out var cp) && cp.ValueKind == JsonValueKind.Number
+                        ? cp.GetInt32()
+                        : 0;
+                    if (code == 20_000_000) break;
+                    if (code != 0)
+                    {
+                        if (!string.IsNullOrEmpty(appId)) return null;
+                        string msg = doc.RootElement.TryGetProperty("message", out var mp) ? mp.GetString() ?? "" : "";
+                        throw new UserFacingException(string.IsNullOrWhiteSpace(msg) ? $"火山豆包返回错误（{code}）" : $"火山豆包返回错误（{code}）：{msg}");
+                    }
+                    if (doc.RootElement.TryGetProperty("data", out var dp) && dp.ValueKind == JsonValueKind.String)
+                    {
+                        string? b64 = dp.GetString();
+                        if (!string.IsNullOrEmpty(b64))
+                        {
+                            byte[] chunk = Convert.FromBase64String(b64);
+                            ms.Write(chunk, 0, chunk.Length);
+                        }
+                    }
+                }
+                catch (UserFacingException) { throw; }
+                catch { }
+            }
+            byte[] bytes = ms.ToArray();
+            return bytes.Length > 0 ? bytes : null;
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (UserFacingException) { throw; }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Zero-shot Fish Audio synthesis powered by a saved local <see cref="VoiceCard"/> (6–10s WAV + transcript).
+    /// </summary>
+    public async Task<byte[]?> SynthesizeFishZeroShotWavAsync(
+        string rawText,
+        byte[] referenceWav,
+        string referenceText,
+        CloudVoiceActing? acting,
+        CancellationToken ct)
+    {
+        string apiKey = GetApiKey(CloudTtsProvider.Fish);
+        if (string.IsNullOrWhiteSpace(apiKey)) return null;
+        string plain = CardVoiceEngine.PlainSpokenText(rawText).Trim();
+        if (plain.Length == 0) return null;
+        var act = acting ?? new CloudVoiceActing();
+        string directedText = !string.IsNullOrWhiteSpace(act.Direction)
+            ? $"[{act.Direction}] {plain}"
+            : (!string.IsNullOrEmpty(act.Head) ? $"{act.Head}{plain}" : plain);
+
+        var payload = new
+        {
+            text = directedText,
+            format = "wav",
+            sample_rate = 24000,
+            latency = "normal",
+            references = new[]
+            {
+                new
+                {
+                    audio = Convert.ToBase64String(referenceWav),
+                    text = referenceText ?? "",
+                },
+            },
+        };
+        using var req = new HttpRequestMessage(HttpMethod.Post, "https://api.fish.audio/v1/tts");
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+        req.Headers.TryAddWithoutValidation("model", NormalizeFishTtsModel(ResolveFishTtsModel(CloudTtsProvider.Fish)));
+        req.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
+        using var resp = await Http.SendAsync(req, ct);
+        if (!resp.IsSuccessStatusCode) throw new UserFacingException(await FormatHttpErrorAsync("Fish Audio", resp));
+        byte[] raw = await resp.Content.ReadAsByteArrayAsync(ct);
+        if (raw.Length <= 44) return null;
+        return await EnsureWavBytesAsync(raw, ct);
     }
 
     private static async Task<byte[]> EnsureWavBytesAsync(byte[] data, CancellationToken ct)
@@ -3123,6 +3516,47 @@ public sealed class CloudVoiceService
             }
         }
         return sb.ToString();
+    }
+
+    internal static byte[] DecodeGeminiAudioResponse(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        if (!doc.RootElement.TryGetProperty("candidates", out var candidates) ||
+            candidates.ValueKind != JsonValueKind.Array ||
+            candidates.GetArrayLength() == 0)
+            throw new UserFacingException("Google Gemini 未返回音频数据，请稍后重试");
+
+        var content = candidates[0].GetProperty("content");
+        if (!content.TryGetProperty("parts", out var parts) || parts.ValueKind != JsonValueKind.Array)
+            throw new UserFacingException("Google Gemini 未返回音频数据，请稍后重试");
+
+        foreach (var part in parts.EnumerateArray())
+        {
+            if (!part.TryGetProperty("inlineData", out var inline) || inline.ValueKind != JsonValueKind.Object)
+                continue;
+            string b64 = inline.TryGetProperty("data", out var dp) ? dp.GetString() ?? "" : "";
+            if (string.IsNullOrWhiteSpace(b64)) continue;
+            byte[] raw = Convert.FromBase64String(b64);
+            if (raw.Length == 0) continue;
+
+            string mime = (inline.TryGetProperty("mimeType", out var mp) ? mp.GetString() ?? "" : "").ToLowerInvariant();
+            if (mime.Contains("pcm", StringComparison.Ordinal) || mime.Contains("l16", StringComparison.Ordinal))
+            {
+                int rate = 24_000;
+                int rateIdx = mime.IndexOf("rate=", StringComparison.Ordinal);
+                if (rateIdx >= 0)
+                {
+                    int start = rateIdx + 5;
+                    int end = start;
+                    while (end < mime.Length && char.IsDigit(mime[end])) end++;
+                    if (end > start && int.TryParse(mime[start..end], out int parsed) && parsed is >= 8_000 and <= 96_000)
+                        rate = parsed;
+                }
+                return WrapPcm16MonoInWav(raw, rate);
+            }
+            return raw;
+        }
+        throw new UserFacingException("Google Gemini 未返回音频数据，请稍后重试");
     }
 
     public static byte[] WrapPcm16MonoInWav(byte[] pcmBytes, int sampleRate)

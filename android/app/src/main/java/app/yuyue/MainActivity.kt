@@ -14,6 +14,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
@@ -128,7 +130,9 @@ class AppActivity : ComponentActivity() {
         if (savedInstanceState == null) handle(intent)
         setContent {
             YuyueTheme {
-                androidx.compose.foundation.layout.Box {
+                androidx.compose.foundation.layout.Box(
+                    Modifier.semantics { testTagsAsResourceId = true }
+                ) {
                     Root(library)
                     app.yuyue.design.InkSweepOnce()
                 }
@@ -222,26 +226,7 @@ class AppActivity : ComponentActivity() {
         // Debug builds: `-e importPath <file in the app's own folder>` brings it in as 导入 would.
         // Debug builds: `-e updateBase http://10.0.2.2:8000/` checks for updates in a folder of one's own.
         if (BuildConfig.DEBUG) intent.getStringExtra("updateBase")?.let { app.yuyue.design.Prefs.set(app.yuyue.update.Updates.BASE_KEY, it) }
-        if (BuildConfig.DEBUG) intent.getStringExtra("sfxURL")?.let { app.yuyue.design.Prefs.set(app.yuyue.speech.SfxMaker.KEY, it) }
-        if (BuildConfig.DEBUG) intent.getStringExtra("asrDir")?.let { app.yuyue.speech.Listener.install(library.dataDir, java.io.File(it)) }
-        if (BuildConfig.DEBUG) intent.getStringExtra("soundsPath")?.let { library.dramaSynth.debugSounds = java.io.File(it) }
-        if (BuildConfig.DEBUG) intent.getStringExtra("speakerPath")?.let { app.yuyue.speech.SpeakerPrint.install(library.dataDir, java.io.File(it)) }
-        if (BuildConfig.DEBUG) intent.getStringExtra("liveVoicePath")?.let { app.yuyue.speech.LiveVoiceModel.installDebug(library.core, library.dataDir, java.io.File(it)) }
-        if (BuildConfig.DEBUG) intent.getStringExtra("voicePackPath")?.let { app.yuyue.speech.VoicePack.installDebug(library.core, library.dataDir, java.io.File(it)) }
         if (BuildConfig.DEBUG) intent.getStringExtra("importPath")?.let { library.importUris(listOf(Uri.fromFile(java.io.File(it)))) }
-        // Debug builds: `-e dramaSynth <book id>,<section>` makes that section's 声剧 clips with the
-        // system voices, then writes it mixed to the app's cache as drama-<section>.wav.
-        if (BuildConfig.DEBUG) intent.getStringExtra("dramaSynth")?.split(',')?.takeIf { it.size == 2 }?.let { (b, n) ->
-            val lang = runCatching { library.core.book(b).summary.language }.getOrDefault("zh-Hans")
-            library.dramaSynth.start(b, lang, n.toUInt(), null) {
-                library.scope.launch {
-                    val wav = library.dramaSynth.mixSection(b, n.toUInt())
-                    val out = java.io.File(cacheDir, "drama-$n.wav")
-                    wav?.let { out.writeBytes(it) }
-                    android.util.Log.d("DramaSynth", "section $n mixed → ${out.path} (${wav?.size ?: 0} bytes)")
-                }
-            }
-        }
         // Debug builds: `-e relayout <有声书 id>,<电子书 id>` lays out again what was heard (the
         // transcript kept), then the new lay-out's work goes on.
         if (BuildConfig.DEBUG) intent.getStringExtra("relayout")?.split(',')?.takeIf { it.size == 2 }?.let { (a, e) ->

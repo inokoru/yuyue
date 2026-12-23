@@ -431,14 +431,14 @@ public sealed class UpdateAndFeedbackService
             [
                 "全新桌面端书架、在读封面取色横带与内联书籍档案页",
                 "双栏仿真暖纸电子书阅读器、自定义纸张与字样册",
-                "本地离线 Kokoro / ZipVoice 24kHz 自然人声、多角色声剧与声音克隆",
+                "本地离线 Kokoro 24kHz 自然人声、多角色原生演播与参考音色卡",
                 "书房电台双主播播客、有声书与电子书对齐",
                 "个人云盘 / WebDAV 无账号多端同步与本地快照备份",
             ],
             [
                 "Desktop library shelf, cover-dyed reading band, and inline book record page",
                 "Two-column warm-paper EPUB/MOBI/TXT/PDF reader with custom paper studio",
-                "On-device Kokoro / ZipVoice 24kHz neural TTS, multi-role drama, and voice cloning",
+                "On-device Kokoro 24kHz neural TTS, native multi-role casting, and reference voice cards",
                 "Private Studio dual-host podcasts and audiobook-to-ebook alignment",
                 "Serverless personal cloud / WebDAV sync and portable .yuyue snapshots",
             ]),
@@ -919,7 +919,7 @@ public sealed class UpdateAndFeedbackService
             ("yuyue-core (Rust)", "GPL-3.0", "跨端统一排版解析、全文检索、同步日志、有声对齐与播客引擎"),
             ("SQLite / rusqlite", "Public Domain / MIT", "本地资料库与全文索引存储"),
             ("UniFFI (Mozilla)", "MPL-2.0", "Rust ↔ Swift / Kotlin / C# 跨语言绑定生成"),
-            ("ONNX Runtime (Microsoft)", "MIT", "本地 Kokoro / ZipVoice / 对齐等离线模型推理"),
+            ("ONNX Runtime (Microsoft)", "MIT", "本地 Kokoro 离线语音模型推理"),
             ("transcribe.cpp · ggml", "MIT", "本地 Cohere Transcribe 2.0 离线语音识别推理内核"),
             ("PdfPig", "Apache-2.0", "Windows 端 PDF 文档解析与文字提取"),
             ("Windows App SDK / WinUI 3", "MIT", "Windows 原生桌面界面与 WebView2 宿主"),
@@ -930,10 +930,8 @@ public sealed class UpdateAndFeedbackService
         var modelDeps = BuildDepGroup(
         [
             ("Kokoro-82M-v1.1-zh", "Apache-2.0", "按需下载的本地中英离线旁白语音模型"),
-            ("Cohere Transcribe 2.0 (Nano / Full)", "Apache-2.0", "按需下载的本地 14 语离线语音识别模型"),
+            ("Cohere Transcribe 2.0 (Nano / Full)", "Apache-2.0", "按需下载的本地 14 语离线语音识别与听读对齐模型"),
             ("Silero VAD v6.2 · NVIDIA Sortformer v2.1", "MIT · NVIDIA", "可选神经静音降噪与播客 4 说话人分离模型"),
-            ("ZipVoice · Meta MMS · Vocos", "CC-BY-NC 4.0 · MIT", "按需下载的多角色语音、对齐模型与声码器"),
-            ("3D-Speaker CAM++", "Apache-2.0", "按需下载的本地声纹识别模型"),
         ]);
 
         var scrollContent = new StackPanel { Spacing = 12 };

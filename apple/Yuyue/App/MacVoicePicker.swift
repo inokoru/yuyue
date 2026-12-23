@@ -142,27 +142,12 @@ struct ListeningPage: View {
         }
     }
 
-    /// The value doubles as a paper preset dropdown matching the prototype speed menu.
+    /// Tactile playback speed popover matching all macOS players.
     private var rateMenu: some View {
         let current = rate == 0 ? 1 : rate
-        let marks = [0.8, 1.0, 1.2, 1.5, 2.0, 2.5, 3.0]
-        let choices = marks.contains { abs($0 - current) < 0.03 } ? marks : (marks + [current]).sorted()
-        return YYPaperDropdown(
-            entries: choices.map { r in
-                .option(
-                    id: "voice-rate-\(r)",
-                    title: YYPlaybackRate.label(r),
-                    detail: YYPlaybackRate.detail(r),
-                    monospacedDigits: true,
-                    selected: abs(r - current) < 0.03
-                ) {
-                    rate = r
-                }
-            },
-            align: .trailing,
-            minWidth: 148,
-            maxWidth: 184
-        ) {
+        return YYSpeedMenu(rate: current) { next in
+            rate = next
+        } label: {
             YYPaperPickerLabel(
                 title: YYPlaybackRate.label(current),
                 compact: true,
@@ -170,7 +155,6 @@ struct ListeningPage: View {
                 showChevrons: false
             )
         }
-        .fixedSize()
         .padding(.leading, 6)
     }
 }
@@ -406,9 +390,6 @@ enum VoiceSource: Hashable {
             if !KokoroModel.deviceUnsupported, CardVoice.supportsLanguage(tag) {
                 out += KokoroModel.builtinVoices(for: tag)
             }
-            if LiveVoiceModel.isInstalled, CardVoice.supportsLanguage(tag) {
-                out += VoicePack.builtinCards(for: tag).map { CardVoice(card: $0, bookID: nil) }
-            }
             for entry in ClonedVoices.entries() where entry.isPlayable {
                 if let v = ClonedVoices.resolveVoice(entry.id), v.speaks(tag) {
                     out.append(v)
@@ -431,10 +412,6 @@ enum VoiceSource: Hashable {
                 ids.formUnion(KokoroModel.builtinVoices(for: "en").map(\.id))
             } else {
                 ids.formUnion(KokoroModel.fallbackSpeakers.map(\.id))
-            }
-            if LiveVoiceModel.isInstalled {
-                ids.formUnion(VoicePack.builtinCards(for: "zh").map(\.id))
-                ids.formUnion(VoicePack.builtinCards(for: "en").map(\.id))
             }
             ids.formUnion(ClonedVoices.entries().filter(\.isPlayable).map(\.id))
             return ids.count
@@ -486,7 +463,6 @@ enum VoiceBook: String, CaseIterable, Identifiable {
         let id = UserDefaults.standard.string(forKey: key) ?? ""
         if !id.isEmpty, let v = Voices.find(id), v.speaks(rawValue) { return v }
         if KokoroModel.isInstalled, let def = KokoroModel.defaultNarrator(for: rawValue) { return def }
-        if LiveVoiceModel.isInstalled, let def = VoicePack.defaultNarrator(for: rawValue) { return def }
         if CloudVoice.Provider.free.isSetUp,
            let free = CloudVoice.all().first(where: { $0.provider == .free && $0.speaks(rawValue) }) {
             return free
@@ -595,7 +571,7 @@ private struct SourceRow: View {
                         Group {
                             switch source {
                             case .neural:
-                                if KokoroModel.isInstalled || LiveVoiceModel.isInstalled {
+                                if KokoroModel.isInstalled {
                                     let clones = ClonedVoices.entries().count
                                     if clones > 0 {
                                         Text("\(source.voiceCount) 个中英自然音色 · 克隆 \(clones) 个 · 免费免联网")
@@ -2590,9 +2566,11 @@ struct ListeningVoiceCard: View {
         case .volcengine: return String(localized: "按字符计费 · 由你的火山引擎账号结算")
         case .fish: return String(localized: "按字符计费 · 由你的 Fish Audio 账号结算")
         case .xiaomi: return String(localized: "限时免费 · 小米开放平台")
+        case .moss: return String(localized: "高性价比按量计费 · MOSS 开放平台")
         case .siliconflow: return String(localized: "按量计费 · 由你的硅基流动账号结算")
         case .dashscope: return String(localized: "约 0.1 元/千字 · 由你的百炼账号结算")
         case .minimax: return String(localized: "按字符计费 · 由你的 MiniMax 账号结算")
+        case .gemini: return String(localized: "按量计费 · 由你的 Google AI Studio 账号结算")
         case .openai: return String(localized: "按字数 · 由你的 OpenAI 账号结算")
         case .azure: return String(localized: "每月 50 万字免费")
         case .elevenlabs: return String(localized: "按字数 · 由你的账号结算")

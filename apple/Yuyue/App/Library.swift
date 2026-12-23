@@ -204,7 +204,7 @@ final class Library {
         if UserDefaults.standard.bool(forKey: "debugSynth") {
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(2))
-                guard let v = VoicePack.defaultNarrator(for: "zh") else { return NSLog("debugSynth: 没有默认旁白") }
+                guard let v = KokoroModel.defaultNarrator(for: "zh") else { return NSLog("debugSynth: 没有默认旁白") }
                 do {
                     let sp = try await v.render("我买几个橘子去。你就在此地，不要走动。", language: "zh")
                     NSLog("debugSynth: \(v.name) → \(sp == nil ? "nil" : "ok")")
@@ -1717,8 +1717,6 @@ final class Library {
         case let e as CloneEngine.Failure: return e.errorDescription
         case let e as CardVoiceError: return e.errorDescription
         case let e as KokoroError: return e.errorDescription
-        case let e as BookRoles.RoleVoiceError: return e.errorDescription
-        case let e as DramaSynth.PlaybackError: return e.errorDescription
         case let e as NoteExport.Failure: return e.errorDescription
         case let e as RemoteError: return e.errorDescription
         case let e as OpenRouterSignIn.Failure: return e.errorDescription
@@ -1757,8 +1755,6 @@ final class Library {
         case let e as CloneEngine.Failure: return e.errorDescription ?? fallback
         case let e as CardVoiceError: return e.errorDescription ?? fallback
         case let e as KokoroError: return e.errorDescription ?? fallback
-        case let e as BookRoles.RoleVoiceError: return e.errorDescription ?? fallback
-        case let e as DramaSynth.PlaybackError: return e.errorDescription ?? fallback
         case let e as NoteExport.Failure: return e.errorDescription ?? fallback
         case let e as RemoteError: return e.errorDescription ?? fallback
         case let e as Feedback.Problem: return e.errorDescription ?? fallback

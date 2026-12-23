@@ -24,6 +24,7 @@
             <!-- 顶部：全宽柔和凹陷感搜索 · 问 (Ctrl+K)，32px 垂直中线与右侧 44px 工具栏严格齐平 -->
             <Button
                 x:Name="QuickSearchBtn"
+                AutomationProperties.AutomationId="yy.shelf.search"
                 Grid.Row="0"
                 Height="32"
                 MinHeight="32"
@@ -114,6 +115,7 @@
                 </Button>
                 <Button
                     x:Name="SettingsFooterBtn"
+                    AutomationProperties.AutomationId="yy.shelf.settings"
                     Style="{StaticResource YYSidebarItemStyle}"
                     ToolTipService.ToolTip="设置 (Ctrl+,)"
                     Click="SettingsFooter_Click">
@@ -255,6 +257,7 @@
                                 <StackPanel Orientation="Horizontal" Spacing="0">
                                     <Button
                                         x:Name="ImportPrimaryBtn"
+                                        AutomationProperties.AutomationId="yy.shelf.import"
                                         Style="{StaticResource YYAccentOverlayButtonStyle}"
                                         Height="30"
                                         MinHeight="30"

@@ -158,7 +158,7 @@ impl FftPlan {
 }
 
 /// In-place radix-2 FFT of `re`/`im` (length a power of two), using cached twiddle & bit-reversal
-/// tables for the hot DSP sizes (512 for fbank/SenseVoice/CAM++, 1024 for ZipVoice Vocos ISTFT).
+/// tables for the hot DSP sizes (512 for fbank, 1024 for STFT).
 pub(super) fn fft(re: &mut [f32], im: &mut [f32]) {
     static PLAN_512: LazyLock<FftPlan> = LazyLock::new(|| FftPlan::new(512));
     static PLAN_1024: LazyLock<FftPlan> = LazyLock::new(|| FftPlan::new(1024));

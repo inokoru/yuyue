@@ -162,11 +162,12 @@ private fun Record(library: Library, book: BookSummary, pick: () -> Unit, delete
                 }
                 RecordButton(label, true, big = true, modifier = Modifier.weight(1f)) { library.setStatus(book, target) }
             } else {
+                val audio = book.format == uniffi.yuyue_core.BookFormat.AUDIO
                 val next = when {
-                    book.status == ReadingStatus.FINISHED -> t("重读")
-                    book.status == ReadingStatus.WANT && book.progress == 0.0 -> t("开始读")
-                    current != null -> t("接着读 · 第 %lld 章", current.number)
-                    else -> t("接着读")
+                    book.status == ReadingStatus.FINISHED -> if (audio) t("重听") else t("重读")
+                    book.status == ReadingStatus.WANT && book.progress == 0.0 -> if (audio) t("开始听") else t("开始读")
+                    current != null -> if (audio) t("接着听 · 第 %lld 集", current.number) else t("接着读 · 第 %lld 章", current.number)
+                    else -> if (audio) t("接着听") else t("接着读")
                 }
                 RecordButton(next, true, big = true, modifier = Modifier.weight(1f)) { open(null) }
             }
@@ -432,7 +433,7 @@ private fun log(library: Library, book: BookSummary, marks: List<Mark>, current:
     val out = mutableListOf(Triple(book.addedAt, t("加入书架"), ""))
     book.startedAt?.let { out += Triple(it, t("开始读"), "") }
     val p = if (book.record) null else runCatching { library.core.latestProgress(book.id) }.getOrNull()
-    if (p != null && current != null) out += Triple(p.at, t("读到 "), t("第 %lld 章", current.number) + " · " + current.title)
+    if (p != null && current != null) out += Triple(p.at, if (book.format == uniffi.yuyue_core.BookFormat.AUDIO) t("听到 ") else t("读到 "), t("第 %lld 章", current.number) + " · " + current.title)
     marks.groupBy { java.util.Calendar.getInstance().apply { timeInMillis = it.at; set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0) }.timeInMillis }
         .forEach { (day, list) -> out += Triple(day + 1, t("划了 %lld 句", list.size), "") }
     book.finishedAt?.let { out += Triple(it, t("读完"), book.rating?.let { r -> "★".repeat(r.toInt()) } ?: "") }

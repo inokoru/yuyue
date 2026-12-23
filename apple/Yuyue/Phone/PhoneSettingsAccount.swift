@@ -674,45 +674,26 @@ struct PhoneStorage: View {
                 if let usage, usage.voiceModelBytes > 0 {
                     HStack(spacing: YYUI.s(10)) {
                         VStack(alignment: .leading, spacing: YYUI.s(1)) {
-                            Text("朗读模型与声音包 · \(Self.size(usage.voiceModelBytes))")
+                            Text("离线朗读模型 · \(Self.size(usage.voiceModelBytes))")
                                 .font(YYUI.font(11.5, .medium).monospacedDigit()).foregroundStyle(YYColor.t1)
-                            Text("离线朗读模型、自带声音与音效包；移除后可在朗读设置中重新下载").font(YYUI.font(10)).foregroundStyle(YYColor.t3)
+                            Text("Kokoro 离线语音模型；移除后可在朗读设置中重新下载").font(YYUI.font(10)).foregroundStyle(YYColor.t3)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         Spacer(minLength: 0)
                         Button("移除") {
-                            confirming = YYConfirm(title: String(localized: "移除朗读模型与声音包？"),
-                                                   message: String(localized: "移除后将改用系统声音朗读，随时可以在朗读设置中重新下载。"),
+                            confirming = YYConfirm(title: String(localized: "移除离线朗读模型？"),
+                                                   message: String(localized: "移除后将改用系统或云端声音朗读，随时可以在朗读设置中重新下载。"),
                                                    button: String(localized: "移除")) {
                                 StorageUsage.removeVoiceModels(in: library.dataDir)
-                                LiveVoiceDownload.shared.refresh()
+                                KokoroDownload.shared.refresh()
                                 Task { await measure() }
                             }
                         }
                         .buttonStyle(YYButtonStyle(kind: .danger, size: .small))
-                        .disabled({ if case .downloading = LiveVoiceDownload.shared.phase { true } else { false } }())
-                    }
-                    .padding(.vertical, YYUI.s(9))
-                }
-                if let usage, usage.alignerBytes > 0 {
-                    HStack(spacing: YYUI.s(10)) {
-                        VStack(alignment: .leading, spacing: YYUI.s(1)) {
-                            Text("语音对齐模型 · \(Self.size(usage.alignerBytes))")
-                                .font(YYUI.font(11.5, .medium).monospacedDigit()).foregroundStyle(YYColor.t1)
-                            Text("用于有声书句级对齐；移除后下次合成时重新下载（约 270 MB）").font(YYUI.font(10)).foregroundStyle(YYColor.t3)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        Spacer(minLength: 0)
-                        Button("移除") {
-                            confirming = YYConfirm(title: String(localized: "移除语音对齐模型？"),
-                                                   message: String(localized: "已合成的有声书不受影响；下次合成时将重新下载（约 270 MB）。"),
-                                                   button: String(localized: "移除")) {
-                                StorageUsage.removeAligner(in: library.dataDir)
-                                Task { await measure() }
-                            }
-                        }
-                        .buttonStyle(YYButtonStyle(kind: .danger, size: .small))
-                        .disabled(library.audiobooks.job != nil)
+                        .disabled({
+                            if case .downloading = KokoroDownload.shared.phase { return true }
+                            return false
+                        }())
                     }
                     .padding(.vertical, YYUI.s(9))
                 }
@@ -1101,7 +1082,7 @@ struct PhoneAbout: View {
 
     static var licences: String {
         String(localized: "语阅用到了这些开源项目，感谢它们的作者：") + "\n\n"
-            + "UniFFI (MPL-2.0) · rusqlite / SQLite (MIT / Public Domain) · serde, serde_json, regex, encoding_rs, chardetng, zip, html5ever, roxmltree, ICU4X, blake3, percent-encoding, thiserror, aho-corasick, base64, crypto_box, flate2, getrandom, lewton, markup5ever_rcdom, ripemd (MIT / Apache-2.0) · rars, rust-lzo1x (MIT) · foliate-js (MIT) · zhconv (GPL-2.0-or-later) · OpenCC dictionaries (Apache-2.0) · ECDICT (MIT) · pinyin, pypinyin (MIT) · ONNX Runtime, transcribe.cpp / ggml (MIT) · OkHttp, JNA (Apache-2.0) · AndroidX, Jetpack Compose, Media3, kotlinx.coroutines, Haze (Apache-2.0) · Sparkle (MIT) · PdfPig (Apache-2.0) · Simple Icons (CC0 1.0) · Kokoro-82M-v1.1-zh (Apache-2.0) · Cohere Transcribe 2.0 Nano / Full (Apache-2.0) · Silero VAD v6.2 (MIT) · NVIDIA Sortformer v2.1 (NVIDIA Open Model License) · ZipVoice weights (CC-BY-NC 4.0) · Vocos (MIT) · voices-1, sounds-1 (CC0 1.0) · Meta MMS (CC-BY-NC 4.0) · 3D-Speaker CAM++ (Apache-2.0) · SenseVoice (FunASR Model License)"
+            + "UniFFI (MPL-2.0) · rusqlite / SQLite (MIT / Public Domain) · serde, serde_json, regex, encoding_rs, chardetng, zip, html5ever, roxmltree, ICU4X, blake3, percent-encoding, thiserror, aho-corasick, base64, crypto_box, flate2, getrandom, lewton, markup5ever_rcdom, ripemd (MIT / Apache-2.0) · rars, rust-lzo1x (MIT) · foliate-js (MIT) · zhconv (GPL-2.0-or-later) · OpenCC dictionaries (Apache-2.0) · ECDICT (MIT) · pinyin, pypinyin (MIT) · ONNX Runtime, transcribe.cpp / ggml (MIT) · OkHttp, JNA (Apache-2.0) · AndroidX, Jetpack Compose, Media3, kotlinx.coroutines, Haze (Apache-2.0) · Sparkle (MIT) · PdfPig (Apache-2.0) · Simple Icons (CC0 1.0) · Kokoro-82M-v1.1-zh (Apache-2.0) · Cohere Transcribe 2.0 Nano / Full (Apache-2.0) · Silero VAD v6.2 (MIT) · NVIDIA Sortformer v2.1 (NVIDIA Open Model License)"
             + "\n\n" + String(localized: "完整的许可文本随源代码一起发布。")
     }
 

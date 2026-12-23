@@ -359,9 +359,6 @@ enum ForeignWordVoice {
         if KokoroModel.isInstalled, let def = KokoroModel.defaultNarrator(for: language) {
             return def
         }
-        if LiveVoiceModel.isInstalled, let def = VoicePack.defaultNarrator(for: language) {
-            return def
-        }
         if CloudVoice.Provider.free.isSetUp, CardVoice.supportsLanguage(language) {
             let freeVoices = CloudVoice.all().filter { $0.provider == .free && $0.speaks(language) }
             let lower = language.lowercased()

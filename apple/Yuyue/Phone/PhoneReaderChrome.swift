@@ -1041,6 +1041,7 @@ struct PhoneReaderChrome: View {
                 }
                 .buttonStyle(YYPressStyle(scale: 0.92))
                 .accessibilityLabel("更多")
+                .accessibilityIdentifier("yy.reader.more")
             }
             .padding(.horizontal, 3)
             .frame(height: 40)
@@ -1539,6 +1540,7 @@ struct PhoneReaderCapsule: View {
             Button(action: onToc) { capButton("list.bullet", width: 36) }
                 .buttonStyle(YYPressStyle(scale: 0.92))
                 .accessibilityLabel("目录、书签和笔记")
+                .accessibilityIdentifier("yy.reader.toc")
             Button(action: onCenter) {
                 HStack(spacing: 4) {
                     VStack(alignment: .leading, spacing: 1) {
@@ -1601,6 +1603,7 @@ struct PhoneReaderCapsule: View {
             }
             .buttonStyle(YYPressStyle(scale: 0.92))
             .accessibilityLabel(playing ? String(localized: "暂停") : String(localized: "朗读"))
+            .accessibilityIdentifier("yy.reader.listen")
             .disabled(!playEnabled)
             Button(action: onNext) { capButton("chevron.right", width: 30) }
                 .buttonStyle(YYPressStyle(scale: 0.92))
@@ -1610,6 +1613,7 @@ struct PhoneReaderCapsule: View {
             }
             .buttonStyle(YYPressStyle(scale: 0.92))
             .accessibilityLabel("排版")
+            .accessibilityIdentifier("yy.reader.typeset")
         }
         .padding(.horizontal, 5)
         .padding(.vertical, 4)

@@ -137,7 +137,6 @@ public sealed partial class SettingsView : UserControl, ITabContent
         _library.PrefsSaved -= OnLibraryPrefsSaved;
         _library.ReaderSettingsSaved -= OnLibraryReaderSettingsSaved;
         _library.Kokoro.StateChanged -= OnVoiceModelStateChanged;
-        _library.LiveVoice.StateChanged -= OnVoiceModelStateChanged;
         Speech.CohereListener.StateChanged -= OnVoiceModelStateChanged;
         _library.Fonts.Changed -= OnFontShelfChanged;
         try { _gdriveAuthCts?.Cancel(); _gdriveAuthCts?.Dispose(); } catch { }
@@ -176,9 +175,6 @@ public sealed partial class SettingsView : UserControl, ITabContent
     private FluentSettingsCard? _kokoroCard;
     private Button? _kokoroBtn;
     private Button? _kokoroCancelBtn;
-    private FluentSettingsCard? _liveVoiceCard;
-    private Button? _liveVoiceBtn;
-    private Button? _liveVoiceCancelBtn;
     private FluentSettingsCard? _cohereCard;
     private Button? _cohereBtn;
     private Button? _cohereCancelBtn;
@@ -228,7 +224,6 @@ public sealed partial class SettingsView : UserControl, ITabContent
         _library.PrefsSaved += OnLibraryPrefsSaved;
         _library.ReaderSettingsSaved += OnLibraryReaderSettingsSaved;
         _library.Kokoro.StateChanged += OnVoiceModelStateChanged;
-        _library.LiveVoice.StateChanged += OnVoiceModelStateChanged;
         Speech.CohereListener.StateChanged += OnVoiceModelStateChanged;
         _library.Fonts.Changed += OnFontShelfChanged;
         ApplyAppearance();
@@ -329,7 +324,6 @@ public sealed partial class SettingsView : UserControl, ITabContent
 
     private void BroadcastVoiceWithoutSelfRefresh()
     {
-        DramaSynthService.InvalidateAllCasts();
         _suppressSelfRefresh = true;
         try { App.CurrentApp.BroadcastVoiceChanged(); }
         finally { _suppressSelfRefresh = false; }
@@ -549,9 +543,6 @@ public sealed partial class SettingsView : UserControl, ITabContent
         _kokoroCard = null;
         _kokoroBtn = null;
         _kokoroCancelBtn = null;
-        _liveVoiceCard = null;
-        _liveVoiceBtn = null;
-        _liveVoiceCancelBtn = null;
         _cohereCard = null;
         _cohereBtn = null;
         _cohereCancelBtn = null;

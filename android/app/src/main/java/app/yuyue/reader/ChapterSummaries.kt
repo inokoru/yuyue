@@ -226,7 +226,7 @@ class ChapterSummaryController(private val model: ReaderModel) {
                     Library.Toast(
                         icon = Library.Toast.Icon.Check,
                         title = t("已隐藏所有章首摘要"),
-                        detail = t("可在「···」重新开启"),
+                        detail = t("可在「设置 › 阅读」重新开启"),
                     )
                 )
             }

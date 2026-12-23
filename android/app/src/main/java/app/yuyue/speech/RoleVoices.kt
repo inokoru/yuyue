@@ -5,8 +5,6 @@ import app.yuyue.t
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import uniffi.yuyue_core.Role
-import uniffi.yuyue_core.RoleVoice
 import uniffi.yuyue_core.YuyueCore
 import java.io.File
 import java.net.HttpURLConnection
@@ -16,164 +14,6 @@ import kotlin.math.abs
 import kotlin.math.log10
 import kotlin.math.pow
 import kotlin.math.sqrt
-
-/**
- * 分角色朗读: each sentence read by the voice of whoever says it. Nobody has
- * one of their own until the reader gives it: by default everything is the narrator's, so a book
- * sounds as it always did. Lines the script isn't sure of stay the narrator's too.
- */
-class BookRoles(private val core: YuyueCore, private val bookID: String) {
-    private var roles: List<Role> = emptyList()
-    private val speakers = HashMap<Int, List<String?>>()
-
-    init { reload() }
-
-    fun reload() {
-        roles = runCatching { core.bookRoles(bookID) }.getOrDefault(emptyList())
-        speakers.clear()
-    }
-
-    val any: Boolean get() = roles.isNotEmpty()
-
-    fun role(name: String): RoleVoice? = roles.firstOrNull { it.name == name }?.voice
-
-    suspend fun voiceForRole(name: String, language: String, narrator: suspend () -> BookVoice?): BookVoice? {
-        val role = role(name) ?: return null
-        val plain = abs(role.rate - 1) < 0.01 && abs(role.pitch) < 0.01
-        val configuredId = role.voice?.takeIf { it.isNotEmpty() }
-        var base: BookVoice? = if (configuredId != null) {
-            val found = Voices.find(configuredId, bookID)
-            if (found == null || !found.speaks(language) || (found as? ClonedVoice)?.isReady == false) {
-                throw IllegalStateException(t("角色「%@」设定的声音当前不可用，请在人物声音中重选", name))
-            }
-            found
-        } else null
-        if (base == null && plain) return null
-        if (base == null) base = narrator() ?: return null
-        return if (plain) base else TunedVoice(base, role.rate.toFloat(), role.pitch.toFloat())
-    }
-
-    /** The voice for one sentence, or null for the narrator's. */
-    suspend fun voice(section: Int, sentence: Int, language: String, narrator: suspend () -> BookVoice?): BookVoice? {
-        if (!any) return null
-        val list = speakers.getOrPut(section) { runCatching { core.sectionRoles(bookID, section.toUInt()) }.getOrDefault(emptyList()) }
-        val who = list.getOrNull(sentence) ?: return null
-        return voiceForRole(who, language, narrator)
-    }
-
-    /** One spoken slice inside a multi-speaker sentence (`role == null` means narrator). */
-    data class Segment(val voice: BookVoice, val text: String, val role: String?)
-
-    /** Preserves which underlying voice (and optional role) actually failed while rendering segments. */
-    class SegmentFailure(val voiceId: String, val role: String?, cause: Throwable) : Exception(cause.message, cause)
-
-    /**
-     * Segment-level plan for manual role reading (used when 声剧模式 is off): splits
-     * `"宝玉笑道：「你好。」"` into narrator + character speech so narration tags stay in the
-     * narrator's voice and two speakers in one sentence don't overwrite each other.
-     * Returns null when the whole sentence uses a single narrator voice.
-     */
-    suspend fun segmentPlan(section: Int, sentence: Int, language: String, narrator: suspend () -> BookVoice?): List<Segment>? {
-        if (!any) return null
-        val defaultVoice = narrator() ?: return null
-        val segs = runCatching { core.roleSentenceSegments(bookID, section.toUInt(), sentence.toUInt()) }.getOrNull().orEmpty()
-        if (segs.isEmpty()) return null
-        var hasCustom = false
-        val out = ArrayList<Segment>(segs.size)
-        for (seg in segs) {
-            val custom = seg.role?.let { voiceForRole(it, language) { defaultVoice } }
-            if (custom != null) {
-                hasCustom = true
-                out += Segment(custom, seg.text, seg.role)
-            } else {
-                out += Segment(defaultVoice, seg.text, null)
-            }
-        }
-        return if (hasCustom) out else null
-    }
-
-    /** Renders a multi-segment manual-role sentence into one `Speech` at 48 kHz with a short breath between speaker changes. */
-    suspend fun renderSegments(plan: List<Segment>, language: String): Speech? {
-        if (plan.size == 1) {
-            val seg = plan[0]
-            return try {
-                seg.voice.render(seg.text, language)
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                throw SegmentFailure(baseVoiceId(seg.voice), seg.role, e)
-            }
-        }
-        val parts = ArrayList<FloatArray>(plan.size)
-        for (seg in plan) {
-            val sp = try {
-                seg.voice.render(seg.text, language)
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                throw SegmentFailure(baseVoiceId(seg.voice), seg.role, e)
-            } ?: continue
-            if (sp.samples.isEmpty()) continue
-            val at48 = resampleShortTo48k(sp.samples, sp.rate)
-            if (at48.isNotEmpty()) parts += at48
-        }
-        if (parts.isEmpty()) return null
-        val gap = 3_840 // 0.08 s at 48 kHz
-        val total = parts.sumOf { it.size } + gap * (parts.size - 1).coerceAtLeast(0)
-        val joined = ShortArray(total)
-        var at = 0
-        parts.forEachIndexed { idx, part ->
-            if (idx > 0) at += gap
-            for (k in part.indices) {
-                joined[at + k] = (part[k].coerceIn(-1f, 1f) * 32767).toInt().toShort()
-            }
-            at += part.size
-        }
-        return Speech(joined, 48_000)
-    }
-
-    companion object {
-        internal fun baseVoiceId(voice: BookVoice): String =
-            if (voice is TunedVoice) baseVoiceId(voice.base) else voice.id
-
-        /** Zero-boxing linear resampler matching `playback_api.rs::drama_resample` (to 48 kHz). */
-        internal fun resampleShortTo48k(samples: ShortArray, fromRate: Int): FloatArray {
-            if (samples.isEmpty()) return FloatArray(0)
-            val to = 48_000.0
-            val from = maxOf(1, fromRate).toDouble()
-            if (kotlin.math.abs(from - to) < 1.0) {
-                return FloatArray(samples.size) { samples[it] / 32768f }
-            }
-            val n = kotlin.math.round(samples.size.toDouble() * to / from).toInt()
-            val lastIdx = samples.size - 1
-            return FloatArray(n) { i ->
-                val x = i.toDouble() * from / to
-                val k = kotlin.math.floor(x).toInt()
-                val f = (x - k.toDouble()).toFloat()
-                val a = samples[minOf(k, lastIdx)] / 32768f
-                val b = samples[minOf(k + 1, lastIdx)] / 32768f
-                a + (b - a) * f
-            }
-        }
-
-        internal fun resampleFloatTo48k(samples: FloatArray, fromRate: Int): FloatArray {
-            if (samples.isEmpty()) return FloatArray(0)
-            val to = 48_000.0
-            val from = maxOf(1, fromRate).toDouble()
-            if (kotlin.math.abs(from - to) < 1.0) return samples
-            val n = kotlin.math.round(samples.size.toDouble() * to / from).toInt()
-            val lastIdx = samples.size - 1
-            return FloatArray(n) { i ->
-                val x = i.toDouble() * from / to
-                val k = kotlin.math.floor(x).toInt()
-                val f = (x - k.toDouble()).toFloat()
-                val a = samples[minOf(k, lastIdx)]
-                val b = samples[minOf(k + 1, lastIdx)]
-                a + (b - a) * f
-            }
-        }
-    }
-}
 
 /** A voice a little faster or slower, higher or lower: one character's own 快慢 and 高低 on top
  *  of whichever voice reads them. */
@@ -202,15 +42,14 @@ class ClonedVoice(val meta: JSONObject) : BookVoice {
     val isReady: Boolean get() = remote != null && useElevenLabs && CloudVoice.Provider.ElevenLabs.apiKey != null
     override fun speaks(tag: String) = true
 
-    override suspend fun render(text: String, language: String): Speech? {
+    override suspend fun render(text: String, language: String): Speech? =
+        render(text, language, null)
+
+    override suspend fun render(text: String, language: String, acting: VoiceActing?): Speech? {
         val r = remote?.takeIf { useElevenLabs } ?: throw CloudVoice.Failure(
-            if (LiveVoiceModel.deviceUnsupported && !useElevenLabs) {
-                t("当前设备内存不足 6 GB，暂不支持使用本机克隆声音朗读")
-            } else {
-                t("此克隆声音暂不可用，请先在「我的 › 朗读」中配置 ElevenLabs")
-            }
+            t("该参考音色尚未绑定云端克隆，请在「我的 › 朗读」中配置 ElevenLabs 后开启"),
         )
-        return CloudVoice(CloudVoice.Provider.ElevenLabs, r, name, null).render(text, language)
+        return CloudVoice(CloudVoice.Provider.ElevenLabs, r, name, null).render(text, language, acting)
     }
 }
 

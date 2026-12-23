@@ -150,7 +150,7 @@ final class ChapterSummaryController {
             model?.show(Library.Toast(
                 icon: "eye.slash",
                 title: String(localized: "已隐藏所有章首摘要"),
-                detail: String(localized: "可在「···」重新开启")
+                detail: String(localized: "可在「设置 › 阅读」重新开启")
             ))
         case "cancel":
             cancelAll()

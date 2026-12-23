@@ -25,6 +25,8 @@ public static class EdgeTtsClient
     private const long TicksPerSecond = 10_000_000L;
     private static readonly object SkewLock = new();
     private static double _clockSkewSeconds;
+    /// <summary>Global WebSocket concurrency cap (&lt;= 3) to avoid Microsoft Edge throttling during multi-voice playback.</summary>
+    private static readonly SemaphoreSlim ConcurrencyGate = new(3, 3);
 
     public static async Task<byte[]> SynthesizeMp3Async(
         string text,
@@ -66,7 +68,15 @@ public static class EdgeTtsClient
             ct.ThrowIfCancellationRequested();
             try
             {
-                return await SynthesizeSingleChunkAsync(text, fullVoice, xmlLang, ct);
+                await ConcurrencyGate.WaitAsync(ct);
+                try
+                {
+                    return await SynthesizeSingleChunkAsync(text, fullVoice, xmlLang, ct);
+                }
+                finally
+                {
+                    ConcurrencyGate.Release();
+                }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {

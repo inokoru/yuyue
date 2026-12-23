@@ -1301,15 +1301,15 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
                     }));
                 RightPaneStack.Children.Add(checkBtn);
 
-                if (_library.AudiobookWork.HasSavedEmissions(_bookId))
+                if (_library.AudiobookWork.CanRealignWithCohere(_bookId))
                 {
-                    var fastRealignBtn = new Button { Style = (Style)Application.Current.Resources["YYFluentButtonStyle"], HorizontalAlignment = HorizontalAlignment.Stretch, Content = L10n.T("快速重新对齐") };
+                    var fastRealignBtn = new Button { Style = (Style)Application.Current.Resources["YYFluentButtonStyle"], HorizontalAlignment = HorizontalAlignment.Stretch, Content = L10n.T("重新对齐") };
                     fastRealignBtn.Click += async (_, _) =>
                     {
                         fastRealignBtn.IsEnabled = false;
                         try
                         {
-                            var res = await Task.Run(() => _library.AudiobookWork.RealignFromSavedEmissions(_bookId));
+                            var res = await _library.AudiobookWork.RealignWithCohereAsync(_bookId);
                             if (!_disposed)
                             {
                                 _ownerWindow.ShowToast(res is not null ? "重新对齐完成" : "未能重新对齐");
@@ -1318,7 +1318,7 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
                         }
                         catch (Exception ex)
                         {
-                            if (!_disposed) _ownerWindow.ShowToast(UserErrorFormatter.Format(ex, "快速对齐失败，请重试"));
+                            if (!_disposed) _ownerWindow.ShowToast(UserErrorFormatter.Format(ex, "重新对齐失败，请重试"));
                         }
                         finally
                         {

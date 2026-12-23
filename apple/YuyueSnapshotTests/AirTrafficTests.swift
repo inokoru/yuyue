@@ -316,22 +316,75 @@ struct DramaNarratorTests {
         #expect(Player.savedVoiceID(for: "zh", defaults: defaults) == nil)
     }
 
-    @Test func `effectiveNarrator preserves explicit chosen narrator verbatim`() {
-        for explicit in [
-            "kokoro.zf_001",
-            "cloud.edge.zh-CN-XiaoxiaoNeural",
-            "cloud.free.zh_baidu",
-            "cloned.custom01",
-            "system.com.apple.voice.compact.zh-CN.Tingting",
-        ] {
-            #expect(DramaSynth.effectiveNarrator(for: "zh-Hans", chosen: explicit) == explicit)
-        }
+    @Test func `default edge troupe provides balanced male and female voices`() {
+        let zh = CastScriptWorker.defaultEdgeZhSlots
+        #expect(zh.contains { $0.gender == .m })
+        #expect(zh.contains { $0.gender == .f })
+        #expect(zh.count >= 6)
     }
 
-    @Test func `cloud narrator voice pool is not polluted with system voices`() {
-        let edgeNarrator = "cloud.edge.zh-CN-XiaoxiaoNeural"
-        let pool = DramaSynth.voices(for: "zh-Hans", narrator: edgeNarrator, book: nil)
-        #expect(pool.contains { $0.id == edgeNarrator })
-        #expect(!pool.contains { $0.id.hasPrefix("system.") })
+    @Test func `voice acting preserves direction and structured mood without losing cues`() {
+        let va = VoiceActing(
+            direction: "压低声音，带着克制的冷笑",
+            mood: .mocking,
+            utteranceKind: .innerThought,
+            voicePersona: "少年男声、清朗微冷",
+            prevContext: "他微微抬眼。"
+        )
+        let mapped = CloudVoice.Acting.from(va)
+        #expect(mapped != nil)
+        #expect(mapped?.direction == "压低声音，带着克制的冷笑")
+        #expect(mapped?.instruction.contains("压低声音，带着克制的冷笑") == true)
+        #expect(mapped?.instruction.contains("内心独白") == true)
+        #expect(mapped?.instruction.contains("少年男声") == true)
+        #expect(mapped?.emotion == "disgusted")
+        #expect(mapped?.head == "[sarcastically] ")
     }
+
+    #if os(macOS)
+    @Test func `macOS theatre worker compiles and mixes scene clips through core`() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "yuyue-theatre-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let txt = dir.appending(path: "sample.txt")
+        try "夜雨听剑\n\n第一章 夜雨\n\n窗外暴雨如注。少年低声道：“别出声。”\n".write(to: txt, atomically: true, encoding: .utf8)
+
+        let core = try YuyueCore.open(dataDir: dir.appending(path: "lib").path, deviceName: "TestMac", platform: "macos")
+        let book = try core.importBook(path: txt.path)
+        let detail = try core.book(id: book.id)
+        let sec = UInt32((0 ..< detail.sections.count).first { s in
+            ((try? core.sentences(bookId: book.id, section: UInt32(s))) ?? []).isEmpty == false
+        } ?? 0)
+
+        let prompt = try core.theatreScriptPrompt(bookId: book.id, section: sec, engine: .gemini38Multi, directorNote: nil)
+        #expect(prompt.systemPrompt.contains("统一声学空间"))
+
+        let json = """
+        {"scenes":[{"title":"夜雨","acoustic_space":"木质客栈，窗外暴雨","ambience_cue":"细雨敲窗","bgm_cue":null,"speakers":[{"id":"narrator","name":"旁白","gender":"M","age":"middle","voice_persona":"沉稳叙事"},{"id":"s1","name":"少年","gender":"M","age":"teen","voice_persona":"清亮紧张"}],"events":[{"kind":"narration","speaker_id":"narrator","text":"窗外暴雨如注。","direction":"沉静","mood":"calm","source_sentence":0},{"kind":"dialogue","speaker_id":"s1","text":"别出声。","direction":"贴耳压低","mood":"whisper","source_sentence":1}]}]}
+        """
+        let ep = try core.theatreApplyScript(
+            bookId: book.id,
+            section: sec,
+            engine: .gemini38Multi,
+            llmOutput: json,
+            voices: CastScriptWorker.defaultEdgeZhSlots,
+            defaultNarratorVoice: "cloud.edge.zh-CN-YunxiNeural"
+        )
+        #expect(ep.scenes.count == 1)
+        let compiled = try core.theatreCompileScene(bookId: book.id, section: sec, sceneIndex: 0, engine: .gemini38Multi)
+        #expect(compiled.jsonBody.contains("multiSpeakerVoiceConfig"))
+        #expect(compiled.lines.count == 2)
+
+        let mixed = core.theatreMixScenePcm(
+            clips: [
+                TheatreMixClip(eventIndex: 0, kind: .narration, samples: [Float](repeating: 0.1, count: 4800), rate: 24_000, pauseAfterMs: 120, overlapPrevMs: 0, sourceSentence: 0),
+                TheatreMixClip(eventIndex: 1, kind: .dialogue, samples: [Float](repeating: 0.1, count: 4800), rate: 24_000, pauseAfterMs: 0, overlapPrevMs: 0, sourceSentence: 1),
+            ],
+            targetRate: 24_000
+        )
+        #expect(mixed.durationMs > 300)
+        #expect(mixed.timings.count == 2)
+    }
+    #endif
 }

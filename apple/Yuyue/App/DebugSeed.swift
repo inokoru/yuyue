@@ -106,23 +106,6 @@ extension Library {
             let author = d.string(forKey: "debugPrepareAuthor")
             Task { await prepareAudiobook(book: bookURL, recording: recURL, title: name, author: author) }
         }
-        // -debugDramaSynth <part of a shelf book's title> [-debugDramaSection n]: makes that
-        // section's clips with the system voices, then writes it mixed to tmp/drama-<n>.wav.
-        if let title = d.string(forKey: "debugDramaSynth"), let book = books.first(where: { $0.title.contains(title) && $0.format != .audio }) {
-            let section = UInt32(d.integer(forKey: "debugDramaSection"))
-            let core = core, dir = dataDir
-            let language = (try? core.book(id: book.id).summary.language) ?? "zh-Hans"
-            let bookID = book.id
-            Task {
-                for await note in NotificationCenter.default.notifications(named: DramaSynth.sectionMade) where note.object as? String == bookID {
-                    let voices = DramaSynth.voices(for: language, narrator: nil)
-                    await Self.verifyDramaSection(core: core, dir: dir, bookID: bookID, section: section, voices: voices)
-                    break
-                }
-            }
-            NSLog("debugSeed: drama synth \(book.title) section \(section)")
-            DramaSynth.shared.start(core: core, dataDir: dir, book: book.id, language: language, section: section, narrator: nil)
-        }
         // -debugTextVersion <recording url>: that recording on the shelf on its own, then 转成文字.
         if let recURL = d.string(forKey: "debugTextVersion").flatMap(debugURL) {
             Task {
@@ -162,52 +145,6 @@ extension Library {
         if d.bool(forKey: "debugPodcastDemo"), podcastHub.deskIssues.isEmpty {
             seedPodcastHubDemo()
         }
-    }
-
-    @concurrent nonisolated private static func verifyDramaSection(core: YuyueCore, dir: URL, bookID: String, section: UInt32, voices: [VoiceInfo]) async {
-        let wav = await DramaSynth.mixSection(core, dir, book: bookID, section: section)
-        let out = URL.temporaryDirectory.appending(path: "drama-\(section).wav")
-        try? wav?.write(to: out)
-        NSLog("debugSeed: drama section \(section) mixed → \(out.path(percentEncoded: false)) (\(wav?.count ?? 0) bytes)")
-        let n = UInt32((try? core.sentences(bookId: bookID, section: section).count) ?? 0)
-        var played: [AVAudioPCMBuffer] = []
-        var missing = 0
-        for s in 0..<n {
-            if let sp = await DramaSynth.sentence(core, dir, book: bookID, section: section, sentence: s) { played.append(sp.buffer) } else { missing += 1 }
-        }
-        if let joined = Speech.make(from: played) {
-            let url = URL.temporaryDirectory.appending(path: "drama-\(section)-player.caf")
-            if let f = try? AVAudioFile(forWriting: url, settings: Speech.format.settings, commonFormat: .pcmFormatFloat32, interleaved: false) { try? f.write(from: joined.buffer) }
-            NSLog("debugSeed: drama player \(played.count) sentences (\(missing) without), \(Int(joined.seconds)) s → \(url.path(percentEncoded: false))")
-        }
-        if case let .transcribe(words) = await Transcriber.words(url: out, spans: [AudioSpan(t0: 0, t1: 60)], lang: "zh", offset: 0) {
-            NSLog("debugSeed: drama heard: \(words.map { $0.text }.joined())")
-        }
-        let ds = try? core.dramaSection(bookId: bookID, section: section)
-        let plan = try? core.dramaCastVoices(bookId: bookID, voices: voices, narrator: voices.first?.id ?? "")
-        let names = Dictionary(((try? core.dramaCast(bookId: bookID, uptoSection: section)) ?? []).map { ($0.id, $0.names.first ?? "") }, uniquingKeysWith: { a, _ in a })
-        var byVoice: [String: Set<String>] = [:]
-        for seg in ds?.segments ?? [] {
-            let who: String = switch seg.speaker {
-            case .narrator: "旁白"
-            case let .char(id): names[id] ?? "#\(id)"
-            default: "对话声"
-            }
-            let v: String = switch seg.speaker {
-            case .narrator: plan?.narrator ?? ""
-            case let .char(id): plan?.voices.first { $0.character == id }?.voice ?? plan?.dialogue ?? ""
-            default: plan?.dialogue ?? ""
-            }
-            byVoice[String(v.split(separator: ".").last ?? ""), default: []].insert(who)
-        }
-        for (v, who) in byVoice.sorted(by: { $0.key < $1.key }) { NSLog("debugSeed: drama voice \(v): \(who.sorted().prefix(8).joined(separator: "、"))") }
-        let m4b = URL.temporaryDirectory.appending(path: "drama.m4b")
-        let ok = await DramaSynth.exportM4B(core, dir, book: bookID, to: m4b)
-        let asset = AVURLAsset(url: m4b)
-        let seconds = (try? await asset.load(.duration))?.seconds ?? 0
-        let locales = (try? await asset.load(.availableChapterLocales)) ?? []
-        let groups = (try? await asset.loadChapterMetadataGroups(withTitleLocale: locales.first ?? .current, containingItemsWithCommonKeys: [.commonKeyTitle])) ?? []
-        NSLog("debugSeed: drama m4b \(ok) \(Int(seconds)) s, system chapters \(groups.map { "\(Int($0.timeRange.start.seconds))" }), core marks \(core.audioChapterMarks(path: m4b.path(percentEncoded: false)).map { "\(Int($0.start)) \($0.title ?? "")" })")
     }
 }
 extension Library {

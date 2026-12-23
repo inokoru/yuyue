@@ -18,33 +18,16 @@
       "missing": ["android", "windows"],
       "reason": "Tag suggestion aggregate API is only wrapped in Apple Library.swift (and not yet wired in Android/Windows UI)."
     },
-    "audiobook_align_window": {
-      "category": "equivalent_api",
-      "missing": ["android", "windows"],
-      "alternative": "audiobook_align_window_saved",
-      "reason": "Android and Windows use the file-backed audiobook_align_window_saved variant to avoid passing large emission buffers over FFI."
-    },
-    "audiobook_heard_letters": {
-      "category": "equivalent_api",
-      "missing": ["android", "windows"],
-      "alternative": "audiobook_heard_letters_saved",
-      "reason": "Android and Windows use the file-backed audiobook_heard_letters_saved variant."
-    },
-    "book_has_dialogue": {
-      "category": "tracked_gap",
-      "missing": ["windows"],
-      "reason": "Dialogue detection gate for drama/bubble entry points is wired on Apple and Android but missing on Windows."
-    },
     "card_clip_path": {
       "category": "equivalent_api",
       "missing": ["mac", "ios"],
       "alternative": "card_clip_resolved",
       "reason": "Apple calls card_clip_resolved directly, which card_clip_path wraps."
     },
-    "cards_pack_book_json": {
-      "category": "platform_only",
-      "missing": ["ios", "android"],
-      "reason": "LAN recording/voice-card sharing sender side runs on desktop (macOS/Windows); mobile platforms act as receivers."
+    "card_spoken_parts": {
+      "category": "tracked_gap",
+      "missing": ["mac", "ios", "android"],
+      "reason": "Inline heteronym pronunciation splitting ({词|读音}) for Azure SSML is wired on Windows CloudVoiceService; Apple and Android currently pass plain spoken text."
     },
     "companion_research_export_note_markdown": {
       "category": "tracked_gap",
@@ -65,32 +48,6 @@
       "category": "tracked_gap",
       "missing": ["mac", "ios", "android"],
       "reason": "Multi-book research note persistence is absent on Apple/Android (and only wrapped in Windows CompanionStudioService for tests, not wired to UI)."
-    },
-    "drama_cast": {
-      "category": "equivalent_api",
-      "missing": ["android", "windows"],
-      "alternative": "drama_cast_voices",
-      "reason": "Android and Windows resolve cast and voice assignment together via drama_cast_voices."
-    },
-    "drama_clip_manifest": {
-      "category": "platform_only",
-      "missing": ["ios", "android"],
-      "reason": "LAN drama clip sharing sender side runs on desktop (macOS/Windows); mobile platforms receive via drama_adopt_clips."
-    },
-    "drama_manifest_keys": {
-      "category": "platform_only",
-      "missing": ["ios", "android"],
-      "reason": "LAN drama clip sharing sender side runs on desktop (macOS/Windows); mobile platforms receive via drama_adopt_clips."
-    },
-    "drama_plain_text": {
-      "category": "tracked_gap",
-      "missing": ["android", "windows"],
-      "reason": "Core reading-mark stripping helper is only called by Apple CardVoice; Android and Windows do not call it."
-    },
-    "drama_resample": {
-      "category": "equivalent_api",
-      "missing": ["mac", "ios", "windows"],
-      "reason": "48 kHz resampling helper specifically for Android 16/24 kHz voices; Apple uses AVAudioEngine and Windows uses AudioPlayer.ResampleMono16."
     },
     "export_changes": {
       "category": "cli_or_internal",
@@ -149,11 +106,6 @@
       "missing": ["android"],
       "reason": "Direct filesystem ZIP entry linking for desktop/Apple; Android uses SAF URI link_external_book."
     },
-    "live_voice_noise": {
-      "category": "equivalent_api",
-      "missing": ["mac", "ios"],
-      "reason": "Apple generates deterministic initial noise directly in Swift CardVoice; Android and Windows call Core live_voice_noise."
-    },
     "materialize_cache_path": {
       "category": "platform_only",
       "missing": ["mac", "ios", "windows"],
@@ -164,25 +116,65 @@
       "missing": ["mac", "ios", "android", "windows"],
       "reason": "Exported low-level coverage span helper unused by native apps (apps use companion_record_read_spans)."
     },
-    "section_script": {
-      "category": "tracked_gap",
-      "missing": ["mac", "ios", "android"],
-      "reason": "Section script inspection API is currently only called in Windows drama dialogs."
-    },
     "source_file": {
       "category": "platform_only",
       "missing": ["ios", "android"],
       "reason": "Desktop linked local file path lookup (macOS/Windows); iOS copies into sandbox and Android uses SAF external_source."
     },
-    "speaker_known_gender": {
+    "theatre_apply_retake_scene": {
       "category": "tracked_gap",
-      "missing": ["mac", "ios", "windows"],
-      "reason": "Measured voice-print gender lookup is currently wired on Android only."
+      "missing": ["ios", "android", "windows"],
+      "reason": "Platform-Parity: stage-a(theatre) — macOS Stage A 有声剧 MVP; Stage B will wire iOS, Android, and Windows once the contract and UX stabilize."
     },
-    "speaker_set_gender": {
+    "theatre_apply_script": {
       "category": "tracked_gap",
-      "missing": ["mac", "ios", "windows"],
-      "reason": "Measured voice-print gender caching is currently wired on Android only."
+      "missing": ["ios", "android", "windows"],
+      "reason": "Platform-Parity: stage-a(theatre) — macOS Stage A 有声剧 MVP; Stage B will wire iOS, Android, and Windows once the contract and UX stabilize."
+    },
+    "theatre_compile_scene": {
+      "category": "tracked_gap",
+      "missing": ["ios", "android", "windows"],
+      "reason": "Platform-Parity: stage-a(theatre) — macOS Stage A 有声剧 MVP; Stage B will wire iOS, Android, and Windows once the contract and UX stabilize."
+    },
+    "theatre_delete_episode": {
+      "category": "tracked_gap",
+      "missing": ["ios", "android", "windows"],
+      "reason": "Platform-Parity: stage-a(theatre) — macOS Stage A 有声剧 MVP; Stage B will wire iOS, Android, and Windows once the contract and UX stabilize."
+    },
+    "theatre_episode": {
+      "category": "tracked_gap",
+      "missing": ["ios", "android", "windows"],
+      "reason": "Platform-Parity: stage-a(theatre) — macOS Stage A 有声剧 MVP; Stage B will wire iOS, Android, and Windows once the contract and UX stabilize."
+    },
+    "theatre_mix_scene_pcm": {
+      "category": "tracked_gap",
+      "missing": ["ios", "android", "windows"],
+      "reason": "Platform-Parity: stage-a(theatre) — macOS Stage A 有声剧 MVP; Stage B will wire iOS, Android, and Windows once the contract and UX stabilize."
+    },
+    "theatre_record_scene_audio": {
+      "category": "tracked_gap",
+      "missing": ["ios", "android", "windows"],
+      "reason": "Platform-Parity: stage-a(theatre) — macOS Stage A 有声剧 MVP; Stage B will wire iOS, Android, and Windows once the contract and UX stabilize."
+    },
+    "theatre_retake_scene_prompt": {
+      "category": "tracked_gap",
+      "missing": ["ios", "android", "windows"],
+      "reason": "Platform-Parity: stage-a(theatre) — macOS Stage A 有声剧 MVP; Stage B will wire iOS, Android, and Windows once the contract and UX stabilize."
+    },
+    "theatre_save_episode": {
+      "category": "tracked_gap",
+      "missing": ["ios", "android", "windows"],
+      "reason": "Platform-Parity: stage-a(theatre) — macOS Stage A 有声剧 MVP; Stage B will wire iOS, Android, and Windows once the contract and UX stabilize."
+    },
+    "theatre_script_prompt": {
+      "category": "tracked_gap",
+      "missing": ["ios", "android", "windows"],
+      "reason": "Platform-Parity: stage-a(theatre) — macOS Stage A 有声剧 MVP; Stage B will wire iOS, Android, and Windows once the contract and UX stabilize."
+    },
+    "theatre_stamp_m4b": {
+      "category": "tracked_gap",
+      "missing": ["ios", "android", "windows"],
+      "reason": "Platform-Parity: stage-a(theatre) — macOS Stage A 有声剧 MVP; Stage B will wire iOS, Android, and Windows once the contract and UX stabilize."
     },
     "word_counts": {
       "category": "tracked_gap",
@@ -240,8 +232,8 @@
     },
     "tune_speech_pcm": {
       "category": "equivalent_api",
-      "missing": ["mac", "ios"],
-      "reason": "Software PCM speed/pitch tuning used by Android/Windows TunedVoice; Apple tunes audio natively via AVAudioUnitTimePitch."
+      "missing": ["mac", "ios", "windows"],
+      "reason": "Software PCM speed/pitch tuning used by Android TunedVoice; Apple tunes audio natively via AVAudioUnitTimePitch and Windows multi-voice uses native multi-voice casting + Rust CastPolishPcm."
     }
   },
   "reader_api": {

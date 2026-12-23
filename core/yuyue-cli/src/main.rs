@@ -365,26 +365,28 @@ fn run(args: &[String]) -> Result<(), String> {
             println!("{bytes}");
             Ok(())
         }
-        ["drama", library, book, section] => {
+        ["cast-prompt", library, book, section] => {
             let core = open(library)?;
             let id = find(&core, book)?.id;
             let n = number(section)?;
-            let cast = core.drama_cast(id.clone(), u32::MAX).map_err(err)?;
-            let name = |i: u32| cast.iter().find(|c| c.id == i).map(|c| c.names[0].clone()).unwrap_or_else(|| format!("#{i}"));
-            let play = core.drama_section(id, n).map_err(err)?;
-            for sc in &play.scenes {
-                println!("— 场 {}–{} {} [{}] {}", sc.first, sc.last, sc.place, sc.place_kind, sc.present.iter().map(|&i| name(i)).collect::<Vec<_>>().join("、"));
+            if let Some(p) = core.cast_next_chunk_prompt(id, n).map_err(err)? {
+                println!("=== SYSTEM ===\n{}\n=== USER (chunk {}/{}, quotes {}) ===\n{}", p.system_prompt, p.chunk_index + 1, p.total_chunks, p.quote_count, p.user_prompt);
+            } else {
+                println!("section {n} already attributed or has no dialogue");
             }
-            for s in &play.segments {
-                let who = match &s.speaker {
-                    yuyue_core::drama::DramaSpeaker::Char { id } => name(*id),
-                    yuyue_core::drama::DramaSpeaker::Group { name } => format!("[{name}]"),
-                    yuyue_core::drama::DramaSpeaker::Narrator => "旁白".into(),
-                    yuyue_core::drama::DramaSpeaker::Unsure { top } => format!("? {}", top.iter().map(|c| format!("{}{:.0}%", name(c.id), c.p * 100.0)).collect::<Vec<_>>().join(" ")),
-                };
-                let act = if s.act.level > 0 || s.act.volume != yuyue_core::drama::ActVolume::Normal { format!(" ({:?}{} {:?})", s.act.emotion, s.act.level, s.act.volume) } else { String::new() };
-                let tag = if s.tag_only { " ·tag" } else { "" };
-                println!("{}\t{:?}\t{who}\t{:?} {:.2}{act}{tag}\t{}", s.sentence, s.kind, s.decided_by, s.p_correct, s.text);
+            Ok(())
+        }
+        ["cast-show", library, book, section] => {
+            let core = open(library)?;
+            let id = find(&core, book)?.id;
+            let n = number(section)?;
+            let chars = core.cast_characters(id.clone(), n).map_err(err)?;
+            for c in &chars {
+                println!("{}\t{}\t{:?}\t{} 本章 / {} 累计", c.id, c.name, c.gender, c.lines_here, c.lines_so_far);
+            }
+            let bubbles = core.section_bubbles(id, n).map_err(err)?;
+            for b in bubbles {
+                println!("Q{}\ts{}-s{}\t{}", b.quote_index, b.first, b.last, b.who.as_deref().unwrap_or("-"));
             }
             Ok(())
         }
@@ -441,50 +443,20 @@ fn run(args: &[String]) -> Result<(), String> {
             println!("{}", serde_json::to_string_pretty(&u).map_err(|e| e.to_string())?);
             Ok(())
         }
-        ["drama-sounds", dir] => {
-            fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-            for a in yuyue_core::drama::builtin::assets() {
-                let (samples, stereo) = yuyue_core::drama::builtin::samples(&a.id).ok_or("not made")?;
-                // The WAV writer takes stereo; a mono sound goes to both sides.
-                let both: Vec<f32> = if stereo { samples.to_vec() } else { samples.iter().flat_map(|x| [*x, *x]).collect() };
-                let name = format!("{}/{}.wav", dir, a.id.trim_start_matches(yuyue_core::drama::builtin::PREFIX));
-                fs::write(&name, yuyue_core::drama::mixer::wav(&both)).map_err(|e| e.to_string())?;
-                println!("{name}\t{}\t{:.1} s", a.key, a.seconds);
-            }
-            Ok(())
-        }
-        ["drama-cast", library, book] => {
+        ["cast-export", library, book, out_file] => {
             let core = open(library)?;
             let id = find(&core, book)?.id;
-            let t = std::time::Instant::now();
-            let cast = core.drama_cast(id.clone(), u32::MAX).map_err(err)?;
-            eprintln!("整本规则 {:?}", t.elapsed());
-            for c in cast {
-                println!("{}\t{}\t{:?}\t{} 句\t第 {} 节起", c.id, c.names.join("、"), c.gender, c.lines, c.first_section.unwrap_or(0));
-            }
+            let json = core.cast_export_script(id).map_err(err)?;
+            fs::write(out_file, json).map_err(|e| e.to_string())?;
+            println!("exported -> {out_file}");
             Ok(())
         }
-        ["drama-eval", library, book, answers @ ..] if !answers.is_empty() => {
-            use yuyue_core::drama::eval;
+        ["cast-import", library, book, in_file] => {
             let core = open(library)?;
             let id = find(&core, book)?.id;
-            let table = yuyue_core::drama::cast::CastTable::new(core.drama_cast(id.clone(), u32::MAX).map_err(err)?);
-            let mut total = eval::Score::default();
-            for a in answers {
-                let (head, gold) = eval::read(&fs::read_to_string(a).map_err(|e| e.to_string())?).ok_or("bad answer sheet")?;
-                let play = core.drama_section(id.clone(), head.section).map_err(err)?;
-                let sentences = core.sentences(id.clone(), head.section).map_err(err)?;
-                let s = eval::score(&play, &table, &sentences, &gold);
-                println!("{a}: 台词 {} 认对 {} 认错 {} 没把握 {}", s.lines, s.right, s.wrong.len(), s.unsure);
-                for m in &s.wrong {
-                    println!("  错 {} {}：应为 {}，认成 {}（{:?}）", m.sentence, m.head, m.want, m.got, m.by);
-                }
-                total.add(&s);
-            }
-            println!("合计：台词 {}，配到人 {:.1}%，配了的里面错 {:.2}%，规则认错 {}，不是台词却配了人 {}", total.lines, total.coverage() * 100.0, total.error_rate() * 100.0, total.rule_wrong, total.not_speech_voiced);
-            for (k, r, w, u) in &total.by_kind {
-                println!("  {k}: 对 {r} 错 {w} 没把握 {u}");
-            }
+            let json = fs::read_to_string(in_file).map_err(|e| e.to_string())?;
+            let n = core.cast_import_script(id, json).map_err(err)?;
+            println!("imported {n} quotes");
             Ok(())
         }
         ["audiobook-eval", library, book, first, last] => {
@@ -511,54 +483,24 @@ fn run(args: &[String]) -> Result<(), String> {
             }
             Ok(())
         }
-        ["drama-llm", library, book, first, last, base, model, rest @ ..] if rest.len() <= 1 => {
-            use yuyue_core::drama::api::{DramaCaps, DramaResult, DramaTask, LlmTier};
+        ["cast-llm", library, book, first, last, base, model] => {
             let core = open(library)?;
             let id = find(&core, book)?.id;
             let (first, last) = (number(first)?, number(last)?);
-            let verify_model = rest.first().map(|s| s.to_string());
-            core.drama_set_caps(DramaCaps { llm: true, verify_distinct: verify_model.is_some(), context_tokens: 1_000_000, combo: format!("{model}+{model}+{}", verify_model.as_deref().unwrap_or(model)), ..Default::default() });
-            let cache = Path::new(library).join("llm-cache");
-            fs::create_dir_all(&cache).map_err(|e| e.to_string())?;
             let started = std::time::Instant::now();
-            let (mut asked, mut cached, mut failed) = (0, 0, 0);
-            let mut answered = std::collections::HashSet::new();
-            loop {
-                let Some(task) = core.drama_next_task(id.clone(), first).map_err(err)? else { break };
-                let DramaTask::Llm { id: task_id, tier, system, user, schema, max_output_tokens, .. } = task else {
-                    let tid = match &task { DramaTask::Tts { id, .. } | DramaTask::DesignVoice { id, .. } | DramaTask::Sfx { id, .. } | DramaTask::Llm { id, .. } => id.clone() };
-                    core.drama_submit(id.clone(), tid, DramaResult::Returned).map_err(err)?;
-                    break;
-                };
-                // Only the sections asked for (and the whole book's cast).
-                let parts: Vec<&str> = task_id.split(':').collect();
-                if matches!(parts.first(), Some(&("attr" | "verify" | "direct")))
-                    && parts.get(2).and_then(|x| x.parse::<u32>().ok()).is_some_and(|s| s < first || s > last) {
-                        core.drama_submit(id.clone(), task_id, DramaResult::Returned).map_err(err)?;
-                        break;
-                    }
-                let m = if tier == LlmTier::Verify { verify_model.clone().unwrap_or_else(|| model.to_string()) } else { model.to_string() };
-                let key = blake3::hash(format!("{m}\u{1}{system}\u{1}{user}").as_bytes()).to_hex()[..24].to_string();
-                let file = cache.join(format!("{key}.txt"));
-                // Asked again: the answer kept didn't pass; ask afresh.
-                let again = !answered.insert(task_id.clone());
-                let text = if let (false, Ok(t)) = (again, fs::read_to_string(&file)) {
-                    cached += 1;
-                    Some(t)
-                } else {
-                    asked += 1;
-                    // Structured output, as the apps ask for it; the schema in the instructions too,
-                    // for a service that takes the format but not the schema.
-                    let schema_v: serde_json::Value = serde_json::from_str(&schema).unwrap_or(serde_json::Value::Null);
+            for sec in first..=last {
+                while let Some(prompt) = core.cast_next_chunk_prompt(id.clone(), sec).map_err(err)? {
                     let body = serde_json::json!({
-                        "model": m,
-                        "messages": [{"role": "system", "content": format!("{system}\n\n只回一个 JSON，严格照这个 JSON Schema（字段名一个不改）：\n{schema}")}, {"role": "user", "content": user}],
-                        "max_tokens": max_output_tokens.max(4096),
+                        "model": model,
+                        "messages": [
+                            {"role": "system", "content": prompt.system_prompt},
+                            {"role": "user", "content": prompt.user_prompt}
+                        ],
+                        "max_tokens": prompt.max_output_tokens,
                         "temperature": 0,
-                        "response_format": {"type": "json_schema", "json_schema": {"name": "answer", "strict": true, "schema": schema_v}},
                     });
                     let out = std::process::Command::new("curl")
-                        .args(["-s", "-m", "900", "-H", "Content-Type: application/json", "--data-binary", "@-", &format!("{}/chat/completions", base.trim_end_matches('/'))])
+                        .args(["-s", "-m", "180", "-H", "Content-Type: application/json", "--data-binary", "@-", &format!("{}/chat/completions", base.trim_end_matches('/'))])
                         .stdin(std::process::Stdio::piped())
                         .stdout(std::process::Stdio::piped())
                         .spawn()
@@ -569,24 +511,11 @@ fn run(args: &[String]) -> Result<(), String> {
                         })
                         .map_err(|e| e.to_string())?;
                     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
-                    let t = v["choices"][0]["message"]["content"].as_str().map(str::to_string);
-                    match &t {
-                        Some(t) => fs::write(&file, t).map_err(|e| e.to_string())?,
-                        None => eprintln!("  {task_id}: no answer ({})", String::from_utf8_lossy(&out.stdout).chars().take(200).collect::<String>()),
-                    }
-                    t
-                };
-                let result = match text {
-                    Some(text) => DramaResult::Llm { text },
-                    None => {
-                        failed += 1;
-                        DramaResult::Failed { reason: "no answer".into() }
-                    }
-                };
-                let p = core.drama_submit(id.clone(), task_id.clone(), result).map_err(err)?;
-                eprintln!("{task_id} [{m}] · {}/{} sections · cast {} · {:?}", p.sections_done, p.sections, p.cast_ready, started.elapsed());
+                    let text = v["choices"][0]["message"]["content"].as_str().unwrap_or_default().to_string();
+                    let res = core.cast_apply_chunk_lines(id.clone(), sec, prompt.chunk_index, text, true).map_err(err)?;
+                    eprintln!("sec {sec} chunk {}/{}: applied {}/{} quotes, +{} chars ({:?})", prompt.chunk_index + 1, prompt.total_chunks, res.applied_quotes, res.total_quotes, res.new_characters, started.elapsed());
+                }
             }
-            println!("asked {asked}, from cache {cached}, failed {failed}, {:?}", started.elapsed());
             Ok(())
         }
         // 声纹: a WAV's model input (frames × 80, f32 little-endian) written out, for trying a
@@ -598,27 +527,6 @@ fn run(args: &[String]) -> Result<(), String> {
             let raw: Vec<u8> = f.data.iter().flat_map(|v| v.to_le_bytes()).collect();
             fs::write(out, raw).map_err(|e| e.to_string())?;
             println!("{}", f.frames);
-            Ok(())
-        }
-        // 听写 (SenseVoice) outside the app: the model's input for a WAV (frames × dim, f32), and
-        // the words from its best token each frame (i32). `meta` is the model's metadata as JSON.
-        ["asr-input", meta, tokens, wav, out] => {
-            let m = sense_voice(meta, tokens)?;
-            let bytes = fs::read(wav).map_err(|e| e.to_string())?;
-            let (samples, rate) = read_wav(&bytes).ok_or("not a 16-bit or float WAV")?;
-            let a = m.input(samples, rate);
-            let raw: Vec<u8> = a.data.iter().flat_map(|v| v.to_le_bytes()).collect();
-            fs::write(out, raw).map_err(|e| e.to_string())?;
-            println!("{} {}", a.frames, a.dim);
-            Ok(())
-        }
-        ["asr-words", meta, tokens, ids] => {
-            let m = sense_voice(meta, tokens)?;
-            let bytes = fs::read(ids).map_err(|e| e.to_string())?;
-            let best: Vec<i32> = bytes.chunks_exact(4).map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
-            for w in m.words(best, 0.0) {
-                println!("{:7.2} {:7.2} {}", w.t0, w.t1, w.text);
-            }
             Ok(())
         }
         ["cohere-asr", model_path, wav, rest @ ..] => {
@@ -646,54 +554,24 @@ fn run(args: &[String]) -> Result<(), String> {
             }
             Ok(())
         }
-        ["audiobook-letters", library, book, emissions, seconds] => {
-            use yuyue_core::audiobook::anchor::{BookToks, Class, HeardToks, Units, coarse_in, heard_letters};
-            use yuyue_core::audiobook::matchbook::{KIndex, best};
-            let core = open(library)?;
-            let id = find(&core, book)?.id;
-            let detail = core.book(id.clone()).map_err(err)?;
-            let zh = detail.summary.language.starts_with("zh");
-            let sections: Vec<Vec<String>> = (0..detail.sections.len() as u32).map(|i| core.sentences(id.clone(), i).unwrap_or_default()).collect();
-            let bytes = std::fs::read(emissions).map_err(|e| e.to_string())?;
-            let em: Vec<f32> = bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
-            let frames = em.len() / 28;
-            let t = std::time::Instant::now();
-            let words = heard_letters(&em, frames, seconds.parse().map_err(|_| "seconds")?, 0.0);
-            let heard = HeardToks::of(&words, zh, Units::Letters);
-            let bt = BookToks::of(&sections, zh, Units::Letters);
-            let ix = KIndex::build(&bt.toks, Units::Letters.k(zh));
-            let kind = best([&ix], &heard.toks);
-            println!("# heard {} letters; match {:?}", heard.toks.len(), kind.map(|(_, r, k)| (r, k)));
-            let c = coarse_in(&bt, &heard, &[(0, heard.toks.len())], zh, Units::Letters);
-            for s in &c.sentences {
-                let class = match s.class { Class::Aligned => "aligned", Class::Weak => "weak", Class::Unread => "unread" };
-                println!("{}\t{}\t{}\t{:.3}\t{:.3}\t{:.2}", s.section, s.sentence, class, s.t0, s.t1, s.coverage);
-            }
-            for e in &c.extras {
-                println!("# extra {:.2}-{:.2}", e.t0, e.t1);
-            }
-            println!("# {:?}", t.elapsed());
-            Ok(())
-        }
         ["lines", library, book, section] => {
             let core = open(library)?;
             let id = find(&core, book)?.id;
             let n = number(section)?;
             let sentences = core.sentences(id.clone(), n).map_err(err)?;
-            for l in core.section_script(id, n).map_err(err)?.lines {
+            for l in core.section_bubbles(id, n).map_err(err)? {
                 let quote: String = sentences[l.first as usize].chars().skip(l.start as usize).take((l.end - l.start) as usize).take(30).collect();
-                println!("{}\t{}\t{:?}\t{quote}", l.first, l.who.as_deref().unwrap_or("?"), l.how);
+                println!("{}\t{}\tQ{}\t{quote}", l.first, l.who.as_deref().unwrap_or("?"), l.quote_index);
             }
             Ok(())
         }
         ["lines-json", library, book, section] => {
-            // 剧本 as the reader's setBubbles takes it (without colours), for tests.
+            // 剧本 as the reader's setBubbles takes it, for tests.
             let core = open(library)?;
             let id = find(&core, book)?.id;
             let lines: Vec<String> = core
-                .section_script(id, number(section)?)
+                .section_bubbles(id, number(section)?)
                 .map_err(err)?
-                .lines
                 .into_iter()
                 .map(|l| {
                     let who = l.who.map(|w| format!("{w:?}")).unwrap_or_else(|| "null".into());
@@ -709,43 +587,8 @@ fn run(args: &[String]) -> Result<(), String> {
             }
             Ok(())
         }
-        ["fa", tsv, lang, rest @ ..] if rest.len() >= 2 && rest.len() % 2 == 0 => {
-            // Sentences as `yuyue sentences` prints them; a line starting a chapter (Chapter I.)
-            // starts a new section, so its title gets the wildcard around it.
-            let mut book: Vec<(u32, Vec<String>)> = Vec::new();
-            let mut keys = Vec::new();
-            for line in fs::read_to_string(tsv).map_err(|e| e.to_string())?.lines() {
-                let Some((k, text)) = line.split_once('\t') else { continue };
-                // A title: Chapter I., or a short Chinese line with no punctuation (孔乙己).
-                let short = text.chars().count() <= 6 && !text.contains(['，', '。', '？', '！', '︰', '：', '“', '”']) && text.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c));
-                let chapter = text.to_lowercase().starts_with("chapter ") || short;
-                if book.is_empty() || chapter {
-                    book.push((book.len() as u32, Vec::new()));
-                }
-                book.last_mut().unwrap().1.push(text.to_string());
-                keys.push(k.to_string());
-            }
-            // One or more files, each `<emissions.f32> <seconds>`.
-            let classes = yuyue_core::forced::LETTERS.chars().count();
-            let mut files = Vec::new();
-            for pair in rest.chunks(2) {
-                let bytes = fs::read(pair[0]).map_err(|e| e.to_string())?;
-                let em: Vec<f32> = bytes.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
-                let frames = em.len() / classes;
-                let seconds: f64 = pair[1].parse().map_err(|_| "seconds".to_string())?;
-                files.push(yuyue_core::forced::FileEmissions { em, frames, seconds });
-            }
-            let frames: usize = files.iter().map(|f| f.frames).sum();
-            let started = std::time::Instant::now();
-            let out = yuyue_core::forced::align_files(&book, *lang == "zh", &files);
-            eprintln!("{} frames, {:.1} s", frames, started.elapsed().as_secs_f64());
-            for (k, t) in keys.iter().zip(out.sentences) {
-                println!("{k}\t{:.2}\t{:.2}\t{:.2}", t.start, t.end, t.heard);
-            }
-            Ok(())
-        }
         ["digest", file] => {
-            println!("{}", yuyue_core::forced::file_digest(file.to_string()).map_err(err)?);
+            println!("{}", yuyue_core::file_digest(file.to_string()).map_err(err)?);
             Ok(())
         }
         ["marks", file] => {
@@ -827,11 +670,6 @@ fn escape(s: &str) -> String {
 }
 
 /// A WAV's samples (16-bit or 32-bit float, channels averaged) and rate.
-fn sense_voice(meta: &str, tokens: &str) -> Result<std::sync::Arc<yuyue_core::sensevoice::SenseVoice>, String> {
-    let meta: std::collections::HashMap<String, String> = serde_json::from_slice(&fs::read(meta).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-    yuyue_core::sensevoice::SenseVoice::new(meta, fs::read_to_string(tokens).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
-}
-
 fn read_wav(b: &[u8]) -> Option<(Vec<f32>, u32)> {
     if b.len() < 12 || &b[0..4] != b"RIFF" || &b[8..12] != b"WAVE" {
         return None;

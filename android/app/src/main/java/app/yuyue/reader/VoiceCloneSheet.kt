@@ -61,8 +61,6 @@ import app.yuyue.speech.CardVoice
 import app.yuyue.speech.ClonedVoice
 import app.yuyue.speech.ClonedVoices
 import app.yuyue.speech.Listener
-import app.yuyue.speech.LiveVoiceModel
-import app.yuyue.speech.SpeakerPrint
 import app.yuyue.speech.SystemVoice
 import app.yuyue.speech.Voices
 import app.yuyue.t
@@ -107,15 +105,8 @@ fun VoiceClonePanel(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val liveState = LiveVoiceModel.state
     val cardLang = if (language.lowercase().startsWith("en")) "en" else "zh"
     val script = remember(cardLang) { core.cardScript(cardLang, CardStyle.NEUTRAL) }
-
-    LaunchedEffect(Unit) {
-        if (!LiveVoiceModel.canRun(dataDir) && !LiveVoiceModel.deviceUnsupported) {
-            LiveVoiceModel.onFirstListen(context, core, dataDir)
-        }
-    }
 
     var consent by remember { mutableStateOf(false) }
     var step by remember { mutableStateOf<CloneStep>(CloneStep.Record) }
@@ -152,14 +143,10 @@ fun VoiceClonePanel(
             core.cardWriteWav(wavFile.path, samples.asList(), rate.toUInt())
         }
         step = CloneStep.Ready(samples, rate, expectedText, wavFile, secs)
-        // Automatically synthesize & play current book's next sentence.
+        // Automatically play recorded reference audio for quality review.
         previewing = true
         try {
-            val speech = if (LiveVoiceModel.canRun(dataDir)) {
-                CardVoice.Engine.renderPreviewWithClip(core, dataDir, wavFile.path, expectedText, cardLang, previewSentence, language)
-            } else {
-                withContext(Dispatchers.IO) { SystemVoice.Engine.wav(wavFile) }
-            }
+            val speech = withContext(Dispatchers.IO) { SystemVoice.Engine.wav(wavFile) }
             if (speech != null) SystemVoice.Engine.preview(speech)
         } catch (_: Exception) {
         } finally {
@@ -254,24 +241,6 @@ fun VoiceClonePanel(
                 }.padding(4.dp),
             )
         }
-    }
-
-    if (LiveVoiceModel.deviceUnsupported) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .background(YY.c.card, RoundedCornerShape(16.dp))
-                .border(0.5.dp, YY.c.line, RoundedCornerShape(16.dp))
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text(t("这台设备内存不足 6 GB，暂不支持离线克隆"), fontSize = 13.sp, color = YY.c.t2)
-        }
-        return
-    }
-
-    if (!LiveVoiceModel.canRun(dataDir) && liveState !is LiveVoiceModel.State.Unsupported) {
-        PrepareLiveVoiceRow(core, dataDir, Modifier.padding(bottom = 10.dp))
     }
 
     when (val s = step) {
@@ -517,11 +486,7 @@ fun VoiceClonePanel(
                             previewing = true
                             scope.launch {
                                 try {
-                                    val sp = if (LiveVoiceModel.canRun(dataDir)) {
-                                        CardVoice.Engine.renderPreviewWithClip(core, dataDir, s.stageFile.path, s.text, cardLang, previewSentence, language)
-                                    } else {
-                                        withContext(Dispatchers.IO) { SystemVoice.Engine.wav(s.stageFile) }
-                                    }
+                                    val sp = withContext(Dispatchers.IO) { SystemVoice.Engine.wav(s.stageFile) }
                                     if (sp != null) SystemVoice.Engine.preview(sp)
                                 } finally {
                                     previewing = false
@@ -533,11 +498,7 @@ fun VoiceClonePanel(
                 ) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            if (!bookTitle.isNullOrEmpty() && LiveVoiceModel.canRun(dataDir)) {
-                                t("正在用你的声音念《%@》下一句", bookTitle)
-                            } else {
-                                t("点一下再听一遍")
-                            },
+                            t("点一下再听一遍"),
                             fontSize = 10.5.sp,
                             color = YY.c.t3,
                             maxLines = 1,
@@ -551,7 +512,7 @@ fun VoiceClonePanel(
                         }
                     }
                     Text(
-                        if (LiveVoiceModel.canRun(dataDir)) previewSentence else s.text,
+                        s.text,
                         fontFamily = YY.serif,
                         fontSize = 14.sp,
                         lineHeight = 24.sp,
@@ -604,8 +565,6 @@ fun VoiceClonePanel(
                                     val id = replacingId ?: ("cloned." + UUID.randomUUID().toString().lowercase())
                                     val existing = core.cardFind(null, id)
                                     val gender = core.speakerVoiceGender(s.samples.asList(), s.rate.toUInt())
-                                    val emb = SpeakerPrint.print(core, dataDir, s.samples, s.rate)?.asList().orEmpty()
-                                    if (emb.isNotEmpty()) core.speakerSetPrint(id, emb)
                                     val card = VoiceCard(
                                         id = id,
                                         name = name.trim(),
@@ -619,7 +578,7 @@ fun VoiceClonePanel(
                                         version = (existing?.version ?: 0u) + 1u,
                                         narrator = false,
                                         rate = 0f,
-                                        embedding = emb,
+                                        embedding = emptyList(),
                                         sync = existing?.sync ?: false,
                                     )
                                     val stageDir = s.stageFile.parentFile!!

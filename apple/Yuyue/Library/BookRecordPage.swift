@@ -545,12 +545,19 @@ struct BookRecordPage: View {
     }
 
     private func nextTitle(_ book: BookSummary) -> String {
+        let audio = book.format == .audio
         switch book.status {
-        case .finished: return String(localized: "重读")
-        case .want where book.progress == 0: return String(localized: "开始读")
+        case .finished:
+            return audio ? String(localized: "重听") : String(localized: "重读")
+        case .want where book.progress == 0:
+            return audio ? String(localized: "开始听") : String(localized: "开始读")
         default:
-            if let current { return String(localized: "接着读 · 第 \(current.number) 章") }
-            return String(localized: "接着读")
+            if let current {
+                return audio
+                    ? String(localized: "接着听 · 第 \(current.number) 集")
+                    : String(localized: "接着读 · 第 \(current.number) 章")
+            }
+            return audio ? String(localized: "接着听") : String(localized: "接着读")
         }
     }
 
@@ -666,7 +673,12 @@ struct BookRecordPage: View {
         var out: [LogLine] = [LogLine(id: "added", at: book.addedAt, text: String(localized: "加入书架"))]
         if let s = book.startedAt { out.append(LogLine(id: "started", at: s, text: String(localized: "开始读"))) }
         if !book.record, let at = latestProgressAt, let current {
-            out.append(LogLine(id: "at", at: at, text: String(localized: "读到 "), bold: String(localized: "第 \(current.number) 章 · \(current.title)")))
+            out.append(LogLine(
+                id: "at",
+                at: at,
+                text: book.format == .audio ? String(localized: "听到 ") : String(localized: "读到 "),
+                bold: String(localized: "第 \(current.number) 章 · \(current.title)")
+            ))
         }
         let byDay = Dictionary(grouping: marks) { Calendar.current.startOfDay(for: Date(timeIntervalSince1970: Double($0.at) / 1000)) }
         for (day, list) in byDay {

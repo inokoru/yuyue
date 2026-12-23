@@ -2,6 +2,7 @@ package app.yuyue.reader
 
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.testTag
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExperimentalSharedTransitionApi
@@ -541,7 +542,7 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
         model.shadowingRequest?.let { req ->
             ShadowingPracticeSheet(req) { model.shadowingRequest = null }
         }
-        if (model.castShown && !app.yuyue.speech.DramaSynth.TEMPORARILY_UNAVAILABLE) CastSheet(model) { model.castShown = false }
+        if (model.castShown) CastSheet(model) { model.castShown = false }
         if (model.immersiveShown) ImmersiveSheet(model) { model.immersiveShown = false }
         if (model.rulesShown) ReplaceRulesSheet(library.core, bookID, changed = model::reloadBookText) { model.rulesShown = false }
         model.quickColorText?.let { pickedText ->
@@ -608,7 +609,6 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
             TimingAdjustSheet(model, sec, sen) { model.adjustingSentence = null }
         }
         model.player?.let { PlayerFailure(it) }
-        DramaUnavailableDialog(model.dramaUnavailableNotice) { model.dramaUnavailableNotice = null }
         val thermalNotice = model.player?.thermalNotice
         LaunchedEffect(thermalNotice) {
             if (!thermalNotice.isNullOrEmpty()) {
@@ -826,7 +826,7 @@ private fun Chrome(
                 // 整理错字: only with a model connected (书伴).
                 if (polishing is app.yuyue.speech.TextPolishRuns.State.Running) {
                     app.yuyue.design.YYButton(t("停止"), size = app.yuyue.design.ButtonSize.Small, modifier = Modifier.padding(start = 8.dp)) { app.yuyue.speech.TextPolishRuns.stop(model.bookID) }
-                } else if (fixed == null && DramaWork.config != null) {
+                } else if (fixed == null && app.yuyue.speech.CastScriptWorker.llmConfig != null) {
                     app.yuyue.design.YYButton(t("整理错字"), size = app.yuyue.design.ButtonSize.Small, modifier = Modifier.padding(start = 8.dp)) { app.yuyue.speech.TextPolishRuns.start(model.library, model.bookID) }
                 }
             }
@@ -1300,7 +1300,7 @@ private fun TopBar(
                     Glyph(visual.icon, visual.label, visual.tint) { onTool(tool) }
                 }
             }
-            Glyph(Icons.more, t("更多"), paper.ink, openMore)
+            Glyph(Icons.more, t("更多"), paper.ink, testTagId = "yy.reader.more", onClick = openMore)
         }
     }
 }
@@ -1372,16 +1372,17 @@ internal fun ReaderTopBar(
             if (subtitle.isNotEmpty()) Text(subtitle, fontSize = 11.sp, color = paper.ink2, style = YY.tnum, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         }
         Row(Modifier.heightIn(min = 40.dp).glass(paper, haze).padding(horizontal = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-            Glyph(Icons.search, t("搜索这本书"), paper.ink, onSearch)
-            Glyph(if (bookmarked) Icons.bookmark else Icons.bookmarkOutline, if (bookmarked) t("取消书签") else t("加书签"), if (bookmarked) YY.tint.accent else paper.ink, onBookmark)
+            Glyph(Icons.search, t("搜索这本书"), paper.ink, testTagId = "yy.reader.search", onClick = onSearch)
+            Glyph(if (bookmarked) Icons.bookmark else Icons.bookmarkOutline, if (bookmarked) t("取消书签") else t("加书签"), if (bookmarked) YY.tint.accent else paper.ink, onClick = onBookmark)
             more()
         }
     }
 }
 
 @Composable
-private fun Glyph(icon: ImageVector, label: String, tint: Color, onClick: () -> Unit) {
-    Box(Modifier.size(width = 38.dp, height = 44.dp).clip(CircleShape).pressable(label = label, scale = 0.9f, onClick = onClick), contentAlignment = Alignment.Center) {
+private fun Glyph(icon: ImageVector, label: String, tint: Color, testTagId: String? = null, onClick: () -> Unit) {
+    val base = Modifier.size(width = 38.dp, height = 44.dp).let { if (testTagId != null) it.testTag(testTagId) else it }
+    Box(base.clip(CircleShape).pressable(label = label, scale = 0.9f, onClick = onClick), contentAlignment = Alignment.Center) {
         // 书签 ⇄ 已加书签: the glyph and its colour cross over rather than flip.
         val ink by androidx.compose.animation.animateColorAsState(tint, YYMotion.quick(), label = "glyph")
         androidx.compose.animation.Crossfade(icon, animationSpec = YYMotion.quick(), label = "glyphIcon") { Icon(it, label, tint = ink, modifier = Modifier.size(19.dp)) }
@@ -1535,7 +1536,7 @@ internal fun ReaderCapsuleBar(
     }
     Box(Modifier.fillMaxWidth().heightIn(min = 50.dp).glass(paper, haze)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 50.dp).padding(horizontal = 5.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            Glyph(Icons.list, t("目录、书签和笔记"), paper.ink, onToc)
+            Glyph(Icons.list, t("目录、书签和笔记"), paper.ink, testTagId = "yy.reader.toc", onClick = onToc)
             Row(
                 modifier = Modifier
                     .weight(1f)
@@ -1583,13 +1584,13 @@ internal fun ReaderCapsuleBar(
                 Icon(Icons.chevronLeft, if (sentenceStep) t("上一句") else t("上一页"), tint = paper.ink, modifier = Modifier.size(18.dp))
             }
             // The play button takes the theme colour on every paper but e-ink (YYTint.play).
-            Box(Modifier.size(40.dp).clip(CircleShape).background(LocalTint.current.play(paper)).pressable(label = if (playing) t("暂停") else t("朗读"), enabled = playEnabled, scale = 0.92f, onClick = onPlay), contentAlignment = Alignment.Center) {
+            Box(Modifier.testTag("yy.reader.listen").size(40.dp).clip(CircleShape).background(LocalTint.current.play(paper)).pressable(label = if (playing) t("暂停") else t("朗读"), enabled = playEnabled, scale = 0.92f, onClick = onPlay), contentAlignment = Alignment.Center) {
                 androidx.compose.animation.Crossfade(playing, animationSpec = YYMotion.quick(), label = "play") { on -> Icon(if (on) Icons.pause else Icons.play, if (on) t("暂停") else t("朗读"), tint = paper.onMain, modifier = Modifier.size(20.dp)) }
             }
             Box(Modifier.size(width = 32.dp, height = 44.dp).clip(CircleShape).pressable(label = if (sentenceStep) t("下一句") else t("下一页"), scale = 0.9f, onClick = onNext), contentAlignment = Alignment.Center) {
                 Icon(Icons.chevronRight, if (sentenceStep) t("下一句") else t("下一页"), tint = paper.ink, modifier = Modifier.size(18.dp))
             }
-            Box(Modifier.size(width = 36.dp, height = 44.dp).clip(CircleShape).pressable(label = t("排版"), scale = 0.9f, onClick = onTypeset), contentAlignment = Alignment.Center) {
+            Box(Modifier.testTag("yy.reader.typeset").size(width = 36.dp, height = 44.dp).clip(CircleShape).pressable(label = t("排版"), scale = 0.9f, onClick = onTypeset), contentAlignment = Alignment.Center) {
                 Text("Aa", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = paper.ink)
             }
         }
@@ -2801,7 +2802,6 @@ internal fun PlayerFailure(player: app.yuyue.speech.Player) {
         player.language,
         player.voiceVersion,
         app.yuyue.speech.KokoroModel.state,
-        app.yuyue.speech.LiveVoiceModel.state,
     ) {
         player.offlineFallbackVoice()
     }
@@ -2870,9 +2870,13 @@ private fun SpeakerLayer(model: ReaderModel) {
         }
     }
     model.speakerOthers?.let { pick ->
-        PeoplePicker(model.core, model.bookID, pick.section, t("角色台词"), null, { model.speakerOthers = null }) { name ->
-            model.setSpeaker(uniffi.yuyue_core.UserChoice.Person(name), pick.section.toInt(), pick.line)
-        }
+        NewOrPickCharacterDialog(
+            core = model.core,
+            bookId = model.bookID,
+            section = pick.section,
+            onDismiss = { model.speakerOthers = null },
+            onPick = { choice -> model.setSpeaker(choice, pick.section.toInt(), pick.line) },
+        )
     }
 }
 

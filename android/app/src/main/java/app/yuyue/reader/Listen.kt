@@ -89,12 +89,6 @@ fun ListenSheet(model: ReaderModel, dismiss: () -> Unit) {
             ListenHeader(player) { page = ListenPage.Sleep }
             VoiceRow(model, player, currentVoice, onCurrentChanged = { currentVoice = it }) { pickingVoice = true }
             PrepareBetterVoiceRow(model.core, model.library.dataDir, player.language)
-            val liveState = app.yuyue.speech.LiveVoiceModel.state
-            val needsLiveModel = (currentVoice is app.yuyue.speech.CardVoice || currentVoice?.id?.startsWith("cloned.") == true) &&
-                !app.yuyue.speech.LiveVoiceModel.canRun(model.library.dataDir)
-            if (needsLiveModel || liveState is app.yuyue.speech.LiveVoiceModel.State.Downloading) {
-                PrepareLiveVoiceRow(model.core, model.library.dataDir)
-            }
             player.thermalNotice?.let { notice ->
                 Text(notice, fontSize = 11.sp, color = YY.c.warn, modifier = Modifier.padding(horizontal = 4.dp))
             }
@@ -117,24 +111,23 @@ fun ListenSheet(model: ReaderModel, dismiss: () -> Unit) {
                     stepModifier,
                 ) { player.stepMode = !player.stepMode }
                 if (model.hasDialogue) {
-                    // 分角色 / 声剧: 人物声音.
-                    var own by remember { mutableStateOf(0) }
-                    var dramaOn by remember { mutableStateOf(false) }
+                    // 分角色朗读: Touchpoint 1 (single status tile opening minimal CastSheet).
+                    var cfg by remember { mutableStateOf<uniffi.yuyue_core.CastConfig?>(null) }
+                    var charCount by remember { mutableStateOf(0) }
                     LaunchedEffect(model.castShown) {
-                        own = runCatching { model.core.bookRoles(model.bookID) }.getOrDefault(emptyList()).count { it.voice.voice != null }
-                        dramaOn = model.library.dramaSynth.isDramaActive(model.bookID)
+                        cfg = runCatching { model.core.castConfig(model.bookID) }.getOrNull()
+                        charCount = runCatching { model.core.castCharacters(model.bookID, model.section.coerceAtLeast(0).toUInt()) }.getOrDefault(emptyList()).size
                     }
+                    val enabled = cfg?.let { it.enabled && it.mode != uniffi.yuyue_core.CastMode.OFF } == true
                     val detail = when {
-                        dramaOn -> t("声剧开")
-                        app.yuyue.speech.DramaSynth.TEMPORARILY_UNAVAILABLE || own == 0 -> t("全部跟随旁白")
-                        else -> t("%lld 人单独设", own)
+                        enabled && cfg?.mode == uniffi.yuyue_core.CastMode.TROUPE -> t("剧团演播")
+                        enabled && cfg?.mode == uniffi.yuyue_core.CastMode.DUAL_VOICE -> t("双声直出")
+                        charCount > 0 -> t("已识别 %lld 人", charCount)
+                        else -> t("关")
                     }
-                    val tileOn = !app.yuyue.speech.DramaSynth.TEMPORARILY_UNAVAILABLE && (dramaOn || own > 0)
-                    Tile(Icons.personTwo, t("人物声音"), detail, tileOn, Modifier.weight(1f)) {
+                    Tile(Icons.personTwo, t("分角色朗读"), detail, enabled, Modifier.weight(1f)) {
                         dismiss()
-                        if (!model.interceptDramaFeature(app.yuyue.speech.DramaUnavailableFeature.Cast)) {
-                            model.castShown = true
-                        }
+                        model.castShown = true
                     }
                 } else if (player.spot != null) {
                     Tile(Icons.stop, t("停止朗读"), t("回到翻页"), false, Modifier.weight(1f)) { player.stop(); dismiss() }
@@ -215,11 +208,10 @@ private fun VoiceRow(
 ) {
     val language = player.language
     val kokoroState = app.yuyue.speech.KokoroModel.state
-    val liveState = app.yuyue.speech.LiveVoiceModel.state
     var previewing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     DisposableEffect(Unit) { onDispose { SystemVoice.Engine.stopPreview() } }
-    LaunchedEffect(language, kokoroState, liveState, player.spot?.section, player.voiceVersion, current?.id) {
+    LaunchedEffect(language, kokoroState, player.spot?.section, player.voiceVersion, current?.id) {
         onCurrentChanged(player.currentVoice(language))
     }
     Row(
@@ -240,7 +232,7 @@ private fun VoiceRow(
             val subText = when {
                 player.readyOfflineVoice != null -> t("离线声音「%@」已就绪 · 点击右侧切换声音", Voices.title(player.readyOfflineVoice!!))
                 (v is SystemVoice || (v as? app.yuyue.speech.CloudVoice)?.provider == app.yuyue.speech.CloudVoice.Provider.Free) &&
-                    (kokoroState is app.yuyue.speech.KokoroModel.State.Downloading || liveState is app.yuyue.speech.LiveVoiceModel.State.Downloading) ->
+                    kokoroState is app.yuyue.speech.KokoroModel.State.Downloading ->
                     t("离线旁白下载中，下载完成后将提示切换")
                 else ->
                     listOf(language, if (v?.isOffline == false) t("云端（已读内容本地缓存）") else t("本地离线")).filter { it.isNotEmpty() }.joinToString(" · ")

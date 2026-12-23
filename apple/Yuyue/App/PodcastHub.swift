@@ -1959,35 +1959,29 @@ final class PodcastHub {
     }
 
     private func resolveStudioVoices(for language: String) -> (primary: (any Voice)?, secondary: (any Voice)?) {
+        let kokoroVoices = KokoroModel.isInstalled ? KokoroModel.builtinVoices(for: language) : []
         if studioVoiceStyle.hasPrefix("cloned:") {
             let rawID = String(studioVoiceStyle.dropFirst("cloned:".count))
             if isVoiceRemembered("clone-\(rawID)"),
                let cloned = ClonedVoices.resolveVoice(rawID, bookID: nil) {
-                let fallbackCards = LiveVoiceModel.isInstalled ? VoicePack.builtinCards(for: language) : []
-                let partner = fallbackCards.first { $0.gender == .f } ?? fallbackCards.first
-                return (cloned, partner.map { CardVoice(card: $0, bookID: nil) } ?? cloned)
+                let partner = kokoroVoices.first { $0.speaker.gender == .f } ?? kokoroVoices.first
+                return (cloned, partner ?? cloned)
             }
         }
-        guard LiveVoiceModel.isInstalled else { return (nil, nil) }
-        let cards = VoicePack.builtinCards(for: language)
-        guard !cards.isEmpty else { return (nil, nil) }
-        let male = cards.first { $0.narrator && $0.gender == .m }
-            ?? cards.first { $0.gender == .m }
-            ?? cards.first
-        let female = cards.first { $0.narrator && $0.gender == .f && $0.id != male?.id }
-            ?? cards.first { $0.gender == .f && $0.id != male?.id }
-            ?? cards.first { $0.id != male?.id }
+        guard !kokoroVoices.isEmpty else { return (nil, nil) }
+        let male = kokoroVoices.first { $0.speaker.narrator && $0.speaker.gender == .m }
+            ?? kokoroVoices.first { $0.speaker.gender == .m }
+            ?? kokoroVoices.first
+        let female = kokoroVoices.first { $0.speaker.narrator && $0.speaker.gender == .f && $0.id != male?.id }
+            ?? kokoroVoices.first { $0.speaker.gender == .f && $0.id != male?.id }
+            ?? kokoroVoices.first { $0.id != male?.id }
             ?? male
-        let primaryCard = isVoiceRemembered("studio-lin") ? male : female
+        let primary = isVoiceRemembered("studio-lin") ? male : female
         if studioVoiceStyle == "studio-solo-zh" {
-            let v = primaryCard.map { CardVoice(card: $0, bookID: nil) }
-            return (v, v)
+            return (primary, primary)
         }
-        let secondaryCard = isVoiceRemembered("studio-su") ? female : male
-        return (
-            primaryCard.map { CardVoice(card: $0, bookID: nil) },
-            secondaryCard.map { CardVoice(card: $0, bookID: nil) }
-        )
+        let secondary = isVoiceRemembered("studio-su") ? female : male
+        return (primary, secondary)
     }
 
     nonisolated fileprivate static func distinctSystemVoices(for language: String) -> (primary: AVSpeechSynthesisVoice?, secondary: AVSpeechSynthesisVoice?) {
@@ -2129,7 +2123,7 @@ final class PodcastHub {
         let track = iss?.track ?? .original
         let lang = iss?.language ?? "zh-Hans"
         let baseSpokenLang = track == .dub ? "zh-CN" : (lang.hasPrefix("en") ? "en-US" : "zh-CN")
-        LiveVoiceDownload.shared.startIfWifi(for: baseSpokenLang)
+        KokoroDownload.shared.startIfWifi(for: baseSpokenLang)
         if let iss { updateNowPlaying(iss) }
 
         var speakerSlots: [String: Int] = [:]

@@ -1,8 +1,5 @@
 package app.yuyue.speech
 
-import ai.onnxruntime.OnnxTensor
-import ai.onnxruntime.OrtEnvironment
-import ai.onnxruntime.OrtSession
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
@@ -11,109 +8,14 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.nio.ByteOrder
-import java.nio.FloatBuffer
 import kotlin.coroutines.coroutineContext
-import kotlin.math.sqrt
 
 /**
- * 强制对齐, as on Apple: Meta's MMS alignment model, 8-bit, as ONNX. It turns a
- * recording into how likely each letter is every 20 ms; the core lays the book's words along that.
- *
- * The model (about 300 MB) isn't in the app: it's fetched from 语阅's own GitHub release the first
- * time an audiobook is made, checked against its BLAKE3, and kept beside the library. Its licence
- * is CC-BY-NC 4.0 — 语阅 is free and takes no money, and 开源许可 names it.
+ * Shared 16 kHz mono audio decoding ([Wave]) and 30 ms loudness measurement ([levels])
+ * used by VAD, Cohere Transcribe 2.0, Sortformer diarization, Podcasts, and VoiceClone.
  */
 object Aligner {
-    const val FILE = "mms_fa.int8.onnx"
-    private const val URL = "https://github.com/inokoru/yuyue/releases/download/models-1/mms_fa.int8.onnx"
-    /** BLAKE3 of the file (`yuyue digest`). */
-    internal const val DIGEST = "fad66a4545c60898c382c001aefd26dafb550e3baf58b915480b70dd89d48861"
-    private const val BYTES = 317_327_887L
-    /** The model's letters a frame (`forced::LETTERS`). */
-    const val LETTERS = 28
     const val RATE = 16_000
-    /** 30 s a window, with 2 s either side. */
-    private const val HOP = 30 * RATE
-    private const val CONTEXT = 2 * RATE
-
-    fun file(dataDir: File) = File(dataDir, "models/$FILE")
-    fun installed(dataDir: File) = file(dataDir).isFile
-
-    /** Fetched and checked unless it's here. `progress` hears 0–1. */
-    suspend fun ensure(dataDir: File, progress: (Double) -> Unit) = withContext(Dispatchers.IO) {
-        if (installed(dataDir)) return@withContext
-        val dir = File(dataDir, "models").apply { mkdirs() }
-        val temp = File(dir, ".$FILE.part")
-        val existing = if (temp.isFile) temp.length() else 0L
-        if (dir.usableSpace + existing < BYTES * 2) throw app.yuyue.library.Library.OutOfSpaceException()
-        val urls = ModelDownload.candidateUrls(asset = FILE, officialUrl = URL)
-        ModelDownload.downloadWithResume(
-            urls = urls,
-            partFile = temp,
-            expectedBytes = BYTES,
-            expectedBlake3 = DIGEST,
-        ) { done, total ->
-            progress((done.toDouble() / maxOf(total, BYTES, 1L)).coerceIn(0.0, 1.0))
-        }
-        if (!temp.renameTo(file(dataDir))) {
-            temp.copyTo(file(dataDir), overwrite = true)
-            temp.delete()
-        }
-    }
-
-    /** The model's output for one file: frames × `LETTERS` log probabilities, row by row, and
-     *  how long the file is. `progress` hears seconds done. */
-    suspend fun emissions(dataDir: File, audio: File, progress: (Double) -> Unit): Triple<FloatArray, Int, Double> = withContext(Dispatchers.Default) {
-        val env = OrtEnvironment.getEnvironment()
-        val options = OrtSession.SessionOptions().apply {
-            setIntraOpNumThreads(maxOf(1, Runtime.getRuntime().availableProcessors() - 1))
-        }
-        env.createSession(file(dataDir).path, options).use { session ->
-            // Decoded as it goes, a window at a time: a whole book in one file is hours of sound,
-            // far more than a phone gives an app.
-            Wave(audio).use { wave ->
-                val out = FloatArrayBuilder()
-                var start = 0
-                while (true) {
-                    coroutineContext.ensureActive()
-                    wave.fillTo(start + HOP + CONTEXT)
-                    if (start >= wave.end) break
-                    val a = maxOf(0, start - CONTEXT)
-                    val b = minOf(wave.end, start + HOP + CONTEXT)
-                    val x = wave.copy(a, b)
-                    // The layer norm the model was trained with, over the window.
-                    var mean = 0.0
-                    for (v in x) mean += v
-                    mean /= x.size
-                    var variance = 0.0
-                    for (v in x) variance += (v - mean) * (v - mean)
-                    variance /= x.size
-                    val scale = (1 / sqrt(variance + 1e-5)).toFloat()
-                    for (i in x.indices) x[i] = ((x[i] - mean) * scale).toFloat()
-                    OnnxTensor.createTensor(env, FloatBuffer.wrap(x), longArrayOf(1, x.size.toLong())).use { input ->
-                        session.run(mapOf("wav" to input)).use { result ->
-                            val t = result[0] as OnnxTensor
-                            val frames = t.info.shape[1].toInt()
-                            val values = t.floatBuffer
-                            val fps = frames / ((b - a).toDouble() / RATE)
-                            val lo = Math.round((start - a).toDouble() / RATE * fps).toInt()
-                            val hi = minOf(frames, lo + Math.round(minOf(HOP, wave.end - start).toDouble() / RATE * fps).toInt())
-                            val chunk = FloatArray(maxOf(0, hi - lo) * LETTERS)
-                            values.position(lo * LETTERS)
-                            values.get(chunk)
-                            out.addAll(chunk)
-                        }
-                    }
-                    start += HOP
-                    // What no later window looks at again goes.
-                    wave.dropBefore(start - CONTEXT)
-                    progress(minOf(start, wave.end).toDouble() / RATE)
-                }
-                val all = out.toArray()
-                Triple(all, all.size / LETTERS, wave.end.toDouble() / RATE)
-            }
-        }
-    }
 
     /** Each 30 ms frame's level (dB) over a whole file, for 人声检测: decoded once, start to end. */
     suspend fun levels(audio: File): FloatArray = withContext(Dispatchers.Default) {
@@ -223,7 +125,6 @@ object Aligner {
             ring[ringAt] = x
             ringAt = (ringAt + 1) % ring.size
             val v = ringSum / minOf(inCount + 1, ring.size.toLong())
-            // Output sample j sits at native position j * rate / 16000, between prev (inCount - 1) and v (inCount).
             while (true) {
                 val p = outCount.toDouble() * rate / RATE
                 if (p > inCount) break
@@ -290,11 +191,6 @@ object Aligner {
         fun add(v: Float) {
             if (n == data.size) data = data.copyOf(data.size * 2)
             data[n++] = v
-        }
-        fun addAll(v: FloatArray) {
-            if (n + v.size > data.size) data = data.copyOf(maxOf(data.size * 2, n + v.size))
-            v.copyInto(data, n)
-            n += v.size
         }
         fun toArray() = data.copyOf(n)
     }

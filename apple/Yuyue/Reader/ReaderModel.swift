@@ -255,31 +255,25 @@ final class ReaderModel {
     @ObservationIgnored private var capsuleResetTask: Task<Void, Never>?
     /// 字样册 (更多字体), opened from the Mac Aa card onto the reader window so it isn't clipped to the popover.
     var fontBookShown = false
-    /// 气泡模式: the dialogue as bubbles, kept per book.
+    /// 气泡模式: the dialogue as bubbles, kept per book (decoupled from audio).
     var bubbles = false {
         didSet {
             guard bubbles != oldValue else { return }
-            if DramaSynth.temporarilyUnavailable, bubbles {
-                bubbles = false
-                return
-            }
             pager.bubbles = bubbles
             try? core.setBookBubbles(bookId: bookID, on: bubbles)
+            if bubbles, let sec = section {
+                // Auto-trigger lightweight 1-Pass attribution for the current chapter if LLM is configured.
+                if CastScriptWorker.llmConfig != nil,
+                   (try? core.castSectionStatus(bookId: bookID, section: sec))?.attributedQuotes == 0 {
+                    CastScriptWorker.shared.attributeSection(core: core, bookID: bookID, section: sec, prefetchNext: false)
+                }
+            }
         }
-    }
-    /// 人物 / 声剧模式 / 对话气泡被拦截时弹出的说明。
-    var dramaUnavailableNotice: DramaUnavailableFeature?
-    @discardableResult
-    func interceptDramaFeature(_ feature: DramaUnavailableFeature) -> Bool {
-        guard DramaSynth.temporarilyUnavailable else { return false }
-        dramaUnavailableNotice = feature
-        return true
     }
     /// Whether the book has enough dialogue for 气泡 and 人物: books without (essays, papers)
     /// don't offer them.
     private(set) var hasDialogue = false
     @ObservationIgnored nonisolated(unsafe) private var castObserver: NSObjectProtocol?
-    @ObservationIgnored nonisolated(unsafe) private var dramaObserver: NSObjectProtocol?
     /// 编码和目录, for a TXT.
     var txtShown = false
     var failure: String?
@@ -519,16 +513,13 @@ final class ReaderModel {
         applyImmersive()
         loadNotes()
         setUpForeign()
-        bubbles = DramaSynth.temporarilyUnavailable ? false : ((try? core.bookBubbles(bookId: bookID)) ?? false)
+        bubbles = (try? core.bookBubbles(bookId: bookID)) ?? false
         pager.bubbles = bubbles
-        castObserver = NotificationCenter.default.addObserver(forName: CastContext.changed, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.pager.bubblesChanged() }
-        }
-        // The model answered a scene: the bubbles and who reads what follow.
-        dramaObserver = NotificationCenter.default.addObserver(forName: DramaWork.updated, object: nil, queue: .main) { [weak self] n in
+        // Any 1-Pass chunk update, manual line fix, or cast edit refreshes bubbles & playback live.
+        castObserver = NotificationCenter.default.addObserver(forName: CastScriptWorker.updated, object: nil, queue: .main) { [weak self] n in
             let book = n.object as? String
             MainActor.assumeIsolated {
-                guard let self, book == self.bookID else { return }
+                guard let self, book == nil || book == self.bookID else { return }
                 self.pager.bubblesChanged()
                 self.player?.speakersChanged()
             }
@@ -964,11 +955,9 @@ final class ReaderModel {
         watching.removeAll()
         rebuildObserver.map(NotificationCenter.default.removeObserver)
         castObserver.map(NotificationCenter.default.removeObserver)
-        dramaObserver.map(NotificationCenter.default.removeObserver)
         terminationObserver.map(NotificationCenter.default.removeObserver)
         rebuildObserver = nil
         castObserver = nil
-        dramaObserver = nil
         terminationObserver = nil
     }
 
@@ -995,11 +984,9 @@ final class ReaderModel {
         watching.removeAll()
         rebuildObserver.map(NotificationCenter.default.removeObserver)
         castObserver.map(NotificationCenter.default.removeObserver)
-        dramaObserver.map(NotificationCenter.default.removeObserver)
         terminationObserver.map(NotificationCenter.default.removeObserver)
         rebuildObserver = nil
         castObserver = nil
-        dramaObserver = nil
         terminationObserver = nil
     }
 
@@ -1009,7 +996,6 @@ final class ReaderModel {
         watching.forEach { $0.cancel() }
         rebuildObserver.map(NotificationCenter.default.removeObserver)
         castObserver.map(NotificationCenter.default.removeObserver)
-        dramaObserver.map(NotificationCenter.default.removeObserver)
         terminationObserver.map(NotificationCenter.default.removeObserver)
     }
 
@@ -1849,7 +1835,7 @@ extension ReaderModel: ReaderPagerDelegate {
         // 正文模式: a quote right-clicked can be given to someone from the menu (谁说的).
         guard !bubbles, let lines = try? core.sectionBubbles(bookId: bookID, section: section) else { return }
         let here = { (l: BubbleLine) -> Bool in
-            let afterStart = UInt32(s) > l.first || (UInt32(s) == l.first && UInt32(o) >= l.lineStart)
+            let afterStart = UInt32(s) > l.first || (UInt32(s) == l.first && UInt32(o) >= l.start)
             let beforeEnd = UInt32(s) < l.last || (UInt32(s) == l.last && UInt32(o) < l.end)
             return afterStart && beforeEnd
         }
@@ -1860,11 +1846,6 @@ extension ReaderModel: ReaderPagerDelegate {
 
     /// 谁说的: the card for the line right-clicked, where it was.
     func pickSpeakerFromMenu() {
-        if interceptDramaFeature(.cast) {
-            if selection != nil { pager.clearSelection() }
-            selection = nil
-            return
-        }
         guard let c = contextLine else { return }
         if selection != nil { pager.clearSelection() }
         selection = nil
@@ -1875,21 +1856,19 @@ extension ReaderModel: ReaderPagerDelegate {
         selection = nil
         openMark = nil
         if let choice, !choice.isEmpty {
-            // A name the unsure bubble offered: settled where it was tapped.
-            setSpeaker(.person(name: choice), section: section, line: line)
+            setSpeaker(.newCharacter(name: choice, gender: .unknown), section: section, line: line)
             return
         }
         let core = core, id = bookID
-        let pick = SpeakerPick(section: section, line: line, at: point, people: [])
+        let pick = SpeakerPick(section: section, line: line, at: point, characters: [])
         if choice != nil {
-            // 别人…: straight to the whole cast.
             speakerOthers = pick
             return
         }
         speakerPick = pick
         Task {
-            let people = await Self.loadLinePeople(core, bookID: id, section: section, sentence: line.first)
-            if speakerPick?.line == line { speakerPick?.people = people }
+            let chars = await Self.loadCastCharacters(core, bookID: id, section: section)
+            if speakerPick?.line == line { speakerPick?.characters = chars }
         }
     }
 
@@ -1901,15 +1880,15 @@ extension ReaderModel: ReaderPagerDelegate {
     }
     #endif
 
-    /// Who says a line, from the reader: kept (and synced), the bubbles and the voices follow.
-    func setSpeaker(_ choice: UserChoice, section: UInt32, line: BubbleLine) {
+    /// Who says a line, from the reader: kept (and synced), refreshing only affected playback segments.
+    func setSpeaker(_ pick: CastLinePick, section: UInt32, line: BubbleLine) {
         speakerPick = nil
         speakerOthers = nil
         let core = core, id = bookID
         Task {
-            await Self.saveSpeaker(core, bookID: id, section: section, sentence: line.first, start: line.lineStart, choice: choice)
+            _ = await Self.saveSpeaker(core, bookID: id, section: section, quoteIndex: line.quoteIndex, pick: pick)
             player?.speakersChanged()
-            NotificationCenter.default.post(name: CastContext.changed, object: nil)
+            NotificationCenter.default.post(name: CastScriptWorker.updated, object: id)
         }
     }
 
@@ -1950,12 +1929,12 @@ extension ReaderModel: ReaderPagerDelegate {
         (try? core.bookHasDialogue(bookId: bookID)) ?? false
     }
 
-    @concurrent nonisolated private static func loadLinePeople(_ core: YuyueCore, bookID: String, section: UInt32, sentence: UInt32) async -> [CastPick] {
-        (try? core.dramaLinePeople(bookId: bookID, section: section, sentence: sentence)) ?? []
+    @concurrent nonisolated private static func loadCastCharacters(_ core: YuyueCore, bookID: String, section: UInt32) async -> [CastCharacter] {
+        (try? core.castCharacters(bookId: bookID, uptoSection: section)) ?? []
     }
 
-    @concurrent nonisolated private static func saveSpeaker(_ core: YuyueCore, bookID: String, section: UInt32, sentence: UInt32, start: UInt32, choice: UserChoice) async {
-        _ = try? core.dramaSetSpeaker(bookId: bookID, section: section, sentence: sentence, start: start, choice: choice)
+    @concurrent nonisolated private static func saveSpeaker(_ core: YuyueCore, bookID: String, section: UInt32, quoteIndex: UInt32, pick: CastLinePick) async -> String {
+        (try? core.castSetLineSpeaker(bookId: bookID, section: section, quoteIndex: quoteIndex, pick: pick)) ?? ""
     }
 
     func pagerTurnedByHand(_ pager: ReaderPager) {

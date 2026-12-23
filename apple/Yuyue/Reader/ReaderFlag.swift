@@ -254,7 +254,7 @@ struct TextVersionBanner: View {
             if case .running = polish.state(book) {
                 Spacer(minLength: 4)
                 Button("停止") { polish.stop(book) }.buttonStyle(YYButtonStyle(kind: .plain, size: .small))
-            } else if DramaWork.config != nil, polish.fixed(book) == nil {
+            } else if CastScriptWorker.llmConfig != nil, polish.fixed(book) == nil {
                 Spacer(minLength: 4)
                 Button("整理错字") { polish.start(core: core, book: book) }.buttonStyle(YYButtonStyle(kind: .plain, size: .small))
                     .help("用书伴的模型改同音错字和前后不一的人名；念起来不一样的不改")

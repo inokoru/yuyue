@@ -51,109 +51,6 @@ impl BookToks {
     }
 }
 
-/// What the transcript is made of: the transcriber's words (compared by their sounds), or the
-/// alignment model's letters, one a time (a device with no transcriber hears the recording
-/// through the model it aligns with: pinyin or English letters, no word breaks).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Units {
-    #[default]
-    Sounds,
-    Letters,
-}
-
-/// Runs of this many letters are anchors (about six syllables of pinyin, four English words).
-pub const LETTER_K: usize = 16;
-
-impl Units {
-    pub fn k(self, chinese: bool) -> usize {
-        match self {
-            Units::Sounds => super::matchbook::k_for(chinese),
-            Units::Letters => LETTER_K,
-        }
-    }
-
-    /// Transcript nothing in the book took, this many units or more, is talk outside it.
-    pub fn extra_min(self) -> usize {
-        match self {
-            Units::Sounds => 8,
-            Units::Letters => 24,
-        }
-    }
-}
-
-fn letter_tok(l: usize) -> Tok {
-    Tok { keys: vec![l as u32], key: l as u32, src: 0, light: false, word: None }
-}
-
-impl BookToks {
-    /// The book as the alignment model's letters.
-    pub fn of(sections: &[Vec<String>], chinese: bool, units: Units) -> BookToks {
-        if units == Units::Sounds {
-            return BookToks::build(sections, chinese);
-        }
-        let mut b = BookToks::default();
-        for (si, ss) in sections.iter().enumerate() {
-            for (i, s) in ss.iter().enumerate() {
-                let first = b.toks.len() as u32;
-                let t: Vec<Tok> = crate::forced::letters(s, chinese).into_iter().map(letter_tok).collect();
-                let idx = b.sentences.len() as u32;
-                b.sent_of.extend(std::iter::repeat_n(idx, t.len()));
-                b.toks.extend(t);
-                b.sentences.push((si as u32, i as u32, first, b.toks.len() as u32));
-            }
-        }
-        b
-    }
-}
-
-impl HeardToks {
-    pub fn of(words: &[HeardWord], chinese: bool, units: Units) -> HeardToks {
-        if units == Units::Sounds {
-            return HeardToks::build(words, chinese);
-        }
-        let mut h = HeardToks::default();
-        for (wi, w) in words.iter().enumerate() {
-            for c in w.text.chars() {
-                if let Some(l) = crate::forced::LETTERS.chars().position(|x| x == c).filter(|&i| i != 0) {
-                    h.toks.push(letter_tok(l));
-                    h.t0.push(w.t0);
-                    h.t1.push(w.t1);
-                    h.word.push(wi as u32);
-                }
-            }
-        }
-        h
-    }
-}
-
-/// The model's letters heard over a stretch, as a transcript: each frame's likeliest letter, a
-/// run of the same one counted once, blanks dropped. `em` is `frames` rows of the model's
-/// letters covering `seconds` from `from`.
-pub fn heard_letters(em: &[f32], frames: usize, seconds: f64, from: f64) -> Vec<HeardWord> {
-    let classes = crate::forced::LETTERS.chars().count();
-    if frames == 0 || em.len() < frames * classes {
-        return Vec::new();
-    }
-    let letters: Vec<char> = crate::forced::LETTERS.chars().collect();
-    let dt = seconds / frames as f64;
-    let mut out: Vec<HeardWord> = Vec::new();
-    let mut prev = 0usize;
-    for f in 0..frames {
-        let row = &em[f * classes..(f + 1) * classes];
-        let best = (0..classes).max_by(|&a, &b| row[a].total_cmp(&row[b])).unwrap_or(0);
-        if best != 0 {
-            let t = from + f as f64 * dt;
-            if best == prev && let Some(last) = out.last_mut() {
-                last.t1 = t + dt;
-            } else {
-                out.push(HeardWord { text: letters[best].to_string(), t0: t, t1: t + dt });
-            }
-        }
-        prev = best;
-    }
-    out
-}
-
 /// One word the transcriber heard.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, uniffi::Record)]
 pub struct HeardWord {
@@ -433,12 +330,7 @@ pub fn sections_for(heard: &[Tok], book: &BookToks, index: &KIndex, sections: u3
 /// Lays the transcript along the book. `chunks` are the recording's chapters as transcript
 /// sound ranges (one chunk for the whole when there are none).
 pub fn coarse(book: &BookToks, heard: &HeardToks, chunks: &[(usize, usize)], chinese: bool) -> Coarse {
-    coarse_in(book, heard, chunks, chinese, Units::Sounds)
-}
-
-/// `coarse`, on a transcript of these units.
-pub fn coarse_in(book: &BookToks, heard: &HeardToks, chunks: &[(usize, usize)], chinese: bool, units: Units) -> Coarse {
-    let k = units.k(chinese);
+    let k = super::matchbook::k_for(chinese);
     let index = KIndex::build(&book.toks, k);
     let nsec = book.sentences.last().map(|s| s.0 + 1).unwrap_or(0);
     let mut matched: Vec<Option<u32>> = vec![None; book.toks.len()];
@@ -547,11 +439,7 @@ pub fn coarse_in(book: &BookToks, heard: &HeardToks, chunks: &[(usize, usize)], 
             i += 1;
         }
         let secs = heard.t1[i - 1] - heard.t0[s];
-        // A stray letter or two in a long pause isn't talk: by letters, three seconds takes eight.
-        let enough = match units {
-            Units::Sounds => i - s >= units.extra_min() || secs >= 3.0,
-            Units::Letters => i - s >= units.extra_min() || (secs >= 3.0 && i - s >= 8),
-        };
+        let enough = i - s >= 8 || secs >= 3.0;
         if enough {
             let w0 = heard.word[s];
             let w1 = heard.word[i - 1];
@@ -632,48 +520,5 @@ pub mod tests {
         assert_eq!(m[0], Some(0));
         assert_eq!(m[2], Some(3));
         assert_eq!(m[7], None);
-    }
-
-    #[test]
-    fn the_models_letters_place_sentences_and_find_talk_outside_the_book() {
-        // Frames at 50 a second: each letter of the reading three frames with a blank after,
-        // 0.4 s of blank between sentences, an ad's letters before the second sentence, and
-        // the third sentence not read.
-        let book = vec![vec!["the cat sat on the mat today".to_string(), "a dog ran far away from home".to_string(), "birds sang in the tall trees".to_string(), "then night fell over the town".to_string()]];
-        let row = |hot: usize| (0..28).map(|c| if c == hot { -0.01 } else { -8.0 }).collect::<Vec<f32>>();
-        let mut em: Vec<f32> = Vec::new();
-        let mut starts = Vec::new();
-        let say = |em: &mut Vec<f32>, text: &str| {
-            for l in crate::forced::letters(text, false) {
-                for _ in 0..3 {
-                    em.extend(row(l));
-                }
-                em.extend(row(0));
-            }
-            for _ in 0..20 {
-                em.extend(row(0));
-            }
-        };
-        for (i, s) in book[0].iter().enumerate() {
-            if i == 1 {
-                say(&mut em, "buy our soap now it is the best soap you can buy anywhere");
-            }
-            if i == 2 {
-                continue;
-            }
-            starts.push((i, em.len() / 28));
-            say(&mut em, s);
-        }
-        let frames = em.len() / 28;
-        let words = heard_letters(&em, frames, frames as f64 / 50.0, 0.0);
-        let heard = HeardToks::of(&words, false, Units::Letters);
-        let bt = BookToks::of(&book, false, Units::Letters);
-        let c = coarse_in(&bt, &heard, &[(0, heard.toks.len())], false, Units::Letters);
-        assert_eq!(c.sentences[2].class, Class::Unread, "{c:?}");
-        for (i, f) in starts {
-            assert_eq!(c.sentences[i].class, Class::Aligned, "{i}: {c:?}");
-            assert!((c.sentences[i].t0 - f as f64 / 50.0).abs() < 0.05, "{i}: {c:?}");
-        }
-        assert_eq!(c.extras.len(), 1, "{c:?}");
     }
 }

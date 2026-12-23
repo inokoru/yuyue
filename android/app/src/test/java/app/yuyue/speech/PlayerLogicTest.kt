@@ -195,7 +195,7 @@ class PlayerLogicTest {
     }
 
     @Test
-    fun baseVoiceIdUnwrapsTunedVoicesForSegmentFailureAttribution() {
+    fun tunedVoicePreservesBaseVoiceIdForFallbackAttribution() {
         val fakeCloud = object : BookVoice {
             override val id = "cloud.edge.zh-CN-XiaoxiaoNeural"
             override val name = "Xiaoxiao"
@@ -205,9 +205,8 @@ class PlayerLogicTest {
             override suspend fun render(text: String, language: String): Speech? = null
         }
         val tuned = TunedVoice(fakeCloud, rate = 1.1f, pitch = 1.0f)
-        assertEquals("cloud.edge.zh-CN-XiaoxiaoNeural", BookRoles.baseVoiceId(fakeCloud))
-        assertEquals("cloud.edge.zh-CN-XiaoxiaoNeural", BookRoles.baseVoiceId(tuned))
-        assertTrue(Player.shouldOfferOfflineFallback("kokoro.zf_001", BookRoles.baseVoiceId(tuned)))
+        assertEquals("cloud.edge.zh-CN-XiaoxiaoNeural", tuned.base.id)
+        assertTrue(Player.shouldOfferOfflineFallback("kokoro.zf_001", tuned.base.id))
     }
 
     @Test

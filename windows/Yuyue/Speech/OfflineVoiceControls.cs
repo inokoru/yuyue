@@ -422,21 +422,6 @@ public static class OfflineVoiceControls
         }
 
         if (heard is null || heard.Length == 0)
-        {
-            // Fallback to SenseVoice if installed
-            if (SenseVoiceListener.IsInstalled(library.DataDir))
-            {
-                heard = await Task.Run(() => SenseVoiceListener.TranscribeSamples(
-                    library.DataDir,
-                    samples,
-                    sampleRate,
-                    normLang == "auto" ? "en" : normLang,
-                    punctuated: false,
-                    offsetSec: 0.0), ct);
-            }
-        }
-
-        if (heard is null || heard.Length == 0)
             return null;
 
         return await Task.Run(() => YuyueCoreMethods.EvaluateShadowing(

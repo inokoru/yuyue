@@ -1081,24 +1081,15 @@ private struct LicencesSheetContent: View {
 
     private var voiceAndModels: [(String, String, String)] {
         [
-            (String(localized: "内置声音包 voices-1 · 声音素材库 sounds-1"),
-             String(localized: "由模型按文字描述生成，不含真人录音"),
-             "CC0 1.0"),
             ("Kokoro-82M-v1.1-zh",
              String(localized: "按需下载的本地中英离线旁白语音模型"),
              "Apache-2.0"),
             ("Cohere Transcribe 2.0 (Nano / Full)",
-             String(localized: "按需下载的本地 14 语离线语音识别模型（Q4_K_M）"),
+             String(localized: "按需下载的本地 14 语离线语音识别与有声书对齐模型（Q4_K_M）"),
              "Apache-2.0"),
             ("Silero VAD v6.2 · NVIDIA Sortformer v2.1",
              String(localized: "可选神经静音降噪（MIT）与播客 4 说话人分离模型（NVIDIA Open Model License）"),
              "MIT / NVIDIA"),
-            ("3D-Speaker CAM++",
-             String(localized: "按需下载的本地声纹识别模型"),
-             "Apache-2.0"),
-            (String(localized: "ZipVoice 权重 · Meta MMS 对齐模型"),
-             String(localized: "按需下载，仅限非商业用途（Vocos 声码器为 MIT）"),
-             "CC-BY-NC 4.0"),
         ]
     }
 

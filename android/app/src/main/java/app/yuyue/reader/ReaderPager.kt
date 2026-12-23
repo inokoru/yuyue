@@ -2808,8 +2808,7 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
             val list = org.json.JSONArray()
             for (l in got) {
                 list.put(org.json.JSONObject().put("first", l.first.toInt()).put("last", l.last.toInt()).put("start", l.start.toInt()).put("end", l.end.toInt())
-                    .put("who", l.who ?: org.json.JSONObject.NULL).put("avatar", l.avatar).put("color", l.color).put("right", l.right)
-                    .put("choices", org.json.JSONArray(l.choices)))
+                    .put("who", l.who ?: org.json.JSONObject.NULL).put("avatar", l.avatar).put("color", l.color).put("right", l.right))
             }
             page.call("yy.setBubbles($list)")
         }

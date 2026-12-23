@@ -31,7 +31,8 @@ extension BookSummary {
             return status.name
         }
         if progress <= 0 { return readMinutes > 0 ? String(localized: "约 \(Self.hours(readMinutes))") : String(localized: "未开始") }
-        return "\(String(localized: "读到 \(percent)")) · \(remaining)"
+        let lead = format == .audio ? String(localized: "听到 \(percent)") : String(localized: "读到 \(percent)")
+        return "\(lead) · \(remaining)"
     }
 
     /// 约 7 小时 · 约 40 分钟
@@ -495,14 +496,14 @@ struct BookRecordCard: View {
     @ViewBuilder private var statusButton: some View {
         Group {
             if let menuAt {
-                StatusMark(status: book.status, showLabel: book.record)
+                StatusMark(status: book.status, showLabel: book.record, isAudio: book.format == .audio)
                     .onTapGesture(coordinateSpace: .global) { menuAt($0) }
                     .accessibilityAddTraits(.isButton)
             } else {
                 Menu {
                     StatusMenuItems(book: book, library: library, pickCollection: pickCollection, delete: delete)
                 } label: {
-                    StatusMark(status: book.status, showLabel: book.record)
+                    StatusMark(status: book.status, showLabel: book.record, isAudio: book.format == .audio)
                 }
                 .menuStyle(.button)
                 .buttonStyle(.plain)
@@ -592,7 +593,7 @@ struct BookRecordCard: View {
 
     @ViewBuilder private var progressMetaLine: some View {
         let lead = book.status == .reading
-            ? String(localized: "读到 \(compactWhereLine)")
+            ? (book.format == .audio ? String(localized: "听到 \(compactWhereLine)") : String(localized: "读到 \(compactWhereLine)"))
             : String(localized: "停在 \(book.percent)")
         Group {
             if leftLine.isEmpty {
@@ -643,11 +644,11 @@ struct BookRecordCard: View {
                     }
                 case .want:
                     contentsIconButton
-                    Button(String(localized: "开始读"), action: read)
+                    Button(book.format == .audio ? String(localized: "开始听") : String(localized: "开始读"), action: read)
                         .buttonStyle(CompactCardButton(main: true))
                 default:
                     contentsIconButton
-                    Button(String(localized: "接着读"), action: read)
+                    Button(book.format == .audio ? String(localized: "接着听") : String(localized: "接着读"), action: read)
                         .buttonStyle(CompactCardButton(main: true))
                 }
             }
@@ -748,12 +749,18 @@ private struct CompactTocButton: View {
 private struct StatusMark: View {
     let status: ReadingStatus
     var showLabel = false
+    var isAudio = false
     @State private var hover = false
+
+    private var symbolName: String {
+        if isAudio && status == .reading { return "headphones" }
+        return status.symbol
+    }
 
     var body: some View {
         HStack(spacing: showLabel ? 4 : 3) {
             if !showLabel {
-                Image(systemName: status.symbol).font(.yy(size: 11.5, weight: .medium))
+                Image(systemName: symbolName).font(.yy(size: 11.5, weight: .medium))
             }
             if showLabel {
                 Text(status.name).font(.yy(size: 11, weight: .medium))

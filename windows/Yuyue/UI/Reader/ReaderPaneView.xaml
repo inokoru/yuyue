@@ -218,11 +218,13 @@
                         </Button>
                         <Button
                             x:Name="SearchBtn"
+                            AutomationProperties.AutomationId="yy.reader.search"
                             Style="{StaticResource YYToolbarIconButtonStyle}"
                             ToolTipService.ToolTip="书内搜索 (Ctrl+F)"
                             Click="SearchBtn_Click" />
                         <Button
                             x:Name="TypographyBtn"
+                            AutomationProperties.AutomationId="yy.reader.typeset"
                             Style="{StaticResource YYToolbarIconButtonStyle}"
                             Padding="8,0"
                             ToolTipService.ToolTip="排版"
@@ -231,6 +233,7 @@
                         </Button>
                         <Button
                             x:Name="ListenBtn"
+                            AutomationProperties.AutomationId="yy.reader.listen"
                             Style="{StaticResource YYToolbarIconButtonStyle}"
                             ToolTipService.ToolTip="朗读 (空格)"
                             Click="ListenBtn_Click" />
@@ -245,6 +248,7 @@
 
                             <Button
                                 x:Name="NotesPaneBtn"
+                                AutomationProperties.AutomationId="yy.reader.notes"
                                 Style="{StaticResource YYToolbarIconButtonStyle}"
                                 Padding="8,0"
                                 ToolTipService.ToolTip="笔记"
@@ -257,6 +261,7 @@
                             </Button>
                             <Button
                                 x:Name="CompanionPaneBtn"
+                                AutomationProperties.AutomationId="yy.reader.companion"
                                 Style="{StaticResource YYToolbarIconButtonStyle}"
                                 Padding="8,0"
                                 ToolTipService.ToolTip="书伴 (Ctrl+J)"
@@ -283,6 +288,7 @@
                         </StackPanel>
                         <Button
                             x:Name="MoreBtn"
+                            AutomationProperties.AutomationId="yy.reader.more"
                             Style="{StaticResource YYToolbarIconButtonStyle}"
                             ToolTipService.ToolTip="更多：亮度、护眼、日夜与书的工具"
                             Click="MoreBtn_Click" />

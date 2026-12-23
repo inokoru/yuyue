@@ -6,6 +6,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -63,10 +65,15 @@ object EdgeTTS {
     class EdgeHttpException(val code: Int, val serverDateHeader: String?, message: String) : Exception(message)
     class EdgeTimeoutException(cause: Throwable? = null) : IllegalStateException("Edge TTS timed out", cause)
 
+    /** Global Edge WebSocket concurrency cap (<= 3) to avoid Microsoft 403 throttling. */
+    private val concurrencyGate = Semaphore(3)
+
     internal const val CHUNK_TIMEOUT_MS = 25_000L
 
     suspend fun synthesize(text: String, voiceID: String, language: String): ByteArray =
-        synthesize(text, voiceID, language, CHUNK_TIMEOUT_MS) { req, listener -> client.newWebSocket(req, listener) }
+        concurrencyGate.withPermit {
+            synthesize(text, voiceID, language, CHUNK_TIMEOUT_MS) { req, listener -> client.newWebSocket(req, listener) }
+        }
 
     internal suspend fun synthesize(
         text: String,

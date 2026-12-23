@@ -131,7 +131,7 @@ public sealed partial class ReaderPaneView
                 _library.Prefs.ReaderChapterSummaryAtTop = false;
                 _library.SavePrefs();
                 App.CurrentApp.BroadcastReaderSettingsChanged();
-                ShowReaderAlert($"{L10n.T("已隐藏所有章首摘要")} · {L10n.T("可在「···」重新开启")}");
+                ShowReaderAlert($"{L10n.T("已隐藏所有章首摘要")} · {L10n.T("可在「设置 › 阅读」重新开启")}");
                 break;
             case "cancel":
                 CancelChapterSummaryTasks();

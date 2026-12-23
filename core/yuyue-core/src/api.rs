@@ -127,7 +127,7 @@ pub enum SyncPart {
 impl SyncPart {
     fn prefixes(self) -> &'static [&'static str] {
         match self {
-            SyncPart::Reading => &["progress/", "bookmark/", "time/", "days/", "listen/", "drama/", "pod_channel/", "pod_issue/", "coverage/", "coverage_gen/", "coverage_node/"],
+            SyncPart::Reading => &["progress/", "bookmark/", "time/", "days/", "listen/", "drama/", "cast/", "theatre/", "pod_channel/", "pod_issue/", "coverage/", "coverage_gen/", "coverage_node/"],
             SyncPart::Notes => &["mark/", "word/", "pod_clip/", "pod_interrupt/", "chapter_summary/"],
             SyncPart::Settings => &["settings/", "rule/", "color_rule/", "clones"],
         }
@@ -422,8 +422,6 @@ pub struct YuyueCore {
     pub(crate) manifests: Mutex<HashMap<String, (Arc<Manifest>, bool)>>,
     pub(crate) manifest_epoch: AtomicU64,
     pub(crate) word_index: Mutex<Option<crate::words::BookWordIndex>>,
-    /// Each book's 剧本 cast, read once from the whole book.
-    pub(crate) casts: Mutex<HashMap<String, Arc<crate::script::Cast>>>,
     /// Cached compiled replace+script rules per `(book_id, speech)`, keyed by `(rules_gen, script_gen)`.
     pub(crate) rules_cache: Mutex<HashMap<(String, bool), ((u64, u64), Arc<crate::rules::Rules>)>>,
     /// Cached compiled color rules per `book_id`, keyed by `color_rules_gen`.
@@ -436,8 +434,8 @@ pub struct YuyueCore {
     pub(crate) font_faces_cache: Mutex<Option<(Vec<(String, u64, u128)>, Arc<String>)>>,
     /// Cached EPUB descriptions keyed by `book_id` so BookRecordPage avoids re-opening `original.epub`.
     pub(crate) descriptions_cache: Mutex<HashMap<String, Option<String>>>,
-    /// 声剧: each book's rules work, this device's abilities, the tasks out.
-    pub(crate) drama: crate::drama::api::DramaState,
+    /// 分角色与实时变声: cached section layouts, paragraph starts, and dialogue detection.
+    pub(crate) cast: crate::cast::api::CastState,
     /// 有声书: tasks out.
     pub(crate) audiobook: crate::audiobook::api::AudiobookState,
     /// 书伴: cached text revisions, active frozen turns, and scoped search cache.
@@ -507,14 +505,13 @@ impl YuyueCore {
             manifests: Default::default(),
             manifest_epoch: AtomicU64::new(book::manifest_epoch()),
             word_index: Default::default(),
-            casts: Default::default(),
             rules_cache: Default::default(),
             color_rules_cache: Default::default(),
             section_html_cache: Default::default(),
             touched_section_caches: Default::default(),
             font_faces_cache: Default::default(),
             descriptions_cache: Default::default(),
-            drama: Default::default(),
+            cast: Default::default(),
             audiobook: Default::default(),
             companion: Default::default(),
             import_notices: Default::default(),
@@ -1413,7 +1410,7 @@ impl YuyueCore {
         let mut txt_choice_books: std::collections::HashSet<String> = std::collections::HashSet::new();
         let mut any_text_rule_or_script = false;
         let mut any_audiobook = false;
-        let mut any_drama = false;
+        let mut any_cast = false;
         let mut any_companion = false;
         for op in &batch.ops {
             if let Some(book_id) = op.entity.strip_prefix("book/") {
@@ -1429,8 +1426,8 @@ impl YuyueCore {
                 any_companion = true;
             } else if op.entity.starts_with("audiobook/") || op.entity.starts_with("ab/") || op.entity.starts_with("listen/") {
                 any_audiobook = true;
-            } else if op.entity.starts_with("drama/") {
-                any_drama = true;
+            } else if op.entity.starts_with("cast/") || op.entity.starts_with("drama/") {
+                any_cast = true;
             } else if op.entity.starts_with("progress/") || op.entity.starts_with("companion/") {
                 any_companion = true;
             }
@@ -1439,21 +1436,18 @@ impl YuyueCore {
         if changed > 0 {
             if !txt_choice_books.is_empty() {
                 let mut manifests = lock(&self.manifests);
-                let mut casts = lock(&self.casts);
                 let mut descs = lock(&self.descriptions_cache);
                 for id in &txt_choice_books {
                     manifests.remove(id);
-                    casts.remove(id);
                     descs.remove(id);
                     self.invalidate_section_html_cache(id);
                 }
             }
             if any_text_rule_or_script {
-                lock(&self.casts).clear();
                 lock(&self.section_html_cache).clear();
-                self.forget_all_drama();
-            } else if any_drama || !txt_choice_books.is_empty() {
-                self.forget_all_drama();
+                self.forget_all_cast();
+            } else if any_cast || !txt_choice_books.is_empty() {
+                self.forget_all_cast();
             }
             if any_audiobook {
                 lock(&self.audiobook).skip_cache.clear();
@@ -1636,7 +1630,7 @@ impl YuyueCore {
 
     pub(crate) fn invalidate_section_html_cache(&self, book_id: &str) {
         lock(&self.section_html_cache).retain(|(k, _)| k.0 != book_id);
-        self.forget_drama(book_id);
+        self.forget_cast(book_id);
     }
 
     fn touch_section_cache_once(&self, book_id: &str, dir: &Path) {

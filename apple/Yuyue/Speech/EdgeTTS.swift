@@ -20,6 +20,34 @@ nonisolated enum EdgeTTS {
     private static let ticksPerSecond: Int64 = 10_000_000
     private static let clockSkewSeconds = Mutex<Double>(0.0)
 
+    /// Global Edge WebSocket concurrency cap (<= 3) to prevent Microsoft 403/rate-limit spikes
+    /// during multi-voice troupe playback and lookahead prefetch.
+    private actor ConcurrencyGate {
+        private var available = 3
+        private var waiters: [CheckedContinuation<Void, Never>] = []
+
+        func acquire() async {
+            if available > 0 {
+                available -= 1
+                return
+            }
+            await withCheckedContinuation { cont in
+                waiters.append(cont)
+            }
+        }
+
+        func release() {
+            if let next = waiters.first {
+                waiters.removeFirst()
+                next.resume()
+            } else {
+                available = min(3, available + 1)
+            }
+        }
+    }
+
+    private static let gate = ConcurrencyGate()
+
     enum EdgeError: Error, Sendable {
         case httpStatus(Int, Date?)
         case protocolError(String)
@@ -35,6 +63,9 @@ nonisolated enum EdgeTTS {
         let fullVoice = formatVoiceName(voiceID)
         let xmlLang = resolvedXMLLang(voiceID: voiceID, fallback: language)
         let chunks = splitChunks(cleaned, maxUTF8Bytes: 2800)
+
+        await gate.acquire()
+        defer { Task { await gate.release() } }
 
         var combined = Data()
         for chunk in chunks {

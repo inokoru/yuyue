@@ -508,7 +508,7 @@ fun ShelfScreen(
                         if (place != ShelfPlace.Progress) {
                             if (library.importing > 0) Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
                                 CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = YY.c.t2)
-                            } else TopButton(Icons.add, t("导入")) {
+                            } else TopButton(Icons.add, t("导入"), testTagId = "yy.shelf.import") {
                                 importShown = true
                             }
                         }

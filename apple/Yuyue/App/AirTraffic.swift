@@ -337,16 +337,13 @@ enum AirTraffic {
     }
 
     nonisolated static func ttsEngine(for voice: (any Voice)?) -> String {
-        let base: (any Voice)? = (voice as? TunedVoice)?.base ?? voice
-        switch base {
+        switch voice {
         case is KokoroVoice:
             return "local_kokoro"
         case is SystemVoice:
             return "system"
         case let cloud as CloudVoice:
             return normalizeTtsEngine(cloud.provider.rawValue)
-        case is ActorVoice:
-            return "custom"
         case is CardVoice, is ClonedVoice:
             return "other"
         default:

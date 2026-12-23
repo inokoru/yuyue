@@ -33,6 +33,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
@@ -182,9 +183,10 @@ fun TopButtons(content: @Composable () -> Unit) {
 
 /** One of `TopButtons`: a 40 × 40 place to press. */
 @Composable
-fun TopButton(icon: ImageVector, label: String, enabled: Boolean = true, action: () -> Unit) {
+fun TopButton(icon: ImageVector, label: String, enabled: Boolean = true, testTagId: String? = null, action: () -> Unit) {
+    val base = Modifier.size(40.dp).let { if (testTagId != null) it.testTag(testTagId) else it }
     Box(
-        Modifier.size(40.dp).clip(CircleShape).pressable(label = label, enabled = enabled, scale = 0.9f, onClick = action).alpha(if (enabled) 1f else 0.35f),
+        base.clip(CircleShape).pressable(label = label, enabled = enabled, scale = 0.9f, onClick = action).alpha(if (enabled) 1f else 0.35f),
         contentAlignment = Alignment.Center,
     ) { Icon(icon, label, tint = YY.c.t1, modifier = Modifier.size(21.dp)) }
 }

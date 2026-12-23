@@ -31,10 +31,10 @@ public sealed record SpeechVoiceOption(
 /// <summary>
 /// Unified sentence &amp; paired-audiobook audio player (1:1 <c>apple/Yuyue/Speech/Player.swift</c>):
 /// <list type="bullet">
-///   <item>On-device neural <see cref="VoiceCard"/> voices (ZipVoice-Distill-Int8 + Vocos 24 kHz, built-in/cloned/book-designed)</item>
+///   <item>Saved reference <see cref="VoiceCard"/> voices (routed to ElevenLabs cloud clone when linked)</item>
 ///   <item>Cloud &amp; local-LAN TTS voices (<see cref="CloudVoiceService"/>)</item>
 ///   <item>Windows system voices with <c>SpokenLanguage</c> regional fallback</item>
-///   <item>DramaMixer live &amp; studio playback (<see cref="DramaSynthService"/>) + role-segmented fallback</item>
+///   <item>Multi-voice casting playback with acting pass-through (<see cref="CastScriptWorker"/>)</item>
 ///   <item>Paired human audiobook recording (<c>原声 / 听读书</c>) with word-by-word karaoke, <c>VoiceTapDsp</c>,
 ///     <c>FillUnread</c>, <c>AudiobookResumeAt</c>, and skip notices</item>
 ///   <item>20-second linear sleep fade-out, <c>ExtendSleep</c> (+10 min), between-sentence stop, step-by-sentence mode,
@@ -104,9 +104,8 @@ public sealed class AudioPlayer : IDisposable
     private string? _bookId;
     private uint? _sectionIndex;
     private bool _dramaMode;
-    private uint? _cachedDramaSectionIndex;
-    private Dictionary<uint, DramaAct>? _cachedSectionActs;
-    private Role[]? _cachedBookRoles;
+    private readonly Dictionary<int, string> _speakerNames = new();
+    public string? SpeakerForSentence(int sentenceIdx) => _speakerNames.TryGetValue(sentenceIdx, out var s) ? s : null;
     private string? _configuredVoiceSpec;
     private int _loadedPlayerSentence = -1;
     private string? _loadedPlayerAudioKey;
@@ -199,11 +198,12 @@ public sealed class AudioPlayer : IDisposable
                     _selectedCardId.StartsWith("cloned.", StringComparison.Ordinal) &&
                     _library.Prefs.ClonedElevenLabsVoiceIds.TryGetValue(_selectedCardId, out var remoteElevenId) &&
                     !string.IsNullOrEmpty(remoteElevenId) &&
-                    _library.CloudVoices.IsConfigured(CloudTtsProvider.ElevenLabs) &&
-                    (_library.Prefs.ClonedUseElevenLabs.Contains(_selectedCardId) || !_library.LiveVoice.IsModelInstalled))
+                    _library.CloudVoices.IsConfigured(CloudTtsProvider.ElevenLabs))
                 {
                     return "elevenlabs";
                 }
+                if (_library is not null && _library.CloudVoices.IsConfigured(CloudTtsProvider.Fish))
+                    return "fish";
                 return "other";
             }
             return "system";
@@ -212,7 +212,7 @@ public sealed class AudioPlayer : IDisposable
 
     public static string ResolveTtsEngineKey(LibraryService? library, string? voiceId, string? language = null)
     {
-        string raw = DramaSynthService.NormalizeVoiceId(voiceId) ?? "";
+        string raw = CastScriptWorker.NormalizeVoiceId(voiceId) ?? "";
         string lang = string.IsNullOrWhiteSpace(language) ? "zh-Hans" : language;
 
         if (CloudVoiceService.TryParseFullId(raw, out var cp, out _))
@@ -225,19 +225,18 @@ public sealed class AudioPlayer : IDisposable
                 raw.StartsWith("cloned.", StringComparison.Ordinal) &&
                 library.Prefs.ClonedElevenLabsVoiceIds.TryGetValue(raw, out var remoteElevenId) &&
                 !string.IsNullOrEmpty(remoteElevenId) &&
-                library.CloudVoices.IsConfigured(CloudTtsProvider.ElevenLabs) &&
-                (library.Prefs.ClonedUseElevenLabs.Contains(raw) || !library.LiveVoice.IsModelInstalled))
+                library.CloudVoices.IsConfigured(CloudTtsProvider.ElevenLabs))
             {
                 return "elevenlabs";
             }
+            if (library is not null && library.CloudVoices.IsConfigured(CloudTtsProvider.Fish))
+                return "fish";
             return "other";
         }
         if (string.IsNullOrWhiteSpace(raw) && library is not null)
         {
             if (library.Kokoro.IsInstalled && CardVoiceEngine.SpeaksLanguage(lang) && library.Kokoro.DefaultNarrator(lang) is not null)
                 return "local_kokoro";
-            if (library.LiveVoice.IsReady && CardVoiceEngine.SpeaksLanguage(lang) && DramaSynthService.DefaultNarratorCard(library, lang) is not null)
-                return "other";
             if (library.CloudVoices.IsConfigured(CloudTtsProvider.Free))
                 return "free";
         }
@@ -416,31 +415,7 @@ public sealed class AudioPlayer : IDisposable
             }
         }
 
-        if (library.LiveVoice.IsReady)
-        {
-            foreach (var c in library.LiveVoice.GetBuiltinCards())
-            {
-                string tag = c.Tags.Length > 0 ? $" · {string.Join(" / ", c.Tags.Take(2))}" : "";
-                string? g = c.Gender == CharacterGender.M ? "male" : (c.Gender == CharacterGender.F ? "female" : null);
-                list.Add(new SpeechVoiceOption(c.Id, $"✦ {c.Name}（离线神经语音{tag}）", true, SpeechVoiceKind.BuiltinCard, g, c.Lang));
-            }
-        }
-
-        // Book-designed actor cards (card.d.*)
-        if (!string.IsNullOrEmpty(bookId))
-        {
-            try
-            {
-                foreach (var c in library.Core.CardsOfBook(bookId))
-                {
-                    string? g = c.Gender == CharacterGender.M ? "male" : (c.Gender == CharacterGender.F ? "female" : null);
-                    list.Add(new SpeechVoiceOption(c.Id, $"✦ {c.Name}（本书角色音）", true, SpeechVoiceKind.BookCard, g, c.Lang));
-                }
-            }
-            catch { }
-        }
-
-        // Cloned cards (available whenever ZipVoice model OR ElevenLabs is configured)
+        // Cloned cards (playable when linked to ElevenLabs cloud clone)
         foreach (var c in library.LiveVoice.GetClonedCards())
         {
             string? g = c.Gender == CharacterGender.M ? "male" : (c.Gender == CharacterGender.F ? "female" : null);
@@ -501,14 +476,7 @@ public sealed class AudioPlayer : IDisposable
         if (_library is not null)
         {
             _library.Kokoro.Ready += OnOfflineModelReady;
-            _library.LiveVoice.StateChanged += OnLiveVoiceStateChanged;
         }
-    }
-
-    private void OnLiveVoiceStateChanged()
-    {
-        if (_library?.LiveVoice.IsReady == true)
-            OnOfflineModelReady();
     }
 
     private void OnOfflineModelReady()
@@ -532,8 +500,7 @@ public sealed class AudioPlayer : IDisposable
                 return;
 
             string? candidate = _library.Kokoro.ReadyOfflineVoice
-                ?? (_library.Kokoro.IsInstalled ? _library.Kokoro.DefaultNarrator(_language)?.Id : null)
-                ?? (_library.LiveVoice.IsReady ? DramaSynthService.DefaultNarratorCard(_library, _language)?.Id : null);
+                ?? (_library.Kokoro.IsInstalled ? _library.Kokoro.DefaultNarrator(_language)?.Id : null);
             if (!string.IsNullOrEmpty(candidate) && ReadyOfflineVoice != candidate)
             {
                 ReadyOfflineVoice = candidate;
@@ -569,9 +536,7 @@ public sealed class AudioPlayer : IDisposable
         _bookId = bookId;
         _language = string.IsNullOrWhiteSpace(language) ? "zh-Hans" : language;
         _sectionIndex = null;
-        _cachedDramaSectionIndex = null;
-        _cachedSectionActs = null;
-        _cachedBookRoles = null;
+        _speakerNames.Clear();
         _configuredVoiceSpec = null;
         var vol = BookVolumeStore.Load(_library?.Prefs, bookId);
         _followSystemVolume = vol.FollowSystem;
@@ -653,18 +618,14 @@ public sealed class AudioPlayer : IDisposable
         {
             _sectionIndex = sectionIndex;
             _dramaMode = dramaMode;
-            _cachedDramaSectionIndex = null;
-            _cachedSectionActs = null;
+            _speakerNames.Clear();
             ClearPrefetch();
         }
     }
 
     public void InvalidateRolesAndSpeakers()
     {
-        if (!string.IsNullOrEmpty(_bookId)) DramaSynthService.InvalidateCast(_bookId);
-        _cachedDramaSectionIndex = null;
-        _cachedSectionActs = null;
-        _cachedBookRoles = null;
+        _speakerNames.Clear();
         ClearPrefetch();
         if (_playing && !_usePairedRecording) ScheduleLookaheadDebounced(_currentIndex + 1);
     }
@@ -1362,31 +1323,9 @@ public sealed class AudioPlayer : IDisposable
         }
     }
 
-    private DramaAct? GetDramaActForSentence(int sentenceIdx)
-    {
-        if (!_dramaMode || _library is null || string.IsNullOrEmpty(_bookId) || _sectionIndex is not uint sec)
-            return null;
-        if (_cachedDramaSectionIndex != sec)
-        {
-            _cachedDramaSectionIndex = sec;
-            _cachedSectionActs = new Dictionary<uint, DramaAct>();
-            try
-            {
-                var ds = _library.Core.DramaSection(_bookId, sec);
-                foreach (var seg in ds.Segments)
-                {
-                    if (!_cachedSectionActs.ContainsKey(seg.Sentence))
-                        _cachedSectionActs[seg.Sentence] = seg.Act;
-                }
-            }
-            catch { }
-        }
-        return _cachedSectionActs is not null && _cachedSectionActs.TryGetValue((uint)sentenceIdx, out var act) ? act : null;
-    }
-
     public void SetVoice(string? voiceId)
     {
-        string raw = DramaSynthService.NormalizeVoiceId(voiceId) ?? "";
+        string raw = CastScriptWorker.NormalizeVoiceId(voiceId) ?? "";
         string spec = $"{_language}|{raw}";
         if (_configuredVoiceSpec is not null
             && string.Equals(_configuredVoiceSpec, spec, StringComparison.Ordinal)
@@ -1434,15 +1373,6 @@ public sealed class AudioPlayer : IDisposable
             {
                 _selectedKokoroId = kNarrator.Id;
                 _voiceDisplayName = $"{kNarrator.Name} · Kokoro 离线";
-            }
-        }
-        else if (string.IsNullOrWhiteSpace(raw) && _library?.LiveVoice.IsReady == true && CardVoiceEngine.SpeaksLanguage(_language))
-        {
-            var narrator = DramaSynthService.DefaultNarratorCard(_library, _language);
-            if (narrator is not null)
-            {
-                _selectedCardId = narrator.Id;
-                _voiceDisplayName = $"{narrator.Name} · 离线人声";
             }
         }
         else if (string.IsNullOrWhiteSpace(raw) && _library?.CloudVoices.IsConfigured(CloudTtsProvider.Free) == true)
@@ -1511,7 +1441,6 @@ public sealed class AudioPlayer : IDisposable
             _library.Prefs.SetVoiceForLanguage(_language, $"sys:{sys.Id}");
             _library.SavePrefs();
         }
-        if (!string.IsNullOrEmpty(_bookId)) DramaSynthService.InvalidateCast(_bookId);
         if (sys is not null && _synthLock.Wait(0))
         {
             try { _synth.Voice = sys; }
@@ -1525,10 +1454,9 @@ public sealed class AudioPlayer : IDisposable
 
     private VoiceCard? FindCard(string? cardId)
     {
-        string? norm = DramaSynthService.NormalizeVoiceId(cardId);
+        string? norm = CastScriptWorker.NormalizeVoiceId(cardId);
         if (string.IsNullOrEmpty(norm) || _library is null) return null;
-        var local = _library.LiveVoice.GetBuiltinCards().FirstOrDefault(c => c.Id == norm)
-            ?? _library.LiveVoice.GetClonedCards().FirstOrDefault(c => c.Id == norm);
+        var local = _library.LiveVoice.GetClonedCards().FirstOrDefault(c => c.Id == norm);
         if (local is not null) return local;
         try { return _library.Core.CardFind(_bookId, norm); }
         catch { return null; }
@@ -1598,7 +1526,7 @@ public sealed class AudioPlayer : IDisposable
 
     private static bool IsExplicitVoiceAvailable(LibraryService library, string rawVoiceId, out string resolvedId)
     {
-        string norm = DramaSynthService.NormalizeVoiceId(rawVoiceId) ?? rawVoiceId.Trim();
+        string norm = CastScriptWorker.NormalizeVoiceId(rawVoiceId) ?? rawVoiceId.Trim();
         resolvedId = norm;
         if (string.IsNullOrWhiteSpace(norm)) return false;
 
@@ -1610,8 +1538,6 @@ public sealed class AudioPlayer : IDisposable
 
         if (norm.StartsWith("card.", StringComparison.Ordinal) || norm.StartsWith("cloned.", StringComparison.Ordinal))
         {
-            if (library.LiveVoice.IsReady && library.LiveVoice.GetBuiltinCards().Any(c => c.Id == norm))
-                return true;
             return library.LiveVoice.GetClonedCards().Any(c => c.Id == norm);
         }
 
@@ -1639,10 +1565,10 @@ public sealed class AudioPlayer : IDisposable
 
     private static string FormatExplicitVoiceName(LibraryService library, string rawVoiceId)
     {
-        string norm = DramaSynthService.NormalizeVoiceId(rawVoiceId) ?? rawVoiceId.Trim();
+        string norm = CastScriptWorker.NormalizeVoiceId(rawVoiceId) ?? rawVoiceId.Trim();
         var hit = GetAllVoiceOptions(library).FirstOrDefault(v =>
             string.Equals(v.Id, rawVoiceId, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(DramaSynthService.NormalizeVoiceId(v.Id) ?? v.Id, norm, StringComparison.OrdinalIgnoreCase));
+            || string.Equals(CastScriptWorker.NormalizeVoiceId(v.Id) ?? v.Id, norm, StringComparison.OrdinalIgnoreCase));
         if (hit is not null) return hit.Label.TrimStart('✦', '☁', ' ');
         if (CloudVoiceService.TryParseFullId(norm, out var cp, out var cvId))
             return $"{cvId}（{CloudVoiceService.ProviderDisplayName(cp, library.Prefs)}）";
@@ -1702,6 +1628,9 @@ public sealed class AudioPlayer : IDisposable
 
     public static Task PreviewVoiceAsync(string? voiceId, double rate, string sampleText) =>
         PreviewVoiceRawAsync(voiceId, rate, sampleText);
+
+    internal static Task PreviewWavBytesAsync(byte[] wav) =>
+        VoiceCloneAndDramaDialogs.PlayWavBytesOnceAsync(wav);
 
     public static async Task SpeakForeignWordAsync(
         LibraryService library,
@@ -2704,115 +2633,37 @@ public sealed class AudioPlayer : IDisposable
         if (notify) PlayStateChanged?.Invoke(false);
     }
 
-    private async Task<byte[]?> TrySynthesizeDramaMixedWavAsync(int sentenceIdx, CancellationToken ct)
-    {
-        if (!_dramaMode || _library is null || string.IsNullOrEmpty(_bookId) || _sectionIndex is not uint sec)
-            return null;
+    internal Task<byte[]?> SynthesizeVoiceWavAsync(
+        string text,
+        string? overrideVoiceId,
+        CloudVoiceActing? acting,
+        CancellationToken ct) =>
+        SynthesizeSingleWavBytesAsync(text, overrideVoiceId, ct, acting: acting, reportErrors: false);
 
-        string? narrator = _selectedCloudId ?? _selectedKokoroId ?? _selectedCardId ?? _library.Prefs.GetVoiceForLanguage(_language);
-        return await DramaSynthService.RenderLiveSentenceWavAsync(
-            this, _library, _bookId, sec, (uint)sentenceIdx, _language, narrator, ct);
-    }
+    internal Task<byte[]?> SynthesizeVoiceWavAsync(string text, string? overrideVoiceId, CancellationToken ct) =>
+        SynthesizeSingleWavBytesAsync(text, overrideVoiceId, ct, acting: null, reportErrors: false);
 
-    internal Task<byte[]?> SynthesizeClipForDramaAsync(string annotatedText, string plainText, string? voiceOverride, DramaAct? acting, CancellationToken ct) =>
-        SynthesizeSingleWavBytesAsync(annotatedText, voiceOverride, acting, ct, plainOverride: plainText, reportErrors: false);
-
-    private async Task<byte[]?> TrySynthesizeRoleSegmentedWavAsync(int sentenceIdx, CancellationToken ct)
+    private async Task<(bool Handled, byte[]? Wav)> TrySynthesizeCastSentenceWavAsync(int sentenceIdx, bool isLookahead, CancellationToken ct)
     {
         if (_library is null || string.IsNullOrEmpty(_bookId) || _sectionIndex is not uint sec)
-            return null;
+            return (false, null);
 
-        RoleSegment[] segs;
-        Role[] roles;
-        try
-        {
-            roles = _cachedBookRoles ??= _library.Core.BookRoles(_bookId);
-            if (!_dramaMode && roles.Length == 0) return null;
-            string bookId = _bookId;
-            segs = await Task.Run(() => _library.Core.RoleSentenceSegments(bookId, sec, (uint)sentenceIdx), ct);
-            ct.ThrowIfCancellationRequested();
-            if (segs.Length == 0 || segs.All(s => string.IsNullOrEmpty(s.Role))) return null;
-        }
-        catch (Exception) when (!ct.IsCancellationRequested) { return null; }
+        string defaultNarrator = _selectedCloudId ?? _selectedKokoroId ?? _selectedCardId
+            ?? (_selectedSystemVoice is not null ? $"sys:{_selectedSystemVoice.Id}" : null)
+            ?? _library.Prefs.GetVoiceForLanguage(_language)
+            ?? "";
 
-        var roleMap = roles.ToDictionary(r => r.Name, r => r.Voice);
-        bool anyCustomOrDrama = _dramaMode || segs.Any(s => s.Role is not null && roleMap.ContainsKey(s.Role));
-        if (!anyCustomOrDrama) return null;
+        var (handled, wav, roleName) = await CastScriptWorker.RenderSentenceWavAsync(
+            this, _library, _bookId, sec, sentenceIdx, _language, defaultNarrator, ct);
+        if (!handled) return (false, null);
 
-        CastingPlan? castPlan = null;
-        Dictionary<string, string>? castRoleMap = null;
-        if (_dramaMode)
-        {
-            string? narrator = _selectedCloudId ?? _selectedKokoroId ?? _selectedCardId ?? _library.Prefs.GetVoiceForLanguage(_language);
-            castPlan = DramaSynthService.EnsureCastPlan(_library, _bookId, _language, narrator);
-            try
-            {
-                castRoleMap = _library.Core.DramaRoleVoices(_bookId)
-                    .Where(v => !string.IsNullOrEmpty(v.Name) && !string.IsNullOrEmpty(v.Voice))
-                    .GroupBy(v => v.Name, StringComparer.Ordinal)
-                    .ToDictionary(g => g.Key, g => DramaSynthService.NormalizeVoiceId(g.First().Voice) ?? "", StringComparer.Ordinal);
-            }
-            catch { }
-        }
+        if (!string.IsNullOrEmpty(roleName)) _speakerNames[sentenceIdx] = roleName;
+        else _speakerNames.Remove(sentenceIdx);
 
-        var pcmParts = new List<short[]>();
-        uint targetRate = 24_000;
+        if (!isLookahead && !_stepBySentence && !_singleSentenceMode && _playing)
+            CastScriptWorker.PrefetchAhead(this, _library, _bookId, sec, sentenceIdx, _language, defaultNarrator);
 
-        foreach (var seg in segs)
-        {
-            ct.ThrowIfCancellationRequested();
-            if (!CardVoiceEngine.PlainSpokenText(seg.Text).Any(char.IsLetterOrDigit)) continue;
-
-            string? voiceOverride = null;
-            float speed = 1.0f;
-            float semitones = 0.0f;
-
-            if (seg.Role is not null)
-            {
-                if (roleMap.TryGetValue(seg.Role, out var rv) && rv is not null)
-                {
-                    voiceOverride = DramaSynthService.NormalizeVoiceId(rv.Voice);
-                    speed = (float)Math.Clamp(rv.Rate, 0.6, 1.8);
-                    semitones = (float)Math.Clamp(rv.Pitch, -6.0, 6.0);
-                }
-                else if (_dramaMode)
-                {
-                    if (castRoleMap is not null && castRoleMap.TryGetValue(seg.Role, out var castVoice) && !string.IsNullOrEmpty(castVoice))
-                        voiceOverride = castVoice;
-                    else if (castPlan is not null && !string.IsNullOrEmpty(castPlan.Dialogue))
-                        voiceOverride = DramaSynthService.NormalizeVoiceId(castPlan.Dialogue);
-                }
-            }
-
-            var act = GetDramaActForSentence(sentenceIdx);
-            byte[]? segWav = await SynthesizeSingleWavBytesAsync(seg.Text, voiceOverride, act, ct);
-            if (segWav is null || segWav.Length <= 44) continue;
-
-            var (samples, sr) = DecodeWavPcm16Mono(segWav);
-            if (samples.Length == 0) continue;
-
-            if (sr != targetRate) samples = ResampleMono16(samples, sr, targetRate);
-
-            if (Math.Abs(speed - 1.0f) >= 0.02f || Math.Abs(semitones) >= 0.1f)
-            {
-                try { samples = YuyueCoreMethods.TuneSpeechPcm(samples, targetRate, speed, semitones); }
-                catch { }
-            }
-
-            if (pcmParts.Count > 0) pcmParts.Add(new short[(int)(targetRate * 0.08)]);
-            pcmParts.Add(samples);
-        }
-
-        if (pcmParts.Count == 0) return null;
-        int totalSamples = pcmParts.Sum(p => p.Length);
-        byte[] outPcm = new byte[totalSamples * 2];
-        int byteOffset = 0;
-        foreach (var part in pcmParts)
-        {
-            System.Buffer.BlockCopy(part, 0, outPcm, byteOffset, part.Length * 2);
-            byteOffset += part.Length * 2;
-        }
-        return CloudVoiceService.WrapPcm16MonoInWav(outPcm, (int)targetRate);
+        return (true, wav);
     }
 
     internal static short[] ResampleMono16(short[] input, uint fromRate, uint toRate)
@@ -2834,14 +2685,14 @@ public sealed class AudioPlayer : IDisposable
     }
 
     private async Task<byte[]?> SynthesizeSingleWavBytesAsync(
-        string text, string? overrideVoiceId, DramaAct? acting, CancellationToken ct, string? plainOverride = null, bool reportErrors = true)
+        string text, string? overrideVoiceId, CancellationToken ct, string? plainOverride = null, CloudVoiceActing? acting = null, bool reportErrors = true)
     {
         string? cloudId = _selectedCloudId;
         string? kokoroId = _selectedKokoroId;
         string? cardId = _selectedCardId;
         string? sysVoiceId = null;
 
-        string? normOverride = DramaSynthService.NormalizeVoiceId(overrideVoiceId);
+        string? normOverride = CastScriptWorker.NormalizeVoiceId(overrideVoiceId);
         if (!string.IsNullOrEmpty(normOverride))
         {
             if (CloudVoiceService.TryParseFullId(normOverride, out _, out _))
@@ -2908,10 +2759,7 @@ public sealed class AudioPlayer : IDisposable
             byte[]? wav;
             try
             {
-                var cloudActing = acting is not null
-                    ? _library.CloudVoices.MapDramaActing(acting, _language.StartsWith("zh", StringComparison.OrdinalIgnoreCase))
-                    : null;
-                wav = await _library.CloudVoices.SynthesizeWavAsync(cloudId, text, _language, cloudActing, ct);
+                wav = await _library.CloudVoices.SynthesizeWavAsync(cloudId, text, _language, acting, ct);
             }
             catch (OperationCanceledException) { throw; }
             catch (Exception ex)
@@ -2925,63 +2773,52 @@ public sealed class AudioPlayer : IDisposable
         if (!string.IsNullOrEmpty(cardId) && _library is not null)
         {
             bool isCloned = cardId.StartsWith("cloned.", StringComparison.Ordinal);
-            bool preferEleven = isCloned &&
-                                _library.Prefs.ClonedElevenLabsVoiceIds.TryGetValue(cardId, out var remoteElevenId) &&
-                                !string.IsNullOrEmpty(remoteElevenId) &&
-                                _library.CloudVoices.IsConfigured(CloudTtsProvider.ElevenLabs) &&
-                                (_library.Prefs.ClonedUseElevenLabs.Contains(cardId) || !_library.LiveVoice.IsModelInstalled);
-
-            if (preferEleven && _library.Prefs.ClonedElevenLabsVoiceIds.TryGetValue(cardId, out var elId))
+            if (isCloned &&
+                _library.Prefs.ClonedElevenLabsVoiceIds.TryGetValue(cardId, out var elId) &&
+                !string.IsNullOrEmpty(elId) &&
+                _library.CloudVoices.IsConfigured(CloudTtsProvider.ElevenLabs))
             {
                 byte[]? wav;
                 try
                 {
-                    var cloudActing = acting is not null
-                        ? _library.CloudVoices.MapDramaActing(acting, _language.StartsWith("zh", StringComparison.OrdinalIgnoreCase))
-                        : null;
-                    wav = await _library.CloudVoices.SynthesizeWavAsync($"cloud.elevenlabs.{elId}", text, _language, cloudActing, ct);
+                    wav = await _library.CloudVoices.SynthesizeWavAsync($"cloud.elevenlabs.{elId}", text, _language, acting, ct);
                     if (wav is { Length: > 44 }) return wav;
-                    throw new UserFacingException("ElevenLabs 未返回音频数据，已暂停朗读；可重试或在声音详情中改用本机离线克隆");
+                    throw new UserFacingException("ElevenLabs 未返回音频数据，已暂停朗读；请稍后重试或切换其他声音");
                 }
                 catch (OperationCanceledException) { throw; }
                 catch (UserFacingException) { throw; }
                 catch (Exception ex)
                 {
-                    throw new UserFacingException($"云端克隆语音暂不可用（{UserErrorFormatter.Format(ex, "请检查网络或配置")}），已暂停朗读；可重试或改用本机离线克隆", ex);
+                    throw new UserFacingException($"云端克隆语音暂不可用（{UserErrorFormatter.Format(ex, "请检查网络或配置")}），已暂停朗读；请稍后重试或切换其他声音", ex);
                 }
             }
 
-            bool localReady = isCloned ? _library.LiveVoice.IsModelInstalled : _library.LiveVoice.IsReady;
-            if (!localReady)
+            if (_library.CloudVoices.IsConfigured(CloudTtsProvider.Fish))
             {
-                _ = _library.LiveVoice.StartIfUnmeteredAsync();
-                throw new UserFacingException("离线自然人声模型尚未安装，请在「设置 · 朗读」或「设置 · 存储」中下载后使用");
-            }
-
-            var card = FindCard(cardId)
-                ?? throw new UserFacingException("找不到所选的声音卡，请重新选择声音");
-            if (!CardVoiceEngine.SpeaksLanguage(_language))
-                throw new UserFacingException("当前离线人声暂不支持该语种，请更换音色");
-
-            byte[]? localWav;
-            try
-            {
-                CardStyle style = CardStyle.Neutral;
-                if (acting is not null)
+                try
                 {
-                    try { style = _library.Core.CardStyleFor(acting); } catch { }
+                    string? bookScope = isCloned ? null : _bookId;
+                    var clip = _library.Core.CardClipResolved(bookScope, cardId, CardStyle.Neutral);
+                    if (clip is not null && !string.IsNullOrEmpty(clip.File))
+                    {
+                        float[] samples = _library.Core.CardDecodeClip(clip.File, 24_000);
+                        byte[]? refWav = CardVoiceEngine.PreviewReferenceWav(samples, 24_000);
+                        if (refWav is { Length: > 44 })
+                        {
+                            byte[]? wav = await _library.CloudVoices.SynthesizeFishZeroShotWavAsync(text, refWav, clip.Text ?? "", acting, ct);
+                            if (wav is { Length: > 44 }) return wav;
+                        }
+                    }
                 }
-                localWav = await CardVoiceEngine.Instance.SynthesizeWavAsync(
-                    _library.Core, _library.LiveVoice, _library.DataDir,
-                    card, _bookId, text, _language, style, ct);
+                catch (OperationCanceledException) { throw; }
+                catch (UserFacingException) { throw; }
+                catch (Exception ex)
+                {
+                    throw new UserFacingException($"Fish Audio 零样本克隆暂不可用（{UserErrorFormatter.Format(ex, "请检查网络或配置")}），已暂停朗读；请稍后重试或切换其他声音", ex);
+                }
             }
-            catch (OperationCanceledException) { throw; }
-            catch (Exception ex)
-            {
-                throw new UserFacingException(UserErrorFormatter.Format(ex, "本机声音卡朗读暂时中断，请重试或切换其他声音"), ex);
-            }
-            if (localWav is { Length: > 44 }) return localWav;
-            throw new UserFacingException("本机声音卡合成失败，请重试或切换其他声音");
+
+            throw new UserFacingException("参考声音卡已保存在本机，请在「设置 · 朗读」中配置 ElevenLabs 或 Fish Audio 后即可克隆朗读");
         }
 
         string plain = plainOverride ?? CardVoiceEngine.PlainSpokenText(text);
@@ -3121,26 +2958,21 @@ public sealed class AudioPlayer : IDisposable
             return await CreateWavSourceAsync(ready, ct, trimTrailingSilence: false, contentType: contentType, boostGain: boostGain);
         }
 
-        if (!_singleSentenceMode && _dramaMode)
-        {
-            var mixedWav = await TrySynthesizeDramaMixedWavAsync(sentenceIdx, ct);
-            if (mixedWav is { Length: > 44 })
-                return await CacheAndWrapAsync(mixedWav, trimTrailingSilence: false);
-        }
-
         if (!_singleSentenceMode)
         {
-            var roleWav = await TrySynthesizeRoleSegmentedWavAsync(sentenceIdx, ct);
-            if (roleWav is { Length: > 44 })
-                return await CacheAndWrapAsync(roleWav);
+            var (castHandled, castWav) = await TrySynthesizeCastSentenceWavAsync(sentenceIdx, isLookahead, ct);
+            if (castHandled)
+            {
+                if (castWav is { Length: > 44 })
+                    return await CacheAndWrapAsync(castWav, trimTrailingSilence: false);
+                return null;
+            }
         }
-
-        var acting = GetDramaActForSentence(sentenceIdx);
 
         if (!string.IsNullOrEmpty(_selectedCloudId))
         {
             if (_library is null) return null;
-            byte[]? wav = await SynthesizeSingleWavBytesAsync(text, _selectedCloudId, acting, ct, reportErrors: !isLookahead);
+            byte[]? wav = await SynthesizeSingleWavBytesAsync(text, _selectedCloudId, ct, reportErrors: !isLookahead);
             if (wav is { Length: > 44 })
             {
                 // Sliding cloud prefetch window ONLY from foreground playback (never duplicate inside ScheduleLookahead!)
@@ -3177,7 +3009,7 @@ public sealed class AudioPlayer : IDisposable
 
         if (!string.IsNullOrEmpty(_selectedKokoroId))
         {
-            byte[]? wav = await SynthesizeSingleWavBytesAsync(text, _selectedKokoroId, acting, ct, reportErrors: !isLookahead);
+            byte[]? wav = await SynthesizeSingleWavBytesAsync(text, _selectedKokoroId, ct, reportErrors: !isLookahead);
             if (wav is { Length: > 44 })
                 return await CacheAndWrapAsync(wav);
             throw new InvalidOperationException("Kokoro 离线语音这一句合成失败，请重试或换一个声音");
@@ -3185,7 +3017,7 @@ public sealed class AudioPlayer : IDisposable
 
         if (!string.IsNullOrEmpty(_selectedCardId) && _library is not null)
         {
-            byte[]? wav = await SynthesizeSingleWavBytesAsync(text, _selectedCardId, acting, ct, reportErrors: !isLookahead);
+            byte[]? wav = await SynthesizeSingleWavBytesAsync(text, _selectedCardId, ct, reportErrors: !isLookahead);
             if (wav is { Length: > 44 })
                 return await CacheAndWrapAsync(wav);
             throw new InvalidOperationException("本机声音卡这一句合成失败，请重试或换一个声音");
@@ -3545,7 +3377,6 @@ public sealed class AudioPlayer : IDisposable
         if (_library is not null)
         {
             _library.Kokoro.Ready -= OnOfflineModelReady;
-            _library.LiveVoice.StateChanged -= OnLiveVoiceStateChanged;
         }
         try { _tickTimer?.Stop(); } catch { }
         StopInternal(notify: false);

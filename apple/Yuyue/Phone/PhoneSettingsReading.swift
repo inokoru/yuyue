@@ -525,6 +525,7 @@ struct PhoneReading: View {
     @AppStorage(ImmersivePrefs.hintsKey) private var immersiveHints = true
     @AppStorage(ImmersivePrefs.chapterMetaKey) private var hideChapterMeta = false
     @AppStorage(ImmersivePrefs.footerKey) private var hideFooter = false
+    @AppStorage(ChapterSummaryPrefs.showAtTopKey) private var showChapterSummaryAtTop = true
     @AppStorage(ImmersivePrefs.stillKey) private var immersiveStill = true
     @AppStorage(ImmersivePrefs.statusKey) private var immersiveStatus = true
     @AppStorage(ImmersivePrefs.progressKey) private var immersiveProgress = true
@@ -809,6 +810,21 @@ struct PhoneReading: View {
                     }
                     Spacer(minLength: YYUI.s(8))
                     YYSwitch(isOn: Binding(get: { settings.compress }, set: { v in change { $0.compress = v } }), label: String(localized: "中文标点挤压"))
+                }
+                .padding(.vertical, YYUI.s(8))
+                HStack(spacing: YYUI.s(10)) {
+                    VStack(alignment: .leading, spacing: YYUI.s(1)) {
+                        Text("章首显示摘要").font(YYUI.font(11.5)).foregroundStyle(YYColor.t1)
+                        Text("在每章开头显示 AI 生成的章节梗概").font(YYUI.font(10)).foregroundStyle(YYColor.t3)
+                    }
+                    Spacer(minLength: YYUI.s(8))
+                    YYSwitch(
+                        isOn: Binding(
+                            get: { showChapterSummaryAtTop },
+                            set: { ChapterSummaryPrefs.setShowAtTop($0) }
+                        ),
+                        label: String(localized: "章首显示摘要")
+                    )
                 }
                 .padding(.vertical, YYUI.s(8))
                 NavigationLink { ColorRulesView(core: library.core, bookID: nil, bookTitle: nil) } label: {

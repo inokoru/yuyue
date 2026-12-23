@@ -2485,7 +2485,7 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
                     trSp.Children.Add(new TextBlock { Text = L10n.T("本机语音转逐字稿"), FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = ThemeHelper.Brush(p.T1) });
                     trSp.Children.Add(new TextBlock
                     {
-                        Text = $"当前目标：《{transcribable.Title}》（支持 Cohere 2.0 / SenseVoice 离线模型、本机 Whisper / 已配置转写 API）",
+                        Text = $"当前目标：《{transcribable.Title}》（支持 Cohere 2.0 离线模型、本机 Whisper / 已配置转写 API）",
                         FontSize = 11,
                         Foreground = ThemeHelper.Brush(p.T3),
                         TextWrapping = TextWrapping.Wrap,
@@ -2564,7 +2564,7 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
                 (string Title, string Detail)[] items =
                 [
                     (L10n.T("防剧透保护"), L10n.T("书房电台默认仅读取你已翻阅到的章节与划线，未读后文不会发送给模型")),
-                    (L10n.T("本机离线语音合成"), _library.LiveVoice.IsReady ? L10n.T("已安装离线自然人声，双人交替演绎无需云端费用") : L10n.T("可在「设置 · 朗读」下载离线自然人声模型")),
+                    (L10n.T("本机离线语音合成"), _library.Kokoro.IsInstalled ? L10n.T("已安装 Kokoro 离线自然人声，双人交替演绎无需云端费用") : L10n.T("可在「设置 · 朗读」下载离线自然人声模型")),
                     (L10n.T("订阅列表零红点"), $"已订阅 {chCnt} 档节目 · 共 {issCnt} 期单集 · 已收 {clipCnt} 条原声书摘"),
                 ];
                 foreach (var (itTitle, itDetail) in items)
@@ -7058,26 +7058,6 @@ public sealed class PodcastWorkspaceBuilder : IDisposable
         CharacterGender wantGender = secondHost
             ? (clonedCard?.Gender == CharacterGender.F ? CharacterGender.M : CharacterGender.F)
             : CharacterGender.M;
-
-        if (_library.LiveVoice.IsReady)
-        {
-            var cards = _library.LiveVoice.GetBuiltinCards()
-                .Where(c => c.Lang.StartsWith(langPrefix, StringComparison.OrdinalIgnoreCase) && c.Id != clonedId)
-                .ToArray();
-            if (cards.Length > 0)
-            {
-                var hostA = cards.FirstOrDefault(c => c.Gender == CharacterGender.M && c.Narrator)
-                    ?? cards.FirstOrDefault(c => c.Gender == CharacterGender.M)
-                    ?? cards[0];
-                if (!secondHost) return hostA.Id;
-
-                var hostB = cards.FirstOrDefault(c => c.Id != hostA.Id && c.Gender == wantGender && c.Narrator)
-                    ?? cards.FirstOrDefault(c => c.Id != hostA.Id && c.Gender == wantGender)
-                    ?? cards.FirstOrDefault(c => c.Id != hostA.Id)
-                    ?? hostA;
-                return hostB.Id;
-            }
-        }
 
         if (_library.Kokoro.IsInstalled)
         {

@@ -1,87 +1,6 @@
 import SwiftUI
 import YuyueCore
 
-/// 朗读面板里的三态下载条（Wi‑Fi 自动准备进度 / 流量下手动下载 / 失败再试；无弹窗）。
-struct LiveVoicePrepBanner: View {
-    let language: String
-    var alwaysShowIdle = false
-    /// In the picker: 下载 / 再试 as a pill beside 更好的声音, not a word.
-    var pill = false
-    private var download: LiveVoiceDownload { .shared }
-
-    var body: some View {
-        Group { content }
-            // Idle → downloading → done swap in place; the bar fills rather than jumps.
-            .animation(YYMotion.standard, value: download.phase)
-    }
-
-    @ViewBuilder private var content: some View {
-        if CardVoice.supportsLanguage(language) {
-            switch download.phase {
-            case .downloading(let frac):
-                line {
-                    (Text("正在准备更好的声音 ").foregroundStyle(YYColor.t2)
-                        + Text("\(Int((frac * 100).rounded()))%").fontWeight(.semibold).foregroundStyle(YYColor.t1))
-                        .monospacedDigit()
-                    Spacer(minLength: 8)
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(YYColor.line)
-                        Capsule()
-                            .fill(YYTint.standard.fill)
-                            .frame(width: max(4, 88 * CGFloat(min(1, max(0, frac)))))
-                    }
-                    .frame(width: 88, height: 3)
-                }
-                .help(String(localized: "下载完成后将提示切换"))
-
-            case .idle where alwaysShowIdle || download.isExpensive || !LiveVoiceModel.isInstalled:
-                line {
-                    Text("更好的声音 · \(LiveVoiceModel.totalMegabytes) MB").foregroundStyle(YYColor.t2)
-                    Spacer(minLength: 8)
-                    action(String(localized: "下载"), color: YYTint.standard.accent) { download.start() }
-                }
-
-            case .failed:
-                line {
-                    Text("下载失败").foregroundStyle(YYColor.t2)
-                    Spacer(minLength: 8)
-                    action(String(localized: "再试"), color: YYColor.danger) { download.start() }
-                }
-
-            default:
-                EmptyView()
-            }
-        }
-    }
-
-    private func line<C: View>(@ViewBuilder _ c: () -> C) -> some View {
-        HStack(spacing: 8) { c() }
-            .font(.yy(size: 11.5))
-            .padding(.horizontal, 11)
-            .frame(minHeight: 34)
-            .background(YYColor.bg, in: .rect(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(YYColor.line, lineWidth: 0.5))
-    }
-
-    @ViewBuilder
-    private func action(_ title: String, color: Color, _ run: @escaping () -> Void) -> some View {
-        if pill {
-            Button(title, action: run)
-                .buttonStyle(YYButtonStyle(kind: color == YYColor.danger ? .danger : .soft, size: .small, height: 24))
-        } else {
-        Button(action: run) {
-            Text(title)
-                .font(.yy(size: 11.5, weight: .semibold))
-                .foregroundStyle(color)
-                .padding(.horizontal, 4)
-                .frame(height: 26)
-                .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        }
-    }
-}
-
 /// 严格四分组声音列表（推荐 · 我的 · 云端 · 系统自带），
 /// 供朗读浮卡、手机选声音抽屉、以及声剧人物选声共用。
 struct VoiceCatalogSections: View {
@@ -104,12 +23,12 @@ struct VoiceCatalogSections: View {
     private let tint = YYTint.standard
 
     private var catalogKey: String {
-        "\(language)|\(bookID ?? "")|\(refreshTick)|\(String(describing: KokoroDownload.shared.phase))|\(String(describing: LiveVoiceDownload.shared.phase))"
+        "\(language)|\(bookID ?? "")|\(refreshTick)|\(String(describing: KokoroDownload.shared.phase))"
     }
 
     var body: some View {
         let catalog = cachedCatalog ?? Voices.Catalog(recommended: nil, clones: [], bookCards: [], cloud: [], system: [])
-        let defaultID = KokoroModel.defaultNarrator(for: language)?.id ?? VoicePack.defaultNarrator(for: language)?.id
+        let defaultID = KokoroModel.defaultNarrator(for: language)?.id
 
         Group {
             // 1. 本机离线（Kokoro 轻量离线旁白 + 本机角色卡）
@@ -156,10 +75,6 @@ struct VoiceCatalogSections: View {
 
             // 2. 我的（本机克隆卡 + 当前书生成的角色卡 + 克隆一个声音入口）
             YYLabel(String(localized: "我的"))
-            if !LiveVoiceModel.isModelInstalled && !LiveVoiceModel.deviceUnsupported && !catalog.clones.isEmpty {
-                LiveVoicePrepBanner(language: language, alwaysShowIdle: true, pill: true)
-                    .padding(.bottom, YYUI.s(6))
-            }
             YYGroup {
                 ForEach(catalog.clones) { entry in
                     clonedRow(entry)
@@ -184,7 +99,7 @@ struct VoiceCatalogSections: View {
                             Text("克隆一个声音")
                                 .font(YYUI.font(12.5, .semibold))
                                 .foregroundStyle(tint.accent)
-                            Text("录 10 秒自己的声音 · 不联网、不花钱")
+                            Text("录 10 秒参考音频 · 供云端克隆与有声剧复用")
                                 .font(YYUI.font(10.5))
                                 .foregroundStyle(YYColor.t3)
                         }
@@ -492,6 +407,15 @@ struct VoicePickerSheet: View {
     var readyVoiceID: String? = nil
     /// Optional footer action when opened from the in-reading ready voice prompt (e.g. 暂不更换，继续用「…」).
     var keepCurrentLabel: String? = nil
+    /// Role occupancy annotation (e.g. "林先生在用") when picking voices for cast roles.
+    var usedByLabel: ((String) -> String?)? = nil
+    #if os(macOS)
+    /// Optional top "自动选择 / 跟随旁白" row inside `MacVoicePickerPanel`.
+    var follow: MacVoicePickerPanel.Follow? = nil
+    #else
+    /// Optional top "自动选择" reset row on iOS.
+    var resetAction: (title: String, detail: String, selected: Bool, onPick: () -> Void)? = nil
+    #endif
     let onPreview: (any Voice) -> Void
     let onSelect: (any Voice) -> Void
     let onClose: () -> Void
@@ -533,8 +457,8 @@ struct VoicePickerSheet: View {
             Voices.stopPreview()
         }
         #if os(macOS)
-        // The list is a fixed panel; a clone page or a card's detail is a card as tall as it is.
-        .frame(width: path.isEmpty ? 486 : CloneCardPage<EmptyView>.macWidth, height: path.isEmpty ? 476 : nil)
+        // Spacious desktop voice picker panel; clone/detail pages size to their card height.
+        .frame(width: path.isEmpty ? 680 : CloneCardPage<EmptyView>.macWidth, height: path.isEmpty ? 580 : nil)
         .fixedSize(horizontal: false, vertical: !path.isEmpty)
         #endif
     }
@@ -555,6 +479,8 @@ struct VoicePickerSheet: View {
             onOpenCloneDetail: { id in path.append(.detail(id)) },
             onClose: onClose,
             title: title,
+            usedByLabel: usedByLabel,
+            follow: follow,
             readyVoiceID: readyVoiceID,
             keepCurrentLabel: keepCurrentLabel
         )
@@ -571,11 +497,39 @@ struct VoicePickerSheet: View {
                 .padding(.top, YYUI.sheetTop)
                 .padding(.bottom, YYUI.s(6))
             YYPage {
+                #if os(iOS)
+                if let reset = resetAction {
+                    YYGroup {
+                        Button(action: reset.onPick) {
+                            HStack(spacing: YYUI.s(10)) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(reset.title)
+                                        .font(YYUI.font(13, .medium))
+                                        .foregroundStyle(YYColor.t1)
+                                    Text(reset.detail)
+                                        .font(YYUI.font(11))
+                                        .foregroundStyle(YYColor.t3)
+                                }
+                                Spacer()
+                                if reset.selected {
+                                    Image(systemName: "checkmark")
+                                        .font(YYUI.font(12, .bold))
+                                        .foregroundStyle(YYTint.standard.accent)
+                                }
+                            }
+                            .padding(.vertical, YYUI.s(8))
+                            .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                #endif
                 VoiceCatalogSections(
                     language: language,
                     bookID: bookID,
                     selectedID: currentID ?? selectedID,
                     sampleText: sampleText,
+                    usedByLabel: usedByLabel,
                     bookTitle: sampleSource,
                     readyVoiceID: readyVoiceID,
                     onPreview: onPreview,

@@ -20,14 +20,9 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /**
- * 有声书's background work on Android, as on Apple: the core hands out what's to be done for a
- * recording (find the speech, transcribe, 精修 a window), this runs it and hands the answer back
- * until the core has made the recording's map.
- *
- * There's no system transcriber that takes a file here, so the alignment model does the
- * hearing: its likeliest letter each frame is the transcript (pinyin or English letters), which
- * the core lays against the book's letters. The model's output for each file is the one 合成
- * saved; speech is found from each 30 ms frame's loudness, measured once a file and kept.
+ * 有声书's background work on Android: the core hands out what's to be done for a recording
+ * (find speech via loudness VAD, transcribe via Cohere Transcribe 2.0),
+ * this runs it on-device and hands the answer back until the core has made the recording's map.
  */
 class AudiobookWork(private val context: Context, private val library: Library) {
     private val running = mutableMapOf<String, Job>()
@@ -36,7 +31,6 @@ class AudiobookWork(private val context: Context, private val library: Library) 
     private val asked = mutableMapOf<String, String>()
 
     init {
-        // Plugged in, or the screen gone dark: the whole book may go on now.
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_POWER_CONNECTED)
@@ -48,18 +42,18 @@ class AudiobookWork(private val context: Context, private val library: Library) 
         }, filter)
     }
 
-    /** Work on 有声书 `audio` laid against `ebook`, nearest `at` seconds first. Asking again while
-     *  it runs only moves where it starts from next. */
+    /** Work on 有声书 `audio` laid against `ebook`, nearest `at` seconds first. */
     fun start(audio: String, ebook: String, at: Double?) {
         if (at != null) focus[audio] = at
         asked[audio] = ebook
         if (running[audio]?.isActive == true) return
         val core = library.core
-        if (runCatching { core.audiobookProgress(audio).pairedWith }.getOrNull() != ebook) runCatching { core.audiobookPair(audio, ebook) }
+        if (runCatching { core.audiobookProgress(audio).pairedWith }.getOrNull() != ebook) {
+            runCatching { core.audiobookPair(audio, ebook) }
+        }
         running[audio] = library.scope.launch(Dispatchers.Default) {
             runCatching { run(audio, ebook) }
             running.remove(audio)
-            // Made now or before (合成 may have written its own times since): taken in again.
             if (runCatching { library.core.audiobookProgress(audio).done }.getOrDefault(false)) {
                 library.scope.launch { library.recordings.mapChanged(ebook) }
             }
@@ -77,35 +71,26 @@ class AudiobookWork(private val context: Context, private val library: Library) 
         val folder = library.recordings.folderOf(ebook)
         val bookLang = runCatching { core.book(ebook).summary.language }.getOrDefault("auto")
         val primaryLang = CohereListener.normalizeRequestLanguage(bookLang)
-        val isMmsLang = primaryLang == "zh" || primaryLang == "en" || primaryLang == "auto"
         var usedCohere = false
         try {
             while (isActive) {
-                // Asked each time: the model may have come down meanwhile, the phone plugged in.
-                val model = Aligner.installed(library.dataDir)
-                val cohereReady = CohereListener.shouldUse(library.dataDir, primaryLang)
-                val useCohereWords = !isMmsLang && cohereReady
-                val letters = !useCohereWords && model
-                val canTranscribe = useCohereWords || model
-                val canAlign = model && isMmsLang
-                core.audiobookSetCaps(AudiobookCaps(vad = true, transcribe = canTranscribe, letters = letters, align = canAlign, wholeBookNow = charging() && !screenOn()))
+                val canTranscribe = Listener.preferredInstalled(library.dataDir, primaryLang)
+                core.audiobookSetCaps(AudiobookCaps(vad = true, transcribe = canTranscribe, wholeBookNow = charging() && !screenOn()))
                 val task = core.audiobookNextTask(audio, focus[audio]) ?: break
                 val (id, result) = when (task) {
                     is AudiobookTask.Vad -> task.id to vad(rec, folder, task.file.toInt(), task.from, task.to, task.fileOffset)
                     is AudiobookTask.Transcribe -> {
-                        val useCohereForTask = useCohereWords || (!model && CohereListener.shouldUse(library.dataDir, task.lang))
-                        if (useCohereForTask) usedCohere = true
+                        val useCohere = CohereListener.shouldUse(library.dataDir, task.lang)
+                        if (useCohere) usedCohere = true
                         task.id to transcribe(
                             rec = rec,
-                            folder = folder,
                             file = task.file.toInt(),
                             spans = task.spans.map { it.t0 to it.t1 },
                             lang = task.lang,
                             offset = task.fileOffset,
-                            useCohereWords = useCohereForTask,
+                            useCohere = useCohere,
                         )
                     }
-                    is AudiobookTask.Align -> task.id to align(rec, folder, task.file.toInt(), task.from, task.to, task.sentences, task.lang, task.fileOffset)
                 }
                 val progress = core.audiobookSubmit(audio, id, if (isActive) result else AudiobookResult.Returned)
                 if (app.yuyue.BuildConfig.DEBUG) android.util.Log.d("AudiobookWork", "$id → ${brief(result)}; paired ${progress.pairedWith} ${progress.matchKind}, ${progress.sentences} sentences, exact ${progress.exact} spread ${progress.spread} unread ${progress.unread}, done ${progress.done}")
@@ -124,14 +109,11 @@ class AudiobookWork(private val context: Context, private val library: Library) 
 
     private fun brief(r: AudiobookResult): String = when (r) {
         is AudiobookResult.Vad -> "${r.speech.size} speech"
-        is AudiobookResult.Transcribe -> "${r.words.size} letters: " + r.words.take(40).joinToString("") { it.text }
-        is AudiobookResult.Align -> "${r.sentences.size} refined"
+        is AudiobookResult.Transcribe -> "${r.words.size} words: " + r.words.take(40).joinToString("") { it.text }
         is AudiobookResult.Failed -> "failed ${r.reason}"
         else -> "returned"
     }
 
-    /** The screen is on (someone may be using the phone): the whole book waits, so it isn't
-     *  warm and slow in the hand. */
     private fun screenOn(): Boolean = (context.getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager).isInteractive
 
     private fun charging(): Boolean {
@@ -155,7 +137,6 @@ class AudiobookWork(private val context: Context, private val library: Library) 
         AudiobookResult.Failed(app.yuyue.t("有声书对齐未能完成，请重试"))
     }
 
-    /** Each file's levels, measured the first time they're wanted. */
     private suspend fun levelsFile(rec: AudioRecording, folder: File, file: Int): File {
         val f = File(folder, "levels-$file.f32")
         if (f.isFile && f.length() > 0) return f
@@ -181,28 +162,20 @@ class AudiobookWork(private val context: Context, private val library: Library) 
         return out
     }
 
-    // MARK: 听写 by the model's letters, and 精修
-
-    private suspend fun emissionsFile(rec: AudioRecording, folder: File, file: Int): File {
-        val f = File(folder, "emissions-$file.f32")
-        if (f.isFile && f.length() > 0 && f.length() % (4 * Aligner.LETTERS) == 0L) return f
-        library.recordings.saveEmissions(f, Aligner.emissions(library.dataDir, File(rec.files[file].path)) { }.first)
-        return f
-    }
+    // MARK: 离线语音识别（Cohere Transcribe 2.0）
 
     private suspend fun transcribe(
         rec: AudioRecording,
-        folder: File,
         file: Int,
         spans: List<Pair<Double, Double>>,
         lang: String,
         offset: Double,
-        useCohereWords: Boolean,
+        useCohere: Boolean,
     ): AudiobookResult = try {
         val seconds = rec.files[file].seconds
-        if (useCohereWords) {
-            val audioFile = File(rec.files[file].path)
-            val words = mutableListOf<HeardWord>()
+        val audioFile = File(rec.files[file].path)
+        val words = mutableListOf<HeardWord>()
+        if (useCohere) {
             for ((a, b) in spans) {
                 val fromSec = maxOf(0.0, a - offset)
                 val toSec = minOf(seconds, b - offset)
@@ -221,21 +194,8 @@ class AudiobookWork(private val context: Context, private val library: Library) 
             }
             AudiobookResult.Transcribe(words)
         } else {
-            val em = emissionsFile(rec, folder, file)
-            val words = mutableListOf<HeardWord>()
-            for ((a, b) in spans) words += library.core.audiobookHeardLettersSaved(em.path, seconds, offset, a, b)
-            AudiobookResult.Transcribe(words)
+            AudiobookResult.Failed(app.yuyue.t("请先下载 Cohere 2.0 离线语音识别模型后重试"))
         }
-    } catch (e: kotlinx.coroutines.CancellationException) {
-        throw e
-    } catch (_: Exception) {
-        AudiobookResult.Failed(app.yuyue.t("有声书对齐未能完成，请重试"))
-    }
-
-    private suspend fun align(rec: AudioRecording, folder: File, file: Int, from: Double, to: Double, sentences: List<String>, lang: String, offset: Double): AudiobookResult = try {
-        val em = emissionsFile(rec, folder, file)
-        library.core.audiobookAlignWindowSaved(sentences, lang, em.path, rec.files[file].seconds, offset, from, to)
-            ?.let { AudiobookResult.Align(it) } ?: AudiobookResult.Failed(app.yuyue.t("有声书对齐未能完成，请重试"))
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
     } catch (_: Exception) {

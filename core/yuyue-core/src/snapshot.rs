@@ -855,7 +855,7 @@ impl YuyueCore {
         lock(&self.descriptions_cache).clear();
         lock(&self.section_html_cache).clear();
         lock(&self.touched_section_caches).clear();
-        self.forget_all_drama();
+        self.forget_all_cast();
         self.companion.clear_caches();
         self.companion.revalidate_active_turns_after_sync(self);
         Ok(changed)

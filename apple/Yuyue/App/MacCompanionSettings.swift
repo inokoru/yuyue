@@ -1177,6 +1177,12 @@ struct ServiceTile: View {
                             .foregroundStyle(.white)
                             .frame(width: size * 0.64, height: size * 0.64)
                             .background(Color(red: 1.0, green: 0.41, blue: 0.0), in: .rect(cornerRadius: size * 0.16))
+                    } else if p == .moss {
+                        Text("M")
+                            .font(.system(size: PanelScale.k * size * 0.38, weight: .bold, design: .rounded))
+                            .foregroundStyle(.white)
+                            .frame(width: size * 0.64, height: size * 0.64)
+                            .background(Color(red: 0.17, green: 0.52, blue: 0.43), in: .rect(cornerRadius: size * 0.16))
                     } else if p == .voicestudio {
                         Image(systemName: "waveform")
                             .font(.system(size: size * 0.44, weight: .semibold))
@@ -2267,7 +2273,7 @@ struct CompanionGlobalPromptPanel: View {
 
     @State private var text = CompanionPrompts.globalPrompt
     @State private var saveFeedback = YYSaveFeedback()
-    @FocusState private var focused: Bool
+    @State private var editorFocused = false
     private var focus: CompanionFocus { .shared }
     private let tint = YYTint.standard
 
@@ -2308,25 +2314,29 @@ struct CompanionGlobalPromptPanel: View {
                                 .foregroundStyle(count > 2000 ? YYColor.warn : YYColor.t3)
                         }
                     }
-                    ZStack(alignment: .topLeading) {
-                        if text.isEmpty {
-                            Text(String(localized: "例如：直接给结论，不要寒暄客套；分要点阐述；遇到专有名词举生活例子；未提及的内容不要编造。"))
-                                .font(.yy(size: PanelScale.k * 12.5))
-                                .foregroundStyle(YYColor.t3)
-                                .padding(.top, 2)
-                                .allowsHitTesting(false)
+                    PanelTextEditor(
+                        text: $text,
+                        placeholder: String(localized: "例如：直接给结论，不要寒暄客套；分要点阐述；遇到专有名词举生活例子；未提及的内容不要编造。"),
+                        minHeight: 160 * PanelScale.k,
+                        maxHeight: 280 * PanelScale.k,
+                        focused: $editorFocused,
+                        onCommandReturn: {
+                            guard hasChanges else { return }
+                            CompanionPrompts.globalPrompt = trimmed
+                            focus.reload()
+                            if let finished {
+                                finished()
+                            } else {
+                                saveFeedback.trigger()
+                            }
                         }
-                        TextEditor(text: $text)
-                            .font(.yy(size: PanelScale.k * 12.5))
-                            .foregroundStyle(YYColor.t1)
-                            .scrollContentBackground(.hidden)
-                            .frame(minHeight: 160 * PanelScale.k, maxHeight: 280 * PanelScale.k)
-                            .focused($focused)
-                    }
+                    )
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 10)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(.rect)
+                .onTapGesture { editorFocused = true }
             }
 
             if count > 2000 {
@@ -2400,10 +2410,11 @@ struct CompanionPromptPanel: View {
     @State private var deleted = false
     @State private var saveFeedback = YYSaveFeedback()
     @FocusState private var focusedField: Field?
+    @State private var promptFocused = false
     private var focus: CompanionFocus { .shared }
     private let tint = YYTint.standard
 
-    private enum Field { case command, title, prompt }
+    private enum Field { case command, title }
 
     private var existing: CompanionPrompts.Item? {
         guard promptID != "new" else { return nil }
@@ -2493,33 +2504,53 @@ struct CompanionPromptPanel: View {
                 .padding(.horizontal, 10)
                 .frame(minHeight: 40 * PanelScale.k)
                 .contentShape(.rect)
-                .onTapGesture { focusedField = .command }
+                .onTapGesture {
+                    promptFocused = false
+                    focusedField = .command
+                }
 
                 HStack(spacing: 10) {
                     Text(String(localized: "短名称"))
                         .font(.yy(size: PanelScale.k * 12.5))
                         .foregroundStyle(YYColor.t1)
                         .fixedSize()
-                    Spacer(minLength: 8)
-                    TextField("", text: $titleText, prompt: Text(String(localized: "可选 · 菜单与气泡显示")).foregroundStyle(YYColor.t3))
-                        .textFieldStyle(.plain)
-                        .font(.yy(size: PanelScale.k * 12.5))
-                        .foregroundStyle(YYColor.t1)
-                        .multilineTextAlignment(.trailing)
-                        .focused($focusedField, equals: .title)
-                        .onChange(of: titleText) { _, new in
-                            if new.count > CompanionPrompts.maxTitleLength {
-                                titleText = String(new.prefix(CompanionPrompts.maxTitleLength))
+                    ZStack(alignment: .trailing) {
+                        if titleText.isEmpty {
+                            Text(String(localized: "可选 · 菜单与气泡显示"))
+                                .font(.yy(size: PanelScale.k * 12.5))
+                                .foregroundStyle(YYColor.t3)
+                                .lineLimit(1)
+                                .allowsHitTesting(false)
+                        }
+                        TextField("", text: $titleText)
+                            .textFieldStyle(.plain)
+                            .font(.yy(size: PanelScale.k * 12.5))
+                            .foregroundStyle(YYColor.t1)
+                            .multilineTextAlignment(.trailing)
+                            .focused($focusedField, equals: .title)
+                            .onChange(of: titleText) { _, new in
+                                if new.count > CompanionPrompts.maxTitleLength {
+                                    titleText = String(new.prefix(CompanionPrompts.maxTitleLength))
+                                }
                             }
-                        }
-                        .onSubmit {
-                            if isNew { focusedField = .prompt } else { save(closeIfDone: false) }
-                        }
+                            .onSubmit {
+                                if isNew {
+                                    focusedField = nil
+                                    promptFocused = true
+                                } else {
+                                    save(closeIfDone: false)
+                                }
+                            }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .trailing)
                 }
                 .padding(.horizontal, 10)
                 .frame(minHeight: 40 * PanelScale.k)
                 .contentShape(.rect)
-                .onTapGesture { focusedField = .title }
+                .onTapGesture {
+                    promptFocused = false
+                    focusedField = .title
+                }
 
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
@@ -2534,27 +2565,26 @@ struct CompanionPromptPanel: View {
                                 .foregroundStyle(count > 2000 ? YYColor.warn : YYColor.t3)
                         }
                     }
-                    ZStack(alignment: .topLeading) {
-                        if promptText.isEmpty {
-                            Text(String(localized: "例如：拆解这句语法与长难句（可粘贴长模板，不限字数）"))
-                                .font(.yy(size: PanelScale.k * 12.5))
-                                .foregroundStyle(YYColor.t3)
-                                .padding(.top, 2)
-                                .allowsHitTesting(false)
+                    PanelTextEditor(
+                        text: $promptText,
+                        placeholder: String(localized: "例如：拆解这句语法与长难句（可粘贴长模板，不限字数）"),
+                        minHeight: 110 * PanelScale.k,
+                        maxHeight: 240 * PanelScale.k,
+                        focused: $promptFocused,
+                        onCommandReturn: {
+                            guard canSave, hasChanges else { return }
+                            save(closeIfDone: true)
                         }
-                        TextEditor(text: $promptText)
-                            .font(.yy(size: PanelScale.k * 12.5))
-                            .foregroundStyle(YYColor.t1)
-                            .scrollContentBackground(.hidden)
-                            .frame(minHeight: 110 * PanelScale.k, maxHeight: 240 * PanelScale.k)
-                            .focused($focusedField, equals: .prompt)
-                    }
+                    )
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 10)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(.rect)
-                .onTapGesture { focusedField = .prompt }
+                .onTapGesture {
+                    focusedField = nil
+                    promptFocused = true
+                }
             }
 
             if isDuplicatePrompt {
@@ -2614,6 +2644,12 @@ struct CompanionPromptPanel: View {
         .padding(.bottom, 14)
         .onAppear { loadState() }
         .onChange(of: promptID) { _, _ in loadState() }
+        .onChange(of: focusedField) { _, now in
+            if now != nil, promptFocused { promptFocused = false }
+        }
+        .onChange(of: promptFocused) { _, now in
+            if now, focusedField != nil { focusedField = nil }
+        }
         .onDisappear {
             if !isNew, !deleted, canSave, hasChanges, CompanionPrompts.items.contains(where: { $0.id == promptID }) {
                 CompanionPrompts.upsert(CompanionPrompts.Item(id: promptID, command: resolvedCommand, prompt: trimmedPrompt, title: cleanTitle))
@@ -2629,11 +2665,14 @@ struct CompanionPromptPanel: View {
             commandText = existing.command
             titleText = existing.title
             promptText = existing.prompt
+            promptFocused = false
+            focusedField = nil
         } else {
             commandText = CompanionPrompts.nextDefaultCommand()
             titleText = ""
             promptText = ""
-            focusedField = .prompt
+            focusedField = nil
+            promptFocused = true
         }
     }
 

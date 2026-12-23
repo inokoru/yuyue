@@ -2057,14 +2057,9 @@ dependencies = [
  "sha2",
  "thiserror",
  "uniffi",
- "yuyue-mix",
  "zhconv",
  "zip",
 ]
-
-[[package]]
-name = "yuyue-mix"
-version = "0.1.0"
 
 [[package]]
 name = "zerofrom"

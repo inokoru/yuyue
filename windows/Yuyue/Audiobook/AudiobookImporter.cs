@@ -309,7 +309,7 @@ public static class AudiobookImporter
                 try
                 {
                     library.Core.AudiobookPair(summary.Id, pending.MatchedEbook.Id);
-                    if (Yuyue.Speech.Aligner.IsInstalled(library.DataDir))
+                    if (Yuyue.Speech.CohereListener.ResolveInstalledModelPath(library.DataDir) is not null)
                         library.AudiobookWork.Start(summary.Id, pending.MatchedEbook.Id, 0, autoDownloadModel: false);
                 }
                 catch { }

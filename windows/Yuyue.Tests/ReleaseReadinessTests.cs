@@ -25,51 +25,6 @@ public sealed class ReleaseReadinessTests : IDisposable
     }
 
     [Fact]
-    public void SenseVoiceCore_FrontEndAndCtcWords_MatchCrossPlatformSpec()
-    {
-        var meta = new Dictionary<string, string>
-        {
-            ["lfr_window_size"] = "7",
-            ["lfr_window_shift"] = "6",
-            ["neg_mean"] = string.Join(",", Enumerable.Repeat("0", 560)),
-            ["inv_stddev"] = string.Join(",", Enumerable.Repeat("1", 560)),
-            ["lang_zh"] = "3",
-            ["lang_auto"] = "0",
-            ["with_itn"] = "14",
-            ["without_itn"] = "15",
-        };
-        string tokens = "<blk> 0\n<|zh|> 1\n<|NEUTRAL|> 2\n<|Speech|> 3\n<|withitn|> 4\n你 5\n好 6\n， 7\n▁hel 8\nlo 9\n▁world 10\n。 11\n世界 12";
-        using var sv = new SenseVoice(meta, tokens);
-
-        Assert.Equal(3, sv.LanguageId("zh-Hans"));
-        Assert.Equal(0, sv.LanguageId("fr"));
-        Assert.Equal(14, sv.TextNormId(true));
-        Assert.Equal(15, sv.TextNormId(false));
-
-        float[] sec = Enumerable.Range(0, 16_000).Select(i => MathF.Sin(i * 0.05f) * 0.3f).ToArray();
-        var asrIn = sv.Input(sec, 16_000);
-        Assert.Equal(17u, asrIn.Frames);
-        Assert.Equal(560u, asrIn.Dim);
-        Assert.Equal(17 * 560, asrIn.Data.Length);
-
-        var words = sv.Words([1, 2, 3, 4, 5, 5, 0, 6, 7, 0, 8, 9, 10, 11, 12], 10.0);
-        Assert.Equal(["你", "好，", "hello", "world。", "世", "界"], words.Select(w => w.Text).ToArray());
-    }
-
-    [Fact]
-    public void SenseVoiceListener_FindQuietestOffset_PicksSilentGapInTailThird()
-    {
-        int rate = 16_000;
-        float[] audio = new float[rate * 3]; // 3.0s
-        for (int i = 0; i < audio.Length; i++) audio[i] = 0.25f;
-        // Inject 0.2s of silence at 2.4s..2.6s (inside the tail third >= 2.0s)
-        for (int i = (int)(2.4 * rate); i < (int)(2.6 * rate); i++) audio[i] = 0.0f;
-
-        int cut = SenseVoiceListener.FindQuietestOffset(audio, audio.Length * 2 / 3, rate);
-        Assert.InRange(cut, (int)(2.35 * rate), (int)(2.65 * rate));
-    }
-
-    [Fact]
     public async Task WifiTransfer_MalformedHttpRequests_Return400WithoutCrashing()
     {
         Assert.False(WifiTransferService.TryParseQuery("?id=%ZZ&offset=0", out _));

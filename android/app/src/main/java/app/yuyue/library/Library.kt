@@ -140,8 +140,6 @@ class Library(private val context: Context) {
     val shareStream by lazy { app.yuyue.speech.ShareStream(context, this).also { it.resume() } }
     /** 局域网传录音: Macs nearby offering recordings. */
     val recordingFetch by lazy { app.yuyue.speech.RecordingFetch(context, this).also { it.browse() } }
-    /** 声剧's clips, made in the background. */
-    val dramaSynth by lazy { app.yuyue.speech.DramaSynth(context, this) }
     /** 播客与书房电台: initialized lazily when first visited or synced so cold start stays instant. */
     private var _podcastHub: app.yuyue.podcast.PodcastHub? = null
     val hasPodcastHub: Boolean get() = _podcastHub != null
@@ -168,7 +166,6 @@ class Library(private val context: Context) {
     init {
         app.yuyue.speech.ClonedVoices.init(context)
         app.yuyue.speech.KokoroModel.init(context, core, dataDir)
-        app.yuyue.speech.LiveVoiceModel.init(context, core, dataDir)
         reload()
         // Deleted books can be put back for 30 days; after that their files go off the critical startup path.
         scope.launch(Dispatchers.IO) {

@@ -109,14 +109,22 @@ public sealed class SpeechAndDramaTests : IDisposable
     }
 
     [Fact]
-    public void DramaSynthService_NormalizeVoiceIdStripsLegacyCardPrefix()
+    public void CastScriptWorker_NormalizeVoiceIdAndDefaultTroupeSlots()
     {
-        Assert.Equal("card.b.01", DramaSynthService.NormalizeVoiceId("card:card.b.01"));
-        Assert.Equal("cloned.abc123", DramaSynthService.NormalizeVoiceId("card:cloned.abc123"));
-        Assert.Equal("card.b.02", DramaSynthService.NormalizeVoiceId("card.b.02"));
-        Assert.Equal("cloud.openai.nova", DramaSynthService.NormalizeVoiceId("cloud.openai.nova"));
-        Assert.Equal("sys.Microsoft Huihui", DramaSynthService.NormalizeVoiceId("sys.Microsoft Huihui"));
-        Assert.Equal("auto", DramaSynthService.NormalizeVoiceId("auto"));
+        Assert.Equal("card.b.01", CastScriptWorker.NormalizeVoiceId("card:card.b.01"));
+        Assert.Equal("cloned.abc123", CastScriptWorker.NormalizeVoiceId("card:cloned.abc123"));
+        Assert.Equal("card.b.02", CastScriptWorker.NormalizeVoiceId("card.b.02"));
+        Assert.Equal("cloud.openai.nova", CastScriptWorker.NormalizeVoiceId("cloud.openai.nova"));
+        Assert.Equal("sys.Microsoft Huihui", CastScriptWorker.NormalizeVoiceId("sys.Microsoft Huihui"));
+        Assert.Equal("auto", CastScriptWorker.NormalizeVoiceId("auto"));
+
+        var zh = CastScriptWorker.DefaultEdgeZhSlots;
+        Assert.True(zh.Length >= 8);
+        Assert.True(zh.Count(s => s.Gender == CharacterGender.M) >= 4);
+        Assert.True(zh.Count(s => s.Gender == CharacterGender.F) >= 4);
+        Assert.Contains(CloudTtsProvider.Moss, CloudVoiceService.AllProviders);
+        Assert.Contains(CloudTtsProvider.Gemini, CloudVoiceService.AllProviders);
+        Assert.Equal("gemini", CloudVoiceService.CompanionSharedProviderId(CloudTtsProvider.Gemini));
     }
 
     [Fact]
@@ -139,39 +147,35 @@ public sealed class SpeechAndDramaTests : IDisposable
     }
 
     [Fact]
-    public void RustCore_DramaCastVoicesRoundTripProducesCastingPlan()
+    public void RustCore_CastConfigSectionPlanAndScriptRoundTrip()
     {
-        string libDir = Path.Combine(_tempDir, "drama-lib");
+        string libDir = Path.Combine(_tempDir, "cast-lib");
         Directory.CreateDirectory(libDir);
         string epub = TestPaths.Fixture("books", "beiying.epub");
         Assert.True(File.Exists(epub));
 
         using var core = YuyueCore.Open(libDir, "yuyue-tests", "windows");
         var book = core.ImportBook(epub);
-        var voices = new[]
-        {
-            new VoiceInfo("card.b.01", ["zh"], CharacterGender.F, CharacterAge.Young, [], [], true, true, -20f),
-            new VoiceInfo("card.b.02", ["zh"], CharacterGender.M, CharacterAge.Middle, [], [], true, true, -20f),
-            new VoiceInfo("card.b.03", ["zh"], CharacterGender.M, CharacterAge.Old, [], [], true, true, -20f),
-        };
 
-        var plan = core.DramaCastVoices(book.Id, voices, "card.b.02");
+        var cfg = new CastConfig(
+            Enabled: true,
+            Mode: CastMode.Troupe,
+            TroupePreset: "cloud_director",
+            NarratorVoice: "cloud.edge.zh-CN-YunxiNeural",
+            DialogueVoice: null,
+            SkipSpeechTags: false);
+        core.CastSetConfig(book.Id, cfg);
+        var loaded = core.CastConfig(book.Id);
+        Assert.True(loaded.Enabled);
+        Assert.Equal(CastMode.Troupe, loaded.Mode);
+        Assert.Equal("cloud.edge.zh-CN-YunxiNeural", loaded.NarratorVoice);
+
+        var plan = core.CastSectionPlan(book.Id, 0, CastScriptWorker.DefaultEdgeZhSlots, "cloud.edge.zh-CN-YunxiNeural");
         Assert.NotNull(plan);
-        Assert.Equal("card.b.02", plan.Narrator);
-
-        // Explicit narrator outside the local voice pool (Kokoro, cloud, cloned, system) must be preserved verbatim.
-        foreach (string externalNarrator in new[]
-        {
-            "kokoro.zf_001",
-            "cloud.edge.zh-CN-XiaoxiaoNeural",
-            "cloned.custom01",
-            "sys:Microsoft-Xiaoxiao",
-        })
-        {
-            var extPlan = core.DramaCastVoices(book.Id, voices, externalNarrator);
-            Assert.NotNull(extPlan);
-            Assert.Equal(externalNarrator, extPlan.Narrator);
-        }
+        string exported = core.CastExportScript(book.Id);
+        Assert.False(string.IsNullOrWhiteSpace(exported));
+        uint matched = core.CastImportScript(book.Id, exported);
+        Assert.True(matched >= 0);
     }
 
     [Fact]

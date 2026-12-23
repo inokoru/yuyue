@@ -59,7 +59,7 @@ public static class SettingsSearchIndex
         new("listening", "朗读", "中文书与英文书声音、语速", "选择离线语音、克隆声音、云端声音或系统自带声音", "voice tts kokoro edge speech rate 朗读 音色 语速 倍速 听书"),
         new("listening", "朗读", "朗读高亮样式与颜色", "默认文字变色，支持底色高亮、流光扫读、聚光专注与墨线五种方式与自选颜色", "read highlight style color ink line text fill sweep focus 朗读 高亮 变色 文字变色 底色高亮 流光扫读 聚光专注 墨线 颜色 划线"),
         new("listening", "朗读", "语阅离线语音（Kokoro）", "下载 125 MB 离线多音色模型，断网也可流畅听书", "kokoro offline model download 离线模型 下载"),
-        new("listening", "朗读", "离线语音识别（Cohere Transcribe 2.0）", "切换识别引擎、模型档位、纯净转写、Silero 降噪与 Sortformer 说话人分离", "asr cohere transcribe sensevoice silero vad sortformer diarize shadowing subtitle podcast 离线语音识别 语音识别 播客字幕 纯净转写 模型档位 说话人分离 静音降噪 开口跟读"),
+        new("listening", "朗读", "离线语音识别（Cohere Transcribe 2.0）", "切换模型档位、纯净转写、Silero 降噪与 Sortformer 说话人分离", "asr cohere transcribe silero vad sortformer diarize shadowing subtitle podcast 离线语音识别 语音识别 播客字幕 纯净转写 模型档位 说话人分离 静音降噪 开口跟读"),
         new("listening", "朗读", "克隆一个声音", "录制数秒人声生成你的专属朗读声线", "clone voice 克隆 音色"),
 
         // 书伴

@@ -440,7 +440,6 @@ struct MacReaderView: View {
             }
             .yySystemTranslationRunner(model.translator)
             .shadowingPracticeHost(request: Binding(get: { model.shadowingRequest }, set: { model.shadowingRequest = $0 }))
-            .dramaUnavailableAlert(Binding(get: { model.dramaUnavailableNotice }, set: { model.dramaUnavailableNotice = $0 }))
     }
 
     @ViewBuilder
@@ -462,7 +461,14 @@ struct MacReaderView: View {
                     bookID: model.bookID,
                     section: section,
                     player: model.player,
-                    language: model.player?.language ?? "zh"
+                    language: model.player?.language ?? "zh",
+                    bubbles: model.hasDialogue ? Binding(get: { model.bubbles }, set: { model.bubbles = $0 }) : nil,
+                    isReadingAloud: model.player?.state == .playing,
+                    onTogglePlay: { model.togglePlay() },
+                    onOpenTheatre: {
+                        listenSheet = nil
+                        model.panel = .theatre
+                    }
                 ) {
                     listenSheet = nil
                 }
@@ -519,11 +525,6 @@ struct MacReaderView: View {
                 RestReminderManager.shared.endSession(id: restSessionID)
             }
             .onChange(of: panel) { _, new in
-                if DramaSynth.temporarilyUnavailable, new == .cast {
-                    panel = nil
-                    model.dramaUnavailableNotice = .cast
-                    return
-                }
                 if new != .search { savedPanel = new?.rawValue ?? "" }
                 if new != .search, model.searchShown { model.endSearch() }
                 companionLayout.setOpen(new == .companion)
@@ -550,7 +551,7 @@ struct MacReaderView: View {
         // A question from 搜索 · 问 opened this window on 书伴.
         if model.companion.turns.isEmpty {
             panel = ReaderPanel(rawValue: savedPanel).flatMap {
-                ($0 == .search || (DramaSynth.temporarilyUnavailable && $0 == .cast)) ? nil : $0
+                $0 == .search ? nil : $0
             }
         }
         model.pager.prefersTwoColumns = UserDefaults.standard.object(forKey: "reader.twoColumns") as? Bool ?? true
@@ -1023,10 +1024,13 @@ struct MacReaderView: View {
         HStack(spacing: MacToolbar.toolSpacing) {
             tool(model.isPlaying ? String(localized: "暂停") : String(localized: "朗读"), model.isPlaying ? "pause.fill" : "play.fill",
                  help: model.isPlaying ? String(localized: "暂停 空格") : String(localized: "朗读 空格"), on: model.isPlaying) { model.togglePlay() }
+                .accessibilityIdentifier("yy.reader.listen")
             tool(String(localized: "目录"), "list.bullet", help: String(localized: "目录、书签 ⌘⌥T"), on: panel == .toc) { panel = panel == .toc ? nil : .toc }
+                .accessibilityIdentifier("yy.reader.toc")
             tool(String(localized: "书内搜索"), "magnifyingglass", help: String(localized: "书内搜索 ⌘F"), on: model.searchShown) {
                 model.searchShown ? closeSearch() : startSearch()
             }
+            .accessibilityIdentifier("yy.reader.search")
             tool(String(localized: "排版"), nil, help: String(localized: "排版"), on: typesetShown || spacingOriginal != nil) {
                 if spacingOriginal != nil {
                     spacingOriginal = nil
@@ -1035,6 +1039,7 @@ struct MacReaderView: View {
                 translateShown = false
                 typesetShown.toggle()
             }
+            .accessibilityIdentifier("yy.reader.typeset")
             .background(YYViewAnchor(box: typesetTriggerBox))
             .popover(isPresented: $typesetShown, arrowEdge: .bottom) {
                 TypesetCard(model: model) {
@@ -1081,11 +1086,14 @@ struct MacReaderView: View {
             }
             GlassToolDivider(color: paper.line)
             tool(String(localized: "书伴"), "sparkle", help: String(localized: "书伴 ⌘J"), on: panel == .companion) { panel = panel == .companion ? nil : .companion }
+                .accessibilityIdentifier("yy.reader.companion")
             tool(String(localized: "笔记"), nil, asset: "tab-notes", help: String(localized: "笔记 ⌘⌥N"), on: panel == .notes) { panel = panel == .notes ? nil : .notes }
+                .accessibilityIdentifier("yy.reader.notes")
             tool(String(localized: "更多"), "ellipsis", help: String(localized: "更多控制"), on: moreShown) {
                 translateShown = false
                 moreShown.toggle()
             }
+            .accessibilityIdentifier("yy.reader.more")
                 .popover(isPresented: $moreShown, arrowEdge: .bottom) {
                     MacReaderMorePopover(
                         model: model,
@@ -1444,9 +1452,11 @@ struct MacReaderView: View {
                     model: model,
                     openCast: {
                         listenShown = false
-                        if !model.interceptDramaFeature(.cast) {
-                            listenSheet = .cast
-                        }
+                        panel = .cast
+                    },
+                    openTheatre: {
+                        listenShown = false
+                        panel = .theatre
                     },
                     openVoicePicker: {
                         listenShown = false
@@ -1651,11 +1661,9 @@ struct MacReaderView: View {
                     Color.clear.contentShape(.rect).onTapGesture { model.speakerPick = nil }
                     SpeakerCard(pick: pick, choose: { model.setSpeaker($0, section: pick.section, line: pick.line) },
                                 others: { model.speakerOthers = pick; model.speakerPick = nil },
-                                voice: { _ in
+                                openCast: {
                                     model.speakerPick = nil
-                                    if !model.interceptDramaFeature(.cast) {
-                                        panel = .cast
-                                    }
+                                    panel = .cast
                                 })
                         .modifier(AtPoint(point: pick.at, size: g.size))
                 }
@@ -1903,6 +1911,7 @@ struct MacReaderView: View {
             case .search: SearchPanel(model: model)
             case .companion: CompanionPanel(model: model)
             case .cast: CastPanel(model: model)
+            case .theatre: MacTheatrePanel(model: model)
             }
         }
         .frame(maxHeight: .infinity, alignment: .top)
@@ -1942,7 +1951,7 @@ struct MacReaderView: View {
             model.immersive = false
             return true
         }
-        if event.keyCode == 53, model.panel == .cast {
+        if event.keyCode == 53, model.panel == .cast || model.panel == .theatre {
             model.panel = nil
             return true
         }

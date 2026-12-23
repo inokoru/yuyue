@@ -27,10 +27,12 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
         case free
         case volcengine
         case xiaomi
+        case moss
         case siliconflow
         case dashscope
         case minimax
         case fish
+        case gemini
         case azure
         case openai
         case elevenlabs
@@ -45,8 +47,8 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
 
         var group: Group {
             switch self {
-            case .free, .volcengine, .xiaomi, .siliconflow, .dashscope, .minimax: .domestic
-            case .edge, .fish, .azure, .openai, .elevenlabs, .deepgram: .global
+            case .free, .volcengine, .xiaomi, .moss, .siliconflow, .dashscope, .minimax: .domestic
+            case .edge, .fish, .gemini, .azure, .openai, .elevenlabs, .deepgram: .global
             case .voicestudio, .voicebox, .mlxaudio, .speaches, .local: .local
             }
         }
@@ -62,10 +64,12 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             case .free: String(localized: "百度在线语音")
             case .volcengine: String(localized: "火山引擎（豆包）")
             case .xiaomi: String(localized: "小米 MiMo")
+            case .moss: "MOSS-TTS"
             case .siliconflow: String(localized: "硅基流动")
             case .dashscope: String(localized: "阿里云百炼")
             case .minimax: "MiniMax"
             case .fish: "Fish Audio"
+            case .gemini: "Google Gemini"
             case .azure: String(localized: "微软 Azure")
             case .openai: "OpenAI"
             case .elevenlabs: "ElevenLabs"
@@ -88,10 +92,12 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             case .free: String(localized: "百度语音")
             case .volcengine: String(localized: "火山豆包")
             case .xiaomi: String(localized: "小米 MiMo")
+            case .moss: "MOSS"
             case .siliconflow: String(localized: "硅基流动")
             case .dashscope: String(localized: "阿里百炼")
             case .minimax: "MiniMax"
             case .fish: "Fish"
+            case .gemini: "Gemini"
             case .azure: "Azure"
             case .openai: "OpenAI"
             case .elevenlabs: "ElevenLabs"
@@ -115,10 +121,12 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             case .free: "baidu 百度 fanyi 翻译 free keyless 免key 免费 在线"
             case .volcengine: "volcengine doubao bytedance 火山 豆包 字节 灿灿"
             case .xiaomi: "xiaomi mimo 小米 小爱 冰糖 茉莉"
+            case .moss: "moss mosi openmoss 2.0 复旦 48khz 导演"
             case .siliconflow: "siliconflow 硅基 cosyvoice indextts fish"
             case .dashscope: "dashscope aliyun qwen 阿里 百炼 通义 千问"
-            case .minimax: "minimax 海螺 稀宇 speech"
+            case .minimax: "minimax 海螺 稀宇 speech 2.8"
             case .fish: "fish audio fishspeech openaudio s1 s2 s3 drama 鱼 社区克隆"
+            case .gemini: "google gemini flash tts 谷歌 多角色 导演"
             case .azure: "microsoft azure 微软 晓晓 云希"
             case .openai: "openai gpt chatgpt alloy nova"
             case .elevenlabs: "elevenlabs 11labs"
@@ -136,7 +144,8 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             switch self {
             case .edge, .free: String(localized: "免密钥")
             case .xiaomi: String(localized: "限时免费")
-            case .volcengine, .fish, .azure, .deepgram: String(localized: "含免费额度")
+            case .moss: String(localized: "高性价比")
+            case .volcengine, .fish, .gemini, .azure, .deepgram: String(localized: "含免费额度")
             case .voicestudio, .voicebox, .mlxaudio, .speaches: String(localized: "本机开源")
             default: nil
             }
@@ -179,6 +188,8 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
         var defaultModel: String {
             switch self {
             case .fish: CloudVoice.defaultFishModel
+            case .moss: "moss-tts-2.0-pro"
+            case .gemini: "gemini-3.8-flash-tts"
             case .voicestudio: "omnivoice"
             case .voicebox: "tts-1"
             case .mlxaudio: "mlx-community/Kokoro-82M-bf16"
@@ -210,6 +221,7 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             case .siliconflow: "siliconflow"
             case .dashscope: "dashscope"
             case .minimax: "minimax"
+            case .gemini: "gemini"
             case .openai: "openai"
             default: nil
             }
@@ -242,7 +254,8 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             switch self {
             case .edge, .free: String(localized: "无需填写密钥")
             case .volcengine: String(localized: "AppID|AccessToken（如 12345678|token…）")
-            case .xiaomi, .siliconflow, .dashscope, .openai: "sk-…"
+            case .xiaomi, .moss, .siliconflow, .dashscope, .openai: "sk-…"
+            case .gemini: "AIza…"
             case .fish: "fish_… / Bearer Key"
             case .minimax: "eyJ…"
             case .azure: String(localized: "资源的密钥 1")
@@ -256,12 +269,14 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             switch self {
             case .edge: String(localized: "免注册免密钥，直连微软 Edge 自然神经语音（晓晓、云希、Ava 等），已朗读句子自动缓存在本机。")
             case .free: String(localized: "0 MB 免下载、免注册免密钥，直连百度翻译公共语音接口，已朗读句子自动缓存在本机。")
-            case .volcengine: String(localized: "火山引擎语音技术控制台创建应用后，按「AppID|AccessToken」填入（竖线分隔），支持豆包灿灿 2.0 等自然声线。")
-            case .xiaomi: String(localized: "在 platform.xiaomimimo.com 控制台新建 API 密钥，当前限时免费，支持自然语言语气控制。")
+            case .volcengine: String(localized: "火山引擎语音技术控制台创建应用后，按「AppID|AccessToken」填入（竖线分隔），支持豆包 Seed TTS 2.0/3.0 与情绪演播。")
+            case .xiaomi: String(localized: "在 platform.xiaomimimo.com 控制台新建 API 密钥，当前限时免费，支持自然语言导演语气控制。")
+            case .moss: String(localized: "在 studio.mosi.cn 控制台获取 API 密钥，MOSS-TTS-2.0-Pro 支持原生 48 kHz 高保真音质与自然语言演播指令。")
             case .siliconflow: String(localized: "cloud.siliconflow.cn › API 密钥新建。内置 CosyVoice2 音色并支持你在控制台克隆的声音。")
-            case .dashscope: String(localized: "在阿里云百炼控制台获取 API 密钥，千问3-TTS 按字计费（约 0.1 元/千字），新开通含免费体验包。")
-            case .minimax: String(localized: "platform.minimaxi.com › 接口密钥新建。支持高拟真呼吸感与情绪朗读。")
-            case .fish: String(localized: "fish.audio › API Keys 新建密钥，默认使用最新 S3 Pro 引擎（可切 Drama 3 / S2.1 Pro 等），自动拉取自建音色、社区声音库与最新模型。")
+            case .dashscope: String(localized: "在阿里云百炼控制台获取 API 密钥，千问3-TTS 按字计费（约 0.1 元/千字），支持语气指令，新开通含免费体验包。")
+            case .minimax: String(localized: "platform.minimaxi.com › 接口密钥新建。默认使用 Speech-2.8-HD，支持高拟真呼吸感、情绪与角色朗读。")
+            case .fish: String(localized: "fish.audio › API Keys 新建密钥，默认使用最新 S3 Pro 引擎（可切 Drama 3 / S2.1 Pro 等），支持演播提示词与社区声音库。")
+            case .gemini: String(localized: "在 aistudio.google.com 获取 Gemini API 密钥（可一键复用书伴密钥），支持自然语言导演控情与精准中英多音字。")
             case .openai: String(localized: "在 platform.openai.com › API keys 新建密钥，按字数由你的账号直接结算。")
             case .azure: String(localized: "在 Azure 门户创建「语音」资源，复制密钥和区域（如 eastasia），含免费额度。")
             case .elevenlabs: String(localized: "elevenlabs.io › 个人资料 › API Keys。额度按字数算。")
@@ -313,13 +328,102 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
         var style: String?
         var degree: Double
         var emotion: String? = nil
+        var direction: String = ""
+        var prevContext: String? = nil
 
-        var isFlat: Bool { instruction.isEmpty && head.isEmpty && tail.isEmpty && style == nil && emotion == nil }
+        var isFlat: Bool {
+            instruction.isEmpty && head.isEmpty && tail.isEmpty
+                && style == nil && emotion == nil && direction.isEmpty
+        }
+
         var key: String {
-            if let emotion, !emotion.isEmpty {
-                return "\(instruction)|\(head)|\(tail)|\(style ?? "")|\(degree)|\(emotion)"
+            "\(instruction)|\(head)|\(tail)|\(style ?? "")|\(degree)|\(emotion ?? "")|\(direction)"
+        }
+
+        /// Converts structured + natural-language `VoiceActing` into provider-ready cues
+        /// strictly from structured fields (no keyword guessing on prose).
+        static func from(_ va: VoiceActing?) -> Acting? {
+            guard let va, !va.isFlat else { return nil }
+            let dir = va.direction.trimmingCharacters(in: .whitespacesAndNewlines)
+            let persona = va.voicePersona.trimmingCharacters(in: .whitespacesAndNewlines)
+
+            var instParts: [String] = []
+            if !persona.isEmpty { instParts.append("声线特征：\(persona)") }
+            switch va.utteranceKind {
+            case .innerThought: instParts.append("内心独白，轻声贴耳")
+            case .systemAnnounce: instParts.append("平稳清晰的播报口吻")
+            case .dialogue: break
             }
-            return "\(instruction)|\(head)|\(tail)|\(style ?? "")|\(degree)"
+            if !dir.isEmpty {
+                instParts.append("演播要求：\(dir)")
+            } else if va.mood != .neutral {
+                instParts.append("情绪：\(Self.moodLabel(va.mood))")
+            }
+
+            let emotion: String? = switch va.mood {
+            case .happy: "happy"
+            case .angry, .shout: "angry"
+            case .sad: "sad"
+            case .tense: "fearful"
+            case .calm, .warm, .soft, .whisper, .tender: "calm"
+            case .mocking: "disgusted"
+            case .neutral: nil
+            }
+
+            let azureStyle: String? = switch va.mood {
+            case .happy: "cheerful"
+            case .angry: "angry"
+            case .sad: "sad"
+            case .tense: "fearful"
+            case .soft, .tender: "gentle"
+            case .whisper: "whispering"
+            case .shout: "shouting"
+            case .calm: "calm"
+            case .warm: "affectionate"
+            case .mocking: "disgruntled"
+            case .neutral: va.utteranceKind == .innerThought ? "whispering" : nil
+            }
+
+            let head: String = switch va.mood {
+            case .whisper: "[whispering] "
+            case .soft, .tender: "[softly] "
+            case .happy: "[cheerfully] "
+            case .sad: "[sadly] "
+            case .angry: "[angrily] "
+            case .shout: "[shouting] "
+            case .tense: "[nervously] "
+            case .mocking: "[sarcastically] "
+            case .calm, .warm, .neutral: va.utteranceKind == .innerThought ? "[softly] " : ""
+            }
+
+            let acting = Acting(
+                instruction: instParts.joined(separator: "；"),
+                head: head,
+                tail: "",
+                style: azureStyle,
+                degree: va.mood == .shout || va.mood == .angry ? 1.3 : 1.0,
+                emotion: emotion,
+                direction: dir,
+                prevContext: va.prevContext
+            )
+            return acting.isFlat ? nil : acting
+        }
+
+        private static func moodLabel(_ mood: CastMood) -> String {
+            switch mood {
+            case .neutral: "自然平静"
+            case .calm: "沉着平静"
+            case .warm: "温和亲切"
+            case .happy: "愉悦带笑"
+            case .angry: "克制怒意"
+            case .sad: "低落哀伤"
+            case .tense: "紧张急促"
+            case .soft: "轻声柔和"
+            case .whisper: "压低耳语"
+            case .shout: "高声急呼"
+            case .mocking: "讥讽冷笑"
+            case .tender: "温柔深情"
+            }
         }
     }
 
@@ -466,8 +570,14 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
     }
 
     @concurrent func render(_ text: String, language: String) async throws -> Speech? {
+        try await render(text, language: language, acting: nil)
+    }
+
+    @concurrent func render(_ text: String, language: String, acting: VoiceActing?) async throws -> Speech? {
         guard text.unicodeScalars.contains(where: { CharacterSet.alphanumerics.contains($0) }) else { return nil }
-        return try await renderCoalesced(text: text, cacheKey: text, language: language, parts: nil, acting: nil)
+        let acted = Acting.from(acting)
+        let cacheKey = acted == nil ? text : text + "\u{2}" + (acted?.key ?? "")
+        return try await renderCoalesced(text: text, cacheKey: cacheKey, language: language, parts: nil, acting: acted)
     }
 
     @concurrent private func renderCoalesced(
@@ -681,17 +791,49 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             return try await Self.fetchFreeOnline(text: text, voiceID: voiceID, language: language)
 
         case .volcengine:
-            guard let (appID, token) = Self.volcengineCredentials() else { throw Failure.noKey(provider) }
+            let rawKey = provider.key?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !rawKey.isEmpty else { throw Failure.noKey(provider) }
+            let pair = Self.volcengineCredentials()
+            // Prefer Seed TTS v3 unidirectional HTTP endpoint (`seed-tts-2.0` / `seed-tts-3.0`)
+            // supporting both new single API key (`X-Api-Key`) and `AppID|AccessToken`.
+            if let v3Result = try await Self.tryFetchVolcengineV3(
+                rawKey: rawKey,
+                credentials: pair,
+                voiceID: voiceID,
+                text: text,
+                acting: acting,
+                resourceOverride: provider.savedModel
+            ) {
+                return v3Result
+            }
+            // Fallback to legacy v1 endpoint for classic non-Seed voices / accounts.
+            guard let (appID, token) = pair else { throw Failure.badKey(provider) }
             var request = URLRequest(url: URL(string: "https://openspeech.bytedance.com/api/v1/tts")!)
             request.httpMethod = "POST"
             request.timeoutInterval = 35
             request.setValue("Bearer;\(token)", forHTTPHeaderField: "Authorization")
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            var audioObj: [String: Any] = ["voice_type": voiceID, "encoding": "mp3", "speed_ratio": 1.0]
+            if let emo = acting?.emotion, !emo.isEmpty {
+                audioObj["emotion"] = emo
+                audioObj["enable_emotion"] = true
+            }
+            var reqObj: [String: Any] = ["reqid": UUID().uuidString, "text": text, "operation": "query"]
+            if let inst = acting?.instruction, !inst.isEmpty {
+                var additions: [String: Any] = ["instruction": inst]
+                if let prev = acting?.prevContext, !prev.isEmpty {
+                    additions["context_texts"] = [prev]
+                }
+                if let addData = try? JSONSerialization.data(withJSONObject: additions),
+                   let addStr = String(data: addData, encoding: .utf8) {
+                    reqObj["extra_param"] = addStr
+                }
+            }
             let body: [String: Any] = [
                 "app": ["appid": appID, "token": token, "cluster": "volcano_tts"],
                 "user": ["uid": "yuyue"],
-                "audio": ["voice_type": voiceID, "encoding": "mp3", "speed_ratio": 1.0],
-                "request": ["reqid": UUID().uuidString, "text": text, "operation": "query"],
+                "audio": audioObj,
+                "request": reqObj,
             ]
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
             let (data, response) = try await URLSession.shared.data(for: request)
@@ -722,7 +864,8 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
                 endpoint: URL(string: "https://api.fish.audio/v1/tts")!,
                 key: key,
                 model: model,
-                text: text
+                text: text,
+                acting: acting
             )
 
         case .xiaomi:
@@ -734,7 +877,12 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             var messages: [[String: String]] = []
             if let inst = acting?.instruction, !inst.isEmpty {
-                messages.append(["role": "user", "content": inst])
+                let prompt = if let prev = acting?.prevContext, !prev.isEmpty {
+                    "\(inst)（上文：\(prev)）"
+                } else {
+                    inst
+                }
+                messages.append(["role": "user", "content": prompt])
             }
             messages.append(["role": "assistant", "content": text])
             let body: [String: Any] = [
@@ -756,6 +904,63 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
                 throw Failure.unreadable
             }
             return (audioData, Self.sniffExt(audioData, fallback: "mp3"))
+
+        case .moss:
+            guard let key = provider.key else { throw Failure.noKey(provider) }
+            let modelName = provider.savedModel.isEmpty ? provider.defaultModel : provider.savedModel
+            var request = URLRequest(url: URL(string: "https://studio.mosi.cn/api/v1/audio/speech")!)
+            request.httpMethod = "POST"
+            request.timeoutInterval = 35
+            request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            var body: [String: Any] = [
+                "model": modelName,
+                "voice": voiceID,
+                "input": text,
+                "response_format": "mp3",
+            ]
+            if let inst = acting?.instruction, !inst.isEmpty {
+                body["instructions"] = inst
+            }
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard (200 ..< 300).contains(code) else { throw Self.failure(provider, code, data) }
+            return (data, Self.sniffExt(data, fallback: "mp3"))
+
+        case .gemini:
+            guard let key = provider.key else { throw Failure.noKey(provider) }
+            let modelName = provider.savedModel.isEmpty ? provider.defaultModel : provider.savedModel
+            guard let encodedModel = modelName.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
+                  let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(encodedModel):generateContent") else {
+                throw URLError(.badURL)
+            }
+            var request = URLRequest(url: url)
+            request.httpMethod = "POST"
+            request.timeoutInterval = 40
+            request.setValue(key, forHTTPHeaderField: "x-goog-api-key")
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            let promptText: String = if let inst = acting?.instruction, !inst.isEmpty {
+                "Read aloud verbatim with this performance direction (\(inst)):\n\(text)"
+            } else {
+                text
+            }
+            let body: [String: Any] = [
+                "contents": [["parts": [["text": promptText]]]],
+                "generationConfig": [
+                    "responseModalities": ["AUDIO"],
+                    "speechConfig": [
+                        "voiceConfig": [
+                            "prebuiltVoiceConfig": ["voiceName": voiceID],
+                        ],
+                    ],
+                ],
+            ]
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard (200 ..< 300).contains(code) else { throw Self.failure(provider, code, data) }
+            return try Self.decodeGeminiAudioResponse(data)
 
         case .siliconflow:
             guard let key = provider.key else { throw Failure.noKey(provider) }
@@ -784,9 +989,13 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             request.timeoutInterval = 35
             request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            var inputObj: [String: Any] = ["text": text, "voice": voiceID]
+            if let inst = acting?.instruction, !inst.isEmpty {
+                inputObj["instructions"] = inst
+            }
             let body: [String: Any] = [
                 "model": "qwen3-tts-flash",
-                "input": ["text": text, "voice": voiceID],
+                "input": inputObj,
             ]
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
             let (data, response) = try await URLSession.shared.data(for: request)
@@ -820,7 +1029,7 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             var voiceSetting: [String: Any] = ["voice_id": voiceID, "speed": 1.0, "vol": 1.0, "pitch": 0]
             if let emo = acting?.emotion, !emo.isEmpty { voiceSetting["emotion"] = emo }
             let body: [String: Any] = [
-                "model": "speech-02-hd",
+                "model": "speech-2.8-hd",
                 "text": text,
                 "stream": false,
                 "voice_setting": voiceSetting,
@@ -944,7 +1153,8 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
                     endpoint: endpoint,
                     key: provider.key,
                     model: Self.resolveFishTtsModel(for: provider),
-                    text: text
+                    text: text,
+                    acting: acting
                 )
             }
             var request = URLRequest(url: endpoint)
@@ -977,7 +1187,13 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
         }
     }
 
-    private func fetchFishTTS(endpoint: URL, key: String?, model: String, text: String) async throws -> (Data, String) {
+    private func fetchFishTTS(
+        endpoint: URL,
+        key: String?,
+        model: String,
+        text: String,
+        acting: Acting? = nil
+    ) async throws -> (Data, String) {
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
         request.timeoutInterval = provider.isLocal ? 90 : 35
@@ -985,9 +1201,19 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         }
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue(Self.normalizeFishTtsModel(model), forHTTPHeaderField: "model")
+        let normalizedModel = Self.normalizeFishTtsModel(model)
+        request.setValue(normalizedModel, forHTTPHeaderField: "model")
+        let directedText: String = {
+            if let dir = acting?.direction, !dir.isEmpty {
+                return "[\(dir)] \(text)"
+            }
+            if let head = acting?.head, !head.isEmpty {
+                return head + text
+            }
+            return text
+        }()
         var body: [String: Any] = [
-            "text": text,
+            "text": directedText,
             "format": "mp3",
             "mp3_bitrate": 128,
             "latency": "normal",
@@ -1006,6 +1232,131 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
         }
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200 ..< 300).contains(code) else { throw Self.failure(provider, code, data) }
+        return (data, Self.sniffExt(data, fallback: "mp3"))
+    }
+
+    /// Volcengine Seed TTS v3 unidirectional HTTP endpoint (`/api/v3/tts/unidirectional`).
+    /// Returns `nil` when the account/voice needs legacy v1 fallback (e.g. non-bigtts voice or 404/resource mismatch).
+    private static func tryFetchVolcengineV3(
+        rawKey: String,
+        credentials: (appID: String, token: String)?,
+        voiceID: String,
+        text: String,
+        acting: Acting?,
+        resourceOverride: String
+    ) async throws -> (Data, String)? {
+        let resourceId = resourceOverride.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? "seed-tts-2.0"
+            : resourceOverride.trimmingCharacters(in: .whitespacesAndNewlines)
+        var request = URLRequest(url: URL(string: "https://openspeech.bytedance.com/api/v3/tts/unidirectional")!)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 35
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(resourceId, forHTTPHeaderField: "X-Api-Resource-Id")
+        request.setValue(UUID().uuidString, forHTTPHeaderField: "X-Api-Request-Id")
+        if let pair = credentials {
+            request.setValue(pair.appID, forHTTPHeaderField: "X-Api-App-Id")
+            request.setValue(pair.token, forHTTPHeaderField: "X-Api-Access-Key")
+        } else {
+            request.setValue(rawKey, forHTTPHeaderField: "X-Api-Key")
+        }
+
+        var audioParams: [String: Any] = ["format": "mp3", "sample_rate": 24000]
+        if let emo = acting?.emotion, !emo.isEmpty {
+            audioParams["emotion"] = emo
+        }
+        var reqParams: [String: Any] = [
+            "text": text,
+            "speaker": voiceID,
+            "audio_params": audioParams,
+        ]
+        var additions: [String: Any] = ["disable_markdown_filter": true]
+        if let prev = acting?.prevContext, !prev.isEmpty {
+            additions["context_texts"] = [prev]
+        }
+        if let inst = acting?.instruction, !inst.isEmpty {
+            additions["instruction"] = inst
+        }
+        if let addData = try? JSONSerialization.data(withJSONObject: additions),
+           let addStr = String(data: addData, encoding: .utf8) {
+            reqParams["additions"] = addStr
+        }
+        let body: [String: Any] = [
+            "user": ["uid": "yuyue"],
+            "req_params": reqParams,
+        ]
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let httpCode = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if httpCode == 401 || httpCode == 403 {
+            if credentials == nil { throw Failure.badKey(.volcengine) }
+            return nil
+        }
+        guard (200 ..< 300).contains(httpCode),
+              let textBody = String(data: data, encoding: .utf8) else {
+            return nil
+        }
+
+        var audio = Data()
+        for rawLine in textBody.split(whereSeparator: \.isNewline) {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !line.isEmpty,
+                  let lineData = line.data(using: .utf8),
+                  let obj = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any] else {
+                continue
+            }
+            let code = (obj["code"] as? Int) ?? 0
+            if code == 20_000_000 { break }
+            if code != 0 {
+                // Non-zero v3 code (e.g. voice not enabled on v3 resource): allow legacy v1 fallback if AppID|Token present.
+                if credentials != nil { return nil }
+                throw Failure.server(.volcengine, code, obj["message"] as? String)
+            }
+            if let b64 = obj["data"] as? String, !b64.isEmpty,
+               let chunk = Data(base64Encoded: b64, options: .ignoreUnknownCharacters) {
+                audio.append(chunk)
+            }
+        }
+        guard !audio.isEmpty else { return nil }
+        return (audio, Self.sniffExt(audio, fallback: "mp3"))
+    }
+
+    /// Zero-shot Fish Audio synthesis powered by a local `VoiceCard` (6–10s WAV + transcript).
+    static func fetchFishZeroShot(
+        text: String,
+        referenceWav: Data,
+        referenceText: String,
+        acting: Acting?
+    ) async throws -> (Data, String) {
+        guard let key = Provider.fish.key, !key.isEmpty else { throw Failure.noKey(.fish) }
+        var request = URLRequest(url: URL(string: "https://api.fish.audio/v1/tts")!)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 40
+        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(Self.resolveFishTtsModel(for: .fish), forHTTPHeaderField: "model")
+        let directedText: String = {
+            if let dir = acting?.direction, !dir.isEmpty { return "[\(dir)] \(text)" }
+            if let head = acting?.head, !head.isEmpty { return head + text }
+            return text
+        }()
+        let body: [String: Any] = [
+            "text": directedText,
+            "format": "mp3",
+            "mp3_bitrate": 128,
+            "latency": "normal",
+            "references": [
+                [
+                    "audio": referenceWav.base64EncodedString(),
+                    "text": referenceText,
+                ]
+            ],
+        ]
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200 ..< 300).contains(code) else { throw Self.failure(.fish, code, data) }
         return (data, Self.sniffExt(data, fallback: "mp3"))
     }
 
@@ -1827,6 +2178,34 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
         return try decode(url: tmp)
     }
 
+    static func decodeGeminiAudioResponse(_ data: Data) throws -> (Data, String) {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let candidates = json["candidates"] as? [[String: Any]],
+              let content = candidates.first?["content"] as? [String: Any],
+              let parts = content["parts"] as? [[String: Any]] else {
+            throw Failure.unreadable
+        }
+        for part in parts {
+            guard let inline = part["inlineData"] as? [String: Any],
+                  let b64 = inline["data"] as? String,
+                  let raw = Data(base64Encoded: b64, options: .ignoreUnknownCharacters),
+                  !raw.isEmpty else { continue }
+            let mime = (inline["mimeType"] as? String ?? "").lowercased()
+            if mime.contains("pcm") || mime.contains("l16") {
+                var rate = 24_000
+                if let r = mime.range(of: "rate=") {
+                    let digits = mime[r.upperBound...].prefix(while: \.isNumber)
+                    if let parsed = Int(digits), parsed >= 8_000, parsed <= 96_000 {
+                        rate = parsed
+                    }
+                }
+                return (wav(pcm: raw, rate: rate), "wav")
+            }
+            return (raw, sniffExt(raw, fallback: mime.contains("mpeg") ? "mp3" : "wav"))
+        }
+        throw Failure.unreadable
+    }
+
     static func wav(pcm: Data, rate: Int) -> Data {
         var d = Data()
         func put<T: FixedWidthInteger>(_ v: T) { withUnsafeBytes(of: v.littleEndian) { d.append(contentsOf: $0) } }
@@ -1899,6 +2278,27 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
         ("Chloe", "Chloe · 知性女声", "en-US", "female", "middle_aged"),
         ("Milo", "Milo · 明亮男声", "en-US", "male", "young"),
         ("Dean", "Dean · 浑厚男声", "en-US", "male", "middle_aged"),
+    ]
+
+    static let mossVoices: [(id: String, name: String, lang: String, gender: String, age: String)] = [
+        ("moss-narrator-f", "墨韵 · 温润旁白女声", "zh-CN", "female", "young"),
+        ("moss-narrator-m", "青松 · 沉稳旁白男声", "zh-CN", "male", "middle_aged"),
+        ("moss-youth-f", "清荷 · 灵动少女声", "zh-CN", "female", "young"),
+        ("moss-youth-m", "朗星 · 清朗少年声", "zh-CN", "male", "young"),
+        ("moss-elder-m", "沧澜 · 厚重长者男声", "zh-CN", "male", "old"),
+        ("moss-en-f", "Clara · Natural Female", "en-US", "female", "young"),
+        ("moss-en-m", "Arthur · Warm Male", "en-US", "male", "middle_aged"),
+    ]
+
+    static let geminiVoices: [(id: String, name: String, gender: String, age: String)] = [
+        ("Kore", "Kore · 沉稳知性女声", "female", "middle_aged"),
+        ("Aoede", "Aoede · 轻快自然女声", "female", "young"),
+        ("Leda", "Leda · 清甜少女声", "female", "young"),
+        ("Zephyr", "Zephyr · 明朗活力女声", "female", "young"),
+        ("Puck", "Puck · 阳光少年男声", "male", "young"),
+        ("Charon", "Charon · 深沉叙事男声", "male", "middle_aged"),
+        ("Fenrir", "Fenrir · 浑厚磁性男声", "male", "middle_aged"),
+        ("Orus", "Orus · 稳重长者男声", "male", "old"),
     ]
 
     static let siliconFlowPresets: [(id: String, name: String, gender: String, age: String)] = [
@@ -1977,6 +2377,10 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
                 return openAIVoices.map { CloudVoice(provider: p, voiceID: $0, name: $0.capitalized, language: nil) }
             case .xiaomi:
                 return xiaomiVoices.map { CloudVoice(provider: p, voiceID: $0.id, name: $0.name, language: $0.lang, gender: $0.gender, age: $0.age) }
+            case .moss:
+                return mossVoices.map { CloudVoice(provider: p, voiceID: $0.id, name: $0.name, language: $0.lang, gender: $0.gender, age: $0.age) }
+            case .gemini:
+                return geminiVoices.map { CloudVoice(provider: p, voiceID: $0.id, name: $0.name, language: nil, gender: $0.gender, age: $0.age) }
             case .dashscope:
                 return dashScopeVoices.map { CloudVoice(provider: p, voiceID: $0.id, name: $0.name, language: nil, gender: $0.gender, age: $0.age) }
             case .siliconflow:
@@ -2084,6 +2488,26 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             guard (200 ..< 300).contains(code) else { throw failure(p, code, data) }
             return xiaomiVoices.count
 
+        case .moss:
+            guard let key = p.key else { throw Failure.noKey(p) }
+            var request = URLRequest(url: URL(string: "https://studio.mosi.cn/api/v1/models")!)
+            request.timeoutInterval = 15
+            request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard (200 ..< 300).contains(code) else { throw failure(p, code, data) }
+            return mossVoices.count
+
+        case .gemini:
+            guard let key = p.key else { throw Failure.noKey(p) }
+            var request = URLRequest(url: URL(string: "https://generativelanguage.googleapis.com/v1beta/models")!)
+            request.timeoutInterval = 15
+            request.setValue(key, forHTTPHeaderField: "x-goog-api-key")
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard (200 ..< 300).contains(code) else { throw failure(p, code, data) }
+            return geminiVoices.count
+
         case .siliconflow:
             guard let key = p.key else { throw Failure.noKey(p) }
             var request = URLRequest(url: URL(string: "https://api.siliconflow.cn/v1/audio/voice/list")!)
@@ -2120,7 +2544,7 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             let probe: [String: Any] = [
-                "model": "speech-02-turbo",
+                "model": "speech-2.8-turbo",
                 "text": "好",
                 "stream": false,
                 "voice_setting": ["voice_id": "female-tianmei"],

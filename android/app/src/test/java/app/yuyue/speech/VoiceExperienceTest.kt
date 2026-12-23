@@ -38,23 +38,6 @@ class VoiceExperienceTest {
     )
 
     @Test
-    fun lowRamGateFollowsSixGigabyteThreshold() {
-        assertTrue(LiveVoiceModel.isLowRam(4_000_000_000L))
-        assertTrue(LiveVoiceModel.isLowRam(5_499_999_999L))
-        assertFalse(LiveVoiceModel.isLowRam(5_500_000_000L))
-        assertFalse(LiveVoiceModel.isLowRam(8_000_000_000L))
-        assertFalse(LiveVoiceModel.isLowRam(0L))
-    }
-
-    @Test
-    fun liveModelAndVoicePackConstantsArePopulated() {
-        assertEquals(64, LiveVoiceModel.MODEL_DIGEST.length)
-        assertTrue(LiveVoiceModel.MODEL_BYTES > 100_000_000L)
-        assertEquals(64, LiveVoiceModel.PACK_DIGEST.length)
-        assertTrue(LiveVoiceModel.PACK_BYTES > 10_000_000L)
-    }
-
-    @Test
     fun cardVoiceLanguageGateAcceptsMandarinAndEnglishOnly() {
         assertTrue(CardVoice.speaksLanguage("zh"))
         assertTrue(CardVoice.speaksLanguage("zh-Hans"))
@@ -79,22 +62,22 @@ class VoiceExperienceTest {
     }
 
     @Test
-    fun promptLruCacheKeepsAtMostSixteenEntriesAndInvalidatesByCard() {
-        val cache = CardVoice.PromptLruCache<CardVoice.PromptKey, Int>(maxEntries = 16)
+    fun promptLruCacheKeepsAtMostSixteenEntriesAndInvalidatesByPredicate() {
+        val cache = CardVoice.PromptLruCache<String, Int>(maxEntries = 16)
         for (i in 1..16) {
-            cache.put(CardVoice.PromptKey("card.b.%02d".format(i), 1u, CardStyle.NEUTRAL), i)
+            cache.put("card.b.%02d".format(i), i)
         }
         assertEquals(16, cache.size())
         // Touch card.b.01 so card.b.02 becomes least-recently-used.
-        assertEquals(1, cache.get(CardVoice.PromptKey("card.b.01", 1u, CardStyle.NEUTRAL)))
+        assertEquals(1, cache.get("card.b.01"))
 
-        cache.put(CardVoice.PromptKey("card.b.17", 1u, CardStyle.NEUTRAL), 17)
+        cache.put("card.b.17", 17)
         assertEquals(16, cache.size())
-        assertEquals(1, cache.get(CardVoice.PromptKey("card.b.01", 1u, CardStyle.NEUTRAL)))
-        assertNull(cache.get(CardVoice.PromptKey("card.b.02", 1u, CardStyle.NEUTRAL)))
+        assertEquals(1, cache.get("card.b.01"))
+        assertNull(cache.get("card.b.02"))
 
-        cache.removeIf { it.cardId == "card.b.01" }
-        assertNull(cache.get(CardVoice.PromptKey("card.b.01", 1u, CardStyle.NEUTRAL)))
+        cache.removeIf { it == "card.b.01" }
+        assertNull(cache.get("card.b.01"))
     }
 
     @Test

@@ -90,7 +90,6 @@ import app.yuyue.design.rememberPref
 import app.yuyue.library.Library
 import app.yuyue.shelf.BookCover
 import app.yuyue.speech.Listener
-import app.yuyue.speech.LiveVoiceModel
 import app.yuyue.t
 import kotlinx.coroutines.launch
 import uniffi.yuyue_core.BookSummary
@@ -2051,18 +2050,18 @@ fun PodcastDrawerSheet(
 
                         PodcastDrawerTab.Voices -> {
                             Text(t("本机离线语音合成"), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = YY.c.t1)
-                            val voiceState = LiveVoiceModel.state
+                            val voiceState = app.yuyue.speech.KokoroModel.state
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 val desc = when (voiceState) {
-                                    is LiveVoiceModel.State.Ready -> t("已就绪 · 书房电台与原声线中文均在本机离线合成")
-                                    is LiveVoiceModel.State.Downloading -> t("正在下载本机声音模型 · %lld%%", (voiceState.progress * 100).roundToInt())
-                                    is LiveVoiceModel.State.Unsupported -> t("当前设备内存不足，自动使用系统离线语音")
-                                    else -> t("下载 160 MB 声音包后，电台主播将使用自然真人质感声线")
+                                    is app.yuyue.speech.KokoroModel.State.Ready -> t("已就绪 · 书房电台与原声线中文均使用 Kokoro 本机离线合成")
+                                    is app.yuyue.speech.KokoroModel.State.Downloading -> t("正在下载本机离线语音 · %lld%%", (voiceState.progress * 100).roundToInt())
+                                    is app.yuyue.speech.KokoroModel.State.Unsupported -> t("当前设备内存不足，自动使用系统离线语音")
+                                    else -> t("下载 %lld MB Kokoro 离线语音后，电台主播将使用自然真人质感声线", app.yuyue.speech.KokoroModel.TOTAL_MB)
                                 }
                                 Text(desc, fontSize = 12.sp, color = YY.c.t2, style = YY.tnum, modifier = Modifier.weight(1f))
-                                if (voiceState !is LiveVoiceModel.State.Ready && voiceState !is LiveVoiceModel.State.Downloading && voiceState !is LiveVoiceModel.State.Unsupported) {
+                                if (voiceState !is app.yuyue.speech.KokoroModel.State.Ready && voiceState !is app.yuyue.speech.KokoroModel.State.Downloading && voiceState !is app.yuyue.speech.KokoroModel.State.Unsupported) {
                                     PodcastPaperPill(t("下载"), accent = true, height = 25.dp) {
-                                        LiveVoiceModel.startDownload(library.core, library.dataDir)
+                                        app.yuyue.speech.KokoroModel.startDownload(library.core, library.dataDir)
                                     }
                                 }
                             }
@@ -2072,14 +2071,12 @@ fun PodcastDrawerSheet(
                             Text(t("本机离线语音识别"), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = YY.c.t1)
                             val activeCohereTier = app.yuyue.speech.CohereListener.activeInstalledTier(library.dataDir)
                             val cohereReady = activeCohereTier != null && app.yuyue.speech.CohereListener.shouldUse(library.dataDir, "zh")
-                            val svReady = Listener.installed(library.dataDir)
                             Text(
                                 when {
                                     cohereReady && activeCohereTier == app.yuyue.speech.AsrModelTier.FULL ->
                                         t("Cohere 2.0 Full 已就绪（1.3 GB）· 支持 14 语通用转写与纯净模式")
                                     cohereReady ->
                                         t("Cohere 2.0 Nano 已就绪（319 MB）· 支持 14 语通用转写与纯净模式")
-                                    svReady -> t("SenseVoice 已安装（约 230 MB）· 可在设置 › 朗读下载更高精度的 Cohere 2.0")
                                     else -> t("未安装 · 在无逐字稿的本地音频里点「本机转文字」或前往设置 › 朗读按需下载")
                                 },
                                 fontSize = 12.sp,

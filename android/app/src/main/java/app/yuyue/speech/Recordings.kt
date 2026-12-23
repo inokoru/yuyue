@@ -15,7 +15,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import uniffi.yuyue_core.Alignment
 import uniffi.yuyue_core.BookSummary
-import uniffi.yuyue_core.SavedEmissions
+import uniffi.yuyue_core.HeardWord
 import uniffi.yuyue_core.ListenSentence
 import uniffi.yuyue_core.Listening
 import uniffi.yuyue_core.ExtraPlace
@@ -161,41 +161,45 @@ class Recordings(private val context: Context, private val library: Library) {
         File(f, "audio").writeText(audio.id)
         val started = System.currentTimeMillis()
         m.job = library.scope.launch {
+            var usedCohere = false
             try {
-                if (!Aligner.installed(library.dataDir)) {
+                val lang = ebook.language.ifBlank { "auto" }
+                if (!Listener.preferredInstalled(library.dataDir, lang)) {
                     m.downloaded = 0.0
-                    Aligner.ensure(library.dataDir) { p -> library.scope.launch { m.downloaded = p } }
+                    Listener.ensurePreferred(library.dataDir, lang) { p -> library.scope.launch { m.downloaded = p } }
                     m.downloaded = null
                 }
-                val files = mutableListOf<SavedEmissions>()
+                val words = mutableListOf<HeardWord>()
                 var offset = 0.0
-                for ((i, file) in recording.files.withIndex()) {
-                    val cache = File(f, "emissions-$i.f32")
-                    if (!(cache.isFile && cache.length() > 0 && cache.length() % (4 * Aligner.LETTERS) == 0L)) {
-                        val base = offset
-                        val (values, _, _) = Aligner.emissions(library.dataDir, File(file.path)) { s -> library.scope.launch { m.heard = base + s } }
-                        saveEmissions(cache, values)
-                    }
-                    // The core reads the model's output from the file itself.
-                    val em = SavedEmissions(cache.path, file.seconds)
-                    files += em
+                for (file in recording.files) {
+                    val base = offset
+                    if (CohereListener.shouldUse(library.dataDir, lang)) usedCohere = true
+                    val got = Listener.filePreferred(
+                        dataDir = library.dataDir,
+                        audio = File(file.path),
+                        language = lang,
+                        offset = base,
+                        vadSplit = true,
+                    ) { s -> library.scope.launch { m.heard = base + s } }
+                    if (got != null) words += got
                     offset += file.seconds
                     m.heard = offset
-                    save(ebook.id, audio.id, library.core.alignRecordingSaved(ebook.id, files), offset, null)
+                    save(ebook.id, audio.id, library.core.audiobookAlignWords(ebook.id, words, emptyList()), offset, null)
                 }
                 // Finished: kept as made, so other devices know it's whole.
                 library.core.listening(audio.id)?.let { library.core.saveListening(it.copy(madeMs = System.currentTimeMillis(), took = (System.currentTimeMillis() - started) / 1000.0)) }
                 m.done = true
                 making = null
-                // The new lay-out (听写 by the model's letters → 粗对齐 → 精修), from what was just saved.
                 work.start(audio.id, ebook.id, null)
                 library.note(Library.Toast.Icon.Check, t("《%@》有声书对齐完成", ebook.title), t("打开书籍后点击朗读即可聆听原声"))
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                m.problem = if (Library.outOfSpace(e)) t("存储空间不足，下载听读对齐模型需要约 800 MB 可用空间")
-                    else if (e is java.io.IOException) t("听读对齐模型下载失败，请检查网络后重试")
+                m.problem = if (Library.outOfSpace(e)) t("存储空间不足，下载离线语音识别模型需要约 700 MB 可用空间")
+                    else if (e is java.io.IOException) t("离线语音识别模型下载失败，请检查网络后重试")
                     else t("有声书对齐未能完成，请重试")
+            } finally {
+                if (usedCohere) CohereListener.unload()
             }
         }
     }
@@ -208,31 +212,12 @@ class Recordings(private val context: Context, private val library: Library) {
     /** Toward the map of 有声书 `audio`, nearest `at` seconds first, once it's been 合成 here. */
     fun workOn(audio: String, at: Double?) {
         val ebook = library.books.firstOrNull { audioFor(it.id) == audio }?.id ?: return
-        if (making?.audio == audio || !File(folder(ebook), "emissions-0.f32").isFile) return
+        if (making?.audio == audio) return
         work.start(audio, ebook, at)
     }
 
     /** Where `ebook`'s recording keeps its work. */
     fun folderOf(ebook: String) = folder(ebook).apply { mkdirs() }
-
-    /** The model's output for one file, written a piece at a time: hours of it are a lot of
-     *  memory twice over. */
-    fun saveEmissions(to: File, values: FloatArray) {
-        val part = File(to.parentFile, to.name + ".part")
-        java.io.FileOutputStream(part).channel.use { ch ->
-            val piece = ByteBuffer.allocateDirect(1 shl 20).order(ByteOrder.LITTLE_ENDIAN)
-            var k = 0
-            while (k < values.size) {
-                piece.clear()
-                val n = minOf(values.size - k, piece.capacity() / 4)
-                piece.asFloatBuffer().put(values, k, n)
-                piece.limit(n * 4)
-                while (piece.hasRemaining()) ch.write(piece)
-                k += n
-            }
-        }
-        part.renameTo(to)
-    }
 
     /** The new lay-out was made: its times go into the timings everything else reads (朗读 in
      *  the narrator's voice, the sync log), and the pages showing it look again. */

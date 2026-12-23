@@ -123,7 +123,7 @@ internal const val SHADOWING_FEATURE_ENABLED = true
 
 /**
  * 离线语音输入按钮（Clean 纯净模式）：用于「写想法」与「书伴提问」，
- * 点击录音、再点或停顿自动结束，用本机 Cohere 2.0（自动去除“嗯、啊”与口吃重复）或 SenseVoice 转为文字插入。
+ * 点击录音、再点或停顿自动结束，用本机 Cohere 2.0（自动去除“嗯、啊”与口吃重复）转为文字插入。
  */
 @Composable
 fun OfflineVoiceMicButton(

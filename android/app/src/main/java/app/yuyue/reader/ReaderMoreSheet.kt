@@ -81,11 +81,12 @@ import uniffi.yuyue_core.translateSupportedLanguages
 import kotlin.math.roundToInt
 
 /**
- * The reader's top-right `···` quick control bottom sheet:
- * 1. Screen brightness light-bar with a slim "Follow System" micro-switch header + 3 quick paper cards
- * 2. 2×2 core stage (left: compact charcoal toggle switches for Focus & Bilingual; right: AI Companion & Book Notes)
- * 3. Page turn animation strip + sound toggle
- * 4. Bottom 3-card (4-card for TXT) bookstore tool row (Replace Rules, Export Notes, Book Info, Encoding)
+ * The reader's top-right `···` quick control bottom sheet (high-frequency mid-reading actions only;
+ * one-time page-turn and chapter-summary preferences live in `Aa › 更多` and `设置 › 阅读`):
+ * 1. Screen brightness light-bar with a slim "Follow System" micro-switch header + Day/Night polarity
+ * 2. Core switches (Eye-Care, Timer, Focus Reading, Dialogue Bubbles) & Book entries (AI Companion, Book Notes)
+ * 3. Translation 3-mode strip (原文 / 对照 / 仅译文) + engine subpage
+ * 4. Bottom bookstore tool row (Replace Rules, Color Rules, Export Notes, Book Info, Encoding) & Customize Toolbar
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -105,22 +106,12 @@ fun ReaderMoreSheet(
     val toolbarConfig = rememberReaderToolbarConfig()
     val foldedDefaults = remember(toolbarConfig) { ReaderToolbarPrefs.foldedDefaults(toolbarConfig) }
 
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val view = androidx.compose.ui.platform.LocalView.current
     var followSystem by rememberPref(ReaderBrightness.FOLLOW_KEY, true)
     var readerBrightness by rememberPref(ReaderBrightness.VALUE_KEY, 0.6f)
     var eyeCare by rememberPref(ReaderBrightness.EYE_CARE_KEY, false)
-    var pageTurnRaw by rememberPref(PageTurnPrefs.KEY, PageTurn.SLIDE.key)
-    val tapTurnZoneRaw by rememberPref(PageTurnPrefs.TAP_ZONE_KEY, TapTurnZone.HORIZONTAL.key)
-    val tapTurnSwap by rememberPref(PageTurnPrefs.TAP_SWAP_KEY, false)
-    var pageTurnSound by rememberPref(PageTurnPrefs.SOUND_KEY, false)
-    var pageTurnSoundStyleRaw by rememberPref(PageTurnPrefs.SOUND_STYLE_KEY, PageTurnSoundStyle.SOFT_PAPER.key)
-    var pageTurnHaptic by rememberPref(PageTurnPrefs.HAPTIC_KEY, false)
-    var volumeKeys by rememberPref(PageTurnPrefs.VOLUME_KEYS_KEY, PageTurnPrefs.VOLUME_KEYS_DEFAULT)
     var activeRuleCount by remember(model.bookID) { mutableIntStateOf(0) }
     var activeColorRuleCount by remember(model.bookID) { mutableIntStateOf(0) }
     var exportMenuOpen by remember { mutableStateOf(false) }
-    var dramaNotice by remember { mutableStateOf<app.yuyue.speech.DramaUnavailableFeature?>(null) }
     var timerOpen by remember { mutableStateOf(false) }
     var engineSubpageOpen by remember { mutableStateOf(false) }
     var languageSubpageOpen by remember { mutableStateOf(false) }
@@ -598,7 +589,7 @@ fun ReaderMoreSheet(
                     }
 
                     if (model.hasDialogue) {
-                        val bubblesOn = !app.yuyue.speech.DramaSynth.TEMPORARILY_UNAVAILABLE && model.bubbles
+                        val bubblesOn = model.bubbles
                         val bubbleShape = RoundedCornerShape(16.dp)
                         Row(
                             modifier = Modifier
@@ -608,11 +599,7 @@ fun ReaderMoreSheet(
                                 .background(cardBg)
                                 .border(if (eink) 1.dp else 0.5.dp, borderColor, bubbleShape)
                                 .clickable(role = Role.Switch) {
-                                    if (app.yuyue.speech.DramaSynth.TEMPORARILY_UNAVAILABLE) {
-                                        dramaNotice = app.yuyue.speech.DramaUnavailableFeature.Bubbles
-                                    } else {
-                                        model.bubbles = !model.bubbles
-                                    }
+                                    model.bubbles = !model.bubbles
                                 }
                                 .padding(horizontal = 11.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -644,98 +631,6 @@ fun ReaderMoreSheet(
                                 offTrack = switchOffTrack,
                             )
                         }
-                    }
-
-                    if (model.chapterSummaries.isSupported && !model.hasDialogue) {
-                        val summaryVersion = ChapterSummaryPrefs.version
-                        val summaryOn = remember(summaryVersion) { ChapterSummaryPrefs.showAtTop }
-                        val sumShape = RoundedCornerShape(16.dp)
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(54.dp)
-                                .clip(sumShape)
-                                .background(cardBg)
-                                .border(if (eink) 1.dp else 0.5.dp, borderColor, sumShape)
-                                .clickable(role = Role.Switch) {
-                                    model.chapterSummaries.setShowAtTop(!summaryOn)
-                                }
-                                .padding(horizontal = 11.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Box(
-                                Modifier
-                                    .size(28.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (summaryOn) iconActiveBg else insetBg),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(Icons.list, null, tint = if (summaryOn) ink else ink2, modifier = Modifier.size(15.dp))
-                            }
-                            Column(Modifier.weight(1f)) {
-                                Text(t("章首摘要"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(
-                                    if (summaryOn) t("已开启") else t("章节开头"),
-                                    fontSize = 10.5.sp,
-                                    color = ink2,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            MoreMiniSwitch(
-                                checked = summaryOn,
-                                onTrack = switchOnTrack,
-                                onKnob = switchOnKnob,
-                                offTrack = switchOffTrack,
-                            )
-                        }
-                    }
-                }
-
-                if (model.chapterSummaries.isSupported && model.hasDialogue) {
-                    val summaryVersion = ChapterSummaryPrefs.version
-                    val summaryOn = remember(summaryVersion) { ChapterSummaryPrefs.showAtTop }
-                    val sumShape = RoundedCornerShape(16.dp)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp)
-                            .clip(sumShape)
-                            .background(cardBg)
-                            .border(if (eink) 1.dp else 0.5.dp, borderColor, sumShape)
-                            .clickable(role = Role.Switch) {
-                                model.chapterSummaries.setShowAtTop(!summaryOn)
-                            }
-                            .padding(horizontal = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Box(
-                            Modifier
-                                .size(28.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (summaryOn) iconActiveBg else insetBg),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(Icons.list, null, tint = if (summaryOn) ink else ink2, modifier = Modifier.size(15.dp))
-                        }
-                        Column(Modifier.weight(1f)) {
-                            Text(t("章首摘要"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(
-                                if (summaryOn) t("已开启") else t("章节开头"),
-                                fontSize = 10.5.sp,
-                                color = ink2,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        MoreMiniSwitch(
-                            checked = summaryOn,
-                            onTrack = switchOnTrack,
-                            onKnob = switchOnKnob,
-                            offTrack = switchOffTrack,
-                        )
                     }
                 }
 
@@ -946,307 +841,6 @@ fun ReaderMoreSheet(
                 }
             }
 
-            // 4. Page Turn Strip + Tap Zone + Sound Style Picker (paginated)
-            if (model.effectiveMode == LayoutMode.PAGINATED) {
-                val currentTurn = PageTurn.of(pageTurnRaw)
-                val currentTapZone = TapTurnZone.of(tapTurnZoneRaw)
-                val stripShape = RoundedCornerShape(15.dp)
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(stripShape)
-                        .background(cardBg)
-                        .border(0.5.dp, borderColor, stripShape),
-                ) {
-                    if (!eink) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(46.dp)
-                                .padding(horizontal = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                t("翻页"),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = ink2,
-                                modifier = Modifier.padding(start = 4.dp),
-                            )
-                            Row(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(34.dp)
-                                    .clip(RoundedCornerShape(11.dp))
-                                    .background(insetBg)
-                                    .padding(3.dp),
-                                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                            ) {
-                                val turns = listOf(
-                                    PageTurn.SLIDE to t("滑动"),
-                                    PageTurn.COVER to t("覆盖"),
-                                    PageTurn.CURL to t("仿真"),
-                                    PageTurn.NONE to t("无"),
-                                )
-                                for ((pt, label) in turns) {
-                                    val on = currentTurn == pt
-                                    val segShape = RoundedCornerShape(8.dp)
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .fillMaxHeight()
-                                            .then(if (on) Modifier.shadow(1.5.dp, segShape) else Modifier)
-                                            .clip(segShape)
-                                            .background(if (on) cardBg else Color.Transparent)
-                                            .clickable { pageTurnRaw = pt.key },
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text(
-                                            label,
-                                            fontSize = 12.sp,
-                                            fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
-                                            color = if (on) ink else ink2,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                }
-                            }
-                            val btnShape = RoundedCornerShape(11.dp)
-                            Box(
-                                modifier = Modifier
-                                    .size(width = 34.dp, height = 32.dp)
-                                    .clip(btnShape)
-                                    .background(if (pageTurnHaptic) YY.tint.accentSoft else insetBg)
-                                    .border(
-                                        0.5.dp,
-                                        if (pageTurnHaptic) YY.tint.accent.copy(alpha = 0.35f) else Color.Transparent,
-                                        btnShape,
-                                    )
-                                    .pressable(scale = 0.92f, label = t("翻页轻震")) {
-                                        val next = !pageTurnHaptic
-                                        pageTurnHaptic = next
-                                        if (next) {
-                                            view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
-                                        }
-                                    },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    Icons.handTap,
-                                    t("翻页轻震"),
-                                    tint = if (pageTurnHaptic) YY.tint.accent else ink2,
-                                    modifier = Modifier.size(15.dp),
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .size(width = 34.dp, height = 32.dp)
-                                    .clip(btnShape)
-                                    .background(if (pageTurnSound) YY.tint.accentSoft else insetBg)
-                                    .border(
-                                        0.5.dp,
-                                        if (pageTurnSound) YY.tint.accent.copy(alpha = 0.35f) else Color.Transparent,
-                                        btnShape,
-                                    )
-                                    .pressable(scale = 0.92f, label = t("翻页音效")) {
-                                        val next = !pageTurnSound
-                                        pageTurnSound = next
-                                        if (next) {
-                                            PageTurnSound.previewSelection(context, pageTurnSoundStyleRaw)
-                                        }
-                                    },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    if (pageTurnSound) Icons.speakerWave else Icons.speakerSlash,
-                                    t("翻页音效"),
-                                    tint = if (pageTurnSound) YY.tint.accent else ink2,
-                                    modifier = Modifier.size(15.dp),
-                                )
-                            }
-                        }
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 10.dp)
-                                .height(0.5.dp)
-                                .background(borderColor),
-                        )
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(44.dp)
-                            .padding(horizontal = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            t("点击翻页"),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = ink2,
-                            modifier = Modifier.padding(start = 4.dp),
-                        )
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(32.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(insetBg)
-                                .padding(3.dp),
-                            horizontalArrangement = Arrangement.spacedBy(3.dp),
-                        ) {
-                            val zones = listOf(
-                                TapTurnZone.HORIZONTAL,
-                                TapTurnZone.VERTICAL,
-                                TapTurnZone.BOTH,
-                            )
-                            for (zone in zones) {
-                                val on = currentTapZone == zone
-                                val segShape = RoundedCornerShape(7.dp)
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight()
-                                        .then(if (on && !eink) Modifier.shadow(1.5.dp, segShape) else Modifier)
-                                        .clip(segShape)
-                                        .background(if (on) cardBg else Color.Transparent)
-                                        .clickable { PageTurnPrefs.setTapZone(zone) },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        zone.title(),
-                                        fontSize = 11.5.sp,
-                                        fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
-                                        color = if (on) ink else ink2,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    if (currentTapZone != TapTurnZone.VERTICAL) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 10.dp)
-                                .height(0.5.dp)
-                                .background(borderColor),
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { PageTurnPrefs.setTapSwap(!tapTurnSwap) }
-                                .padding(horizontal = 12.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                                Text(
-                                    t("左右点击互换"),
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = ink,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    t("点击左侧翻到下一页，适合左手阅读"),
-                                    fontSize = 10.sp,
-                                    color = ink2,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            MoreMiniSwitch(
-                                checked = tapTurnSwap,
-                                onTrack = switchOnTrack,
-                                onKnob = switchOnKnob,
-                                offTrack = switchOffTrack,
-                            )
-                        }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 10.dp)
-                            .height(0.5.dp)
-                            .background(borderColor),
-                    )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { volumeKeys = !volumeKeys }
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                            Text(
-                                t("音量键翻页"),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = ink,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                t("按音量键翻页，朗读时自动恢复调音量"),
-                                fontSize = 10.sp,
-                                color = ink2,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        MoreMiniSwitch(
-                            checked = volumeKeys,
-                            onTrack = switchOnTrack,
-                            onKnob = switchOnKnob,
-                            offTrack = switchOffTrack,
-                        )
-                    }
-                    if (!eink && pageTurnSound) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 10.dp)
-                                .height(0.5.dp)
-                                .background(borderColor),
-                        )
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(7.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Text(t("翻页音效"), fontSize = 11.sp, fontWeight = FontWeight.Medium, color = ink2)
-                                Text(t("点按试听"), fontSize = 10.5.sp, color = ink2.copy(alpha = 0.8f))
-                            }
-                            PageTurnSoundStyleGrid(
-                                selectedRaw = pageTurnSoundStyleRaw,
-                                onSelectKey = { pageTurnSoundStyleRaw = it },
-                                showSubtitle = false,
-                                compact = false,
-                                insetBg = insetBg,
-                                ink = ink,
-                                ink2 = ink2,
-                                borderColor = borderColor,
-                                eink = eink,
-                            )
-                        }
-                    }
-                }
-            }
-
             // 4. Bottom 3-Card (4-Card for TXT) Bookstore Tool Footer
             val pctRead = (model.bookFraction * 100.0).roundToInt().coerceIn(0, 100)
             val formatName = when (format) {
@@ -1420,7 +1014,6 @@ fun ReaderMoreSheet(
             }
         }
     }
-    DramaUnavailableDialog(dramaNotice) { dramaNotice = null }
 }
 
 @Composable

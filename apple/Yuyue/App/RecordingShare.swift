@@ -41,10 +41,6 @@ nonisolated enum RecordingShare {
     /// The answer to one request.
     fileprivate func respond(path: String, query: [String: String]) -> (Int, String, Data) {
         guard let core, let id = query["id"] else { return (404, "application/json", Data()) }
-        // 局域网传片段与声音工坊: the play made of a book, its designed cards, and /want from a phone.
-        if path == "/drama" || path == "/clip" || path == "/card" || path == "/want" {
-            return drama(path: path, id: id, query: query, core: core)
-        }
         guard let rec = try? core.audioRecording(bookId: id) else { return (404, "application/json", Data()) }
         switch path {
         case "/has":
@@ -65,32 +61,6 @@ nonisolated enum RecordingShare {
             return (200, "application/octet-stream", data)
         default:
             return (404, "application/json", Data())
-        }
-    }
-}
-
-extension RecordingServer {
-    /// `/drama`: the plan and the clips made (only those whose files are here); `/clip`: one
-    /// clip's samples, mono 48 kHz float, little-endian.
-    fileprivate func drama(path: String, id: String, query: [String: String], core: YuyueCore) -> (Int, String, Data) {
-        guard let dataDir else { return (404, "application/json", Data()) }
-        switch path {
-        case "/drama":
-            guard let manifest = (try? core.dramaClipManifest(bookId: id)) ?? nil else { return (404, "application/json", Data()) }
-            let keys = core.dramaManifestKeys(manifest: manifest).filter { DramaSynth.clipMade(dataDir, book: id, key: $0) }
-            let body = (try? JSONSerialization.data(withJSONObject: ["manifest": manifest, "keys": keys])) ?? Data()
-            return (200, "application/json", body)
-        case "/card":
-            let json = (try? core.cardsPackBookJson(bookId: id)) ?? "[]"
-            return (200, "application/json", Data(json.utf8))
-        case "/want":
-            return (200, "application/json", Data("{\"ok\":true}".utf8))
-        default:
-            // Sent as float whatever it's kept as, so every version takes it.
-            guard let key = query["key"], key.allSatisfy({ $0.isLetter || $0.isNumber }),
-                  let samples = DramaSynth.readClip(dataDir, book: id, key: key) else { return (404, "application/json", Data()) }
-            let data = samples.withUnsafeBufferPointer { Data(buffer: $0) }
-            return (200, "application/octet-stream", data)
         }
     }
 }
@@ -214,134 +184,6 @@ private final class ShareExchange {
             return Offer(device: device, url: base, files: files.map { ($0["name"] as? String ?? "", $0["size"] as? Int ?? 0, $0["seconds"] as? Double ?? 0) })
         }
         return nil
-    }
-
-    /// 局域网传片段: what a Mac nearby has made of a book's play — the device, its manifest and
-    /// the clips it has — when one has more than this device.
-    struct DramaOffer {
-        let device: String
-        let url: URL
-        let manifest: String
-        let keys: [String]
-    }
-
-    /// Taking clips over: book → (got, of).
-    private(set) var takingClips: [String: (got: Int, of: Int)] = [:]
-    /// 从 Mac `/card` 拉到的专属角色声音卡 JSON，若该书正在播放中则暂存到下一章开头再换上。
-    @ObservationIgnored private var pendingCardJSON: [String: String] = [:]
-    @ObservationIgnored private var activeDramaState: (bookID: String, section: UInt32)?
-    @ObservationIgnored private var wantTask: Task<Void, Never>?
-
-    /// 在章节边界调用：把暂存的新角色声音卡正式装进本书，绝不在句中变声。
-    func applyPendingCards(for bookID: String, core: YuyueCore) {
-        guard let json = pendingCardJSON.removeValue(forKey: bookID) else { return }
-        if ((try? core.cardsAdoptBookJson(bookId: bookID, json: json)) ?? 0) > 0 {
-            LiveCastCache.shared.invalidate(book: bookID)
-        }
-    }
-
-    /// 手机正在听某本书的声剧时，翻章立即发一次 `/want` 并每 60 秒轮询一次附近 Mac。
-    func readingDrama(bookID: String, section: UInt32, core: YuyueCore) {
-        let changed = activeDramaState?.bookID != bookID || activeDramaState?.section != section
-        activeDramaState = (bookID, section)
-        #if os(iOS)
-        browse()
-        if changed || wantTask == nil {
-            wantTask?.cancel()
-            wantTask = Task { [weak self] in
-                while !Task.isCancelled {
-                    guard let self, let current = self.activeDramaState, current.bookID == bookID else { return }
-                    await self.pingWantAndPull(bookID: current.bookID, section: current.section, core: core)
-                    try? await Task.sleep(for: .seconds(60))
-                }
-            }
-        }
-        #endif
-    }
-
-    func stopReadingDrama(bookID: String? = nil) {
-        if let bookID, activeDramaState?.bookID != bookID { return }
-        activeDramaState = nil
-        wantTask?.cancel()
-        wantTask = nil
-    }
-
-    private func pingWantAndPull(bookID: String, section: UInt32, core: YuyueCore) async {
-        guard let token = try? core.lanToken() else { return }
-        for (_, base) in hosts {
-            _ = try? await URLSession.shared.data(
-                for: request(base, "/want", ["id": bookID, "section": "\(section)"], token: token)
-            )
-        }
-        if let dir = Audiobooks.shared?.dataDir,
-           let offer = await dramaOffer(for: bookID, core: core) {
-            takeClips(bookID, from: offer, core: core, dataDir: dir) {}
-        }
-    }
-
-    private func fetchCards(bookID: String, from base: URL, token: String, core: YuyueCore) async {
-        guard let (data, resp) = try? await URLSession.shared.data(for: request(base, "/card", ["id": bookID], token: token)),
-              (resp as? HTTPURLResponse)?.statusCode == 200,
-              let json = String(data: data, encoding: .utf8),
-              !json.isEmpty, json != "[]" else { return }
-        if activeDramaState?.bookID == bookID {
-            pendingCardJSON[bookID] = json
-        } else if ((try? core.cardsAdoptBookJson(bookId: bookID, json: json)) ?? 0) > 0 {
-            LiveCastCache.shared.invalidate(book: bookID)
-        }
-    }
-
-    func dramaOffer(for id: String, core: YuyueCore) async -> DramaOffer? {
-        guard let token = try? core.lanToken() else { return nil }
-        for (device, base) in hosts {
-            guard let (data, resp) = try? await URLSession.shared.data(for: request(base, "/drama", ["id": id], token: token)),
-                  (resp as? HTTPURLResponse)?.statusCode == 200,
-                  let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let manifest = o["manifest"] as? String, let keys = o["keys"] as? [String], !keys.isEmpty else { continue }
-            return DramaOffer(device: device, url: base, manifest: manifest, keys: keys)
-        }
-        return nil
-    }
-
-    /// Takes the clips this device lacks from `offer`, then has the core play them.
-    func takeClips(_ id: String, from offer: DramaOffer, core: YuyueCore, dataDir: URL, done: @escaping () -> Void) {
-        guard takingClips[id] == nil, let token = try? core.lanToken() else { return }
-        let folder = DramaSynth.clipsFolder(dataDir, book: id)
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let want = offer.keys.filter { !DramaSynth.clipMade(dataDir, book: id, key: $0) }
-        // Nothing new (and already taken): still check `/card` lightly, but avoid clip churn.
-        if want.isEmpty, core.dramaBorrowedFrom(bookId: id) != nil {
-            Task { await fetchCards(bookID: id, from: offer.url, token: token, core: core) }
-            return
-        }
-        takingClips[id] = (0, want.count)
-        Task {
-            await fetchCards(bookID: id, from: offer.url, token: token, core: core)
-            var got = 0
-            for k in want {
-                guard let (data, resp) = try? await URLSession.shared.data(for: request(offer.url, "/clip", ["id": id, "key": k], token: token)),
-                      (resp as? HTTPURLResponse)?.statusCode == 200 else { break }
-                let n = data.count / 4
-                if let b = AVAudioPCMBuffer(pcmFormat: Speech.format, frameCapacity: AVAudioFrameCount(max(1, n))) {
-                    b.frameLength = AVAudioFrameCount(n)
-                    data.withUnsafeBytes { raw in
-                        if n > 0, let src = raw.baseAddress { b.floatChannelData![0].update(from: src.assumingMemoryBound(to: Float.self), count: n) }
-                    }
-                    try? DramaSynth.writeClip(b, dataDir, book: id, key: k)
-                }
-                got += 1
-                takingClips[id] = (got, want.count)
-            }
-            let have = offer.keys.filter { DramaSynth.clipMade(dataDir, book: id, key: $0) }
-            try? core.dramaAdoptClips(bookId: id, device: offer.device, manifest: offer.manifest, have: have)
-            if !have.isEmpty {
-                try? core.dramaSetEnabled(bookId: id, enabled: true)
-            }
-            takingClips[id] = nil
-            NotificationCenter.default.post(name: DramaSynth.sectionMade, object: id)
-            NotificationCenter.default.post(name: DramaSynth.settingsChanged, object: id)
-            done()
-        }
     }
 
     /// Takes recording `id` over from `offer` and brings it onto the shelf.

@@ -59,7 +59,6 @@ import app.yuyue.speech.ClonedVoices
 import app.yuyue.speech.CloudVoice
 import app.yuyue.speech.KokoroModel
 import app.yuyue.speech.KokoroVoice
-import app.yuyue.speech.LiveVoiceModel
 import app.yuyue.speech.Player
 import app.yuyue.speech.SystemVoice
 import app.yuyue.speech.Voices
@@ -70,7 +69,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.yuyue_core.CharacterAge
 import uniffi.yuyue_core.CharacterGender
-import uniffi.yuyue_core.Role
+import uniffi.yuyue_core.CastCharacter
 import uniffi.yuyue_core.VoiceCard
 import uniffi.yuyue_core.YuyueCore
 import java.io.File
@@ -147,82 +146,6 @@ fun PrepareBetterVoiceRow(core: YuyueCore, dataDir: File, language: String) {
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
                         .clickable { KokoroModel.startDownload(core, dataDir) }
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                )
-            }
-        }
-    }
-}
-
-/**
- * Inline preparation bar for the on-device voice cloning & role synthesizer (`live-zipvoice-1`).
- * Shown wherever cloned / book-designed `CardVoice` cards are created, edited, picked, or played
- * before the ZipVoice model is installed on disk.
- */
-@Composable
-fun PrepareLiveVoiceRow(core: YuyueCore, dataDir: File, modifier: Modifier = Modifier) {
-    if (LiveVoiceModel.deviceUnsupported) return
-    val st = LiveVoiceModel.state
-    if (LiveVoiceModel.canRun(dataDir) || st is LiveVoiceModel.State.Unsupported) return
-
-    Row(
-        modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(YY.c.bg)
-            .border(0.5.dp, YY.c.line, RoundedCornerShape(10.dp))
-            .padding(horizontal = 11.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        when (st) {
-            is LiveVoiceModel.State.Downloading -> {
-                val pct = (st.progress * 100).roundToInt().coerceIn(0, 99)
-                Text(
-                    t("正在准备声音克隆模型 %lld%%", pct.toLong()),
-                    fontSize = 11.5.sp,
-                    color = YY.c.t2,
-                    style = YY.tnum,
-                    modifier = Modifier.weight(1f),
-                )
-                Box(
-                    Modifier
-                        .width(88.dp)
-                        .height(3.dp)
-                        .clip(CircleShape)
-                        .background(YY.c.inset),
-                ) {
-                    Box(
-                        Modifier
-                            .fillMaxWidth(st.progress.toFloat().coerceIn(0.03f, 1f))
-                            .height(3.dp)
-                            .background(YY.tint.accent),
-                    )
-                }
-            }
-            LiveVoiceModel.State.Failed -> {
-                Text(t("声音克隆模型没下下来"), fontSize = 11.5.sp, color = YY.c.t2, modifier = Modifier.weight(1f))
-                Text(
-                    t("再试"),
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = YY.c.danger,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable { LiveVoiceModel.startDownload(core, dataDir) }
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                )
-            }
-            else -> {
-                Text(t("声音克隆模型 · %lld MB（下载后即可用克隆声朗读）", LiveVoiceModel.TOTAL_MB), fontSize = 11.5.sp, color = YY.c.t2, modifier = Modifier.weight(1f))
-                Text(
-                    t("下载"),
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = YY.tint.accent,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable { LiveVoiceModel.startDownload(core, dataDir) }
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                 )
             }
@@ -359,11 +282,7 @@ fun VoicePickerSheet(
                         onCancel = { route = PickerSubRoute.List },
                         onSaved = { card ->
                             refreshTick++
-                            val voice: BookVoice = if (LiveVoiceModel.canRun(dataDir)) {
-                                CardVoice(card)
-                            } else {
-                                ClonedVoices.find(card.id)?.takeIf { it.isReady } ?: CardVoice(card)
-                            }
+                            val voice: BookVoice = ClonedVoices.find(card.id)?.takeIf { it.isReady } ?: CardVoice(card)
                             scope.launch {
                                 onSelect(voice)
                                 dismiss()
@@ -421,7 +340,7 @@ fun VoiceGroupsContent(
     language: String,
     roleName: String?,
     narratorVoice: BookVoice?,
-    roles: List<Role>,
+    roles: List<CastCharacter>,
     selectedId: String?,
     sampleText: String,
     refreshKey: Int = 0,
@@ -436,7 +355,6 @@ fun VoiceGroupsContent(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val kokoroState = KokoroModel.state
-    val liveState = LiveVoiceModel.state
     var kokoroVoices by remember { mutableStateOf<List<KokoroVoice>>(emptyList()) }
     var recommended by remember { mutableStateOf<List<VoiceCard>>(emptyList()) }
     var clonedCards by remember { mutableStateOf<List<VoiceCard>>(emptyList()) }
@@ -474,19 +392,15 @@ fun VoiceGroupsContent(
 
     DisposableEffect(Unit) { onDispose { stopLocalPreview() } }
 
-    LaunchedEffect(language, bookID, refreshKey, resumeTick, kokoroState::class, liveState::class) {
+    LaunchedEffect(language, bookID, refreshKey, resumeTick, kokoroState::class) {
         if (resumeTick > 0) SystemVoice.Engine.refresh(context) else SystemVoice.Engine.init(context)
         ClonedVoices.init(context)
         withContext(Dispatchers.IO) {
             KokoroModel.register(core, dataDir)
-            LiveVoiceModel.register(core, dataDir)
             val kok = KokoroModel.voices(core, dataDir, language)
-            val rec = if (LiveVoiceModel.canRun(dataDir)) Voices.recommendedCards(core, dataDir, language) else emptyList()
+            val rec = emptyList<VoiceCard>()
             val cCards = core.cardsCloned()
-            val des = if (bookID != null) {
-                runCatching { core.cardsOfBook(bookID) }.getOrDefault(emptyList())
-                    .filter { Voices.cardMatchesTag(it.lang, language) }
-            } else emptyList()
+            val des = emptyList<VoiceCard>()
             val cld = CloudVoice.all().filter { it.speaks(language) }
             val sys = SystemVoice.Engine.voices()
                 .filter { it.speaks(language) }
@@ -606,7 +520,7 @@ fun VoiceGroupsContent(
         )
         YYGroup {
             when {
-                KokoroModel.deviceUnsupported && LiveVoiceModel.deviceUnsupported -> {
+                KokoroModel.deviceUnsupported -> {
                     row {
                         Row(
                             Modifier.fillMaxWidth().padding(vertical = 10.dp),
@@ -656,7 +570,7 @@ fun VoiceGroupsContent(
                 }
                 else -> {
                     for (kv in kokoroVoices) {
-                        val used = roles.filter { it.voice.voice == kv.id && it.name != roleName }.map { it.name }
+                        val used = roles.filter { it.voiceOverride == kv.id && it.name != roleName }.map { it.name }
                         val isReady = kv.id == readyVoiceId
                         val isDef = kv.id == primaryNarratorId
                         val badge = when {
@@ -688,7 +602,7 @@ fun VoiceGroupsContent(
                     }
                     for (card in recommended) {
                         val v = CardVoice(card)
-                        val used = roles.filter { it.voice.voice == card.id && it.name != roleName }.map { it.name }
+                        val used = roles.filter { it.voiceOverride == card.id && it.name != roleName }.map { it.name }
                         val isReady = card.id == readyVoiceId
                         val badge = when {
                             isReady -> t("刚下好")
@@ -723,32 +637,16 @@ fun VoiceGroupsContent(
     }
 
     // 2. 我的
-    YYLabel(t("我的"), t("克隆与本书角色"), top = if (!hasFollowRow && !showRecommended) 4.dp else YY.s(18))
-    if (!LiveVoiceModel.canRun(dataDir) && !LiveVoiceModel.deviceUnsupported &&
-        (clonedCards.isNotEmpty() || designedCards.isNotEmpty())
-    ) {
-        PrepareLiveVoiceRow(core, dataDir, Modifier.padding(bottom = 8.dp))
-    }
+    YYLabel(t("我的"), t("参考音色与克隆"), top = if (!hasFollowRow && !showRecommended) 4.dp else YY.s(18))
     YYGroup {
         for (card in clonedCards) {
             val eleven = ClonedVoices.find(card.id)?.takeIf { it.isReady }
-            val canLocal = LiveVoiceModel.canRun(dataDir)
-            val blockedLowRam = LiveVoiceModel.deviceUnsupported && eleven == null
-            val v: BookVoice = if (canLocal) {
-                CardVoice(card)
-            } else {
-                eleven ?: CardVoice(card)
-            }
+            val v: BookVoice = eleven ?: CardVoice(card)
             val toneCount = card.clips.size
-            val sub = when {
-                canLocal -> t("本机 · 已录 %lld 档语气", toneCount.toLong())
-                eleven != null -> "ElevenLabs"
-                LiveVoiceModel.deviceUnsupported -> t("已存本机 · 内存不足 6 GB，暂不能朗读")
-                liveState is LiveVoiceModel.State.Downloading -> {
-                    val pct = (liveState.progress * 100).roundToInt().coerceIn(0, 99)
-                    t("已存本机 · 克隆模型下载中 %lld%%", pct.toLong())
-                }
-                else -> t("已存本机 · 下载上方声音克隆模型后可念")
+            val sub = if (eleven != null) {
+                "ElevenLabs"
+            } else {
+                t("参考音频已保存（%lld 档语气）· 连接 ElevenLabs 后可朗读", toneCount.toLong())
             }
             row {
                 VoiceChoiceRow(
@@ -760,29 +658,19 @@ fun VoiceGroupsContent(
                     selected = selectedId == card.id,
                     previewState = previewStateOf(card.id),
                     error = previewErrorOf(card.id),
-                    onPreview = if (canLocal || eleven != null) ({ playPreview(v) }) else null,
+                    onPreview = if (eleven != null) ({ playPreview(v) }) else null,
                     onMore = { onOpenDetail(card.id) },
-                    onClick = {
-                        if (blockedLowRam) {
-                            stopLocalPreview()
-                            previewFailedKey = card.id
-                            previewError = t("当前设备内存不足 6 GB，暂不支持使用本机克隆声音朗读")
-                        } else {
-                            onPickVoice(v)
-                        }
-                    },
+                    onClick = { onPickVoice(v) },
                 )
             }
         }
         for (card in designedCards) {
-            val blockedLowRam = LiveVoiceModel.deviceUnsupported
             val v = CardVoice(card, bookID)
-            val baseSub = if (!bookTitle.isNullOrEmpty()) {
+            val sub = if (!bookTitle.isNullOrEmpty()) {
                 t("为《%@》生成", bookTitle) + " · " + cardSummaryLine(card)
             } else {
                 cardSummaryLine(card)
             }
-            val sub = if (blockedLowRam) t("已存本机 · 内存不足 6 GB，暂不能朗读") else baseSub
             row {
                 VoiceChoiceRow(
                     avatar = card.name.take(1).ifEmpty { t("角") },
@@ -793,27 +681,17 @@ fun VoiceGroupsContent(
                     selected = selectedId == card.id,
                     previewState = previewStateOf(card.id),
                     error = previewErrorOf(card.id),
-                    onPreview = if (LiveVoiceModel.canRun(dataDir)) ({ playPreview(v) }) else null,
+                    onPreview = null,
                     onMore = null,
-                    onClick = {
-                        if (blockedLowRam) {
-                            stopLocalPreview()
-                            previewFailedKey = card.id
-                            previewError = t("当前设备内存不足 6 GB，暂不支持使用本机克隆声音朗读")
-                        } else {
-                            onPickVoice(v)
-                        }
-                    },
+                    onClick = { onPickVoice(v) },
                 )
             }
         }
-        val cloneUnsupported = LiveVoiceModel.deviceUnsupported
         row {
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .alpha(if (cloneUnsupported) 0.45f else 1f)
-                    .then(if (cloneUnsupported) Modifier else Modifier.clickable { onOpenClone(null, null) })
+                    .clickable { onOpenClone(null, null) }
                     .padding(vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -821,29 +699,27 @@ fun VoiceGroupsContent(
                 Box(
                     Modifier
                         .size(28.dp)
-                        .background(if (cloneUnsupported) YY.c.inset else YY.tint.accentSoft, CircleShape),
+                        .background(YY.tint.accentSoft, CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text("＋", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = if (cloneUnsupported) YY.c.t3 else YY.tint.accent)
+                    Text("＋", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = YY.tint.accent)
                 }
                 Column(Modifier.weight(1f)) {
                     Text(
                         t("克隆一个声音"),
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (cloneUnsupported) YY.c.t2 else YY.tint.accent,
+                        color = YY.tint.accent,
                     )
                     Text(
-                        if (cloneUnsupported) t("这台设备内存不足 6 GB，暂不支持离线克隆") else t("录 10 秒自己的声音 · 不联网、不花钱"),
+                        t("录 10 秒参考原声 · 保存音色卡或接 ElevenLabs 云端克隆"),
                         fontSize = 10.5.sp,
                         color = YY.c.t3,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (!cloneUnsupported) {
-                    Icon(Icons.chevronRight, null, tint = YY.c.t3, modifier = Modifier.size(12.dp))
-                }
+                Icon(Icons.chevronRight, null, tint = YY.c.t3, modifier = Modifier.size(12.dp))
             }
         }
     }
@@ -853,7 +729,7 @@ fun VoiceGroupsContent(
         YYLabel(t("云端"))
         YYGroup {
             for (v in cloudVoices) {
-                val used = roles.filter { it.voice.voice == v.id && it.name != roleName }.map { it.name }
+                val used = roles.filter { it.voiceOverride == v.id && it.name != roleName }.map { it.name }
                 row {
                     VoiceChoiceRow(
                         avatar = v.name.take(1).ifEmpty { "☁" },
@@ -877,7 +753,7 @@ fun VoiceGroupsContent(
     YYLabel(t("系统自带"), t("免下载 · 跟随本机系统语音"))
     YYGroup {
         for (v in systemVoices) {
-            val used = roles.filter { it.voice.voice == v.id && it.name != roleName }.map { it.name }
+            val used = roles.filter { it.voiceOverride == v.id && it.name != roleName }.map { it.name }
             val sub = if (v.isSystemDefault) {
                 listOfNotNull(
                     if (used.isNotEmpty()) t("%@在用", used.joinToString(t("、"))) else null,

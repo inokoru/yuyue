@@ -342,7 +342,7 @@ private fun Standing(book: BookSummary, rows: List<ChapterRow>, current: Chapter
         } else {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(buildAnnotatedString {
-                    withStyle(SpanStyle(color = YY.c.t3)) { append(t("读到 ")) }
+                    withStyle(SpanStyle(color = YY.c.t3)) { append(if (book.format == uniffi.yuyue_core.BookFormat.AUDIO) t("听到 ") else t("读到 ")) }
                     withStyle(SpanStyle(color = YY.c.t1, fontWeight = FontWeight.Medium)) { append(whereLine(book, current)) }
                 }, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 Text(book.percent, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = YY.c.t2, style = YY.tnum, modifier = Modifier.padding(start = 4.dp))
@@ -412,12 +412,14 @@ private fun Bottom(
             when (book.status) {
                 ReadingStatus.FINISHED -> if (book.rating == null) RecordButton(t("打分"), false, compact = true, action = show)
                 ReadingStatus.WANT -> {
+                    val audio = book.format == uniffi.yuyue_core.BookFormat.AUDIO
                     RecordButton(t("目录"), false, compact = true, action = show)
-                    RecordButton(t("开始读"), true, compact = true, action = read)
+                    RecordButton(if (audio) t("开始听") else t("开始读"), true, compact = true, action = read)
                 }
                 else -> {
+                    val audio = book.format == uniffi.yuyue_core.BookFormat.AUDIO
                     RecordButton(t("目录"), false, compact = true, action = show)
-                    RecordButton(t("接着读"), true, compact = true, action = read)
+                    RecordButton(if (audio) t("接着听") else t("接着读"), true, compact = true, action = read)
                 }
             }
         }

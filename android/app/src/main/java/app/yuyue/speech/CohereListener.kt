@@ -28,17 +28,6 @@ import java.io.File
 import kotlin.coroutines.coroutineContext
 import kotlin.math.roundToInt
 
-enum class AsrEnginePref(val key: String) {
-    AUTO("auto"),
-    COHERE("cohere"),
-    SENSEVOICE("sensevoice");
-
-    companion object {
-        fun parse(raw: String?): AsrEnginePref =
-            entries.firstOrNull { it.key == raw } ?: AUTO
-    }
-}
-
 enum class AsrModelTier(
     val key: String,
     val fileName: String,
@@ -96,7 +85,6 @@ object CohereListener {
     val allManagedModelFiles: List<String> = listOf(FILE, FULL_FILE, VAD_FILE, DIARIZE_FILE)
 
     private const val PREF_FILE = "asr"
-    private const val KEY_ENGINE = "asr_engine"
     private const val KEY_MODEL_TIER = "asr_model_tier"
     private const val KEY_CLEAN_MODE = "asr_clean_mode"
     private const val KEY_DIARIZE_ENABLED = "asr_diarize_enabled"
@@ -149,10 +137,6 @@ object CohereListener {
 
     private val appContext: Context get() = app.yuyue.YuyueApp.instance
     private val prefs get() = appContext.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
-
-    var enginePref: AsrEnginePref
-        get() = AsrEnginePref.parse(prefs.getString(KEY_ENGINE, null))
-        set(value) { prefs.edit().putString(KEY_ENGINE, value.key).apply() }
 
     val fullTierSupported: Boolean by lazy {
         val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
@@ -243,8 +227,7 @@ object CohereListener {
     fun diarizeInstalled(dataDir: File): Boolean = !deviceUnsupported && diarizeFile(dataDir).isFile
 
     fun shouldUse(dataDir: File, lang: String): Boolean =
-        enginePref != AsrEnginePref.SENSEVOICE &&
-            runtimeAvailable() &&
+        runtimeAvailable() &&
             installed(dataDir) &&
             supportsLanguage(lang)
 

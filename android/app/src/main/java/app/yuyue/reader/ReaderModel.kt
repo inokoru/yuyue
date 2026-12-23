@@ -140,9 +140,9 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
     var speakerPick by mutableStateOf<SpeakerPick?>(null)
     /** 别的人物… from that card: the whole cast to search. */
     var speakerOthers by mutableStateOf<SpeakerPick?>(null)
-    /** The model answered a scene: the bubbles and who reads what follow. */
+    /** The model answered a scene or cast changed: bubbles and voices follow. */
     private val dramaWatch = library.scope.launch {
-        DramaWork.updated.collect { if (it == bookID) { pager.bubblesChanged(); player?.speakersChanged() } }
+        app.yuyue.speech.CastScriptWorker.updated.collect { if (it == bookID) { pager.bubblesChanged(); player?.speakersChanged() } }
     }
     var lastStyle by mutableStateOf(MarkStyle.YELLOW)
     /** CRDT-synced per-chapter AI summaries and chapter-top headnote state. */
@@ -198,46 +198,28 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
     private val polishWatch = library.scope.launch {
         app.yuyue.speech.TextPolishRuns.finished.collect { if (it == bookID) reloadBookText() }
     }
-    /** While listening to this book as a play, keep nearby paired Macs updated every 60 s. */
-    private val wantWatch = library.scope.launch {
-        while (true) {
-            delay(60_000)
-            if (isDramaActive()) {
-                val sec = (player?.spot?.section ?: section).coerceAtLeast(0).toUInt()
-                library.recordingFetch.want(bookID, sec)
-                library.recordingFetch.dramaOffer(bookID)?.let { library.recordingFetch.takeClips(bookID, it) }
-            }
-        }
-    }
-
-    private fun isDramaActive(): Boolean = library.dramaSynth.isDramaActive(bookID)
     var listenShown by mutableStateOf(false)
     var shadowingRequest by mutableStateOf<ShadowingPracticeRequest?>(null)
     /** 人物: the cast page. */
     var castShown by mutableStateOf(false)
-    /** 人物 / 声剧模式 / 对话气泡被拦截时弹出的说明。 */
-    var dramaUnavailableNotice by mutableStateOf<app.yuyue.speech.DramaUnavailableFeature?>(null)
-    fun interceptDramaFeature(feature: app.yuyue.speech.DramaUnavailableFeature): Boolean {
-        if (!app.yuyue.speech.DramaSynth.TEMPORARILY_UNAVAILABLE) return false
-        dramaUnavailableNotice = feature
-        return true
-    }
     private var bubblesState = mutableStateOf(
-        if (app.yuyue.speech.DramaSynth.TEMPORARILY_UNAVAILABLE) false
-        else runCatching { core.bookBubbles(bookID) }.getOrDefault(false),
+        runCatching { core.bookBubbles(bookID) }.getOrDefault(false),
     )
-    /** 气泡模式: the dialogue as bubbles, kept per book (synced). */
+    /** 气泡模式: the dialogue as bubbles, kept per book (synced), decoupled from audio. */
     var bubbles: Boolean
         get() = bubblesState.value
         set(v) {
-            if (app.yuyue.speech.DramaSynth.TEMPORARILY_UNAVAILABLE && v) {
-                bubblesState.value = false
-                return
-            }
             if (v == bubblesState.value) return
             bubblesState.value = v
             pager.bubbles = v
             runCatching { core.setBookBubbles(bookID, v) }
+            if (v && app.yuyue.speech.CastScriptWorker.llmConfig != null) {
+                val sec = section.coerceAtLeast(0)
+                val st = runCatching { core.castSectionStatus(bookID, sec.toUInt()) }.getOrNull()
+                if (st != null && st.totalQuotes > 0u && st.attributedQuotes == 0u) {
+                    app.yuyue.speech.CastScriptWorker.attributeSection(core, bookID, sec)
+                }
+            }
         }
     /** Enough dialogue for 气泡 and 人物: books without (essays, papers) don't offer them. */
     var hasDialogue by mutableStateOf(false)
@@ -909,8 +891,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         val text = all.getOrNull(spot.sentence) ?: return
         val prev = all.getOrNull(spot.sentence - 1).orEmpty()
         val next = all.getOrNull(spot.sentence + 1).orEmpty()
-        val roles = runCatching { core.sectionRoles(bookID, spot.section.toUInt()) }.getOrDefault(emptyList())
-        val speaker = roles.getOrNull(spot.sentence).orEmpty()
+        val speaker = player?.speakerFor(spot).orEmpty()
         val mgr = app.yuyue.caption.CaptionManager
         mgr.onTogglePlay = { togglePlay() }
         mgr.onPrevious = { player?.skip(forward = false) }
@@ -1347,25 +1328,31 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         if (selection != null || pager.isSelecting) pager.clearSelection()
         selection = null
         openMark = null
-        if (!choice.isNullOrEmpty()) return setSpeaker(uniffi.yuyue_core.UserChoice.Person(choice), section, line)
+        if (!choice.isNullOrEmpty()) {
+            return setSpeaker(
+                uniffi.yuyue_core.CastLinePick.NewCharacter(choice, uniffi.yuyue_core.CharacterGender.UNKNOWN),
+                section,
+                line,
+            )
+        }
         val pick = SpeakerPick(section.toUInt(), line, x, y)
         if (choice != null) { speakerOthers = pick; return }
         speakerPick = pick
         library.scope.launch {
-            val people = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                runCatching { core.dramaLinePeople(bookID, section.toUInt(), line.first) }.getOrDefault(emptyList())
+            val chars = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { core.castCharacters(bookID, section.toUInt()) }.getOrDefault(emptyList())
             }
-            if (speakerPick?.line == line) speakerPick = speakerPick?.copy(people = people)
+            if (speakerPick?.line == line) speakerPick = speakerPick?.copy(characters = chars)
         }
     }
 
-    /** Who says a line, from the reader: kept (and synced); the bubbles and the voices follow. */
-    fun setSpeaker(choice: uniffi.yuyue_core.UserChoice, section: Int, line: uniffi.yuyue_core.BubbleLine) {
+    /** Who says a line, from the reader: invalidates ONLY this line; bubbles and voices follow. */
+    fun setSpeaker(choice: uniffi.yuyue_core.CastLinePick, section: Int, line: uniffi.yuyue_core.BubbleLine) {
         speakerPick = null
         speakerOthers = null
         library.scope.launch {
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                runCatching { core.dramaSetSpeaker(bookID, section.toUInt(), line.first, line.lineStart, choice) }
+                runCatching { core.castSetLineSpeaker(bookID, section.toUInt(), line.quoteIndex, choice) }
             }
             player?.speakersChanged()
             castChanged()
@@ -2114,7 +2101,6 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         guideWatch.cancel()
         polishWatch.cancel()
         dramaWatch.cancel()
-        wantWatch.cancel()
         syncWatch.cancel()
         if (ImmersivePrefs.quiet) DoNotDisturb.set(context, false)
         flushReadCoverage()
@@ -2201,13 +2187,6 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
             // Only force bars back when the new chapter cannot scroll continuously.
             if (effectiveMode != LayoutMode.SCROLLED || !pager.hasAnyContinuousNeighbor) {
                 barsAway(false)
-            }
-            if (isDramaActive()) {
-                val sec = (cur.section ?: 0).coerceAtLeast(0).toUInt()
-                library.scope.launch {
-                    library.recordingFetch.want(bookID, sec)
-                    library.recordingFetch.dramaOffer(bookID)?.let { library.recordingFetch.takeClips(bookID, it) }
-                }
             }
         }
         section = cur.section ?: 0
@@ -2490,7 +2469,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
             val o = start.o.toUInt()
             val line = withContext(Dispatchers.IO) {
                 runCatching { core.sectionBubbles(bookID, selectedSection) }.getOrDefault(emptyList()).firstOrNull { l ->
-                    (s > l.first || (s == l.first && o >= l.lineStart)) && (s < l.last || (s == l.last && o < l.end))
+                    (s > l.first || (s == l.first && o >= l.start)) && (s < l.last || (s == l.last && o < l.end))
                 }
             }
             if (line != null && selection === selected && !bubbles) {
@@ -2518,10 +2497,6 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
 
     /** 谁说的: the card for that line, where the words were. */
     fun pickSpeakerFromSelection() {
-        if (interceptDramaFeature(app.yuyue.speech.DramaUnavailableFeature.Cast)) {
-            dismissCards()
-            return
-        }
         val c = contextLine ?: return
         dismissCards()
         bubble(c.line, c.section.toInt(), null, c.x, c.y)

@@ -6377,50 +6377,74 @@ public sealed partial class ReaderPaneView
     private ScrollViewer BuildCastPane(bool dark)
     {
         var p = ThemeHelper.Palette(dark);
-        var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
 
         var stack = new StackPanel { Spacing = 10, Padding = new Thickness(12, 10, 12, 22) };
         int gen = ++_castRenderGen;
         uint targetSection = _currentSection;
         string bookLang = string.IsNullOrWhiteSpace(_detail.Summary.Language) ? "zh" : _detail.Summary.Language;
 
+        CastConfig config;
+        try { config = _library.Core.CastConfig(_bookId); }
+        catch
+        {
+            config = new CastConfig(false, CastMode.Off, "edge_free", null, null, false);
+        }
+
+        CastSectionStatus? status = null;
+        try { status = _library.Core.CastSectionStatus(_bookId, targetSection); } catch { }
+
+        CastCharacter[] chars;
+        try { chars = _library.Core.CastCharacters(_bookId, targetSection); }
+        catch { chars = []; }
+
+        void SaveConfig(CastConfig next)
+        {
+            config = next;
+            _dramaModeOn = next.Enabled && next.Mode != CastMode.Off;
+            try { _library.Core.CastSetConfig(_bookId, next); } catch { }
+            _audio.SetSectionContext(_currentSection, dramaMode: _dramaModeOn);
+            _audio.InvalidateRolesAndSpeakers();
+            CastScriptWorker.NotifyUpdated(_bookId);
+            if (!_disposed && _rightPaneOpen && _rightPaneTab == "cast") RenderRightPane();
+        }
+
         void RefreshCastAndAudio()
         {
-            DramaSynthService.InvalidateCast(_bookId);
             _audio.InvalidateRolesAndSpeakers();
+            CastScriptWorker.NotifyUpdated(_bookId);
             _ = ApplySectionBubblesAsync();
             if (!_disposed && _rightPaneOpen && _rightPaneTab == "cast") RenderRightPane();
         }
 
-        // 1. Drama Mode + Dialogue Bubbles + Narrator Voice Card
-        var topCardStack = new StackPanel { Spacing = 8 };
+        string VoiceDisplay(string? id, string fallback)
+        {
+            if (string.IsNullOrWhiteSpace(id)) return L10n.T(fallback);
+            string norm = CastScriptWorker.NormalizeVoiceId(id) ?? id;
+            var opt = AudioPlayer.GetAllVoiceOptions(_library).FirstOrDefault(v =>
+                string.Equals(v.Id, id, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(CastScriptWorker.NormalizeVoiceId(v.Id) ?? v.Id, norm, StringComparison.OrdinalIgnoreCase));
+            return opt is not null ? opt.Label.TrimStart('✦', '☁', ' ') : norm;
+        }
 
-        Grid MakeToggleRow(string title, string sub, bool value, Action<bool> onChanged, bool enabled = true, string? badge = null)
+        Border WrapCard(UIElement child) => new()
+        {
+            CornerRadius = new CornerRadius(10),
+            Background = ThemeHelper.Brush(p.Card),
+            BorderBrush = ThemeHelper.Brush(p.Line),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(12, 10, 12, 10),
+            Child = child,
+        };
+
+        Grid MakeToggleRow(string title, string sub, bool value, Action<bool> onChanged)
         {
             var g = new Grid { ColumnSpacing = 8 };
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var left = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
-            if (!string.IsNullOrEmpty(badge))
-            {
-                var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
-                titleRow.Children.Add(new TextBlock { Text = L10n.T(title), FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = ThemeHelper.Brush(enabled ? p.T1 : p.T3), VerticalAlignment = VerticalAlignment.Center });
-                titleRow.Children.Add(new Border
-                {
-                    CornerRadius = new CornerRadius(9),
-                    Background = ThemeHelper.Brush(p.Inset),
-                    Padding = new Thickness(5, 1, 5, 1),
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Child = new TextBlock { Text = L10n.T(badge), FontSize = 10, FontWeight = FontWeights.SemiBold, Foreground = ThemeHelper.Brush(p.T2) },
-                });
-                left.Children.Add(titleRow);
-            }
-            else
-            {
-                left.Children.Add(new TextBlock { Text = L10n.T(title), FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = ThemeHelper.Brush(enabled ? p.T1 : p.T3) });
-            }
+            left.Children.Add(new TextBlock { Text = L10n.T(title), FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = ThemeHelper.Brush(p.T1) });
             left.Children.Add(new TextBlock { Text = L10n.T(sub), FontSize = 10.5, Foreground = ThemeHelper.Brush(p.T3), TextWrapping = TextWrapping.Wrap });
-            var sw = new ToggleSwitch { IsOn = value, IsEnabled = enabled, VerticalAlignment = VerticalAlignment.Center };
+            var sw = new ToggleSwitch { IsOn = value, VerticalAlignment = VerticalAlignment.Center };
             sw.Toggled += (_, _) => onChanged(sw.IsOn);
             Grid.SetColumn(left, 0);
             Grid.SetColumn(sw, 1);
@@ -6429,665 +6453,536 @@ public sealed partial class ReaderPaneView
             return g;
         }
 
-        topCardStack.Children.Add(MakeToggleRow(
-            "声剧模式",
-            "实验性功能 · 按人物自动分声，带语气与场景音效",
-            !DramaSynthService.TemporarilyUnavailable && _dramaModeOn,
-            on =>
-            {
-                if (DramaSynthService.TemporarilyUnavailable)
-                {
-                    _dramaModeOn = false;
-                    if (on)
-                    {
-                        RenderRightPane();
-                        _ = ShowDramaUnavailableDialogAsync(DramaUnavailableFeature.DramaMode);
-                    }
-                    return;
-                }
-                _dramaModeOn = on;
-                try { _library.Core.DramaSetEnabled(_bookId, on); } catch { }
-                DramaSynthService.SetDramaMode(_library, _bookId, on);
-                _audio.SetSectionContext(_currentSection, dramaMode: _dramaModeOn);
-                RefreshCastAndAudio();
-            },
-            badge: "实验性"));
-
-        topCardStack.Children.Add(new Border { Height = 1, Background = ThemeHelper.Brush(p.Line) });
-
-        topCardStack.Children.Add(MakeToggleRow(
-            "对话气泡",
-            "将人物台词排成聊天气泡，点气泡可改认说话人",
-            !DramaSynthService.TemporarilyUnavailable && _bubblesOn,
-            on =>
-            {
-                if (DramaSynthService.TemporarilyUnavailable)
-                {
-                    _bubblesOn = false;
-                    if (on)
-                    {
-                        RenderRightPane();
-                        _ = ShowDramaUnavailableDialogAsync(DramaUnavailableFeature.Bubbles);
-                    }
-                    return;
-                }
-                _bubblesOn = on;
-                try { _library.Core.SetBookBubbles(_bookId, on); } catch { }
-                _ = ApplySectionBubblesAsync();
-            }));
-
-        topCardStack.Children.Add(new Border { Height = 1, Background = ThemeHelper.Brush(p.Line) });
-
-        // Clickable Narrator Voice selector
-        var narGrid = new Grid { ColumnSpacing = 8 };
-        narGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        narGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var narMeta = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
-        narMeta.Children.Add(new TextBlock { Text = L10n.T("旁白"), FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = ThemeHelper.Brush(p.T1) });
-        narMeta.Children.Add(L10n.Skip(new TextBlock { Text = $"{_audio.VoiceName} · {_audio.Rate:0.##}×", FontSize = 11, Foreground = ThemeHelper.Brush(p.T2), MaxLines = 1, TextTrimming = TextTrimming.CharacterEllipsis }));
-        var pickNarBtn = new Button
+        Grid MakeVoiceRow(string label, string currentVal, Action onPick)
         {
-            Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
-            Height = 26,
-            MinHeight = 26,
-            Padding = new Thickness(10, 0, 10, 0),
-            FontSize = 11,
-            Content = L10n.T("换声音"),
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        pickNarBtn.Click += async (_, _) =>
-        {
-            string curVoicePref = _library.Prefs.GetVoiceForLanguage(bookLang);
-            bool wasPlaying = _audio.IsPlaying;
-            int resumeSent = _speakingSentence >= 0 ? _speakingSentence : CurrentReadingSentence();
-            bool picked = false;
-            await ShowVoicePickerSheetAsync(L10n.T("旁白的声音"), curVoicePref, vid =>
-            {
-                picked = true;
-                _library.Prefs.SetVoiceForLanguage(bookLang, DramaSynthService.NormalizeVoiceId(vid) ?? vid);
-                _library.SavePrefs();
-                DramaSynthService.InvalidateCast(_bookId);
-                ReloadVoicePrefs();
-                RenderRightPane();
-            });
-            if (picked && wasPlaying && !_disposed) StartListenFromSentence(Math.Max(0, resumeSent));
-        };
-        Grid.SetColumn(narMeta, 0);
-        Grid.SetColumn(pickNarBtn, 1);
-        narGrid.Children.Add(narMeta);
-        narGrid.Children.Add(pickNarBtn);
-        topCardStack.Children.Add(narGrid);
-
-        stack.Children.Add(new Border
-        {
-            CornerRadius = new CornerRadius(8),
-            Background = ThemeHelper.Brush(p.Card),
-            BorderBrush = ThemeHelper.Brush(p.Line),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(12, 10, 12, 10),
-            Child = topCardStack,
-        });
-
-        // Dynamic container populated off-UI thread with real Cast / SpeakerWorker / PreRender studio controls
-        var dynamicHost = new StackPanel { Spacing = 10 };
-        dynamicHost.Children.Add(new TextBlock { Text = L10n.T("正在读取本书角色与演播状态…"), FontSize = 11.5, Foreground = ThemeHelper.Brush(p.T3), Margin = new Thickness(2, 4, 0, 4) });
-        stack.Children.Add(dynamicHost);
-
-        _ = PopulateCastDynamicAsync(
-            dynamicHost,
-            gen,
-            targetSection,
-            bookLang,
-            dark,
-            p,
-            tc,
-            (title, sub, value, onChanged, enabled) => MakeToggleRow(title, sub, value, onChanged, enabled),
-            RefreshCastAndAudio);
-
-        // Quick tools section
-        Button MakeCastAction(string icon, string title, string subtitle, bool primary, Action onClick)
-        {
-            var g = new Grid { ColumnSpacing = 10 };
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
+            var g = new Grid { ColumnSpacing = 8 };
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-            var ic = YYIcons.Make(icon, 14.5, ThemeHelper.Brush(primary ? tc.Accent : p.T2));
-            ic.HorizontalAlignment = HorizontalAlignment.Center;
-            ic.VerticalAlignment = VerticalAlignment.Center;
-            g.Children.Add(ic);
-
-            var txt = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-            txt.Children.Add(new TextBlock
+            var meta = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+            meta.Children.Add(new TextBlock { Text = L10n.T(label), FontSize = 12, FontWeight = FontWeights.Medium, Foreground = ThemeHelper.Brush(p.T2) });
+            meta.Children.Add(L10n.Skip(new TextBlock { Text = currentVal, FontSize = 11.5, Foreground = ThemeHelper.Brush(p.T1), MaxLines = 1, TextTrimming = TextTrimming.CharacterEllipsis }));
+            var btn = new Button
             {
-                Text = L10n.T(title),
-                FontSize = 12.5,
-                FontWeight = primary ? FontWeights.SemiBold : FontWeights.Medium,
-                Foreground = ThemeHelper.Brush(primary ? tc.Accent : p.T1),
+                Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
+                Height = 28,
+                MinHeight = 28,
+                Padding = new Thickness(10, 0, 10, 0),
+                Content = L10n.T("换声"),
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            btn.Click += (_, _) => onPick();
+            Grid.SetColumn(meta, 0);
+            Grid.SetColumn(btn, 1);
+            g.Children.Add(meta);
+            g.Children.Add(btn);
+            return g;
+        }
+
+        // 1. Master Switch + 2-Mode Selector (Dual Voice / Multi-Character) + Voices
+        var activeGear = config.Enabled ? config.Mode : CastMode.Off;
+        bool enabled = activeGear != CastMode.Off;
+        void SetCastGear(CastMode mode)
+        {
+            SaveConfig(config with
+            {
+                Enabled = mode != CastMode.Off,
+                Mode = mode,
+                TroupePreset = mode == CastMode.Troupe ? "cloud_director" : "edge_free",
+                SkipSpeechTags = false,
             });
-            txt.Children.Add(new TextBlock
+        }
+
+        var playStack = new StackPanel { Spacing = 8 };
+        playStack.Children.Add(MakeToggleRow(
+            "开启分角色朗读",
+            "为旁白与不同角色分别配音，仍 100% 照原文高亮直读",
+            enabled,
+            on => SetCastGear(on ? (chars.Length > 0 || _library.Companion.IsConfigured ? CastMode.Troupe : CastMode.DualVoice) : CastMode.Off)));
+
+        if (enabled)
+        {
+            string curGearKey = activeGear == CastMode.Troupe ? "troupe" : "dual";
+            playStack.Children.Add(YYChrome.MakeSegmentedBar(
+                [("dual", "双声"), ("troupe", "多角色")],
+                curGearKey,
+                key => SetCastGear(key == "troupe" ? CastMode.Troupe : CastMode.DualVoice),
+                dark, fontSize: 11.5, height: 32));
+
+            playStack.Children.Add(new TextBlock
             {
-                Text = L10n.T(subtitle),
+                Text = L10n.T(activeGear == CastMode.Troupe
+                    ? "AI 识别本章人物并逐句配音，仍 100% 照原文高亮直读。"
+                    : "旁白与引号里的对白分两个声音，免配置直接听。"),
+                FontSize = 11,
+                Foreground = ThemeHelper.Brush(p.T2),
+                TextWrapping = TextWrapping.Wrap,
+            });
+
+            playStack.Children.Add(MakeVoiceRow(
+                "旁白声音",
+                VoiceDisplay(config.NarratorVoice, "跟随本书朗读声音"),
+                () => _ = ShowVoicePickerSheetAsync("选择旁白声音", config.NarratorVoice, vid =>
+                    SaveConfig(config with { NarratorVoice = CastScriptWorker.NormalizeVoiceId(vid) }))));
+
+            if (activeGear == CastMode.DualVoice || chars.Length == 0)
+            {
+                playStack.Children.Add(MakeVoiceRow(
+                    "对白声音",
+                    VoiceDisplay(config.DialogueVoice, "自动选用合适声音"),
+                    () => _ = ShowVoicePickerSheetAsync("选择对白声音", config.DialogueVoice, vid =>
+                        SaveConfig(config with { DialogueVoice = CastScriptWorker.NormalizeVoiceId(vid) }))));
+            }
+        }
+
+        playStack.Children.Add(new Border { Height = 1, Background = ThemeHelper.Brush(p.Line) });
+        playStack.Children.Add(MakeToggleRow(
+            "对话气泡",
+            "把人物对话显示成聊天气泡，点头像可改说话人",
+            _bubblesOn,
+            on =>
+            {
+                _bubblesOn = on;
+                try { _library.Core.SetBookBubbles(_bookId, on); } catch { }
+                if (on && _library.Companion.IsConfigured)
+                {
+                    try
+                    {
+                        var st = _library.Core.CastSectionStatus(_bookId, targetSection);
+                        if (st.TotalQuotes > 0 && st.AttributedQuotes == 0)
+                            CastScriptWorker.AttributeSection(_library, _bookId, targetSection);
+                    }
+                    catch { }
+                }
+                _ = ApplySectionBubblesAsync();
+            }));
+        stack.Children.Add(WrapCard(playStack));
+
+        // 2. Attribution Card
+        var workerState = CastScriptWorker.GetState(_bookId);
+        var attrStack = new StackPanel { Spacing = 8 };
+        var attrHead = new Grid();
+        attrHead.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        attrHead.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        attrHead.Children.Add(new TextBlock { Text = L10n.T("识别本章人物"), FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = ThemeHelper.Brush(p.T1) });
+        if (status is not null && status.TotalQuotes > 0)
+        {
+            var cnt = new TextBlock
+            {
+                Text = status.AttributedQuotes > 0
+                    ? L10n.T($"已识别 {status.AttributedQuotes} 句")
+                    : L10n.T($"本章 {status.TotalQuotes} 句对话"),
+                FontSize = 11,
+                Foreground = ThemeHelper.Brush(p.T3),
+            };
+            Grid.SetColumn(cnt, 1);
+            attrHead.Children.Add(cnt);
+        }
+        attrStack.Children.Add(attrHead);
+
+        if (workerState.Running)
+        {
+            var runRow = new Grid { ColumnSpacing = 8 };
+            runRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            runRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            runRow.Children.Add(new TextBlock
+            {
+                Text = $"正在识别人物（第 {workerState.DoneChunks + 1}/{Math.Max(1u, workerState.TotalChunks)} 段）…",
+                FontSize = 11.5,
+                Foreground = ThemeHelper.Brush(p.T2),
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            var stopBtn = new Button
+            {
+                Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
+                Height = 28,
+                MinHeight = 28,
+                Content = L10n.T("停止"),
+            };
+            stopBtn.Click += (_, _) => CastScriptWorker.Cancel(_bookId);
+            Grid.SetColumn(stopBtn, 1);
+            runRow.Children.Add(stopBtn);
+            attrStack.Children.Add(runRow);
+        }
+        else if (_library.Companion.IsConfigured)
+        {
+            var runBtn = new Button
+            {
+                Style = (Style)Application.Current.Resources["YYFluentAccentButtonStyle"],
+                Height = 32,
+                MinHeight = 32,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                Content = L10n.T(chars.Length > 0 ? "重新识别本章人物" : "识别本章人物"),
+            };
+            runBtn.Click += (_, _) => CastScriptWorker.AttributeSection(_library, _bookId, targetSection);
+            attrStack.Children.Add(runBtn);
+        }
+        else
+        {
+            attrStack.Children.Add(new TextBlock
+            {
+                Text = L10n.T(enabled
+                    ? "配置 AI 后可自动识别每个角色并单独配音，也可以导入剧本"
+                    : "无需配置 AI，开「双声」就能直接听书；配置 AI 后还能为每个角色单独配音"),
                 FontSize = 11,
                 Foreground = ThemeHelper.Brush(p.T3),
                 TextWrapping = TextWrapping.Wrap,
             });
-            Grid.SetColumn(txt, 1);
-            g.Children.Add(txt);
-
-            var chev = YYIcons.Make("chevron-right", 10.5, ThemeHelper.Brush(primary ? tc.Accent : p.T3));
-            chev.VerticalAlignment = VerticalAlignment.Center;
-            Grid.SetColumn(chev, 2);
-            g.Children.Add(chev);
-
-            var b = new Button
+            var quickRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            if (!enabled)
             {
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                Padding = new Thickness(12, 9, 10, 9),
-                CornerRadius = new CornerRadius(7),
-                Background = ThemeHelper.Brush(primary ? tc.Soft : p.Card),
-                BorderBrush = ThemeHelper.Brush(primary ? tc.Edge : p.Line),
-                BorderThickness = new Thickness(1),
-                UseSystemFocusVisuals = false,
-                Content = g,
+                var dualBtn = new Button
+                {
+                    Style = (Style)Application.Current.Resources["YYFluentAccentButtonStyle"],
+                    Height = 30,
+                    MinHeight = 30,
+                    Content = L10n.T("开启双声朗读"),
+                };
+                dualBtn.Click += (_, _) => SaveConfig(config with
+                {
+                    Enabled = true,
+                    Mode = CastMode.DualVoice,
+                    TroupePreset = "edge_free",
+                });
+                quickRow.Children.Add(dualBtn);
+            }
+            var cfgBtn = new Button
+            {
+                Style = (Style)Application.Current.Resources[enabled ? "YYFluentAccentButtonStyle" : "YYFluentButtonStyle"],
+                Height = 30,
+                MinHeight = 30,
+                Content = L10n.T("配置 AI"),
             };
-            b.Click += (_, _) => onClick();
-            return b;
+            cfgBtn.Click += (_, _) => _ownerWindow.ShowSettings("companion");
+            quickRow.Children.Add(cfgBtn);
+            attrStack.Children.Add(quickRow);
         }
-
-        stack.Children.Add(MakeCastAction("cast", "待确认的台词", "逐句确认未写明说话人的台词", true, async () =>
+        if (!string.IsNullOrEmpty(workerState.ErrorMessage))
         {
-            if (RootGrid.XamlRoot is { } xr)
-                await VoiceCloneAndDramaDialogs.ShowUnsureSpeakerReviewAsync(xr, _library, _bookId, _currentSection, RefreshCastAndAudio);
-        }));
-        stack.Children.Add(MakeCastAction("people", "角色台词", "搜索并查看全书已识别的所有人物", false, async () =>
-        {
-            if (RootGrid.XamlRoot is { } xr)
-                await VoiceCloneAndDramaDialogs.ShowPeoplePickerDialogAsync(xr, _library, _bookId, _currentSection, "角色台词");
-        }));
-        stack.Children.Add(MakeCastAction("mic", "克隆一个声音", "录 10 秒自己的声音 · 不联网、不花钱", false, async () =>
-        {
-            if (RootGrid.XamlRoot is { } xr)
-                await VoiceCloneAndDramaDialogs.ShowCloneVoiceDialogAsync(_ownerWindow, xr, _library, forBookId: _bookId);
-        }));
-        stack.Children.Add(MakeCastAction("pip", "迷你听书", "缩小为置顶浮窗，边办公边听书", false, OpenMiniPlayer));
-        stack.Children.Add(MakeCastAction("headphones", "声音来源设置", "管理离线声音、云端声音与音效库", false, () => _ownerWindow.ShowSettings("listening")));
-
-        return new ScrollViewer { Content = stack };
-    }
-
-    private async Task PopulateCastDynamicAsync(
-        StackPanel dynamicHost,
-        int gen,
-        uint targetSection,
-        string bookLang,
-        bool dark,
-        YYPalette p,
-        YYTintColors tc,
-        Func<string, string, bool, Action<bool>, bool, Grid> makeToggleRow,
-        Action refreshCastAndAudio)
-    {
-        try
-        {
-            bool dramaOn = _dramaModeOn;
-            var snap = await Task.Run(() =>
+            attrStack.Children.Add(new TextBlock
             {
-                CastMember[] cast = [];
-                Role[] roles = [];
-                UnsureLine[] unsureLines = [];
-                SameSuggestion[] suggestions = [];
-                DramaProgress? prog = null;
-                DramaSound? sound = null;
-                DramaMade? made = null;
-                var autoMap = new Dictionary<string, (string Voice, bool IsFallback)>(StringComparer.Ordinal);
-                IReadOnlyList<SpeechVoiceOption> allVoices = [];
-                int secLines = 0, secKnown = 0;
-
-                var worker = VoiceCloneAndDramaDialogs.GetDramaWorkerStatus(_bookId);
-                bool deferHeavyReview = targetSection >= 8;
-                try { cast = _library.Core.BookCast(_bookId, targetSection); } catch { }
-                try { roles = _library.Core.BookRoles(_bookId); } catch { }
-                if (!deferHeavyReview)
-                {
-                    try { unsureLines = _library.Core.DramaReview(_bookId, targetSection); } catch { }
-                    try { suggestions = _library.Core.DramaSameSuggestions(_bookId, targetSection); } catch { }
-                }
-                if (dramaOn || worker.Running)
-                {
-                    try { prog = _library.Core.DramaProgress(_bookId); } catch { }
-                }
-                try { allVoices = AudioPlayer.GetAllVoiceOptions(_library, _bookId); } catch { }
-                try
-                {
-                    var play = _library.Core.DramaSection(_bookId, targetSection);
-                    var seen = new HashSet<uint>();
-                    foreach (var seg in play.Segments)
-                    {
-                        if (seg.Utterance is uint u && seen.Add(u) && seg.Kind != SegKind.Narration)
-                        {
-                            secLines++;
-                            if (seg.Speaker is not DramaSpeaker.Unsure) secKnown++;
-                        }
-                    }
-                }
-                catch { }
-
-                if (dramaOn)
-                {
-                    try { sound = _library.Core.DramaSound(_bookId); } catch { }
-                    try { made = _library.Core.DramaMade(_bookId); } catch { }
-                    try
-                    {
-                        DramaSynthService.EnsureCastPlan(_library, _bookId, bookLang);
-                        foreach (var rv in _library.Core.DramaRoleVoices(_bookId))
-                            autoMap[rv.Name] = (rv.Voice, rv.IsDialogueFallback);
-                    }
-                    catch { }
-                }
-
-                bool canAct = dramaOn && DramaSynthService.CanAct(_library, bookLang, bookId: _bookId);
-                bool preRunning = dramaOn && DramaSynthService.IsPreRendering(_bookId);
-                bool isPreparing = dramaOn && DramaSynthService.IsPreparing(_library, _bookId);
-                DramaLayer secLayer = dramaOn ? DramaSynthService.GetSectionLayer(_library, _bookId, targetSection) : DramaLayer.Live;
-                string? borrowedFrom = dramaOn ? DramaSynthService.GetBorrowedFrom(_library, _bookId) : null;
-                int sectionSpeakerCount = DramaSynthService.GetSectionRoles(_library, _bookId, targetSection)
-                    .Where(r => !string.IsNullOrWhiteSpace(r))
-                    .Distinct(StringComparer.Ordinal)
-                    .Count();
-                return (cast, roles, unsureLines, suggestions, prog, sound, made, autoMap, allVoices, secLines, secKnown, worker, canAct, preRunning, isPreparing, secLayer, borrowedFrom, sectionSpeakerCount);
-            });
-
-            if (_disposed || gen != _castRenderGen || !_rightPaneOpen || _rightPaneTab != "cast") return;
-            dynamicHost.Children.Clear();
-
-        string CleanVoiceName(string? rawId)
-        {
-            string? norm = DramaSynthService.NormalizeVoiceId(rawId);
-            if (string.IsNullOrEmpty(norm)) return L10n.T("跟随旁白");
-            var hit = snap.allVoices.FirstOrDefault(v => v.Id == norm || v.Id == "sys:" + norm);
-            if (hit is not null)
-                return hit.Label.Replace("✦ ", "").Replace("☁ ", "").Split('（')[0].Trim();
-            return norm.Length > 14 ? norm[..14] : norm;
-        }
-
-        // A. Background Speaker Recognition Worker Status Card
-        var (running, _, lastErr) = snap.worker;
-        if (snap.secLines > 0 || running || !string.IsNullOrWhiteSpace(lastErr) || snap.prog is not null)
-        {
-            var stGrid = new Grid { ColumnSpacing = 8 };
-            stGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            stGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            stGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-            stGrid.Children.Add(new Border
-            {
-                Width = 28,
-                Height = 28,
-                CornerRadius = new CornerRadius(7),
-                Background = ThemeHelper.Brush(p.Inset),
-                Child = running
-                    ? new ProgressRing { IsActive = true, Width = 14, Height = 14, Foreground = ThemeHelper.Brush(p.T2) }
-                    : YYIcons.Make("sparkle", 12.5, ThemeHelper.Brush(p.T2)),
-            });
-
-            int missing = Math.Max(0, snap.secLines - snap.secKnown);
-            string mainLine = running
-                ? L10n.T("正在识别全书角色…")
-                : (!string.IsNullOrWhiteSpace(lastErr) ? L10n.T("已暂停") : L10n.T($"本章台词 · {snap.secKnown} / {snap.secLines}"));
-            string subLine = running && snap.prog is { } pr
-                ? L10n.T($"第 {pr.SectionsDone} / {Math.Max(1u, pr.Sections)} 章")
-                : (!string.IsNullOrWhiteSpace(lastErr)
-                    ? lastErr!
-                    : (snap.unsureLines.Length > 0
-                        ? L10n.T($"截至当前共有 {snap.unsureLines.Length} 句待确认")
-                        : (missing > 0 ? L10n.T($"余 {missing} 句未写明说话人") : L10n.T("当前进度内的台词已全部识别"))));
-
-            var meta = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
-            meta.Children.Add(new TextBlock { Text = mainLine, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = ThemeHelper.Brush(p.T1) });
-            meta.Children.Add(new TextBlock { Text = subLine, FontSize = 10.5, Foreground = ThemeHelper.Brush(p.T3), TextWrapping = TextWrapping.Wrap, MaxLines = 2 });
-            Grid.SetColumn(meta, 1);
-            stGrid.Children.Add(meta);
-
-            var workerBtn = new Button
-            {
-                Style = (Style)Application.Current.Resources[running ? "YYFluentButtonStyle" : "YYFluentAccentButtonStyle"],
-                Height = 26,
-                MinHeight = 26,
-                Padding = new Thickness(10, 0, 10, 0),
+                Text = workerState.ErrorMessage,
                 FontSize = 11,
-                VerticalAlignment = VerticalAlignment.Center,
-                Content = L10n.T(running ? "暂停" : (_library.Companion.IsConfigured ? "识别全书角色" : "去设置")),
-            };
-            workerBtn.Click += (_, _) =>
-            {
-                if (running)
-                {
-                    VoiceCloneAndDramaDialogs.StopDramaWorker(_bookId);
-                    RenderRightPane();
-                }
-                else if (!_library.Companion.IsConfigured)
-                {
-                    _ownerWindow.ShowSettings("companion");
-                }
-                else
-                {
-                    var weakSelf = new WeakReference<ReaderPaneView>(this);
-                    VoiceCloneAndDramaDialogs.StartDramaSpeakerWorker(_library, _bookId, _currentSection, () =>
-                    {
-                        if (!weakSelf.TryGetTarget(out var self) || self._disposed) return;
-                        self.DispatcherQueue.TryEnqueue(() =>
-                        {
-                            if (self._disposed) return;
-                            self._audio.InvalidateRolesAndSpeakers();
-                            if (self._bubblesOn) _ = self.ApplySectionBubblesAsync();
-                            if (self._rightPaneOpen && self._rightPaneTab == "cast") self.RenderRightPane();
-                        });
-                    });
-                    RenderRightPane();
-                }
-            };
-            Grid.SetColumn(workerBtn, 2);
-            stGrid.Children.Add(workerBtn);
-
-            dynamicHost.Children.Add(new Border
-            {
-                CornerRadius = new CornerRadius(8),
-                Background = ThemeHelper.Brush(p.Card),
-                BorderBrush = ThemeHelper.Brush(p.Line),
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(11, 9, 11, 9),
-                Child = stGrid,
-            });
-        }
-
-        // B. Same-Character Merge Suggestions
-        foreach (var sug in snap.suggestions.Take(2))
-        {
-            var sg = sug;
-            var sgGrid = new Grid { ColumnSpacing = 6 };
-            sgGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            sgGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            sgGrid.Children.Add(new TextBlock
-            {
-                Text = $"{sg.A} {L10n.T("和")} {sg.B} {L10n.T("可能是同一个人")}",
-                FontSize = 11.5,
-                Foreground = ThemeHelper.Brush(p.T1),
-                VerticalAlignment = VerticalAlignment.Center,
+                Foreground = ThemeHelper.Brush(p.Warn),
                 TextWrapping = TextWrapping.Wrap,
             });
-            var acts = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
-            var mergeBtn = new Button { Style = (Style)Application.Current.Resources["YYFluentAccentButtonStyle"], Height = 24, MinHeight = 24, Padding = new Thickness(8, 0, 8, 0), FontSize = 10.5, Content = L10n.T("合并为同一角色") };
-            mergeBtn.Click += (_, _) => { try { _library.Core.DramaEditCast(_bookId, new CastEdit.Merge(sg.A, sg.B)); } catch { } refreshCastAndAudio(); };
-            var noBtn = new Button { Style = (Style)Application.Current.Resources["YYFluentButtonStyle"], Height = 24, MinHeight = 24, Padding = new Thickness(8, 0, 8, 0), FontSize = 10.5, Content = L10n.T("不是") };
-            noBtn.Click += (_, _) => { try { _library.Core.DramaEditCast(_bookId, new CastEdit.NotSame(sg.A, sg.B)); } catch { } refreshCastAndAudio(); };
-            acts.Children.Add(mergeBtn);
-            acts.Children.Add(noBtn);
-            Grid.SetColumn(acts, 1);
-            sgGrid.Children.Add(acts);
-            dynamicHost.Children.Add(new Border
+        }
+        stack.Children.Add(WrapCard(attrStack));
+
+        // 3. Spoiler-Safe Character List
+        var charStack = new StackPanel { Spacing = 8 };
+        charStack.Children.Add(new TextBlock
+        {
+            Text = L10n.T("本章人物"),
+            FontSize = 12.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = ThemeHelper.Brush(p.T1),
+        });
+        if (chars.Length == 0)
+        {
+            charStack.Children.Add(new TextBlock
             {
-                CornerRadius = new CornerRadius(8),
-                Background = ThemeHelper.Brush(p.Card),
-                BorderBrush = ThemeHelper.Brush(tc.Edge),
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(10, 8, 10, 8),
-                Child = sgGrid,
+                Text = L10n.T("识别本章人物或导入角色剧本后，可在这里查看角色并分别换声音。"),
+                FontSize = 11,
+                Foreground = ThemeHelper.Brush(p.T3),
+                TextWrapping = TextWrapping.Wrap,
             });
         }
-
-        // C. Clickable Character Cast List (click -> ShowRoleDetailDialogAsync, right-click -> merge/gender/remove)
-        if (snap.cast.Length > 0)
+        else
         {
-            var roleMap = snap.roles.ToDictionary(r => r.Name, r => r);
-            var autoMap = snap.autoMap;
-
-            Button BuildRoleRow(CastMember member)
+            void AppendCharacterRow(CastCharacter ch)
             {
-                Color avCol = CustomPaperDialog.ParseHexColor(member.Color, tc.Accent);
-                roleMap.TryGetValue(member.Name, out var customRole);
-                bool hasCustom = !string.IsNullOrEmpty(customRole?.Voice?.Voice);
-                string badgeLabel = hasCustom
-                    ? CleanVoiceName(customRole!.Voice!.Voice)
-                    : (_dramaModeOn && autoMap.TryGetValue(member.Name, out var ai)
-                        ? (ai.IsFallback ? L10n.T("自动 · 跟随旁白") : $"{CleanVoiceName(ai.Voice)} · {L10n.T("自动")}")
-                        : L10n.T("跟随旁白"));
+                var row = new Grid { ColumnSpacing = 6 };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-                var parts = new List<string>();
-                if (member.Aliases is { Length: > 0 }) parts.Add(string.Join("、", member.Aliases.Take(2)));
-                parts.Add($"{member.LinesSoFar} {L10n.T("句")}");
-
-                var cg = new Grid { ColumnSpacing = 8 };
-                cg.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(26) });
-                cg.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                cg.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-                cg.Children.Add(new Border
+                var meta = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+                var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+                titleRow.Children.Add(L10n.Skip(new TextBlock
                 {
-                    Width = 26,
-                    Height = 26,
-                    CornerRadius = new CornerRadius(13),
-                    Background = ThemeHelper.Brush(Color.FromArgb(42, avCol.R, avCol.G, avCol.B)),
-                    Child = new TextBlock { Text = member.Avatar, FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = ThemeHelper.Brush(avCol), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
-                });
-
-                var cm = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
-                cm.Children.Add(L10n.Skip(new TextBlock { Text = member.Name, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = ThemeHelper.Brush(p.T1), MaxLines = 1, TextTrimming = TextTrimming.CharacterEllipsis }));
-                cm.Children.Add(new TextBlock { Text = string.Join(" · ", parts), FontSize = 10, Foreground = ThemeHelper.Brush(p.T3), MaxLines = 1, TextTrimming = TextTrimming.CharacterEllipsis });
-                Grid.SetColumn(cm, 1);
-                cg.Children.Add(cm);
-
-                var voiceTb = new TextBlock
-                {
-                    Text = $"{badgeLabel} ›",
-                    FontSize = 10.5,
-                    FontWeight = hasCustom ? FontWeights.SemiBold : FontWeights.Normal,
-                    Foreground = ThemeHelper.Brush(hasCustom ? tc.Accent : p.T3),
+                    Text = ch.Name,
+                    FontSize = 12.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = ThemeHelper.Brush(p.T1),
                     VerticalAlignment = VerticalAlignment.Center,
-                    MaxWidth = 104,
-                    TextTrimming = TextTrimming.CharacterEllipsis,
+                }));
+                string gLabel = ch.Gender switch { CharacterGender.M => "男", CharacterGender.F => "女", _ => "未定" };
+                var genderBtn = new Button
+                {
+                    Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
+                    Height = 22,
+                    MinHeight = 22,
+                    Padding = new Thickness(6, 0, 6, 0),
+                    FontSize = 10.5,
+                    Content = L10n.T(gLabel),
                 };
-                Grid.SetColumn(voiceTb, 2);
-                cg.Children.Add(voiceTb);
+                genderBtn.Click += (_, _) =>
+                {
+                    var nextG = ch.Gender switch
+                    {
+                        CharacterGender.M => CharacterGender.F,
+                        CharacterGender.F => CharacterGender.Unknown,
+                        _ => CharacterGender.M,
+                    };
+                    try { _library.Core.CastEditCharacter(_bookId, new CastEditOp.SetGender(ch.Id, nextG)); } catch { }
+                    RefreshCastAndAudio();
+                };
+                titleRow.Children.Add(genderBtn);
+                meta.Children.Add(titleRow);
+                meta.Children.Add(L10n.Skip(new TextBlock
+                {
+                    Text = VoiceDisplay(ch.VoiceOverride, $"自动配音 · 本章 {ch.LinesHere} 句"),
+                    FontSize = 11,
+                    Foreground = ThemeHelper.Brush(p.T3),
+                    MaxLines = 1,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                }));
+                if (!string.IsNullOrWhiteSpace(ch.VoicePersona))
+                {
+                    meta.Children.Add(L10n.Skip(new TextBlock
+                    {
+                        Text = ch.VoicePersona,
+                        FontSize = 10.5,
+                        Foreground = ThemeHelper.Brush(p.T3),
+                        MaxLines = 1,
+                        TextTrimming = TextTrimming.CharacterEllipsis,
+                    }));
+                }
 
-                string roleName = member.Name;
-                var ctx = new MenuFlyout();
-                var mergeMi = new MenuFlyoutItem { Text = L10n.T("合并到其他角色…") };
-                mergeMi.Click += async (_, _) =>
+                var auditionBtn = new Button
+                {
+                    Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
+                    Height = 26,
+                    MinHeight = 26,
+                    Padding = new Thickness(7, 0, 7, 0),
+                    FontSize = 11,
+                    Content = "▶",
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+                ToolTipService.SetToolTip(auditionBtn, L10n.T("试听角色声音"));
+                auditionBtn.Click += async (_, _) =>
+                {
+                    try
+                    {
+                        string defaultId = config.NarratorVoice ?? _library.Prefs.GetVoiceForLanguage(bookLang) ?? "";
+                        var slots = CastScriptWorker.BuildVoiceSlots(_library, bookLang, config.TroupePreset);
+                        CastPlaySegment? seg = null;
+                        try
+                        {
+                            seg = _library.Core.CastSectionPlan(_bookId, targetSection, slots, defaultId)
+                                .FirstOrDefault(s => string.Equals(s.RoleId, ch.Id, StringComparison.Ordinal));
+                        }
+                        catch { }
+                        string vid = ch.VoiceOverride ?? seg?.VoiceId ?? defaultId;
+                        string line = !string.IsNullOrWhiteSpace(seg?.Text)
+                            ? seg!.Text
+                            : (bookLang.StartsWith("en", StringComparison.OrdinalIgnoreCase)
+                                ? "Hello, nice to meet you here."
+                                : "你好，很高兴在这里遇见你。");
+                        CloudVoiceActing? acting = seg is not null ? CloudVoiceActing.FromSegment(seg) : null;
+                        byte[]? wav = await _audio.SynthesizeVoiceWavAsync(line, vid, acting, CancellationToken.None);
+                        if (wav is { Length: > 44 } && !_disposed)
+                            await AudioPlayer.PreviewWavBytesAsync(wav);
+                    }
+                    catch { }
+                };
+
+                var voiceBtn = new Button
+                {
+                    Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
+                    Height = 26,
+                    MinHeight = 26,
+                    Padding = new Thickness(8, 0, 8, 0),
+                    FontSize = 11,
+                    Content = L10n.T("换声音"),
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+                voiceBtn.Click += (_, _) => _ = ShowVoicePickerSheetAsync(
+                    $"为「{ch.Name}」选择声音",
+                    ch.VoiceOverride,
+                    vid =>
+                    {
+                        try { _library.Core.CastEditCharacter(_bookId, new CastEditOp.SetVoice(ch.Id, CastScriptWorker.NormalizeVoiceId(vid))); } catch { }
+                        RefreshCastAndAudio();
+                    },
+                    ch.Name);
+
+                var moreBtn = new Button
+                {
+                    Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
+                    Height = 26,
+                    MinHeight = 26,
+                    Padding = new Thickness(6, 0, 6, 0),
+                    Content = "⋯",
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+                var fly = new MenuFlyout();
+                var personaItem = new MenuFlyoutItem { Text = L10n.T("编辑声音特点…") };
+                personaItem.Click += async (_, _) =>
                 {
                     if (RootGrid.XamlRoot is not { } xr) return;
-                    var picked = await VoiceCloneAndDramaDialogs.ShowPeoplePickerDialogAsync(xr, _library, _bookId, _currentSection, $"{roleName}{L10n.T("合并到")}", includeGroup: false);
-                    if (!_disposed && picked is UserChoice.Person target && target.Name != roleName)
+                    var box = new TextBox
                     {
-                        try { _library.Core.DramaEditCast(_bookId, new CastEdit.Merge(target.Name, roleName)); refreshCastAndAudio(); } catch { }
+                        Text = ch.VoicePersona ?? "",
+                        PlaceholderText = L10n.T("例如：清朗少年、温和沉稳、语速偏慢"),
+                        AcceptsReturn = false,
+                    };
+                    var dlg = new ContentDialog
+                    {
+                        XamlRoot = xr,
+                        Title = L10n.T("声音特点"),
+                        Content = box,
+                        PrimaryButtonText = L10n.T("保存"),
+                        CloseButtonText = L10n.T("取消"),
+                        DefaultButton = ContentDialogButton.Primary,
+                    };
+                    if (await dlg.ShowAsync() == ContentDialogResult.Primary && !_disposed)
+                    {
+                        try { _library.Core.CastEditCharacter(_bookId, new CastEditOp.SetPersona(ch.Id, (box.Text ?? "").Trim())); } catch { }
+                        RefreshCastAndAudio();
                     }
                 };
-                var fMi = new MenuFlyoutItem { Text = member.Gender == CharacterGender.F ? $"✓ {L10n.T("设为女性")}" : L10n.T("设为女性") };
-                fMi.Click += (_, _) => { try { _library.Core.DramaEditCast(_bookId, new CastEdit.SetGender(roleName, CharacterGender.F)); refreshCastAndAudio(); } catch { } };
-                var mMi = new MenuFlyoutItem { Text = member.Gender == CharacterGender.M ? $"✓ {L10n.T("设为男性")}" : L10n.T("设为男性") };
-                mMi.Click += (_, _) => { try { _library.Core.DramaEditCast(_bookId, new CastEdit.SetGender(roleName, CharacterGender.M)); refreshCastAndAudio(); } catch { } };
-                var rmMi = new MenuFlyoutItem { Text = L10n.T("并非人物（移除）"), Foreground = ThemeHelper.Brush(p.Danger) };
-                rmMi.Click += (_, _) => { try { _library.Core.DramaEditCast(_bookId, new CastEdit.Remove(roleName)); refreshCastAndAudio(); } catch { } };
-                ctx.Items.Add(mergeMi);
-                ctx.Items.Add(new MenuFlyoutSeparator());
-                ctx.Items.Add(fMi);
-                ctx.Items.Add(mMi);
-                ctx.Items.Add(new MenuFlyoutSeparator());
-                ctx.Items.Add(rmMi);
-
-                var btn = new Button
+                fly.Items.Add(personaItem);
+                var sideItem = new MenuFlyoutItem { Text = L10n.T(ch.BubbleRight ? "气泡放在左侧" : "气泡放在右侧（主角）") };
+                sideItem.Click += (_, _) =>
                 {
-                    HorizontalAlignment = HorizontalAlignment.Stretch,
-                    HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                    Background = new SolidColorBrush(Colors.Transparent),
-                    BorderThickness = new Thickness(0),
-                    Padding = new Thickness(10, 7, 10, 7),
-                    CornerRadius = new CornerRadius(6),
-                    UseSystemFocusVisuals = false,
-                    ContextFlyout = ctx,
-                    Content = cg,
+                    try { _library.Core.CastEditCharacter(_bookId, new CastEditOp.SetBubbleRight(ch.Id, !ch.BubbleRight)); } catch { }
+                    RefreshCastAndAudio();
                 };
-                btn.Click += async (_, _) =>
+                fly.Items.Add(sideItem);
+                if (chars.Length > 1)
                 {
-                    if (RootGrid.XamlRoot is { } xr)
-                        await VoiceCloneAndDramaDialogs.ShowRoleDetailDialogAsync(
-                            _ownerWindow, xr, _library, _bookId, roleName,
-                            (vt, sel, cb) => ShowVoicePickerSheetAsync(vt, sel, cb, roleName),
-                            refreshCastAndAudio);
-                };
-                return btn;
-            }
-
-            void AddRoleGroup(string title, CastMember[] items)
-            {
-                if (items.Length == 0) return;
-                dynamicHost.Children.Add(new TextBlock
-                {
-                    Text = $"{L10n.T(title)}（{items.Length}）",
-                    FontSize = 11,
-                    FontWeight = FontWeights.SemiBold,
-                    Foreground = ThemeHelper.Brush(p.T3),
-                    Margin = new Thickness(2, 2, 0, -4),
-                });
-                var listSp = new StackPanel { Spacing = 0 };
-                for (int i = 0; i < items.Length; i++)
-                {
-                    if (i > 0) listSp.Children.Add(new Border { Height = 1, Background = ThemeHelper.Brush(p.Line), Margin = new Thickness(44, 0, 10, 0) });
-                    listSp.Children.Add(BuildRoleRow(items[i]));
+                    var mergeItem = new MenuFlyoutItem { Text = L10n.T("合并到其他角色…") };
+                    mergeItem.Click += async (_, _) =>
+                    {
+                        if (RootGrid.XamlRoot is not { } xr) return;
+                        var dstId = await VoiceCloneAndDramaDialogs.ShowMergeCharacterDialogAsync(
+                            xr, _library, ch, chars.Where(c => c.Id != ch.Id));
+                        if (!string.IsNullOrEmpty(dstId) && !_disposed)
+                        {
+                            try { _library.Core.CastEditCharacter(_bookId, new CastEditOp.Merge(ch.Id, dstId)); } catch { }
+                            RefreshCastAndAudio();
+                        }
+                    };
+                    fly.Items.Add(mergeItem);
                 }
-                dynamicHost.Children.Add(new Border
+                if (!string.IsNullOrEmpty(ch.VoiceOverride))
                 {
-                    CornerRadius = new CornerRadius(8),
-                    Background = ThemeHelper.Brush(p.Card),
-                    BorderBrush = ThemeHelper.Brush(p.Line),
-                    BorderThickness = new Thickness(1),
-                    Child = listSp,
-                });
+                    var clearVoiceItem = new MenuFlyoutItem { Text = L10n.T("恢复自动配音") };
+                    clearVoiceItem.Click += (_, _) =>
+                    {
+                        try { _library.Core.CastEditCharacter(_bookId, new CastEditOp.SetVoice(ch.Id, null)); } catch { }
+                        RefreshCastAndAudio();
+                    };
+                    fly.Items.Add(clearVoiceItem);
+                }
+                moreBtn.Flyout = fly;
+
+                Grid.SetColumn(meta, 0);
+                Grid.SetColumn(auditionBtn, 1);
+                Grid.SetColumn(voiceBtn, 2);
+                Grid.SetColumn(moreBtn, 3);
+                row.Children.Add(meta);
+                row.Children.Add(auditionBtn);
+                row.Children.Add(voiceBtn);
+                row.Children.Add(moreBtn);
+                charStack.Children.Add(row);
             }
 
-            AddRoleGroup("这一章", snap.cast.Where(m => m.LinesHere > 0).ToArray());
-            AddRoleGroup("前面出场过", snap.cast.Where(m => m.LinesHere == 0).Take(12).ToArray());
-        }
-
-        // D. Drama Sound Effects & Background Pre-Render Studio Card (when drama mode is ON)
-        if (_dramaModeOn)
-        {
-            var studioStack = new StackPanel { Spacing = 8 };
-            if (snap.sound is { } initDs)
+            var here = chars.Where(c => c.LinesHere > 0).ToArray();
+            var earlier = chars.Where(c => c.LinesHere == 0).ToArray();
+            if (here.Length > 0)
             {
-                var ds = initDs;
-                studioStack.Children.Add(makeToggleRow(
-                    "带语气演绎",
-                    snap.canAct ? "按原文语境表现笑、叹、低语等语气" : "需使用支持情感的云端音色或增强本地音色",
-                    ds.Acting,
-                    v => { try { ds = ds with { Acting = v }; _library.Core.DramaSetSound(_bookId, ds); _audio.InvalidateRolesAndSpeakers(); } catch { } },
-                    snap.canAct));
-                studioStack.Children.Add(makeToggleRow(
-                    "环境音",
-                    "随室内、雨夜、水边等场景铺垫氛围音",
-                    ds.Beds,
-                    v =>
-                    {
-                        try
-                        {
-                            ds = ds with { Beds = v };
-                            _library.Core.DramaSetSound(_bookId, ds);
-                            if (ds.Beds || ds.Spots) _ = SoundLibraryService.EnsureAsync(_library.Core, _library.DataDir);
-                            _audio.InvalidateRolesAndSpeakers();
-                        }
-                        catch { }
-                    },
-                    true));
-                studioStack.Children.Add(makeToggleRow(
-                    "音效",
-                    "随正文触发敲门、雷声、钟声等音效",
-                    ds.Spots,
-                    v =>
-                    {
-                        try
-                        {
-                            ds = ds with { Spots = v };
-                            _library.Core.DramaSetSound(_bookId, ds);
-                            if (ds.Beds || ds.Spots) _ = SoundLibraryService.EnsureAsync(_library.Core, _library.DataDir);
-                            _audio.InvalidateRolesAndSpeakers();
-                        }
-                        catch { }
-                    },
-                    true));
-
-                studioStack.Children.Add(new Border { Height = 1, Background = ThemeHelper.Brush(p.Line) });
+                charStack.Children.Add(new TextBlock { Text = L10n.T("本章出场"), FontSize = 11, Foreground = ThemeHelper.Brush(p.T3) });
+                foreach (var ch in here) AppendCharacterRow(ch);
             }
-
-            string preHint = snap.made is { Sections: > 0 } md
-                ? (snap.borrowedFrom is not null
-                    ? L10n.T($"已完成 {md.Made} / {md.Sections} 章 · 来自「{snap.borrowedFrom}」")
-                    : L10n.T($"已完成 {md.Made} / {md.Sections} 章"))
-                : L10n.T("不开启也可边听边生成；开启后将在后台预先合成全书");
-            _ = snap.secLayer;
-            _ = snap.sectionSpeakerCount;
-            studioStack.Children.Add(makeToggleRow(
-                "后台预合成全书",
-                preHint,
-                !DramaSynthService.TemporarilyUnavailable && (snap.preRunning || snap.isPreparing),
-                on =>
-                {
-                    if (DramaSynthService.TemporarilyUnavailable)
-                    {
-                        if (on)
-                        {
-                            RenderRightPane();
-                            _ = ShowDramaUnavailableDialogAsync(DramaUnavailableFeature.DramaMode);
-                        }
-                        return;
-                    }
-                    DramaSynthService.SetPreparing(_library, _bookId, on);
-                    if (on) DramaSynthService.StartPreRender(_library, _bookId, bookLang, _currentSection);
-                    else DramaSynthService.StopPreRender(_bookId);
-                    RenderRightPane();
-                },
-                true));
-
-            var exportBtn = new Button
+            if (earlier.Length > 0)
             {
-                Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                Height = 32,
-                MinHeight = 32,
-                Content = YYChrome.MakeOpenContent(
-                    snap.made is { Made: > 0 } m2
-                        ? $"导出成有声书（{m2.Made} 章）"
-                        : "导出成有声书",
-                    ThemeHelper.Brush(p.T1)),
-            };
-            exportBtn.Click += async (_, _) =>
-            {
-                string? path = await NativePickerHelper.PickSaveFileAsync(_ownerWindow, $"{_detail.Summary.Title}", [("M4B 有声书", [".m4b"])]);
-                if (string.IsNullOrEmpty(path) || _disposed) return;
-                exportBtn.IsEnabled = false;
-                exportBtn.Content = L10n.T("正在混音与封装，每章约需数十秒…");
-                bool ok = await DramaSynthService.ExportM4bAsync(_library, _bookId, path, (cur, tot) =>
-                    DispatcherQueue.TryEnqueue(() => { if (!_disposed) exportBtn.Content = L10n.T($"正在导出（{cur}/{tot}）…"); }));
-                if (_disposed) return;
-                exportBtn.IsEnabled = true;
-                ShowReaderAlert(ok ? "导出成功" : "当前还没有可导出的章节，请先开启声剧模式或预合成");
-                if (_rightPaneOpen && _rightPaneTab == "cast") RenderRightPane();
-            };
-            studioStack.Children.Add(exportBtn);
-
-            dynamicHost.Children.Add(new Border
-            {
-                CornerRadius = new CornerRadius(8),
-                Background = ThemeHelper.Brush(p.Card),
-                BorderBrush = ThemeHelper.Brush(p.Line),
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(12, 10, 12, 10),
-                Child = studioStack,
-            });
+                charStack.Children.Add(new TextBlock { Text = L10n.T("此前出场"), FontSize = 11, Foreground = ThemeHelper.Brush(p.T3), Margin = new Thickness(0, 4, 0, 0) });
+                foreach (var ch in earlier) AppendCharacterRow(ch);
+            }
         }
-        }
-        catch (Exception ex)
+        stack.Children.Add(WrapCard(charStack));
+
+        // 4. Role Script Import/Export & Reset
+        var toolStack = new StackPanel { Spacing = 8 };
+        toolStack.Children.Add(new TextBlock
         {
-            System.Diagnostics.Debug.WriteLine($"[ReaderPaneView] PopulateCastDynamicAsync failed: {ex}");
+            Text = L10n.T("角色剧本"),
+            FontSize = 12.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = ThemeHelper.Brush(p.T1),
+        });
+        var btnRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        var impBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
+            Height = 30,
+            MinHeight = 30,
+            Content = L10n.T("导入剧本"),
+        };
+        impBtn.Click += async (_, _) =>
+        {
+            string? path = await NativePickerHelper.PickSingleFileAsync(_ownerWindow, [".yyscript", ".json"]);
+            if (string.IsNullOrEmpty(path) || _disposed) return;
+            try
+            {
+                string json = await File.ReadAllTextAsync(path);
+                uint matched = _library.Core.CastImportScript(_bookId, json);
+                ShowReaderAlert($"已导入角色剧本，匹配 {matched} 句对话");
+                RefreshCastAndAudio();
+            }
+            catch
+            {
+                ShowReaderAlert("这个文件不是有效的角色剧本，请检查后再试");
+            }
+        };
+        var expBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
+            Height = 30,
+            MinHeight = 30,
+            Content = L10n.T("导出剧本"),
+        };
+        expBtn.Click += async (_, _) =>
+        {
+            string? path = await NativePickerHelper.PickSaveFileAsync(_ownerWindow, $"{_detail.Summary.Title}", [("语阅剧本", [".yyscript", ".json"])]);
+            if (string.IsNullOrEmpty(path) || _disposed) return;
+            try
+            {
+                string json = _library.Core.CastExportScript(_bookId);
+                await File.WriteAllTextAsync(path, json);
+                ShowReaderAlert("已导出角色剧本（不含书本正文）");
+            }
+            catch
+            {
+                ShowReaderAlert("导出剧本失败");
+            }
+        };
+        btnRow.Children.Add(impBtn);
+        btnRow.Children.Add(expBtn);
+        if (chars.Length > 0)
+        {
+            var resetBtn = new Button
+            {
+                Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+                Height = 30,
+                MinHeight = 30,
+                Content = L10n.T("重置人物识别"),
+                Foreground = ThemeHelper.Brush(p.Danger),
+            };
+            resetBtn.Click += (_, _) =>
+            {
+                try { _library.Core.CastClearBook(_bookId); } catch { }
+                RefreshCastAndAudio();
+            };
+            btnRow.Children.Add(resetBtn);
         }
+        toolStack.Children.Add(btnRow);
+
+        stack.Children.Add(WrapCard(toolStack));
+        _ = gen;
+        return new ScrollViewer { Content = stack };
     }
 }

@@ -25,32 +25,9 @@ using Yuyue.Design;
 
 namespace Yuyue.Speech;
 
-public sealed class DramaWorkerState
-{
-    public CancellationTokenSource Cts { get; } = new();
-    public uint FocusSection;
-    public bool SectionOnly;
-    public long SentChars;
-    public string? LastError;
-}
-
-/// <summary>
-/// 1:1 port of <c>CloneVoiceView.swift</c>, <c>ClonedVoice.swift</c>, <c>DramaWork.swift</c>, and <c>DramaViews.swift</c>:
-/// <list type="bullet">
-///   <item>Consent-gated zh/en Voice Cloning with <see cref="YuyueCore.CardCheck"/> quality gate, live timer,
-///     pre-save audition (<see cref="CardVoiceEngine.PreviewReferenceWavAsync"/>), assignment chooser, and
-///     <c>ClonedCardDetailView</c> (rename, sync toggle, 6-style emotional clips, ElevenLabs toggle, clean delete);</item>
-///   <item>2-way concurrent LLM Speaker Recognition worker respecting <c>MaxOutputTokens</c>, <c>sectionOnly</c>,
-///     system-prompt schema caching, dynamic focus section, and live error/char reporting;</item>
-///   <item>Searchable <c>PeoplePicker</c>, spoiler-free <c>UnsureView</c> with <c>1</c>/<c>2</c> shortcuts,
-///     and full <c>RoleDetail</c> (gender, aliases, rate 0.7–1.4×, pitch -6..+6, audition, auto-cast reset).</item>
-/// </list>
-/// </summary>
 public static class VoiceCloneAndDramaDialogs
 {
     private static readonly HttpClient Http = new() { Timeout = System.TimeSpan.FromSeconds(60) };
-    private static readonly ConcurrentDictionary<string, DramaWorkerState> ActiveDramaWorkers = new(StringComparer.Ordinal);
-    private static readonly ConcurrentDictionary<string, string?> LastWorkerErrors = new(StringComparer.Ordinal);
 
     public static readonly (CardStyle Style, string Label, string FileSlug)[] EmotionStyles =
     [
@@ -313,17 +290,10 @@ public static class VoiceCloneAndDramaDialogs
                 AudioPlayer.StopActivePreview();
                 StopClonePreview();
 
-                string sampleLine = LoadNextBookSentence(lang);
-                string refText = string.IsNullOrWhiteSpace(transcriptText) ? promptScript : transcriptText.Trim();
-                byte[]? wav = null;
-                if (library.LiveVoice.IsReady && CardVoiceEngine.SpeaksLanguage(lang))
-                {
-                    wav = await CardVoiceEngine.Instance.PreviewReferenceWavAsync(
-                        library.Core, library.LiveVoice, capturedSamples24k, 24_000, refText, sampleLine, lang);
-                }
+                byte[]? wav = CardVoiceEngine.PreviewReferenceWav(capturedSamples24k, 24_000);
                 if (wav is not { Length: > 44 })
                 {
-                    // Fallback: play back the clean recorded reference WAV so user can still verify audio clarity
+                    // Fallback: write via Core WAV helper so user can still verify audio clarity
                     string tmpPlay = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"yuyue-clone-raw-{Guid.NewGuid():N}.wav");
                     try
                     {
@@ -497,7 +467,7 @@ public static class VoiceCloneAndDramaDialogs
                     }
                 }
 
-                DramaSynthService.InvalidateAllCasts();
+                CastScriptWorker.NotifyUpdated(forBookId ?? "");
                 App.CurrentApp.BroadcastVoiceChanged();
                 savingCard = false;
                 if (latestExisting is not null)
@@ -997,15 +967,10 @@ public static class VoiceCloneAndDramaDialogs
             }
             else if (step == "ready")
             {
-                // Book-sentence audition card (1:1 CloneVoiceView.passReviewSection)
-                bool hasLocalModel = library.LiveVoice.IsReady && CardVoiceEngine.SpeaksLanguage(lang);
+                // Reference audio audition card
                 var prevContent = new StackPanel { Spacing = 6 };
                 var prevTop = new Grid();
-                string tryCaption = hasLocalModel
-                    ? (!string.IsNullOrWhiteSpace(bookTitle)
-                        ? $"正在用你的声音念《{bookTitle}》下一句"
-                        : "正在用你的声音念下一句")
-                    : L10n.T("回放刚才的参考录音");
+                string tryCaption = L10n.T("回放刚才的参考录音");
                 prevTop.Children.Add(L10n.Skip(new TextBlock
                 {
                     Text = tryCaption,
@@ -1039,9 +1004,7 @@ public static class VoiceCloneAndDramaDialogs
                 }
                 prevContent.Children.Add(prevTop);
 
-                string previewBodyText = hasLocalModel
-                    ? LoadNextBookSentence(lang)
-                    : (string.IsNullOrWhiteSpace(transcriptText) ? promptScript : transcriptText.Trim());
+                string previewBodyText = string.IsNullOrWhiteSpace(transcriptText) ? promptScript : transcriptText.Trim();
                 prevContent.Children.Add(L10n.Skip(new TextBlock
                 {
                     Text = $"“{previewBodyText}”",
@@ -1071,22 +1034,19 @@ public static class VoiceCloneAndDramaDialogs
                 auditionCardBtn.Click += async (_, _) => await PlayAuditionPreviewAsync();
                 outerRoot.Children.Add(auditionCardBtn);
 
-                if (!library.LiveVoice.IsReady)
+                outerRoot.Children.Add(new Border
                 {
-                    outerRoot.Children.Add(new Border
+                    CornerRadius = new CornerRadius(10),
+                    Background = ThemeHelper.Brush(p.Inset),
+                    Padding = new Thickness(11, 8, 11, 8),
+                    Child = new TextBlock
                     {
-                        CornerRadius = new CornerRadius(10),
-                        Background = ThemeHelper.Brush(p.Inset),
-                        Padding = new Thickness(11, 8, 11, 8),
-                        Child = new TextBlock
-                        {
-                            Text = L10n.T("需要下载本地语音克隆模型（约 160 MB）后，才能合成任意书页正文；当前试听为参考原声。"),
-                            FontSize = 11,
-                            Foreground = ThemeHelper.Brush(p.T2),
-                            TextWrapping = TextWrapping.Wrap,
-                        },
-                    });
-                }
+                        Text = L10n.T("参考声音卡已保存在本机，连接云端克隆服务（如 ElevenLabs）后即可朗读任意正文。"),
+                        FontSize = 11,
+                        Foreground = ThemeHelper.Brush(p.T2),
+                        TextWrapping = TextWrapping.Wrap,
+                    },
+                });
 
                 // Name input row
                 Button? saveBtn = null;
@@ -1172,9 +1132,10 @@ public static class VoiceCloneAndDramaDialogs
                     {
                         try
                         {
-                            var prev = library.Core.BookRoles(forBookId).FirstOrDefault(r => r.Name == forRoleName)?.Voice;
-                            library.Core.SetBookRole(forBookId, forRoleName, new RoleVoice(savedCard.Id, prev?.Rate ?? 1.0, prev?.Pitch ?? 0.0, prev?.Right ?? false));
-                            DramaSynthService.InvalidateCast(forBookId);
+                            var ch = library.Core.CastCharacters(forBookId, null).FirstOrDefault(c => c.Name == forRoleName);
+                            if (ch is not null)
+                                library.Core.CastEditCharacter(forBookId, new CastEditOp.SetVoice(ch.Id, savedCard.Id));
+                            CastScriptWorker.NotifyUpdated(forBookId);
                             App.CurrentApp.BroadcastVoiceChanged();
                         }
                         catch { }
@@ -1399,27 +1360,9 @@ public static class VoiceCloneAndDramaDialogs
                     {
                         try
                         {
-                            byte[]? synthWav = null;
-                            if (library.LiveVoice.IsReady && CardVoiceEngine.SpeaksLanguage(card.Lang))
-                            {
-                                string sampleLine;
-                                try { sampleLine = library.Core.CardScript(card.Lang, st); }
-                                catch { sampleLine = existing.Text; }
-                                synthWav = await CardVoiceEngine.Instance.SynthesizeWavAsync(
-                                    library.Core, library.LiveVoice, library.DataDir,
-                                    card, null, sampleLine, card.Lang, st);
-                            }
-
-                            if (synthWav is { Length: > 44 })
-                            {
-                                await PlayWavBytesOnceAsync(synthWav);
-                            }
-                            else
-                            {
-                                string? clipPath = library.Core.CardClipPath(null, card.Id, st);
-                                if (!string.IsNullOrEmpty(clipPath) && File.Exists(clipPath))
-                                    await PlayWavBytesOnceAsync(await File.ReadAllBytesAsync(clipPath));
-                            }
+                            string? clipPath = library.Core.CardClipPath(null, card.Id, st);
+                            if (!string.IsNullOrEmpty(clipPath) && File.Exists(clipPath))
+                                await PlayWavBytesOnceAsync(await File.ReadAllBytesAsync(clipPath));
                         }
                         catch { }
                     }, dark, useTint, kind: "secondary", height: 25, horizontalPadding: 10);
@@ -1993,7 +1936,6 @@ public static class VoiceCloneAndDramaDialogs
                 .Append(new CardClip(style, fileName, transcript.Trim(), secs))
                 .ToArray();
             await Task.Run(() => library.Core.CardSave(null, card with { Clips = updatedClips, Version = card.Version + 1 }, stageDir));
-            DramaSynthService.InvalidateAllCasts();
             App.CurrentApp.BroadcastVoiceChanged();
         }
         catch { }
@@ -2010,10 +1952,9 @@ public static class VoiceCloneAndDramaDialogs
         catch { }
         library.Prefs.ClonedElevenLabsVoiceIds.Remove(cardId);
         library.Prefs.ClonedUseElevenLabs.Remove(cardId);
-        if (DramaSynthService.NormalizeVoiceId(library.Prefs.VoiceId) == cardId) library.Prefs.VoiceId = "";
-        if (DramaSynthService.NormalizeVoiceId(library.Prefs.VoiceIdEn) == cardId) library.Prefs.VoiceIdEn = "";
+        if (CastScriptWorker.NormalizeVoiceId(library.Prefs.VoiceId) == cardId) library.Prefs.VoiceId = "";
+        if (CastScriptWorker.NormalizeVoiceId(library.Prefs.VoiceIdEn) == cardId) library.Prefs.VoiceIdEn = "";
         library.SavePrefs();
-        DramaSynthService.InvalidateAllCasts();
         App.CurrentApp.BroadcastVoiceChanged();
     }
 
@@ -2040,7 +1981,7 @@ public static class VoiceCloneAndDramaDialogs
         catch { return null; }
     }
 
-    private static async Task PlayWavBytesOnceAsync(byte[] wav, double playbackRate = 1.0)
+    internal static async Task PlayWavBytesOnceAsync(byte[] wav, double playbackRate = 1.0)
     {
         StopClonePreview();
         AudioPlayer.StopActivePreview();
@@ -2094,1485 +2035,159 @@ public static class VoiceCloneAndDramaDialogs
         }
     }
 
-    // ---------- 2. Background 2-Way Concurrent LLM Speaker Recognition Worker (1:1 DramaWork.swift) ----------
+    // ---------- 2. Minimal Character Picker & Merge Dialogs (New Cast Engine) ----------
 
-    public static bool IsDramaWorkerRunning(string bookId) => ActiveDramaWorkers.ContainsKey(bookId);
-
-    public static (bool Running, long SentChars, string? LastError) GetDramaWorkerStatus(string bookId)
+    public static async Task<CastLinePick?> ShowNewOrPickCharacterDialogAsync(
+        XamlRoot xamlRoot,
+        LibraryService library,
+        string bookId,
+        uint section)
     {
-        if (ActiveDramaWorkers.TryGetValue(bookId, out var st))
-            return (true, Interlocked.Read(ref st.SentChars), st.LastError);
-        LastWorkerErrors.TryGetValue(bookId, out var err);
-        return (false, 0, err);
-    }
-
-    public static void UpdateDramaFocusSection(string bookId, uint section)
-    {
-        if (ActiveDramaWorkers.TryGetValue(bookId, out var st))
-            st.FocusSection = section;
-    }
-
-    public static void StopDramaWorker(string bookId)
-    {
-        if (ActiveDramaWorkers.TryRemove(bookId, out var st))
-        {
-            try { st.Cts.Cancel(); } catch { }
-            st.Cts.Dispose();
-        }
-    }
-
-    public static void StartDramaSpeakerWorker(
-        LibraryService library, string bookId, uint focusSection, Action onProgressUpdated, bool sectionOnly = false)
-    {
-        if (ActiveDramaWorkers.ContainsKey(bookId) || !library.Companion.IsConfigured) return;
-
-        var state = new DramaWorkerState { FocusSection = focusSection, SectionOnly = sectionOnly };
-        if (!ActiveDramaWorkers.TryAdd(bookId, state))
-        {
-            state.Cts.Dispose();
-            return;
-        }
-        LastWorkerErrors.TryRemove(bookId, out _);
-        var ct = state.Cts.Token;
-
-        string lang = "zh-Hans";
-        try { lang = library.GetBookDetail(bookId).Summary.Language ?? "zh-Hans"; } catch { }
-        uint targetSection = focusSection;
-        DramaSynthService.UpdateDramaCaps(library, bookId, lang, null, ttsActive: DramaSynthService.IsPreRendering(bookId), allowLlm: true);
-        SoundLibraryService.Register(library.Core, library.DataDir);
-
-        _ = Task.Run(async () =>
-        {
-            var nextTaskGate = new SemaphoreSlim(1, 1);
-            var returnedOutOfScope = new HashSet<string>(StringComparer.Ordinal);
-            int inFlight = 0;
-            const int Parallelism = 2;
-
-            async Task RunSlotAsync()
-            {
-                while (!ct.IsCancellationRequested)
-                {
-                    DramaTask? task;
-                    uint curFocus = state.SectionOnly ? targetSection : state.FocusSection;
-                    await nextTaskGate.WaitAsync(ct);
-                    try
-                    {
-                        task = library.Core.DramaNextTask(bookId, curFocus);
-                    }
-                    catch (Exception ex)
-                    {
-                        state.LastError = UserErrorFormatter.Format(ex, "角色识别失败，请稍后重试");
-                        break;
-                    }
-                    finally { nextTaskGate.Release(); }
-
-                    if (task is null)
-                    {
-                        if (Volatile.Read(ref inFlight) > 0)
-                        {
-                            await Task.Delay(1500, ct);
-                            continue;
-                        }
-                        break;
-                    }
-
-                    if (task is DramaTask.Llm llm)
-                    {
-                        if (state.SectionOnly && !TaskMatchesSection(llm.Id, bookId, curFocus))
-                        {
-                            try { library.Core.DramaSubmit(bookId, llm.Id, new DramaResult.Returned()); } catch { }
-                            bool alreadySeen;
-                            lock (returnedOutOfScope)
-                            {
-                                alreadySeen = !returnedOutOfScope.Add(llm.Id);
-                            }
-                            if (Volatile.Read(ref inFlight) > 0)
-                            {
-                                await Task.Delay(1500, ct);
-                                continue;
-                            }
-                            if (alreadySeen || returnedOutOfScope.Count > 0)
-                                break;
-                            break;
-                        }
-
-                        Interlocked.Increment(ref inFlight);
-                        try
-                        {
-                            // Put <schema> in system prompt to maximize prompt cache hit rate (1:1 DramaWork.swift)
-                            string systemPrompt = string.IsNullOrWhiteSpace(llm.Schema)
-                                ? llm.System
-                                : $"{llm.System}\n\n<schema>\n{llm.Schema}\n</schema>";
-                            int maxTokens = llm.MaxOutputTokens > 0
-                                ? Math.Clamp((int)llm.MaxOutputTokens, 256, 32768)
-                                : 2048;
-                            bool useFast = llm.Tier != LlmTier.Strong;
-
-                            Interlocked.Add(ref state.SentChars, systemPrompt.Length + llm.User.Length);
-
-                            string? answer = null;
-                            string? lastErr = null;
-                            Exception? lastException = null;
-                            int[] backoffs = [4, 12, 36];
-                            for (int attempt = 0; attempt <= backoffs.Length; attempt++)
-                            {
-                                ct.ThrowIfCancellationRequested();
-                                try
-                                {
-                                    answer = await library.Companion.ChatAsync(
-                                        llm.User,
-                                        systemPrompt,
-                                        maxTokens: maxTokens,
-                                        fast: useFast,
-                                        cachePrefixLen: (int)llm.CachePrefixLen,
-                                        source: UsageSource.Drama,
-                                        ct: ct);
-                                    lastErr = null;
-                                    lastException = null;
-                                    break;
-                                }
-                                catch (OperationCanceledException) { throw; }
-                                catch (Exception ex) when (attempt < backoffs.Length && !CompanionClient.IsFatalModelError(ex))
-                                {
-                                    lastErr = UserErrorFormatter.Format(ex, "角色识别失败，请稍后重试");
-                                    lastException = ex;
-                                    await Task.Delay(System.TimeSpan.FromSeconds(backoffs[attempt]), ct);
-                                }
-                                catch (Exception ex)
-                                {
-                                    lastErr = UserErrorFormatter.Format(ex, "角色识别失败，请稍后重试");
-                                    lastException = ex;
-                                    answer = null;
-                                    break;
-                                }
-                            }
-
-                            if (!string.IsNullOrWhiteSpace(answer))
-                            {
-                                Interlocked.Add(ref state.SentChars, answer.Length);
-                                try { library.Core.DramaSubmit(bookId, llm.Id, new DramaResult.Llm(answer)); } catch { }
-                                DramaSynthService.InvalidateCast(bookId);
-                                lock (returnedOutOfScope) returnedOutOfScope.Clear();
-                                onProgressUpdated();
-                            }
-                            else
-                            {
-                                string reason = lastErr ?? "模型未返回有效结果";
-                                state.LastError = reason;
-                                LastWorkerErrors[bookId] = reason;
-                                bool isCast = llm.Id.StartsWith("cast:", StringComparison.Ordinal);
-                                if (ct.IsCancellationRequested || CompanionClient.IsFatalModelError(lastException) || isCast)
-                                {
-                                    try { library.Core.DramaSubmit(bookId, llm.Id, new DramaResult.Returned()); } catch { }
-                                    try { state.Cts.Cancel(); } catch { }
-                                    break;
-                                }
-
-                                try { library.Core.DramaSubmit(bookId, llm.Id, new DramaResult.Failed(reason)); } catch { }
-                                onProgressUpdated();
-                            }
-                        }
-                        catch (OperationCanceledException)
-                        {
-                            try { library.Core.DramaSubmit(bookId, llm.Id, new DramaResult.Returned()); } catch { }
-                            throw;
-                        }
-                        finally
-                        {
-                            Interlocked.Decrement(ref inFlight);
-                        }
-                    }
-                    else
-                    {
-                        string tid = task switch
-                        {
-                            DramaTask.Tts t => t.Id,
-                            DramaTask.Sfx s => s.Id,
-                            DramaTask.DesignVoice d => d.Id,
-                            _ => "",
-                        };
-                        if (!string.IsNullOrEmpty(tid))
-                        {
-                            try { library.Core.DramaSubmit(bookId, tid, new DramaResult.Returned()); } catch { }
-                        }
-                        if (Volatile.Read(ref inFlight) > 0)
-                        {
-                            await Task.Delay(1500, ct);
-                            continue;
-                        }
-                        break;
-                    }
-                }
-            }
-
-            try
-            {
-                var workers = Enumerable.Range(0, Parallelism).Select(_ => RunSlotAsync()).ToArray();
-                await Task.WhenAll(workers);
-            }
-            catch (OperationCanceledException) { }
-            catch (Exception ex)
-            {
-                string errText = UserErrorFormatter.Format(ex, "角色识别失败，请稍后重试");
-                state.LastError = errText;
-                LastWorkerErrors[bookId] = errText;
-            }
-            finally
-            {
-                ActiveDramaWorkers.TryRemove(bookId, out _);
-                DramaSynthService.UpdateDramaCaps(library, bookId, lang, null, ttsActive: DramaSynthService.IsPreRendering(bookId), allowLlm: false);
-                state.Cts.Dispose();
-                onProgressUpdated();
-            }
-        }, ct);
-    }
-
-    internal static bool TaskMatchesSection(string taskId, string bookId, uint targetSection)
-    {
-        if (string.IsNullOrEmpty(taskId)) return false;
-        string[] parts = taskId.Split(':');
-        if (parts.Length < 3) return false;
-        string kind = parts[0];
-        if (kind is not ("unquoted" or "attr" or "verify" or "direct"))
-            return false;
-
-        string prefix = $"{kind}:{bookId}:";
-        if (taskId.StartsWith(prefix, StringComparison.Ordinal))
-        {
-            string rest = taskId[prefix.Length..];
-            int colon = rest.IndexOf(':');
-            string secPart = colon >= 0 ? rest[..colon] : rest;
-            return uint.TryParse(secPart, out uint s) && s == targetSection;
-        }
-        return uint.TryParse(parts[2], out uint sec) && sec == targetSection;
-    }
-
-    private static Color ParseHexColor(string? hex, Color fallback)
-    {
-        if (string.IsNullOrWhiteSpace(hex)) return fallback;
-        string s = hex.Trim().TrimStart('#');
-        if (s.Length == 6 &&
-            byte.TryParse(s[0..2], System.Globalization.NumberStyles.HexNumber, null, out byte r) &&
-            byte.TryParse(s[2..4], System.Globalization.NumberStyles.HexNumber, null, out byte g) &&
-            byte.TryParse(s[4..6], System.Globalization.NumberStyles.HexNumber, null, out byte b))
-        {
-            return Color.FromArgb(255, r, g, b);
-        }
-        return fallback;
-    }
-
-    private static Border MakeDramaAvatar(string? text, Color color, double size = 26)
-    {
-        string glyph = string.IsNullOrWhiteSpace(text) ? "?" : text.Trim();
-        return L10n.Skip(new Border
-        {
-            Width = size,
-            Height = size,
-            CornerRadius = new CornerRadius(size / 2.0),
-            Background = ThemeHelper.Brush(Color.FromArgb(44, color.R, color.G, color.B)),
-            VerticalAlignment = VerticalAlignment.Center,
-            Child = new TextBlock
-            {
-                Text = glyph,
-                FontSize = Math.Round(size * 0.44, 1),
-                FontWeight = FontWeights.SemiBold,
-                Foreground = ThemeHelper.Brush(color),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-            },
-        });
-    }
-
-    private static string SliceScalarRange(string sentence, uint start, uint end)
-    {
-        var runes = sentence.EnumerateRunes().ToArray();
-        int a = Math.Clamp((int)start, 0, runes.Length);
-        int b = Math.Clamp((int)Math.Max(end, start), a, runes.Length);
-        if (b <= a) return "";
-        var sb = new System.Text.StringBuilder(b - a);
-        for (int i = a; i < b; i++) sb.Append(runes[i].ToString());
-        return sb.ToString().Trim();
-    }
-
-    internal static string FindCharacterSampleLine(LibraryService library, string bookId, string roleName, string language)
-    {
-        try
-        {
-            uint startSec = library.GetProgress(bookId)?.Position.Section ?? 0;
-            uint totalSecs = 1;
-            try { totalSecs = Math.Max(1u, (uint)library.GetBookDetail(bookId).Sections.Length); } catch { }
-
-            // Check current section first, then nearby earlier/later sections (1:1 CastView.swift:295-307)
-            var candidates = new List<uint> { startSec };
-            for (uint d = 1; d <= 6; d++)
-            {
-                if (startSec >= d) candidates.Add(startSec - d);
-                if (startSec + d < totalSecs) candidates.Add(startSec + d);
-            }
-
-            foreach (uint sec in candidates)
-            {
-                try
-                {
-                    var bubbles = library.Core.SectionBubbles(bookId, sec);
-                    var sentences = library.Core.Sentences(bookId, sec);
-                    foreach (var ln in bubbles)
-                    {
-                        if (ln.First != ln.Last || ln.Who is null) continue;
-                        bool matches = ln.Who == roleName
-                                       || ln.Who.EndsWith(roleName, StringComparison.Ordinal)
-                                       || roleName.EndsWith(ln.Who, StringComparison.Ordinal);
-                        if (!matches || ln.First >= sentences.Length) continue;
-                        string quote = SliceScalarRange(sentences[ln.First], ln.Start, ln.End).TrimStart('—', '―', '–', '-').Trim();
-                        if (quote.Length >= 2) return quote;
-                    }
-                }
-                catch { }
-
-                try
-                {
-                    var script = library.Core.SectionScript(bookId, sec);
-                    var sentences = library.Core.Sentences(bookId, sec);
-                    foreach (var ln in script.Lines)
-                    {
-                        if (ln.First != ln.Last || ln.Who is null) continue;
-                        bool matches = ln.Who == roleName
-                                       || ln.Who.EndsWith(roleName, StringComparison.Ordinal)
-                                       || roleName.EndsWith(ln.Who, StringComparison.Ordinal);
-                        if (!matches || ln.First >= sentences.Length) continue;
-                        string quote = SliceScalarRange(sentences[ln.First], ln.Start, ln.End);
-                        if (quote.Length >= 2) return quote;
-                    }
-                }
-                catch { }
-
-                try
-                {
-                    var sentences = library.Core.Sentences(bookId, sec);
-                    for (uint si = 0; si < (uint)sentences.Length && si < 80; si++)
-                    {
-                        var segs = library.Core.RoleSentenceSegments(bookId, sec, si);
-                        var hit = segs.FirstOrDefault(sg => sg.Role == roleName && sg.Text.Trim().Length >= 2);
-                        if (hit is not null)
-                            return CardVoiceEngine.PlainSpokenText(hit.Text).Trim('“', '”', '「', '」', '"', ' ');
-                    }
-                }
-                catch { }
-            }
-        }
-        catch { }
-
-        return language.StartsWith("en", StringComparison.OrdinalIgnoreCase)
-            ? $"Hello, I am {roleName}."
-            : $"我是{roleName}。";
-    }
-
-    // ---------- 3. Searchable PeoplePicker (1:1 DramaViews.swift PeoplePicker: 340px CreateFluentDialog) ----------
-
-    public static async Task<UserChoice?> ShowPeoplePickerDialogAsync(
-        XamlRoot xamlRoot, LibraryService library, string bookId, uint currentSection, string title = "选择说话人", bool includeGroup = true)
-    {
-        bool dark = ThemeHelper.IsDark(xamlRoot.Content is FrameworkElement fe ? fe.ActualTheme : ElementTheme.Light);
+        bool dark = ThemeHelper.IsDark(library.Prefs.ToElementTheme());
         var p = ThemeHelper.Palette(dark);
-        var useTint = library.Prefs.Tint;
-        var tint = ThemeHelper.TintColors(useTint, dark);
+        CastCharacter[] allChars;
+        try { allChars = library.Core.CastCharacters(bookId, section); }
+        catch { allChars = []; }
 
-        CastPick[] everyone = await Task.Run(() =>
-        {
-            try { return library.Core.DramaEveryone(bookId, currentSection); }
-            catch { return Array.Empty<CastPick>(); }
-        });
-
-        UserChoice? picked = null;
-        ContentDialog? dlgRef = null;
-
-        var outer = new StackPanel { Spacing = 10, Padding = new Thickness(16, 15, 16, 15) };
-        outer.Children.Add(YYChrome.MakeDialogHeader(title, null, () => dlgRef?.Hide(), dark));
-
-        var searchRow = new Grid { ColumnSpacing = 6 };
-        searchRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        searchRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var searchIcon = YYIcons.Make("search", 13, ThemeHelper.Brush(p.T3));
-        searchIcon.VerticalAlignment = VerticalAlignment.Center;
-        searchRow.Children.Add(searchIcon);
+        CastLinePick? result = null;
+        ContentDialog? dlg = null;
 
         var searchBox = new TextBox
         {
-            PlaceholderText = L10n.T("搜索人物或输入新名字后回车…"),
-            BorderThickness = new Thickness(0),
-            Background = new SolidColorBrush(Colors.Transparent),
-            FontSize = 13,
-            Padding = new Thickness(2, 4, 4, 4),
-            VerticalAlignment = VerticalAlignment.Center,
+            PlaceholderText = L10n.T("搜索角色名，或直接输入新名字"),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
         };
-        YYChrome.StripTextBoxChrome(searchBox);
-        Grid.SetColumn(searchBox, 1);
-        searchRow.Children.Add(searchBox);
-
-        outer.Children.Add(new Border
+        var genderSeg = new ComboBox
         {
-            Height = 34,
-            CornerRadius = new CornerRadius(9),
-            Background = ThemeHelper.Brush(p.Inset),
-            Padding = new Thickness(10, 0, 8, 0),
-            Child = searchRow,
-        });
-
-        var listHost = new StackPanel { Spacing = 2 };
-
-        Button MakePickRow(UIElement leading, string labelText, Color fg, bool bold, Action onSelect)
+            ItemsSource = new[] { L10n.T("性别：未知"), L10n.T("男"), L10n.T("女") },
+            SelectedIndex = 0,
+            MinWidth = 104,
+        };
+        var createBtn = new Button
         {
-            var g = new Grid { ColumnSpacing = 10 };
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            g.Children.Add(leading);
-            var tb = L10n.Skip(new TextBlock
-            {
-                Text = labelText,
-                FontSize = 12.5,
-                FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal,
-                Foreground = ThemeHelper.Brush(fg),
-                VerticalAlignment = VerticalAlignment.Center,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-            });
-            Grid.SetColumn(tb, 1);
-            g.Children.Add(tb);
+            Style = (Style)Application.Current.Resources["YYFluentAccentButtonStyle"],
+            Content = L10n.T("新建"),
+            Visibility = Visibility.Collapsed,
+        };
+        var createRow = new Grid { ColumnSpacing = 8, Visibility = Visibility.Collapsed };
+        createRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        createRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(genderSeg, 0);
+        Grid.SetColumn(createBtn, 1);
+        createRow.Children.Add(genderSeg);
+        createRow.Children.Add(createBtn);
 
-            var btn = new Button
-            {
-                Content = g,
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                Background = new SolidColorBrush(Colors.Transparent),
-                BorderThickness = new Thickness(0),
-                CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(8, 6, 8, 6),
-                UseSystemFocusVisuals = false,
-            };
-            btn.PointerEntered += (_, _) => btn.Background = ThemeHelper.Brush(p.Inset);
-            btn.PointerExited += (_, _) => btn.Background = new SolidColorBrush(Colors.Transparent);
-            btn.Click += (_, _) => onSelect();
-            return btn;
-        }
+        var listHost = new StackPanel { Spacing = 4 };
+        var scroller = new ScrollViewer { MaxHeight = 280, Content = listHost };
 
-        void Rebuild(string q)
+        void Rebuild()
         {
             listHost.Children.Clear();
-            string filter = q.Trim();
+            string q = searchBox.Text.Trim();
+            createRow.Visibility = string.IsNullOrEmpty(q) ? Visibility.Collapsed : Visibility.Visible;
+            createBtn.Visibility = string.IsNullOrEmpty(q) ? Visibility.Collapsed : Visibility.Visible;
+            createBtn.Content = L10n.T("新建") + $"「{q}」";
 
-            if (!string.IsNullOrEmpty(filter) && !everyone.Any(c => string.Equals(c.Name, filter, StringComparison.OrdinalIgnoreCase)))
+            var matches = string.IsNullOrEmpty(q)
+                ? allChars
+                : allChars.Where(c =>
+                    c.Name.Contains(q, StringComparison.OrdinalIgnoreCase)
+                    || c.Aliases.Any(a => a.Contains(q, StringComparison.OrdinalIgnoreCase))).ToArray();
+
+            foreach (var ch in matches)
             {
-                var plusCircle = new Border
+                string cid = ch.Id;
+                var rowBtn = new Button
                 {
-                    Width = 26,
-                    Height = 26,
-                    CornerRadius = new CornerRadius(13),
-                    Background = ThemeHelper.Brush(tint.Soft),
-                    Child = YYIcons.Make("plus", 11, ThemeHelper.Brush(tint.Accent)),
-                };
-                listHost.Children.Add(MakePickRow(plusCircle, $"{L10n.T("新的人物")}「{filter}」", tint.Accent, true, () =>
-                {
-                    picked = new UserChoice.Person(filter);
-                    dlgRef?.Hide();
-                }));
-            }
-
-            var matches = everyone.Where(c =>
-                string.IsNullOrEmpty(filter) ||
-                c.Name.Contains(filter, StringComparison.OrdinalIgnoreCase)).Take(48);
-
-            foreach (var person in matches)
-            {
-                string nm = person.Name;
-                Color avColor = ParseHexColor(person.Color, tint.Accent);
-                listHost.Children.Add(MakePickRow(MakeDramaAvatar(person.Avatar, avColor, 26), nm, p.T1, true, () =>
-                {
-                    picked = new UserChoice.Person(nm);
-                    dlgRef?.Hide();
-                }));
-            }
-
-            if (includeGroup && (string.IsNullOrEmpty(filter) || "众人".Contains(filter)))
-            {
-                var grpCircle = new Border
-                {
-                    Width = 26,
-                    Height = 26,
-                    CornerRadius = new CornerRadius(13),
-                    Background = ThemeHelper.Brush(p.Inset),
-                    Child = YYIcons.Make("people", 12, ThemeHelper.Brush(p.T2)),
-                };
-                listHost.Children.Add(MakePickRow(grpCircle, L10n.T("众人（齐声）"), p.T2, false, () =>
-                {
-                    picked = new UserChoice.Group("众人");
-                    dlgRef?.Hide();
-                }));
-            }
-        }
-
-        searchBox.TextChanged += (_, _) => Rebuild(searchBox.Text);
-        searchBox.KeyDown += (_, e) =>
-        {
-            if (e.Key == VirtualKey.Enter && !string.IsNullOrWhiteSpace(searchBox.Text))
-            {
-                string q = searchBox.Text.Trim();
-                var hit = everyone.FirstOrDefault(c => c.Name.Contains(q, StringComparison.OrdinalIgnoreCase));
-                picked = new UserChoice.Person(hit?.Name ?? q);
-                dlgRef?.Hide();
-                e.Handled = true;
-            }
-        };
-        Rebuild("");
-
-        outer.Children.Add(new Border
-        {
-            CornerRadius = new CornerRadius(12),
-            Background = ThemeHelper.Brush(p.Card),
-            BorderBrush = ThemeHelper.Brush(p.Line),
-            BorderThickness = new Thickness(0.75),
-            Padding = new Thickness(6, 4, 6, 4),
-            Child = new ScrollViewer { MaxHeight = 320, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = listHost },
-        });
-
-        L10n.ApplyTree(outer);
-        dlgRef = YYChrome.CreateFluentDialog(xamlRoot, dark, 340, outer, maxHeight: 480, tint: useTint);
-        dlgRef.Opened += (_, _) => searchBox.Focus(FocusState.Programmatic);
-        await dlgRef.ShowSafeAsync(useTint);
-        return picked;
-    }
-
-    // ---------- 4. Active-Learning Unsure Speaker Review (1:1 DramaViews.swift UnsureView: 400px CreateFluentDialog) ----------
-
-    public static async Task ShowUnsureSpeakerReviewAsync(
-        XamlRoot xamlRoot, LibraryService library, string bookId, uint currentSection, Action onChanged)
-    {
-        bool dark = ThemeHelper.IsDark(xamlRoot.Content is FrameworkElement fe ? fe.ActualTheme : ElementTheme.Light);
-        var p = ThemeHelper.Palette(dark);
-        var useTint = library.Prefs.Tint;
-        var tint = ThemeHelper.TintColors(useTint, dark);
-        var serifFont = new FontFamily(YYFontFamily.Serif.WindowsFamily());
-
-        var (everyone, initialRaw) = await Task.Run(() =>
-        {
-            CastPick[] ev;
-            try { ev = library.Core.DramaEveryone(bookId, currentSection); } catch { ev = []; }
-            UnsureLine[] rw;
-            try { rw = library.Core.DramaReview(bookId, currentSection); } catch { rw = []; }
-            return (ev, rw);
-        });
-        var lookMap = everyone.GroupBy(x => x.Name).ToDictionary(g => g.Key, g => g.First());
-        UnsureLine[] cachedRaw = initialRaw;
-
-        int skipOffset = 0;
-        int resolvedCount = 0;
-        int settledTotal = 0;
-        (uint Sec, uint Sent, uint Start, string Name, uint Freed)? lastDecision = null;
-        UnsureLine? activeLine = null;
-        int rebuildGen = 0;
-
-        var outer = new StackPanel { Spacing = 10, Padding = new Thickness(18, 16, 18, 16) };
-        ContentDialog? dlgRef = null;
-        bool openPickerNext = false;
-
-        async Task RefreshReviewAndRebuildAsync()
-        {
-            int gen = ++rebuildGen;
-            var latest = await Task.Run(() =>
-            {
-                try { return library.Core.DramaReview(bookId, currentSection); }
-                catch { return Array.Empty<UnsureLine>(); }
-            });
-            if (gen != rebuildGen) return;
-            cachedRaw = latest;
-            RebuildCard();
-        }
-
-        void CommitChoice(UnsureLine cur, UserChoice choice, string displayLabel)
-        {
-            uint freed = cur.Frees;
-            activeLine = null;
-            _ = Task.Run(() =>
-            {
-                try { library.Core.DramaSetSpeaker(bookId, cur.Section, cur.Sentence, cur.Start, choice); }
-                catch { }
-            }).ContinueWith(_ =>
-            {
-                outer.DispatcherQueue?.TryEnqueue(() =>
-                {
-                    lastDecision = (cur.Section, cur.Sentence, cur.Start, displayLabel, freed);
-                    resolvedCount++;
-                    settledTotal += (int)Math.Max(1u, freed);
-                    DramaSynthService.InvalidateCast(bookId);
-                    onChanged();
-                    _ = RefreshReviewAndRebuildAsync();
-                });
-            }, TaskScheduler.Default);
-        }
-
-        void RebuildCard()
-        {
-            outer.Children.Clear();
-            activeLine = null;
-
-            outer.Children.Add(YYChrome.MakeDialogHeader("待确认的台词", null, () => dlgRef?.Hide(), dark));
-
-            var ordered = cachedRaw
-                .OrderByDescending(u => u.Section == currentSection)
-                .ThenByDescending(u => u.Frees)
-                .ToArray();
-
-            if (lastDecision is var (lSec, lSent, lStart, lName, lFreed))
-            {
-                var undoRow = new Grid { ColumnSpacing = 8 };
-                undoRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                undoRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-                var undoLeft = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
-                undoLeft.Children.Add(L10n.Skip(new TextBlock
-                {
-                    Text = $"✓ {lName}",
-                    FontSize = 12,
-                    FontWeight = FontWeights.SemiBold,
-                    Foreground = ThemeHelper.Brush(tint.Accent),
-                }));
-                if (lFreed > 1)
-                {
-                    undoLeft.Children.Add(new TextBlock
-                    {
-                        Text = $"联动确认 {lFreed} 句",
-                        FontSize = 11,
-                        Foreground = ThemeHelper.Brush(p.T3),
-                        VerticalAlignment = VerticalAlignment.Center,
-                    });
-                }
-                undoRow.Children.Add(undoLeft);
-
-                var undoBtn = YYChrome.MakeDialogButton("撤销", () =>
-                {
-                    lastDecision = null;
-                    resolvedCount = Math.Max(0, resolvedCount - 1);
-                    settledTotal = Math.Max(0, settledTotal - (int)Math.Max(1u, lFreed));
-                    _ = Task.Run(() =>
-                    {
-                        try { library.Core.DramaClearSpeaker(bookId, lSec, lSent, lStart); } catch { }
-                    }).ContinueWith(_ =>
-                    {
-                        outer.DispatcherQueue?.TryEnqueue(() =>
-                        {
-                            DramaSynthService.InvalidateCast(bookId);
-                            onChanged();
-                            _ = RefreshReviewAndRebuildAsync();
-                        });
-                    }, TaskScheduler.Default);
-                }, dark, useTint, kind: "secondary", height: 24, horizontalPadding: 10);
-                Grid.SetColumn(undoBtn, 1);
-                undoRow.Children.Add(undoBtn);
-
-                outer.Children.Add(new Border
-                {
-                    CornerRadius = new CornerRadius(10),
-                    Background = ThemeHelper.Brush(p.Card),
-                    BorderBrush = ThemeHelper.Brush(p.Line),
-                    BorderThickness = new Thickness(0.75),
-                    Padding = new Thickness(12, 7, 10, 7),
-                    Child = undoRow,
-                });
-            }
-
-            if (ordered.Length == 0 || skipOffset >= ordered.Length)
-            {
-                var doneStack = new StackPanel { Spacing = 6, HorizontalAlignment = HorizontalAlignment.Center, Padding = new Thickness(12, 20, 12, 20) };
-                var checkIcon = YYIcons.Make("checkmark", 22, ThemeHelper.Brush(tint.Accent));
-                checkIcon.HorizontalAlignment = HorizontalAlignment.Center;
-                doneStack.Children.Add(checkIcon);
-                doneStack.Children.Add(new TextBlock
-                {
-                    Text = L10n.T("当前进度内的台词已全部识别"),
-                    FontSize = 13.5,
-                    FontWeight = FontWeights.SemiBold,
-                    Foreground = ThemeHelper.Brush(p.T1),
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                });
-                if (resolvedCount > 0)
-                {
-                    doneStack.Children.Add(new TextBlock
-                    {
-                        Text = $"已确认 {resolvedCount} 处，联动识别 {settledTotal} 句",
-                        FontSize = 11,
-                        Foreground = ThemeHelper.Brush(p.T3),
-                        HorizontalAlignment = HorizontalAlignment.Center,
-                    });
-                }
-                outer.Children.Add(new Border
-                {
-                    CornerRadius = new CornerRadius(14),
-                    Background = ThemeHelper.Brush(p.Card),
-                    BorderBrush = ThemeHelper.Brush(p.Line),
-                    BorderThickness = new Thickness(0.75),
-                    Child = doneStack,
-                });
-                L10n.ApplyTree(outer);
-                return;
-            }
-
-            var cur = ordered[skipOffset];
-            activeLine = cur;
-
-            var cardBody = new StackPanel { Spacing = 0 };
-
-            // Top location + present characters line
-            var whereParts = new List<string> { $"第 {cur.Section + 1} 章" };
-            if (!string.IsNullOrWhiteSpace(cur.Place)) whereParts.Add(cur.Place);
-            if (cur.Present is { Length: > 0 }) whereParts.Add("在场 " + string.Join(" ", cur.Present.Take(5)));
-            whereParts.Add($"待确认 {ordered.Length - skipOffset}");
-            cardBody.Children.Add(L10n.Skip(new TextBlock
-            {
-                Text = string.Join(" · ", whereParts),
-                FontSize = 10.5,
-                Foreground = ThemeHelper.Brush(p.T3),
-                MaxLines = 1,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                Margin = new Thickness(14, 11, 14, 0),
-            }));
-
-            // Scene context with highlighted target quote (1:1 UnsureView.context)
-            var ctxBlock = L10n.Skip(new TextBlock
-            {
-                FontFamily = serifFont,
-                FontSize = 13.5,
-                LineHeight = 23,
-                TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(14, 8, 14, 12),
-            });
-            var ctxArr = cur.Context ?? [];
-            int relAt = (int)cur.Sentence - (int)cur.ContextFirst;
-            if (ctxArr.Length > 0)
-            {
-                for (int i = 0; i < ctxArr.Length; i++)
-                {
-                    string s = ctxArr[i];
-                    if (i == relAt && !string.IsNullOrEmpty(cur.Text) && s.IndexOf(cur.Text, StringComparison.Ordinal) is int hitIdx && hitIdx >= 0)
-                    {
-                        if (hitIdx > 0)
-                            ctxBlock.Inlines.Add(new Run { Text = s[..hitIdx], Foreground = ThemeHelper.Brush(p.T3) });
-                        ctxBlock.Inlines.Add(new Run
-                        {
-                            Text = cur.Text,
-                            FontWeight = FontWeights.SemiBold,
-                            Foreground = ThemeHelper.Brush(p.T1),
-                        });
-                        int afterPos = hitIdx + cur.Text.Length;
-                        if (afterPos < s.Length)
-                            ctxBlock.Inlines.Add(new Run { Text = s[afterPos..], Foreground = ThemeHelper.Brush(p.T3) });
-                    }
-                    else
-                    {
-                        ctxBlock.Inlines.Add(new Run { Text = s, Foreground = ThemeHelper.Brush(p.T3) });
-                    }
-                }
-            }
-            else
-            {
-                ctxBlock.Inlines.Add(new Run { Text = cur.Text, FontWeight = FontWeights.SemiBold, Foreground = ThemeHelper.Brush(p.T1) });
-            }
-            cardBody.Children.Add(ctxBlock);
-            cardBody.Children.Add(new Border { Height = 0.5, Background = ThemeHelper.Brush(p.Line) });
-
-            var pickZone = new StackPanel { Spacing = 6, Padding = new Thickness(12, 10, 12, 12) };
-            pickZone.Children.Add(new TextBlock
-            {
-                Text = L10n.T("选择这句话的说话人"),
-                FontSize = 11,
-                Foreground = ThemeHelper.Brush(p.T3),
-                Margin = new Thickness(2, 0, 0, 2),
-            });
-
-            string[] candNames = (cur.Names is { Length: > 0 } ? cur.Names : cur.Present) ?? [];
-            for (int i = 0; i < Math.Min(candNames.Length, 3); i++)
-            {
-                string cand = candNames[i];
-                bool topPick = i == 0;
-                lookMap.TryGetValue(cand, out var look);
-                Color avColor = ParseHexColor(look?.Color, tint.Accent);
-                string avGlyph = look?.Avatar ?? (cand.Length > 0 ? cand[^1].ToString() : "?");
-                string reason = i == 0 ? "最可能" : ((cur.Present?.Contains(cand) == true) ? "在场" : "也可能");
-
-                var rowG = new Grid { ColumnSpacing = 9 };
-                rowG.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                rowG.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                rowG.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                rowG.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-                rowG.Children.Add(MakeDramaAvatar(avGlyph, avColor, 24));
-                var nmTb = L10n.Skip(new TextBlock
-                {
-                    Text = cand,
-                    FontSize = 12.5,
-                    FontWeight = FontWeights.SemiBold,
-                    Foreground = ThemeHelper.Brush(p.T1),
-                    VerticalAlignment = VerticalAlignment.Center,
-                });
-                Grid.SetColumn(nmTb, 1);
-                rowG.Children.Add(nmTb);
-
-                var rsnTb = new TextBlock
-                {
-                    Text = L10n.T(reason),
-                    FontSize = 10.5,
-                    Foreground = ThemeHelper.Brush(p.T3),
-                    VerticalAlignment = VerticalAlignment.Center,
-                };
-                Grid.SetColumn(rsnTb, 2);
-                rowG.Children.Add(rsnTb);
-
-                var keycap = YYChrome.MakeKeycap($"{i + 1}", dark);
-                Grid.SetColumn(keycap, 3);
-                rowG.Children.Add(keycap);
-
-                var candBtn = new Button
-                {
-                    Content = rowG,
+                    Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
                     HorizontalAlignment = HorizontalAlignment.Stretch,
                     HorizontalContentAlignment = HorizontalAlignment.Stretch,
                     Padding = new Thickness(10, 7, 10, 7),
-                    CornerRadius = new CornerRadius(10),
-                    Background = ThemeHelper.Brush(topPick ? tint.Soft : p.Bg),
-                    BorderBrush = ThemeHelper.Brush(topPick ? tint.Edge : p.Line),
-                    BorderThickness = new Thickness(0.75),
-                    UseSystemFocusVisuals = false,
+                    Content = new Grid
+                    {
+                        ColumnDefinitions =
+                        {
+                            new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) },
+                            new ColumnDefinition { Width = GridLength.Auto },
+                        },
+                        Children =
+                        {
+                            new TextBlock { Text = ch.Name, FontSize = 13, Foreground = ThemeHelper.Brush(p.T1), VerticalAlignment = VerticalAlignment.Center },
+                        },
+                    },
                 };
-                candBtn.Click += (_, _) => CommitChoice(cur, new UserChoice.Person(cand), cand);
-                pickZone.Children.Add(candBtn);
-            }
-
-            var subActions = new Grid { ColumnSpacing = 6, Margin = new Thickness(0, 4, 0, 0) };
-            subActions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            subActions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            subActions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            subActions.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            subActions.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-            var otherBtn = YYChrome.MakeDialogButton("其他角色", () => { openPickerNext = true; dlgRef?.Hide(); }, dark, useTint, kind: "secondary", height: 26, horizontalPadding: 11, opens: true);
-            var notSpeechBtn = YYChrome.MakeDialogButton("不是台词", () => CommitChoice(cur, new UserChoice.NotSpeech(), "不是台词"), dark, useTint, kind: "secondary", height: 26, horizontalPadding: 11);
-            var grpBtn = YYChrome.MakeDialogButton("众人", () => CommitChoice(cur, new UserChoice.Group("众人"), "众人"), dark, useTint, kind: "secondary", height: 26, horizontalPadding: 11);
-            Grid.SetColumn(notSpeechBtn, 1);
-            Grid.SetColumn(grpBtn, 2);
-
-            var skipBtn = new Button
-            {
-                Content = L10n.T("跳过 →"),
-                Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
-                Foreground = ThemeHelper.Brush(p.T3),
-                FontSize = 11,
-                HorizontalAlignment = HorizontalAlignment.Right,
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-            skipBtn.Click += (_, _) =>
-            {
-                lastDecision = null;
-                skipOffset = ordered.Length > 0 ? (skipOffset + 1) % ordered.Length : 0;
-                RebuildCard();
-            };
-            Grid.SetColumn(skipBtn, 4);
-
-            subActions.Children.Add(otherBtn);
-            subActions.Children.Add(notSpeechBtn);
-            subActions.Children.Add(grpBtn);
-            subActions.Children.Add(skipBtn);
-            pickZone.Children.Add(subActions);
-            cardBody.Children.Add(pickZone);
-
-            outer.Children.Add(new Border
-            {
-                CornerRadius = new CornerRadius(14),
-                Background = ThemeHelper.Brush(p.Card),
-                BorderBrush = ThemeHelper.Brush(p.Line),
-                BorderThickness = new Thickness(0.75),
-                Child = cardBody,
-            });
-
-            if (cur.Frees > 1)
-            {
-                outer.Children.Add(new TextBlock
+                var countTb = new TextBlock { Text = $"{ch.LinesSoFar} 句", FontSize = 11.5, Foreground = ThemeHelper.Brush(p.T3), VerticalAlignment = VerticalAlignment.Center };
+                Grid.SetColumn(countTb, 1);
+                ((Grid)rowBtn.Content).Children.Add(countTb);
+                rowBtn.Click += (_, _) =>
                 {
-                    Text = $"确认此句后，后续 {cur.Frees} 句也将自动归属。",
-                    FontSize = 10.5,
-                    Foreground = ThemeHelper.Brush(p.T3),
-                    Margin = new Thickness(2, 0, 0, 0),
-                });
+                    result = new CastLinePick.Character(cid);
+                    dlg?.Hide();
+                };
+                listHost.Children.Add(rowBtn);
             }
-
-            L10n.ApplyTree(outer);
         }
 
-        while (true)
+        createBtn.Click += (_, _) =>
         {
-            openPickerNext = false;
-            RebuildCard();
-
-            dlgRef = YYChrome.CreateFluentDialog(xamlRoot, dark, 400, outer, maxHeight: 640, tint: useTint);
-            dlgRef.PreviewKeyDown += (_, e) =>
+            string q = searchBox.Text.Trim();
+            if (string.IsNullOrEmpty(q)) return;
+            CharacterGender g = genderSeg.SelectedIndex switch
             {
-                if (activeLine is null) return;
-                bool ctrl = (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control) & Windows.UI.Core.CoreVirtualKeyStates.Down) != 0;
-                bool alt = (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu) & Windows.UI.Core.CoreVirtualKeyStates.Down) != 0;
-                if (ctrl || alt) return;
-                string[] names = (activeLine.Names is { Length: > 0 } ? activeLine.Names : activeLine.Present) ?? [];
-                int idx = e.Key switch
-                {
-                    VirtualKey.Number1 or VirtualKey.NumberPad1 => 0,
-                    VirtualKey.Number2 or VirtualKey.NumberPad2 => 1,
-                    VirtualKey.Number3 or VirtualKey.NumberPad3 => 2,
-                    _ => -1,
-                };
-                if (idx >= 0 && idx < names.Length)
-                {
-                    e.Handled = true;
-                    CommitChoice(activeLine, new UserChoice.Person(names[idx]), names[idx]);
-                }
+                1 => CharacterGender.M,
+                2 => CharacterGender.F,
+                _ => CharacterGender.Unknown,
             };
-            await dlgRef.ShowSafeAsync(useTint);
-            if (outer.Parent is Border b) b.Child = null;
+            result = new CastLinePick.NewCharacter(q, g);
+            dlg?.Hide();
+        };
+        searchBox.TextChanged += (_, _) => Rebuild();
+        Rebuild();
 
-            if (openPickerNext && activeLine is not null)
-            {
-                var targetLine = activeLine;
-                var chosen = await ShowPeoplePickerDialogAsync(xamlRoot, library, bookId, currentSection, "角色台词");
-                if (chosen is not null)
-                {
-                    string lbl = chosen switch
-                    {
-                        UserChoice.Person pr => pr.Name,
-                        UserChoice.Group gr => gr.Name,
-                        _ => "不是台词",
-                    };
-                    try { await Task.Run(() => library.Core.DramaSetSpeaker(bookId, targetLine.Section, targetLine.Sentence, targetLine.Start, chosen)); }
-                    catch { }
-                    lastDecision = (targetLine.Section, targetLine.Sentence, targetLine.Start, lbl, targetLine.Frees);
-                    resolvedCount++;
-                    settledTotal += (int)Math.Max(1u, targetLine.Frees);
-                    DramaSynthService.InvalidateCast(bookId);
-                    onChanged();
-                    cachedRaw = await Task.Run(() =>
-                    {
-                        try { return library.Core.DramaReview(bookId, currentSection); }
-                        catch { return Array.Empty<UnsureLine>(); }
-                    });
-                }
-                continue;
-            }
-            break;
-        }
+        var root = new StackPanel { Spacing = 10, Width = 340 };
+        root.Children.Add(YYChrome.MakeDialogHeader("指定说话人", null, () => dlg?.Hide(), dark));
+        root.Children.Add(searchBox);
+        root.Children.Add(createRow);
+        root.Children.Add(scroller);
+
+        dlg = YYChrome.CreateFluentDialog(xamlRoot, dark, root, maxWidth: 380, tint: library.Prefs.Tint);
+        await dlg.ShowAsync();
+        return result;
     }
 
-    // ---------- 5. Role Detail Sheet (1:1 CastView.swift RoleView: 380px CreateFluentDialog, real book lines & debounced sliders) ----------
-
-    public static async Task ShowRoleDetailDialogAsync(
-        Window ownerWindow, XamlRoot xamlRoot, LibraryService library, string bookId, string roleName,
-        Func<string, string?, Action<string>, Task> openVoicePicker, Action onChanged)
+    public static async Task<string?> ShowMergeCharacterDialogAsync(
+        XamlRoot xamlRoot,
+        LibraryService library,
+        CastCharacter source,
+        IEnumerable<CastCharacter> candidates)
     {
-        bool dark = ThemeHelper.IsDark(xamlRoot.Content is FrameworkElement fe ? fe.ActualTheme : ElementTheme.Light);
+        bool dark = ThemeHelper.IsDark(library.Prefs.ToElementTheme());
         var p = ThemeHelper.Palette(dark);
-        var useTint = library.Prefs.Tint;
-        var tint = ThemeHelper.TintColors(useTint, dark);
-        var serifFont = new FontFamily(YYFontFamily.Serif.WindowsFamily());
+        string? targetId = null;
+        ContentDialog? dlg = null;
 
-        string bookLang = "zh-Hans";
-        try { bookLang = library.GetBookDetail(bookId).Summary.Language ?? "zh-Hans"; } catch { }
-
-        string currentRole = roleName;
-        var outer = new StackPanel { Spacing = 12, Padding = new Thickness(18, 16, 18, 16) };
-        string? pendingAction = null;
-        ContentDialog? roleDlg = null;
-
-        double curRate = 1.0;
-        double curPitch = 0.0;
-        bool curRight = false;
-        string? curVid = null;
-        bool dirtySliders = false;
-
-        var saveDebounce = new DispatcherTimer { Interval = System.TimeSpan.FromMilliseconds(220) };
-        void FlushRoleSave()
+        var listHost = new StackPanel { Spacing = 4 };
+        foreach (var dst in candidates)
         {
-            if (!dirtySliders) return;
-            dirtySliders = false;
-            try
+            string did = dst.Id;
+            var btn = new Button
             {
-                library.Core.SetBookRole(bookId, currentRole, new RoleVoice(curVid, curRate, curPitch, curRight));
-                DramaSynthService.InvalidateCast(bookId);
-                onChanged();
-            }
-            catch { }
-        }
-        saveDebounce.Tick += (_, _) =>
-        {
-            saveDebounce.Stop();
-            FlushRoleSave();
-        };
-
-        async Task PlayTunedRoleAuditionAsync(string sampleQuote)
-        {
-            string? sampleVoice = curVid;
-            if (string.IsNullOrEmpty(sampleVoice))
-            {
-                try { sampleVoice = DramaSynthService.NormalizeVoiceId(library.Core.DramaRoleVoices(bookId).FirstOrDefault(v => v.Name == currentRole)?.Voice); }
-                catch { }
-            }
-            if (string.IsNullOrEmpty(sampleVoice))
-                sampleVoice = DramaSynthService.NormalizeVoiceId(library.Prefs.GetVoiceForLanguage(bookLang));
-
-            if (Math.Abs(curPitch) < 0.05)
-            {
-                await AudioPlayer.PreviewVoiceAsync(library, sampleVoice, library.Prefs.SpeechRate * curRate, sampleQuote);
-                return;
-            }
-
-            // Pitch-tuned preview via YuyueCoreMethods.TuneSpeechPcm + PlayWavBytesOnceAsync
-            try
-            {
-                using var synthHelper = new AudioPlayer(library, sampleVoice);
-                synthHelper.SetBookContext(bookId, bookLang);
-                byte[]? baseWav = await synthHelper.SynthesizeClipForDramaAsync(sampleQuote, sampleQuote, sampleVoice, null, CancellationToken.None);
-                if (baseWav is { Length: > 44 })
-                {
-                    var (samples, sr) = AudioPlayer.DecodeWavPcm16Mono(baseWav);
-                    if (samples.Length > 0)
-                    {
-                        var tuned = YuyueCoreMethods.TuneSpeechPcm(samples, sr, (float)Math.Clamp(curRate, 0.5, 2.0), (float)curPitch);
-                        byte[] outBytes = new byte[tuned.Length * 2];
-                        System.Buffer.BlockCopy(tuned, 0, outBytes, 0, outBytes.Length);
-                        byte[] tunedWav = CloudVoiceService.WrapPcm16MonoInWav(outBytes, (int)sr);
-                        await PlayWavBytesOnceAsync(tunedWav, library.Prefs.SpeechRate);
-                        return;
-                    }
-                }
-            }
-            catch { }
-
-            await AudioPlayer.PreviewVoiceAsync(library, sampleVoice, library.Prefs.SpeechRate * curRate, sampleQuote);
-        }
-
-        int roleLoadGen = 0;
-
-        async Task RebuildRoleAsync()
-        {
-            int gen = ++roleLoadGen;
-            string roleSnap = currentRole;
-            var loaded = await Task.Run(() =>
-            {
-                string[] al;
-                CharacterGender gd;
-                RoleVoice? rv = null;
-                CastMember? cm = null;
-                bool dr = false;
-                try
-                {
-                    uint curSec = library.GetProgress(bookId)?.Position.Section ?? 0;
-                    al = library.Core.DramaNames(bookId, roleSnap);
-                    gd = library.Core.DramaGender(bookId, roleSnap);
-                    rv = library.Core.BookRoles(bookId).FirstOrDefault(r => r.Name == roleSnap)?.Voice;
-                    cm = library.Core.BookCast(bookId, curSec).FirstOrDefault(m => m.Name == roleSnap);
-                    dr = library.Core.DramaEnabled(bookId);
-                }
-                catch
-                {
-                    al = [roleSnap];
-                    gd = CharacterGender.Unknown;
-                }
-                if (al.Length == 0) al = [roleSnap];
-                string quote = FindCharacterSampleLine(library, bookId, roleSnap, bookLang);
-                var voices = AudioPlayer.GetAllVoiceOptions(library, bookId);
-                return (al, gd, rv, cm, dr, quote, voices);
-            });
-            if (gen != roleLoadGen) return;
-
-            outer.Children.Clear();
-            var (aliases, gender, curRoleVoice, castMember, dramaOn, sampleQuote, allV) = loaded;
-
-            curRate = curRoleVoice?.Rate ?? 1.0;
-            curPitch = curRoleVoice?.Pitch ?? 0.0;
-            curRight = curRoleVoice?.Right ?? false;
-            curVid = DramaSynthService.NormalizeVoiceId(curRoleVoice?.Voice);
-
-            Color avColor = ParseHexColor(castMember?.Color, tint.Accent);
-            string avGlyph = castMember?.Avatar ?? (currentRole.Length > 0 ? currentRole[^1].ToString() : "?");
-            string? lineCountSub = castMember is not null ? $"{castMember.LinesSoFar} 句" : null;
-
-            outer.Children.Add(YYChrome.MakeDialogHeader(currentRole, lineCountSub, () => roleDlg?.Hide(), dark, MakeDramaAvatar(avGlyph, avColor, 30)));
-
-            // 1. Names & Gender card (1:1 RoleNamesSection)
-            var namesCard = new StackPanel { Spacing = 8 };
-            namesCard.Children.Add(new TextBlock { Text = L10n.T("角色别名"), FontSize = 11, Foreground = ThemeHelper.Brush(p.T3) });
-
-            var chipsRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
-            for (int i = 0; i < aliases.Length; i++)
-            {
-                string al = aliases[i];
-                bool primary = i == 0;
-                var chipInner = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3 };
-                var mainBtn = L10n.Skip(new Button
-                {
-                    Content = al,
-                    Padding = new Thickness(7, 2, primary ? 7 : 3, 2),
-                    MinHeight = 22,
-                    Height = 22,
-                    FontSize = 11.5,
-                    Background = new SolidColorBrush(Colors.Transparent),
-                    BorderThickness = new Thickness(0),
-                    Foreground = ThemeHelper.Brush(primary ? tint.Accent : p.T1),
-                    FontWeight = primary ? FontWeights.SemiBold : FontWeights.Normal,
-                    UseSystemFocusVisuals = false,
-                });
-                mainBtn.Click += (_, _) =>
-                {
-                    if (!primary)
-                    {
-                        try
-                        {
-                            FlushRoleSave();
-                            library.Core.DramaEditCast(bookId, new CastEdit.Show(al));
-                            currentRole = al;
-                            DramaSynthService.InvalidateCast(bookId);
-                            onChanged();
-                            _ = RebuildRoleAsync();
-                        }
-                        catch { }
-                    }
-                };
-                chipInner.Children.Add(mainBtn);
-
-                if (!primary)
-                {
-                    var splitBtn = new Button
-                    {
-                        Content = "×",
-                        Padding = new Thickness(3, 0, 5, 0),
-                        MinHeight = 22,
-                        Height = 22,
-                        FontSize = 11,
-                        Foreground = ThemeHelper.Brush(p.T3),
-                        Background = new SolidColorBrush(Colors.Transparent),
-                        BorderThickness = new Thickness(0),
-                        UseSystemFocusVisuals = false,
-                    };
-                    splitBtn.Click += (_, _) =>
-                    {
-                        try
-                        {
-                            library.Core.DramaEditCast(bookId, new CastEdit.Split(al));
-                            DramaSynthService.InvalidateCast(bookId);
-                            onChanged();
-                            _ = RebuildRoleAsync();
-                        }
-                        catch { }
-                    };
-                    chipInner.Children.Add(splitBtn);
-                }
-
-                chipsRow.Children.Add(new Border
-                {
-                    CornerRadius = new CornerRadius(7),
-                    Background = ThemeHelper.Brush(primary ? tint.Soft : p.Bg),
-                    BorderBrush = ThemeHelper.Brush(primary ? tint.Edge : p.Line),
-                    BorderThickness = new Thickness(0.5),
-                    Child = chipInner,
-                });
-            }
-
-            var addAliasBtn = new Button
-            {
-                Content = "＋",
-                Height = 22,
-                MinHeight = 22,
-                Padding = new Thickness(8, 0, 8, 0),
-                CornerRadius = new CornerRadius(7),
-                Background = new SolidColorBrush(Colors.Transparent),
-                BorderBrush = ThemeHelper.Brush(p.Line),
-                BorderThickness = new Thickness(0.75),
-                Foreground = ThemeHelper.Brush(p.T2),
-                FontSize = 11.5,
-                UseSystemFocusVisuals = false,
-            };
-            addAliasBtn.Click += (_, _) => { pendingAction = "add-alias"; roleDlg?.Hide(); };
-            chipsRow.Children.Add(addAliasBtn);
-
-            namesCard.Children.Add(new ScrollViewer
-            {
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-                Content = chipsRow,
-            });
-
-            namesCard.Children.Add(new Border { Height = 0.5, Background = ThemeHelper.Brush(p.Line), Margin = new Thickness(0, 2, 0, 0) });
-
-            var genderGrid = new Grid();
-            genderGrid.Children.Add(new TextBlock { Text = L10n.T("角色性别"), FontSize = 12, Foreground = ThemeHelper.Brush(p.T1), VerticalAlignment = VerticalAlignment.Center });
-            string gActive = gender switch { CharacterGender.M => "m", CharacterGender.F => "f", _ => "u" };
-            var gSeg = YYChrome.MakeSegmentedBar(
-                [("m", L10n.T("男")), ("f", L10n.T("女")), ("u", L10n.T("未知"))],
-                gActive,
-                sel =>
-                {
-                    var nextG = sel switch { "m" => CharacterGender.M, "f" => CharacterGender.F, _ => CharacterGender.Unknown };
-                    try { library.Core.DramaEditCast(bookId, new CastEdit.SetGender(currentRole, nextG)); } catch { }
-                    DramaSynthService.InvalidateCast(bookId);
-                    onChanged();
-                    _ = RebuildRoleAsync();
-                },
-                dark,
-                fontSize: 11.5,
-                height: 27);
-            gSeg.HorizontalAlignment = HorizontalAlignment.Right;
-            genderGrid.Children.Add(gSeg);
-            namesCard.Children.Add(genderGrid);
-
-            outer.Children.Add(new Border
-            {
-                CornerRadius = new CornerRadius(12),
-                Background = ThemeHelper.Brush(p.Card),
-                BorderBrush = ThemeHelper.Brush(p.Line),
-                BorderThickness = new Thickness(0.75),
-                Padding = new Thickness(12, 10, 12, 10),
-                Child = namesCard,
-            });
-
-            // 2. Voice & Bubble Side card
-            string voiceDisplay = L10n.T(dramaOn ? "自动选角" : "跟随旁白");
-            if (!string.IsNullOrEmpty(curVid))
-            {
-                voiceDisplay = allV.FirstOrDefault(v => v.Id == curVid)?.Label.Split('（')[0].Trim('✦', '☁', ' ') ?? curVid;
-            }
-
-            var voiceCard = new StackPanel { Spacing = 8 };
-            var vRow = new Grid { ColumnSpacing = 6 };
-            vRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            vRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            vRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-            var vMeta = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
-            vMeta.Children.Add(new TextBlock { Text = L10n.T("声音"), FontSize = 12, FontWeight = FontWeights.Medium, Foreground = ThemeHelper.Brush(p.T1) });
-            vMeta.Children.Add(L10n.Skip(new TextBlock { Text = voiceDisplay, FontSize = 11, Foreground = ThemeHelper.Brush(string.IsNullOrEmpty(curVid) ? p.T3 : tint.Accent), TextTrimming = TextTrimming.CharacterEllipsis }));
-            vRow.Children.Add(vMeta);
-
-            var pickBtn = YYChrome.MakeDialogButton("换声音", () => { FlushRoleSave(); pendingAction = "pick"; roleDlg?.Hide(); }, dark, useTint, kind: "warm", height: 27, horizontalPadding: 11, opens: true);
-            var cloneBtn = YYChrome.MakeDialogButton("录声音", () => { FlushRoleSave(); pendingAction = "clone"; roleDlg?.Hide(); }, dark, useTint, kind: "secondary", height: 27, horizontalPadding: 11, opens: true);
-            Grid.SetColumn(pickBtn, 1);
-            Grid.SetColumn(cloneBtn, 2);
-            vRow.Children.Add(pickBtn);
-            vRow.Children.Add(cloneBtn);
-            voiceCard.Children.Add(vRow);
-
-            voiceCard.Children.Add(new Border { Height = 0.5, Background = ThemeHelper.Brush(p.Line) });
-
-            var sideRow = new Grid();
-            sideRow.Children.Add(new TextBlock { Text = L10n.T("气泡位置"), FontSize = 12, Foreground = ThemeHelper.Brush(p.T1), VerticalAlignment = VerticalAlignment.Center });
-            var sideSeg = YYChrome.MakeSegmentedBar(
-                [("left", L10n.T("左边")), ("right", L10n.T("右边"))],
-                curRight ? "right" : "left",
-                sel =>
-                {
-                    curRight = sel == "right";
-                    try
-                    {
-                        library.Core.SetBookRole(bookId, currentRole, new RoleVoice(curVid, curRate, curPitch, curRight));
-                        onChanged();
-                    }
-                    catch { }
-                    _ = RebuildRoleAsync();
-                },
-                dark,
-                fontSize: 11.5,
-                height: 27);
-            sideSeg.HorizontalAlignment = HorizontalAlignment.Right;
-            sideRow.Children.Add(sideSeg);
-            voiceCard.Children.Add(sideRow);
-
-            outer.Children.Add(new Border
-            {
-                CornerRadius = new CornerRadius(12),
-                Background = ThemeHelper.Brush(p.Card),
-                BorderBrush = ThemeHelper.Brush(p.Line),
-                BorderThickness = new Thickness(0.75),
-                Padding = new Thickness(12, 10, 12, 10),
-                Child = voiceCard,
-            });
-
-            // 3. Debounced Rate & Pitch card
-            var slidersCard = new StackPanel { Spacing = 10 };
-            var rateHeaderRow = new Grid();
-            var rateValLabel = new TextBlock { Text = $"{L10n.T("快慢")} {curRate:0.0}×", FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = ThemeHelper.Brush(p.T1) };
-            rateHeaderRow.Children.Add(rateValLabel);
-            rateHeaderRow.Children.Add(new TextBlock { Text = L10n.T("在全书速度上再快或慢一点"), FontSize = 10.5, Foreground = ThemeHelper.Brush(p.T3), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom });
-            slidersCard.Children.Add(rateHeaderRow);
-
-            var rateSlider = new Slider { Minimum = 0.7, Maximum = 1.4, StepFrequency = 0.05, Value = Math.Clamp(curRate, 0.7, 1.4) };
-            rateSlider.ValueChanged += (_, e) =>
-            {
-                double next = Math.Round(e.NewValue, 2);
-                if (Math.Abs(next - curRate) < 0.005) return;
-                curRate = next;
-                rateValLabel.Text = $"{L10n.T("快慢")} {curRate:0.0}×";
-                dirtySliders = true;
-                saveDebounce.Stop();
-                saveDebounce.Start();
-            };
-            slidersCard.Children.Add(rateSlider);
-
-            var pitchHeaderRow = new Grid();
-            string FormatPitch(double v) => Math.Abs(v) < 0.05 ? "0" : $"{v:+0.#;-0.#;0}";
-            var pitchValLabel = new TextBlock { Text = $"{L10n.T("高低")} {FormatPitch(curPitch)}", FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = ThemeHelper.Brush(p.T1) };
-            pitchHeaderRow.Children.Add(pitchValLabel);
-            pitchHeaderRow.Children.Add(new TextBlock { Text = L10n.T("声音高一点或低一点"), FontSize = 10.5, Foreground = ThemeHelper.Brush(p.T3), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom });
-            slidersCard.Children.Add(pitchHeaderRow);
-
-            var pitchSlider = new Slider { Minimum = -6.0, Maximum = 6.0, StepFrequency = 1.0, Value = Math.Clamp(curPitch, -6.0, 6.0) };
-            pitchSlider.ValueChanged += (_, e) =>
-            {
-                double next = Math.Round(e.NewValue);
-                if (Math.Abs(next - curPitch) < 0.05) return;
-                curPitch = next;
-                pitchValLabel.Text = $"{L10n.T("高低")} {FormatPitch(curPitch)}";
-                dirtySliders = true;
-                saveDebounce.Stop();
-                saveDebounce.Start();
-            };
-            slidersCard.Children.Add(pitchSlider);
-
-            outer.Children.Add(new Border
-            {
-                CornerRadius = new CornerRadius(12),
-                Background = ThemeHelper.Brush(p.Card),
-                BorderBrush = ThemeHelper.Brush(p.Line),
-                BorderThickness = new Thickness(0.75),
-                Padding = new Thickness(12, 10, 12, 10),
-                Child = slidersCard,
-            });
-
-            // 4. Real character line audition card (1:1 RoleView:387-401)
-            var audGrid = new Grid { ColumnSpacing = 10 };
-            audGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            audGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            audGrid.Children.Add(new Border
-            {
-                Width = 28,
-                Height = 28,
-                CornerRadius = new CornerRadius(14),
-                Background = ThemeHelper.Brush(p.Inset),
-                VerticalAlignment = VerticalAlignment.Center,
-                Child = YYIcons.Make("play", 10.5, ThemeHelper.Brush(p.T1), filled: true),
-            });
-            var audTextCol = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-            audTextCol.Children.Add(L10n.Skip(new TextBlock
-            {
-                Text = $"“{sampleQuote}”",
-                FontFamily = serifFont,
-                FontSize = 12.5,
-                Foreground = ThemeHelper.Brush(p.T1),
-                MaxLines = 2,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                TextWrapping = TextWrapping.Wrap,
-            }));
-            audTextCol.Children.Add(L10n.Skip(new TextBlock
-            {
-                Text = $"{currentRole} 的台词 · 点击试听",
-                FontSize = 10.5,
-                Foreground = ThemeHelper.Brush(p.T3),
-            }));
-            Grid.SetColumn(audTextCol, 1);
-            audGrid.Children.Add(audTextCol);
-
-            var audCardBtn = new Button
-            {
-                Content = audGrid,
+                Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
                 HorizontalAlignment = HorizontalAlignment.Stretch,
-                HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                Padding = new Thickness(12, 10, 12, 10),
-                CornerRadius = new CornerRadius(12),
-                Background = ThemeHelper.Brush(p.Card),
-                BorderBrush = ThemeHelper.Brush(p.Line),
-                BorderThickness = new Thickness(0.75),
-                UseSystemFocusVisuals = false,
+                HorizontalContentAlignment = HorizontalAlignment.Left,
+                Padding = new Thickness(10, 7, 10, 7),
+                Content = $"{dst.Name}（{dst.LinesSoFar} 句）",
             };
-            audCardBtn.Click += async (_, _) => await PlayTunedRoleAuditionAsync(sampleQuote);
-            outer.Children.Add(audCardBtn);
-
-            if (!string.IsNullOrEmpty(curVid) || Math.Abs(curRate - 1.0) > 0.02 || Math.Abs(curPitch) > 0.05 || curRight)
-            {
-                var resetBtn = YYChrome.MakeDialogButton(dramaOn ? "恢复自动选角" : "恢复跟随旁白", () =>
-                {
-                    saveDebounce.Stop();
-                    dirtySliders = false;
-                    try
-                    {
-                        library.Core.SetBookRole(bookId, currentRole, new RoleVoice(null, 1.0, 0.0, false));
-                        DramaSynthService.InvalidateCast(bookId);
-                        onChanged();
-                        _ = RebuildRoleAsync();
-                    }
-                    catch { }
-                }, dark, useTint, kind: "secondary", height: 28, horizontalPadding: 14);
-                outer.Children.Add(resetBtn);
-            }
-
-            L10n.ApplyTree(outer);
+            btn.Click += (_, _) => { targetId = did; dlg?.Hide(); };
+            listHost.Children.Add(btn);
         }
 
-        while (true)
-        {
-            pendingAction = null;
-            await RebuildRoleAsync();
-            var scroll = new ScrollViewer { MaxHeight = 560, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = outer };
-            roleDlg = YYChrome.CreateFluentDialog(xamlRoot, dark, 380, scroll, maxHeight: 620, tint: useTint);
-            await roleDlg.ShowSafeAsync(useTint);
-            scroll.Content = null;
+        var root = new StackPanel { Spacing = 10, Width = 320 };
+        root.Children.Add(YYChrome.MakeDialogHeader($"将「{source.Name}」合并到…", null, () => dlg?.Hide(), dark));
+        root.Children.Add(new ScrollViewer { MaxHeight = 280, Content = listHost });
 
-            saveDebounce.Stop();
-            FlushRoleSave();
-            StopClonePreview();
-            AudioPlayer.StopActivePreview();
-
-            if (pendingAction == "add-alias")
-            {
-                string? added = await YYChrome.ShowPromptAsync(
-                    xamlRoot, dark, $"添加{currentRole}的其他称呼", placeholder: "名称", confirmText: "添加", tint: useTint);
-                if (!string.IsNullOrWhiteSpace(added))
-                {
-                    try
-                    {
-                        library.Core.DramaEditCast(bookId, new CastEdit.AddName(currentRole, added.Trim()));
-                        DramaSynthService.InvalidateCast(bookId);
-                        onChanged();
-                    }
-                    catch { }
-                }
-                continue;
-            }
-            if (pendingAction == "pick")
-            {
-                var latestRv = library.Core.BookRoles(bookId).FirstOrDefault(r => r.Name == currentRole)?.Voice;
-                await openVoicePicker($"{currentRole}的声音", DramaSynthService.NormalizeVoiceId(latestRv?.Voice), vid =>
-                {
-                    try
-                    {
-                        library.Core.SetBookRole(bookId, currentRole, new RoleVoice(
-                            DramaSynthService.NormalizeVoiceId(vid),
-                            latestRv?.Rate ?? 1.0,
-                            latestRv?.Pitch ?? 0.0,
-                            latestRv?.Right ?? false));
-                        DramaSynthService.InvalidateCast(bookId);
-                    }
-                    catch { }
-                    onChanged();
-                });
-                continue;
-            }
-            if (pendingAction == "clone")
-            {
-                await ShowCloneVoiceDialogAsync(ownerWindow, xamlRoot, library, bookId, currentRole);
-                onChanged();
-                continue;
-            }
-            break;
-        }
+        dlg = YYChrome.CreateFluentDialog(xamlRoot, dark, root, maxWidth: 360, tint: library.Prefs.Tint);
+        await dlg.ShowAsync();
+        return targetId;
     }
 }

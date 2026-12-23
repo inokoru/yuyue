@@ -1686,6 +1686,8 @@ private struct ReadingSettings: View {
     @AppStorage(ImmersivePrefs.chapterMetaKey) private var hideChapterMeta = false
     @AppStorage(ImmersivePrefs.footerKey) private var hideFooter = false
     @AppStorage(MacReaderCapsulePrefs.pinnedKey) private var capsulePinned = false
+    @AppStorage(ReaderFooterMode.storageKey) private var footerModeRaw = ReaderFooterMode.bookPage.rawValue
+    @AppStorage(ChapterSummaryPrefs.showAtTopKey) private var showChapterSummaryAtTop = true
     @State private var row = FontRow.ids()
     @State private var fontBook = false
     @State private var editingPaper: PaperDraft?
@@ -1918,6 +1920,25 @@ private struct ReadingSettings: View {
                     SettingsSwitch(isOn: $capsulePinned)
                 }
                 .settingsAnchor(.readingCapsulePinned)
+                SettingsRow(String(localized: "底栏显示"), detail: String(localized: "页面底部的阅读进度展示方式"), stackWhenNarrow: true) {
+                    YYSegments(
+                        items: ReaderFooterMode.allCases.map { ($0, $0.shortLabel) },
+                        selection: Binding(
+                            get: { ReaderFooterMode.of(footerModeRaw) },
+                            set: { footerModeRaw = $0.rawValue }
+                        ),
+                        small: true
+                    )
+                    .frame(minWidth: 168).fixedSize()
+                }
+                SettingsRow(String(localized: "章首显示摘要"), detail: String(localized: "在每章开头显示 AI 生成的章节梗概")) {
+                    SettingsSwitch(
+                        isOn: Binding(
+                            get: { showChapterSummaryAtTop },
+                            set: { ChapterSummaryPrefs.setShowAtTop($0) }
+                        )
+                    )
+                }
                 SettingsRow(String(localized: "两端对齐")) {
                     SettingsSwitch(isOn: Binding(get: { settings.justify ?? true }, set: { v in change { $0.justify = v } }))
                 }
@@ -2325,44 +2346,26 @@ private struct StorageSettings: View {
                     }
                 }
                 if let usage, usage.voiceModelBytes > 0 {
-                    SettingsRow(String(localized: "朗读模型与声音包"), detail: String(localized: "离线朗读模型、自带声音与音效包；移除后可在朗读设置中重新下载")) {
+                    SettingsRow(String(localized: "离线朗读模型"), detail: String(localized: "Kokoro 离线语音模型；移除后可在朗读设置中重新下载")) {
                         HStack(spacing: 10) {
                             Text(Self.size(usage.voiceModelBytes))
                                 .font(.yy(size: 12)).monospacedDigit().foregroundStyle(YYColor.t2)
                             Button("移除", role: .destructive) {
-                                confirming = YYConfirm(title: String(localized: "移除朗读模型与声音包？"),
-                                                       message: String(localized: "移除后将改用系统声音朗读，随时可以在朗读设置中重新下载。"),
+                                confirming = YYConfirm(title: String(localized: "移除离线朗读模型？"),
+                                                       message: String(localized: "移除后将改用系统或云端声音朗读，随时可以在朗读设置中重新下载。"),
                                                        button: String(localized: "移除")) {
                                     let dir = library.dataDir
                                     Task {
                                         await StorageUsage.removeVoiceModelsAsync(in: dir)
-                                        LiveVoiceDownload.shared.refresh()
+                                        KokoroDownload.shared.refresh()
                                         await measure()
                                     }
                                 }
                             }
-                            .disabled({ if case .downloading = LiveVoiceDownload.shared.phase { true } else { false } }())
-                        }
-                        .lineLimit(1).fixedSize()
-                    }
-                }
-                if let usage, usage.alignerBytes > 0 {
-                    SettingsRow(String(localized: "语音对齐模型"), detail: String(localized: "用于有声书句级对齐；移除后下次合成时重新下载（约 270 MB）")) {
-                        HStack(spacing: 10) {
-                            Text(Self.size(usage.alignerBytes))
-                                .font(.yy(size: 12)).monospacedDigit().foregroundStyle(YYColor.t2)
-                            Button("移除", role: .destructive) {
-                                confirming = YYConfirm(title: String(localized: "移除语音对齐模型？"),
-                                                       message: String(localized: "已合成的有声书不受影响；下次合成时将重新下载（约 270 MB）。"),
-                                                       button: String(localized: "移除")) {
-                                    let dir = library.dataDir
-                                    Task {
-                                        await StorageUsage.removeAlignerAsync(in: dir)
-                                        await measure()
-                                    }
-                                }
-                            }
-                            .disabled(library.audiobooks.job != nil)
+                            .disabled({
+                                if case .downloading = KokoroDownload.shared.phase { return true }
+                                return false
+                            }())
                         }
                         .lineLimit(1).fixedSize()
                     }
@@ -2619,14 +2622,13 @@ nonisolated struct StorageUsage: Sendable {
     var unpurgedCount: Int = 0
     var deletedBytes: Int64 = 0
     var audioBytes: Int64 = 0
-    var alignerBytes: Int64 = 0
     var cohereBytes: Int64 = 0
     var voiceModelBytes: Int64 = 0
     var fontBytes: Int64 = 0
     var sectionCacheBytes: Int64 = 0
     var sectionCacheClearableBytes: Int64 = 0
     var bookBytes: Int64 { books.reduce(0) { $0 + $1.bytes } }
-    var otherBytes: Int64 { max(0, total - bookBytes - sectionCacheClearableBytes - deletedBytes - audioBytes - alignerBytes - cohereBytes - voiceModelBytes - fontBytes) }
+    var otherBytes: Int64 { max(0, total - bookBytes - sectionCacheClearableBytes - deletedBytes - audioBytes - cohereBytes - voiceModelBytes - fontBytes) }
 
     /// Always show books in the legend, even for an empty library.
     @MainActor func chartParts(tint: Color) -> [(String, Int64, Color)] {
@@ -2636,7 +2638,6 @@ nonisolated struct StorageUsage: Sendable {
             (String(localized: "有声书录音"), audioBytes, tint.opacity(0.6)),
             (String(localized: "朗读模型"), voiceModelBytes, YYColor.t2),
             (String(localized: "识别模型"), cohereBytes, tint.opacity(0.45)),
-            (String(localized: "对齐模型"), alignerBytes, YYColor.t3),
             (String(localized: "字体"), fontBytes, tint.opacity(0.35)),
             (String(localized: "已删除"), deletedBytes, YYColor.danger.opacity(0.7)),
             (String(localized: "其他"), otherBytes, YYColor.tint),
@@ -2679,8 +2680,6 @@ nonisolated struct StorageUsage: Sendable {
         var u = StorageUsage()
         let baseComps = dir.standardizedFileURL.pathComponents
         let baseCount = baseComps.count
-        let alignerName = Aligner.file
-        let alignerPartName = ".\(Aligner.file).zip.part"
         let cohereFiles = Set(CohereListener.allManagedModelFiles.flatMap { [$0, ".\($0).part"] })
         var bookFileSizes: [String: Int64] = [:]
         var bookCacheSizes: [String: Int64] = [:]
@@ -2714,9 +2713,7 @@ nonisolated struct StorageUsage: Sendable {
                     modelsBytes += sz
                     if comps.count > baseCount + 1 {
                         let top = comps[baseCount + 1]
-                        if top == alignerName || top == alignerPartName {
-                            u.alignerBytes += sz
-                        } else if cohereFiles.contains(top) {
+                        if cohereFiles.contains(top) {
                             u.cohereBytes += sz
                         }
                     }
@@ -2750,14 +2747,10 @@ nonisolated struct StorageUsage: Sendable {
             }
         }
         u.books.sort { $0.bytes > $1.bytes }
-        u.voiceModelBytes = max(0, modelsBytes - u.alignerBytes - u.cohereBytes)
+        u.voiceModelBytes = max(0, modelsBytes - u.cohereBytes)
         u.free = (try? dir.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
             .volumeAvailableCapacityForImportantUsage
         return u
-    }
-
-    @concurrent nonisolated static func removeAlignerAsync(in dir: URL) async {
-        removeAligner(in: dir)
     }
 
     @concurrent nonisolated static func removeCohereAsync(in dir: URL) async {
@@ -2768,14 +2761,6 @@ nonisolated struct StorageUsage: Sendable {
         removeVoiceModels(in: dir)
     }
 
-    /// Removes only the forced-alignment model (`MMSAligner.mlmodelc`), leaving voice models untouched.
-    nonisolated static func removeAligner(in dir: URL) {
-        Aligner.unload()
-        let modelsDir = Aligner.folder(dir)
-        try? FileManager.default.removeItem(at: modelsDir.appending(path: Aligner.file))
-        try? FileManager.default.removeItem(at: modelsDir.appending(path: ".\(Aligner.file).zip.part"))
-    }
-
     /// Removes offline Cohere ASR, Silero VAD, and Sortformer diarization models.
     nonisolated static func removeCohere(in dir: URL) {
         CohereListener.deleteModel(dir)
@@ -2783,22 +2768,23 @@ nonisolated struct StorageUsage: Sendable {
         CohereListener.deleteDiarize(dir)
     }
 
-    /// Removes local TTS models, voice packs, sound effects and speaker print, leaving the aligner untouched.
+    /// Removes local TTS models (Kokoro + any legacy model remnants), leaving Cohere ASR untouched.
     nonisolated static func removeVoiceModels(in dir: URL) {
-        Task { await KokoroEngine.shared.close() }
+        Task {
+            await KokoroEngine.shared.close()
+        }
         let modelsDir = Aligner.folder(dir)
         let targets = [
             KokoroModel.folder(dir),
             modelsDir.appending(path: ".\(KokoroModel.folderName).zip.part"),
             modelsDir.appending(path: ".kokoro-stage"),
-            LiveVoiceModel.modelFolder(dir),
-            modelsDir.appending(path: ".\(LiveVoiceModel.modelFolderName).zip.part"),
-            LiveVoiceModel.packFolder(dir),
-            modelsDir.appending(path: ".\(LiveVoiceModel.packFolderName).zip.part"),
-            SoundLibrary.folder(dir),
-            modelsDir.appending(path: ".\(SoundLibrary.folderName).zip.part"),
-            SpeakerPrint.url(dir),
-            modelsDir.appending(path: ".\(SpeakerPrint.file).zip.part"),
+            // Clean up any legacy model remnants if present on disk.
+            modelsDir.appending(path: "live-zipvoice-1"),
+            modelsDir.appending(path: ".live-zipvoice-1.zip.part"),
+            modelsDir.appending(path: "voices-1"),
+            modelsDir.appending(path: ".voices-1.zip.part"),
+            modelsDir.appending(path: "MMSAligner.mlmodelc"),
+            modelsDir.appending(path: ".MMSAligner.mlmodelc.zip.part"),
         ]
         for url in targets {
             try? FileManager.default.removeItem(at: url)

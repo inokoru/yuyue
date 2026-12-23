@@ -72,14 +72,4 @@ class KokoroDspTest {
         val nanArr = FloatArray(100) { if (it < 20) Float.NaN else 0.1f }
         assertEquals(0, KokoroVoice.Engine.postprocessPcm(nanArr, 24_000).size)
     }
-
-    @Test
-    fun resampleShortTo48kDoubles24kLinearlyWithoutBoxing() {
-        val src = shortArrayOf(0, 16384, -16384, 0)
-        val out = BookRoles.resampleShortTo48k(src, 24_000)
-        assertEquals(8, out.size)
-        assertEquals(0f, out[0], 1e-5f)
-        assertEquals(0.25f, out[1], 1e-4f)
-        assertEquals(0.5f, out[2], 1e-4f)
-    }
 }

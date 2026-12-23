@@ -1,20 +1,14 @@
-//! Voice cards (`VoiceCard`), speaker prints, and ZipVoice live-layer DSP APIs on `YuyueCore`.
+//! Voice cards (`VoiceCard`), speaker prints, and offline Kokoro narrator APIs on `YuyueCore`.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 
 use serde_json::Value;
 
-use super::casting::VoiceInfo;
-use super::DramaAct;
 use crate::api::{YuyueCore, lock};
 use crate::error::{CoreError, Result};
 
 impl YuyueCore {
-    pub(super) fn prints_path(&self) -> PathBuf {
-        self.books_dir.parent().map(|p| p.join("voice-prints.json")).unwrap_or_else(|| self.books_dir.join("voice-prints.json"))
-    }
-
     pub(super) fn clones_dir(&self) -> PathBuf {
         let d = self.books_dir.parent().map(|p| p.join("clones")).unwrap_or_else(|| self.books_dir.join("clones"));
         let _ = std::fs::create_dir_all(&d);
@@ -22,7 +16,7 @@ impl YuyueCore {
     }
 
     pub(super) fn book_cards_dir(&self, book: &str) -> Result<PathBuf> {
-        let d = self.drama_dir(book)?.join("cards");
+        let d = self.book_dir(book)?.join("drama").join("cards");
         std::fs::create_dir_all(&d)?;
         Ok(d)
     }
@@ -67,7 +61,7 @@ impl YuyueCore {
     }
 
     pub(super) fn all_known_cards(&self, book: Option<&str>) -> HashMap<String, super::card::VoiceCard> {
-        let mut map: HashMap<String, super::card::VoiceCard> = super::card::builtin_cards().into_iter().map(|c| (c.id.clone(), c)).collect();
+        let mut map: HashMap<String, super::card::VoiceCard> = HashMap::new();
         for c in self.materialize_cloned_cards() {
             map.insert(c.id.clone(), c);
         }
@@ -82,82 +76,31 @@ impl YuyueCore {
     }
 }
 
+/// A piece of spoken text; `reading` (pinyin with tone) when annotated as `{词|读音}`.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct SpokenPart {
+    pub text: String,
+    pub reading: Option<String>,
+}
+
 #[uniffi::export]
 impl YuyueCore {
-    // ── 声纹 (`VoicePrints`) ────────────────────────────────────────────────
-
-    /// 声纹: a model's input (80-band filter banks at 16 kHz) for `samples` at `rate`.
-    pub fn speaker_features(&self, samples: Vec<f32>, rate: u32) -> super::speaker::SpeakerFeatures {
-        super::speaker::features(&samples, rate)
-    }
-
-    /// The sentence each voice reads once for its reference print.
-    pub fn speaker_sample_text(&self, language: String) -> String {
-        super::speaker::sample_text(&language).to_string()
-    }
-
-    /// The speaker model in use: prints made by another model don't compare, so they go.
-    pub fn speaker_model(&self, model: String) {
-        let p = self.prints_path();
-        let mut v = super::speaker::VoicePrints::read(&p);
-        if v.model != model {
-            v = super::speaker::VoicePrints { model, voices: HashMap::new(), genders: v.genders };
-            v.write(&p);
-        }
-    }
-
-    /// Voices that have no reference print yet, of `voices`.
-    pub fn speaker_unprinted(&self, voices: Vec<String>) -> Vec<String> {
-        let v = super::speaker::VoicePrints::read(&self.prints_path());
-        voices.into_iter().filter(|id| !v.voices.contains_key(id)).collect()
-    }
-
-    /// A voice's reference print, from its sample read once.
-    pub fn speaker_set_print(&self, voice: String, embedding: Vec<f32>) {
-        let p = self.prints_path();
-        let mut v = super::speaker::VoicePrints::read(&p);
-        v.voices.insert(voice, embedding);
-        v.write(&p);
-    }
+    // ── 声纹与性别估计 ────────────────────────────────────────────────────────
 
     /// Estimates a voice's gender from its sample's voiced pitch when the engine doesn't report it.
     pub fn speaker_voice_gender(&self, samples: Vec<f32>, rate: u32) -> crate::drama::CharacterGender {
         super::speaker::voice_gender(&samples, rate)
     }
 
-    /// Kept gender of `voice`, or `Unknown` before it's measured.
-    pub fn speaker_known_gender(&self, voice: String) -> crate::drama::CharacterGender {
-        super::speaker::VoicePrints::read(&self.prints_path())
-            .genders
-            .get(&voice)
-            .copied()
-            .unwrap_or(crate::drama::CharacterGender::Unknown)
-    }
-
-    /// Remembers `voice`'s measured gender on this device.
-    pub fn speaker_set_gender(&self, voice: String, gender: crate::drama::CharacterGender) {
-        let p = self.prints_path();
-        let mut v = super::speaker::VoicePrints::read(&p);
-        v.genders.insert(voice, gender);
-        v.write(&p);
-    }
-
-    /// 回听: how much a clip sounds like its voice (cosine to the voice's print); 1 when there's
-    /// no print or no clip print to go by.
-    pub fn speaker_similarity(&self, voice: String, embedding: Vec<f32>) -> f32 {
-        let v = super::speaker::VoicePrints::read(&self.prints_path());
-        match v.voices.get(&voice) {
-            Some(r) if !embedding.is_empty() && r.len() == embedding.len() => super::casting::alike(r, &embedding),
-            _ => 1.0,
-        }
+    /// Splits inline pronunciation annotations (`{字|pīn}`) into structured `SpokenPart` spans.
+    pub fn card_spoken_parts(&self, text: String) -> Vec<SpokenPart> {
+        super::phoneme::split_spoken_parts(&text)
+            .into_iter()
+            .map(|(text, reading)| SpokenPart { text, reading })
+            .collect()
     }
 
     // ── 声音卡 (`VoiceCard`) ─────────────────────────────
-
-    /// Maps fine-grained director notes onto the 7 reference clip styles.
-    pub fn card_style_for(&self, act: DramaAct) -> super::card::CardStyle {
-        super::card::style_for(&act)
-    }
 
     /// Speaking instruction for generating a reference clip of `style`.
     pub fn card_style_instruction(&self, style: super::card::CardStyle, chinese: bool) -> String {
@@ -167,51 +110,6 @@ impl YuyueCore {
     /// Canonical sentence read when recording or generating a reference clip.
     pub fn card_script(&self, lang: String, style: super::card::CardStyle) -> String {
         super::card::script_for(&lang, style)
-    }
-
-    /// Built-in cards from the registered `voices-1/` pack.
-    pub fn cards_builtin(&self) -> Vec<super::card::VoiceCard> {
-        super::card::builtin_cards()
-    }
-
-    /// Registers the `voices-1/` pack folder (`voices.json` + Ogg clips); returns valid card count.
-    pub fn cards_set_pack(&self, dir: String) -> u32 {
-        super::card::set_pack(std::path::Path::new(&dir)) as u32
-    }
-
-    /// Cards designed specifically for `book_id` (materializing any synced from other devices).
-    pub fn cards_of_book(&self, book_id: String) -> Result<Vec<super::card::VoiceCard>> {
-        self.materialize_book_cards(&book_id)
-    }
-
-    /// Packs all designed cards of `book_id` (with base64 clip audio) as JSON for LAN `/card`.
-    pub fn cards_pack_book_json(&self, book_id: String) -> Result<String> {
-        let dir = self.book_cards_dir(&book_id)?;
-        let packed: Vec<super::card::PackedCard> = self
-            .materialize_book_cards(&book_id)?
-            .into_iter()
-            .filter_map(|c| super::card::PackedCard::pack(&c, &dir.join(&c.id)))
-            .collect();
-        serde_json::to_string(&packed).map_err(|_| CoreError::Invalid {
-            detail: crate::i18n::tr("打包音色卡数据失败，请重试", "Couldn't package voice card data. Try again."),
-        })
-    }
-
-    /// Adopts designed cards fetched from LAN `/card` into `book_id`, returning how many cards exist.
-    pub fn cards_adopt_book_json(&self, book_id: String, json: String) -> Result<u32> {
-        let list: Vec<super::card::PackedCard> = serde_json::from_str(&json).map_err(|_| CoreError::Invalid {
-            detail: crate::i18n::tr("音色卡数据格式有误，无法导入", "Voice card data is invalid and couldn't be imported."),
-        })?;
-        let dir = self.book_cards_dir(&book_id)?;
-        let mut adopted = 0u32;
-        for p in list {
-            if let Some(c) = p.materialize(&dir.join(&p.card.id)) {
-                lock(&self.store).set(&format!("drama/{book_id}/cards"), &c.id, serde_json::to_value(&p).unwrap_or(Value::Null))?;
-                adopted += 1;
-            }
-        }
-        self.forget_drama_clips(&book_id);
-        Ok(adopted)
     }
 
     /// User-cloned cards on this device (plus any synced from other devices).
@@ -260,7 +158,6 @@ impl YuyueCore {
                 if let Some(packed) = super::card::PackedCard::pack(&validated, &dst) {
                     lock(&self.store).set(&format!("drama/{b}/cards"), &validated.id, serde_json::to_value(packed).unwrap_or(Value::Null))?;
                 }
-                self.forget_drama_clips(b);
             }
             None => {
                 let val = if validated.sync {
@@ -269,7 +166,6 @@ impl YuyueCore {
                     Value::Null
                 };
                 lock(&self.store).set("clones", &validated.id, val)?;
-                self.forget_all_drama_clips();
             }
         }
         Ok(validated)
@@ -284,12 +180,10 @@ impl YuyueCore {
             Some(b) => {
                 let _ = std::fs::remove_dir_all(self.book_cards_dir(&b)?.join(&card_id));
                 lock(&self.store).set(&format!("drama/{b}/cards"), &card_id, Value::Null)?;
-                self.forget_drama_clips(&b);
             }
             None => {
                 let _ = std::fs::remove_dir_all(self.clones_dir().join(&card_id));
                 lock(&self.store).set("clones", &card_id, Value::Null)?;
-                self.forget_all_drama_clips();
             }
         }
         Ok(())
@@ -306,13 +200,9 @@ impl YuyueCore {
         self.card_clip_resolved(book_id, id, style).map(|c| c.file)
     }
 
-    /// Resolved `CardClip` (with `file` expanded to the absolute Ogg path and `text` matching the
+    /// Resolved `CardClip` (with `file` expanded to the absolute Ogg/WAV path and `text` matching the
     /// resolved clip, including when `style` falls back to `Neutral`).
     pub fn card_clip_resolved(&self, book_id: Option<String>, id: String, style: super::card::CardStyle) -> Option<super::card::CardClip> {
-        if let Some((p, mut clip)) = super::card::builtin_clip(&id, style) {
-            clip.file = p.to_string_lossy().into_owned();
-            return Some(clip);
-        }
         let card = self.card_find(book_id.clone(), id.clone())?;
         let mut clip = card
             .clips
@@ -338,11 +228,6 @@ impl YuyueCore {
         super::card::check_sample(&samples, rate, &text, heard.as_deref())
     }
 
-    /// Builds a `VoiceInfo` from a `VoiceCard` for `drama_cast_voices`.
-    pub fn card_voice_info(&self, card: super::card::VoiceCard, embedding: Vec<f32>, acts: bool) -> VoiceInfo {
-        super::card::to_voice_info(&card, embedding, acts)
-    }
-
     /// Decodes a reference clip (`.ogg` or `.wav`) at `path` into mono `f32` samples at `target_rate`
     /// (pass `0` to keep the file's sample rate).
     pub fn card_decode_clip(&self, path: String, target_rate: u32) -> Result<Vec<f32>> {
@@ -360,7 +245,7 @@ impl YuyueCore {
     /// Prepares `samples` (trim silence + resample to 24 kHz + −20 LUFS) and writes a 16-bit mono
     /// WAV file to `path`, returning the resulting duration in seconds.
     pub fn card_write_wav(&self, path: String, samples: Vec<f32>, rate: u32) -> Result<f32> {
-        let pcm = super::card::prepare_reference_pcm(&samples, rate, super::zipvoice::LIVE_RATE);
+        let pcm = super::card::prepare_reference_pcm(&samples, rate, super::card::CLONE_SAMPLE_RATE);
         if pcm.is_empty() {
             return Err(CoreError::Invalid {
                 detail: crate::i18n::tr("未检测到有效语音内容，请重新录制", "No valid speech detected. Please record again."),
@@ -370,62 +255,8 @@ impl YuyueCore {
         if let Some(p) = dst.parent() {
             std::fs::create_dir_all(p)?;
         }
-        std::fs::write(&dst, super::card::encode_wav_16bit(&pcm, super::zipvoice::LIVE_RATE))?;
-        Ok(pcm.len() as f32 / super::zipvoice::LIVE_RATE as f32)
-    }
-
-    // ── 即时层纯计算前端与声码器 DSP (`ZipVoice` + `Vocos 24 kHz`) ──
-
-    /// Registers the `live-zipvoice-1/` directory (`tokens.txt` + `lexicon-*.txt`).
-    pub fn live_voice_set_dir(&self, dir: String) -> u32 {
-        super::zipvoice::set_model_dir(std::path::Path::new(&dir)) as u32
-    }
-
-    /// Splits a sentence into clauses that fit cleanly inside the ≤ 9 s mobile attention window.
-    pub fn live_voice_clauses(&self, text: String, lang: String) -> Vec<String> {
-        super::zipvoice::split_clauses(&text, &lang)
-    }
-
-    /// Tokenizes a clause (with `{词|读音}` and Traditional Chinese support) into ZipVoice token IDs.
-    pub fn live_voice_tokens(&self, text: String, lang: String) -> Vec<i64> {
-        super::zipvoice::tokenize(&text, &lang)
-    }
-
-    /// Builds a cached `ZipVoicePrompt` from a card's reference clip (`path` + exact `text`).
-    pub fn live_voice_prompt(&self, path: String, text: String, lang: String) -> Result<super::zipvoice::ZipVoicePrompt> {
-        let bytes = std::fs::read(&path)?;
-        let (samples, _) = super::card::decode_clip_mono(&bytes, super::zipvoice::LIVE_RATE).ok_or_else(|| CoreError::Invalid {
-            detail: crate::i18n::tr(
-                "无法解析参考音频，请重新录制或重新选择音频",
-                "Couldn't read the reference clip. Record or choose another audio clip.",
-            ),
-        })?;
-        super::zipvoice::build_prompt(&samples, super::zipvoice::LIVE_RATE, &text, &lang).ok_or_else(|| CoreError::Invalid {
-            detail: crate::i18n::tr(
-                "参考音频特征提取失败，请重新录制后重试",
-                "Couldn't extract features from the reference clip. Please record again and retry.",
-            ),
-        })
-    }
-
-    /// Shifted Euler timesteps (`num_steps + 1` floats) for flow-matching decoding.
-    pub fn live_voice_timesteps(&self, num_steps: u32, t_shift: f32) -> Vec<f32> {
-        super::zipvoice::shifted_timesteps(num_steps, t_shift)
-    }
-
-    /// Deterministic standard-normal initial noise `x` of length `len` for `seed`.
-    pub fn live_voice_noise(&self, len: u32, seed: u64) -> Vec<f32> {
-        super::zipvoice::standard_normal(len as usize, seed)
-    }
-
-    /// Reconstructs 24 kHz mono −20 LUFS speech from Vocos outputs `mag`, `x_cos`, `y_sin` (`[1, 513, frames]`).
-    pub fn live_voice_istft(&self, mag: Vec<f32>, x_cos: Vec<f32>, y_sin: Vec<f32>, frames: u32) -> Vec<f32> {
-        super::zipvoice::vocos_istft(&mag, &x_cos, &y_sin, frames as usize)
-    }
-
-    /// lightweight quality gate (duration ±50%, head/tail/internal silence, < 0.1% clipping).
-    pub fn live_voice_check(&self, samples: Vec<f32>, rate: u32, text: String, lang: String, expected_rate: f32) -> bool {
-        super::zipvoice::light_check(&samples, rate, &text, &lang, expected_rate)
+        std::fs::write(&dst, super::card::encode_wav_16bit(&pcm, super::card::CLONE_SAMPLE_RATE))?;
+        Ok(pcm.len() as f32 / super::card::CLONE_SAMPLE_RATE as f32)
     }
 
     // ── 跨端轻量离线神经旁白 (`Kokoro-82M-v1.1-zh Int8`, Apache-2.0) ──

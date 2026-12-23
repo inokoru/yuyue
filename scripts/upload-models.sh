@@ -93,28 +93,6 @@ maybe_add() { # 文件 应有的 BLAKE3
   FILES="$FILES $1"
   NAMES="$NAMES $(basename "$1")"
 }
-APPLE=$(sed -n 's/.*static let digest = "\(.*\)".*/\1/p' "$ROOT/apple/Yuyue/App/Aligner.swift")
-DROID=$(sed -n 's/.*DIGEST = "\(.*\)".*/\1/p' "$ROOT/android/app/src/main/java/app/yuyue/speech/Aligner.kt")
-maybe_add "$DIR/MMSAligner.mlmodelc.zip" "$APPLE"
-maybe_add "$DIR/mms_fa.int8.onnx" "$DROID"
-SPK_APPLE=$(sed -n 's/.*static let digest = "\(.*\)".*/\1/p' "$ROOT/apple/Yuyue/Speech/SpeakerPrint.swift")
-SPK_DROID=$(sed -n 's/.*DIGEST = "\(.*\)".*/\1/p' "$ROOT/android/app/src/main/java/app/yuyue/speech/SpeakerPrint.kt")
-maybe_add "$DIR/SpeakerPrint.mlmodelc.zip" "$SPK_APPLE"
-maybe_add "$DIR/speaker_print.onnx" "$SPK_DROID"
-# Android 的听写模型（SenseVoice-Small，sherpa-onnx 导出的 int8 版和 tokens）。
-ASR=$ROOT/android/app/src/main/java/app/yuyue/speech/Listener.kt
-ASR_MODEL_DIGEST=$(sed -n 's/.*MODEL_DIGEST = "\(.*\)".*/\1/p' "$ASR")
-ASR_TOKENS_DIGEST=$(sed -n 's/.*TOKENS_DIGEST = "\(.*\)".*/\1/p' "$ASR")
-maybe_add "$DIR/sense_voice.int8.onnx" "$ASR_MODEL_DIGEST"
-maybe_add "$DIR/sense_voice_tokens.txt" "$ASR_TOKENS_DIGEST"
-# 即时层朗读模型（ZipVoice-Distill-Int8 + Vocos 24 kHz，CC-BY-NC 4.0 / MIT）与自带声音包（voices-1，CC0 1.0）。
-LIVE=$ROOT/apple/Yuyue/Speech/LiveVoiceModel.swift
-if [ -f "$LIVE" ]; then
-  LIVE_DIGEST=$(sed -n 's/.*static let modelDigest = "\(.*\)".*/\1/p' "$LIVE")
-  PACK_DIGEST=$(sed -n 's/.*static let packDigest = "\(.*\)".*/\1/p' "$LIVE")
-  [ -n "$LIVE_DIGEST" ] && maybe_add "$DIR/live-zipvoice-1.zip" "$LIVE_DIGEST"
-  [ -n "$PACK_DIGEST" ] && maybe_add "$DIR/voices-1.zip" "$PACK_DIGEST"
-fi
 # 跨端轻量旁白模型（Kokoro-82M-v1.1-zh Int8，Apache-2.0）。
 KOKORO=$ROOT/apple/Yuyue/Speech/KokoroVoice.swift
 if [ -f "$KOKORO" ]; then
@@ -138,12 +116,12 @@ fi
 
 if [ "$ONLY_MS" -eq 0 ]; then
   [ "$(gh repo view "$REPO" --json visibility -q .visibility)" = PUBLIC ] || { echo "$REPO 不是公开仓库，别人下载会是 404" >&2; exit 1; }
-  gh release view models-1 -R "$REPO" >/dev/null 2>&1 || gh release create models-1 -R "$REPO" --latest=false --title "语阅本机模型 1" --notes "语阅按需下载的本机离线模型与声音包：Kokoro-82M-v1.1-zh 离线旁白语音模型（Apache-2.0）、Cohere Transcribe 2.0 Nano / Full 14 语语音识别模型（Apache-2.0）、Silero VAD v6.2（MIT）、NVIDIA Sortformer v2.1 4 说话人分离模型（NVIDIA Open Model License）、Meta MMS 对齐模型（CC-BY-NC 4.0，仅非商用）、ZipVoice-Distill 即时朗读与克隆模型（CC-BY-NC 4.0，仅非商用，含 Vocos MIT）、CAM++ 声纹模型（Apache-2.0）、SenseVoice-Small 听写模型（FunASR 许可）、voices-1 自带生成声音包（CC0 1.0，全由模型按文字描述生成，不含真人录音）。"
+  gh release view models-1 -R "$REPO" >/dev/null 2>&1 || gh release create models-1 -R "$REPO" --latest=false --title "语阅本机模型 1" --notes "语阅按需下载的本机离线模型：Kokoro-82M-v1.1-zh 离线旁白语音模型（Apache-2.0）、Cohere Transcribe 2.0 Nano / Full 14 语语音识别与对齐模型（Apache-2.0）、Silero VAD v6.2（MIT）、NVIDIA Sortformer v2.1 4 说话人分离模型（NVIDIA Open Model License）。"
   # shellcheck disable=SC2086
   gh release upload models-1 -R "$REPO" --clobber $FILES
 
   echo "=== 验证 GitHub Releases ($REPO / models-1) ==="
-  for f in MMSAligner.mlmodelc.zip mms_fa.int8.onnx SpeakerPrint.mlmodelc.zip speaker_print.onnx sense_voice.int8.onnx sense_voice_tokens.txt live-zipvoice-1.zip voices-1.zip kokoro-v1_1-1.zip cohere-transcribe-2.0-nano-Q4_K_M.gguf cohere-transcribe-2.0-Q4_K_M.gguf silero-vad-v6.2-F32.gguf diar_streaming_sortformer_4spk-v2.1-Q8_0.gguf; do
+  for f in kokoro-v1_1-1.zip cohere-transcribe-2.0-nano-Q4_K_M.gguf cohere-transcribe-2.0-Q4_K_M.gguf silero-vad-v6.2-F32.gguf diar_streaming_sortformer_4spk-v2.1-Q8_0.gguf; do
     code=$(curl -sIL -o /dev/null -w '%{http_code}' "https://github.com/$REPO/releases/download/models-1/$f")
     echo "GitHub: $f → $code"
   done

@@ -529,6 +529,7 @@ struct MacShelfView: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier("yy.shelf.search")
     }
 
     private var sidebarList: some View {
@@ -682,6 +683,7 @@ struct MacShelfView: View {
         HStack(spacing: 2) {
             syncStatus
             SidebarFootButton(symbol: "gearshape", label: String(localized: "设置")) { openSettings() }
+                .accessibilityIdentifier("yy.shelf.settings")
             SidebarFootButton(symbol: "exclamationmark.bubble", label: String(localized: "反馈")) {
                 feedbackShown = true
             }

@@ -802,42 +802,69 @@ final class Audiobooks {
         defer { UIApplication.shared.isIdleTimerDisabled = false }
         #endif
         Self.askToNotify()
+        var usedCohere = false
+        defer {
+            if usedCohere {
+                CohereListener.unload()
+            }
+        }
         do {
-            // The alignment model, fetched the first time (about 270 MB).
-            if !Aligner.installed(dataDir) {
+            let lang = book.language.isEmpty ? "auto" : book.language
+            // Ensure Cohere Transcribe 2.0 when enabled and supported for this language (about 319 MB for Nano).
+            if CohereListener.enginePref != .system,
+               !CohereListener.deviceUnsupported,
+               CohereListener.supportsLanguage(lang),
+               !CohereListener.installed(dataDir) {
                 job.step = .reading
-                try await Aligner.ensure(dataDir) { f in Task { @MainActor in job.downloaded = f } }
+                try await CohereListener.ensure(dataDir) { f in Task { @MainActor in job.downloaded = f } }
                 job.downloaded = nil
             }
             try Task.checkCancellation()
-            // 找出每集念的是哪一段, then 逐句对齐: each file through the model (kept, so a stopped
-            // job picks up where it was), the whole book laid out again after each.
             job.step = .transcribing
-            var files: [SavedEmissions] = []
+            var allWords: [HeardWord] = []
             var offset = 0.0
             for (i, name) in a.files.enumerated() {
-                let cache = folder(a.id).appending(path: "emissions-\(i).f32")
-                let size = (try? FileManager.default.attributesOfItem(atPath: cache.path(percentEncoded: false))[.size] as? Int) ?? 0
-                if size == 0 || size % (4 * Aligner.letters) != 0 {
-                    let base = offset
-                    let out = try await Aligner.emissions(dataDir, file: folder(a.id).appending(path: name)) { done in
-                        Task { @MainActor in job.heard = base + done }
-                    }
+                let fileURL = folder(a.id).appending(path: name)
+                let fileSeconds = a.seconds[i]
+                var from = 0.0
+                while from < fileSeconds {
                     try Task.checkCancellation()
-                    await Self.writeEmissions(out.em, to: cache)
+                    let to = min(fileSeconds, from + 600.0)
+                    if CohereListener.shouldUse(dataDir: dataDir, lang: lang) {
+                        usedCohere = true
+                    }
+                    let res = await Transcriber.words(
+                        url: fileURL,
+                        spans: [AudioSpan(t0: offset + from, t1: offset + to)],
+                        lang: lang,
+                        offset: offset,
+                        punctuated: false,
+                        dataDir: dataDir,
+                        vadSplit: true
+                    )
+                    try Task.checkCancellation()
+                    switch res {
+                    case let .transcribe(got):
+                        allWords.append(contentsOf: got)
+                    case .returned:
+                        throw CancellationError()
+                    case let .failed(reason):
+                        job.problem = reason
+                        return
+                    case .vad:
+                        break
+                    }
+                    from = to
+                    job.heard = offset + from
                 }
-                // The core reads the model's output from the file itself.
-                let em = SavedEmissions(path: cache.path(percentEncoded: false), seconds: a.seconds[i])
-                files.append(em)
-                offset += a.seconds[i]
+                offset += fileSeconds
                 job.heard = offset
                 job.transcribed = Date().timeIntervalSince(started)
                 job.step = .aligning
-                await layOut(a, files, through: offset, job: job)
+                await layOutWords(a, allWords, through: offset, job: job)
             }
             job.step = .checking
-            await layOut(a, files, through: a.total, job: job)
-            Aligner.unload()
+            await layOutWords(a, allWords, through: a.total, job: job)
             var done = a
             done.made = .now
             done.took = Date().timeIntervalSince(started)
@@ -847,28 +874,23 @@ final class Audiobooks {
             work(on: done.id, at: nil)
             Self.notify(String(localized: "《\(book.title)》有声书合成完成"), Timings.summary(timings(done)))
         } catch is CancellationError {
-            Aligner.unload()
+            // Cancelled cleanly.
         } catch {
-            Aligner.unload()
-            job.problem = Library.isOutOfSpace(error) ? String(localized: "存储空间不足，下载听读对齐模型需要约 800 MB 可用空间")
-                : (error as? AudiobookError)?.message ?? (Library.offline(error) != nil ? String(localized: "听读对齐模型下载失败，请检查网络后重试")
+            job.problem = Library.isOutOfSpace(error) ? String(localized: "存储空间不足，下载离线语音识别模型需要约 700 MB 可用空间")
+                : (error as? AudiobookError)?.message ?? (Library.offline(error) != nil ? String(localized: "离线语音识别模型下载失败，请检查网络后重试")
                 : String(localized: "有声书同步未完成，请稍后重试"))
         }
     }
 
-    @concurrent nonisolated private static func writeEmissions(_ em: [Float], to url: URL) async {
-        em.withUnsafeBufferPointer { try? Data(buffer: $0).write(to: url, options: .atomic) }
-    }
-
-    @concurrent nonisolated private static func computeLayout(
+    @concurrent nonisolated private static func computeLayoutWords(
         core: YuyueCore,
         book: String,
-        files: [SavedEmissions],
+        words: [HeardWord],
         through: Double,
         old: Timings?,
         timingsURL: URL
     ) async -> Timings? {
-        guard let alignment = try? core.alignRecordingSaved(bookId: book, files: files) else { return nil }
+        guard let alignment = try? core.audiobookAlignWords(bookId: book, words: words, pauses: []) else { return nil }
         var t = Timings(alignment, through: through)
         // Moves made by hand stay (O(N) index lookup instead of O(N²)).
         if let old {
@@ -887,11 +909,11 @@ final class Audiobooks {
         return t
     }
 
-    private func layOut(_ a: Audiobook, _ files: [SavedEmissions], through: Double, job: Job) async {
+    private func layOutWords(_ a: Audiobook, _ words: [HeardWord], through: Double, job: Job) async {
         guard let book = a.book else { return }
         let old = timings(a)
         let url = folder(a.id).appending(path: "timings.json")
-        guard let t = await Self.computeLayout(core: core, book: book, files: files, through: through, old: old, timingsURL: url) else { return }
+        guard let t = await Self.computeLayoutWords(core: core, book: book, words: words, through: through, old: old, timingsURL: url) else { return }
         timingsCache[a.id] = t
         recordings[a.id]?.update(t)
         NotificationCenter.default.post(name: Self.timingsChanged, object: a.id)

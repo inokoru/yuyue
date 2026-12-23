@@ -2,11 +2,12 @@
 import SwiftUI
 import YuyueCore
 
-/// The reader's top-right `···` quick control bottom sheet:
-/// 1. Screen brightness light-bar with a slim "Follow System" micro-switch header + 3 quick paper cards
-/// 2. 2×2 core stage (left: compact charcoal toggle switches for Focus & Bilingual; right: AI Companion & Book Notes)
-/// 3. Page turn animation strip + sound toggle
-/// 4. Bottom 3-card (4-card for TXT) bookstore tool row (Replace Rules, Export Notes, Book Info, Encoding)
+/// The reader's top-right `···` quick control bottom sheet (high-frequency mid-reading actions only;
+/// one-time page-turn and chapter-summary preferences live in `Aa › 更多` and `设置 › 阅读`):
+/// 1. Screen brightness light-bar with a slim "Follow System" micro-switch header + Day/Night toggle
+/// 2. Core switches (Eye-Care, Focus Reading, Dialogue Bubbles) & book entries (AI Companion, Book Notes, Timer, Toolbar)
+/// 3. Translation 3-mode strip (原文 / 对照 / 仅译文) + engine picker
+/// 4. Bottom bookstore tool row (Replace Rules, Color Rules, Export Notes, Book Info, Encoding)
 struct PhoneReaderMoreSheet: View {
     @Bindable var model: ReaderModel
     let openNotes: () -> Void
@@ -26,14 +27,7 @@ struct PhoneReaderMoreSheet: View {
     @AppStorage(ReaderBrightness.followKey) private var followSystem = true
     @AppStorage(ReaderBrightness.valueKey) private var readerBrightness = 0.6
     @AppStorage(ReaderBrightness.eyeCareKey) private var eyeCare = false
-    @AppStorage(PageTurnPrefs.key) private var pageTurnRaw = PageTurn.slide.rawValue
-    @AppStorage(PageTurnPrefs.tapZoneKey) private var tapTurnZoneRaw = TapTurnZone.horizontal.rawValue
-    @AppStorage(PageTurnPrefs.tapSwapKey) private var tapTurnSwap = false
-    @AppStorage(PageTurnPrefs.soundKey) private var pageTurnSound = false
-    @AppStorage(PageTurnPrefs.soundStyleKey) private var pageTurnSoundStyleRaw = PageTurnSoundStyle.softPaper.rawValue
-    @AppStorage(PageTurnPrefs.hapticKey) private var pageTurnHaptic = false
     @AppStorage(EInk.key) private var einkOn = false
-    @AppStorage(ChapterSummaryPrefs.showAtTopKey) private var showChapterSummaryAtTop = true
     @AppStorage(ReaderToolbarPrefs.topKey) private var toolbarTopRaw = ReaderToolbarPrefs.defaultTopRaw
     @AppStorage(TranslatePrefs.bilingualEngineKey) private var bilingualEngine = "auto"
     @AppStorage(ReaderToolbarPrefs.thumbKey) private var toolbarThumbRaw = ReaderToolbarPrefs.defaultThumbRaw
@@ -41,7 +35,6 @@ struct PhoneReaderMoreSheet: View {
     @State private var activeRuleCount = 0
     @State private var activeColorRuleCount = 0
     @State private var measuredHeight: CGFloat = 0
-    @State private var dramaNotice: DramaUnavailableFeature?
     @State private var timerOpen = false
     @State private var engineSubpageOpen = false
     @State private var languageSubpageOpen = false
@@ -51,7 +44,6 @@ struct PhoneReaderMoreSheet: View {
     private var isPdf: Bool { format == .pdf }
     private var isTxt: Bool { format == .txt }
     private var showTranslate: Bool { !isPdf && format != .podcast }
-    private var showTurn: Bool { model.effectiveMode == .paginated }
     private var resolvedPaper: PaperAppearance.Resolved { PaperAppearance.shared.resolve(model.settings) }
     private var toolbarConfig: ReaderToolbarConfig {
         ReaderToolbarPrefs.config(topRaw: toolbarTopRaw, thumbRaw: toolbarThumbRaw, thumbSideRaw: toolbarThumbSideRaw)
@@ -61,14 +53,12 @@ struct PhoneReaderMoreSheet: View {
     }
     private var estimatedHeight: CGFloat {
         let foldedExtra: CGFloat = foldedDefaults.isEmpty ? 0 : 48
-        let toggleCount = (!einkOn ? 1 : 0) + 1 + (model.hasDialogue ? 1 : 0) + (model.chapterSummaries.isSupported ? 1 : 0)
+        let toggleCount = (!einkOn ? 1 : 0) + 1 + (model.hasDialogue ? 1 : 0)
         let toggleRows = (toggleCount + 1) / 2
         let coreHeight: CGFloat = CGFloat(toggleRows) * 60 + 114
         let translateExtra: CGFloat = showTranslate ? (model.translateProgress != nil ? 86 : 54) : 0
-        let tapSwapExtra: CGFloat = TapTurnZone.of(tapTurnZoneRaw) == .vertical ? 0 : 48
-        let turnExtra: CGFloat = showTurn ? ((einkOn ? 54 : (pageTurnSound ? 254 : 100)) + tapSwapExtra) : 0
         let headerAndFooter: CGFloat = einkOn ? 190 : 244
-        return headerAndFooter + foldedExtra + coreHeight + translateExtra + turnExtra
+        return headerAndFooter + foldedExtra + coreHeight + translateExtra
     }
     private var sheetHeight: CGFloat {
         measuredHeight > 0 ? measuredHeight : estimatedHeight
@@ -132,12 +122,9 @@ struct PhoneReaderMoreSheet: View {
                         // 2. Compact 2-column switches (Eye-Care, Focus, Bubbles, Chapter Summary) & Entries (AI Companion, Notes, Timer, Toolbar)
                         coreStage
 
-                        // 3. Translation 3-mode strip (原文 / 对照 / 仅译文) + collapsible engine picker + Page Turn strip
+                        // 3. Translation 3-mode strip (原文 / 对照 / 仅译文) + collapsible engine picker
                         if showTranslate {
                             translationStrip
-                        }
-                        if showTurn {
-                            pageTurnStrip
                         }
 
                         // 4. Bottom 3-Card (4-Card for TXT) Bookstore Tool Footer
@@ -174,7 +161,6 @@ struct PhoneReaderMoreSheet: View {
             let colorShared = (try? model.core.colorRules(book: nil)) ?? []
             activeColorRuleCount = colorMine.filter(\.enabled).count + colorShared.filter(\.enabled).count
         }
-        .dramaUnavailableAlert($dramaNotice)
     }
 
     // MARK: 0. Folded Defaults & Customize Row
@@ -385,33 +371,16 @@ struct PhoneReaderMoreSheet: View {
             }
         ))
         if model.hasDialogue {
-            let bubblesOn = !DramaSynth.temporarilyUnavailable && model.bubbles
             items.append(CompactToggleItem(
                 id: "bubbles",
                 icon: "bubble.left.and.bubble.right",
                 title: String(localized: "对话气泡"),
                 accessibilityLabel: String(localized: "对话气泡"),
-                subtitle: bubblesOn ? String(localized: "已开启") : String(localized: "聊天气泡"),
-                isOn: bubblesOn,
+                subtitle: model.bubbles ? String(localized: "已开启") : String(localized: "聊天气泡"),
+                isOn: model.bubbles,
                 onTap: {
-                    if DramaSynth.temporarilyUnavailable {
-                        dramaNotice = .bubbles
-                    } else {
-                        model.bubbles.toggle()
-                    }
+                    model.bubbles.toggle()
                 },
-                onLongPress: nil
-            ))
-        }
-        if model.chapterSummaries.isSupported {
-            items.append(CompactToggleItem(
-                id: "chapterSummary",
-                icon: "text.alignleft",
-                title: String(localized: "章首摘要"),
-                accessibilityLabel: String(localized: "章首显示摘要"),
-                subtitle: showChapterSummaryAtTop ? String(localized: "已开启") : String(localized: "章节开头"),
-                isOn: showChapterSummaryAtTop,
-                onTap: { ChapterSummaryPrefs.setShowAtTop(!showChapterSummaryAtTop) },
                 onLongPress: nil
             ))
         }
@@ -1056,206 +1025,7 @@ struct PhoneReaderMoreSheet: View {
         }
     }
 
-    // MARK: 3. Page Turn Strip + Sound
-
-    private var pageTurnStrip: some View {
-        let current = PageTurn.of(pageTurnRaw)
-        let currentTapZone = TapTurnZone.of(tapTurnZoneRaw)
-        let turns: [(PageTurn, String)] = [
-            (.slide, String(localized: "滑动")),
-            (.cover, String(localized: "覆盖")),
-            (.curl, String(localized: "仿真")),
-            (.none, String(localized: "无")),
-        ]
-        return VStack(spacing: 0) {
-            if !einkOn {
-                HStack(spacing: 8) {
-                    Text("翻页")
-                        .font(.yy(size: 12, weight: .medium))
-                        .foregroundStyle(ink2)
-                        .padding(.leading, 4)
-                    HStack(spacing: 3) {
-                        ForEach(turns, id: \.0.rawValue) { pt, label in
-                            let on = current == pt
-                            Button {
-                                pageTurnRaw = pt.rawValue
-                                model.pager.pageTurn = pt
-                            } label: {
-                                Text(label)
-                                    .font(.yy(size: 12, weight: on ? .semibold : .medium))
-                                    .foregroundStyle(on ? ink : ink2)
-                                    .lineLimit(1)
-                                    .frame(maxWidth: .infinity)
-                                    .frame(height: 28)
-                                    .background(on ? cardBg : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                    .shadow(color: on ? .black.opacity(0.07) : .clear, radius: 1.5, y: 1)
-                                    .contentShape(.rect)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(3)
-                    .background(insetBg, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-
-                    Button {
-                        let next = !pageTurnHaptic
-                        pageTurnHaptic = next
-                        if next {
-                            PageTurnHaptics.shared.preview()
-                        }
-                    } label: {
-                        Image(systemName: "iphone.radiowaves.left.and.right")
-                            .font(.yy(size: 13.5, weight: .medium))
-                            .foregroundStyle(pageTurnHaptic ? YYTint.standard.accent : ink2)
-                            .frame(width: 34, height: 32)
-                            .background(pageTurnHaptic ? YYTint.standard.accentSoft : insetBg, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                    .strokeBorder(pageTurnHaptic ? YYTint.standard.accent.opacity(0.35) : .clear, lineWidth: 0.5)
-                            )
-                    }
-                    .buttonStyle(YYPressStyle(scale: 0.92))
-                    .accessibilityLabel(Text("翻页轻震"))
-                    .accessibilityValue(Text(pageTurnHaptic ? "已开启" : "已关闭"))
-
-                    Button {
-                        let next = !pageTurnSound
-                        pageTurnSound = next
-                        if next {
-                            PageTurnSound.shared.previewSelection(pageTurnSoundStyleRaw)
-                        }
-                    } label: {
-                        Image(systemName: pageTurnSound ? "speaker.wave.2" : "speaker.slash")
-                            .font(.yy(size: 13.5, weight: .medium))
-                            .foregroundStyle(pageTurnSound ? YYTint.standard.accent : ink2)
-                            .frame(width: 34, height: 32)
-                            .background(pageTurnSound ? YYTint.standard.accentSoft : insetBg, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                    .strokeBorder(pageTurnSound ? YYTint.standard.accent.opacity(0.35) : .clear, lineWidth: 0.5)
-                            )
-                    }
-                    .buttonStyle(YYPressStyle(scale: 0.92))
-                    .accessibilityLabel(Text("翻页音效"))
-                    .accessibilityValue(Text(pageTurnSound ? PageTurnPrefs.displayName(for: pageTurnSoundStyleRaw) : String(localized: "已关闭")))
-                }
-                .padding(.horizontal, 8)
-                .frame(height: 46)
-
-                Rectangle()
-                    .fill(borderColor)
-                    .frame(height: 0.5)
-                    .padding(.horizontal, 10)
-            }
-
-            HStack(spacing: 8) {
-                Text("点击翻页")
-                    .font(.yy(size: 12, weight: .medium))
-                    .foregroundStyle(ink2)
-                    .padding(.leading, 4)
-                HStack(spacing: 3) {
-                    ForEach(TapTurnZone.allCases, id: \.rawValue) { zone in
-                        let on = currentTapZone == zone
-                        Button {
-                            PageTurnPrefs.setTapZone(zone)
-                        } label: {
-                            Text(zone.title)
-                                .font(.yy(size: 11.5, weight: on ? .semibold : .medium))
-                                .foregroundStyle(on ? ink : ink2)
-                                .lineLimit(1)
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 26)
-                                .background(on ? cardBg : .clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                                .shadow(color: on && !einkOn ? .black.opacity(0.07) : .clear, radius: 1.5, y: 1)
-                                .contentShape(.rect)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(3)
-                .background(insetBg, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            }
-            .padding(.horizontal, 8)
-            .frame(height: 44)
-
-            if currentTapZone != .vertical {
-                Rectangle()
-                    .fill(borderColor)
-                    .frame(height: 0.5)
-                    .padding(.horizontal, 10)
-                Button {
-                    PageTurnPrefs.setTapSwap(!tapTurnSwap)
-                } label: {
-                    HStack(spacing: 8) {
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("左右点击互换")
-                                .font(.yy(size: 12, weight: .medium))
-                                .foregroundStyle(ink)
-                            Text("点击左侧翻到下一页，适合左手阅读")
-                                .font(.yy(size: 10))
-                                .foregroundStyle(ink2)
-                        }
-                        .padding(.leading, 4)
-                        Spacer(minLength: 8)
-                        MoreMiniSwitch(
-                            isOn: tapTurnSwap,
-                            onTrack: switchOnTrack,
-                            onKnob: switchOnKnob,
-                            offTrack: switchOffTrack
-                        )
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 8)
-                    .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Text("左右点击互换"))
-                .accessibilityValue(Text(tapTurnSwap ? "已开启" : "已关闭"))
-                .transition(.opacity)
-            }
-
-            if !einkOn, pageTurnSound {
-                Rectangle()
-                    .fill(borderColor)
-                    .frame(height: 0.5)
-                    .padding(.horizontal, 10)
-                VStack(alignment: .leading, spacing: 7) {
-                    HStack {
-                        Text("翻页音效")
-                            .font(.yy(size: 11, weight: .medium))
-                            .foregroundStyle(ink2)
-                        Spacer()
-                        Text("点按试听")
-                            .font(.yy(size: 10.5))
-                            .foregroundStyle(ink2.opacity(0.8))
-                    }
-                    .padding(.horizontal, 2)
-                    PageTurnSoundStyleGrid(
-                        selectedRaw: $pageTurnSoundStyleRaw,
-                        showSubtitle: false,
-                        compact: false,
-                        cardBg: cardBg,
-                        insetBg: insetBg,
-                        ink: ink,
-                        ink2: ink2,
-                        borderColor: borderColor,
-                        eink: einkOn
-                    )
-                }
-                .padding(.horizontal, 10)
-                .padding(.top, 8)
-                .padding(.bottom, 10)
-                .transition(.opacity.combined(with: .move(edge: .top)))
-            }
-        }
-        .background(cardBg, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).strokeBorder(borderColor, lineWidth: strokeWidth))
-        .animation(YYMotion.standard, value: pageTurnSound)
-        .animation(YYMotion.standard, value: currentTapZone == .vertical)
-    }
-
-    // MARK: 4. Bookstore Tool Footer Cards
+    // MARK: 3. Bookstore Tool Footer Cards
 
     private var footerRow: some View {
         let pctRead = min(max(Int((model.bookFraction * 100).rounded()), 0), 100)

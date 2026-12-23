@@ -668,16 +668,11 @@ public sealed class PodcastService
         bool isEn = (issueLang ?? "").StartsWith("en", StringComparison.OrdinalIgnoreCase);
         string lang = isEn ? "en-US" : "zh-Hans";
         string langPrefix = isEn ? "en" : "zh";
-        string? norm = DramaSynthService.NormalizeVoiceId(voiceId);
+        string? norm = CastScriptWorker.NormalizeVoiceId(voiceId);
 
         if (string.IsNullOrWhiteSpace(norm))
         {
-            if (_library.LiveVoice.IsReady)
-            {
-                var card = _library.LiveVoice.GetBuiltinCards().FirstOrDefault(c => c.Lang.StartsWith(langPrefix, StringComparison.OrdinalIgnoreCase));
-                if (card is not null) norm = card.Id;
-            }
-            if (string.IsNullOrWhiteSpace(norm) && _library.Kokoro.IsInstalled)
+            if (_library.Kokoro.IsInstalled)
             {
                 var spk = _library.Kokoro.GetSpeakers(langPrefix).FirstOrDefault();
                 if (spk is not null) norm = spk.Id;
@@ -719,15 +714,14 @@ public sealed class PodcastService
             }
             else if (norm.StartsWith("card.", StringComparison.Ordinal) || norm.StartsWith("cloned.", StringComparison.Ordinal))
             {
-                if (!_library.LiveVoice.IsReady) return null;
-                var card = _library.LiveVoice.GetClonedCards().FirstOrDefault(c => c.Id == norm)
-                    ?? _library.LiveVoice.GetBuiltinCards().FirstOrDefault(c => c.Id == norm);
-                if (card is not null)
+                if (norm.StartsWith("cloned.", StringComparison.Ordinal) &&
+                    _library.Prefs.ClonedElevenLabsVoiceIds.TryGetValue(norm, out var elId) &&
+                    !string.IsNullOrEmpty(elId) &&
+                    _library.CloudVoices.IsConfigured(CloudTtsProvider.ElevenLabs))
                 {
                     try
                     {
-                        var wav = await CardVoiceEngine.Instance.SynthesizeWavAsync(
-                            _library.Core, _library.LiveVoice, _library.DataDir, card, null, text, lang, CardStyle.Neutral, ct);
+                        var wav = await _library.CloudVoices.SynthesizeWavAsync($"cloud.elevenlabs.{elId}", text, lang, null, ct);
                         if (wav is { Length: > 64 }) return wav;
                     }
                     catch (OperationCanceledException) { throw; }
@@ -768,8 +762,7 @@ public sealed class PodcastService
         if (string.IsNullOrWhiteSpace(issue.LocalAudioPath) && string.IsNullOrWhiteSpace(issue.AudioUrl))
             return false;
         string lang = CohereListener.NormalizeRequestLanguage(issue.Language);
-        return CohereListener.ShouldUse(_library, lang)
-            || SenseVoiceListener.IsInstalled(_library.DataDir);
+        return CohereListener.ShouldUse(_library, lang);
     }
 
     /// <summary>
@@ -820,25 +813,6 @@ public sealed class PodcastService
                     catch (Exception ex)
                     {
                         asrPrepareError = UserErrorFormatter.Format(ex, "离线语音识别模型准备失败");
-                    }
-                }
-                if (!CohereListener.ShouldUse(_library, lang) && !SenseVoiceListener.IsInstalled(_library.DataDir))
-                {
-                    try
-                    {
-                        onStatus?.Invoke(L10n.T("正在准备 SenseVoice 离线语音转写模型 (~228 MB)…"));
-                        await SenseVoiceListener.EnsureAsync(
-                            _library.DataDir,
-                            frac => onStatus?.Invoke(L10n.Tr(
-                                $"正在下载 SenseVoice 离线转写模型 {(int)Math.Round(frac * 100)}%…",
-                                $"Downloading SenseVoice offline speech model {(int)Math.Round(frac * 100)}%…")),
-                            ct);
-                    }
-                    catch (OperationCanceledException) { throw; }
-                    catch (Exception ex)
-                    {
-                        asrPrepareError = UserErrorFormatter.Format(ex, "离线语音识别模型准备失败");
-                        // Offline or disk full: fall through to Whisper endpoint or built-in Windows SAPI
                     }
                 }
             }
@@ -982,7 +956,6 @@ public sealed class PodcastService
         finally
         {
             CohereListener.Unload();
-            SenseVoiceListener.Unload();
             try { if (Directory.Exists(scratchDir)) Directory.Delete(scratchDir, recursive: true); } catch { }
         }
     }

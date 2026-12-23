@@ -108,14 +108,14 @@ struct MacVoicePickerPanel: View {
     // MARK: 上：搜 · 全部 / 女声 / 男声
 
     private func titleBar(_ title: String) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 8) {
             if let onBack {
                 Button(action: onBack) {
                     Image(systemName: "chevron.left")
-                        .font(.yy(size: 11.5, weight: .semibold))
+                        .font(.yy(size: 13, weight: .semibold))
                         .foregroundStyle(hoverBack ? YYColor.t1 : YYColor.t2)
-                        .frame(width: 24, height: 24)
-                        .background(hoverBack ? YYColor.inset : .clear, in: .rect(cornerRadius: 6))
+                        .frame(width: 28, height: 28)
+                        .background(hoverBack ? YYColor.inset : .clear, in: .rect(cornerRadius: 7))
                         .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
@@ -125,15 +125,15 @@ struct MacVoicePickerPanel: View {
                 .accessibilityLabel(Text("返回"))
             }
             Text(title)
-                .font(.yy(size: 13.5, weight: .semibold))
+                .font(.yy(size: 15.5, weight: .bold))
                 .foregroundStyle(YYColor.t1)
                 .lineLimit(1)
-            Spacer(minLength: 8)
+            Spacer(minLength: 10)
             Button(action: onClose) {
                 Image(systemName: "xmark")
-                    .font(.yy(size: 10, weight: .bold))
+                    .font(.yy(size: 11.5, weight: .bold))
                     .foregroundStyle(hoverClose ? YYColor.t1 : YYColor.t2)
-                    .frame(width: 24, height: 24)
+                    .frame(width: 28, height: 28)
                     .background(hoverClose ? YYColor.line : YYColor.inset, in: .circle)
                     .contentShape(Circle().inset(by: -4))
             }
@@ -143,20 +143,20 @@ struct MacVoicePickerPanel: View {
             .help(Text("关闭"))
             .accessibilityLabel(Text("关闭"))
         }
-        .padding(.leading, onBack == nil ? 14 : 10)
-        .padding(.trailing, 12)
-        .frame(height: 40)
+        .padding(.leading, onBack == nil ? 20 : 14)
+        .padding(.trailing, 16)
+        .frame(height: 50)
         .overlay(alignment: .bottom) { Rectangle().fill(YYColor.line).frame(height: 0.5) }
     }
 
     private var topBar: some View {
-        HStack(spacing: 9) {
+        HStack(spacing: 10) {
             Image(systemName: "magnifyingglass")
-                .font(.yy(size: 12))
+                .font(.yy(size: 14))
                 .foregroundStyle(YYColor.t3)
             TextField(String(localized: "搜声音、形容词（稳、亮、青年…）"), text: $query)
                 .textFieldStyle(.plain)
-                .font(.yy(size: 13))
+                .font(.yy(size: 14))
                 .foregroundStyle(YYColor.t1)
             HStack(spacing: 2) {
                 ForEach(Sex.allCases, id: \.self) { s in
@@ -165,15 +165,15 @@ struct MacVoicePickerPanel: View {
                         withAnimation(YYMotion.quick) { sex = s }
                     } label: {
                         Text(sexLabel(s))
-                            .font(.yy(size: 11.5, weight: on ? .semibold : .regular))
+                            .font(.yy(size: 12.5, weight: on ? .semibold : .regular))
                             .foregroundStyle(on ? YYColor.t1 : YYColor.t2)
-                            .padding(.horizontal, 8)
-                                .padding(.vertical, 3.5)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 5)
                             .background {
                                 if on {
-                                    RoundedRectangle(cornerRadius: 5)
+                                    RoundedRectangle(cornerRadius: 6)
                                         .fill(YYColor.card)
-                                        .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(YYColor.line, lineWidth: 0.5))
+                                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(YYColor.line, lineWidth: 0.5))
                                 }
                             }
                             .contentShape(.rect)
@@ -181,12 +181,12 @@ struct MacVoicePickerPanel: View {
                     .buttonStyle(.plain)
                 }
             }
-            .padding(2)
-            .background(YYColor.inset, in: .rect(cornerRadius: 7))
+            .padding(3)
+            .background(YYColor.inset, in: .rect(cornerRadius: 8))
         }
-        .padding(.leading, 14)
-        .padding(.trailing, 12)
-        .frame(height: 44)
+        .padding(.leading, 20)
+        .padding(.trailing, 16)
+        .frame(height: 54)
     }
 
     private func sexLabel(_ s: Sex) -> String {
@@ -201,37 +201,37 @@ struct MacVoicePickerPanel: View {
 
     private func rail(_ catalog: Voices.Catalog, _ groups: [Section: [Row]]) -> some View {
         let current = focus ?? railLit ?? sections(catalog).first
-        return VStack(alignment: .leading, spacing: 2) {
+        return VStack(alignment: .leading, spacing: 4) {
             ForEach(sections(catalog)) { section in
                 let on = current == section
                 Button {
                     focus = section
                 } label: {
-                    HStack(spacing: 7) {
+                    HStack(spacing: 9) {
                         Image(systemName: railIcon(section))
-                            .font(.yy(size: 11))
-                            .frame(width: 14)
+                            .font(.yy(size: 13))
+                            .frame(width: 18)
                         Text(title(section))
-                            .font(.yy(size: 12, weight: on ? .semibold : .regular))
-                        Spacer(minLength: 4)
+                            .font(.yy(size: 13.5, weight: on ? .semibold : .regular))
+                        Spacer(minLength: 6)
                         Text(railCount(section, catalog, groups))
-                            .font(.yy(size: 10.5))
+                            .font(.yy(size: 12))
                             .monospacedDigit()
                             .foregroundStyle(YYColor.t3)
                     }
                     .foregroundStyle(on ? YYColor.t1 : YYColor.t2)
-                    .padding(.horizontal, 8)
-                    .frame(height: 29)
-                    .background(on ? tint.soft : .clear, in: .rect(cornerRadius: 7))
+                    .padding(.horizontal, 12)
+                    .frame(height: 36)
+                    .background(on ? tint.soft : .clear, in: .rect(cornerRadius: 8))
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 8)
-        .frame(width: 136)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 12)
+        .frame(width: 172)
         .background(YYColor.inset.opacity(0.35))
     }
 
@@ -262,9 +262,9 @@ struct MacVoicePickerPanel: View {
                         sectionBody(section, catalog, groups[section] ?? [])
                     }
                 }
-                .padding(.horizontal, 8)
-                .padding(.top, 6)
-                .padding(.bottom, 10)
+                .padding(.horizontal, 14)
+                .padding(.top, 10)
+                .padding(.bottom, 16)
             }
             .scrollIndicators(.automatic)
             // The voice reading now is in view when the panel opens, wherever its group is, and
@@ -287,16 +287,16 @@ struct MacVoicePickerPanel: View {
 
     private func header(_ s: Section, catalog: Voices.Catalog) -> some View {
         HStack(alignment: .firstTextBaseline) {
-            Text(title(s)).font(.yy(size: 10.5, weight: .semibold))
+            Text(title(s)).font(.yy(size: 12, weight: .semibold))
             Spacer()
             if let note = headerNote(s, catalog: catalog) {
-                Text(note).font(.yy(size: 10.5))
+                Text(note).font(.yy(size: 11.5))
             }
         }
         .foregroundStyle(YYColor.t3)
-        .padding(.horizontal, 8)
-        .padding(.top, 8)
-        .padding(.bottom, 4)
+        .padding(.horizontal, 10)
+        .padding(.top, 12)
+        .padding(.bottom, 6)
     }
 
     private func headerNote(_ s: Section, catalog: Voices.Catalog) -> String? {
@@ -344,38 +344,38 @@ struct MacVoicePickerPanel: View {
     private func voiceRow(_ row: Row) -> some View {
         let selected = selectedID == row.id
         let isHovered = hovered == row.id
-        return HStack(spacing: 9) {
+        return HStack(spacing: 12) {
             Text(String(row.name.prefix(1)))
-                .font(.yy(size: 11.5, weight: .semibold))
+                .font(.yy(size: 14, weight: .semibold))
                 .foregroundStyle(selected ? tint.accent : YYColor.t2)
-                .frame(width: 28, height: 28)
+                .frame(width: 36, height: 36)
                 .background(selected ? tint.accent.opacity(0.16) : YYColor.inset, in: .circle)
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 5) {
+            VStack(alignment: .leading, spacing: 2.5) {
+                HStack(spacing: 6) {
                     Text(row.name)
-                        .font(.yy(size: 12.5, weight: selected ? .semibold : .medium))
+                        .font(.yy(size: 14, weight: selected ? .semibold : .medium))
                         .foregroundStyle(YYColor.t1)
                         .lineLimit(1)
                     if let badge = row.badge {
                         Text(badge)
-                            .font(.yy(size: 9.5, weight: .medium))
+                            .font(.yy(size: 11, weight: .medium))
                             .foregroundStyle(YYColor.t2)
-                            .padding(.horizontal, 5)
-                            .frame(height: 15)
-                            .background(YYColor.inset, in: .rect(cornerRadius: 4))
+                            .padding(.horizontal, 6)
+                            .frame(height: 18)
+                            .background(YYColor.inset, in: .rect(cornerRadius: 5))
                     }
                 }
                 if !row.detail.isEmpty {
                     Text(row.detail)
-                        .font(.yy(size: 10.5))
-                        .foregroundStyle(YYColor.t3)
+                        .font(.yy(size: 12.5))
+                        .foregroundStyle(YYColor.t2.opacity(0.85))
                         .lineLimit(1)
                 }
             }
-            Spacer(minLength: 6)
+            Spacer(minLength: 8)
             if selected {
                 Image(systemName: "checkmark")
-                    .font(.yy(size: 11, weight: .bold))
+                    .font(.yy(size: 13, weight: .bold))
                     .foregroundStyle(tint.accent)
             }
             if let clone = row.clone {
@@ -383,9 +383,9 @@ struct MacVoicePickerPanel: View {
                     onOpenCloneDetail(clone.id)
                 } label: {
                     Image(systemName: "ellipsis")
-                        .font(.yy(size: 12))
+                        .font(.yy(size: 13))
                         .foregroundStyle(YYColor.t3)
-                        .frame(width: 22, height: 22)
+                        .frame(width: 26, height: 26)
                         .background(isHovered ? YYColor.inset : .clear, in: .rect(cornerRadius: 6))
                         .contentShape(.rect)
                 }
@@ -393,11 +393,11 @@ struct MacVoicePickerPanel: View {
                 .help(Text("打开卡详情"))
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
         .background(
             selected ? tint.soft : (isHovered ? YYColor.t1.opacity(0.04) : .clear),
-            in: .rect(cornerRadius: 9)
+            in: .rect(cornerRadius: 10)
         )
         .contentShape(.rect)
         .onTapGesture { choose(row) }
@@ -409,31 +409,31 @@ struct MacVoicePickerPanel: View {
     /// 跟旁白 · 现在旁白是沉舟，旁白换了宝玉也跟着换.
     private func followRow(_ f: Follow) -> some View {
         let isHovered = hovered == "+follow"
-        return HStack(spacing: 9) {
+        return HStack(spacing: 12) {
             Text(String((f.narrator?.name ?? String(localized: "旁")).prefix(1)))
-                .font(.yy(size: 11.5, weight: .semibold))
+                .font(.yy(size: 14, weight: .semibold))
                 .foregroundStyle(f.selected ? tint.accent : YYColor.t2)
-                .frame(width: 28, height: 28)
+                .frame(width: 36, height: 36)
                 .background(f.selected ? tint.accent.opacity(0.16) : YYColor.inset, in: .circle)
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 2.5) {
                 Text(f.title)
-                    .font(.yy(size: 12.5, weight: f.selected ? .semibold : .medium))
+                    .font(.yy(size: 14, weight: f.selected ? .semibold : .medium))
                     .foregroundStyle(YYColor.t1)
                 Text(f.detail)
-                    .font(.yy(size: 10.5))
-                    .foregroundStyle(YYColor.t3)
+                    .font(.yy(size: 12.5))
+                    .foregroundStyle(YYColor.t2.opacity(0.85))
                     .lineLimit(1)
             }
-            Spacer(minLength: 6)
+            Spacer(minLength: 8)
             if f.selected {
                 Image(systemName: "checkmark")
-                    .font(.yy(size: 11, weight: .bold))
+                    .font(.yy(size: 13, weight: .bold))
                     .foregroundStyle(tint.accent)
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .background(f.selected ? tint.soft : (isHovered ? YYColor.t1.opacity(0.04) : .clear), in: .rect(cornerRadius: 9))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9.5)
+        .background(f.selected ? tint.soft : (isHovered ? YYColor.t1.opacity(0.04) : .clear), in: .rect(cornerRadius: 10))
         .contentShape(.rect)
         .onTapGesture { hoverPreview?.cancel(); f.pick() }
         .onHover { inside in
@@ -452,29 +452,29 @@ struct MacVoicePickerPanel: View {
                 Voices.stopPreview()
             }
         }
-        .padding(.bottom, 2)
+        .padding(.bottom, 4)
     }
 
     private var cloneAction: some View {
-        HStack(spacing: 9) {
+        HStack(spacing: 12) {
             Image(systemName: "plus")
-                .font(.yy(size: 12, weight: .semibold))
+                .font(.yy(size: 14, weight: .semibold))
                 .foregroundStyle(tint.accent)
-                .frame(width: 28, height: 28)
+                .frame(width: 36, height: 36)
                 .background(tint.accentSoft, in: .circle)
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 2.5) {
                 Text("克隆一个声音")
-                    .font(.yy(size: 12.5, weight: .semibold))
+                    .font(.yy(size: 14, weight: .semibold))
                     .foregroundStyle(tint.accent)
-                Text("录 10 秒自己的声音 · 不联网、不花钱")
-                    .font(.yy(size: 10.5))
-                    .foregroundStyle(YYColor.t3)
+                Text("录 10 秒参考音频 · 供云端克隆与有声剧复用")
+                    .font(.yy(size: 12.5))
+                    .foregroundStyle(YYColor.t2.opacity(0.85))
             }
             Spacer()
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .background(hovered == "+clone" ? YYColor.t1.opacity(0.04) : .clear, in: .rect(cornerRadius: 9))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(hovered == "+clone" ? YYColor.t1.opacity(0.04) : .clear, in: .rect(cornerRadius: 10))
         .contentShape(.rect)
         .onTapGesture { onOpenClone(nil, "") }
         .onHover { hovered = $0 ? "+clone" : (hovered == "+clone" ? nil : hovered) }
@@ -497,10 +497,10 @@ struct MacVoicePickerPanel: View {
             if let keepCurrentLabel {
                 Button(action: onClose) {
                     Text(keepCurrentLabel)
-                        .font(.yy(size: 11, weight: .medium))
+                        .font(.yy(size: 12, weight: .medium))
                         .foregroundStyle(YYColor.t2)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
                         .background(YYColor.inset, in: .capsule)
                 }
                 .buttonStyle(.plain)
@@ -508,10 +508,10 @@ struct MacVoicePickerPanel: View {
                 Text("悬停试听 · 点击切换")
             }
         }
-        .font(.yy(size: 11))
+        .font(.yy(size: 12.5))
         .foregroundStyle(YYColor.t2)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 11)
         .background(YYColor.inset.opacity(0.35))
     }
 
@@ -565,7 +565,7 @@ struct MacVoicePickerPanel: View {
     private func rows(_ catalog: Voices.Catalog) -> [Section: [Row]] {
         var out: [Section: [Row]] = [:]
         if case let .ready(voices) = catalog.recommended {
-            let defaultID = KokoroModel.defaultNarrator(for: language)?.id ?? VoicePack.defaultNarrator(for: language)?.id
+            let defaultID = KokoroModel.defaultNarrator(for: language)?.id
             out[.recommended] = voices.map { v in
                 let isReady = v.id == readyVoiceID
                 let isDefault = v.id == defaultID

@@ -2,7 +2,7 @@ import AVFoundation
 import Foundation
 import YuyueCore
 
-/// 克隆声音: 本机零样本克隆声音卡（`VoiceCard`，录音不出设备），以及可选的 ElevenLabs 云端克隆备份。
+/// 克隆声音：保存本机参考声音卡（`VoiceCard`，6–10s 干净 WAV + 原文转写），并支持 ElevenLabs 云端即时克隆朗读。
 nonisolated struct ClonedVoice: Voice {
     nonisolated struct Meta: Codable, Sendable {
         var id: String
@@ -11,7 +11,7 @@ nonisolated struct ClonedVoice: Voice {
         /// 录音念的文字。
         var text: String?
         var seconds: Double
-        /// ElevenLabs 侧的 voice_id（仅在用户主动开启“也用 ElevenLabs 念”时存在）。
+        /// ElevenLabs 侧的 voice_id（开启“使用 ElevenLabs 朗读”时创建）。
         var remote: String?
         var engine: String?
         var useElevenLabs: Bool?
@@ -22,14 +22,19 @@ nonisolated struct ClonedVoice: Voice {
     var name: String { meta.name }
     var qualityName: String? { String(localized: "克隆") }
     var isOffline: Bool { false }
-    /// ElevenLabs 备份是否可用。
+    /// ElevenLabs 云端克隆是否已就绪。
     var isReady: Bool { meta.remote != nil && CloneEngine.available }
 
     func speaks(_ language: String) -> Bool { true }
 
     func render(_ text: String, language: String) async throws -> Speech? {
+        try await render(text, language: language, acting: nil)
+    }
+
+    func render(_ text: String, language: String, acting: VoiceActing?) async throws -> Speech? {
         guard let remote = meta.remote else { throw CloneEngine.Failure.notReady }
-        return try await CloudVoice(provider: .elevenlabs, voiceID: remote, name: name, language: nil).render(text, language: language)
+        return try await CloudVoice(provider: .elevenlabs, voiceID: remote, name: name, language: nil)
+            .render(text, language: language, acting: acting)
     }
 }
 
@@ -41,8 +46,8 @@ nonisolated struct ClonedEntry: Identifiable, Sendable {
     var meta: ClonedVoice.Meta?
 
     var isPlayable: Bool {
-        if LiveVoiceModel.isModelInstalled { return true }
         if let meta, meta.remote != nil, CloneEngine.available { return true }
+        if CloudVoice.Provider.fish.isSetUp { return true }
         return false
     }
 
@@ -51,16 +56,14 @@ nonisolated struct ClonedEntry: Identifiable, Sendable {
     }
 
     var subtitle: String {
-        if !LiveVoiceModel.isModelInstalled {
-            return meta?.remote != nil && CloneEngine.available
-                ? "ElevenLabs"
-                : String(localized: "本机 · 等待离线朗读语音下载完成后可用")
+        if let meta, meta.remote != nil, CloneEngine.available {
+            return "ElevenLabs"
         }
         let extra = card.clips.filter { $0.style != .neutral }.count
         if extra > 0 {
-            return String(localized: "本机 · 已录 \(extra + 1) 档语气")
+            return String(localized: "参考音频已保存（\(extra + 1) 档语气）· 连接云端克隆后可朗读")
         }
-        return String(localized: "本机 · 平常语气")
+        return String(localized: "参考音频已保存 · 连接云端克隆后可朗读")
     }
 }
 
@@ -86,7 +89,6 @@ enum ClonedVoices {
         ClonedVoices.cache.withLock { $0 = nil }
     }
 
-    /// 旧版与 ElevenLabs 元数据列表。
     nonisolated static func all() -> [ClonedVoice] {
         _ = cacheInvalidator
         return cache.withLock { slot in
@@ -107,35 +109,25 @@ enum ClonedVoices {
         all().first { $0.meta.id == id }
     }
 
-    /// 供 `Voices.find("cloned.xxx")` 路由：
-    /// 1. 若用户未强制 ElevenLabs、即时层已装好且本机有 `VoiceCard` → `CardVoice`；
-    /// 2. 若填了 ElevenLabs Key 且有 `remote`（且打开了“也用 ElevenLabs 念”或即时层未装好）→ `ClonedVoice`（走 `CloudVoice`）；
-    /// 3. 若本机有 `VoiceCard` 且即时层装好（即使打开了 ElevenLabs 但无 Key/remote）→ `CardVoice`；
-    /// 4. 否则回 `nil`（由调用方回退旁白）。
     nonisolated static func resolveVoice(_ id: String, bookID: String? = nil) -> (any Voice)? {
         let meta = find(id)?.meta
-        let card = LiveVoiceModel.context?.core.cardFind(bookId: bookID, id: id)
-        let wantsEleven = meta?.useElevenLabs == true && CloneEngine.available && meta?.remote != nil
-        if wantsEleven {
-            return meta.map(ClonedVoice.init)
-        }
-        if LiveVoiceModel.isModelInstalled, let card {
-            return CardVoice(card: card, bookID: bookID)
-        }
         if let meta, meta.remote != nil, CloneEngine.available {
             return ClonedVoice(meta: meta)
+        }
+        if let card = LiveVoiceModel.context?.core.cardFind(bookId: bookID, id: id) {
+            return CardVoice(card: card, bookID: bookID)
         }
         return meta.map(ClonedVoice.init)
     }
 
-    /// 合并核心里的克隆卡（含跨设备同步过来的）与本地 ElevenLabs `meta.json`。
+    /// 合并核心里的参考声音卡（含跨设备同步过来的）与本地 ElevenLabs `meta.json`。
     nonisolated static func entries() -> [ClonedEntry] {
         let cards = LiveVoiceModel.context?.core.cardsCloned() ?? []
         let metas = Dictionary(uniqueKeysWithValues: all().map { ($0.meta.id, $0.meta) })
         return cards.map { ClonedEntry(id: $0.id, name: $0.name, card: $0, meta: metas[$0.id]) }
     }
 
-    /// 新建本机零样本克隆声音卡（不联网、不要求任何 Key）。
+    /// 新建本机参考声音卡（保存 6–10s 干净 WAV 与原文转写，供云端克隆或有声剧角色参考音复用）。
     static func saveLocalCard(
         core: YuyueCore,
         dataDir: URL,
@@ -146,6 +138,7 @@ enum ClonedVoices {
         lang: String,
         name: String
     ) async throws -> VoiceCard {
+        let _ = dataDir
         let id = existingID ?? ("cloned." + UUID().uuidString.lowercased())
         let dstDir = folder(id)
         try FileManager.default.createDirectory(at: dstDir, withIntermediateDirectories: true)
@@ -153,10 +146,6 @@ enum ClonedVoices {
         let secs = try core.cardWriteWav(path: wavPath, samples: samples, rate: rate)
 
         let prepared = (try? core.cardDecodeClip(path: wavPath, targetRate: 24_000)) ?? samples
-        var embedding: [Float] = []
-        if SpeakerPrint.installed(dataDir) {
-            embedding = await SpeakerPrint.print(core, dataDir, samples: prepared, rate: 24_000) ?? []
-        }
         let gender = core.speakerVoiceGender(samples: prepared, rate: 24_000)
         let existing = core.cardFind(bookId: nil, id: id)
         var clips = existing?.clips.filter { $0.style != .neutral } ?? []
@@ -175,13 +164,10 @@ enum ClonedVoices {
             version: (existing?.version ?? 0) + 1,
             narrator: false,
             rate: 0,
-            embedding: embedding,
+            embedding: [],
             sync: existing?.sync ?? false
         )
         let saved = try core.cardSave(bookId: nil, card: card, sourceDir: dstDir.path(percentEncoded: false))
-        if !embedding.isEmpty {
-            core.speakerSetPrint(voice: saved.id, embedding: embedding)
-        }
         var meta = find(id)?.meta ?? ClonedVoice.Meta(id: id, name: name, created: Date(), text: text, seconds: Double(secs))
         meta.name = name
         meta.text = text
@@ -193,7 +179,7 @@ enum ClonedVoices {
         return saved
     }
 
-    /// 在克隆卡详情里补录或重录某一档语气（`version += 1` 自动作废旧缓存）。
+    /// 在参考声音卡详情里补录或重录某一档语气。
     static func saveStyleClip(
         core: YuyueCore,
         dataDir: URL,
@@ -203,6 +189,7 @@ enum ClonedVoices {
         rate: UInt32,
         text: String
     ) async throws -> VoiceCard {
+        let _ = dataDir
         let dstDir = folder(card.id)
         try FileManager.default.createDirectory(at: dstDir, withIntermediateDirectories: true)
         let fileName = Self.styleFileName(style)
@@ -213,12 +200,6 @@ enum ClonedVoices {
         updated.clips.removeAll { $0.style == style }
         if style == .neutral {
             updated.clips.insert(CardClip(style: .neutral, file: fileName, text: text, seconds: secs), at: 0)
-            if SpeakerPrint.installed(dataDir),
-               let decoded = try? core.cardDecodeClip(path: wavPath, targetRate: 24_000),
-               let emb = await SpeakerPrint.print(core, dataDir, samples: decoded, rate: 24_000) {
-                updated.embedding = emb
-                core.speakerSetPrint(voice: updated.id, embedding: emb)
-            }
         } else {
             updated.clips.append(CardClip(style: style, file: fileName, text: text, seconds: secs))
         }
@@ -250,7 +231,7 @@ enum ClonedVoices {
         return saved
     }
 
-    /// 切换“也用 ElevenLabs 念”；打开且尚无 `remote` 时上传参考音创建。
+    /// 切换“使用 ElevenLabs 朗读”；打开且尚无 `remote` 时上传参考音创建。
     static func setUseElevenLabs(id: String, name: String, on: Bool) async throws -> ClonedVoice.Meta {
         var meta = find(id)?.meta ?? ClonedVoice.Meta(id: id, name: name, created: Date(), text: nil, seconds: 8)
         meta.name = name
@@ -347,7 +328,7 @@ nonisolated enum CloneEngine {
 
         var errorDescription: String? {
             switch self {
-            case .notReady: String(localized: "该克隆音色暂不可用，请先下载离线朗读语音或在设置中连接 ElevenLabs")
+            case .notReady: String(localized: "该参考音色尚未绑定云端克隆，请在设置中连接 ElevenLabs 后开启")
             case .engine(let m): m
             }
         }

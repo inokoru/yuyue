@@ -355,7 +355,6 @@ final class KokoroDownload {
                 : bookKey
             Player.saveVoicePreference(voiceID, for: lang, notify: false)
         }
-        LiveCastCache.shared.invalidateAll()
         NotificationCenter.default.post(name: Player.voicePreferenceChanged, object: nil)
     }
 
@@ -408,7 +407,6 @@ final class KokoroDownload {
                 await KokoroModel.registerAsync(core, dataDir)
                 guard let self, self.runID == currentRun else { return }
                 self.phase = .ready
-                DramaWork.tellCore(core)
                 self.applyPendingVoices()
                 NotificationCenter.default.post(name: KokoroModel.ready, object: nil)
             } catch is CancellationError {

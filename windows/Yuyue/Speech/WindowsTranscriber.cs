@@ -14,9 +14,8 @@ namespace Yuyue.Speech;
 /// <item>Live microphone dictation via offline Cohere 2.0 (when ready) or built-in WinRT <see cref="SpeechRecognizer"/>.</item>
 /// <item>File transcription to timestamped <see cref="HeardWord"/>[] for <c>Core.AudiobookMakeTextVersion</c> &amp; Podcast transcripts:
 ///   tries (1) offline <see cref="CohereListener"/> (Cohere Transcribe 2.0 Nano/Full, 14 languages),
-///   (2) offline <see cref="SenseVoiceListener"/> (fallback / Cantonese),
-///   (3) local Whisper/Speaches/VoiceStudio server or configured OpenAI/Groq/SiliconFlow Whisper API,
-///   and (4) built-in offline Windows SAPI 5 (<c>SAPI.SpInProcRecoContext</c> + <c>SAPI.SpFileStream</c>).</item>
+///   (2) local Whisper/Speaches/VoiceStudio server or configured OpenAI/Groq/SiliconFlow Whisper API,
+///   and (3) built-in offline Windows SAPI 5 (<c>SAPI.SpInProcRecoContext</c> + <c>SAPI.SpFileStream</c>).</item>
 /// </list>
 /// </summary>
 public static class WindowsTranscriber
@@ -61,7 +60,6 @@ public static class WindowsTranscriber
         finally
         {
             CohereListener.Unload();
-            SenseVoiceListener.Unload();
             try { if (Directory.Exists(scratchDir)) Directory.Delete(scratchDir, recursive: true); } catch { }
         }
     }
@@ -196,21 +194,8 @@ public static class WindowsTranscriber
             catch (OperationCanceledException) { throw; }
             catch (AsrException)
             {
-                // Runtime error in Cohere native backend: fall through to local SenseVoice if installed.
+                // Runtime error in Cohere native backend: fall through to Whisper endpoint or built-in Windows SAPI.
             }
-        }
-        if (SenseVoiceListener.IsInstalled(library.DataDir))
-        {
-            var svWords = await SenseVoiceListener.TranscribePcm16kWavAsync(
-                library.DataDir,
-                wavPath,
-                info,
-                lang,
-                globalOffsetSec,
-                onLocalSecondsDone,
-                ct);
-            if (svWords is not null)
-                return svWords;
         }
 
         var endpoint = await ResolveWhisperEndpointAsync(library, ct);
@@ -304,22 +289,6 @@ public static class WindowsTranscriber
                     catch (OperationCanceledException) { throw; }
                     catch
                     {
-                        // Offline or disk full: fall through to SenseVoice / Whisper / SAPI
-                    }
-                }
-                if (!CohereListener.ShouldUse(library, lang) && !SenseVoiceListener.IsInstalled(library.DataDir))
-                {
-                    try
-                    {
-                        onProgress?.Invoke(0.01, "正在准备 SenseVoice 离线语音转写模型 (~228 MB)…");
-                        await SenseVoiceListener.EnsureAsync(
-                            library.DataDir,
-                            frac => onProgress?.Invoke(Math.Clamp(frac * 0.25, 0.01, 0.25), $"正在下载 SenseVoice 离线转写模型 {(int)Math.Round(frac * 100)}%…"),
-                            ct);
-                    }
-                    catch (OperationCanceledException) { throw; }
-                    catch
-                    {
                         // Offline or disk full: gracefully fall through to Whisper endpoint or built-in offline SAPI
                     }
                 }
@@ -363,7 +332,6 @@ public static class WindowsTranscriber
         finally
         {
             CohereListener.Unload();
-            SenseVoiceListener.Unload();
             try { if (Directory.Exists(scratchDir)) Directory.Delete(scratchDir, recursive: true); } catch { }
         }
     }
