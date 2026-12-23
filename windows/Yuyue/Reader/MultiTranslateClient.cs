@@ -1104,18 +1104,23 @@ public static class TranslateUI
 
         UIElement BuildForm(TranslateProviderKind k, bool isAdd)
         {
-            dlg.Title = isAdd ? KindTitle(k) : existing!.Name;
+            dlg.Title = isAdd ? (k == TranslateProviderKind.CustomHttp ? L10n.T("自定义翻译接口") : KindTitle(k)) : existing!.Name;
             var pricing = YuyueCoreMethods.TranslateProviderPricing(k);
             var tc = ThemeHelper.TintColors(library.Prefs.Tint, dark);
             var credsInit = existing is not null ? library.GetTranslateCredentials(existing.Id) : new TranslateCredentials("", "", "");
-            string defName = k == TranslateProviderKind.CustomHttp ? "DeepLX" : KindTitle(k);
+            string defName = k == TranslateProviderKind.CustomHttp ? "" : KindTitle(k);
             string defEndpoint = k switch
             {
                 TranslateProviderKind.TencentTmt => "ap-guangzhou",
                 TranslateProviderKind.Lingva => "https://lingva.ml",
                 _ => "",
             };
-            var nameBox = new TextBox { Header = L10n.T("名称"), Text = isAdd ? defName : existing!.Name };
+            var nameBox = new TextBox
+            {
+                Header = L10n.T("名称"),
+                PlaceholderText = k == TranslateProviderKind.CustomHttp ? L10n.T("如「我的 DeepLX」") : L10n.T("显示名称"),
+                Text = isAdd ? defName : existing!.Name,
+            };
             string endpointLabel = k switch
             {
                 TranslateProviderKind.TencentTmt => L10n.T("地域"),
@@ -1126,14 +1131,19 @@ public static class TranslateUI
                     or TranslateProviderKind.VolcengineMt or TranslateProviderKind.BaiduFanyi => L10n.T("接口地址（选填）"),
                 _ => L10n.T("镜像地址（选填）"),
             };
-            var endpointBox = new TextBox { Header = endpointLabel, Text = isAdd ? defEndpoint : existing!.Endpoint };
+            var endpointBox = new TextBox
+            {
+                Header = endpointLabel,
+                PlaceholderText = k == TranslateProviderKind.CustomHttp ? "http://127.0.0.1:1188/translate" : "",
+                Text = isAdd ? defEndpoint : existing!.Endpoint,
+            };
             string keyHeader = k switch
             {
                 TranslateProviderKind.TencentTmt => "SecretId",
                 TranslateProviderKind.VolcengineMt => "AccessKeyId",
                 TranslateProviderKind.BaiduFanyi => "APP ID",
                 TranslateProviderKind.MyMemory => L10n.T("邮箱（选填，提额至 5 万字/日）"),
-                TranslateProviderKind.CustomHttp => L10n.T("密钥（{{key}}）"),
+                TranslateProviderKind.CustomHttp => L10n.T("访问密钥（选填）"),
                 _ => L10n.T("API 密钥"),
             };
             string secretHeader = k switch
@@ -1208,8 +1218,105 @@ public static class TranslateUI
             }
 
             var cardInner = new StackPanel { Spacing = 9 };
-            cardInner.Children.Add(pricingRow);
-            cardInner.Children.Add(nameBox);
+            if (k != TranslateProviderKind.CustomHttp)
+                cardInner.Children.Add(pricingRow);
+            if (k == TranslateProviderKind.CustomHttp)
+            {
+                const string deeplxHeaders = "{\"Authorization\":\"Bearer {{key}}\"}";
+                const string deeplxBody = "{\"text\":\"{{text}}\",\"source_lang\":\"{{from_upper}}\",\"target_lang\":\"{{to_upper}}\"}";
+                const string libreBody = "{\"q\":\"{{text}}\",\"source\":\"{{from_short}}\",\"target\":\"{{to_short}}\",\"api_key\":\"{{key}}\"}";
+                string customFormat = isAdd
+                    ? "deeplx"
+                    : (method != "GET" && jsonPathBox.Text.Trim() == "$.data" && (string.IsNullOrWhiteSpace(bodyBox.Text) || bodyBox.Text.Trim() == deeplxBody) && (string.IsNullOrWhiteSpace(headersBox.Text) || headersBox.Text.Trim() == deeplxHeaders)
+                        ? "deeplx"
+                        : (method != "GET" && jsonPathBox.Text.Trim() == "$.translatedText" && bodyBox.Text.Trim() == libreBody && string.IsNullOrWhiteSpace(headersBox.Text)
+                            ? "libre"
+                            : "advanced"));
+
+                var formatHost = new ContentControl();
+                var methodHost = new ContentControl();
+                var advancedPanel = new StackPanel { Spacing = 9 };
+                void RebuildMethodSeg()
+                {
+                    methodHost.Content = YYChrome.MakeSegmentedBar(
+                        [("POST", "POST"), ("GET", "GET")],
+                        method,
+                        val =>
+                        {
+                            method = val;
+                            bodyBox.Visibility = method == "POST" ? Visibility.Visible : Visibility.Collapsed;
+                        },
+                        dark,
+                        fontSize: 11.5,
+                        height: 28);
+                    bodyBox.Visibility = method == "POST" ? Visibility.Visible : Visibility.Collapsed;
+                }
+                void ApplyCustomFormat(string next)
+                {
+                    customFormat = next;
+                    if (next == "deeplx")
+                    {
+                        method = "POST";
+                        headersBox.Text = deeplxHeaders;
+                        bodyBox.Text = deeplxBody;
+                        jsonPathBox.Text = "$.data";
+                        nameBox.PlaceholderText = L10n.T("如「我的 DeepLX」");
+                        endpointBox.PlaceholderText = "http://127.0.0.1:1188/translate";
+                    }
+                    else if (next == "libre")
+                    {
+                        method = "POST";
+                        headersBox.Text = "";
+                        bodyBox.Text = libreBody;
+                        jsonPathBox.Text = "$.translatedText";
+                        nameBox.PlaceholderText = L10n.T("如「我的 LibreTranslate」");
+                        endpointBox.PlaceholderText = "https://libretranslate.com/translate";
+                    }
+                    else
+                    {
+                        nameBox.PlaceholderText = L10n.T("如「自建翻译接口」");
+                        endpointBox.PlaceholderText = "https://example.com/translate";
+                    }
+                    advancedPanel.Visibility = next == "advanced" ? Visibility.Visible : Visibility.Collapsed;
+                    RebuildMethodSeg();
+                    formatHost.Content = YYChrome.MakeSegmentedBar(
+                        [("deeplx", "DeepLX"), ("libre", "LibreTranslate"), ("advanced", L10n.T("自定义 JSON"))],
+                        customFormat,
+                        ApplyCustomFormat,
+                        dark,
+                        fontSize: 11.5,
+                        height: 28);
+                }
+
+                var fRow = new Grid();
+                fRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                fRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                fRow.Children.Add(new TextBlock { Text = L10n.T("接口格式"), FontSize = 12.5, Foreground = t1Brush, VerticalAlignment = VerticalAlignment.Center });
+                Grid.SetColumn(formatHost, 1);
+                fRow.Children.Add(formatHost);
+
+                var mRow = new Grid();
+                mRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                mRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                mRow.Children.Add(new TextBlock { Text = L10n.T("方式"), FontSize = 12.5, Foreground = t1Brush, VerticalAlignment = VerticalAlignment.Center });
+                Grid.SetColumn(methodHost, 1);
+                mRow.Children.Add(methodHost);
+                advancedPanel.Children.Add(mRow);
+                advancedPanel.Children.Add(headersBox);
+                advancedPanel.Children.Add(bodyBox);
+                advancedPanel.Children.Add(jsonPathBox);
+
+                cardInner.Children.Add(fRow);
+                cardInner.Children.Add(nameBox);
+                cardInner.Children.Add(endpointBox);
+                cardInner.Children.Add(keyBox);
+                cardInner.Children.Add(advancedPanel);
+                ApplyCustomFormat(customFormat);
+            }
+            else
+            {
+                cardInner.Children.Add(nameBox);
+            }
 
             if (k == TranslateProviderKind.BilibiliTranslate)
             {
@@ -1238,83 +1345,7 @@ public static class TranslateUI
                 cardInner.Children.Add(plainKeyBox);
                 cardInner.Children.Add(endpointBox);
             }
-            else if (k == TranslateProviderKind.CustomHttp)
-            {
-                var methodHost = new ContentControl();
-                void RebuildMethodSeg()
-                {
-                    methodHost.Content = YYChrome.MakeSegmentedBar(
-                        [("POST", "POST"), ("GET", "GET")],
-                        method,
-                        val =>
-                        {
-                            method = val;
-                            bodyBox.Visibility = method == "POST" ? Visibility.Visible : Visibility.Collapsed;
-                        },
-                        dark,
-                        fontSize: 11.5,
-                        height: 28);
-                    bodyBox.Visibility = method == "POST" ? Visibility.Visible : Visibility.Collapsed;
-                }
-                RebuildMethodSeg();
-
-                var tplRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-                var deeplxChip = new Button
-                {
-                    Padding = new Thickness(7, 2, 7, 2),
-                    MinHeight = 0,
-                    CornerRadius = new CornerRadius(5),
-                    BorderThickness = new Thickness(0),
-                    Background = insetBrush,
-                    Content = new TextBlock { Text = "DeepLX", FontSize = 11, Foreground = t2Brush },
-                };
-                deeplxChip.Click += (_, _) =>
-                {
-                    nameBox.Text = "DeepLX";
-                    endpointBox.Text = "https://your-host/translate";
-                    method = "POST";
-                    RebuildMethodSeg();
-                    headersBox.Text = "{\"Authorization\":\"Bearer {{key}}\"}";
-                    bodyBox.Text = "{\"text\":\"{{text}}\",\"source_lang\":\"{{from_upper}}\",\"target_lang\":\"{{to_upper}}\"}";
-                    jsonPathBox.Text = "$.data";
-                };
-                var libreChip = new Button
-                {
-                    Padding = new Thickness(7, 2, 7, 2),
-                    MinHeight = 0,
-                    CornerRadius = new CornerRadius(5),
-                    BorderThickness = new Thickness(0),
-                    Background = insetBrush,
-                    Content = new TextBlock { Text = "LibreTranslate", FontSize = 11, Foreground = t2Brush },
-                };
-                libreChip.Click += (_, _) =>
-                {
-                    nameBox.Text = "LibreTranslate";
-                    endpointBox.Text = "https://libretranslate.com/translate";
-                    method = "POST";
-                    RebuildMethodSeg();
-                    headersBox.Text = "";
-                    bodyBox.Text = "{\"q\":\"{{text}}\",\"source\":\"{{from_short}}\",\"target\":\"{{to_short}}\",\"api_key\":\"{{key}}\"}";
-                    jsonPathBox.Text = "$.translatedText";
-                };
-                tplRow.Children.Add(deeplxChip);
-                tplRow.Children.Add(libreChip);
-                cardInner.Children.Add(tplRow);
-                cardInner.Children.Add(endpointBox);
-
-                var mRow = new Grid();
-                mRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                mRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                mRow.Children.Add(new TextBlock { Text = L10n.T("方式"), FontSize = 12.5, Foreground = t1Brush, VerticalAlignment = VerticalAlignment.Center });
-                Grid.SetColumn(methodHost, 1);
-                mRow.Children.Add(methodHost);
-                cardInner.Children.Add(mRow);
-                cardInner.Children.Add(keyBox);
-                cardInner.Children.Add(headersBox);
-                cardInner.Children.Add(bodyBox);
-                cardInner.Children.Add(jsonPathBox);
-            }
-            else
+            else if (k != TranslateProviderKind.CustomHttp)
             {
                 cardInner.Children.Add(endpointBox);
             }
@@ -1536,53 +1567,43 @@ public static class TranslateUI
                     Foreground = t3Brush,
                     Margin = new Thickness(4, 0, 0, -6),
                 });
-                var grid = new Grid { ColumnSpacing = 7, RowSpacing = 7 };
+                var grid = new Grid { ColumnSpacing = 6, RowSpacing = 6 };
                 grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                int rows = (gKinds.Length + 1) / 2;
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                int rows = (gKinds.Length + 2) / 3;
                 for (int r = 0; r < rows; r++)
                     grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
                 for (int i = 0; i < gKinds.Length; i++)
                 {
                     var kCap = gKinds[i];
                     var tilePricing = YuyueCoreMethods.TranslateProviderPricing(kCap);
-                    var inner = new Grid { ColumnSpacing = 8 };
-                    inner.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                    inner.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                    inner.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                    inner.Children.Add(CreateProviderOrb(kCap, dark, size: 22));
-                    var textCol = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
-                    textCol.Children.Add(new TextBlock { Text = KindTitle(kCap), FontSize = 12, Foreground = t1Brush, TextTrimming = TextTrimming.CharacterEllipsis });
-                    var tileBadge = CreatePricingBadge(tilePricing, dark, compact: false);
-                    tileBadge.HorizontalAlignment = HorizontalAlignment.Left;
-                    textCol.Children.Add(tileBadge);
-                    Grid.SetColumn(textCol, 1);
-                    inner.Children.Add(textCol);
-                    var chev = new TextBlock { Text = "›", FontSize = 13, Foreground = t3Brush, VerticalAlignment = VerticalAlignment.Center };
-                    Grid.SetColumn(chev, 2);
-                    inner.Children.Add(chev);
+                    var inner = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+                    inner.Children.Add(CreateProviderOrb(kCap, dark, size: 18));
+                    inner.Children.Add(new TextBlock { Text = KindTitle(kCap), FontSize = 11.5, Foreground = t1Brush, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
                     var tile = new Button
                     {
                         HorizontalAlignment = HorizontalAlignment.Stretch,
-                        HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                        Padding = new Thickness(10, 9, 10, 9),
-                        CornerRadius = new CornerRadius(6),
+                        HorizontalContentAlignment = HorizontalAlignment.Left,
+                        Padding = new Thickness(9, 8, 9, 8),
+                        CornerRadius = new CornerRadius(8),
                         Background = cardBrush,
                         BorderBrush = lineBrush,
                         BorderThickness = new Thickness(1),
                         Content = inner,
                     };
+                    ToolTipService.SetToolTip(tile, $"{KindTitle(kCap)} · {tilePricing.Badge}");
                     tile.Click += (_, _) => host.Content = BuildForm(kCap, isAdd: true);
-                    Grid.SetRow(tile, i / 2);
-                    Grid.SetColumn(tile, i % 2);
+                    Grid.SetRow(tile, i / 3);
+                    Grid.SetColumn(tile, i % 3);
                     grid.Children.Add(tile);
                 }
                 groupsPanel.Children.Add(grid);
             }
 
             var footerInner = new StackPanel { Spacing = 1 };
-            footerInner.Children.Add(new TextBlock { Text = $"+  {L10n.T("自定义添加")}", FontSize = 12, Foreground = t1Brush });
-            footerInner.Children.Add(new TextBlock { Text = L10n.T("兼容 DeepLX、LibreTranslate 等自定义翻译接口"), FontSize = 10.5, Foreground = t3Brush });
+            footerInner.Children.Add(new TextBlock { Text = $"+  {L10n.T("自定义翻译接口")}", FontSize = 12, Foreground = t1Brush });
+            footerInner.Children.Add(new TextBlock { Text = L10n.T("兼容 DeepLX、LibreTranslate 或任意 HTTP JSON 翻译接口"), FontSize = 10.5, Foreground = t3Brush });
             var customFooter = new Button
             {
                 HorizontalAlignment = HorizontalAlignment.Stretch,

@@ -1674,6 +1674,32 @@ private fun kindNeedsKey(kind: TranslateProviderKind): Boolean =
 private fun kindNeedsSecret(kind: TranslateProviderKind): Boolean =
     translateProviderPricing(kind).needsSecret
 
+private enum CustomTranslateHttpFormat {
+    case deeplx, libreTranslate, advanced
+
+    companion object {
+        const val DEEPLX_HEADERS = """{"Authorization":"Bearer {{key}}"}"""
+        const val DEEPLX_BODY = """{"text":"{{text}}","source_lang":"{{from_upper}}","target_lang":"{{to_upper}}"}"""
+        const val DEEPLX_PATH = "$.data"
+        const val LIBRE_BODY = """{"q":"{{text}}","source":"{{from_short}}","target":"{{to_short}}","api_key":"{{key}}"}"""
+        const val LIBRE_PATH = "$.translatedText"
+
+        fun detect(httpMethod: String, headersJson: String, bodyTemplate: String, resultJsonPath: String): CustomTranslateHttpFormat {
+            val m = httpMethod.trim().uppercase()
+            val h = headersJson.trim()
+            val b = bodyTemplate.trim()
+            val p = resultJsonPath.trim()
+            if (m != "GET" && p == DEEPLX_PATH && (b.isEmpty() || b == DEEPLX_BODY) && (h.isEmpty() || h == DEEPLX_HEADERS)) {
+                return deeplx
+            }
+            if (m != "GET" && p == LIBRE_PATH && b == LIBRE_BODY && h.isEmpty()) {
+                return libreTranslate
+            }
+            return advanced
+        }
+    }
+}
+
 @Composable
 private fun TranslateProviderFormFields(
     kind: TranslateProviderKind,
@@ -1697,35 +1723,93 @@ private fun TranslateProviderFormFields(
 ) {
     val context = LocalContext.current
     val pricing = remember(kind) { translateProviderPricing(kind) }
+    var customFormat by remember(kind) {
+        mutableStateOf(CustomTranslateHttpFormat.detect(httpMethod, headersJson, bodyTemplate, resultJsonPath))
+    }
+    fun applyFormat(next: CustomTranslateHttpFormat) {
+        customFormat = next
+        when (next) {
+            CustomTranslateHttpFormat.deeplx -> {
+                onMethod("POST")
+                onHeaders(CustomTranslateHttpFormat.DEEPLX_HEADERS)
+                onBody(CustomTranslateHttpFormat.DEEPLX_BODY)
+                onJsonPath(CustomTranslateHttpFormat.DEEPLX_PATH)
+            }
+            CustomTranslateHttpFormat.libreTranslate -> {
+                onMethod("POST")
+                onHeaders("")
+                onBody(CustomTranslateHttpFormat.LIBRE_BODY)
+                onJsonPath(CustomTranslateHttpFormat.LIBRE_PATH)
+            }
+            CustomTranslateHttpFormat.advanced -> {
+                if (httpMethod.isBlank()) onMethod("POST")
+            }
+        }
+    }
+    val namePlaceholder = if (kind == TranslateProviderKind.CUSTOM_HTTP) {
+        when (customFormat) {
+            CustomTranslateHttpFormat.deeplx -> t("如「我的 DeepLX」")
+            CustomTranslateHttpFormat.libreTranslate -> t("如「我的 LibreTranslate」")
+            CustomTranslateHttpFormat.advanced -> t("如「自建翻译接口」")
+        }
+    } else {
+        t("显示名称")
+    }
+    val endpointPlaceholder = when (customFormat) {
+        CustomTranslateHttpFormat.deeplx -> "http://127.0.0.1:1188/translate"
+        CustomTranslateHttpFormat.libreTranslate -> "https://libretranslate.com/translate"
+        CustomTranslateHttpFormat.advanced -> "https://example.com/translate"
+    }
     ForeignPanelCard {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(t("资费类型"), fontSize = 13.sp, color = YY.c.t1)
-            Spacer(Modifier.weight(1f))
-            TranslatePricingBadge(pricing, compact = false)
-            if (pricing.keyUrl.isNotEmpty()) {
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .clickable {
-                            runCatching {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(pricing.keyUrl)))
+        if (kind == TranslateProviderKind.CUSTOM_HTTP) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(t("接口格式"), fontSize = 13.sp, color = YY.c.t1)
+                Spacer(Modifier.weight(1f))
+                YYSegments(
+                    items = listOf(
+                        CustomTranslateHttpFormat.deeplx to "DeepLX",
+                        CustomTranslateHttpFormat.libreTranslate to "LibreTranslate",
+                        CustomTranslateHttpFormat.advanced to t("自定义 JSON"),
+                    ),
+                    selection = customFormat,
+                    onSelect = ::applyFormat,
+                    small = true,
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(t("资费类型"), fontSize = 13.sp, color = YY.c.t1)
+                Spacer(Modifier.weight(1f))
+                TranslatePricingBadge(pricing, compact = false)
+                if (pricing.keyUrl.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable {
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(pricing.keyUrl)))
+                                }
                             }
-                        }
-                        .padding(horizontal = 4.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                ) {
-                    Text(t("免费获取密钥"), fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = YY.tint.accent)
-                    Icon(Icons.external, null, tint = YY.tint.accent.copy(alpha = 0.75f), modifier = Modifier.size(9.dp))
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Text(t("免费获取密钥"), fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = YY.tint.accent)
+                        Icon(Icons.external, null, tint = YY.tint.accent.copy(alpha = 0.75f), modifier = Modifier.size(9.dp))
+                    }
                 }
             }
         }
         ForeignPanelDivider()
-        ForeignPanelField(t("名称"), name, onName, t("显示名称"), mono = false)
+        ForeignPanelField(t("名称"), name, onName, namePlaceholder, mono = false)
         when {
             kind == TranslateProviderKind.BILIBILI_TRANSLATE -> {
                 ForeignPanelDivider()
@@ -1779,49 +1863,28 @@ private fun TranslateProviderFormFields(
             }
             kind == TranslateProviderKind.CUSTOM_HTTP -> {
                 ForeignPanelDivider()
-                ForeignPanelStackedField(
-                    label = t("接口地址"),
-                    value = endpoint,
-                    onValueChange = onEndpoint,
-                    placeholder = "https://example.com/translate",
-                    chips = listOf(
-                        "DeepLX" to {
-                            onName("DeepLX")
-                            onEndpoint("https://your-host/translate")
-                            onMethod("POST")
-                            onHeaders("""{"Authorization":"Bearer {{key}}"}""")
-                            onBody("""{"text":"{{text}}","source_lang":"{{from_upper}}","target_lang":"{{to_upper}}"}""")
-                            onJsonPath("$.data")
-                        },
-                        "LibreTranslate" to {
-                            onName("LibreTranslate")
-                            onEndpoint("https://libretranslate.com/translate")
-                            onMethod("POST")
-                            onHeaders("")
-                            onBody("""{"q":"{{text}}","source":"{{from_short}}","target":"{{to_short}}","api_key":"{{key}}"}""")
-                            onJsonPath("$.translatedText")
-                        },
-                    ),
-                )
+                ForeignPanelField(t("接口地址"), endpoint, onEndpoint, endpointPlaceholder)
                 ForeignPanelDivider()
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(t("方式"), fontSize = 13.sp, color = YY.c.t1)
-                    Spacer(Modifier.weight(1f))
-                    YYSegments(listOf("POST" to "POST", "GET" to "GET"), httpMethod, onMethod, small = true, modifier = Modifier.width(120.dp))
-                }
-                ForeignPanelDivider()
-                ForeignPanelField(t("密钥"), apiKey, onApiKey, t("选填（{{key}}）"), secret = true)
-                ForeignPanelDivider()
-                ForeignPanelField(t("请求头"), headersJson, onHeaders, t("选填 JSON"))
-                if (httpMethod == "POST") {
+                ForeignPanelField(t("访问密钥"), apiKey, onApiKey, t("选填，未设鉴权可留空"), secret = true)
+                if (customFormat == CustomTranslateHttpFormat.advanced) {
                     ForeignPanelDivider()
-                    ForeignPanelStackedField(t("请求体"), bodyTemplate, onBody, """{"text":"{{text}}","target_lang":"{{to_upper}}"}""", caption = "{{text}} {{from}} {{to_upper}}", singleLine = false)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(t("方式"), fontSize = 13.sp, color = YY.c.t1)
+                        Spacer(Modifier.weight(1f))
+                        YYSegments(listOf("POST" to "POST", "GET" to "GET"), httpMethod, onMethod, small = true, modifier = Modifier.width(120.dp))
+                    }
+                    ForeignPanelDivider()
+                    ForeignPanelField(t("请求头"), headersJson, onHeaders, t("选填 JSON"))
+                    if (httpMethod == "POST") {
+                        ForeignPanelDivider()
+                        ForeignPanelStackedField(t("请求体"), bodyTemplate, onBody, """{"text":"{{text}}","target_lang":"{{to_upper}}"}""", caption = "{{text}} {{from}} {{to_upper}}", singleLine = false)
+                    }
+                    ForeignPanelDivider()
+                    ForeignPanelField(t("译文路径"), resultJsonPath, onJsonPath, "$.data")
                 }
-                ForeignPanelDivider()
-                ForeignPanelField(t("译文路径"), resultJsonPath, onJsonPath, "$.data")
             }
             else -> {
                 ForeignPanelDivider()
@@ -1836,7 +1899,12 @@ private fun TranslateProviderFormFields(
         ForeignPanelDivider()
         footer()
     }
-    Text(kindHint(kind), fontSize = 11.sp, color = YY.c.t3, lineHeight = 16.sp, modifier = Modifier.padding(horizontal = 6.dp))
+    val hintText = if (kind == TranslateProviderKind.CUSTOM_HTTP && customFormat != CustomTranslateHttpFormat.advanced) {
+        t("只需填写名称与接口地址即可测试连接；如服务端开启了鉴权再填访问密钥，无需手写 JSON 模板。")
+    } else {
+        kindHint(kind)
+    }
+    Text(hintText, fontSize = 11.sp, color = YY.c.t3, lineHeight = 16.sp, modifier = Modifier.padding(horizontal = 6.dp))
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1875,20 +1943,20 @@ private fun TranslateProviderAddSheet(
     fun openKind(k: TranslateProviderKind) {
         cancelCheck()
         pickedKind = k
-        name = if (k == TranslateProviderKind.CUSTOM_HTTP) "DeepLX" else kindTitle(k)
+        name = if (k == TranslateProviderKind.CUSTOM_HTTP) "" else kindTitle(k)
         endpoint = when (k) {
             TranslateProviderKind.TENCENT_TMT -> "ap-guangzhou"
             TranslateProviderKind.LINGVA -> "https://lingva.ml"
             else -> ""
         }
         httpMethod = "POST"
-        headersJson = if (k == TranslateProviderKind.CUSTOM_HTTP) """{"Authorization":"Bearer {{key}}"}""" else ""
+        headersJson = if (k == TranslateProviderKind.CUSTOM_HTTP) CustomTranslateHttpFormat.DEEPLX_HEADERS else ""
         bodyTemplate = if (k == TranslateProviderKind.CUSTOM_HTTP) {
-            """{"text":"{{text}}","source_lang":"{{from_upper}}","target_lang":"{{to_upper}}"}"""
+            CustomTranslateHttpFormat.DEEPLX_BODY
         } else {
             ""
         }
-        resultJsonPath = "$.data"
+        resultJsonPath = CustomTranslateHttpFormat.DEEPLX_PATH
         apiKey = ""
         apiSecret = ""
         errorMsg = null
@@ -1940,6 +2008,7 @@ private fun TranslateProviderAddSheet(
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 for (item in pair) {
                                     val pricing = translateProviderPricing(item)
+                                    val freeHighlight = !pricing.needsKey || kindIsFreeLLM(item)
                                     Row(
                                         modifier = Modifier
                                             .weight(1f)
@@ -1947,16 +2016,23 @@ private fun TranslateProviderAddSheet(
                                             .background(YY.c.card)
                                             .border(0.5.dp, YY.c.line, RoundedCornerShape(10.dp))
                                             .clickable { openKind(item) }
-                                            .padding(horizontal = 10.dp, vertical = 10.dp),
+                                            .padding(horizontal = 10.dp, vertical = 9.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
-                                        TranslateBrandOrb(TranslateOrbSource.of(item), size = 24.dp)
-                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                            Text(kindTitle(item), fontSize = 12.sp, color = YY.c.t1, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            TranslatePricingBadge(pricing, compact = false)
+                                        Box {
+                                            TranslateBrandOrb(TranslateOrbSource.of(item), size = 20.dp)
+                                            if (freeHighlight) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(5.dp)
+                                                        .align(Alignment.TopEnd)
+                                                        .clip(RoundedCornerShape(999.dp))
+                                                        .background(YY.c.ok),
+                                                )
+                                            }
                                         }
-                                        Icon(Icons.chevronRight, null, tint = YY.c.t3, modifier = Modifier.size(10.dp))
+                                        Text(kindTitle(item), fontSize = 12.sp, color = YY.c.t1, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                                     }
                                 }
                                 if (pair.size == 1) Spacer(Modifier.weight(1f))
@@ -1977,8 +2053,8 @@ private fun TranslateProviderAddSheet(
                 ) {
                     Icon(Icons.add, null, tint = YY.c.t2, modifier = Modifier.size(16.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(t("自定义添加"), fontSize = 12.5.sp, color = YY.c.t1)
-                        Text(t("兼容 DeepLX、LibreTranslate 等自定义翻译接口"), fontSize = 10.5.sp, color = YY.c.t3, maxLines = 1)
+                        Text(t("自定义翻译接口"), fontSize = 12.5.sp, color = YY.c.t1)
+                        Text(t("兼容 DeepLX、LibreTranslate 或任意 HTTP JSON 翻译接口"), fontSize = 10.5.sp, color = YY.c.t3, maxLines = 1)
                     }
                     Icon(Icons.chevronRight, null, tint = YY.c.t3, modifier = Modifier.size(11.dp))
                 }
@@ -2007,7 +2083,7 @@ private fun TranslateProviderAddSheet(
                     }.onSuccess { onAdded(it, latencyMs) }.onFailure { errorMsg = Library.message(it) }
                 }
                 ForeignSheetHeader(
-                    title = kindTitle(k),
+                    title = if (k == TranslateProviderKind.CUSTOM_HTTP) t("自定义翻译接口") else kindTitle(k),
                     subtitle = t("工具"),
                     onBack = { cancelCheck(); pickedKind = null; errorMsg = null },
                     leading = if (k != TranslateProviderKind.CUSTOM_HTTP) ({ TranslateBrandOrb(TranslateOrbSource.of(k), size = 20.dp) }) else null,
@@ -2052,12 +2128,18 @@ private fun TranslateProviderAddSheet(
                         if (checking) {
                             CircularProgressIndicator(Modifier.size(13.dp), strokeWidth = 1.6.dp, color = YY.c.t3)
                         } else if (!filled) {
-                            Text(if (kindNeedsKey(k)) t("先填密钥") else if (k == TranslateProviderKind.CUSTOM_HTTP) t("先填地址") else t("先填名称"), fontSize = 11.sp, color = YY.c.t3)
+                            val reason = when {
+                                name.isBlank() -> t("先填名称")
+                                k == TranslateProviderKind.CUSTOM_HTTP && endpoint.isBlank() -> t("先填地址")
+                                kindNeedsKey(k) -> t("先填密钥")
+                                else -> t("先填必填项")
+                            }
+                            Text(reason, fontSize = 11.sp, color = YY.c.t3)
                         }
                     }
                 }
                 errorMsg?.let { Text(it, fontSize = 11.5.sp, color = YY.c.danger, modifier = Modifier.padding(horizontal = 6.dp)) }
-                if (name.isNotBlank() && !checking) {
+                if (name.isNotBlank() && (k != TranslateProviderKind.CUSTOM_HTTP || endpoint.isNotBlank()) && !checking) {
                     Text(
                         t("跳过检查，直接添加"),
                         fontSize = 12.sp,

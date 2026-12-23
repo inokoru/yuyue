@@ -1476,7 +1476,7 @@ private func translateKindNeedsSecret(_ kind: TranslateProviderKind) -> Bool {
 
 private func translateDefaultName(_ kind: TranslateProviderKind) -> String {
     switch kind {
-    case .customHttp: "DeepLX"
+    case .customHttp: ""
     default: translateKindTitle(kind)
     }
 }
@@ -2239,35 +2239,55 @@ struct TranslateProviderInspectorPanel: View {
 }
 #endif
 
-/// Two-line `PickCard` variant matching `CompanionProviders.swift` (`PickCard` itself caps height for single-line items).
-private struct TallPickCardStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View { Card(configuration: configuration) }
+private enum CustomTranslateHttpFormat: String, CaseIterable {
+    case deeplx
+    case libreTranslate
+    case advanced
 
-    private struct Card: View {
-        let configuration: Configuration
-        @State private var hovering = false
-        @Environment(\.colorScheme) private var scheme
-
-        var body: some View {
-            let radius = YYUI.s(10)
-            let border = scheme == .dark ? Color.white.opacity(0.06) : YYColor.line
-            configuration.label
-                .padding(.horizontal, YYUI.s(10))
-                .padding(.vertical, YYUI.s(8))
-                .frame(maxWidth: .infinity, minHeight: YYUI.s(46), alignment: .leading)
-                .background(
-                    hovering || configuration.isPressed ? YYColor.inset : YYColor.card,
-                    in: .rect(cornerRadius: radius)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: radius)
-                        .strokeBorder(hovering ? YYColor.t3.opacity(0.35) : border, lineWidth: 0.5)
-                )
-                .scaleEffect(configuration.isPressed ? 0.985 : 1.0)
-                .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
-                .contentShape(.rect)
-                .onHover { hovering = $0 }
+    var title: String {
+        switch self {
+        case .deeplx: "DeepLX"
+        case .libreTranslate: "LibreTranslate"
+        case .advanced: String(localized: "自定义 JSON")
         }
+    }
+
+    var namePlaceholder: String {
+        switch self {
+        case .deeplx: String(localized: "如「我的 DeepLX」")
+        case .libreTranslate: String(localized: "如「我的 LibreTranslate」")
+        case .advanced: String(localized: "如「自建翻译接口」")
+        }
+    }
+
+    var endpointPlaceholder: String {
+        switch self {
+        case .deeplx: "http://127.0.0.1:1188/translate"
+        case .libreTranslate: "https://libretranslate.com/translate"
+        case .advanced: "https://example.com/translate"
+        }
+    }
+
+    static let deeplxHeaders = "{\"Authorization\":\"Bearer {{key}}\"}"
+    static let deeplxBody = "{\"text\":\"{{text}}\",\"source_lang\":\"{{from_upper}}\",\"target_lang\":\"{{to_upper}}\"}"
+    static let deeplxPath = "$.data"
+
+    static let libreBody = "{\"q\":\"{{text}}\",\"source\":\"{{from_short}}\",\"target\":\"{{to_short}}\",\"api_key\":\"{{key}}\"}"
+    static let librePath = "$.translatedText"
+
+    static func detect(httpMethod: String, headersJson: String, bodyTemplate: String, resultJsonPath: String) -> Self {
+        let method = httpMethod.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        let headers = headersJson.trimmingCharacters(in: .whitespacesAndNewlines)
+        let body = bodyTemplate.trimmingCharacters(in: .whitespacesAndNewlines)
+        let path = resultJsonPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        if method != "GET" && path == deeplxPath && (body.isEmpty || body == deeplxBody)
+            && (headers.isEmpty || headers == deeplxHeaders) {
+            return .deeplx
+        }
+        if method != "GET" && path == librePath && body == libreBody && headers.isEmpty {
+            return .libreTranslate
+        }
+        return .advanced
     }
 }
 
@@ -2285,30 +2305,94 @@ private struct TranslateProviderFormCard<Footer: View>: View {
     var onSubmit: () -> Void = {}
     @ViewBuilder var footer: () -> Footer
     @Environment(\.openURL) private var openURL
+    @State private var customFormat: CustomTranslateHttpFormat
+
+    init(
+        kind: TranslateProviderKind,
+        name: Binding<String>,
+        endpoint: Binding<String>,
+        httpMethod: Binding<String>,
+        headersJson: Binding<String>,
+        bodyTemplate: Binding<String>,
+        resultJsonPath: Binding<String>,
+        apiKey: Binding<String>,
+        apiSecret: Binding<String>,
+        onSubmit: @escaping () -> Void = {},
+        @ViewBuilder footer: @escaping () -> Footer
+    ) {
+        self.kind = kind
+        _name = name
+        _endpoint = endpoint
+        _httpMethod = httpMethod
+        _headersJson = headersJson
+        _bodyTemplate = bodyTemplate
+        _resultJsonPath = resultJsonPath
+        _apiKey = apiKey
+        _apiSecret = apiSecret
+        self.onSubmit = onSubmit
+        self.footer = footer
+        _customFormat = State(initialValue: CustomTranslateHttpFormat.detect(
+            httpMethod: httpMethod.wrappedValue,
+            headersJson: headersJson.wrappedValue,
+            bodyTemplate: bodyTemplate.wrappedValue,
+            resultJsonPath: resultJsonPath.wrappedValue
+        ))
+    }
+
+    private func applyFormat(_ next: CustomTranslateHttpFormat) {
+        customFormat = next
+        switch next {
+        case .deeplx:
+            httpMethod = "POST"
+            headersJson = CustomTranslateHttpFormat.deeplxHeaders
+            bodyTemplate = CustomTranslateHttpFormat.deeplxBody
+            resultJsonPath = CustomTranslateHttpFormat.deeplxPath
+        case .libreTranslate:
+            httpMethod = "POST"
+            headersJson = ""
+            bodyTemplate = CustomTranslateHttpFormat.libreBody
+            resultJsonPath = CustomTranslateHttpFormat.librePath
+        case .advanced:
+            if httpMethod.isEmpty { httpMethod = "POST" }
+        }
+    }
 
     var body: some View {
         let pricing = translateProviderPricing(kind: kind)
         VStack(alignment: .leading, spacing: 6) {
             PanelCard {
-                PanelRow {
-                    Text("资费类型")
-                } trailing: {
-                    HStack(spacing: 8) {
-                        TranslatePricingBadge(info: pricing, compact: false)
-                        if let url = URL(string: pricing.keyUrl), !pricing.keyUrl.isEmpty {
-                            Button { openURL(url) } label: {
-                                YYOpenLabel(String(localized: "免费获取密钥"))
-                                    .font(.yy(size: 11.5, weight: .medium))
-                                    .foregroundStyle(YYTint.standard.accent)
+                if kind == .customHttp {
+                    PanelRow {
+                        Text("接口格式")
+                    } trailing: {
+                        YYSegments(
+                            items: CustomTranslateHttpFormat.allCases.map { ($0, $0.title) },
+                            selection: Binding(get: { customFormat }, set: { applyFormat($0) }),
+                            small: true
+                        )
+                        .fixedSize()
+                    }
+                } else {
+                    PanelRow {
+                        Text("资费类型")
+                    } trailing: {
+                        HStack(spacing: 8) {
+                            TranslatePricingBadge(info: pricing, compact: false)
+                            if let url = URL(string: pricing.keyUrl), !pricing.keyUrl.isEmpty {
+                                Button { openURL(url) } label: {
+                                    YYOpenLabel(String(localized: "免费获取密钥"))
+                                        .font(.yy(size: 11.5, weight: .medium))
+                                        .foregroundStyle(YYTint.standard.accent)
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
                         }
                     }
                 }
                 PanelField(
                     label: String(localized: "名称"),
                     text: $name,
-                    prompt: String(localized: "显示名称"),
+                    prompt: kind == .customHttp ? customFormat.namePlaceholder : String(localized: "显示名称"),
                     mono: false,
                     submit: onSubmit
                 )
@@ -2338,49 +2422,40 @@ private struct TranslateProviderFormCard<Footer: View>: View {
                     PanelField(label: String(localized: "邮箱"), text: $apiKey, prompt: String(localized: "选填，提额至 5 万字/日"), submit: onSubmit)
                     PanelField(label: String(localized: "镜像地址"), text: $endpoint, prompt: String(localized: "可不填，留空直连"), submit: onSubmit)
                 } else if kind == .customHttp {
-                    PanelStackedField(
+                    PanelField(
                         label: String(localized: "接口地址"),
                         text: $endpoint,
-                        placeholder: "https://example.com/translate",
-                        chips: [
-                            ("DeepLX", {
-                                name = "DeepLX"
-                                endpoint = "https://your-host/translate"
-                                httpMethod = "POST"
-                                headersJson = "{\"Authorization\":\"Bearer {{key}}\"}"
-                                bodyTemplate = "{\"text\":\"{{text}}\",\"source_lang\":\"{{from_upper}}\",\"target_lang\":\"{{to_upper}}\"}"
-                                resultJsonPath = "$.data"
-                            }),
-                            ("LibreTranslate", {
-                                name = "LibreTranslate"
-                                endpoint = "https://libretranslate.com/translate"
-                                httpMethod = "POST"
-                                headersJson = ""
-                                bodyTemplate = "{\"q\":\"{{text}}\",\"source\":\"{{from_short}}\",\"target\":\"{{to_short}}\",\"api_key\":\"{{key}}\"}"
-                                resultJsonPath = "$.translatedText"
-                            }),
-                        ],
-                        onSubmit: onSubmit
+                        prompt: customFormat.endpointPlaceholder,
+                        submit: onSubmit
                     )
-                    PanelRow {
-                        Text("方式")
-                    } trailing: {
-                        YYSegments(items: [("POST", "POST"), ("GET", "GET")], selection: $httpMethod, small: true)
-                            .frame(width: 112)
+                    PanelField(
+                        label: String(localized: "访问密钥"),
+                        text: $apiKey,
+                        prompt: String(localized: "选填，未设鉴权可留空"),
+                        secure: true,
+                        revealable: true,
+                        submit: onSubmit
+                    )
+                    if customFormat == .advanced {
+                        PanelRow {
+                            Text("方式")
+                        } trailing: {
+                            YYSegments(items: [("POST", "POST"), ("GET", "GET")], selection: $httpMethod, small: true)
+                                .frame(width: 112)
+                        }
+                        PanelField(label: String(localized: "请求头"), text: $headersJson, prompt: String(localized: "选填 JSON"), submit: onSubmit)
+                        if httpMethod == "POST" {
+                            PanelStackedField(
+                                label: String(localized: "请求体"),
+                                text: $bodyTemplate,
+                                placeholder: "{\"text\":\"{{text}}\",\"target_lang\":\"{{to_upper}}\"}",
+                                caption: "{{text}} {{from}} {{to_upper}}",
+                                multiline: true,
+                                onSubmit: onSubmit
+                            )
+                        }
+                        PanelField(label: String(localized: "译文路径"), text: $resultJsonPath, prompt: "$.data", submit: onSubmit)
                     }
-                    PanelField(label: String(localized: "密钥"), text: $apiKey, prompt: String(localized: "可不填（{{key}}）"), secure: true, revealable: true, submit: onSubmit)
-                    PanelField(label: String(localized: "请求头"), text: $headersJson, prompt: String(localized: "选填 JSON"), submit: onSubmit)
-                    if httpMethod == "POST" {
-                        PanelStackedField(
-                            label: String(localized: "请求体"),
-                            text: $bodyTemplate,
-                            placeholder: "{\"text\":\"{{text}}\",\"target_lang\":\"{{to_upper}}\"}",
-                            caption: "{{text}} {{from}} {{to_upper}}",
-                            multiline: true,
-                            onSubmit: onSubmit
-                        )
-                    }
-                    PanelField(label: String(localized: "译文路径"), text: $resultJsonPath, prompt: "$.data", submit: onSubmit)
                 } else {
                     PanelField(
                         label: kind == .lingva ? String(localized: "实例地址") : String(localized: "镜像地址"),
@@ -2391,7 +2466,11 @@ private struct TranslateProviderFormCard<Footer: View>: View {
                 }
                 footer()
             }
-            PanelHint(translateKindHint(kind))
+            if kind == .customHttp && customFormat != .advanced {
+                PanelHint(String(localized: "只需填写名称与接口地址即可测试连接；如服务端开启了鉴权再填访问密钥，无需手写 JSON 模板。"))
+            } else {
+                PanelHint(translateKindHint(kind))
+            }
         }
     }
 }
@@ -2409,6 +2488,12 @@ private struct TranslateProviderAddSheet: View {
         let kinds: [TranslateProviderKind]
     }
 
+    #if os(macOS)
+    private static let columns = 3
+    #else
+    private static let columns = 2
+    #endif
+
     private static let groups: [GroupDef] = [
         GroupDef(id: "free", title: String(localized: "免密钥免费"), kinds: [.microsoftEdge, .googleFree, .bilibiliTranslate, .myMemory, .lingva]),
         GroupDef(id: "llm", title: String(localized: "免费 / 限时免费大模型"), kinds: [.zhipuFree, .siliconFlowFree, .xiaomiMimo]),
@@ -2420,12 +2505,13 @@ private struct TranslateProviderAddSheet: View {
     let onClose: () -> Void
 
     @State private var step: Step = .pick
+    @State private var query = ""
     @State private var name = ""
     @State private var endpoint = ""
     @State private var httpMethod = "POST"
     @State private var headersJson = ""
-    @State private var bodyTemplate = "{\"text\":\"{{text}}\",\"source_lang\":\"{{from_upper}}\",\"target_lang\":\"{{to_upper}}\"}"
-    @State private var resultJsonPath = "$.data"
+    @State private var bodyTemplate = CustomTranslateHttpFormat.deeplxBody
+    @State private var resultJsonPath = CustomTranslateHttpFormat.deeplxPath
     @State private var apiKey = ""
     @State private var apiSecret = ""
     @State private var checking = false
@@ -2447,8 +2533,8 @@ private struct TranslateProviderAddSheet: View {
         .padding(.bottom, YYUI.s(16))
         .padding(.top, YYUI.sheetGrabberTop)
         #if os(macOS)
-        .frame(width: 496, height: step == .pick ? 640 : 510, alignment: .top)
-        .background(MacPaperSize(width: 496, height: step == .pick ? 640 : 510))
+        .frame(width: 480, height: step == .pick ? 540 : 468, alignment: .top)
+        .background(MacPaperSize(width: 480, height: step == .pick ? 540 : 468))
         #else
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         #endif
@@ -2456,46 +2542,96 @@ private struct TranslateProviderAddSheet: View {
         .onDisappear { cancelCheck() }
     }
 
+    private func filteredKinds(in group: GroupDef) -> [TranslateProviderKind] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return group.kinds }
+        return group.kinds.filter { kind in
+            let title = translateKindTitle(kind)
+            let pricing = translateProviderPricing(kind: kind)
+            return title.localizedCaseInsensitiveContains(q)
+                || pricing.badge.localizedCaseInsensitiveContains(q)
+                || pricing.detail.localizedCaseInsensitiveContains(q)
+                || String(describing: kind).localizedCaseInsensitiveContains(q)
+        }
+    }
+
     private var pickerView: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let allMatches = Self.groups.flatMap { filteredKinds(in: $0) }
+        return VStack(alignment: .leading, spacing: 0) {
             YYSheetHeader(title: String(localized: "添加翻译引擎"), subtitle: String(localized: "工具"), close: onClose)
+            HStack(spacing: YYUI.s(6)) {
+                Image(systemName: "magnifyingglass")
+                    .font(YYUI.font(10.5, .medium))
+                    .foregroundStyle(YYColor.t3)
+                TextField("", text: $query, prompt: Text("搜索翻译引擎，比如 微软、DeepL、智谱、小米"))
+                    .textFieldStyle(.plain)
+                    .font(YYUI.font(11.5))
+                    .autocorrectionDisabled()
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    #endif
+                    .onSubmit { if let first = allMatches.first { openForm(first) } }
+            }
+            .padding(.horizontal, YYUI.s(10))
+            #if os(macOS)
+            .frame(height: YYUI.s(32))
+            #else
+            .frame(height: YYUI.s(34))
+            #endif
+            .background(YYColor.inset, in: .rect(cornerRadius: YYUI.s(10)))
+            .padding(.top, YYUI.s(10))
+
             ScrollView {
-                VStack(alignment: .leading, spacing: YYUI.s(13)) {
+                VStack(alignment: .leading, spacing: YYUI.s(12)) {
                     ForEach(Self.groups) { group in
-                        VStack(alignment: .leading, spacing: YYUI.s(5)) {
-                            Text(group.title)
-                                .font(YYUI.font(10, .semibold))
-                                .foregroundStyle(YYColor.t3)
-                                .padding(.leading, YYUI.s(4))
-                            LazyVGrid(
-                                columns: [GridItem(.flexible(), spacing: YYUI.s(6)), GridItem(.flexible(), spacing: YYUI.s(6))],
-                                spacing: YYUI.s(6)
-                            ) {
-                                ForEach(group.kinds, id: \.self) { kind in
-                                    let pricing = translateProviderPricing(kind: kind)
-                                    Button { openForm(kind) } label: {
-                                        HStack(spacing: YYUI.s(8)) {
-                                            TranslateBrandOrb(source: .provider(kind), size: 24)
-                                            VStack(alignment: .leading, spacing: 3) {
+                        let items = filteredKinds(in: group)
+                        if !items.isEmpty {
+                            VStack(alignment: .leading, spacing: YYUI.s(5)) {
+                                Text(group.title)
+                                    .font(YYUI.font(10, .semibold))
+                                    .foregroundStyle(YYColor.t3)
+                                    .padding(.leading, YYUI.s(4))
+                                LazyVGrid(
+                                    columns: Array(repeating: GridItem(.flexible(), spacing: YYUI.s(6)), count: Self.columns),
+                                    spacing: YYUI.s(6)
+                                ) {
+                                    ForEach(items, id: \.self) { kind in
+                                        let pricing = translateProviderPricing(kind: kind)
+                                        let freeHighlight = !pricing.needsKey || translateKindIsFreeLLM(kind)
+                                        Button { openForm(kind) } label: {
+                                            HStack(spacing: YYUI.s(8)) {
+                                                ZStack(alignment: .topTrailing) {
+                                                    TranslateBrandOrb(source: .provider(kind), size: YYUI.s(18))
+                                                    if freeHighlight {
+                                                        Circle()
+                                                            .fill(YYColor.ok)
+                                                            .frame(width: 5, height: 5)
+                                                            .offset(x: 1.5, y: -1.5)
+                                                    }
+                                                }
                                                 Text(translateKindTitle(kind))
                                                     .font(YYUI.font(11.5))
                                                     .foregroundStyle(YYColor.t1)
                                                     .lineLimit(1)
-                                                TranslatePricingBadge(info: pricing, compact: false)
+                                                Spacer(minLength: 0)
                                             }
-                                            Spacer(minLength: 0)
-                                            Image(systemName: "chevron.right")
-                                                .font(YYUI.font(9, .semibold))
-                                                .foregroundStyle(YYColor.t3)
                                         }
+                                        .buttonStyle(PickCard())
+                                        .help(Text("\(translateKindTitle(kind)) · \(pricing.badge)"))
                                     }
-                                    .buttonStyle(TallPickCardStyle())
                                 }
                             }
                         }
                     }
+                    if allMatches.isEmpty {
+                        Text("未找到匹配的内置引擎，可在下方自定义添加翻译接口")
+                            .font(YYUI.font(11))
+                            .foregroundStyle(YYColor.t3)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, YYUI.s(36))
+                    }
                 }
-                .padding(.vertical, YYUI.s(13))
+                .padding(.vertical, YYUI.s(12))
             }
             .scrollBounceBehavior(.basedOnSize)
 
@@ -2506,10 +2642,10 @@ private struct TranslateProviderAddSheet: View {
                         .foregroundStyle(YYColor.t2)
                         .frame(width: YYUI.s(22), height: YYUI.s(22))
                     VStack(alignment: .leading, spacing: YYUI.s(1)) {
-                        Text("自定义添加")
-                            .font(YYUI.font(11.5))
+                        Text("自定义翻译接口")
+                            .font(YYUI.font(11.5, .medium))
                             .foregroundStyle(YYColor.t1)
-                        Text("任何返回 JSON 的 HTTP 接口（DeepLX、LibreTranslate）")
+                        Text("兼容 DeepLX、LibreTranslate 或任意 HTTP JSON 翻译接口")
                             .font(YYUI.font(10))
                             .foregroundStyle(YYColor.t3)
                             .lineLimit(1)
@@ -2560,7 +2696,7 @@ private struct TranslateProviderAddSheet: View {
                 if kind != .customHttp {
                     TranslateBrandOrb(source: .provider(kind), size: 19)
                 }
-                YYSheetHeader(title: translateKindTitle(kind), subtitle: String(localized: "工具"), close: onClose)
+                YYSheetHeader(title: kind == .customHttp ? String(localized: "自定义翻译接口") : translateKindTitle(kind), subtitle: String(localized: "工具"), close: onClose)
             }
 
             ScrollView {
@@ -2583,7 +2719,16 @@ private struct TranslateProviderAddSheet: View {
                             if checking {
                                 ProgressView().controlSize(.mini)
                             } else if !filled {
-                                Text(translateKindNeedsKey(kind) ? String(localized: "先填密钥") : (kind == .customHttp ? String(localized: "先填地址") : String(localized: "先填名称")))
+                                let reason: String = {
+                                    if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                        return String(localized: "先填名称")
+                                    }
+                                    if kind == .customHttp && endpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                        return String(localized: "先填地址")
+                                    }
+                                    return translateKindNeedsKey(kind) ? String(localized: "先填密钥") : String(localized: "先填必填项")
+                                }()
+                                Text(reason)
                                     .font(.yy(size: PanelScale.k * 10.5))
                                     .foregroundStyle(YYColor.t3)
                             }
@@ -2603,7 +2748,9 @@ private struct TranslateProviderAddSheet: View {
                             .padding(.horizontal, 6)
                     }
 
-                    if !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !checking {
+                    if !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        && (kind != .customHttp || !endpoint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        && !checking {
                         Button("跳过检查，直接添加") {
                             saveProvider(kind, latencyMs: nil)
                         }
