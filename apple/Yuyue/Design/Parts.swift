@@ -2983,6 +2983,7 @@ struct YYPaperDropdownEntry: Identifiable {
         case option(
             title: String,
             detail: String?,
+            leading: AnyView?,
             monospacedDigits: Bool,
             selected: Bool,
             disabled: Bool,
@@ -2999,6 +3000,7 @@ struct YYPaperDropdownEntry: Identifiable {
         id: String,
         title: String,
         detail: String? = nil,
+        leading: AnyView? = nil,
         monospacedDigits: Bool = false,
         selected: Bool = false,
         disabled: Bool = false,
@@ -3010,6 +3012,7 @@ struct YYPaperDropdownEntry: Identifiable {
             kind: .option(
                 title: title,
                 detail: detail,
+                leading: leading,
                 monospacedDigits: monospacedDigits,
                 selected: selected,
                 disabled: disabled,
@@ -3131,10 +3134,11 @@ struct YYPaperDropdownCard: View {
                         .frame(height: 0.5)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3.5)
-                case let .option(title, detail, mono, selected, disabled, destructive, action):
+                case let .option(title, detail, leading, mono, selected, disabled, destructive, action):
                     YYPaperDropdownRow(
                         title: title,
                         detail: detail,
+                        leading: leading,
                         monospacedDigits: mono,
                         selected: selected,
                         disabled: disabled,
@@ -3184,6 +3188,7 @@ struct YYPaperDropdownCard: View {
 private struct YYPaperDropdownRow: View {
     let title: String
     let detail: String?
+    let leading: AnyView?
     let monospacedDigits: Bool
     let selected: Bool
     let disabled: Bool
@@ -3207,7 +3212,10 @@ private struct YYPaperDropdownRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
+                if let leading {
+                    leading
+                }
                 Text(title)
                     .font(monospacedDigits
                         ? .yy(size: 12, weight: selected ? .semibold : .regular).monospacedDigit()
@@ -3298,8 +3306,11 @@ private final class YYPaperDropdownPanelController {
     private func measureNaturalWidth(entries: [YYPaperDropdownEntry], minWidth: CGFloat, maxWidth: CGFloat, appearance: NSAppearance?) -> CGFloat {
         let probe = VStack(alignment: .leading, spacing: 0) {
             ForEach(entries) { entry in
-                if case let .option(title, detail, mono, selected, _, _, _) = entry.kind {
-                    HStack(spacing: 14) {
+                if case let .option(title, detail, leading, mono, selected, _, _, _) = entry.kind {
+                    HStack(spacing: 10) {
+                        if leading != nil {
+                            Color.clear.frame(width: 24, height: 1)
+                        }
                         Text(title)
                             .font(mono
                                 ? .yy(size: 12, weight: selected ? .semibold : .regular).monospacedDigit()

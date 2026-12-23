@@ -41,6 +41,14 @@ The Meta MMS alignment model is not part of this repository or covered by the
 GPL. The apps download it separately when it is first needed. It is licensed
 under CC-BY-NC 4.0, which does not allow commercial use.
 
+The NeuTTS Mini 1 on-device speech synthesis model (neuphonic/neutts-mini-1,
+powered by the neuphonic/neutts C/ggml runtime compiled with telemetry disabled)
+is downloaded separately on demand for 9-language offline reading and on-device
+voice cloning. NeuTTS Mini 1 is licensed under the NeuTTS Open License v1.1; its
+voice encoder (neutts-voice-encoder-q8_0.gguf) is licensed under Apache-2.0, its
+Japanese dictionary is licensed under BSD-3-Clause, and its built-in voice prompts
+derive from FLEURS (CC-BY-4.0) and Mozilla Common Voice (CC0 1.0).
+
 The Kokoro-82M-v1.1-zh lightweight neural speech synthesis model
 (hexgrad/Kokoro-82M-v1.1-zh, exported as csukuangfj/kokoro-int8-multi-lang-v1_1
 with Misaki Mandarin/English pronunciation lexicons) is downloaded separately for

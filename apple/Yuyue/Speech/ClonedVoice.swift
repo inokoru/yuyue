@@ -46,6 +46,7 @@ nonisolated struct ClonedEntry: Identifiable, Sendable {
     var meta: ClonedVoice.Meta?
 
     var isPlayable: Bool {
+        if ClonedVoices.hasLocalNeuTtsVoice(id) && NeuTtsModel.isReadyToSpeak { return true }
         if let meta, meta.remote != nil, CloneEngine.available { return true }
         if CloudVoice.Provider.fish.isSetUp { return true }
         return false
@@ -56,6 +57,9 @@ nonisolated struct ClonedEntry: Identifiable, Sendable {
     }
 
     var subtitle: String {
+        if ClonedVoices.hasLocalNeuTtsVoice(id) && NeuTtsModel.isReadyToSpeak {
+            return String(localized: "NeuTTS 本地离线克隆")
+        }
         if let meta, meta.remote != nil, CloneEngine.available {
             return "ElevenLabs"
         }
@@ -81,6 +85,41 @@ enum ClonedVoices {
 
     nonisolated static func folder(_ id: String) -> URL { dir.appending(path: id, directoryHint: .isDirectory) }
     nonisolated static func metaURL(_ id: String) -> URL { folder(id).appending(path: "meta.json") }
+    nonisolated static func neuttsVoiceURL(_ id: String) -> URL { folder(id).appending(path: "neutts.mtv") }
+
+    nonisolated static func hasLocalNeuTtsVoice(_ id: String) -> Bool {
+        FileManager.default.fileExists(atPath: neuttsVoiceURL(id).path(percentEncoded: false))
+    }
+
+    /// 使用本机 NeuTTS 语音编码器将参考声音卡的 `neutral.wav` 编译为离线 `.mtv` 音色文件。
+    @concurrent static func compileNeuTtsVoice(for id: String, dataDir: URL) async throws -> [NeuTtsVoiceWarning] {
+        guard NeuTtsModel.installed(dataDir), NeuTtsModel.encoderInstalled(dataDir) else {
+            throw NeuTtsModelError.notInstalled
+        }
+        let wavURL = folder(id).appending(path: "neutral.wav")
+        guard let decoded = decodeAudioFile(wavURL) else {
+            throw NeuTtsModelError.voiceFileMissing
+        }
+        let card = LiveVoiceModel.context?.core.cardFind(bookId: nil, id: id)
+        let meta = find(id)?.meta
+        let transcript = card?.clips.first(where: { $0.style == .neutral })?.text
+            ?? meta?.text
+            ?? ""
+        let lang = card?.lang ?? "zh"
+        let outURL = neuttsVoiceURL(id)
+        let warnings = try await NeuTtsEngineHost.shared.createVoice(
+            dataDir: dataDir,
+            samples: decoded.samples,
+            sampleRate: decoded.rate,
+            transcript: transcript,
+            lang: lang,
+            outPath: outURL.path(percentEncoded: false)
+        )
+        await MainActor.run {
+            NotificationCenter.default.post(name: changed, object: nil)
+        }
+        return warnings
+    }
 
     nonisolated private static let cache = Mutex<[ClonedVoice]?>(nil)
     nonisolated(unsafe) private static let cacheInvalidator: NSObjectProtocol = NotificationCenter.default.addObserver(
@@ -111,10 +150,23 @@ enum ClonedVoices {
 
     nonisolated static func resolveVoice(_ id: String, bookID: String? = nil) -> (any Voice)? {
         let meta = find(id)?.meta
+        let card = LiveVoiceModel.context?.core.cardFind(bookId: bookID, id: id)
+        if hasLocalNeuTtsVoice(id), NeuTtsModel.isReadyToSpeak {
+            let name = card?.name ?? meta?.name ?? id
+            let transcript = card?.clips.first(where: { $0.style == .neutral })?.text ?? meta?.text ?? ""
+            let lang = card?.lang ?? "zh"
+            return NeuTtsClonedVoice(
+                id: id,
+                name: name,
+                voiceURL: neuttsVoiceURL(id),
+                transcript: transcript,
+                voiceLang: lang
+            )
+        }
         if let meta, meta.remote != nil, CloneEngine.available {
             return ClonedVoice(meta: meta)
         }
-        if let card = LiveVoiceModel.context?.core.cardFind(bookId: bookID, id: id) {
+        if let card {
             return CardVoice(card: card, bookID: bookID)
         }
         return meta.map(ClonedVoice.init)

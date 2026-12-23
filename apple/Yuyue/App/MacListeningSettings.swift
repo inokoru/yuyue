@@ -229,6 +229,8 @@ final class ListeningFocus {
     var page: CloudVoice.Provider?
     /// Adding a new voice source from the catalog sheet.
     var addingSheet = false
+    /// Opening the local voice cloning sheet from either the middle or right column.
+    var showingCloneSheet = false
     /// Optional provider to jump straight to inside the add sheet (e.g. debug launch arg).
     var addingProvider: CloudVoice.Provider?
     /// The source whose voices the middle shows; nil: the list of sources.
@@ -244,7 +246,7 @@ final class ListeningFocus {
     var tick = 0
     /// This Mac's panel is in the right column (⚙).
     var macPanel = false
-    /// Which local voice source (`.neural` or `.mac`) is shown when `macPanel` is true.
+    /// Which local voice source (`.neutts`, `.kokoro`, or `.mac`) is shown when `macPanel` is true.
     var macPanelSource: VoiceSource?
     /// What you sent, by book; none yet: the book's own line.
     private var lines: [VoiceBook: String] = [:]
@@ -287,6 +289,16 @@ final class ListeningFocus {
     func line(_ book: VoiceBook) -> String { lines[book] ?? book.line }
 
     func listen(_ voice: any Voice, text: String) {
+        if voice is NeuTtsVoice, !NeuTtsModel.isInstalled {
+            Voices.stopPreview()
+            page = nil
+            macPanel = false
+            macPanelSource = nil
+            listening = voice.id
+            NeuTtsDownload.shared.queueSelection(voice.id, for: book.key)
+            tick &+= 1
+            return
+        }
         if voice is KokoroVoice, !KokoroModel.isInstalled {
             Voices.stopPreview()
             page = nil
@@ -322,6 +334,15 @@ final class ListeningFocus {
     }
 
     func pick(_ voice: any Voice, book: VoiceBook) {
+        if voice is NeuTtsVoice, !NeuTtsModel.isInstalled {
+            Voices.stopPreview()
+            NeuTtsDownload.shared.queueSelection(voice.id, for: book.key)
+            withAnimation(YYMotion.layout) {
+                listening = voice.id
+                tick &+= 1
+            }
+            return
+        }
         if voice is KokoroVoice, !KokoroModel.isInstalled {
             Voices.stopPreview()
             KokoroDownload.shared.queueSelection(voice.id, for: book.key)
@@ -380,8 +401,8 @@ final class ListeningFocus {
         switch target {
         case .cloud(let p):
             return !macPanel && page == p
-        case .neural, .mac:
-            return macPanel && (macPanelSource ?? source ?? .neural) == target
+        case .neutts, .kokoro, .mac:
+            return macPanel && (macPanelSource ?? source ?? .neutts) == target
         }
     }
 
@@ -397,7 +418,7 @@ final class ListeningFocus {
             macPanel = false
             macPanelSource = nil
             page = p
-        case .neural, .mac:
+        case .neutts, .kokoro, .mac:
             page = nil
             macPanelSource = target
             macPanel = true
@@ -1109,15 +1130,105 @@ private struct OutLinkGlyph: View {
 
 struct MacVoicePanel: View {
     private var source: VoiceSource {
-        if let s = ListeningFocus.shared.macPanelSource, s == .neural || s == .mac { return s }
-        if let s = ListeningFocus.shared.source, s == .neural || s == .mac { return s }
-        return .neural
+        if let s = ListeningFocus.shared.macPanelSource, s.isLocalEngine { return s }
+        if let s = ListeningFocus.shared.source, s.isLocalEngine { return s }
+        return .neutts
     }
 
     var body: some View {
         let _ = KokoroDownload.shared.phase
+        let neuDl = NeuTtsDownload.shared
         VStack(alignment: .leading, spacing: 10) {
-            if source == .neural {
+            switch source {
+            case .neutts:
+                PanelHeader(title: source.title, detail: String(localized: "9 语超轻量离线朗读与本地克隆")) {
+                    ServiceTile(mark: source.mark, size: 34)
+                }
+                if neuDl.runtimeAvailable || NeuTtsModel.isInstalled {
+                    PanelCard {
+                        PanelRow { Text("NeuTTS Mini 1") } trailing: {
+                            SettingsPill(
+                                NeuTtsModel.isInstalled
+                                    ? String(localized: "已就绪 · 9 语 22 音色")
+                                    : String(localized: "待下载 · \(NeuTtsModel.totalMegabytes) MB"),
+                                tone: NeuTtsModel.isInstalled ? .ok : .warn
+                            )
+                        }
+                        PanelRow { Text("费用") } trailing: {
+                            Text("免费 · 不联网").font(.yy(size: 12)).foregroundStyle(YYColor.t2)
+                        }
+                        if NeuTtsModel.isInstalled {
+                            PanelRow { Text("神经网络引擎加速") } trailing: {
+                                switch neuDl.anePhase {
+                                case .ready:
+                                    SettingsPill(String(localized: "已开启"), tone: .ok)
+                                case .downloading(let frac):
+                                    HStack(spacing: 6) {
+                                        Text("\(Int((frac * 100).rounded()))%").font(.yy(size: 11)).monospacedDigit().foregroundStyle(YYColor.ok)
+                                        Button("取消") { neuDl.cancelAne() }.controlSize(.small)
+                                    }
+                                default:
+                                    Button("下载（\(NeuTtsModel.aneMegabytes) MB）") { neuDl.startAne() }.controlSize(.small)
+                                }
+                            }
+                            PanelRow { Text("本地克隆编码器") } trailing: {
+                                switch neuDl.encoderPhase {
+                                case .ready:
+                                    SettingsPill(String(localized: "已就绪"), tone: .ok)
+                                case .downloading(let frac):
+                                    HStack(spacing: 6) {
+                                        Text("\(Int((frac * 100).rounded()))%").font(.yy(size: 11)).monospacedDigit().foregroundStyle(YYColor.ok)
+                                        Button("取消") { neuDl.cancelEncoder() }.controlSize(.small)
+                                    }
+                                default:
+                                    Button("下载（\(NeuTtsModel.encoderMegabytes) MB）") { neuDl.startEncoder() }.controlSize(.small)
+                                }
+                            }
+                        }
+                    }
+                    if !NeuTtsModel.isInstalled {
+                        PanelCard {
+                            PanelButton(systemImage: "arrow.down.circle", tint: YYColor.ok) {
+                                switch neuDl.phase {
+                                case .downloading(let frac):
+                                    Text("正在下载 NeuTTS 离线语音 \(Int((frac * 100).rounded()))%").foregroundStyle(YYColor.ok)
+                                    Spacer(minLength: 8)
+                                    ProgressView().controlSize(.mini)
+                                    Button("取消") { neuDl.cancel() }.controlSize(.small)
+                                default:
+                                    Text("一键下载 NeuTTS 离线语音（\(NeuTtsModel.totalMegabytes) MB）").foregroundStyle(YYColor.ok)
+                                    Spacer(minLength: 0)
+                                }
+                            } action: { neuDl.start() }
+                        }
+                    }
+                } else {
+                    PanelCard {
+                        PanelRow { Text("NeuTTS Mini 1") } trailing: {
+                            SettingsPill(String(localized: "待内置原生引擎"), tone: .quiet)
+                        }
+                        PanelRow { Text("费用") } trailing: {
+                            Text("免费 · 不联网").font(.yy(size: 12)).foregroundStyle(YYColor.t2)
+                        }
+                    }
+                }
+                PanelCard {
+                    PanelButton(systemImage: "plus.circle", tint: YYTint.standard.accent) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("克隆一个声音")
+                                .font(.yy(size: 12, weight: .medium))
+                                .foregroundStyle(YYColor.t1)
+                            Text("录制 8 秒人声，全程本地处理")
+                                .font(.yy(size: 10.5))
+                                .foregroundStyle(YYColor.t3)
+                        }
+                        Spacer(minLength: 0)
+                    } action: {
+                        ListeningFocus.shared.showingCloneSheet = true
+                    }
+                }
+                PanelHint(String(localized: "支持中、英、日、韩、法、德、西、意、葡 9 语超低延迟离线流式朗读，并可在本地 8 秒离线克隆人声。"))
+            case .kokoro:
                 PanelHeader(title: source.title, detail: String(localized: "跨端轻量离线朗读语音")) {
                     ServiceTile(mark: source.mark, size: 34)
                 }
@@ -1146,7 +1257,7 @@ struct MacVoicePanel: View {
                     }
                 }
                 PanelHint(String(localized: "轻量级离线朗读语音，无需联网即可自然朗读中英文书籍。"))
-            } else {
+            case .mac, .cloud:
                 PanelHeader(title: source.title, detail: String(localized: "系统自带 · 免下载离线朗读")) {
                     ServiceTile(mark: source.mark, size: 34)
                 }

@@ -112,6 +112,26 @@ if [ -f "$COHERE" ]; then
   [ -n "$SILERO_VAD_DIGEST" ] && maybe_add "$DIR/silero-vad-v6.2-F32.gguf" "$SILERO_VAD_DIGEST"
   [ -n "$SORTFORMER_DIGEST" ] && maybe_add "$DIR/diar_streaming_sortformer_4spk-v2.1-Q8_0.gguf" "$SORTFORMER_DIGEST"
 fi
+# 跨端 9 语超轻量离线旁白与本地克隆模型（NeuTTS Mini 1，NeuTTS Open License v1.1）。
+NEUTTS=$ROOT/apple/Yuyue/Speech/NeuTtsModel.swift
+if [ -f "$NEUTTS" ]; then
+  maybe_add_optional_digest() {
+    [ -f "$1" ] || return 0
+    if [ -n "$2" ]; then
+      check "$1" "$2"
+    fi
+    FILES="$FILES $1"
+    NAMES="$NAMES $(basename "$1")"
+  }
+  NEUTTS_BASE_DIGEST=$(sed -n 's/.*static let baseBundleDigest = "\(.*\)".*/\1/p' "$NEUTTS" | head -n 1)
+  NEUTTS_ENC_DIGEST=$(sed -n 's/.*static let encoderDigest = "\(.*\)".*/\1/p' "$NEUTTS" | head -n 1)
+  NEUTTS_ANE_DIGEST=$(sed -n 's/.*static let aneBundleDigest = "\(.*\)".*/\1/p' "$NEUTTS" | head -n 1)
+  NEUTTS_JA_DIGEST=$(sed -n 's/.*static let jaBundleDigest = "\(.*\)".*/\1/p' "$NEUTTS" | head -n 1)
+  maybe_add_optional_digest "$DIR/neutts-mini-1-base.zip" "$NEUTTS_BASE_DIGEST"
+  maybe_add_optional_digest "$DIR/neutts-voice-encoder-q8_0.gguf" "$NEUTTS_ENC_DIGEST"
+  maybe_add_optional_digest "$DIR/neutts-mini-1-ane.zip" "$NEUTTS_ANE_DIGEST"
+  maybe_add_optional_digest "$DIR/neutts-mini-1-ja.zip" "$NEUTTS_JA_DIGEST"
+fi
 [ -n "$FILES" ] || { echo "$DIR 里没有待上传的模型文件" >&2; exit 1; }
 
 if [ "$ONLY_MS" -eq 0 ]; then

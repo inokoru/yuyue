@@ -148,3 +148,19 @@ if [ ! -d "$TC_DIR" ]; then
   trap - EXIT
   echo "✓ $TC_DIR"
 fi
+
+# Optional NeuTTS Mini 1 XCFramework (built without telemetry via .github/workflows/build-neutts-deps.yml).
+NT_DIR="$ROOT/apple/NeuTTS/NeuTTS.xcframework"
+if [ ! -d "$NT_DIR" ]; then
+  NT_URL="https://github.com/inokoru/yuyue/releases/download/build-deps/NeuTTS-2.0.0.xcframework.zip"
+  NT_TMP="$(mktemp -d)"
+  if curl -fsSL --connect-timeout 15 --retry 2 -o "$NT_TMP/neutts.zip" "$NT_URL" 2>/dev/null; then
+    echo "▸ NeuTTS 2.0.0 XCFramework"
+    mkdir -p "$ROOT/apple/NeuTTS"
+    unzip -q "$NT_TMP/neutts.zip" "NeuTTS.xcframework/*" -d "$ROOT/apple/NeuTTS"
+    echo "✓ $NT_DIR"
+  else
+    echo "note: NeuTTS-2.0.0.xcframework.zip not yet published in build-deps; skipping optional NeuTTS runtime" >&2
+  fi
+  rm -rf "$NT_TMP"
+fi

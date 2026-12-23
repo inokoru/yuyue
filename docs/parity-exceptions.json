@@ -203,6 +203,31 @@
       "missing": ["mac", "ios", "android", "windows"],
       "reason": "Pure domain-separated ID helper exported for conformance tests and CLI; native apps receive IDs from import_book."
     },
+    "neutts_builtin_voices": {
+      "category": "tracked_gap",
+      "missing": ["android", "windows"],
+      "reason": "Platform-Parity: stage-a(neutts) — Core + Apple Stage A NeuTTS Mini 1 integration; Stage B will wire Android and Windows."
+    },
+    "neutts_normalize_language": {
+      "category": "tracked_gap",
+      "missing": ["android", "windows"],
+      "reason": "Platform-Parity: stage-a(neutts) — Core + Apple Stage A NeuTTS Mini 1 integration; Stage B will wire Android and Windows."
+    },
+    "neutts_runtime_available": {
+      "category": "tracked_gap",
+      "missing": ["android", "windows"],
+      "reason": "Platform-Parity: stage-a(neutts) — Core + Apple Stage A NeuTTS Mini 1 integration; Stage B will wire Android and Windows."
+    },
+    "neutts_split_segments": {
+      "category": "cli_or_internal",
+      "missing": ["mac", "ios", "android", "windows"],
+      "reason": "Pure sentence segmentation helper exported for conformance/unit tests; NeuTtsEngine applies segmentation internally."
+    },
+    "neutts_supported_languages": {
+      "category": "tracked_gap",
+      "missing": ["android", "windows"],
+      "reason": "Platform-Parity: stage-a(neutts) — Core + Apple Stage A NeuTTS Mini 1 integration; Stage B will wire Android and Windows."
+    },
     "parse_podcast_subtitle_bytes": {
       "category": "cli_or_internal",
       "missing": ["mac", "ios", "android", "windows"],

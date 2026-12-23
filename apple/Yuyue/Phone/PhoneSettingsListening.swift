@@ -197,7 +197,7 @@ struct PhoneListening: View {
             .foregroundStyle(YYColor.t1)
             .lineLimit(1)
         let badge: (String, SettingsPill.Tone)? = switch source {
-        case .neural: (String(localized: "本机离线"), .quiet)
+        case .neutts, .kokoro: (String(localized: "本机离线"), .quiet)
         case .mac: (String(localized: "本机离线"), .quiet)
         case .cloud(let p): p.badge.map { ($0, p.isFreeOnline || p == .xiaomi ? .ok : .quiet) }
         }
@@ -219,7 +219,22 @@ struct PhoneListening: View {
 
     private func detail(_ source: VoiceSource) -> String {
         switch source {
-        case .neural:
+        case .neutts:
+            if NeuTtsModel.isInstalled {
+                return String(localized: "\(source.voiceCount) 个 9 语自然音色 · 超低延迟离线，支持本地克隆")
+            }
+            if !NeuTtsDownload.shared.runtimeAvailable {
+                return String(localized: "9 语 22 音色（约 \(NeuTtsModel.totalMegabytes) MB）· 待内置原生引擎")
+            }
+            switch NeuTtsDownload.shared.phase {
+            case .downloading(let frac):
+                return String(localized: "正在下载 \(Int((frac * 100).rounded()))% · 下载期间可先听在线或系统语音")
+            case .failed:
+                return String(localized: "下载中断 · 点进去继续下载（支持断点续传）")
+            default:
+                return String(localized: "一键下载（约 \(NeuTtsModel.totalMegabytes) MB）· 9 语自然语音与本地克隆")
+            }
+        case .kokoro:
             if KokoroModel.isInstalled {
                 return String(localized: "\(source.voiceCount) 个音色 · 跨端轻量离线，无需联网")
             }
@@ -309,14 +324,41 @@ private struct PhoneSourceSettings: View {
 
     var body: some View {
         let _ = KokoroDownload.shared.phase
+        let neuDl = NeuTtsDownload.shared
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
                 switch source {
-                case .neural:
+                case .neutts:
+                    PanelHeader(title: source.title, detail: String(localized: "9 语超轻量离线语音")) { ServiceTile(mark: source.mark, size: 30) }
+                    PanelCard {
+                        PanelRow { Text("NeuTTS Mini 1") } trailing: {
+                            SettingsPill(
+                                NeuTtsModel.isInstalled
+                                    ? String(localized: "已就绪 · 9 语 22 音色")
+                                    : (!neuDl.runtimeAvailable
+                                        ? String(localized: "待内置原生引擎")
+                                        : String(localized: "待下载 · \(NeuTtsModel.totalMegabytes) MB")),
+                                tone: NeuTtsModel.isInstalled ? .ok : (neuDl.runtimeAvailable ? .warn : .quiet)
+                            )
+                        }
+                        PanelRow { Text("费用") } trailing: {
+                            Text("免费 · 不联网").font(.yy(size: PanelScale.k * 12)).foregroundStyle(YYColor.t2)
+                        }
+                    }
+                    if neuDl.runtimeAvailable && !NeuTtsModel.isInstalled {
+                        PanelCard {
+                            PanelButton(systemImage: "arrow.down.circle", tint: YYColor.ok) {
+                                Text("下载 NeuTTS 离线语音（\(NeuTtsModel.totalMegabytes) MB）").foregroundStyle(YYColor.ok)
+                                Spacer(minLength: 0)
+                            } action: { neuDl.start() }
+                        }
+                    }
+                    PanelHint(String(localized: "支持中、英、日、韩、法、德、西、意、葡 9 语超低延迟离线朗读，并支持本地 8 秒离线克隆人声。"))
+                case .kokoro:
                     PanelHeader(title: source.title, detail: String(localized: "跨端轻量离线语音")) { ServiceTile(mark: source.mark, size: 30) }
                     PanelCard {
                         PanelRow { Text("Kokoro 引擎") } trailing: {
-                            SettingsPill(KokoroModel.isInstalled ? String(localized: "已就绪 · 16 音色") : String(localized: "待下载 · \(KokoroModel.totalMegabytes) MB"),
+                            SettingsPill(KokoroModel.isInstalled ? String(localized: "已就绪 · \(KokoroModel.fallbackSpeakers.count) 音色") : String(localized: "待下载 · \(KokoroModel.totalMegabytes) MB"),
                                          tone: KokoroModel.isInstalled ? .ok : .warn)
                         }
                         PanelRow { Text("费用") } trailing: {
@@ -908,7 +950,7 @@ private struct PhoneAsrSettingsSection: View {
                         .labelsHidden()
                     } label: {
                         HStack(spacing: 4) {
-                            Text(engine.title).font(YYUI.font(11, .medium)).foregroundStyle(YYColor.t1)
+                            Text(engine.shortTitle).font(YYUI.font(11, .medium)).foregroundStyle(YYColor.t1).lineLimit(1)
                             Image(systemName: "chevron.up.chevron.down").font(YYUI.font(8.5, .semibold)).foregroundStyle(YYColor.t3)
                         }
                         .padding(.horizontal, YYUI.s(9)).padding(.vertical, YYUI.s(5))
@@ -941,7 +983,7 @@ private struct PhoneAsrSettingsSection: View {
                             .labelsHidden()
                         } label: {
                             HStack(spacing: 4) {
-                                Text(tier.title).font(YYUI.font(11, .medium)).foregroundStyle(YYColor.t1)
+                                Text(tier.shortTitle).font(YYUI.font(11, .medium)).foregroundStyle(YYColor.t1).lineLimit(1)
                                 Image(systemName: "chevron.up.chevron.down").font(YYUI.font(8.5, .semibold)).foregroundStyle(YYColor.t3)
                             }
                             .padding(.horizontal, YYUI.s(9)).padding(.vertical, YYUI.s(5))
@@ -970,7 +1012,7 @@ private struct PhoneAsrSettingsSection: View {
                             .font(YYUI.font(10)).foregroundStyle(YYColor.t3)
                     }
                     Spacer(minLength: YYUI.s(8))
-                    phoneModelAction(phase: dl.phase(for: tier), runtimeOK: runtimeOK, onStart: { dl.start(tier: tier) }, onRemove: { dl.remove(tier: tier) })
+                    phoneModelAction(phase: dl.phase(for: tier), runtimeOK: runtimeOK, onStart: { dl.start(tier: tier) }, onCancel: { dl.cancel(tier: tier) }, onRemove: { dl.remove(tier: tier) })
                 }
                 .padding(.vertical, YYUI.s(8))
 
@@ -980,7 +1022,7 @@ private struct PhoneAsrSettingsSection: View {
                         Text("约 1.2 MB · 过滤播客片头曲与背景音乐").font(YYUI.font(10)).foregroundStyle(YYColor.t3)
                     }
                     Spacer(minLength: YYUI.s(8))
-                    phoneAddonAction(phase: dl.vadPhase, onStart: { dl.startVad() }, onRemove: { dl.removeVad() })
+                    phoneAddonAction(phase: dl.vadPhase, onStart: { dl.startVad() }, onCancel: { dl.cancelVad() }, onRemove: { dl.removeVad() })
                 }
                 .padding(.vertical, YYUI.s(8))
 
@@ -993,7 +1035,7 @@ private struct PhoneAsrSettingsSection: View {
                     Toggle("", isOn: $diarizeEnabled)
                         .labelsHidden()
                         .tint(YYTint.standard.fill)
-                    phoneAddonAction(phase: dl.diarizePhase, onStart: { dl.startDiarize() }, onRemove: { dl.removeDiarize() })
+                    phoneAddonAction(phase: dl.diarizePhase, onStart: { dl.startDiarize() }, onCancel: { dl.cancelDiarize() }, onRemove: { dl.removeDiarize() })
                 }
                 .padding(.vertical, YYUI.s(8))
             }
@@ -1008,17 +1050,20 @@ private struct PhoneAsrSettingsSection: View {
         phase: CohereDownload.Phase,
         runtimeOK: Bool,
         onStart: @escaping () -> Void,
+        onCancel: @escaping () -> Void,
         onRemove: @escaping () -> Void
     ) -> some View {
         switch phase {
         case .unsupported:
             SettingsPill(String(localized: "不支持"), tone: .quiet)
         case .downloading(let frac):
-            HStack(spacing: YYUI.s(5)) {
+            HStack(spacing: YYUI.s(6)) {
                 ProgressView().controlSize(.mini)
                 Text("\(Int((frac * 100).rounded()))%")
                     .font(YYUI.font(10.5, .medium).monospacedDigit())
                     .foregroundStyle(YYColor.ok)
+                Button("取消", action: onCancel)
+                    .buttonStyle(YYButtonStyle(kind: .raised, size: .small))
             }
         case .ready:
             HStack(spacing: YYUI.s(6)) {
@@ -1051,17 +1096,20 @@ private struct PhoneAsrSettingsSection: View {
     private func phoneAddonAction(
         phase: CohereDownload.Phase,
         onStart: @escaping () -> Void,
+        onCancel: @escaping () -> Void,
         onRemove: @escaping () -> Void
     ) -> some View {
         switch phase {
         case .unsupported:
             SettingsPill(String(localized: "不支持"), tone: .quiet)
         case .downloading(let frac):
-            HStack(spacing: YYUI.s(4)) {
+            HStack(spacing: YYUI.s(6)) {
                 ProgressView().controlSize(.mini)
                 Text("\(Int((frac * 100).rounded()))%")
                     .font(YYUI.font(10, .medium).monospacedDigit())
                     .foregroundStyle(YYColor.ok)
+                Button("取消", action: onCancel)
+                    .buttonStyle(YYButtonStyle(kind: .raised, size: .small))
             }
         case .ready:
             Button("移除", action: onRemove)

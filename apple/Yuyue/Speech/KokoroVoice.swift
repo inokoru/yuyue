@@ -754,10 +754,13 @@ struct KokoroPrepBanner: View {
 
             case .idle where alwaysShowIdle || !KokoroModel.isInstalled:
                 line {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("下载 Kokoro 跨端轻量语音 · 约 \(KokoroModel.totalMegabytes) MB")
-                            .font(.yy(size: 12, weight: .semibold))
-                            .foregroundStyle(YYColor.t1)
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text("下载 Kokoro 跨端轻量离线语音 · 约 \(KokoroModel.totalMegabytes) MB")
+                                .font(.yy(size: 12, weight: .semibold))
+                                .foregroundStyle(YYColor.t1)
+                            SettingsPill(String(localized: "本机离线"), tone: .quiet)
+                        }
                         Text("\(KokoroModel.fallbackSpeakers.count) 个中英自然旁白 · 低内存快速出声 · 完全离线")
                             .font(.yy(size: 10.5))
                             .foregroundStyle(YYColor.t3)

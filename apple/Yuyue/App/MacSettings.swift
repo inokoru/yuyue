@@ -319,7 +319,7 @@ struct MacSettings: View {
 
         switch item.anchor {
         case .listeningCloneVoice:
-            ListeningFocus.shared.open(.neural)
+            ListeningFocus.shared.open(.neutts)
         case .listeningSources, .listeningAddSource, .listeningRate, .listeningHighlight, .listeningAsr:
             ListeningFocus.shared.close()
         case .toolsTranslate:
@@ -2358,12 +2358,14 @@ private struct StorageSettings: View {
                                     Task {
                                         await StorageUsage.removeVoiceModelsAsync(in: dir)
                                         KokoroDownload.shared.refresh()
+                                        NeuTtsDownload.shared.refresh()
                                         await measure()
                                     }
                                 }
                             }
                             .disabled({
                                 if case .downloading = KokoroDownload.shared.phase { return true }
+                                if case .downloading = NeuTtsDownload.shared.phase { return true }
                                 return false
                             }())
                         }
@@ -2768,13 +2770,16 @@ nonisolated struct StorageUsage: Sendable {
         CohereListener.deleteDiarize(dir)
     }
 
-    /// Removes local TTS models (Kokoro + any legacy model remnants), leaving Cohere ASR untouched.
+    /// Removes local TTS models (NeuTTS + Kokoro + any legacy model remnants), leaving Cohere ASR untouched.
     nonisolated static func removeVoiceModels(in dir: URL) {
         Task {
             await KokoroEngine.shared.close()
+            await NeuTtsEngineHost.shared.close()
         }
         let modelsDir = Aligner.folder(dir)
         let targets = [
+            NeuTtsModel.folder(dir),
+            modelsDir.appending(path: ".\(NeuTtsModel.folderName).zip.part"),
             KokoroModel.folder(dir),
             modelsDir.appending(path: ".\(KokoroModel.folderName).zip.part"),
             modelsDir.appending(path: ".kokoro-stage"),

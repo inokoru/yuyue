@@ -1,0 +1,107 @@
+# 云端拉取 NeuTTS Mini 1 权重分包上传到 models-1，并可选同步模型到魔搭国内镜像 (nowtin/yuyue-models)。
+# 所需仓库 Secrets：
+#   - HF_TOKEN：已在 https://huggingface.co/neuphonic/neutts-mini-1 点 Agree 的账号只读 Token（仅 sync_neutts 时需要）
+#   - MODELSCOPE_TOKEN：魔搭访问令牌（仅 sync_modelscope 时需要）
+name: Sync Offline Models (models-1 & ModelScope)
+
+on:
+  workflow_dispatch:
+    inputs:
+      sync_neutts:
+        description: "拉取 neuphonic/neutts-mini-1 权重并分包上传到 models-1"
+        type: boolean
+        default: true
+      sync_cohere_to_modelscope:
+        description: "同步 Cohere 2.0 Full / Silero VAD / Sortformer 到魔搭国内镜像"
+        type: boolean
+        default: true
+      sync_modelscope:
+        description: "将本次模型一并同步到魔搭 (nowtin/yuyue-models)"
+        type: boolean
+        default: true
+      modelscope_repo:
+        description: "魔搭目标仓库"
+        type: string
+        default: "nowtin/yuyue-models"
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    name: Pack & Sync Models
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Download & Pack NeuTTS Mini 1
+        if: ${{ inputs.sync_neutts }}
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${HF_TOKEN:-}" ]; then
+            echo "::error::Missing repository secret HF_TOKEN. Accept terms at https://huggingface.co/neuphonic/neutts-mini-1 and add a read token to Settings -> Secrets -> Actions -> HF_TOKEN."
+            exit 1
+          fi
+          NEUTTS_COMMIT="4041ce56190932e061ba9103e3175ddc9f29e868"
+          WORK="$(mktemp -d)"
+          git clone --depth 1 https://github.com/neuphonic/neutts.git "$WORK/neutts"
+          (cd "$WORK/neutts" && git fetch --depth 1 origin "$NEUTTS_COMMIT" && git checkout --quiet "$NEUTTS_COMMIT")
+          mkdir -p "$WORK/raw" dist/sync-staging
+          "$WORK/neutts/runtime/scripts/get_models.sh" --cloning --japanese "$WORK/raw"
+          scripts/pack-neutts-models.sh "$WORK/raw" "$WORK/neutts/neutts/voices" dist/sync-staging
+
+          {
+            echo "## NeuTTS Mini 1 Packed Archives"
+            echo ""
+            echo '| File | Bytes | Digest (paste into NeuTtsModel.swift) |'
+            echo '| --- | ---: | --- |'
+            for f in dist/sync-staging/*; do
+              [ -f "$f" ] || continue
+              name="$(basename "$f")"
+              bytes="$(stat -c%s "$f")"
+              sha="$(sha256sum "$f" | awk '{print $1}')"
+              echo "| \`$name\` | $bytes | \`sha256:$sha\` |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload NeuTTS bundles to GitHub Release (models-1)
+        if: ${{ inputs.sync_neutts }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload models-1 -R "${{ github.repository }}" --clobber dist/sync-staging/*
+
+      - name: Fetch Cohere / VAD / Sortformer from models-1 for ModelScope sync
+        if: ${{ inputs.sync_modelscope && inputs.sync_cohere_to_modelscope }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist/sync-staging
+          for f in \
+            cohere-transcribe-2.0-Q4_K_M.gguf \
+            silero-vad-v6.2-F32.gguf \
+            diar_streaming_sortformer_4spk-v2.1-Q8_0.gguf; do
+            echo "▸ fetching $f from models-1"
+            curl -fsSL --retry 3 -o "dist/sync-staging/$f" \
+              "https://github.com/${{ github.repository }}/releases/download/models-1/$f"
+          done
+
+      - name: Sync staged files to ModelScope
+        if: ${{ inputs.sync_modelscope }}
+        env:
+          MODELSCOPE_TOKEN: ${{ secrets.MODELSCOPE_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${MODELSCOPE_TOKEN:-}" ]; then
+            echo "::warning::MODELSCOPE_TOKEN secret not set; skipping ModelScope upload (GitHub models-1 already updated)."
+            exit 0
+          fi
+          pip install -q -U modelscope
+          modelscope login --token "$MODELSCOPE_TOKEN"
+          for path in dist/sync-staging/*; do
+            [ -f "$path" ] || continue
+            name="$(basename "$path")"
+            echo "▸ uploading $name -> ${{ inputs.modelscope_repo }}"
+            modelscope upload "${{ inputs.modelscope_repo }}" "$path" "$name" --commit-message "sync $name"
+          done

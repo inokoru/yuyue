@@ -380,6 +380,9 @@ final class Player {
         observers.append(center.addObserver(forName: KokoroModel.ready, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.liveVoiceBecameReady() }
         })
+        observers.append(center.addObserver(forName: NeuTtsModel.ready, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.liveVoiceBecameReady() }
+        })
         observers.append(center.addObserver(forName: Player.voicePreferenceChanged, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
@@ -810,7 +813,7 @@ final class Player {
         init(voice: any Voice) {
             switch voice {
             case is CardVoice: self = .voiceCard
-            case is KokoroVoice: self = .kokoro
+            case is KokoroVoice, is NeuTtsVoice, is NeuTtsClonedVoice: self = .kokoro
             case is SystemVoice: self = .system
             default: self = .standard
             }
@@ -974,8 +977,9 @@ final class Player {
         guard !hasSavedVoice(for: lang) else { return }
         let key = Self.cacheKey(for: lang)
         let current = voices[key].flatMap { $0 } ?? voices[lang].flatMap { $0 }
-        if current is KokoroVoice || current is CardVoice { return }
-        let candidate: (any Voice)? = KokoroModel.isInstalled ? KokoroModel.defaultNarrator(for: lang) : nil
+        if current is NeuTtsVoice || current is NeuTtsClonedVoice || current is KokoroVoice || current is CardVoice { return }
+        let candidate: (any Voice)? = NeuTtsModel.defaultNarrator(for: lang)
+            ?? (KokoroModel.isInstalled ? KokoroModel.defaultNarrator(for: lang) : nil)
         if let candidate {
             readyOfflineVoice = candidate
         }
@@ -1730,6 +1734,10 @@ final class Player {
         if let savedID = Self.savedVoiceID(for: language), let chosen = Voices.find(savedID, bookID: detail.summary.id) {
             voices[key] = chosen
             return chosen
+        }
+        if let def = NeuTtsModel.defaultNarrator(for: language) {
+            voices[key] = def
+            return def
         }
         if KokoroModel.isInstalled, let def = KokoroModel.defaultNarrator(for: language) {
             voices[key] = def

@@ -1430,5 +1430,7 @@
   "；OpenList / AList 填到具体网盘路径，如 http://地址:5244/dav/百度网盘/。": "; for OpenList / AList, point to a mounted drive subfolder such as http://host:5244/dav/BaiduNetdisk/.",
   "；OpenList / AList 需在后台给该账号勾选「WebDAV 读取」和「WebDAV 管理」。": "; for OpenList / AList, enable both WebDAV Read and WebDAV Management for this account.",
   "；局域网服务支持 http://（如 OpenList 填 http://地址:5244/dav/网盘名/），出门在外要用外网能到的地址。": "; local servers support http:// (e.g. OpenList: http://host:5244/dav/mount-name/). For remote access, use an externally reachable address.",
-  "；局域网服务支持 http://（如 OpenList 填 http://地址:5244/dav/网盘名/），外网访问请填写公网可达的地址。": "; LAN services support http:// (e.g., for OpenList, enter http://host:5244/dav/drive/); for external access, enter a publicly reachable address."
+  "；局域网服务支持 http://（如 OpenList 填 http://地址:5244/dav/网盘名/），外网访问请填写公网可达的地址。": "; LAN services support http:// (e.g., for OpenList, enter http://host:5244/dav/drive/); for external access, enter a publicly reachable address.",
+  "下载失败，请检查网络后重试": "Download failed. Check your connection and try again.",
+  "文件校验未通过，请重试": "Verification failed. Please try again."
 }

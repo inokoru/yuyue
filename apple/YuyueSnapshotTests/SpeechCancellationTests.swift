@@ -70,4 +70,50 @@ struct SpeechCancellationTests {
         #expect(result == 42)
         #expect(fake.cancelCount == 0)
     }
+
+    @Test func huggingFaceFallbackURLsPrependChinaMirrorAndPreserveOrigin() {
+        let hf = URL(string: "https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf/resolve/main/cohere-transcribe-2.0-Q4_K_M.gguf")!
+        let cn = ModelDownload.huggingFaceFallbackURLs(for: hf, preferChina: true)
+        #expect(cn.map(\.absoluteString) == [
+            "https://hf-mirror.com/handy-computer/cohere-transcribe-2.0-gguf/resolve/main/cohere-transcribe-2.0-Q4_K_M.gguf",
+            hf.absoluteString,
+        ])
+        let global = ModelDownload.huggingFaceFallbackURLs(for: hf, preferChina: false)
+        #expect(global == [hf])
+    }
+
+    @MainActor
+    @Test func asrShortTitlesStayCompactForNarrowPhoneRows() {
+        #expect(AsrModelTier.nano.shortTitle.count < AsrModelTier.nano.title.count)
+        #expect(AsrModelTier.full.shortTitle.count < AsrModelTier.full.title.count)
+        #expect(AsrEnginePref.auto.shortTitle.count < AsrEnginePref.auto.title.count)
+    }
+
+    @MainActor
+    @Test func neuTtsCatalogCoversNineLanguagesAndRoutesEngineMetrics() {
+        let speakers = NeuTtsModel.allSpeakers()
+        #expect(speakers.count == 22)
+        #expect(NeuTtsModel.supportsLanguage("zh-Hans"))
+        #expect(NeuTtsModel.supportsLanguage("en-GB"))
+        #expect(NeuTtsModel.supportsLanguage("ja-JP"))
+        #expect(NeuTtsModel.supportsLanguage("ko-KR"))
+        #expect(NeuTtsModel.supportsLanguage("fr-FR"))
+        #expect(NeuTtsModel.supportsLanguage("de-DE"))
+        #expect(NeuTtsModel.supportsLanguage("es-ES"))
+        #expect(NeuTtsModel.supportsLanguage("it-IT"))
+        #expect(NeuTtsModel.supportsLanguage("pt-BR"))
+        #expect(!NeuTtsModel.supportsLanguage("sv-SE"))
+
+        let mei = NeuTtsModel.find("neutts.mei")
+        #expect(mei?.name != nil)
+        #expect(mei?.speaks("zh-Hans") == true)
+        #expect(mei?.speaks("en-US") == false)
+        #expect(AirTraffic.ttsEngine(forVoiceID: "neutts.mei") == "local_neutts")
+        if let mei {
+            #expect(VoiceSource.of(mei) == .neutts)
+        }
+        #expect(VoiceSource.neutts != VoiceSource.kokoro)
+        #expect(VoiceSource.neutts.voices(for: "zh").allSatisfy { !$0.id.hasPrefix("kokoro.") })
+        #expect(VoiceSource.kokoro.voices(for: "zh").allSatisfy { !$0.id.hasPrefix("neutts.") })
+    }
 }

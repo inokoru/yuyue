@@ -1081,6 +1081,9 @@ private struct LicencesSheetContent: View {
 
     private var voiceAndModels: [(String, String, String)] {
         [
+            ("NeuTTS Mini 1",
+             String(localized: "按需下载的本地 9 语超轻量离线旁白与本地克隆模型（语音编码器 Apache-2.0，日文词典 BSD-3-Clause）"),
+             "NeuTTS Open License 1.1"),
             ("Kokoro-82M-v1.1-zh",
              String(localized: "按需下载的本地中英离线旁白语音模型"),
              "Apache-2.0"),

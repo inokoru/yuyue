@@ -736,6 +736,7 @@ struct ClonedCardDetailView: View {
     @State private var newName = ""
     @State private var confirmingDelete: YYConfirm?
     @State private var uploadingEleven = false
+    @State private var compilingNeuTts = false
     @State private var notice: String?
 
     private static let extraStyles: [(style: CardStyle, title: String)] = [
@@ -775,6 +776,10 @@ struct ClonedCardDetailView: View {
 
                 VStack(spacing: 0) {
                     syncRow(card: card)
+                    if NeuTtsDownload.shared.runtimeAvailable || ClonedVoices.hasLocalNeuTtsVoice(entry.id) {
+                        Rectangle().fill(YYColor.line).frame(height: 0.5)
+                        neuTtsLocalRow(entry: entry)
+                    }
                     if CloneEngine.available {
                         Rectangle().fill(YYColor.line).frame(height: 0.5)
                         elevenLabsRow(entry: entry)
@@ -944,6 +949,56 @@ struct ClonedCardDetailView: View {
             }
             Spacer()
             YYSwitch(isOn: b, label: String(localized: "跟着同步"))
+        }
+        .padding(.vertical, YYUI.s(8))
+    }
+
+    private func neuTtsLocalRow(entry: ClonedEntry) -> some View {
+        let ready = ClonedVoices.hasLocalNeuTtsVoice(entry.id)
+        let modelReady = NeuTtsModel.installed(dataDir) && NeuTtsModel.encoderInstalled(dataDir)
+        return HStack(spacing: YYUI.s(10)) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("NeuTTS 本地离线朗读").font(YYUI.font(12, .medium)).foregroundStyle(YYColor.t1)
+                Text(ready
+                     ? String(localized: "已编译本地离线音色，不联网也能直接朗读")
+                     : (modelReady
+                        ? String(localized: "在本机生成离线音色文件，录音不离开这台设备")
+                        : String(localized: "需先在朗读配置中下载 NeuTTS 模型与克隆编码器")))
+                    .font(YYUI.font(10.5)).foregroundStyle(YYColor.t3)
+            }
+            Spacer()
+            if compilingNeuTts {
+                ProgressView().controlSize(.small)
+            } else {
+                Button(ready ? String(localized: "重新生成") : String(localized: "生成本地音色")) {
+                    compilingNeuTts = true
+                    let id = entry.id
+                    let dir = dataDir
+                    Task {
+                        defer { compilingNeuTts = false; reload() }
+                        do {
+                            let warnings = try await ClonedVoices.compileNeuTtsVoice(for: id, dataDir: dir)
+                            if warnings.isEmpty {
+                                notice = String(localized: "本地离线克隆音色已就绪")
+                            } else {
+                                let hints = warnings.map { w -> String in
+                                    switch w {
+                                    case .short: String(localized: "录音偏短（建议 5–8 秒）")
+                                    case .long: String(localized: "录音偏长（建议 15 秒内）")
+                                    case .edgeNoise: String(localized: "首尾略有环境杂音")
+                                    case .timing: String(localized: "部分词句时间对齐可能略有偏差")
+                                    }
+                                }.joined(separator: "；")
+                                notice = String(localized: "已生成本地离线克隆音色（提示：\(hints)）")
+                            }
+                        } catch {
+                            notice = Library.userMessage(for: error, fallback: String(localized: "生成本地克隆音色失败，请确认 NeuTTS 模型与克隆编码器已下载"))
+                        }
+                    }
+                }
+                .buttonStyle(YYButtonStyle(kind: ready ? .raised : .main, size: .small))
+                .disabled(!modelReady)
+            }
         }
         .padding(.vertical, YYUI.s(8))
     }

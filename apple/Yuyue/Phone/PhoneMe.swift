@@ -260,7 +260,7 @@ struct PhoneMe: View {
         case "listening": PhoneListening(library: library)
         case "reading": PhoneReading(library: library)
         case "general": PhoneGeneral(library: library)
-        case "voices": PhoneVoiceSourcePage(source: parts.count > 1 ? VoiceSource(rawValue: parts[1]) ?? .neural : .neural)
+        case "voices": PhoneVoiceSourcePage(source: parts.count > 1 ? VoiceSource(rawValue: parts[1]) ?? .neutts : .neutts)
         case "history": PhoneSettingsHistory(library: library)
         case "foreign": PhoneForeign(library: library)
         case "tools": PhoneTools(library: library)

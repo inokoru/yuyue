@@ -37,6 +37,7 @@ struct ListeningPage: View {
             .paperWindow()
         }
         .onReceive(NotificationCenter.default.publisher(for: KokoroModel.ready)) { _ in focus.tick &+= 1 }
+        .onReceive(NotificationCenter.default.publisher(for: NeuTtsModel.ready)) { _ in focus.tick &+= 1 }
         .onReceive(NotificationCenter.default.publisher(for: LiveVoiceModel.ready)) { _ in focus.tick &+= 1 }
         .onReceive(NotificationCenter.default.publisher(for: CohereListener.ready)) { _ in
             CohereDownload.shared.refresh()
@@ -95,7 +96,7 @@ struct ListeningPage: View {
                 .settingsAnchor(.listeningAddSource)
             }
             .settingsAnchor(.listeningSources, card: true)
-            SettingsNote(String(localized: "下载「语阅离线语音（Kokoro）」可跨端断网畅听，也可直接使用系统自带语音或免密钥的「百度在线语音」。"))
+            SettingsNote(String(localized: "下载「NeuTTS」或「Kokoro」离线语音可跨端断网畅听，也可直接使用系统自带语音或免密钥的「百度在线语音」。"))
             SettingsHeading(String(localized: "语速"), note: String(localized: "读书窗口里调的也是这一个"))
             FlatCard {
                 HStack(spacing: 8) {
@@ -304,14 +305,26 @@ extension View {
 /// This Mac, or one of the clouds.
 
 enum VoiceSource: Hashable {
-    case neural
+    case neutts
+    case kokoro
     case mac
     case cloud(CloudVoice.Provider)
 
-    static var all: [VoiceSource] { [.neural] + CloudVoice.Provider.allCases.map { .cloud($0) } + [.mac] }
+    var isLocalEngine: Bool {
+        switch self {
+        case .neutts, .kokoro, .mac: true
+        case .cloud: false
+        }
+    }
+
+    static var all: [VoiceSource] {
+        let offline: [VoiceSource] = NeuTtsModel.deviceUnsupported ? [.kokoro] : [.neutts, .kokoro]
+        return offline + CloudVoice.Provider.allCases.map { .cloud($0) } + [.mac]
+    }
 
     static func active() -> [VoiceSource] {
-        [.neural]
+        let offline: [VoiceSource] = NeuTtsModel.deviceUnsupported ? [.kokoro] : [.neutts, .kokoro]
+        return offline
             + CloudVoice.Provider.allCases
                 .filter(\.isSetUp)
                 .map { .cloud($0) }
@@ -320,7 +333,8 @@ enum VoiceSource: Hashable {
 
     init?(rawValue: String) {
         switch rawValue {
-        case "neural", "kokoro": self = .neural
+        case "neutts": self = .neutts
+        case "neural", "kokoro": self = .kokoro
         case "mac", "system": self = .mac
         default:
             if let p = CloudVoice.Provider(rawValue: rawValue) { self = .cloud(p) } else { return nil }
@@ -329,7 +343,8 @@ enum VoiceSource: Hashable {
 
     var title: String {
         switch self {
-        case .neural: String(localized: "语阅离线语音（Kokoro）")
+        case .neutts: String(localized: "NeuTTS 离线语音")
+        case .kokoro: String(localized: "Kokoro 离线语音")
         case .mac: String(localized: "\(SettingsDevice.name) · 系统语音")
         case .cloud(let p): p.title
         }
@@ -338,7 +353,8 @@ enum VoiceSource: Hashable {
     /// 顶部紧凑标签页短名，避免在中间栏挤压截断；悬停 tooltip 仍展示完整 `title`。
     var tabTitle: String {
         switch self {
-        case .neural: String(localized: "离线语音")
+        case .neutts: String(localized: "NeuTTS 离线")
+        case .kokoro: String(localized: "Kokoro 离线")
         case .mac: String(localized: "系统语音")
         case .cloud(let p): p.tabTitle
         }
@@ -346,8 +362,7 @@ enum VoiceSource: Hashable {
 
     var tabHelp: String {
         switch self {
-        case .neural: String(localized: "\(title) · 本机离线")
-        case .mac: String(localized: "\(title) · 本机离线")
+        case .neutts, .kokoro, .mac: String(localized: "\(title) · 本机离线")
         case .cloud(let p):
             if let badge = p.badge { "\(p.title) · \(badge)" } else { p.title }
         }
@@ -355,7 +370,8 @@ enum VoiceSource: Hashable {
 
     var settingsLabel: String {
         switch self {
-        case .neural: String(localized: "离线语音设置与下载")
+        case .neutts: String(localized: "NeuTTS 离线语音设置与下载")
+        case .kokoro: String(localized: "Kokoro 离线语音设置与下载")
         case .mac: String(localized: "系统语音说明")
         case .cloud(let p) where p.isFreeOnline: String(localized: "\(p.title)设置")
         case .cloud(let p) where p.isLocal: String(localized: "\(p.title)连接与地址")
@@ -365,14 +381,16 @@ enum VoiceSource: Hashable {
 
     var isSetUp: Bool {
         switch self {
-        case .neural, .mac: true
+        case .neutts: !NeuTtsModel.deviceUnsupported
+        case .kokoro, .mac: true
         case .cloud(let p): p.isSetUp
         }
     }
 
     var mark: ServiceTile.Mark {
         switch self {
-        case .neural: .kokoro
+        case .neutts: .neutts
+        case .kokoro: .kokoro
         #if os(macOS)
         case .mac: .laptop
         #else
@@ -385,13 +403,24 @@ enum VoiceSource: Hashable {
     /// Its voices that read `tag`.
     func voices(for tag: String) -> [any Voice] {
         switch self {
-        case .neural:
+        case .neutts:
+            var out: [any Voice] = []
+            if !NeuTtsModel.deviceUnsupported, NeuTtsModel.supportsLanguage(tag) {
+                out += NeuTtsModel.builtinVoices(for: tag)
+            }
+            for entry in ClonedVoices.entries() where entry.isPlayable {
+                if let v = ClonedVoices.resolveVoice(entry.id), v is NeuTtsClonedVoice, v.speaks(tag) {
+                    out.append(v)
+                }
+            }
+            return Voices.unique(out)
+        case .kokoro:
             var out: [any Voice] = []
             if !KokoroModel.deviceUnsupported, CardVoice.supportsLanguage(tag) {
                 out += KokoroModel.builtinVoices(for: tag)
             }
             for entry in ClonedVoices.entries() where entry.isPlayable {
-                if let v = ClonedVoices.resolveVoice(entry.id), v.speaks(tag) {
+                if let v = ClonedVoices.resolveVoice(entry.id), !(v is NeuTtsClonedVoice), !(v is ClonedVoice), v.speaks(tag) {
                     out.append(v)
                 }
             }
@@ -405,7 +434,14 @@ enum VoiceSource: Hashable {
 
     var voiceCount: Int {
         switch self {
-        case .neural:
+        case .neutts:
+            var ids = Set<String>()
+            if !NeuTtsModel.deviceUnsupported {
+                ids.formUnion(NeuTtsModel.allSpeakers().map(\.id))
+            }
+            ids.formUnion(ClonedVoices.entries().filter { $0.isPlayable && ClonedVoices.hasLocalNeuTtsVoice($0.id) }.map(\.id))
+            return ids.count
+        case .kokoro:
             var ids = Set<String>()
             if KokoroModel.isInstalled {
                 ids.formUnion(KokoroModel.builtinVoices(for: "zh").map(\.id))
@@ -413,7 +449,6 @@ enum VoiceSource: Hashable {
             } else {
                 ids.formUnion(KokoroModel.fallbackSpeakers.map(\.id))
             }
-            ids.formUnion(ClonedVoices.entries().filter(\.isPlayable).map(\.id))
             return ids.count
         case .mac:
             let ids = Set(SystemVoice.all(for: "zh").map(\.id) + SystemVoice.all(for: "en").map(\.id))
@@ -424,10 +459,11 @@ enum VoiceSource: Hashable {
     }
 
     static func of(_ voice: any Voice) -> VoiceSource {
+        if voice is NeuTtsVoice || voice is NeuTtsClonedVoice { return .neutts }
         if let c = voice as? CloudVoice { return .cloud(c.provider) }
         if let cl = voice as? ClonedVoice, cl.isReady { return .cloud(.elevenlabs) }
         if voice is SystemVoice { return .mac }
-        return .neural
+        return .kokoro
     }
 }
 
@@ -462,6 +498,7 @@ enum VoiceBook: String, CaseIterable, Identifiable {
     var current: (any Voice)? {
         let id = UserDefaults.standard.string(forKey: key) ?? ""
         if !id.isEmpty, let v = Voices.find(id), v.speaks(rawValue) { return v }
+        if let def = NeuTtsModel.defaultNarrator(for: rawValue) { return def }
         if KokoroModel.isInstalled, let def = KokoroModel.defaultNarrator(for: rawValue) { return def }
         if CloudVoice.Provider.free.isSetUp,
            let free = CloudVoice.all().first(where: { $0.provider == .free && $0.speaks(rawValue) }) {
@@ -538,7 +575,7 @@ private struct SourceRow: View {
                         HStack(spacing: 6) {
                             Text(source.title).font(.yy(size: 13, weight: .medium)).foregroundStyle(YYColor.t1)
                             switch source {
-                            case .neural, .mac:
+                            case .neutts, .kokoro, .mac:
                                 Text("本机离线")
                                     .font(.yy(size: 10, weight: .semibold))
                                     .foregroundStyle(YYColor.t2)
@@ -570,18 +607,28 @@ private struct SourceRow: View {
                         }
                         Group {
                             switch source {
-                            case .neural:
-                                if KokoroModel.isInstalled {
-                                    let clones = ClonedVoices.entries().count
+                            case .neutts:
+                                if NeuTtsModel.isInstalled {
+                                    let clones = ClonedVoices.entries().filter { ClonedVoices.hasLocalNeuTtsVoice($0.id) }.count
                                     if clones > 0 {
-                                        Text("\(source.voiceCount) 个中英自然音色 · 克隆 \(clones) 个 · 免费免联网")
+                                        Text("\(source.voiceCount) 个 9 语自然音色 · 本地克隆 \(clones) 个 · 免费免联网")
                                     } else {
-                                        Text("\(source.voiceCount) 个中英自然音色 · 跨端轻量离线")
+                                        Text("\(source.voiceCount) 个 9 语自然音色 · 超低延迟流式 · 支持本地克隆")
                                     }
-                                } else if case .downloading(let frac) = KokoroDownload.shared.phase {
-                                    Text("正在下载轻量离线语音 \(Int((frac * 100).rounded()))% · 免费免联网")
+                                } else if case .downloading(let frac) = NeuTtsDownload.shared.phase {
+                                    Text("正在下载 NeuTTS 离线语音 \(Int((frac * 100).rounded()))% · 免费免联网")
+                                } else if !NeuTtsDownload.shared.runtimeAvailable {
+                                    Text("9 语 22 音色（约 \(NeuTtsModel.totalMegabytes) MB）· 支持本地克隆 · 待内置原生引擎")
                                 } else {
-                                    Text("跨端轻量中英自然人声 · 点进去一键下载（约 \(KokoroModel.totalMegabytes) MB）")
+                                    Text("一键下载（约 \(NeuTtsModel.totalMegabytes) MB）· 9 语 22 音色 · 支持本地 8 秒克隆")
+                                }
+                            case .kokoro:
+                                if KokoroModel.isInstalled {
+                                    Text("\(source.voiceCount) 个中英自然音色 · 跨端轻量离线，无需联网")
+                                } else if case .downloading(let frac) = KokoroDownload.shared.phase {
+                                    Text("正在下载 Kokoro 离线语音 \(Int((frac * 100).rounded()))% · 免费免联网")
+                                } else {
+                                    Text("一键下载（约 \(KokoroModel.totalMegabytes) MB）· \(source.voiceCount) 个中英自然音色")
                                 }
                             case .mac:
                                 Text("\(source.voiceCount) 个音色 · 免下载，直接调用系统语音")
@@ -730,7 +777,6 @@ struct VoiceSourcePage: View {
     @State private var keyboardScrollID: String?
     @State private var linesOpen = false
     @State private var draft = ""
-    @State private var showingCloneSheet = false
     @State private var cloneDetailID: String?
     @State private var cloneRefresh = 0
     @State private var fishSearchText = ""
@@ -773,45 +819,39 @@ struct VoiceSourcePage: View {
                 SquareBackButton(help: String(localized: "回到声音来源")) { focus.close() }
                 SourceTabs(selection: source)
                 Spacer(minLength: 8)
-                gear
+                HStack(spacing: 4) {
+                    offlineDownloadButton
+                    gear
+                }
             }
             #endif
-            HStack {
+            HStack(spacing: 8) {
                 BookSegments(selection: book) { scrolled = false; focus.selectBook($0) }
                 Spacer(minLength: 8)
                 #if os(macOS)
-                Text("点击试听，悬停后点击「选择」").font(.yy(size: 11)).foregroundStyle(YYColor.t3).lineLimit(1)
+                if let current {
+                    CompactPinnedVoiceChip(
+                        voice: current,
+                        book: book,
+                        elsewhere: VoiceSource.of(current) != source
+                    )
+                } else {
+                    Text("点击试听，悬停后点击「选择」").font(.yy(size: 11)).foregroundStyle(YYColor.t3).lineLimit(1)
+                }
                 #else
-                Text("轻点试听，满意后轻点「选择」").font(.yy(size: 11)).foregroundStyle(YYColor.t3).lineLimit(1).minimumScaleFactor(0.8)
+                if source == .neutts {
+                    CloneVoicePillButton()
+                } else {
+                    Text("轻点试听，满意后轻点「选择」").font(.yy(size: 11)).foregroundStyle(YYColor.t3).lineLimit(1).minimumScaleFactor(0.8)
+                }
                 #endif
             }
             .padding(.top, 12).padding(.bottom, 8)
+            #if os(iOS)
             if let current { PinnedVoice(voice: current, book: book, elsewhere: VoiceSource.of(current) != source).padding(.bottom, 6) }
-            if source == .neural {
-                if !KokoroModel.isInstalled {
-                    KokoroPrepBanner(
-                        language: book.rawValue,
-                        alwaysShowIdle: true,
-                        pendingName: KokoroDownload.shared.pendingVoiceName(for: book.key)
-                    )
-                    .padding(.bottom, 6)
-                }
-            } else if source == .mac {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 6) {
-                        SettingsPill(String(localized: "本机离线"), tone: .quiet)
-                        Text("直接调用系统自带语音，免下载离线可用")
-                            .font(.yy(size: 11)).foregroundStyle(YYColor.t3).fixedSize()
-                        Spacer(minLength: 4)
-                    }
-                    VStack(alignment: .leading, spacing: 4) {
-                        SettingsPill(String(localized: "本机离线"), tone: .quiet)
-                        Text("直接调用系统自带语音，免下载离线可用")
-                            .font(.yy(size: 11)).foregroundStyle(YYColor.t3)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                .padding(.horizontal, 10).padding(.bottom, 6)
+            #endif
+            if source == .mac {
+                offlineStatusStrip(String(localized: "直接调用系统自带语音，免下载离线可用"))
             }
             // What they're all saying stays in sight; only the voices under it scroll.
             if let custom = focus.customLine(book) {
@@ -835,31 +875,6 @@ struct VoiceSourcePage: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         Color.clear.frame(height: 0).id("voice-picker-top")
-                        if source == .neural {
-                            HStack {
-                                Button {
-                                    showingCloneSheet = true
-                                } label: {
-                                    HStack(spacing: 6) {
-                                        Image(systemName: "plus").font(.yy(size: 10.5, weight: .semibold))
-                                        Text("克隆一个声音").font(.yy(size: 11.5, weight: .semibold))
-                                        Text("· 录制 8 秒人声，全程本地处理").font(.yy(size: 10.5)).foregroundStyle(YYColor.t3)
-                                    }
-                                    .foregroundStyle(YYColor.t1)
-                                    .padding(.horizontal, 12)
-                                    .frame(height: 30)
-                                    .background(YYColor.card, in: .capsule)
-                                    .ring(YYColor.line, radius: 15)
-                                }
-                                .buttonStyle(.plain)
-                                #if os(macOS)
-                                .settingsAnchor(.listeningCloneVoice)
-                                #endif
-                                Spacer()
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.top, 4)
-                        }
                         if let fp = fishProvider, let activeQ = fishActiveQuery {
                             fishSearchSection(provider: fp, query: activeQ, book: book)
                         } else if voices.isEmpty {
@@ -867,7 +882,13 @@ struct VoiceSourcePage: View {
                                 .font(.yy(size: 11)).foregroundStyle(YYColor.t3).frame(maxWidth: .infinity).padding(.top, 8)
                         } else {
                             ForEach(groups, id: \.title) { g in
-                                DayLine(title: g.title)
+                                if source == .neutts && g.voices.first?.id.hasPrefix("neutts.") == true {
+                                    OfflineSectionHeader(source: .neutts, title: g.title)
+                                } else if source == .kokoro && g.voices.first?.id.hasPrefix("kokoro.") == true {
+                                    OfflineSectionHeader(source: .kokoro, title: g.title)
+                                } else {
+                                    DayLine(title: g.title)
+                                }
                                 ForEach(g.voices, id: \.id) { v in
                                     VoiceMessage(
                                         voice: v,
@@ -882,7 +903,8 @@ struct VoiceSourcePage: View {
                             }
                         }
                     }
-                    .padding(.top, 8).padding(.bottom, 6)
+                    .padding(.top, 8)
+                    .padding(.bottom, 6)
                     .background(alignment: .top) { YYScrollOffsetAnchor() }
                 }
                 .yyScrollOffsetContainer()
@@ -909,6 +931,15 @@ struct VoiceSourcePage: View {
                         keyboardScrollID = nil
                     }
                 }
+                #if os(macOS)
+                .overlay(alignment: .bottomTrailing) {
+                    if source == .neutts {
+                        CloneVoicePillButton(floating: true)
+                            .padding(.trailing, 2)
+                            .padding(.bottom, 8)
+                    }
+                }
+                #endif
             }
             VoiceComposer(book: book, draft: $draft, linesOpen: $linesOpen, typing: $typing).padding(.top, 8)
         }
@@ -973,8 +1004,9 @@ struct VoiceSourcePage: View {
         .onDisappear { Voices.stopPreview() }
         .onReceive(NotificationCenter.default.publisher(for: ClonedVoices.changed)) { _ in cloneRefresh &+= 1 }
         .onReceive(NotificationCenter.default.publisher(for: KokoroModel.ready)) { _ in cloneRefresh &+= 1 }
+        .onReceive(NotificationCenter.default.publisher(for: NeuTtsModel.ready)) { _ in cloneRefresh &+= 1 }
         .onReceive(NotificationCenter.default.publisher(for: LiveVoiceModel.ready)) { _ in cloneRefresh &+= 1 }
-        .sheet(isPresented: $showingCloneSheet) {
+        .sheet(isPresented: Binding(get: { focus.showingCloneSheet }, set: { focus.showingCloneSheet = $0 })) {
             if let ctx = LiveVoiceModel.context {
                 NavigationStack {
                     CloneVoiceView(
@@ -983,12 +1015,12 @@ struct VoiceSourcePage: View {
                         language: book.rawValue,
                         previewSentence: focus.line(book),
                         onSaved: { saved in
-                            showingCloneSheet = false
+                            focus.showingCloneSheet = false
                             if let v = ClonedVoices.resolveVoice(saved.id) {
                                 focus.pick(v, book: book)
                             }
                         },
-                        onClose: { showingCloneSheet = false }
+                        onClose: { focus.showingCloneSheet = false }
                     )
                 }
                 .presentationBackground(YYColor.card)
@@ -1017,6 +1049,171 @@ struct VoiceSourcePage: View {
             }
         }
     }
+
+    @ViewBuilder private func offlineStatusStrip(_ detail: String) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) {
+                SettingsPill(String(localized: "本机离线"), tone: .quiet)
+                Text(detail)
+                    .font(.yy(size: 11)).foregroundStyle(YYColor.t3).fixedSize()
+                Spacer(minLength: 4)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                SettingsPill(String(localized: "本机离线"), tone: .quiet)
+                Text(detail)
+                    .font(.yy(size: 11)).foregroundStyle(YYColor.t3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.horizontal, 10).padding(.bottom, 6)
+    }
+
+    #if os(macOS)
+    @ViewBuilder private var offlineDownloadButton: some View {
+        let neuDl = NeuTtsDownload.shared
+        let kokoroDl = KokoroDownload.shared
+        if source == .neutts, !NeuTtsModel.isInstalled, !NeuTtsModel.deviceUnsupported {
+            let runtimeReady = neuDl.runtimeAvailable
+            let downloadingFrac: Double? = {
+                if case .downloading(let frac) = neuDl.phase { return frac }
+                return nil
+            }()
+            let failed = neuDl.phase == .failed
+            let tip: String = {
+                if let frac = downloadingFrac {
+                    return String(localized: "正在下载 NeuTTS 离线语音 \(Int((frac * 100).rounded()))% · 点击取消")
+                }
+                if !runtimeReady {
+                    return String(localized: "NeuTTS 离线语音（约 \(NeuTtsModel.totalMegabytes) MB）· 待内置原生引擎")
+                }
+                if failed {
+                    return String(localized: "继续下载 NeuTTS 离线语音（约 \(NeuTtsModel.totalMegabytes) MB）")
+                }
+                return String(localized: "下载 NeuTTS 离线语音（约 \(NeuTtsModel.totalMegabytes) MB）")
+            }()
+            Button {
+                if downloadingFrac != nil {
+                    neuDl.cancel()
+                } else if !runtimeReady {
+                    withAnimation(YYMotion.quick) { focus.toggleConfig(for: .neutts) }
+                } else {
+                    neuDl.start()
+                }
+            } label: {
+                Group {
+                    if let frac = downloadingFrac {
+                        HStack(spacing: 5) {
+                            ZStack {
+                                Circle().stroke(YYColor.line, lineWidth: 1.5)
+                                Circle()
+                                    .trim(from: 0, to: max(0.08, min(1, frac)))
+                                    .stroke(YYTint.standard.accent, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                                    .rotationEffect(.degrees(-90))
+                                RoundedRectangle(cornerRadius: 1)
+                                    .fill(YYColor.t2)
+                                    .frame(width: 4.5, height: 4.5)
+                            }
+                            .frame(width: 13, height: 13)
+                            Text("\(Int((frac * 100).rounded()))%")
+                                .font(.yy(size: 11, weight: .semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(YYTint.standard.accent)
+                        }
+                        .fixedSize()
+                        .padding(.horizontal, 8)
+                        .frame(height: 28)
+                    } else {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 4.5) {
+                                Image(systemName: "arrow.down.circle")
+                                    .font(.yy(size: 12, weight: .medium))
+                                Text("下载")
+                                    .font(.yy(size: 11.5, weight: .medium))
+                            }
+                            .fixedSize()
+                            .padding(.horizontal, 8)
+                            .frame(height: 28)
+
+                            Image(systemName: "arrow.down.circle")
+                                .font(.yy(size: 13, weight: .medium))
+                                .frame(width: 28, height: 28)
+                                .fixedSize()
+                        }
+                        .foregroundStyle(failed ? YYColor.danger : (runtimeReady ? YYColor.t2 : YYColor.t3))
+                    }
+                }
+                .contentShape(.rect(cornerRadius: 8))
+            }
+            .buttonStyle(HoverSquareStyle(on: false))
+            .help(tip)
+            .accessibilityLabel(Text(tip))
+        } else if source == .kokoro, !KokoroModel.isInstalled, !KokoroModel.deviceUnsupported {
+            let downloadingFrac: Double? = {
+                if case .downloading(let frac) = kokoroDl.phase { return frac }
+                return nil
+            }()
+            let failed = kokoroDl.phase == .failed
+            let tip: String = {
+                if let frac = downloadingFrac {
+                    return String(localized: "正在下载 Kokoro 离线语音 \(Int((frac * 100).rounded()))%")
+                }
+                if failed {
+                    return String(localized: "继续下载 Kokoro 离线语音（约 \(KokoroModel.totalMegabytes) MB）")
+                }
+                return String(localized: "下载 Kokoro 离线语音（约 \(KokoroModel.totalMegabytes) MB）")
+            }()
+            Button {
+                if downloadingFrac == nil {
+                    kokoroDl.start()
+                }
+            } label: {
+                Group {
+                    if let frac = downloadingFrac {
+                        HStack(spacing: 5) {
+                            ZStack {
+                                Circle().stroke(YYColor.line, lineWidth: 1.5)
+                                Circle()
+                                    .trim(from: 0, to: max(0.08, min(1, frac)))
+                                    .stroke(YYTint.standard.accent, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                                    .rotationEffect(.degrees(-90))
+                            }
+                            .frame(width: 13, height: 13)
+                            Text("\(Int((frac * 100).rounded()))%")
+                                .font(.yy(size: 11, weight: .semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(YYTint.standard.accent)
+                        }
+                        .fixedSize()
+                        .padding(.horizontal, 8)
+                        .frame(height: 28)
+                    } else {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 4.5) {
+                                Image(systemName: "arrow.down.circle")
+                                    .font(.yy(size: 12, weight: .medium))
+                                Text("下载")
+                                    .font(.yy(size: 11.5, weight: .medium))
+                            }
+                            .fixedSize()
+                            .padding(.horizontal, 8)
+                            .frame(height: 28)
+
+                            Image(systemName: "arrow.down.circle")
+                                .font(.yy(size: 13, weight: .medium))
+                                .frame(width: 28, height: 28)
+                                .fixedSize()
+                        }
+                        .foregroundStyle(failed ? YYColor.danger : YYColor.t2)
+                    }
+                }
+                .contentShape(.rect(cornerRadius: 8))
+            }
+            .buttonStyle(HoverSquareStyle(on: false))
+            .help(tip)
+            .accessibilityLabel(Text(tip))
+        }
+    }
+    #endif
 
     @ViewBuilder private var gear: some View {
         let on = focus.isShowingConfig(for: source)
@@ -1444,7 +1641,8 @@ struct VoiceSourcePage: View {
 
     private func scrollKey(_ book: VoiceBook) -> String {
         let sourceKey = switch source {
-        case .neural: "neural"
+        case .neutts: "neutts"
+        case .kokoro: "kokoro"
         case .mac: "mac"
         case .cloud(let p): "cloud.\(p.rawValue)"
         }
@@ -1735,12 +1933,12 @@ private struct SourceTabs: View {
 
     private func compactBar(_ sources: [VoiceSource]) -> some View {
         let visible = Self.pinnedSources(sources, selection: selection, limit: min(3, sources.count))
-        let hiddenCount = max(0, sources.count - visible.count)
+        let hidden = sources.filter { !visible.contains($0) }
         return track {
             ForEach(visible, id: \.self) { s in
                 tabButton(s, group: "compact")
             }
-            overflowMenu(sources, hiddenCount: hiddenCount)
+            overflowMenu(hidden)
         }
     }
 
@@ -1805,38 +2003,44 @@ private struct SourceTabs: View {
         .help(Text(s.tabHelp))
     }
 
-    private func sourceDropdownEntries(_ sources: [VoiceSource]) -> [YYPaperDropdownEntry] {
-        sources.map { s in
+    private func sourceDropdownEntries(_ items: [VoiceSource]) -> [YYPaperDropdownEntry] {
+        items.map { s in
             let detail: String? = switch s {
-            case .neural, .mac: String(localized: "本机离线")
+            case .neutts, .kokoro, .mac: String(localized: "本机离线")
             case .cloud(let p): p.isFreeOnline ? String(localized: "免密钥") : String(localized: "云端")
             }
             return .option(
                 id: "src-\(String(describing: s))",
-                title: s.title,
+                title: s.tabTitle,
                 detail: detail,
+                leading: AnyView(ServiceTile(mark: s.mark, size: 17)),
                 selected: s == selection
             ) {
-                focus.open(s)
+                withAnimation(.easeOut(duration: YYMotion.reduce ? 0 : 0.16)) {
+                    focus.open(s)
+                }
             }
-        } + [
-            .divider(id: "src-add-div"),
-            .option(id: "src-add", title: String(localized: "添加声音来源…")) {
+        } + (items.isEmpty ? [] : [.divider(id: "src-add-div")]) + [
+            .option(
+                id: "src-add",
+                title: String(localized: "添加声音来源…"),
+                leading: AnyView(ServiceTile(mark: .add, size: 17))
+            ) {
                 focus.addingProvider = nil
                 focus.addingSheet = true
             },
         ]
     }
 
-    private func overflowMenu(_ sources: [VoiceSource], hiddenCount: Int) -> some View {
+    private func overflowMenu(_ hidden: [VoiceSource]) -> some View {
         YYPaperDropdown(
-            entries: sourceDropdownEntries(sources),
+            entries: sourceDropdownEntries(hidden),
             align: .trailing,
-            minWidth: 196
+            minWidth: 184
         ) {
             HStack(spacing: 3) {
-                if hiddenCount > 0 {
-                    Text("+\(hiddenCount)")
+                if !hidden.isEmpty {
+                    Text("+\(hidden.count)")
                         .font(.yy(size: 10.5, weight: .medium).monospacedDigit())
                 }
                 Image(systemName: "chevron.down")
@@ -1848,14 +2052,14 @@ private struct SourceTabs: View {
             .contentShape(.rect(cornerRadius: 7))
         }
         .fixedSize()
-        .help(Text("切换全部声音来源"))
+        .help(Text("更多声音来源"))
     }
 
     private func singleMenu(_ sources: [VoiceSource]) -> some View {
         YYPaperDropdown(
             entries: sourceDropdownEntries(sources),
             align: .leading,
-            minWidth: 196
+            minWidth: 188
         ) {
             HStack(spacing: 6) {
                 ServiceTile(mark: selection.mark, size: 18)
@@ -1885,13 +2089,24 @@ private struct VoiceGroup {
     let title: String
     let voices: [any Voice]
 
-    static func groups(_ voices: [any Voice], source: VoiceSource = .neural) -> [VoiceGroup] {
+    static func groups(_ voices: [any Voice], source: VoiceSource = .neutts) -> [VoiceGroup] {
         let voices = Voices.unique(voices)
         if case .cloud = source {
             return voices.isEmpty ? [] : [VoiceGroup(title: String(localized: "\(voices.count) 位"), voices: voices)]
         }
         var out: [VoiceGroup] = []
-        if source == .neural {
+        if source == .neutts {
+            let neutts = voices.filter { $0.id.hasPrefix("neutts.") }
+            if !neutts.isEmpty {
+                out.append(VoiceGroup(title: String(localized: "NeuTTS Mini 1 · 9 语本机离线"), voices: neutts))
+            }
+            let mine = voices.filter { $0.id.hasPrefix("cloned.") }
+            if !mine.isEmpty {
+                out.append(VoiceGroup(title: String(localized: "我的克隆"), voices: mine))
+            }
+            return out
+        }
+        if source == .kokoro {
             let kokoro = voices.filter { $0.id.hasPrefix("kokoro.") }
             if !kokoro.isEmpty {
                 out.append(VoiceGroup(title: String(localized: "Kokoro 本机离线"), voices: kokoro))
@@ -2117,12 +2332,12 @@ struct VoiceBubble: View {
                     Spacer(minLength: 0)
                     Text("\(secs)″").font(.yy(size: 11).monospacedDigit()).foregroundStyle(dark ? YYColor.card.opacity(0.6) : YYColor.t3)
                 }
-                .padding(.leading, 5).padding(.trailing, 12)
+                .padding(.leading, height < 28 ? 3 : 5).padding(.trailing, height < 28 ? 9 : 12)
                 .frame(width: CGFloat(min(widest, 66 + bars * 4 + 28)), height: height)
                 .background(dark ? YYColor.t1 : YYColor.card)
-                .clipShape(.rect(cornerRadius: 14))
+                .clipShape(.rect(cornerRadius: min(14, height / 2)))
                 // The one listened to: its hairline a shade darker, not lifted on a shadow.
-                .ring(dark ? .clear : (lifted ? YYColor.t3.opacity(0.7) : YYColor.line), radius: 14)
+                .ring(dark ? .clear : (lifted ? YYColor.t3.opacity(0.7) : YYColor.line), radius: min(14, height / 2))
                 .shadow(color: dark ? .clear : Color(yy: YYRGBA(51, 46, 41, 0.05)), radius: 1, y: 1)
                 .animation(.easeOut(duration: 0.15), value: lifted)
                 .overlay {
@@ -2246,16 +2461,25 @@ private struct VoiceMessage: View {
     var body: some View {
         let open = hovering || focus.listening == voice.id
         let kokoroUninstalled = (voice is KokoroVoice) && !KokoroModel.isInstalled
+        let neuTtsUninstalled = (voice is NeuTtsVoice) && !NeuTtsModel.isInstalled
+        let modelUninstalled = kokoroUninstalled || neuTtsUninstalled
         let phase = KokoroDownload.shared.phase
-        let isQueued = kokoroUninstalled && KokoroDownload.shared.pendingVoice[book.key] == voice.id
+        let neuPhase = NeuTtsDownload.shared.phase
+        let isQueued = (kokoroUninstalled && KokoroDownload.shared.pendingVoice[book.key] == voice.id)
+            || (neuTtsUninstalled && NeuTtsDownload.shared.pendingVoice[book.key] == voice.id)
         let failedHere = PreviewState.shared.failedID == voice.id
         HStack(alignment: .bottom, spacing: 10) {
             VoiceAvatar(voice: voice).padding(.bottom, 1)
-                .opacity(kokoroUninstalled ? 0.72 : 1)
+                .opacity(modelUninstalled ? 0.72 : 1)
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 6) {
                     Text(voice.name).font(.yy(size: 12.5, weight: .medium)).foregroundStyle(YYColor.t1)
-                    if let kokoro = voice as? KokoroVoice {
+                    if let neu = voice as? NeuTtsVoice {
+                        if neu.spec.narrator {
+                            Text("默认旁白").font(.yy(size: 10.5)).foregroundStyle(YYColor.t3)
+                        }
+                        Text("· " + neu.summaryLine).font(.yy(size: 10.5)).foregroundStyle(YYColor.t3)
+                    } else if let kokoro = voice as? KokoroVoice {
                         if kokoro.isDefaultNarrator {
                             Text("默认旁白").font(.yy(size: 10.5)).foregroundStyle(YYColor.t3)
                         }
@@ -2281,13 +2505,27 @@ private struct VoiceMessage: View {
                 .frame(height: 18)
                 .padding(.leading, 2)
                 HStack(spacing: 8) {
-                    if kokoroUninstalled {
+                    if modelUninstalled {
+                        let neuRuntimeMissing = neuTtsUninstalled && !NeuTtsDownload.shared.runtimeAvailable
+                        let dlFraction: Double? = {
+                            if neuTtsUninstalled, case .downloading(let f) = neuPhase { return f }
+                            if kokoroUninstalled, case .downloading(let f) = phase { return f }
+                            return nil
+                        }()
+                        let dlFailed = (neuTtsUninstalled && neuPhase == .failed) || (kokoroUninstalled && phase == .failed)
                         Button {
+                            guard !neuRuntimeMissing else { return }
                             focus.listen(voice, text: focus.line(book))
                         } label: {
                             HStack(spacing: 7) {
-                                switch phase {
-                                case .downloading(let frac):
+                                if neuRuntimeMissing {
+                                    Image(systemName: "cpu")
+                                        .font(.yy(size: 12, weight: .semibold))
+                                        .foregroundStyle(YYColor.t3)
+                                    Text("待内置 NeuTTS 原生引擎后可试听")
+                                        .font(.yy(size: 11.5, weight: .medium))
+                                        .foregroundStyle(YYColor.t3)
+                                } else if let frac = dlFraction {
                                     ZStack {
                                         Circle()
                                             .stroke(YYColor.line, lineWidth: 1.5)
@@ -2304,14 +2542,14 @@ private struct VoiceMessage: View {
                                         .font(.yy(size: 11.5, weight: isQueued ? .semibold : .medium))
                                         .monospacedDigit()
                                         .foregroundStyle(isQueued ? YYTint.standard.accent : YYColor.t2)
-                                case .failed:
+                                } else if dlFailed {
                                     Image(systemName: "arrow.clockwise.circle")
                                         .font(.yy(size: 12, weight: .semibold))
                                         .foregroundStyle(YYColor.danger)
                                     Text("下载中断 · 点此继续下载")
                                         .font(.yy(size: 11.5, weight: .medium))
                                         .foregroundStyle(YYColor.danger)
-                                default:
+                                } else {
                                     Image(systemName: "arrow.down.circle")
                                         .font(.yy(size: 12, weight: .semibold))
                                         .foregroundStyle(YYTint.standard.accent)
@@ -2399,6 +2637,79 @@ private struct VoiceRowAccessibilityActions: ViewModifier {
         }
     }
 }
+
+#if os(macOS)
+/// Miniature version of `PinnedVoice` tucked beside 中文书/英文书 on macOS: keeps the original
+/// tinted rounded card, pinned mini avatar, and pin glyph, replacing the heavy dark bubble with
+/// a quiet grey play toggle and duration seconds.
+private struct CompactPinnedVoiceChip: View {
+    let voice: any Voice
+    let book: VoiceBook
+    let elsewhere: Bool
+    @AppStorage("player.rate") private var rate = 1.0
+    @State private var hovering = false
+    @Environment(\.colorScheme) private var scheme
+    private var focus: ListeningFocus { .shared }
+
+    var body: some View {
+        let c = VoiceColors.of(voice.id)
+        let playing = PreviewState.shared.voiceID == voice.id
+        let secs = VoiceBubble.seconds(focus.line(book), rate: rate)
+        Button {
+            focus.listen(voice, text: focus.line(book))
+        } label: {
+            HStack(spacing: 6) {
+                VoiceAvatar(voice: voice, size: 22, pinned: true)
+                Text(voice.name)
+                    .font(.yy(size: 11.5, weight: .semibold))
+                    .foregroundStyle(YYColor.t1)
+                    .lineLimit(1)
+                    .layoutPriority(1)
+                HStack(spacing: 4.5) {
+                    PlayGlyph(playing: playing, size: 7)
+                        .foregroundStyle(scheme == .dark ? YYColor.t1 : YYColor.card)
+                        .frame(width: 20, height: 20)
+                        .background(
+                            scheme == .dark
+                                ? Color.white.opacity(playing ? 0.24 : (hovering ? 0.20 : 0.16))
+                                : YYColor.t1.opacity(playing ? 0.84 : (hovering ? 0.78 : 0.70)),
+                            in: .circle
+                        )
+                    Text("\(secs)″")
+                        .font(.yy(size: 11).monospacedDigit())
+                        .foregroundStyle(YYColor.t3)
+                }
+                .padding(.leading, 2)
+                PinGlyph(size: 10.5)
+                    .foregroundStyle(scheme == .dark ? YYColor.t2 : c.ink.yyMix(with: YYColor.t2, by: 0.2))
+                    .padding(.leading, 2)
+            }
+            .padding(.leading, 6)
+            .padding(.trailing, 9)
+            .frame(height: 30)
+            .background(
+                scheme == .dark
+                    ? c.ground.opacity(hovering ? 0.16 : 0.12)
+                    : c.ground.opacity(hovering ? 0.40 : 0.32),
+                in: .rect(cornerRadius: 11)
+            )
+            .background(YYColor.card, in: .rect(cornerRadius: 11))
+            .ring(scheme == .dark ? YYColor.line : c.ink.opacity(0.16), radius: 11)
+            .spreadShadow(scheme == .dark ? .clear : Color(yy: YYRGBA(51, 46, 41, 0.14)), y: 3, blur: 10, spread: 5, radius: 11)
+            .contentShape(.rect(cornerRadius: 11))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .animation(YYMotion.quick, value: hovering)
+        .id(voice.id)
+        .transition(.opacity)
+        .help(Text(elsewhere
+            ? String(localized: "当前固定念你的\(book.title)（\(VoiceSource.of(voice).title)）· 点击试听")
+            : String(localized: "当前固定念你的\(book.title) · 点击试听")))
+        .accessibilityLabel(Text(String(localized: "念你的\(book.title)：\(voice.name)")))
+    }
+}
+#endif
 
 /// The one reading this kind of book, pinned at the top: one line in a card of its own colour.
 private struct PinnedVoice: View {
@@ -2536,7 +2847,7 @@ struct ListeningVoiceCard: View {
                 PanelCard { VoicePlayer(voice: voice, text: focus.line(book), whole: chosen || focus.heard.contains(voice.id)) }
                 PanelCard {
                     PanelRow { Text("来自") } trailing: {
-                        let extra: String? = if voice is CloudVoice {
+                        let extra: String? = if voice is CloudVoice || voice is KokoroVoice || voice is NeuTtsVoice {
                             nil
                         } else if let sys = voice as? SystemVoice {
                             sys.qualityName
@@ -2577,6 +2888,95 @@ struct ListeningVoiceCard: View {
         case .deepgram: return String(localized: "按字符计费 · 注册含免费额度")
         case .voicestudio, .voicebox, .mlxaudio, .speaches, .local: return String(localized: "本地免费 · 不出局域网")
         }
+    }
+}
+
+/// Clean centered section divider for offline voice groups (`NeuTTS` / `Kokoro`): keeps the
+/// calm `DayLine` look (users click any voice bubble to download), only surfacing a quiet inline
+/// cancel link while an active NeuTTS download is in flight.
+private struct OfflineSectionHeader: View {
+    let source: VoiceSource
+    let title: String
+
+    var body: some View {
+        let neuDl = NeuTtsDownload.shared
+        let kokoroDl = KokoroDownload.shared
+        Group {
+            if source == .neutts, !NeuTtsModel.isInstalled {
+                if case .downloading(let frac) = neuDl.phase {
+                    HStack(spacing: 8) {
+                        Text("正在下载 NeuTTS 离线语音 \(Int((frac * 100).rounded()))%")
+                            .font(.yy(size: 10.5))
+                            .monospacedDigit()
+                            .foregroundStyle(YYColor.t3)
+                        Button("取消") { neuDl.cancel() }
+                            .font(.yy(size: 10.5, weight: .medium))
+                            .foregroundStyle(YYColor.t2)
+                            .buttonStyle(.plain)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 10)
+                    .padding(.bottom, 6)
+                } else {
+                    DayLine(title: String(localized: "NeuTTS Mini 1 · 9 语离线 · 约 \(NeuTtsModel.totalMegabytes) MB"))
+                }
+            } else if source == .kokoro, !KokoroModel.isInstalled {
+                if case .downloading(let frac) = kokoroDl.phase {
+                    DayLine(title: String(localized: "正在下载 Kokoro 离线语音 \(Int((frac * 100).rounded()))%"))
+                } else {
+                    DayLine(title: String(localized: "Kokoro 本机离线 · 约 \(KokoroModel.totalMegabytes) MB"))
+                }
+            } else {
+                DayLine(title: title)
+            }
+        }
+        .animation(YYMotion.standard, value: neuDl.phase.kind)
+        .animation(YYMotion.standard, value: kokoroDl.phase.kind)
+    }
+}
+
+/// Crisp single white hairline capsule (`+ 克隆声音`) resting in the open bottom-right corner
+/// above `VoiceComposer` on macOS (and inline on iOS), keeping 8s local voice cloning always
+/// visible with zero top-row clutter and zero left-side encroachment.
+private struct CloneVoicePillButton: View {
+    var floating = false
+    @State private var hovering = false
+    @Environment(\.colorScheme) private var scheme
+    private var focus: ListeningFocus { .shared }
+
+    var body: some View {
+        Button {
+            focus.showingCloneSheet = true
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "plus")
+                    .font(.yy(size: 10, weight: .semibold))
+                Text("克隆声音")
+                    .font(.yy(size: 11.5, weight: .medium))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(YYColor.t1)
+            .padding(.horizontal, 11)
+            .frame(height: 28)
+            .background(
+                hovering ? YYColor.card.yyMix(with: YYColor.t1, by: 0.03) : YYColor.card,
+                in: .capsule
+            )
+            .ring(YYColor.line, radius: 14)
+            .shadow(
+                color: floating && scheme != .dark ? Color(yy: YYRGBA(42, 43, 46, 0.06)) : .clear,
+                radius: 4,
+                y: 1.5
+            )
+            .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .animation(YYMotion.quick, value: hovering)
+        .help(Text("录制 8 秒人声，全程本地处理"))
+        #if os(macOS)
+        .settingsAnchor(.listeningCloneVoice)
+        #endif
     }
 }
 
@@ -2685,13 +3085,6 @@ private struct MacAsrSettingsSection: View {
                 .padding(.bottom, -2)
             FlatCard {
                 SettingsRow(String(localized: "识别引擎"), detail: engine.summary) {
-                    let shortEngineTitle: (AsrEnginePref) -> String = { choice in
-                        switch choice {
-                        case .auto: String(localized: "自动")
-                        case .cohere: "Cohere 2.0"
-                        case .system: String(localized: "系统识别")
-                        }
-                    }
                     let engineDetail: (AsrEnginePref) -> String = { choice in
                         switch choice {
                         case .auto: String(localized: "优先 Cohere 2.0")
@@ -2703,7 +3096,7 @@ private struct MacAsrSettingsSection: View {
                         entries: AsrEnginePref.allCases.map { choice in
                             .option(
                                 id: choice.rawValue,
-                                title: shortEngineTitle(choice),
+                                title: choice.shortTitle,
                                 detail: engineDetail(choice),
                                 selected: choice == engine
                             ) {
@@ -2713,17 +3106,11 @@ private struct MacAsrSettingsSection: View {
                         align: .trailing,
                         minWidth: 204
                     ) {
-                        YYPaperPickerLabel(title: shortEngineTitle(engine), compact: true)
+                        YYPaperPickerLabel(title: engine.shortTitle, compact: true)
                     }
                 }
                 Rectangle().fill(YYColor.line).frame(height: 0.5).padding(.horizontal, 9)
                 SettingsRow(String(localized: "模型档位"), detail: tier.summary) {
-                    let shortTierTitle: (AsrModelTier) -> String = { choice in
-                        switch choice {
-                        case .nano: String(localized: "轻量通用")
-                        case .full: String(localized: "高清精听")
-                        }
-                    }
                     let tierDetail: (AsrModelTier) -> String = { choice in
                         switch choice {
                         case .nano: "Nano · 319 MB"
@@ -2734,7 +3121,7 @@ private struct MacAsrSettingsSection: View {
                         entries: AsrModelTier.allCases.map { choice in
                             .option(
                                 id: choice.rawValue,
-                                title: shortTierTitle(choice),
+                                title: choice.shortTitle,
                                 detail: tierDetail(choice),
                                 selected: choice == tier,
                                 disabled: choice == .full && !AsrModelTier.fullSupportedOnDevice
@@ -2746,7 +3133,7 @@ private struct MacAsrSettingsSection: View {
                         align: .trailing,
                         minWidth: 204
                     ) {
-                        YYPaperPickerLabel(title: shortTierTitle(tier), compact: true)
+                        YYPaperPickerLabel(title: tier.shortTitle, compact: true)
                     }
                 }
                 Rectangle().fill(YYColor.line).frame(height: 0.5).padding(.horizontal, 9)
@@ -2755,17 +3142,17 @@ private struct MacAsrSettingsSection: View {
                 }
                 Rectangle().fill(YYColor.line).frame(height: 0.5).padding(.horizontal, 9)
                 SettingsRow(tier == .full ? String(localized: "Cohere Transcribe 2.0 Full") : String(localized: "Cohere Transcribe 2.0 Nano"), detail: String(localized: "14 语通用离线语音识别模型 · 约 \(tier.totalMegabytes) MB（粤语自动回退系统识别）")) {
-                    modelTrailing(phase: dl.phase(for: tier), runtimeOK: runtimeOK, mb: tier.totalMegabytes, onStart: { dl.start(tier: tier) }, onRemove: { dl.remove(tier: tier) })
+                    modelTrailing(phase: dl.phase(for: tier), runtimeOK: runtimeOK, mb: tier.totalMegabytes, onStart: { dl.start(tier: tier) }, onCancel: { dl.cancel(tier: tier) }, onRemove: { dl.remove(tier: tier) })
                 }
                 Rectangle().fill(YYColor.line).frame(height: 0.5).padding(.horizontal, 9)
                 SettingsRow(String(localized: "智能人声检测（过滤配乐）"), detail: String(localized: "约 1.2 MB · 自动跳过播客片头曲与背景音乐，减少误识别")) {
-                    addonTrailing(phase: dl.vadPhase, sizeLabel: "1.2 MB", onStart: { dl.startVad() }, onRemove: { dl.removeVad() })
+                    addonTrailing(phase: dl.vadPhase, sizeLabel: "1.2 MB", onStart: { dl.startVad() }, onCancel: { dl.cancelVad() }, onRemove: { dl.removeVad() })
                 }
                 Rectangle().fill(YYColor.line).frame(height: 0.5).padding(.horizontal, 9)
                 SettingsRow(String(localized: "播客自动区分主持人与嘉宾"), detail: String(localized: "自动区分最多 4 位说话人 · 约 \(CohereListener.diarizeMegabytes) MB")) {
                     HStack(spacing: 10) {
                         SettingsSwitch(isOn: $diarizeEnabled)
-                        addonTrailing(phase: dl.diarizePhase, sizeLabel: "\(CohereListener.diarizeMegabytes) MB", onStart: { dl.startDiarize() }, onRemove: { dl.removeDiarize() })
+                        addonTrailing(phase: dl.diarizePhase, sizeLabel: "\(CohereListener.diarizeMegabytes) MB", onStart: { dl.startDiarize() }, onCancel: { dl.cancelDiarize() }, onRemove: { dl.removeDiarize() })
                     }
                     .fixedSize()
                 }
@@ -2783,6 +3170,7 @@ private struct MacAsrSettingsSection: View {
         runtimeOK: Bool,
         mb: Int,
         onStart: @escaping () -> Void,
+        onCancel: @escaping () -> Void,
         onRemove: @escaping () -> Void
     ) -> some View {
         switch phase {
@@ -2794,6 +3182,8 @@ private struct MacAsrSettingsSection: View {
                 Text("\(Int((frac * 100).rounded()))%")
                     .font(.yy(size: 11.5, weight: .medium).monospacedDigit())
                     .foregroundStyle(YYColor.ok)
+                Button(String(localized: "取消"), action: onCancel)
+                    .controlSize(.small)
             }
             .fixedSize()
         case .ready:
@@ -2831,6 +3221,7 @@ private struct MacAsrSettingsSection: View {
         phase: CohereDownload.Phase,
         sizeLabel: String,
         onStart: @escaping () -> Void,
+        onCancel: @escaping () -> Void,
         onRemove: @escaping () -> Void
     ) -> some View {
         switch phase {
@@ -2842,6 +3233,8 @@ private struct MacAsrSettingsSection: View {
                 Text("\(Int((frac * 100).rounded()))%")
                     .font(.yy(size: 11, weight: .medium).monospacedDigit())
                     .foregroundStyle(YYColor.ok)
+                Button(String(localized: "取消"), action: onCancel)
+                    .controlSize(.small)
             }
             .fixedSize()
         case .ready:

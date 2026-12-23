@@ -150,12 +150,18 @@ enum Voices {
 
     static func catalog(for tag: String, bookID: String? = nil) -> Catalog {
         let recommended: RecommendedState?
-        if !CardVoice.supportsLanguage(tag) {
+        var readyList: [any Voice] = []
+        if NeuTtsModel.isReadyToSpeak, NeuTtsModel.supportsLanguage(tag) {
+            readyList += NeuTtsModel.builtinVoices(for: tag)
+        }
+        if KokoroModel.isInstalled, CardVoice.supportsLanguage(tag) {
+            readyList += KokoroModel.builtinVoices(for: tag)
+        }
+        if !readyList.isEmpty {
+            recommended = .ready(readyList)
+        } else if !CardVoice.supportsLanguage(tag) && !NeuTtsModel.supportsLanguage(tag) {
             recommended = nil
-        } else if KokoroModel.isInstalled {
-            let list: [any Voice] = KokoroModel.builtinVoices(for: tag)
-            recommended = list.isEmpty ? .needsDownload : .ready(list)
-        } else if KokoroModel.deviceUnsupported {
+        } else if KokoroModel.deviceUnsupported && NeuTtsModel.deviceUnsupported {
             recommended = .unsupported
         } else {
             recommended = .needsDownload
@@ -211,6 +217,9 @@ enum Voices {
     }
 
     static func find(_ id: String, bookID: String?) -> (any Voice)? {
+        if id.hasPrefix("neutts.") {
+            return NeuTtsModel.find(id)
+        }
         if id.hasPrefix("kokoro.") {
             return KokoroModel.find(id)
         }
@@ -243,6 +252,27 @@ enum Voices {
         let lower = language.lowercased()
         if lower.hasPrefix("en") {
             return "The morning rain had just stopped, so we walked slowly along the quiet river bank."
+        }
+        if lower.hasPrefix("ja") {
+            return "今朝の雨がちょうど止んだので、静かな川沿いをゆっくり歩きました。"
+        }
+        if lower.hasPrefix("ko") {
+            return "아침 비가 막 그쳐서 조용한 강가를 따라 천천히 걸었습니다."
+        }
+        if lower.hasPrefix("fr") {
+            return "La pluie du matin venait de cesser, alors nous avons marché lentement le long de la rivière."
+        }
+        if lower.hasPrefix("de") {
+            return "Der Morgenregen hatte gerade aufgehört, also gingen wir langsam am ruhigen Flussufer entlang."
+        }
+        if lower.hasPrefix("es") {
+            return "La lluvia de la mañana acababa de parar, así que caminamos despacio junto al río."
+        }
+        if lower.hasPrefix("it") {
+            return "La pioggia del mattino era appena cessata, così abbiamo camminato lentamente lungo il fiume."
+        }
+        if lower.hasPrefix("pt") {
+            return "A chuva da manhã tinha acabado de parar, então caminhamos devagar pela margem do rio."
         }
         return "今天早上下了一场小雨，我们沿着河边慢慢走回家。"
     }
@@ -296,6 +326,8 @@ enum Voices {
         PreviewState.shared.began(voice.id, seconds: nil)
         let lang = language
             ?? (voice as? CloudVoice)?.language
+            ?? (voice as? NeuTtsVoice)?.spec.lang
+            ?? (voice as? NeuTtsClonedVoice)?.voiceLang
             ?? (voice as? KokoroVoice)?.speaker.lang
             ?? ""
         previewing = Task {

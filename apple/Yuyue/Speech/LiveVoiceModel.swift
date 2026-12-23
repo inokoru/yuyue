@@ -34,6 +34,7 @@ nonisolated enum LiveVoiceModel {
         Task { @MainActor in
             await Self.registerAsync(core, dataDir)
             KokoroDownload.shared.refresh()
+            NeuTtsDownload.shared.refresh()
         }
     }
 
