@@ -20,6 +20,7 @@ apple/OnnxRuntime/onnxruntime.xcframework/
 apple/TranscribeCpp/.build/
 apple/TranscribeCpp/.swiftpm/
 apple/TranscribeCpp/TranscribeCpp.xcframework/
+apple/NeuTTS/NeuTTS.xcframework/
 DerivedData/
 xcuserdata/
 

@@ -153,14 +153,16 @@ fi
 NT_DIR="$ROOT/apple/NeuTTS/NeuTTS.xcframework"
 if [ ! -d "$NT_DIR" ]; then
   NT_URL="https://github.com/inokoru/yuyue/releases/download/build-deps/NeuTTS-2.0.0.xcframework.zip"
+  NT_SHA="2d27d41073cc1607e4cddc2ab6698f3df081142a29509e44ad5871abfb488e23"
   NT_TMP="$(mktemp -d)"
-  if curl -fsSL --connect-timeout 15 --retry 2 -o "$NT_TMP/neutts.zip" "$NT_URL" 2>/dev/null; then
+  if curl -fsSL --connect-timeout 15 --retry 2 -o "$NT_TMP/neutts.zip" "$NT_URL" \
+    && echo "$NT_SHA  $NT_TMP/neutts.zip" | shasum -a 256 -c - >/dev/null 2>&1; then
     echo "▸ NeuTTS 2.0.0 XCFramework"
     mkdir -p "$ROOT/apple/NeuTTS"
     unzip -q "$NT_TMP/neutts.zip" "NeuTTS.xcframework/*" -d "$ROOT/apple/NeuTTS"
     echo "✓ $NT_DIR"
   else
-    echo "note: NeuTTS-2.0.0.xcframework.zip not yet published in build-deps; skipping optional NeuTTS runtime" >&2
+    echo "note: NeuTTS-2.0.0.xcframework.zip unavailable or checksum mismatch; skipping optional NeuTTS runtime" >&2
   fi
   rm -rf "$NT_TMP"
 fi
