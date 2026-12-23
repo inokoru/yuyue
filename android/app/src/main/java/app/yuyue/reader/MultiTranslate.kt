@@ -1674,8 +1674,8 @@ private fun kindNeedsKey(kind: TranslateProviderKind): Boolean =
 private fun kindNeedsSecret(kind: TranslateProviderKind): Boolean =
     translateProviderPricing(kind).needsSecret
 
-private enum CustomTranslateHttpFormat {
-    case deeplx, libreTranslate, advanced
+private enum class CustomTranslateHttpFormat {
+    deeplx, libreTranslate, advanced;
 
     companion object {
         const val DEEPLX_HEADERS = """{"Authorization":"Bearer {{key}}"}"""
