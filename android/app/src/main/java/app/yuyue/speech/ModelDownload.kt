@@ -21,6 +21,8 @@ import kotlin.coroutines.coroutineContext
  * 2. 断点续传：保留 `.part` 临时文件，重连或切源时带 `Range` 头续传；下载完成后用 BLAKE3 强校验。
  */
 object ModelDownload {
+    class DigestMismatchException(message: String = "digest") : IOException(message)
+
     const val GITHUB_RELEASE_BASE = "https://github.com/inokoru/yuyue/releases/download/models-1/"
     const val MODELSCOPE_REPO = "nowtin/yuyue-models"
     const val MODELSCOPE_BASE = "https://modelscope.cn/models/$MODELSCOPE_REPO/resolve/master/"
@@ -58,6 +60,19 @@ object ModelDownload {
         val official = officialUrl ?: (GITHUB_RELEASE_BASE + asset)
         val mirror = MODELSCOPE_BASE + rel
         return if (prefersChinaMirror()) listOf(mirror, official).distinct() else listOf(official, mirror).distinct()
+    }
+
+    /** 为 Hugging Face 兜底链接在中国大陆网络下补充 `hf-mirror.com` 镜像（自动去重）。 */
+    fun huggingFaceFallbackUrls(
+        hfUrl: String,
+        preferChina: Boolean = prefersChinaMirror(),
+    ): List<String> {
+        val prefix = "https://huggingface.co/"
+        if (preferChina && hfUrl.startsWith(prefix, ignoreCase = true)) {
+            val mirror = "https://hf-mirror.com/" + hfUrl.substring(prefix.length)
+            return listOf(mirror, hfUrl).distinct()
+        }
+        return listOf(hfUrl)
     }
 
     /**
@@ -100,7 +115,7 @@ object ModelDownload {
                     if (matchesFile(partFile, expectedBytes, expectedBlake3)) return
                     partFile.delete()
                 }
-                lastError = IOException("digest")
+                lastError = DigestMismatchException()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

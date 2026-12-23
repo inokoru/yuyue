@@ -48,6 +48,22 @@ nonisolated enum ModelDownload {
         return result
     }
 
+    /// 为 Hugging Face 兜底链接在中国大陆网络下补充 `hf-mirror.com` 镜像（自动去重）。
+    static func huggingFaceFallbackURLs(
+        for hfURL: URL,
+        preferChina: Bool = prefersChinaMirror
+    ) -> [URL] {
+        if preferChina,
+           var comps = URLComponents(url: hfURL, resolvingAgainstBaseURL: false),
+           comps.host?.lowercased() == "huggingface.co" {
+            comps.host = "hf-mirror.com"
+            if let mirror = comps.url, mirror != hfURL {
+                return [mirror, hfURL]
+            }
+        }
+        return [hfURL]
+    }
+
     /// 支持多源回退、HTTP Range 断点续传与 BLAKE3 校验的文件下载。
     /// 下载中断或暂停时保留 `partFile`，下次重试直接从断点继续；仅在校验不匹配时清理重下。
     @concurrent

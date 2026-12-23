@@ -91,12 +91,24 @@ object CohereListener {
     private const val MIN_RAM_BYTES = 3_000_000_000L
     private const val FULL_MIN_RAM_BYTES = 7_500_000_000L
 
+    enum class DownloadFailureKind {
+        OutOfSpace,
+        Integrity,
+        Network,
+    }
+
     sealed interface State {
         data object Unsupported : State
         data object Idle : State
         data class Downloading(val progress: Double) : State
         data object Ready : State
-        data object Failed : State
+        data class Failed(val kind: DownloadFailureKind = DownloadFailureKind.Network) : State
+    }
+
+    internal fun classifyDownloadFailure(error: Throwable): DownloadFailureKind = when (error) {
+        is app.yuyue.library.Library.OutOfSpaceException -> DownloadFailureKind.OutOfSpace
+        is ModelDownload.DigestMismatchException -> DownloadFailureKind.Integrity
+        else -> DownloadFailureKind.Network
     }
 
     private var tierStates by mutableStateOf<Map<AsrModelTier, State>>(emptyMap())
@@ -364,7 +376,10 @@ object CohereListener {
             // so `expectedBytes + 64 MB` headroom is sufficient.
             val requiredSpace = expectedBytes + 64L * 1024L * 1024L
             if (dir.usableSpace + existing < requiredSpace) throw app.yuyue.library.Library.OutOfSpaceException()
-            val urls = (ModelDownload.candidateUrls(asset = fileName, officialUrl = officialUrl) + hfUrl).distinct()
+            val urls = (
+                ModelDownload.candidateUrls(asset = fileName, officialUrl = officialUrl) +
+                    ModelDownload.huggingFaceFallbackUrls(hfUrl)
+                ).distinct()
             ModelDownload.downloadWithResume(
                 urls = urls,
                 partFile = temp,
@@ -402,17 +417,27 @@ object CohereListener {
                         setStateOnMain(tier, State.Downloading(p))
                     }
                 }
-                setStateOnMain(tier, if (installed(dataDir, tier)) State.Ready else State.Failed)
+                setStateOnMain(tier, if (installed(dataDir, tier)) State.Ready else State.Failed())
                 refresh(dataDir)
             } catch (e: CancellationException) {
                 refresh(dataDir)
                 throw e
-            } catch (_: Exception) {
-                setStateOnMain(tier, State.Failed)
+            } catch (e: Exception) {
+                setStateOnMain(tier, State.Failed(classifyDownloadFailure(e)))
             } finally {
                 if (downloadJobs[tier] === coroutineContext[Job]) {
                     downloadJobs.remove(tier)
                 }
+            }
+        }
+    }
+
+    fun cancelDownload(tier: AsrModelTier? = null) {
+        val targets = tier?.let { listOf(it) } ?: AsrModelTier.entries
+        for (t in targets) {
+            downloadJobs.remove(t)?.cancel()
+            if (stateFor(t) is State.Downloading) {
+                setStateOnMain(t, State.Idle)
             }
         }
     }
@@ -427,13 +452,25 @@ object CohereListener {
         vadDownloadJob = ioScope.launch {
             try {
                 ensureVad(dataDir) { p -> setVadStateOnMain(State.Downloading(p)) }
-                setVadStateOnMain(if (vadInstalled(dataDir)) State.Ready else State.Failed)
+                setVadStateOnMain(if (vadInstalled(dataDir)) State.Ready else State.Failed())
             } catch (e: CancellationException) {
                 refresh(dataDir)
                 throw e
-            } catch (_: Exception) {
-                setVadStateOnMain(State.Failed)
+            } catch (e: Exception) {
+                setVadStateOnMain(State.Failed(classifyDownloadFailure(e)))
+            } finally {
+                if (vadDownloadJob === coroutineContext[Job]) {
+                    vadDownloadJob = null
+                }
             }
+        }
+    }
+
+    fun cancelVadDownload() {
+        vadDownloadJob?.cancel()
+        vadDownloadJob = null
+        if (vadState is State.Downloading) {
+            setVadStateOnMain(State.Idle)
         }
     }
 
@@ -454,13 +491,25 @@ object CohereListener {
                         setDiarizeStateOnMain(State.Downloading(p))
                     }
                 }
-                setDiarizeStateOnMain(if (diarizeInstalled(dataDir)) State.Ready else State.Failed)
+                setDiarizeStateOnMain(if (diarizeInstalled(dataDir)) State.Ready else State.Failed())
             } catch (e: CancellationException) {
                 refresh(dataDir)
                 throw e
-            } catch (_: Exception) {
-                setDiarizeStateOnMain(State.Failed)
+            } catch (e: Exception) {
+                setDiarizeStateOnMain(State.Failed(classifyDownloadFailure(e)))
+            } finally {
+                if (diarizeDownloadJob === coroutineContext[Job]) {
+                    diarizeDownloadJob = null
+                }
             }
+        }
+    }
+
+    fun cancelDiarizeDownload() {
+        diarizeDownloadJob?.cancel()
+        diarizeDownloadJob = null
+        if (diarizeState is State.Downloading) {
+            setDiarizeStateOnMain(State.Idle)
         }
     }
 

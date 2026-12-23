@@ -2220,6 +2220,11 @@ private fun AsrSettingsSection(library: Library, onChanged: () -> Unit) {
         app.yuyue.speech.CohereListener.refresh(library.dataDir)
     }
 
+    fun shortTierTitle(tier: app.yuyue.speech.AsrModelTier): String = when (tier) {
+        app.yuyue.speech.AsrModelTier.NANO -> t("轻量通用")
+        app.yuyue.speech.AsrModelTier.FULL -> t("高清精听")
+    }
+
     fun tierTitle(tier: app.yuyue.speech.AsrModelTier): String = when (tier) {
         app.yuyue.speech.AsrModelTier.NANO -> t("轻量通用 · Nano (319 MB)")
         app.yuyue.speech.AsrModelTier.FULL -> t("高清精听 · 2.0 Full (1.3 GB)")
@@ -2228,6 +2233,12 @@ private fun AsrSettingsSection(library: Library, onChanged: () -> Unit) {
     fun tierSummary(tier: app.yuyue.speech.AsrModelTier): String = when (tier) {
         app.yuyue.speech.AsrModelTier.NANO -> t("轻量离线识别模型，启动快、占内存少，适合日常播客与移动设备通用")
         app.yuyue.speech.AsrModelTier.FULL -> t("2B 旗舰模型，中英混讲与外语精听误差降低过半，建议 ≥ 8 GB 内存设备")
+    }
+
+    fun failureText(kind: app.yuyue.speech.CohereListener.DownloadFailureKind): String = when (kind) {
+        app.yuyue.speech.CohereListener.DownloadFailureKind.OutOfSpace -> t("存储空间不足")
+        app.yuyue.speech.CohereListener.DownloadFailureKind.Integrity -> t("文件校验未通过，请重试")
+        app.yuyue.speech.CohereListener.DownloadFailureKind.Network -> t("下载失败，请检查网络后重试")
     }
 
     YYLabel(t("离线语音识别"))
@@ -2245,7 +2256,7 @@ private fun AsrSettingsSection(library: Library, onChanged: () -> Unit) {
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(YY.s(4)),
                         ) {
-                            Text(tierTitle(modelTier), style = YY.font(11f, FontWeight.Medium), color = YY.c.t1)
+                            Text(shortTierTitle(modelTier), style = YY.font(11f, FontWeight.Medium), color = YY.c.t1, maxLines = 1)
                             Icon(Icons.chevronRight, null, tint = YY.c.t3, modifier = Modifier.size(YY.s(10)))
                         }
                         DropdownMenu(tierMenuOpen, { tierMenuOpen = false }, containerColor = YY.c.card) {
@@ -2288,6 +2299,7 @@ private fun AsrSettingsSection(library: Library, onChanged: () -> Unit) {
         row {
             val detail = when {
                 !runtimeOK -> t("当前设备暂不支持离线语音识别引擎")
+                cohereState is app.yuyue.speech.CohereListener.State.Failed -> failureText(cohereState.kind)
                 else -> t("14 语通用离线识别模型 · 约 %lld MB", modelTier.totalMb)
             }
             DetailRow(
@@ -2298,7 +2310,12 @@ private fun AsrSettingsSection(library: Library, onChanged: () -> Unit) {
                     app.yuyue.speech.CohereListener.State.Unsupported ->
                         Text(t("设备内存不足"), style = YY.font(10.5f), color = YY.c.t3)
                     is app.yuyue.speech.CohereListener.State.Downloading ->
-                        Text(t("下载中 %lld%%", (cohereState.progress * 100).roundToInt().toLong()), style = YY.font(11f, FontWeight.Medium), color = YY.c.ok)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(YY.s(6))) {
+                            Text(t("下载中 %lld%%", (cohereState.progress * 100).roundToInt().toLong()), style = YY.font(11f, FontWeight.Medium), color = YY.c.ok)
+                            YYButton(t("取消"), ButtonKind.Raised, ButtonSize.Small) {
+                                app.yuyue.speech.CohereListener.cancelDownload(modelTier)
+                            }
+                        }
                     app.yuyue.speech.CohereListener.State.Ready ->
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(YY.s(6))) {
                             val backend = app.yuyue.speech.CohereListener.lastBackend
@@ -2310,7 +2327,7 @@ private fun AsrSettingsSection(library: Library, onChanged: () -> Unit) {
                             Text(readyLabel, style = YY.font(10.5f), color = if (runtimeOK) YY.c.ok else YY.c.t3)
                             YYButton(t("移除"), ButtonKind.Raised, ButtonSize.Small) { confirmingRemove = true }
                         }
-                    app.yuyue.speech.CohereListener.State.Failed ->
+                    is app.yuyue.speech.CohereListener.State.Failed ->
                         YYButton(t("重试"), ButtonKind.Raised, ButtonSize.Small) {
                             app.yuyue.speech.CohereListener.startDownload(library.dataDir, modelTier)
                         }
@@ -2327,12 +2344,22 @@ private fun AsrSettingsSection(library: Library, onChanged: () -> Unit) {
         }
         if (runtimeOK) {
             row {
-                DetailRow(t("智能人声检测（过滤配乐 · 1.2 MB）"), t("精准剔除播客片头音乐与背景噪音，减少静音误识别")) {
+                val vadDetail = if (vadState is app.yuyue.speech.CohereListener.State.Failed) {
+                    failureText(vadState.kind)
+                } else {
+                    t("精准剔除播客片头音乐与背景噪音，减少静音误识别")
+                }
+                DetailRow(t("智能人声检测（过滤配乐 · 1.2 MB）"), vadDetail) {
                     when (vadState) {
                         app.yuyue.speech.CohereListener.State.Unsupported ->
                             Text(t("不可用"), style = YY.font(10.5f), color = YY.c.t3)
                         is app.yuyue.speech.CohereListener.State.Downloading ->
-                            Text(t("下载中 %lld%%", (vadState.progress * 100).roundToInt().toLong()), style = YY.font(11f, FontWeight.Medium), color = YY.c.ok)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(YY.s(6))) {
+                                Text(t("下载中 %lld%%", (vadState.progress * 100).roundToInt().toLong()), style = YY.font(11f, FontWeight.Medium), color = YY.c.ok)
+                                YYButton(t("取消"), ButtonKind.Raised, ButtonSize.Small) {
+                                    app.yuyue.speech.CohereListener.cancelVadDownload()
+                                }
+                            }
                         app.yuyue.speech.CohereListener.State.Ready ->
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(YY.s(6))) {
                                 Text(t("已开启"), style = YY.font(10.5f), color = YY.c.ok)
@@ -2341,7 +2368,7 @@ private fun AsrSettingsSection(library: Library, onChanged: () -> Unit) {
                                     onChanged()
                                 }
                             }
-                        app.yuyue.speech.CohereListener.State.Failed ->
+                        is app.yuyue.speech.CohereListener.State.Failed ->
                             YYButton(t("重试"), ButtonKind.Raised, ButtonSize.Small) {
                                 app.yuyue.speech.CohereListener.startVadDownload(library.dataDir)
                             }
@@ -2353,13 +2380,22 @@ private fun AsrSettingsSection(library: Library, onChanged: () -> Unit) {
                 }
             }
             row {
-                DetailRow(t("自动区分说话人（最多 4 位 · 133 MB）"), t("自动区分访谈播客中的最多 4 位主播/嘉宾并标注说话人")) {
+                val diarizeDetail = if (diarizeState is app.yuyue.speech.CohereListener.State.Failed) {
+                    failureText(diarizeState.kind)
+                } else {
+                    t("自动区分访谈播客中的最多 4 位主播/嘉宾并标注说话人")
+                }
+                DetailRow(t("自动区分说话人（最多 4 位 · 133 MB）"), diarizeDetail) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(YY.s(6))) {
                         when (diarizeState) {
                             app.yuyue.speech.CohereListener.State.Unsupported ->
                                 Text(t("不可用"), style = YY.font(10.5f), color = YY.c.t3)
-                            is app.yuyue.speech.CohereListener.State.Downloading ->
+                            is app.yuyue.speech.CohereListener.State.Downloading -> {
                                 Text(t("下载中 %lld%%", (diarizeState.progress * 100).roundToInt().toLong()), style = YY.font(11f, FontWeight.Medium), color = YY.c.ok)
+                                YYButton(t("取消"), ButtonKind.Raised, ButtonSize.Small) {
+                                    app.yuyue.speech.CohereListener.cancelDiarizeDownload()
+                                }
+                            }
                             app.yuyue.speech.CohereListener.State.Ready -> {
                                 androidx.compose.material3.Switch(
                                     checked = diarizeEnabled,
@@ -2380,7 +2416,7 @@ private fun AsrSettingsSection(library: Library, onChanged: () -> Unit) {
                                     onChanged()
                                 }
                             }
-                            app.yuyue.speech.CohereListener.State.Failed ->
+                            is app.yuyue.speech.CohereListener.State.Failed ->
                                 YYButton(t("重试"), ButtonKind.Raised, ButtonSize.Small) {
                                     app.yuyue.speech.CohereListener.startDiarizeDownload(library.dataDir)
                                 }

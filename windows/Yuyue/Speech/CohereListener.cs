@@ -608,8 +608,11 @@ public static class CohereListener
             catch { }
 
             List<string> urls = ModelDownload.CandidateUrls(fileName, officialUrl);
-            if (!urls.Contains(hfUrl, StringComparer.Ordinal))
-                urls.Add(hfUrl);
+            foreach (string fallback in ModelDownload.HuggingFaceFallbackUrls(hfUrl))
+            {
+                if (!urls.Contains(fallback, StringComparer.Ordinal))
+                    urls.Add(fallback);
+            }
 
             await ModelDownload.DownloadWithResumeAsync(
                 urls,

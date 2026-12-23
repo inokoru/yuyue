@@ -135,6 +135,22 @@ class CohereAndOfflineVoiceTest {
     }
 
     @Test
+    fun cohereDownloadFailureClassificationIsTyped() {
+        assertEquals(
+            CohereListener.DownloadFailureKind.OutOfSpace,
+            CohereListener.classifyDownloadFailure(app.yuyue.library.Library.OutOfSpaceException()),
+        )
+        assertEquals(
+            CohereListener.DownloadFailureKind.Integrity,
+            CohereListener.classifyDownloadFailure(ModelDownload.DigestMismatchException()),
+        )
+        assertEquals(
+            CohereListener.DownloadFailureKind.Network,
+            CohereListener.classifyDownloadFailure(java.io.IOException("timeout")),
+        )
+    }
+
+    @Test
     fun stitchSpeakerTurnsAlignsFlippedSpeakerIdsAcrossOverlapWindow() {
         // Window 1 (0..100s): speaker 0 speaks at 86..93s, speaker 1 speaks at 94..99s.
         val prev = listOf(

@@ -151,4 +151,18 @@ public sealed class CohereAndOfflineVoiceTests
             try { Directory.Delete(dir, recursive: true); } catch { }
         }
     }
+
+    [Fact]
+    public void HuggingFaceFallbackUrlsPrependMirrorForChinaAndKeepOrigin()
+    {
+        const string hf = "https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf/resolve/main/cohere-transcribe-2.0-Q4_K_M.gguf";
+        var cn = ModelDownload.HuggingFaceFallbackUrls(hf, preferChina: true);
+        Assert.Equal(2, cn.Count);
+        Assert.Equal("https://hf-mirror.com/handy-computer/cohere-transcribe-2.0-gguf/resolve/main/cohere-transcribe-2.0-Q4_K_M.gguf", cn[0]);
+        Assert.Equal(hf, cn[1]);
+
+        var global = ModelDownload.HuggingFaceFallbackUrls(hf, preferChina: false);
+        Assert.Single(global);
+        Assert.Equal(hf, global[0]);
+    }
 }

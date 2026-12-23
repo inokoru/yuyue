@@ -31,6 +31,21 @@ class ModelDownloadTest {
     }
 
     @Test
+    fun huggingFaceFallbackUrlsPrependMirrorForChinaAndPreserveOrigin() {
+        val hf = "https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf/resolve/main/cohere-transcribe-2.0-Q4_K_M.gguf"
+        val cn = ModelDownload.huggingFaceFallbackUrls(hf, preferChina = true)
+        assertEquals(
+            listOf(
+                "https://hf-mirror.com/handy-computer/cohere-transcribe-2.0-gguf/resolve/main/cohere-transcribe-2.0-Q4_K_M.gguf",
+                hf,
+            ),
+            cn,
+        )
+        val global = ModelDownload.huggingFaceFallbackUrls(hf, preferChina = false)
+        assertEquals(listOf(hf), global)
+    }
+
+    @Test
     fun downloadWithResumeFallsBackToSecondSourceAndHonorsHttpRange206() = runBlocking {
         val payload = ByteArray(4096) { (it * 31 + 7).toByte() }
         val rangeRequests = AtomicInteger(0)

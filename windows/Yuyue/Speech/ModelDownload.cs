@@ -88,6 +88,23 @@ public static class ModelDownload
     }
 
     /// <summary>
+    /// 为 Hugging Face 兜底链接在中国大陆网络下补充 <c>hf-mirror.com</c> 镜像（自动去重）。
+    /// </summary>
+    public static List<string> HuggingFaceFallbackUrls(string hfUrl, bool? preferChina = null)
+    {
+        const string prefix = "https://huggingface.co/";
+        bool cn = preferChina ?? PrefersChinaMirror();
+        if (cn && hfUrl.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        {
+            string mirror = "https://hf-mirror.com/" + hfUrl[prefix.Length..];
+            return string.Equals(mirror, hfUrl, StringComparison.Ordinal)
+                ? [hfUrl]
+                : [mirror, hfUrl];
+        }
+        return [hfUrl];
+    }
+
+    /// <summary>
     /// 多源自动回退 + HTTP Range 断点续传；支持 <c>file://</c> 本地源，单包超过 30 秒无字节流入即切源；
     /// 取消或断网时保留 <paramref name="partFile"/>，仅当 BLAKE3 校验失败时删除损坏文件并切换下一个源重下。
     /// </summary>

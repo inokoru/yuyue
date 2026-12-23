@@ -17,6 +17,14 @@ enum AsrEnginePref: String, CaseIterable, Sendable {
         }
     }
 
+    var shortTitle: String {
+        switch self {
+        case .auto: String(localized: "自动")
+        case .cohere: "Cohere 2.0"
+        case .system: String(localized: "系统识别")
+        }
+    }
+
     var summary: String {
         switch self {
         case .auto: String(localized: "已下载识别模型时优先使用，粤语与未支持的语种自动切换系统识别")
@@ -95,6 +103,13 @@ nonisolated enum AsrModelTier: String, CaseIterable, Sendable {
         switch self {
         case .nano: String(localized: "轻量通用 · Nano (319 MB)")
         case .full: String(localized: "高清精听 · 2.0 Full (1.3 GB)")
+        }
+    }
+
+    var shortTitle: String {
+        switch self {
+        case .nano: String(localized: "轻量通用")
+        case .full: String(localized: "高清精听")
         }
     }
 
@@ -474,8 +489,8 @@ nonisolated enum CohereListener {
                 throw CocoaError(.fileWriteOutOfSpace)
             }
             var urls = ModelDownload.candidateURLs(for: fileName, officialURL: officialURL)
-            if !urls.contains(hfURL) {
-                urls.append(hfURL)
+            for fallback in ModelDownload.huggingFaceFallbackURLs(for: hfURL) where !urls.contains(fallback) {
+                urls.append(fallback)
             }
             try await ModelDownload.downloadWithResume(
                 urls: urls,
@@ -994,6 +1009,39 @@ final class CohereDownload {
                 self?.diarizePhase = .failed
             }
         }
+    }
+
+    func cancel(tier: AsrModelTier? = nil) {
+        let targets: [AsrModelTier] = tier.map { [$0] } ?? AsrModelTier.allCases
+        for t in targets {
+            tierTasks[t]?.cancel()
+            tierTasks[t] = nil
+            if case .downloading = phase(for: t) {
+                setPhase(.idle, for: t)
+            }
+        }
+        CohereListener.cancelDownload(tier: tier)
+        refresh()
+    }
+
+    func cancelVad() {
+        vadTask?.cancel()
+        vadTask = nil
+        if case .downloading = vadPhase {
+            vadPhase = .idle
+        }
+        CohereListener.cancelVadDownload()
+        refresh()
+    }
+
+    func cancelDiarize() {
+        diarizeTask?.cancel()
+        diarizeTask = nil
+        if case .downloading = diarizePhase {
+            diarizePhase = .idle
+        }
+        CohereListener.cancelDiarizeDownload()
+        refresh()
     }
 
     func remove(tier: AsrModelTier? = nil) {
