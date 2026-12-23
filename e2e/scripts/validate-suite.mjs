@@ -97,6 +97,12 @@ function parseMetaHeader(source) {
   return meta;
 }
 
+function stripComments(source) {
+  return source
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/(^|[^:\\])\/\/.*$/gm, '$1');
+}
+
 function main() {
   const errors = [];
 
@@ -126,6 +132,7 @@ function main() {
   for (const full of files) {
     const rel = path.relative(TESTS_DIR, full).replace(/\\/g, '/');
     const source = fs.readFileSync(full, 'utf8');
+    const codeOnly = stripComments(source);
     const meta = parseMetaHeader(source);
 
     if (rel.startsWith('windows/')) windowsReleaseCount++;
@@ -150,6 +157,11 @@ function main() {
       const absFx = path.join(REPO_ROOT, 'fixtures', fx);
       if (!fs.existsSync(absFx)) {
         errors.push(`${rel}: missing fixture fixtures/${fx}`);
+      } else {
+        const baseName = path.basename(fx);
+        if (!codeOnly.includes(baseName)) {
+          errors.push(`${rel}: declared @fixtures "${fx}" is never referenced in test body`);
+        }
       }
     }
 
@@ -159,9 +171,9 @@ function main() {
       }
     }
 
-    const testMatches = source.match(/\btest\s*\(/g) || [];
-    const expectMatches = source.match(/\bexpect\s*\(/g) || [];
-    const agentAssertMatches = source.match(/\bagent\.assert\s*\(/g) || [];
+    const testMatches = codeOnly.match(/\btest\s*\(/g) || [];
+    const expectMatches = codeOnly.match(/\bexpect\s*\(/g) || [];
+    const agentAssertMatches = codeOnly.match(/\bagent\.assert\s*\(/g) || [];
     const assertCount = expectMatches.length + agentAssertMatches.length;
 
     totalTests += testMatches.length;

@@ -142,16 +142,21 @@
    dotnet test windows/Yuyue.Tests/Yuyue.Tests.csproj -c Release -p:Platform=x64 --verbosity minimal
    ```
 
-### 运行 e2e 跨端实测
+### 运行 e2e 跨端实测与云端 UI 冒烟
 ```powershell
 cd e2e
 pnpm install
 copy .env.example .env      # 如需跑自然语言 Agent 用例，填入模型 Key 或运行 `pnpm exec e2e login`
+pnpm run typecheck          # 严格类型检查（CI 必跑）
+pnpm run run:web            # 零模型调用秒跑真实 #frame Web 书页冒烟（CI 必跑）
 pnpm run doctor:windows     # 体检 Windows 环境与 Yuyue.exe
-pnpm run run:web            # 零模型调用秒跑 Web 书页冒烟
 pnpm run test:windows:release # 自动拉起隔离临时书库的 Yuyue.exe 并生成 .e2e/report.html
 ```
-其他平台详见 [e2e/README.md](../../e2e/README.md)。
+本机不方便测 Windows / iOS / Android 时，可直接触发云端多端 UI 冒烟与截图画廊（`.github/workflows/ui-smoke.yml`）：
+```sh
+gh workflow run ui-smoke.yml -f targets=all   # 可选 windows / ios / macos / android
+```
+其他平台详见 [e2e/README.md](../../e2e/README.md) 与 [e2e/AGENTS.md](../../e2e/AGENTS.md)。
 
 ### 每次正式发版前
 1. 运行 `node scripts/check-platform-diff.mjs --since-tag` 复核本版所有 `feat` 提交的四端覆盖矩阵，确认无意外漏端。

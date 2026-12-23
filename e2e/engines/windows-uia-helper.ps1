@@ -86,6 +86,8 @@ public static class YuyueUiaBridge
     [DllImport("user32.dll")] private static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
     [DllImport("user32.dll")] private static extern bool PrintWindow(IntPtr hwnd, IntPtr hdcBlt, uint nFlags);
     [DllImport("user32.dll")] private static extern short VkKeyScanW(char ch);
+    [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+    private const uint WM_CLOSE = 0x0010;
 
     private const uint INPUT_MOUSE = 0;
     private const uint INPUT_KEYBOARD = 1;
@@ -967,6 +969,30 @@ public static class YuyueUiaBridge
         return new Dictionary<string, object> { { "ok", true } };
     }
 
+    public static Dictionary<string, object> CloseWindowGraceful(uint pid, int timeoutMs)
+    {
+        IntPtr hwnd = FindMainWindow(pid);
+        if (hwnd != IntPtr.Zero)
+        {
+            PostMessage(hwnd, WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+        }
+        var sw = Stopwatch.StartNew();
+        while (sw.ElapsedMilliseconds < timeoutMs)
+        {
+            try
+            {
+                var p = Process.GetProcessById((int)pid);
+                if (p.HasExited) return new Dictionary<string, object> { { "ok", true }, { "graceful", true } };
+            }
+            catch
+            {
+                return new Dictionary<string, object> { { "ok", true }, { "graceful", true } };
+            }
+            Thread.Sleep(100);
+        }
+        return new Dictionary<string, object> { { "ok", true }, { "graceful", false } };
+    }
+
     public static Dictionary<string, object> KeyboardPress(uint pid, ushort vk, char unicodeChar, ushort[] modifiers)
     {
         IntPtr hwnd = FindMainWindow(pid);
@@ -1002,6 +1028,9 @@ while ($running -and $null -ne ($line = [Console]::In.ReadLine())) {
             }
             'focus' {
                 $res = [YuyueUiaBridge]::WaitAndFocus([uint32]$req.pid, [int]$req.timeoutMs)
+            }
+            'close' {
+                $res = [YuyueUiaBridge]::CloseWindowGraceful([uint32]$req.pid, [int]$req.timeoutMs)
             }
             'snapshot' {
                 $px = if ($null -ne $req.pixelsPath) { [string]$req.pixelsPath } else { $null }

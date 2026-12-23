@@ -405,24 +405,35 @@ function seedWindowsPrefs(
   fs.writeFileSync(prefsPath, JSON.stringify(current, null, 2), 'utf8');
 }
 
+const FATAL_LOG_RE =
+  /\[(STARTUP_FATAL|APPDOMAIN|TASK|FATAL|READER_INIT|MIGRATION_ERROR)\]|Unhandled/i;
+
 function readCrashLogSnippet(libraryDir: string): string {
   const logPath = path.join(libraryDir, 'yuyue.log');
   if (!fs.existsSync(logPath)) return '';
   try {
     const content = fs.readFileSync(logPath, 'utf8').trim();
-    return content.length > 1200 ? content.slice(-1200) : content;
+    return content.length > 2000 ? content.slice(-2000) : content;
   } catch {
     return '';
   }
 }
 
 function findFatalCrashEntries(libraryDir: string): string | null {
-  const snippet = readCrashLogSnippet(libraryDir);
-  if (!snippet) return null;
-  if (/\[(STARTUP_FATAL|APPDOMAIN|TASK|FATAL)\]|Unhandled/i.test(snippet)) {
-    return snippet;
+  const logPath = path.join(libraryDir, 'yuyue.log');
+  if (!fs.existsSync(logPath)) return null;
+  try {
+    const content = fs.readFileSync(logPath, 'utf8');
+    if (!FATAL_LOG_RE.test(content)) return null;
+    const matchedLines = content
+      .split(/\r?\n/)
+      .filter((line) => FATAL_LOG_RE.test(line))
+      .slice(-20);
+    const tail = content.trim().slice(-1200);
+    return [...matchedLines, '--- log tail ---', tail].join('\n');
+  } catch {
+    return null;
   }
-  return null;
 }
 
 class WindowsDesktopSurface {
@@ -619,11 +630,19 @@ class WindowsDesktopSurface {
     this.appProcess = null;
 
     if (proc?.pid && proc.exitCode === null) {
-      spawnSync('taskkill', ['/PID', String(proc.pid), '/T', '/F'], {
-        stdio: 'ignore',
-        windowsHide: true,
-      });
-      await sleep(450).catch(() => {});
+      // Send WM_CLOSE first so MainWindow OnClosing persists LastOpenTabs and SQLite flushes cleanly.
+      try {
+        await this.helper.request({ cmd: 'close', pid: proc.pid, timeoutMs: 4000 }, 5000);
+      } catch {
+        // fall through to taskkill below
+      }
+      if (proc.exitCode === null) {
+        spawnSync('taskkill', ['/PID', String(proc.pid), '/T', '/F'], {
+          stdio: 'ignore',
+          windowsHide: true,
+        });
+        await sleep(450).catch(() => {});
+      }
     }
 
     const crashReport =
@@ -662,7 +681,9 @@ class WindowsDesktopSurface {
   }
 
   async restart(context: OperationContext): Promise<void> {
-    await this.launchApp({}, context.signal);
+    // On first app.open() in an attempt `_libraryDir` is null -> creates a fresh temp library.
+    // On subsequent app.restart() calls in the same attempt -> preserves persisted library state.
+    await this.launchApp({ reuseLibrary: Boolean(this._libraryDir) }, context.signal);
   }
 
   async observe(context: OperationContext, options?: EngineObserveOptions): Promise<EngineSnapshot> {

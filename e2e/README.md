@@ -14,7 +14,7 @@
 |---|---|---|---|---|
 | **Web 书页** | `@e2e-dev/web`（Playwright Chromium） | Windows / macOS / Linux | `app.command` 自动拉起 `reader/scripts/serve.mjs`（自动分配空闲端口），全确定性断言零模型开销 | `pnpm run run:web` |
 | **Windows** | `engines/windows-desktop.ts`（基于 `e2e/engine` 的 Windows UIA + Win32 驱动）\* | Windows 10/11 x64 | 自动以 `--library <临时目录>` 隔离启动 `Yuyue.exe`，支持预写 `windows-prefs.json`（深浅色/英文/隐藏声音）与结束自动扫描 `yuyue.log` 崩溃 | `pnpm run run:windows` / `pnpm run test:windows:release` |
-| **macOS** | `@e2e-dev/desktop`（Rust 原生 Accessibility 驱动） | macOS 13+（需授终端辅助功能与录屏权限） | 自动探测 Debug `Yuyue.app` 并以 `-debugLibrary <临时目录>` 隔离启动，保护真实书库 | `pnpm run run:macos` |
+| **macOS** | `@e2e-dev/desktop`（Rust 原生 Accessibility 驱动） | macOS 13+（需授终端辅助功能与录屏权限） | 强制仅启动 Debug 版 `Yuyue.app`（拒绝回退正式版），以沙盒容器内 `-debugLibrary ~/yuyue-e2e-*` 与 `-debugNoKeychain 1` 隔离，保护真实书库与钥匙串 | `pnpm run run:macos` |
 | **Android** | `@e2e-dev/mobile`（`agent-device`） | Windows / macOS / Linux + `adb` | 自动 `adb push` 测试夹具到 `/sdcard/Download/yuyue-fixtures/`，支持 `--apk` / `--fresh` | `pnpm run run:android` |
 | **iOS** | `@e2e-dev/mobile`（`agent-device`） | macOS + Xcode Simulator / 已配对真机 | 自动将夹具写入 Simulator `Documents/yuyue-fixtures/`，免手动配置 WDA | `pnpm run run:ios` |
 
@@ -63,7 +63,7 @@ e2e/
 cd e2e
 pnpm install
 # 首次运行 Web 书页测试如需预先安装 Chromium（不手动装也会在首次运行时自动下载）：
-pnpm exec @e2e-dev/web install chromium
+pnpm exec e2e-web install chromium
 ```
 
 ### 2. 配置 AI 模型（仅 Agent 用例需要；确定性测试与缓存回放无需配置）

@@ -3,7 +3,7 @@
  * @title 整库数据快照备份恢复与 WebDAV 同步设置入口
  * @testing-ref testing.md#一.13,五.1-2
  * @parity sync.webdav_and_conflict, sync.snapshot_backup
- * @fixtures books/beiying.epub
+ * @fixtures
  * @platforms windows, macos, android, ios
  */
 import { describe, test } from 'e2e';

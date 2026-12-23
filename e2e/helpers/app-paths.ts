@@ -58,7 +58,7 @@ export function resolveWindowsExePath(
   env: Readonly<Record<string, string | undefined>> = process.env,
   explicitPath?: string,
 ): string {
-  const buildPref = (env.YUYUE_BUILD || 'release').trim().toLowerCase();
+  const buildPref = (env.YUYUE_WIN_BUILD || env.YUYUE_BUILD || 'release').trim().toLowerCase();
   const orderedDefaults =
     buildPref === 'debug'
       ? [WINDOWS_DEFAULT_DEBUG_EXE, WINDOWS_DEFAULT_RELEASE_EXE]
@@ -80,8 +80,9 @@ export function resolveWindowsExePath(
 }
 
 /**
- * Resolves the macOS Debug Yuyue.app bundle path if built locally, or returns undefined
- * so the target can fall back to `bundleId: 'app.yuyue.Yuyue'`.
+ * Resolves the macOS Debug Yuyue.app bundle path if built locally.
+ * Intentionally NEVER falls back to a Release build: `-debugLibrary` and `-debugNoKeychain`
+ * are compiled under `#if DEBUG` only, so launching Release would mutate the user's real library.
  */
 export function resolveMacAppPath(
   env: Readonly<Record<string, string | undefined>> = process.env,
@@ -92,21 +93,15 @@ export function resolveMacAppPath(
   }
 
   const dbg = path.join(REPO_ROOT, 'apple', 'build', 'dd', 'Build', 'Products', 'Debug', 'Yuyue.app');
-  const rel = path.join(REPO_ROOT, 'apple', 'build', 'dd', 'Build', 'Products', 'Release', 'Yuyue.app');
-  const order = (env.YUYUE_BUILD || 'debug').trim().toLowerCase() === 'release' ? [rel, dbg] : [dbg, rel];
-  for (const candidate of order) {
-    if (fs.existsSync(candidate)) return candidate;
-  }
+  if (fs.existsSync(dbg)) return dbg;
 
   if (process.platform === 'darwin') {
     const ddRoot = path.join(os.homedir(), 'Library', 'Developer', 'Xcode', 'DerivedData');
     if (fs.existsSync(ddRoot)) {
       const entries = fs.readdirSync(ddRoot).filter((e) => e.startsWith('Yuyue-')).sort();
       for (const entry of entries) {
-        for (const cfg of ['Debug', 'Release']) {
-          const candidate = path.join(ddRoot, entry, 'Build', 'Products', cfg, 'Yuyue.app');
-          if (fs.existsSync(candidate)) return candidate;
-        }
+        const candidate = path.join(ddRoot, entry, 'Build', 'Products', 'Debug', 'Yuyue.app');
+        if (fs.existsSync(candidate)) return candidate;
       }
     }
   }
@@ -115,17 +110,20 @@ export function resolveMacAppPath(
 }
 
 /**
- * Deterministic isolated library path for macOS Debug runs (`-debugLibrary`).
- * Never touches the user's real library; `scripts/run-e2e.mjs` can override via YUYUE_MAC_LIBRARY_DIR.
+ * Sandbox-safe isolated library path for macOS Debug runs (`-debugLibrary`).
+ * Uses a `~/...` path resolved inside the app's sandbox container (`NSHomeDirectory()`)
+ * by `apple/Yuyue/App/Library.swift` so App Sandbox allows read/write without touching
+ * the user's real library; `scripts/run-e2e.mjs` overrides this with a per-run folder.
  */
 export function resolveMacIsolatedLibraryDir(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): string {
   const explicit = env.YUYUE_MAC_LIBRARY_DIR?.trim();
   if (explicit) {
+    if (explicit.startsWith('~/')) return explicit;
     return path.isAbsolute(explicit) ? explicit : path.resolve(REPO_ROOT, explicit);
   }
-  return path.join(os.tmpdir(), 'yuyue-e2e-mac-library');
+  return '~/yuyue-e2e-library';
 }
 
 export function resolveAndroidApkPath(

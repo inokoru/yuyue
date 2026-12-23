@@ -28,14 +28,18 @@ describe(
       await agent.assert('正文已跳转到第三回章节内容，且没有排版错乱', { vision: true });
     });
 
-    test('切换纸张主题与字号并验证生效', async ({ agent }) => {
-      await agent.act('打开排版或外观设置，切换为「纸本」暖色纸张并将字号调大两档');
-      await pause(1000);
+    test('切换纸张主题与字号并验证重启后持久化', async ({ app, agent }) => {
+      await agent.act('打开排版设置（Aa），切换为「纸本」暖色纸张并将字号调大两档');
       await agent.assert('书页背景变为暖纸色调，正文字体明显变大且仍然按整页对齐', { vision: true });
 
-      await agent.act('关闭排版面板，切换回暗黑纸张后再切回素白纸张');
-      await pause(800);
+      await agent.act('关闭排版面板，切换回暗黑纸张后再切回纸本暖色纸张');
       await agent.assert('页面背景与文字对比度清晰可读，无闪白或文字不可见', { vision: true });
+
+      await app.restart();
+      await agent.assert(
+        '重新打开应用后仍保留《红楼梦》的阅读进度（或重新打开《红楼梦》仍停留在第三回附近）且纸本暖色纸张与调大的字号未重置',
+        { vision: true },
+      );
     });
   },
 );

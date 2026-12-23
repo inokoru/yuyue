@@ -88,11 +88,11 @@ test.describe(
       await agent.act('点击微软 Edge 卡片最右侧的「隐藏」文字按钮');
       await pause(800);
       await agent.assert(
-        '「声音来源 (2)」列表中已不再显示「微软 Edge」卡片（仅剩「语阅离线语音 (Kokoro)」与「百度在线语音」两项），且在「声音来源 (2)」同一行右侧、「扫描本机声音」左侧出现了「恢复在线声音」文字按钮',
+        '「声音来源」列表中已不再显示「微软 Edge」卡片，且在「声音来源」分组标题行右侧、「扫描本机声音」左侧出现了「恢复在线声音」文字按钮',
         { vision: true },
       );
 
-      await agent.act('点击「声音来源 (2)」同一行右侧、位于「扫描本机声音」左侧的「恢复在线声音」文字按钮');
+      await agent.act('点击「声音来源」分组标题行右侧、位于「扫描本机声音」左侧的「恢复在线声音」文字按钮');
       await pause(900);
       await agent.assert('微软 Edge 卡片已恢复回到声音来源列表中，深色模式对比度清晰可读', {
         vision: true,
@@ -100,23 +100,28 @@ test.describe(
       await yuyueWin.checkLog();
     });
 
-    test('阅读器底部朗读控制条（选声、语速、定时）视觉与交互校验', async ({ agent, yuyueWin }) => {
-      await yuyueWin.launch({ theme: 'light', fixtures: ['beiying.epub'] });
+    test('阅读器底部停靠朗读控制条（选声、语速、定时）视觉与交互校验', async ({ agent, yuyueWin }) => {
+      // 显式指定停靠模式（默认已切为悬浮胶囊），稳定校验完整播控条与统一定时入口
+      await yuyueWin.launch({
+        theme: 'light',
+        fixtures: ['beiying.epub'],
+        prefs: { ReaderBottomBarMode: 'docked' },
+      });
       await agent.waitFor('语阅窗口已打开《背影》阅读界面并显示中文正文', {
         timeout: 25_000,
         vision: true,
       });
 
-      await agent.act('点击阅读器顶部工具栏中的朗读/耳机/播放按钮开启朗读条');
+      await agent.act('点击阅读器顶部工具栏中的朗读/播放按钮开启底部朗读条');
       await pause(1500);
       await agent.assert(
-        '窗口底部出现朗读播控条，清晰可见播放/暂停按钮、当前声音名称按钮、语速按钮（如 1×）与睡眠定时月亮图标，没有遮挡顶部工具栏或产生布局错乱',
+        '窗口底部出现停靠式朗读播控条，清晰可见播放/暂停按钮、当前声音名称按钮、语速按钮（如 1.0×）与定时图标按钮（未定时为时钟图标），没有遮挡顶部工具栏或产生布局错乱',
         { vision: true },
       );
 
-      await agent.act('点击底部播控条上的睡眠定时月亮图标');
+      await agent.act('点击底部播控条上的定时按钮（时钟图标，Tooltip 为「定时」）');
       await pause(600);
-      await agent.assert('弹出睡眠定时菜单，包含「本页读完」、「本章结束」与分钟定时选项，清晰可读', {
+      await agent.assert('弹出定时浮层，包含睡眠定时（如「本页读完」「本章结束」与分钟选项）及休息提醒选项，清晰可读', {
         vision: true,
       });
 

@@ -102,13 +102,23 @@ jobs:
           cache-dependency-path: reader/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
+      - run: pnpm build
       - run: pnpm exec playwright install --with-deps --no-shell webkit chromium
       - run: pnpm test
+      - name: e2e 类型检查与 Web 书页零模型冒烟（Layer 4）
+        working-directory: e2e
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run typecheck
+          pnpm exec e2e-web install chromium --with-deps
+          pnpm run run:web
       - if: failure()
         uses: actions/upload-artifact@v5
         with:
           name: reader-test-results
-          path: reader/test-results
+          path: |
+            reader/test-results
+            e2e/.e2e
           retention-days: 7
 
   l10n:
@@ -241,14 +251,12 @@ jobs:
               exit 1
             }
           tail -10 /tmp/xcodebuild-mac.log
-      - name: Mac 共享用例与书页契约测试（Layer 2 & 3）
+      - name: Mac 单元测试、共享用例与书页契约测试（Layer 2 & 3，除 PNG 快照外全跑）
         working-directory: apple
         run: |
           xcodebuild test -project Yuyue.xcodeproj -scheme Yuyue \
             -destination 'platform=macOS' -derivedDataPath build/dd \
-            -only-testing:YuyueSnapshotTests/ConformanceTests \
-            -only-testing:YuyueSnapshotTests/ReaderBridgeContractTests \
-            -only-testing:YuyueSnapshotTests/StepPlaybackTests \
+            -skip-testing:YuyueSnapshotTests/ScreenCatalogTests \
             CODE_SIGNING_ALLOWED=NO
       - name: iPhone
         working-directory: apple

@@ -26,12 +26,12 @@ describe(
       await agent.act('在阅读器内打开本书的笔记列表，找到「E2E 验收想法」那条划线');
       await pause(800);
       await agent.act(
-        '点「改想法」，确认输入框已经填入原有内容，在末尾追加两段各 100 字左右的文本，第二段以「长想法末尾」结束并保存',
+        '点「编辑想法」（Android 为「改想法」），确认输入框已经填入原有内容，在末尾追加两段各 100 字左右的文本，第二段以「长想法末尾」结束并保存',
       );
       await agent.assert('笔记列表里同一条原文下有修改后的长想法，且没有新增一条划线', { vision: true });
 
       await agent.act(
-        '从这条笔记的操作菜单（Windows 和 Android 点「更多」、macOS 右击、iOS 长按）点「复制想法」。再点「改想法」，全选输入框并粘贴',
+        '从这条笔记的操作菜单（Windows 和 Android 点「更多」、macOS 右击、iOS 长按）点「复制想法」。再点「编辑想法」（Android 为「改想法」），全选输入框并粘贴',
       );
       await agent.assert('粘贴的内容有完整的两段追加文本，以「长想法末尾」结束，且没有带入划线原文', {
         vision: true,
@@ -40,11 +40,11 @@ describe(
       await agent.act('在编辑器输入「这次取消」并取消');
       await agent.assert('笔记仍保留已保存的长想法，且没有显示「这次取消」', { vision: true });
 
-      await agent.act('打开这条笔记的操作菜单，在「换个样子」里选择「蓝色」');
+      await agent.act('打开这条笔记的操作菜单，在「更改样式」里选择「蓝色」');
       await agent.act('点这条笔记的原文回到正文');
       await agent.assert('正文中原来的划线显示为蓝色，所选文字范围相同', { vision: true });
 
-      await agent.act('重新打开本书笔记，点同一条的「改想法」，清空输入框并保存');
+      await agent.act('重新打开本书笔记，点同一条的「编辑想法」（Android 为「改想法」），清空输入框并保存');
       await agent.assert('列表仍有这条划线的原文，操作变回「写想法」', { vision: true });
 
       await agent.act('点「写想法」，输入「E2E 更新后的想法」并保存');

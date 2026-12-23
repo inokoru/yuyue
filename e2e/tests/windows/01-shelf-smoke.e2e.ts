@@ -17,11 +17,13 @@ test.describe(
     });
 
     test(
-      '首次启动空书架状态与导入入口检查（无障碍树确定性校验）',
+      '首次启动空书架状态与核心入口检查（无障碍树确定性校验）',
       { tags: ['deterministic'] },
       async ({ app, screen, yuyueWin }) => {
         await yuyueWin.launch();
-        await expect(screen.getByRole('button', /导入/).first()).toBeVisible({ timeout: 20_000 });
+        await expect(screen.getByTestId('yy.shelf.import')).toBeVisible({ timeout: 20_000 });
+        await expect(screen.getByTestId('yy.shelf.settings')).toBeVisible({ timeout: 10_000 });
+        await expect(screen.getByRole('button', /导入/).first()).toBeVisible({ timeout: 10_000 });
         await app.screenshot('win-empty-shelf');
         await yuyueWin.checkLog();
       },

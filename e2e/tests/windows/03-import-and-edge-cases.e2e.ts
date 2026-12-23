@@ -53,7 +53,7 @@ test.describe(
         vision: true,
       });
       await agent.assert(
-        '语阅主窗口保持正常响应状态（书架仍为空状态或给出友好提示），没有系统崩溃弹窗，也没有把损坏文件加入书架',
+        '语阅主窗口保持正常响应状态且无系统崩溃弹窗，明确给出了空文件/损坏文件的错误提示（Toast 或报错信息），并且书架仍为空状态、没有把空文件或损坏文件加入书架',
         { vision: true },
       );
       await yuyueWin.checkLog();

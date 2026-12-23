@@ -1,11 +1,24 @@
 # Project Rules
 
+## Start Here (Map & Lessons)
+
+- **改代码前先读 [LESSONS.md](LESSONS.md)**：记录近期合并代码与测试中真实踩过的坑；同类问题反复出现 3 次以上会晋升为本文件规则或 `scripts/check-*.mjs` 门禁。
+- **按目录读本端指南**（避免把五种语言栈塞进同一份上下文）：
+  - [core/AGENTS.md](core/AGENTS.md)（Rust + UniFFI + Conformance）
+  - [reader/AGENTS.md](reader/AGENTS.md)（TypeScript WebView + Bridge Schema + Playwright）
+  - [apple/AGENTS.md](apple/AGENTS.md)（macOS / iOS Swift 6 + Sandbox/Keychain 隔离）
+  - [android/AGENTS.md](android/AGENTS.md)（Kotlin Compose + DEX 上限 + 无模拟器截图验证）
+  - [windows/AGENTS.md](windows/AGENTS.md)（WinUI 3 C# 12 + Mac 上改 Windows 防坑）
+  - [e2e/AGENTS.md](e2e/AGENTS.md)（确定性优先 + `yy.*` 测试 ID + 安全隔离）
+
 ## Enforcement
 
 | Mistake | What stops it |
 |---|---|
 | 用错误文案里的子串决定失败类型 | `CoreError` 的 `Empty`、`TooLarge`、`PasswordProtected`、`PermissionDenied`、`OutOfSpace`（`core/yuyue-core/src/error.rs`）；`node scripts/check-error-kinds.mjs` |
 | UniFFI 类型占用 C# 的 `TimeSpan` | 音频区间用 `AudioSpan`（`core/yuyue-core/src/audiobook/api.rs`）；`node scripts/check-csharp-name-collisions.mjs` |
+| 书页通信结构与三端解析漂移 | `node reader/scripts/generate-schema.mjs --check` + 三端 `ReaderBridgeContractTest*` |
+| 多端 API / 功能静默漏接 | `node scripts/audit-api-parity.mjs`、`node scripts/check-parity.mjs`、`node scripts/check-platform-diff.mjs` |
 
 ## 禁止靠猜文案与堆砌硬编码词表做控制流
 
@@ -31,9 +44,12 @@
 
 ## 四端功能对齐硬规则（macOS / iOS / Android / Windows）
 
-1. **默认四端同改，禁止静默漏端**
+1. **默认四端对齐，支持“两阶段交付”以降低探索期返工**
    - 语阅包含 **macOS、iOS（含 `apple/Yuyue/Phone/` 与共享 SwiftUI 视图）、Android、Windows** 四套原生界面。
-   - 凡新增或改动用户可见功能、设置项、阅读器交互、书架/笔记/PDF/听书体验、Core UniFFI 接口或 `reader/` 书页能力，**默认必须同步落地四端**；除非用户明确限定范围（如“只改 Windows”或桌面/移动专属能力），禁止改完 1~2 端就直接收工或静默留债。
+   - **常规跨端改动**：凡新增或改动用户可见功能、设置项、阅读器交互、书架/笔记/PDF/听书体验、Core UniFFI 接口或 `reader/` 书页能力，默认必须同步落地四端，禁止静默漏端。
+   - **探索型新功能（两阶段交付，推荐）**：
+     - **Stage A（主端打样定稿）**：新功能在交互/手感未定型前，可先在主平台（`core/` + `reader/` + macOS）跑通并多轮微调，提交信息显式标注 `Platform-Parity: stage-a(<feature>)`，并将暂缓接口记入 `docs/parity-exceptions.json`（`tracked_gap`），避免交互还在改时把四端来回返工。
+     - **Stage B（契约冻结后分端并行）**：主端体验定型后，按冻结的 Spec 与 Core/Reader 契约分端并行落地 iOS / Android / Windows（每个 Agent 只扛单一语言栈 + 对应目录 `AGENTS.md`），发版前通过 `node scripts/check-platform-diff.mjs --since-tag` 与 `audit-api-parity.mjs` 清零欠账。
 
 2. **非 UI 逻辑优先下沉，禁止真欠账靠“假覆盖”蒙混**
    - 纯业务规则、几何/解析计算、状态流转优先写入 `core/yuyue-core` 或 `reader/`，避免在 Swift / Kotlin / C# 重复写三份。

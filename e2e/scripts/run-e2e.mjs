@@ -35,6 +35,8 @@ const STANDARD_FIXTURES = [
   'hongloumeng.epub',
   'great-gatsby.epub',
   'sample.pdf',
+  'lecture-1.md',
+  'dash-dialogue.txt',
 ];
 
 function runCmd(cmd, args, opts = {}) {
@@ -97,11 +99,26 @@ function prepareAndroid(env, { apkPath, fresh, noPush }) {
   }
 }
 
-function prepareIos({ noPush }) {
-  if (noPush || process.platform !== 'darwin') return;
+function prepareIos({ fresh, noPush }) {
+  if (process.platform !== 'darwin') return;
   const containerRes = runCmd('xcrun', ['simctl', 'get_app_container', 'booted', 'app.yuyue.Yuyue', 'data']);
-  if (containerRes.status !== 0 || !(containerRes.stdout || '').trim()) return;
-  const docsDir = path.join(containerRes.stdout.trim(), 'Documents', 'yuyue-fixtures');
+  if (containerRes.status !== 0 || !(containerRes.stdout || '').trim()) {
+    console.warn(
+      '! 未检测到已启动的 iOS Simulator 或未安装 app.yuyue.Yuyue；跳过夹具拷贝与 --fresh 清理。请先启动模拟器并安装 Debug 包。',
+    );
+    return;
+  }
+  const containerDir = containerRes.stdout.trim();
+  if (fresh) {
+    console.log('▸ Resetting iOS Simulator app data (--fresh)');
+    runCmd('xcrun', ['simctl', 'terminate', 'booted', 'app.yuyue.Yuyue']);
+    const libDir = path.join(containerDir, 'Library', 'Application Support', 'Yuyue');
+    if (fs.existsSync(libDir)) {
+      fs.rmSync(libDir, { recursive: true, force: true });
+    }
+  }
+  if (noPush) return;
+  const docsDir = path.join(containerDir, 'Documents', 'yuyue-fixtures');
   fs.mkdirSync(docsDir, { recursive: true });
   let staged = 0;
   for (const file of STANDARD_FIXTURES) {
@@ -111,6 +128,35 @@ function prepareIos({ noPush }) {
     staged++;
   }
   console.log(`▸ Staged ${staged} fixture(s) into Simulator Documents/yuyue-fixtures/`);
+}
+
+function findMacDebugApp(env) {
+  const explicit = env.YUYUE_MAC_APP?.trim();
+  if (explicit) {
+    const resolved = path.isAbsolute(explicit) ? explicit : path.resolve(REPO_ROOT, explicit);
+    if (!fs.existsSync(resolved)) {
+      throw new Error(`YUYUE_MAC_APP 不存在: ${resolved}`);
+    }
+    if (/[/\\]Release[/\\]/i.test(resolved) && env.YUYUE_ALLOW_UNISOLATED_MAC !== '1') {
+      throw new Error(
+        `拒绝在 macOS E2E 中启动 Release 包 (${resolved})：-debugLibrary 仅在 Debug 构建生效，启动 Release 会修改你的真实书库。`,
+      );
+    }
+    return resolved;
+  }
+
+  const repoDbg = path.join(REPO_ROOT, 'apple', 'build', 'dd', 'Build', 'Products', 'Debug', 'Yuyue.app');
+  if (fs.existsSync(repoDbg)) return repoDbg;
+
+  const ddRoot = path.join(os.homedir(), 'Library', 'Developer', 'Xcode', 'DerivedData');
+  if (fs.existsSync(ddRoot)) {
+    const entries = fs.readdirSync(ddRoot).filter((e) => e.startsWith('Yuyue-')).sort();
+    for (const entry of entries) {
+      const candidate = path.join(ddRoot, entry, 'Build', 'Products', 'Debug', 'Yuyue.app');
+      if (fs.existsSync(candidate)) return candidate;
+    }
+  }
+  return null;
 }
 
 function main() {
@@ -127,9 +173,9 @@ function main() {
   for (let i = 0; i < rawArgs.length; i++) {
     const a = rawArgs[i];
     if (a === '--release') {
-      env.YUYUE_BUILD = 'release';
+      env.YUYUE_WIN_BUILD = 'release';
     } else if (a === '--debug-build') {
-      env.YUYUE_BUILD = 'debug';
+      env.YUYUE_WIN_BUILD = 'debug';
     } else if (a === '--smoke') {
       presetFiles = [
         'tests/windows/01-shelf-smoke.e2e.ts',
@@ -158,16 +204,36 @@ function main() {
     }
   }
 
-  let tempMacLib = null;
+  let tempMacContainerDir = null;
   try {
     if (target === 'android') {
       prepareAndroid(env, { apkPath: apkPath || env.YUYUE_ANDROID_APK, fresh, noPush });
     } else if (target === 'ios') {
-      prepareIos({ noPush });
-    } else if (target === 'macos' && !env.YUYUE_MAC_LIBRARY_DIR) {
-      tempMacLib = fs.mkdtempSync(path.join(os.tmpdir(), 'yuyue-e2e-mac-'));
-      env.YUYUE_MAC_LIBRARY_DIR = tempMacLib;
-      console.log(`▸ Using isolated macOS -debugLibrary: ${tempMacLib}`);
+      prepareIos({ fresh, noPush });
+    } else if (target === 'macos') {
+      const macDbg = findMacDebugApp(env);
+      if (!macDbg) {
+        console.error(
+          '未找到 Debug 版 macOS Yuyue.app。为保护真实书库，E2E 拒绝回退到已安装的正式版 App。\n' +
+            '请先构建 Debug 包：\n' +
+            '  cd apple && xcodegen && xcodebuild -project Yuyue.xcodeproj -scheme Yuyue -configuration Debug -destination "platform=macOS" -derivedDataPath build/dd CODE_SIGNING_ALLOWED=NO build',
+        );
+        process.exit(2);
+      }
+      env.YUYUE_MAC_APP = macDbg;
+      if (!env.YUYUE_MAC_LIBRARY_DIR) {
+        const runTag = `yuyue-e2e-${process.pid}-${Date.now()}`;
+        env.YUYUE_MAC_LIBRARY_DIR = `~/${runTag}`;
+        tempMacContainerDir = path.join(
+          os.homedir(),
+          'Library',
+          'Containers',
+          'app.yuyue.Yuyue',
+          'Data',
+          runTag,
+        );
+        console.log(`▸ Using sandbox-isolated macOS -debugLibrary ${env.YUYUE_MAC_LIBRARY_DIR} (-debugNoKeychain 1)`);
+      }
     } else if (target === 'web') {
       const distJs = path.join(REPO_ROOT, 'reader', 'dist', 'reader.js');
       if (!fs.existsSync(distJs)) {
@@ -188,9 +254,9 @@ function main() {
     });
     process.exit(res.status ?? 1);
   } finally {
-    if (tempMacLib) {
+    if (tempMacContainerDir) {
       try {
-        fs.rmSync(tempMacLib, { recursive: true, force: true });
+        fs.rmSync(tempMacContainerDir, { recursive: true, force: true });
       } catch {
         // ignore
       }

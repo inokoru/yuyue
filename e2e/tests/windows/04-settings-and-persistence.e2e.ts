@@ -60,13 +60,20 @@ test.describe(
       await yuyueWin.checkLog();
     });
 
-    test('导入书籍后重启应用验证书库持久化', async ({ agent, yuyueWin }) => {
+    test('导入书籍并翻页后优雅关闭重启，验证标签与阅读进度持久化', async ({ agent, yuyueWin }) => {
       await yuyueWin.launch({ fixtures: ['beiying.epub'] });
       await agent.waitFor('语阅窗口已加载《背影》阅读界面', {
         timeout: 25_000,
         vision: true,
       });
 
+      // 翻两页，确保阅读进度已推进并触发保存
+      await yuyueWin.pressKey('ArrowRight');
+      await pause(600);
+      await yuyueWin.pressKey('ArrowRight');
+      await pause(800);
+
+      // 通过 WM_CLOSE 优雅关闭以触发 MainWindow OnClosing 持久化，再以同一书库重启
       await yuyueWin.close({ keepLibrary: true });
       await yuyueWin.launch({ reuseLibrary: true });
 
@@ -75,7 +82,7 @@ test.describe(
         vision: true,
       });
       await agent.assert(
-        '重启后的窗口中仍然能看到《背影》的正文界面或书架中的《背影》，不是空白新书库',
+        '重启后的窗口自动恢复了《背影》的阅读标签页（直接显示《背影》正文而非空书架），且界面无报错弹窗',
         { vision: true },
       );
       await yuyueWin.checkLog();

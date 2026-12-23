@@ -265,7 +265,16 @@ function main() {
   const counts = Object.fromEntries(
     PLATFORMS.map((p) => [
       p,
-      { done: 0, partial: 0, planned: 0, na: 0, autoTested: 0, nativeDone: 0, nativeEvidenced: 0 },
+      {
+        done: 0,
+        partial: 0,
+        planned: 0,
+        na: 0,
+        autoTested: 0,
+        nativeDone: 0,
+        nativeEvidenced: 0,
+        ciNativeEvidenced: 0,
+      },
     ]),
   );
   const sharedOnlyWarnings = [];
@@ -310,13 +319,13 @@ function main() {
         if (involvesNative) {
           counts[p].nativeDone++;
           const ownScheme = PLATFORM_NATIVE_SCHEME[p];
-          const hasNativeEvidence = entry.tests.some(
-            (t) =>
-              t.startsWith(ownScheme) ||
-              t.startsWith('e2e:') ||
-              t.startsWith('script:') ||
-              t.startsWith('manual:'),
+          const hasCiNative = entry.tests.some(
+            (t) => t.startsWith(ownScheme) || t.startsWith('script:'),
           );
+          if (hasCiNative) counts[p].ciNativeEvidenced++;
+          const hasNativeEvidence =
+            hasCiNative ||
+            entry.tests.some((t) => t.startsWith('e2e:') || t.startsWith('manual:'));
           if (hasNativeEvidence) {
             counts[p].nativeEvidenced++;
           } else {
@@ -343,13 +352,23 @@ function main() {
   }
 
   console.log(`Parity matrix: ${parsed.features.length} features across ${PLATFORMS.join(', ')}`);
-  console.log('Platform   Done  Partial  Planned   N/A   Auto-tested   Native-evidenced');
+  console.log('Platform   Done  Partial  Planned   N/A   Auto-tested   Native-evidenced   CI-native');
   for (const p of PLATFORMS) {
     const c = counts[p];
     const autoPct = c.done ? Math.round((c.autoTested / c.done) * 100) : 100;
     const natPct = c.nativeDone ? Math.round((c.nativeEvidenced / c.nativeDone) * 100) : 100;
+    const ciNatPct = c.nativeDone ? Math.round((c.ciNativeEvidenced / c.nativeDone) * 100) : 100;
     console.log(
-      `${p.padEnd(10)} ${String(c.done).padStart(4)}  ${String(c.partial).padStart(7)}  ${String(c.planned).padStart(7)}  ${String(c.na).padStart(4)}   ${String(c.autoTested).padStart(2)}/${String(c.done).padEnd(2)} (${String(autoPct).padStart(3)}%)   ${String(c.nativeEvidenced).padStart(2)}/${String(c.nativeDone).padEnd(2)} (${String(natPct).padStart(3)}%)`,
+      `${p.padEnd(10)} ${String(c.done).padStart(4)}  ${String(c.partial).padStart(7)}  ${String(c.planned).padStart(7)}  ${String(c.na).padStart(4)}   ${String(c.autoTested).padStart(2)}/${String(c.done).padEnd(2)} (${String(autoPct).padStart(3)}%)   ${String(c.nativeEvidenced).padStart(2)}/${String(c.nativeDone).padEnd(2)} (${String(natPct).padStart(3)}%)        ${String(c.ciNativeEvidenced).padStart(2)}/${String(c.nativeDone).padEnd(2)} (${String(ciNatPct).padStart(3)}%)`,
+    );
+  }
+  const vlmOnlyNative = PLATFORMS.reduce(
+    (acc, p) => acc + (counts[p].nativeEvidenced - counts[p].ciNativeEvidenced),
+    0,
+  );
+  if (vlmOnlyNative > 0) {
+    console.log(
+      `\nInfo: ${vlmOnlyNative} native-evidenced entries rely only on unexecuted e2e:/manual: refs (not yet backed by CI-executed native unit/contract tests).`,
     );
   }
   if (sharedOnlyWarnings.length && !STRICT_NATIVE) {

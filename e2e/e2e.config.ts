@@ -75,7 +75,7 @@ export default defineConfig({
       app: {
         bundleId: 'app.yuyue.Yuyue',
         ...(macAppPath ? { appPath: toConfigRelativePath(macAppPath) } : {}),
-        launchArguments: ['-debugLibrary', macIsolatedLib],
+        launchArguments: ['-debugLibrary', macIsolatedLib, '-debugNoKeychain', '1'],
         identity: 'yuyue-macos',
       },
     },

@@ -17,13 +17,14 @@ describe(
       await app.open();
       await agent.act('打开《背影》阅读页（若未导入则先导入测试夹具中的 beiying.epub）并点击朗读播放按钮');
       await pause(1800);
-      await agent.assert('界面显示正在朗读的播放控制条（带暂停按钮），且正文中出现当前朗读句子的墨线高亮', {
-        vision: true,
-      });
+      await agent.assert(
+        '界面显示正在朗读的播放控制条或悬浮胶囊（带暂停按钮），且正文中出现当前朗读句子的高亮标记（默认文字变色或当前所选高亮样式）',
+        { vision: true },
+      );
 
       await agent.act('点击下一句按钮');
       await pause(1000);
-      await agent.assert('墨线高亮向前移动到后续句子', { vision: true });
+      await agent.assert('正文中的当前朗读句高亮标记向前移动到后续句子', { vision: true });
     });
 
     test('设置本章结束睡眠定时并暂停', async ({ agent }) => {
