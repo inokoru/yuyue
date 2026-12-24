@@ -5112,37 +5112,68 @@ private final class CompanionNSTextView: NSTextView {
 
 // MARK: - 只听
 
-/// The page covered while 只听 is on: preserves the original quiet minimalist composition.
-/// Tapping the empty paper softly crossfades to depth-of-field 3-line lyrics (tap again to return
-/// to stillness).
-struct ListenOnlyCover: View {
-    let model: ReaderModel
+/// Thin-line headphones (`42×42` prototype `headsetLg`: `M11 27v-7.4a10 10 0 0 1 20 0V27` +
+/// `M8 22.5h5v9H8z` + `M29 22.5h5v9h-5z`) shared across book, audiobook, and podcast listen-only covers.
+nonisolated struct ListenOnlyHeadsetIcon: Shape {
+    nonisolated func path(in rect: CGRect) -> Path {
+        var p = Path()
+        let k = min(rect.width, rect.height) / 42
+        let ox = (rect.width - 42 * k) / 2
+        let oy = (rect.height - 42 * k) / 2
+        func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: ox + x * k, y: oy + y * k) }
+        p.move(to: pt(11, 27))
+        p.addLine(to: pt(11, 19.6))
+        p.addArc(center: pt(21, 19.6), radius: 10 * k, startAngle: .degrees(180), endAngle: .degrees(0), clockwise: false)
+        p.addLine(to: pt(31, 27))
+        p.addRect(CGRect(x: ox + 8 * k, y: oy + 22.5 * k, width: 5 * k, height: 9 * k))
+        p.addRect(CGRect(x: ox + 29 * k, y: oy + 22.5 * k, width: 5 * k, height: 9 * k))
+        return p
+    }
+}
+
+/// Shared minimalist listen-only cover: thin-line headset, bold serif title, quiet subtitle, and
+/// raised 「显示原文」 button. Tapping empty paper crossfades to depth-of-field 3-line lyrics.
+struct ListenOnlyCoverStage: View {
+    let paper: YYPaper
+    let title: String
+    let lines: (prev: String?, current: String?, next: String?)
+    var emptyHint: String = String(localized: "轻按下方播放开始听书")
+    var onBeforeToggleLyrics: (() -> Bool)? = nil
+    var onSeekPrev: (() -> Void)? = nil
+    var onSeekNext: (() -> Void)? = nil
+    let onShowText: () -> Void
     @State private var showLyrics = false
 
     var body: some View {
-        let paper = model.paperTokens
-        let lines = model.focusListeningLines()
+        let scale = TextScale.shared.factor
 
         ZStack {
             paper.bg.ignoresSafeArea()
 
-            // Default serene original composition (untouched!)
+            // Default serene prototype composition: headsetLg + bold Songti title + subtitle + 显示原文
             VStack(spacing: 14) {
-                Image(systemName: "headphones")
-                    .font(.yy(size: 34, weight: .light))
-                    .foregroundStyle(paper.ink2)
-                Text(model.chapterTitle ?? model.detail?.summary.title ?? "")
-                    .font(YYUI.serif(17, .semibold))
+                ListenOnlyHeadsetIcon()
+                    .stroke(
+                        paper.ink2,
+                        style: StrokeStyle(lineWidth: 1.6 * scale, lineCap: .round, lineJoin: .round)
+                    )
+                    .frame(width: 42 * scale, height: 42 * scale)
+                    .accessibilityHidden(true)
+                Text(title)
+                    .font(YYUI.serif(17, .bold))
+                    .tracking(17 * 0.04 * scale)
                     .foregroundStyle(paper.ink)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 24)
                 Text("纯听模式 · 已隐藏正文")
                     .font(.yy(size: 12))
                     .foregroundStyle(paper.ink2)
-                Button("显示原文") { model.listenOnly = false }
-                    .buttonStyle(YYButtonStyle(kind: .raised, size: .small))
+                Button("显示原文", action: onShowText)
+                    .buttonStyle(YYButtonStyle(kind: .raised, size: .small, height: 32 / YYUI.k))
+                    .accessibilityIdentifier("yy.listenOnly.showText")
                     .padding(.top, 6)
             }
+            .padding(.vertical, 24)
             .opacity(showLyrics ? 0 : 1)
             .scaleEffect(showLyrics && !YYMotion.reduce ? 0.965 : 1)
             .blur(radius: showLyrics && !YYMotion.reduce ? 4 : 0)
@@ -5150,22 +5181,17 @@ struct ListenOnlyCover: View {
 
             // Tap-to-reveal depth-of-field 3-line literary lyrics
             VStack(spacing: 18) {
-                if let ch = model.chapterTitle ?? model.detail?.summary.title, !ch.isEmpty {
-                    Text(ch)
+                if !title.isEmpty {
+                    Text(title)
                         .font(.yy(size: 11))
                         .tracking(1.4)
                         .foregroundStyle(paper.ink2.opacity(0.65))
                         .lineLimit(1)
                 }
-                if let prev = lines.prev {
-                    Text(prev)
-                        .font(YYUI.serif(14.5))
-                        .foregroundStyle(paper.ink2.opacity(0.38))
-                        .blur(radius: YYMotion.reduce ? 0 : 0.8)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.center)
+                if let prev = lines.prev, !prev.isEmpty {
+                    adjacentLine(prev, action: onSeekPrev)
                 }
-                Text(lines.current ?? String(localized: "轻按下方播放开始听书"))
+                Text(lines.current ?? emptyHint)
                     .font(YYUI.serif(20, .medium))
                     .foregroundStyle(paper.ink)
                     .lineSpacing(7)
@@ -5173,13 +5199,8 @@ struct ListenOnlyCover: View {
                     .multilineTextAlignment(.center)
                     .contentTransition(.opacity)
                     .animation(YYMotion.standard, value: lines.current)
-                if let next = lines.next {
-                    Text(next)
-                        .font(YYUI.serif(14.5))
-                        .foregroundStyle(paper.ink2.opacity(0.38))
-                        .blur(radius: YYMotion.reduce ? 0 : 0.8)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.center)
+                if let next = lines.next, !next.isEmpty {
+                    adjacentLine(next, action: onSeekNext)
                 }
                 Text("再点一次纸面归于留白")
                     .font(.yy(size: 11))
@@ -5196,8 +5217,7 @@ struct ListenOnlyCover: View {
         }
         .contentShape(Rectangle())
         .onTapGesture {
-            if model.capsuleMode != .idle {
-                model.dismissCapsuleMode()
+            if let onBeforeToggleLyrics, !onBeforeToggleLyrics() {
                 return
             }
             withAnimation(YYMotion.reduce ? .easeOut(duration: 0.16) : .spring(duration: 0.34, bounce: 0)) {
@@ -5206,6 +5226,45 @@ struct ListenOnlyCover: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .environment(\.yyButtonOnPaper, paper.id == "sage")
+    }
+
+    @ViewBuilder
+    private func adjacentLine(_ text: String, action: (() -> Void)?) -> some View {
+        let label = Text(text)
+            .font(YYUI.serif(14.5))
+            .foregroundStyle(paper.ink2.opacity(0.38))
+            .blur(radius: YYMotion.reduce ? 0 : 0.8)
+            .lineLimit(2)
+            .multilineTextAlignment(.center)
+        if let action {
+            Button(action: action) { label }
+                .buttonStyle(.plain)
+        } else {
+            label
+        }
+    }
+}
+
+/// The page covered while 只听 is on: preserves the quiet minimalist composition.
+/// Tapping the empty paper softly crossfades to depth-of-field 3-line lyrics (tap again to return
+/// to stillness).
+struct ListenOnlyCover: View {
+    let model: ReaderModel
+
+    var body: some View {
+        ListenOnlyCoverStage(
+            paper: model.paperTokens,
+            title: model.chapterTitle ?? model.detail?.summary.title ?? "",
+            lines: model.focusListeningLines(),
+            onBeforeToggleLyrics: {
+                if model.capsuleMode != .idle {
+                    model.dismissCapsuleMode()
+                    return false
+                }
+                return true
+            },
+            onShowText: { model.listenOnly = false }
+        )
     }
 }
 

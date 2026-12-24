@@ -512,7 +512,10 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
             _returnFrom = transferState.ReturnFrom;
             _returnTurnsRemaining = transferState.ReturnTurnsRemaining;
             if (transferState.ListenOnlyCoverVisible)
+            {
+                SetListenOnlyLyricsVisible(false);
                 ListenOnlyCover.Visibility = Visibility.Visible;
+            }
             if (transferState.CompanionMessages.Length > 0)
                 _companionMessages.AddRange(transferState.CompanionMessages);
             if (transferState.CompanionContextBookIds.Length > 0)
@@ -887,7 +890,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         WordShadowBtn.Visibility = Yuyue.Speech.OfflineVoiceControls.ShadowingFeatureEnabled ? Visibility.Visible : Visibility.Collapsed;
         WordShadowBtn.Content = YYIcons.Make("waveform", 12.5, fg2);
         WordSpeakBtn.Content = YYIcons.Make("speaker", 13, fg2);
-        ListenOnlyIcon.Content = YYIcons.Make("headphones", 15, accent);
+        ListenOnlyIcon.Content = YYIcons.Make("headset-lg", 42, fg2);
 
         TtsPrevBtn.Content = YYIcons.Make("chevron-left", 14, fg1);
         TtsNextBtn.Content = YYIcons.Make("chevron-right", 14, fg1);
@@ -3134,6 +3137,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
 
     private void ExitListenOnly_Click(object sender, RoutedEventArgs e)
     {
+        SetListenOnlyLyricsVisible(false);
         ListenOnlyCover.Visibility = Visibility.Collapsed;
         ApplyPaperAndChrome();
     }

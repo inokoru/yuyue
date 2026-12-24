@@ -2445,6 +2445,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
     private void TtsPureListen_Click(object sender, RoutedEventArgs e)
     {
         bool entering = ListenOnlyCover.Visibility != Visibility.Visible;
+        if (entering) SetListenOnlyLyricsVisible(false);
         ListenOnlyCover.Visibility = entering ? Visibility.Visible : Visibility.Collapsed;
         UpdateListenOnlyContent();
         ApplyPaperAndChrome();
@@ -2459,6 +2460,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
         _audio.Pause();
         _ttsSessionActive = false;
         DesktopCaptionService.Shared.EndPlayback(CaptionSourceKind.Book);
+        SetListenOnlyLyricsVisible(false);
         ListenOnlyCover.Visibility = Visibility.Collapsed;
         SyncBottomChromeMode();
         SyncReaderStepMode();

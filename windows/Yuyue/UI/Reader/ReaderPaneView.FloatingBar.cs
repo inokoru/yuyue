@@ -28,6 +28,7 @@ public sealed partial class ReaderPaneView
     private bool _floatingWebEdgeHot;
     private bool _floatingEdgeStripHot;
     private bool _floatingCapsuleHot;
+    private bool _listenOnlyShowLyrics;
     private bool _floatingIdleBadgeHot;
     private bool _floatingListenCoverHot;
     private int _floatingOpenFlyoutCount;
@@ -57,9 +58,16 @@ public sealed partial class ReaderPaneView
         L10n.Skip(FloatTitleText);
         L10n.Skip(FloatSubText);
         L10n.Skip(FloatingIdleText);
+        L10n.Skip(ListenOnlyLyricsTitle);
         L10n.Skip(ListenOnlyPrevText);
         L10n.Skip(ListenOnlySentenceText);
         L10n.Skip(ListenOnlyNextText);
+
+        var listenSerif = new FontFamily($"{YYFontFamily.Serif.WindowsFamily()}, {YYFontFamily.LatinSerif.WindowsFamily()}");
+        ListenOnlyTitle.FontFamily = listenSerif;
+        ListenOnlyPrevText.FontFamily = listenSerif;
+        ListenOnlySentenceText.FontFamily = listenSerif;
+        ListenOnlyNextText.FontFamily = listenSerif;
 
         _floatingEnterTimer = new DispatcherTimer { Interval = System.TimeSpan.FromMilliseconds(FloatingEnterDelayMs) };
         _floatingEnterTimer.Tick += (_, _) =>
@@ -377,11 +385,13 @@ public sealed partial class ReaderPaneView
         FloatingIdleText.Foreground = fg2;
         FloatingIdleDot.Fill = accent;
 
-        ListenOnlyTitle.Foreground = fg2;
+        ListenOnlyTitle.Foreground = fg1;
+        ListenOnlyLyricsTitle.Foreground = fg2;
         ListenOnlyPrevText.Foreground = fg2;
         ListenOnlySentenceText.Foreground = fg1;
         ListenOnlyNextText.Foreground = fg2;
         ListenOnlyHintText.Foreground = fg2;
+        ListenOnlyLyricsHintText.Foreground = fg2;
 
         StatusSep4.Background = fg2;
         StatusFloatingSwitchBtn.Foreground = fg2;
@@ -591,13 +601,21 @@ public sealed partial class ReaderPaneView
         UpdateListenOnlyContent(chapTitle);
     }
 
+    private void SetListenOnlyLyricsVisible(bool showLyrics)
+    {
+        _listenOnlyShowLyrics = showLyrics;
+        ListenOnlyStillnessPanel.Visibility = showLyrics ? Visibility.Collapsed : Visibility.Visible;
+        ListenOnlyLyricsPanel.Visibility = showLyrics ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     private void UpdateListenOnlyContent(string? chapTitleOverride = null)
     {
         if (_detail is null || ListenOnlyCover.Visibility != Visibility.Visible) return;
         string ch = chapTitleOverride ?? ResolveCurrentChapterTitle();
-        ListenOnlyTitle.Text = string.IsNullOrWhiteSpace(ch)
-            ? _detail.Summary.Title
-            : $"{_detail.Summary.Title} · {ch}";
+        string heading = string.IsNullOrWhiteSpace(ch) ? _detail.Summary.Title : ch;
+        ListenOnlyTitle.Text = heading;
+        ListenOnlyLyricsTitle.Text = heading;
+        ListenOnlyLyricsTitle.Visibility = string.IsNullOrWhiteSpace(heading) ? Visibility.Collapsed : Visibility.Visible;
 
         int idx = _speakingSentence >= 0 ? _speakingSentence : CurrentReadingSentence();
         if (_currentSentences.Count > 0 && idx >= 0 && idx < _currentSentences.Count)
@@ -625,7 +643,7 @@ public sealed partial class ReaderPaneView
         }
         else
         {
-            ListenOnlySentenceText.Text = string.IsNullOrWhiteSpace(ch) ? _detail.Summary.Title : ch;
+            ListenOnlySentenceText.Text = L10n.T("轻按下方播放开始听书");
             ListenOnlyPrevText.Visibility = Visibility.Collapsed;
             ListenOnlyNextText.Visibility = Visibility.Collapsed;
         }
@@ -1189,6 +1207,17 @@ public sealed partial class ReaderPaneView
         if (!_floatingListenCoverHot) return;
         _floatingListenCoverHot = false;
         OnFloatingPointerSignalChanged();
+    }
+
+    private void ListenOnlyCover_Tapped(object sender, TappedRoutedEventArgs e)
+    {
+        DependencyObject? src = e.OriginalSource as DependencyObject;
+        while (src is not null)
+        {
+            if (ReferenceEquals(src, ExitListenOnlyBtn)) return;
+            src = VisualTreeHelper.GetParent(src);
+        }
+        SetListenOnlyLyricsVisible(!_listenOnlyShowLyrics);
     }
 
     private void FloatProgressBtn_Click(object sender, RoutedEventArgs e)

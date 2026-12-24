@@ -51,6 +51,8 @@ public static class YYIcons
             "char-book" => ("M4.3,2 H12 A1.2,1.2 0 0,1 13.2,3.2 V12.8 A1.2,1.2 0 0,1 12,14 H4.3 A1.4,1.4 0 0,1 2.9,12.6 V3.4 A1.4,1.4 0 0,1 4.3,2 Z M2.9,11.8 H13.2 M5.3,4.2 H10.8 V9.6 H5.3 Z M6.6,5.8 H9.5 M8.05,4.9 V5.8 M6.8,7.3 H9.3 M8.05,7.3 V8.8", 16.0, false),
             // 5. headphones (朗读) — optically centered at (8,8)
             "headphones" => ("M2.8,9.8 V7.6 A5.2,5.2 0 0,1 13.2,7.6 V9.8 M2.9,9.2 H4.7 A0.8,0.8 0 0,1 5.5,10 V12.8 A0.8,0.8 0 0,1 4.7,13.6 H2.9 A0.8,0.8 0 0,1 2.1,12.8 V10 A0.8,0.8 0 0,1 2.9,9.2 Z M11.3,9.2 H13.1 A0.8,0.8 0 0,1 13.9,10 V12.8 A0.8,0.8 0 0,1 13.1,13.6 H11.3 A0.8,0.8 0 0,1 10.5,12.8 V10 A0.8,0.8 0 0,1 11.3,9.2 Z", 16.0, false),
+            // Thin-line 42x42 headset for Listen-Only cover (matches prototype headsetLg & Apple ListenOnlyHeadsetIcon)
+            "headset-lg" => ("M11,27 V19.6 A10,10 0 0,1 31,19.6 V27 M8,22.5 H13 V31.5 H8 Z M29,22.5 H34 V31.5 H29 Z", 42.0, false),
             // 6. text.bubble (书伴)
             "bubble-lines" => ("M3.5,2.8 H12.5 A1.6,1.6 0 0,1 14.1,4.4 V10.2 A1.6,1.6 0 0,1 12.5,11.8 H7 L4,14.1 V11.8 H3.5 A1.6,1.6 0 0,1 1.9,10.2 V4.4 A1.6,1.6 0 0,1 3.5,2.8 Z M5.2,6.1 H10.8 M5.2,8.6 H9.2", 16.0, false),
             // 7. arrow.triangle.2.circlepath (同步)
@@ -213,7 +215,7 @@ public static class YYIcons
         };
 
         double scale = size / viewBox;
-        double baseThickness = viewBox > 20 ? 1.75 : (name == "a-wen" ? 1.25 : 1.45);
+        double baseThickness = name == "headset-lg" ? 1.6 : (viewBox > 20 ? 1.75 : (name == "a-wen" ? 1.25 : 1.45));
         var geometry = ParseGeometry(data);
         if (Math.Abs(scale - 1.0) > 0.0001)
             geometry.Transform = new ScaleTransform { ScaleX = scale, ScaleY = scale };
