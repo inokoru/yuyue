@@ -1027,11 +1027,12 @@ public sealed partial class DesktopCaptionWindow
             var bar = new Border
             {
                 Width = 2.2,
-                Height = maxHeight * 0.4,
+                Height = maxHeight,
                 CornerRadius = new CornerRadius(1.1),
                 Background = new SolidColorBrush(accent),
                 VerticalAlignment = VerticalAlignment.Center,
             };
+            YYMotion.AnimateScaleY(bar, 0.35f, durationMs: 0, reduced: true, anchorY: 0.5f);
             _islandEqBars.Add(bar);
             panel.Children.Add(bar);
         }
@@ -1041,15 +1042,15 @@ public sealed partial class DesktopCaptionWindow
     private void UpdateIslandEqualizerBars()
     {
         if (_islandEqBars.Count == 0) return;
-        bool playing = _service.IsSessionActive && _service.IsPlaying;
-        double maxH = _islandExpanded ? 13.0 : 11.0;
+        bool reduced = YYMotion.IsReducedMotion();
+        bool playing = _service.IsSessionActive && _service.IsPlaying && !reduced;
         double[] rest = [0.28, 0.42, 0.32, 0.24];
         for (int i = 0; i < _islandEqBars.Count; i++)
         {
             double frac = !playing
                 ? rest[i % rest.Length]
                 : 0.28 + 0.72 * ((Math.Sin(_islandEqPhase * 0.65 + i * 1.45) + 1.0) * 0.5);
-            _islandEqBars[i].Height = Math.Max(2.5, maxH * frac);
+            YYMotion.AnimateScaleY(_islandEqBars[i], (float)Math.Clamp(frac, 0.22, 1.0), durationMs: YYDuration.QuickMs, reduced: reduced, anchorY: 0.5f);
         }
     }
 

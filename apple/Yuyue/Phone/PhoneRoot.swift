@@ -11,6 +11,7 @@ struct PhoneRoot: View {
     @AppStorage(BottomNavPrefs.shelfHiddenKey) private var rawHiddenShelfSubs = BottomNavPrefs.defaultHiddenShelfRaw
     @State private var tab: PhoneTab
     @State private var chrome = PhoneChrome()
+    @Namespace private var bookZoomNS
     @AppStorage("appearance.tint") private var tintID = YYTint.byDefault.id
     @AppStorage("general.reopenLast") private var reopenLast = true
     @AppStorage("phone.lastBook") private var lastBook = ""
@@ -80,6 +81,7 @@ struct PhoneRoot: View {
             }
         }
         .environment(chrome)
+        .environment(\.yyBookZoomNamespace, bookZoomNS)
         .onChange(of: cfg, initial: true) { _, currentCfg in
             let current = currentCfg.tabs
             let switcherNow = BottomNavPrefs.shelfHasSwitcher(currentCfg, hasCollections: !library.collections.isEmpty)
@@ -123,11 +125,7 @@ struct PhoneRoot: View {
         .tint(tint.accent)
         .preferredColorScheme(mode.scheme)
         .fullScreenCover(item: Binding(get: { library.presented.map(Presented.init) }, set: { library.presented = $0?.id })) { book in
-            ReaderScreen(library: library, bookID: book.id)
-                .id(book.id)
-                .presentationBackground(YYColor.bg)
-                .onAppear { lastBook = book.id }
-                .onDisappear { if library.presented == nil { lastBook = "" } }
+            readerCover(book: book)
         }
         .fullScreenCover(item: Binding(
             get: { library.podcastHub.requestedOpenIssueID.map(Presented.init) },
@@ -279,6 +277,25 @@ struct PhoneRoot: View {
     }
 
     private struct Presented: Identifiable { let id: String }
+
+    @ViewBuilder
+    private func readerCover(book: Presented) -> some View {
+        let screen = ReaderScreen(library: library, bookID: book.id)
+            .id(book.id)
+            .presentationBackground(YYColor.bg)
+            .onAppear { lastBook = book.id }
+            .onDisappear {
+                if library.presented == nil {
+                    lastBook = ""
+                    chrome.zoomSourceID = nil
+                }
+            }
+        if #available(iOS 18.0, *), !YYMotion.reduce, let sourceID = chrome.zoomSourceID {
+            screen.navigationTransition(.zoom(sourceID: sourceID, in: bookZoomNS))
+        } else {
+            screen
+        }
+    }
 
     @ViewBuilder private func tabContent(_ item: PhoneTab) -> some View {
         switch item {
@@ -741,22 +758,23 @@ struct NowPlayingBar: View {
         .modifier(NowPlayingCapsuleGlass(eink: eink))
         .frame(maxWidth: 372)
         .offset(x: swipeX)
-        .opacity(max(0.45, 1.0 - Double(swipeX) / 220.0))
+        .opacity(max(0.45, 1.0 - Double(max(0, swipeX)) / 220.0))
         .gesture(
-            DragGesture(minimumDistance: 16, coordinateSpace: .local)
+            DragGesture(minimumDistance: 12, coordinateSpace: .local)
                 .onChanged { value in
-                    guard value.translation.width > 0,
-                          abs(value.translation.width) > abs(value.translation.height) else { return }
-                    swipeX = value.translation.width * 0.72
+                    guard abs(value.translation.width) > abs(value.translation.height) else { return }
+                    let dx = value.translation.width
+                    swipeX = dx < 0 ? dx * 0.16 : dx
                 }
                 .onEnded { value in
-                    if value.translation.width > 56 {
+                    let projected = value.predictedEndTranslation.width
+                    if value.translation.width > 56 || projected > 110 {
                         withAnimation(YYMotion.standard) {
                             swipeX = 0
                             collapsed = true
                         }
                     } else {
-                        withAnimation(YYMotion.quick) { swipeX = 0 }
+                        withAnimation(YYMotion.tactile ?? YYMotion.quick) { swipeX = 0 }
                     }
                 }
         )

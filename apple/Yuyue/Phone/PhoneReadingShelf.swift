@@ -280,7 +280,7 @@ private struct ReadingMark: View {
                 Image(systemName: symbol)
                     .font(.system(size: 19, weight: .light))
                     .foregroundStyle(symbol == "icloud.and.arrow.down" ? YYColor.t2 : PlaceMark.ink)
-                    .symbolEffect(.variableColor.iterative, options: .repeating, isActive: symbol == "waveform")
+                    .symbolEffect(.variableColor.iterative, options: .repeating, isActive: symbol == "waveform" && !YYMotion.reduce && !EInk.on)
             }
         }
         .frame(width: 34, height: 34)

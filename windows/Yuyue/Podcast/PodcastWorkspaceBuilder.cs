@@ -315,10 +315,10 @@ public sealed partial class PodcastWorkspaceBuilder : IDisposable
         _ttsWordTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(75) };
         _ttsWordTimer.Tick += OnTtsWordTick;
 
-        _eqPulseTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(480) };
+        _eqPulseTimer = new DispatcherTimer { Interval = System.TimeSpan.FromMilliseconds(360) };
         _eqPulseTimer.Tick += (_, _) =>
         {
-            if (_disposed || !_playing || _liveEqBarSets.Count == 0)
+            if (_disposed || !_playing || _liveEqBarSets.Count == 0 || YYMotion.IsReducedMotion())
             {
                 _eqPulseTimer.Stop();
                 return;
@@ -327,9 +327,9 @@ public sealed partial class PodcastWorkspaceBuilder : IDisposable
             foreach (var bars in _liveEqBarSets)
             {
                 if (bars.Length < 3) continue;
-                bars[0].Height = _eqPulseToggle ? 9 : 4;
-                bars[1].Height = _eqPulseToggle ? 5 : 10;
-                bars[2].Height = _eqPulseToggle ? 8 : 3.5;
+                YYMotion.AnimateScaleY(bars[0], _eqPulseToggle ? 0.90f : 0.40f, YYDuration.StandardMs, reduced: false, anchorY: 1.0f);
+                YYMotion.AnimateScaleY(bars[1], _eqPulseToggle ? 0.50f : 1.00f, YYDuration.StandardMs, reduced: false, anchorY: 1.0f);
+                YYMotion.AnimateScaleY(bars[2], _eqPulseToggle ? 0.80f : 0.35f, YYDuration.StandardMs, reduced: false, anchorY: 1.0f);
             }
         };
     }
@@ -3307,18 +3307,19 @@ public sealed partial class PodcastWorkspaceBuilder : IDisposable
             VerticalAlignment = VerticalAlignment.Center,
             HorizontalAlignment = HorizontalAlignment.Center,
         };
-        double[] initialHeights = [_eqPulseToggle ? 9 : 4, _eqPulseToggle ? 5 : 10, _eqPulseToggle ? 8 : 3.5];
+        float[] initialScales = [_eqPulseToggle ? 0.90f : 0.40f, _eqPulseToggle ? 0.50f : 1.00f, _eqPulseToggle ? 0.80f : 0.35f];
         var bars = new Border[3];
         for (int i = 0; i < 3; i++)
         {
             bars[i] = new Border
             {
                 Width = 2,
-                Height = initialHeights[i],
+                Height = 10,
                 CornerRadius = new CornerRadius(1),
                 Background = ThemeHelper.Brush(accent),
                 VerticalAlignment = VerticalAlignment.Bottom,
             };
+            YYMotion.AnimateScaleY(bars[i], initialScales[i], durationMs: 0, reduced: true, anchorY: 1.0f);
             sp.Children.Add(bars[i]);
         }
         _liveEqBarSets.Add(bars);

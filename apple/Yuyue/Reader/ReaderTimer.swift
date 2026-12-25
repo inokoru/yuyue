@@ -758,7 +758,7 @@ struct ReaderTimerView: View {
                                 .fixedSize()
                                 .help(String(localized: "重新计时"))
                                 .accessibilityLabel(Text("重新计时"))
-                                .transition(.opacity.combined(with: .scale(scale: 0.85)))
+                                .transition(YYMotion.popoverTransition(anchor: .center))
                             }
                         }
                         .frame(minHeight: 18)
@@ -1038,18 +1038,20 @@ struct RestReminderBanner: View {
         .padding(.vertical, 12)
         .frame(maxWidth: 396)
         .yyGlass(RoundedRectangle(cornerRadius: 16, style: .continuous), fill: paper.glass, line: paper.line, shadow: paper.isDark ? 0.42 : 0.12, liquid: !paper.isEink)
-        .offset(y: dragY)
+        .offset(y: YYMotion.reduce ? 0 : dragY)
         .gesture(
             DragGesture(minimumDistance: 6)
                 .onChanged { value in
+                    guard !YYMotion.reduce else { return }
                     let dy = value.translation.height
                     dragY = dy > 0 ? (dy * 18) / (18 + dy) : dy
                 }
                 .onEnded { value in
-                    if value.translation.height < -28 {
+                    if value.translation.height < -28 || value.predictedEndTranslation.height < -72 {
                         onAcknowledge()
+                    } else {
+                        withAnimation(YYMotion.tactile ?? YYMotion.quick) { dragY = 0 }
                     }
-                    withAnimation(YYMotion.quick) { dragY = 0 }
                 }
         )
         .accessibilityElement(children: .contain)

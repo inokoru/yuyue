@@ -366,8 +366,10 @@ object YYPapers {
 
 /** 动效 durations in milliseconds; the animation specs themselves are YYMotion (Motion.kt). */
 object YYDuration {
+    const val Press = 80
     const val Quick = 140
-    const val Standard = 240
-    const val Layout = 350
+    const val Popover = 160
+    const val Standard = 220
+    const val Layout = 280
     const val Exit = 120
 }

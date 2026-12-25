@@ -116,6 +116,7 @@ public sealed class FluentSettingsExpander : UserControl
         hGrid.Children.Add(_chevronHost);
         _headerBar.Child = hGrid;
 
+        bool headerPressed = false;
         _headerBar.PointerEntered += (_, _) =>
         {
             _headerBar.Background = ThemeHelper.Brush(_dark
@@ -124,16 +125,25 @@ public sealed class FluentSettingsExpander : UserControl
         };
         _headerBar.PointerExited += (_, _) =>
         {
+            headerPressed = false;
             _headerBar.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         };
         _headerBar.PointerPressed += (_, e) =>
         {
             if (e.GetCurrentPoint(_headerBar).Properties.IsLeftButtonPressed)
             {
-                IsExpanded = !IsExpanded;
+                headerPressed = true;
                 e.Handled = true;
             }
         };
+        _headerBar.PointerReleased += (_, e) =>
+        {
+            if (!headerPressed) return;
+            headerPressed = false;
+            IsExpanded = !IsExpanded;
+            e.Handled = true;
+        };
+        _headerBar.PointerCaptureLost += (_, _) => headerPressed = false;
 
         _itemsHost = new StackPanel
         {

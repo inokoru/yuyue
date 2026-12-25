@@ -670,7 +670,7 @@ export function renderCaption(
     const activeRowHtml = (alignRight: boolean) => `
       <div class="cap-col ${alignRight ? 'cap-items-end cap-tr' : 'cap-items-start cap-tl'}">
         <div class="cap-full cap-wrap" style="font-family:${fontStack}; font-size:${scaleFs}px; ${effWtCss} letter-spacing:${tracking}; line-height:1.4;">${activeSpans}</div>
-        ${anim.beam !== false ? `<div class="cap-oh" style="margin-top:6px; height:1.5px; width:192px; max-width:65%; border-radius:99px; background:${opt.hairline};"><div data-role="st-beam" style="height:100%; width:45%; border-radius:99px; background:linear-gradient(90deg, transparent 0%, ${opt.accentGlow(0.75)} 70%, ${opt.accent} 100%); box-shadow:0 0 10px ${opt.accentGlow(0.85)};"></div></div>` : ''}
+        ${anim.beam !== false ? `<div class="cap-oh" style="margin-top:6px; height:1.5px; width:192px; max-width:65%; border-radius:99px; background:${opt.hairline};"><div data-role="st-beam" style="height:100%; width:100%; transform-origin:0 50%; transform:scaleX(0.45); border-radius:99px; background:linear-gradient(90deg, transparent 0%, ${opt.accentGlow(0.75)} 70%, ${opt.accent} 100%); box-shadow:0 0 10px ${opt.accentGlow(0.85)};"></div></div>` : ''}
       </div>`;
 
     const standbyInkCss = anim.softStandby !== false
@@ -698,7 +698,7 @@ export function renderCaption(
     const words = readTokenNodes(host, '.stag-ch');
     const beam = qRole('st-beam');
     return (p: number) => {
-      if (beam) beam.style.width = `${Math.max(6, p * 100).toFixed(1)}%`;
+      if (beam) beam.style.transform = `scaleX(${Math.max(0.06, Math.min(1, p)).toFixed(3)})`;
       for (const w of words) {
         if (p >= w.s && p <= w.e) {
           w.el.style.color = opt.accent;
@@ -730,7 +730,8 @@ export function renderCaption(
       <div class="cap-rel cap-full" style="${padStd}">
         <div class="cap-rel cap-z10 cap-row cap-items-stretch ${animCls}" style="gap:${isPreview ? 10 : 14}px;">
           <div class="cap-rel cap-shrink-0" style="width:2px; border-radius:99px; margin:4px 0; background:${opt.hairline};">
-            <div data-role="q-thread" class="cap-rel" style="width:100%; height:40%; border-radius:99px; background:linear-gradient(180deg, transparent 0%, ${opt.accentGlow(0.75)} 70%, ${opt.accent} 100%);">
+            <div data-role="q-thread" class="cap-abs" style="inset:0; transform-origin:50% 0; transform:scaleY(0.4); border-radius:99px; background:linear-gradient(180deg, transparent 0%, ${opt.accentGlow(0.75)} 70%, ${opt.accent} 100%);"></div>
+            <div data-role="q-thread-tip" class="cap-abs cap-pe-none" style="inset:0; transform:translate3d(0, -60%, 0);">
               <span class="cap-abs" style="bottom:-2.5px; left:-1.5px; width:5px; height:5px; border-radius:99px; background:${opt.accent}; box-shadow:0 0 8px ${opt.accentGlow(0.95)};"></span>
             </div>
           </div>
@@ -743,8 +744,11 @@ export function renderCaption(
       </div>`;
     const words = readTokenNodes(host, '.q-ch');
     const qth = qRole('q-thread');
+    const qtip = qRole('q-thread-tip');
     return (p: number) => {
-      if (qth) qth.style.height = `${Math.max(8, p * 100).toFixed(1)}%`;
+      const ratio = Math.max(0.08, Math.min(1, p));
+      if (qth) qth.style.transform = `scaleY(${ratio.toFixed(3)})`;
+      if (qtip) qtip.style.transform = `translate3d(0, ${((ratio - 1) * 100).toFixed(1)}%, 0)`;
       for (const w of words) {
         if (p >= w.s && p <= w.e) {
           w.el.style.color = opt.accent;
@@ -820,7 +824,7 @@ export function renderCaption(
         <div class="cap-rel cap-z10 ${animCls}">
           ${anim.stamp !== false && (headerLeft || line.timeLabel) ? `<div class="cap-row cap-items-center cap-justify-between cap-mono" style="margin-bottom:6px; font-size:12px; color:${opt.inkSub}; opacity:${subOpCss};"><span>[ ${esc(headerLeft || brandFallback)} ]</span><span>${esc(line.timeLabel || '')}</span></div>` : ''}
           <div style="font-family:${fontStack}; font-size:${scaleFs}px; ${effWtCss} letter-spacing:${tracking}; line-height:1.55; color:${opt.inkMain}; min-height:1.6em;">
-            <span data-role="tw-typed"></span><span class="tw-caret" style="background:${opt.accent}; box-shadow:0 0 8px ${opt.accentGlow(0.85)};"></span>
+            <span data-role="tw-typed"></span><span class="tw-caret ${playing ? 'playing' : ''}" style="background:${opt.accent}; box-shadow:0 0 8px ${opt.accentGlow(0.85)};"></span>
           </div>
           ${subText ? `<div class="cap-trunc cap-mono" style="margin-top:6px; font-size:12px; color:${opt.inkSub}; opacity:0.50;">› ${esc(subText)}</div>` : ''}
         </div>
@@ -945,7 +949,7 @@ export function renderCaption(
       <div class="cap-rel cap-full" style="${padStd}">
         <div class="cap-rel cap-z10 ${animCls}">
           ${anim.indexTag !== false ? `<div class="cap-row cap-items-center cap-mono" style="margin-bottom:4px; gap:10px; font-size:12px; color:${opt.inkSub}; opacity:${subOpCss};"><span style="color:${opt.accent}; font-weight:600;">${esc(seqStr)}</span><span style="width:24px; height:1px; background:${opt.hairline};"></span><span>${esc(line.bookTitle || '')}</span></div>` : ''}
-          <div class="cap-wrap" style="font-family:${fontStack}; font-size:${scaleFs}px; letter-spacing:${tracking}; line-height:1.45;">${spans}</div>
+          <div class="cap-wrap" style="font-family:${fontStack}; font-size:${scaleFs}px; font-weight:600; letter-spacing:${tracking}; line-height:1.45;">${spans}</div>
           ${subText ? `<div class="cap-trunc" style="margin-top:6px; font-family:${fontStack}; font-size:${subSize}px; font-weight:300; color:${opt.inkSub}; opacity:${subOpCss};">${esc(subText)}</div>` : ''}
         </div>
       </div>`;
@@ -953,19 +957,16 @@ export function renderCaption(
     return (p: number) => {
       for (const w of chs) {
         if (p >= w.s && p <= w.e) {
-          w.el.style.fontWeight = '800';
           w.el.style.color = opt.adaptLight ? '#0f172a' : '#ffffff';
           w.el.style.opacity = '1';
           w.el.style.transform = 'scale(1.06)';
         } else if (p > w.e) {
-          w.el.style.fontWeight = '700';
           w.el.style.color = opt.inkMain;
-          w.el.style.opacity = '0.94';
+          w.el.style.opacity = '0.92';
           w.el.style.transform = 'scale(1)';
         } else {
-          w.el.style.fontWeight = '200';
           w.el.style.color = opt.inkSub;
-          w.el.style.opacity = opt.dimOp;
+          w.el.style.opacity = String(Math.min(0.45, parseFloat(opt.dimOp) || 0.38));
           w.el.style.transform = 'scale(0.97)';
         }
       }
@@ -1037,23 +1038,37 @@ export function renderCaption(
         </div>
       </div>`;
     const chs = readTokenNodes(host, '.fog-ch');
+    const reduceFog =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     return (p: number) => {
       for (const w of chs) {
         if (p >= w.s && p <= w.e) {
           w.el.style.color = opt.adaptLight ? '#0f172a' : '#ffffff';
           w.el.style.opacity = '1';
-          w.el.style.filter = 'none';
+          if (w.el.dataset.blur !== '0') {
+            w.el.dataset.blur = '0';
+            w.el.style.filter = 'none';
+          }
           w.el.style.textShadow = opt.adaptLight ? 'none' : '0 0 14px rgba(255,255,255,0.4)';
         } else if (p > w.e) {
           w.el.style.color = opt.inkMain;
           w.el.style.opacity = '0.92';
-          w.el.style.filter = 'none';
+          if (w.el.dataset.blur !== '0') {
+            w.el.dataset.blur = '0';
+            w.el.style.filter = 'none';
+          }
           w.el.style.textShadow = 'none';
         } else {
           const ahead = Math.min(1, (w.s - p) * 3.5);
           w.el.style.color = opt.inkSub;
           w.el.style.opacity = (0.48 - ahead * 0.2).toFixed(2);
-          w.el.style.filter = `blur(${(0.8 + ahead * maxFog).toFixed(1)}px)`;
+          const nextBlur = reduceFog ? '0' : (Math.round((0.8 + ahead * maxFog) * 2) / 2).toFixed(1);
+          if (w.el.dataset.blur !== nextBlur) {
+            w.el.dataset.blur = nextBlur;
+            w.el.style.filter = nextBlur === '0' ? 'none' : `blur(${nextBlur}px)`;
+          }
           w.el.style.textShadow = 'none';
         }
       }
@@ -1105,14 +1120,14 @@ export function renderCaption(
       <div class="cap-rel cap-full" style="${padStd}">
         <div class="cap-rel cap-z10 ${animCls}">
           <div class="cap-tc cap-wrap" style="font-family:${fontStack}; font-size:${scaleFs}px; ${effWtCss} letter-spacing:${tracking}; line-height:1.42;">${spans}</div>
-          ${anim.progressThread !== false ? `<div class="cap-oh" style="margin:8px 0 0; max-width:72%; height:1.5px; border-radius:99px; background:${opt.hairline};"><div data-role="ink-thread" style="height:100%; width:40%; border-radius:99px; background:linear-gradient(90deg, transparent 0%, ${opt.accentGlow(0.65)} 65%, ${opt.accent} 100%); box-shadow:0 0 10px ${opt.accentGlow(0.8)};"></div></div>` : ''}
+          ${anim.progressThread !== false ? `<div class="cap-oh" style="margin:8px 0 0; max-width:72%; height:1.5px; border-radius:99px; background:${opt.hairline};"><div data-role="ink-thread" style="height:100%; width:100%; transform-origin:0 50%; transform:scaleX(0.4); border-radius:99px; background:linear-gradient(90deg, transparent 0%, ${opt.accentGlow(0.65)} 65%, ${opt.accent} 100%); box-shadow:0 0 10px ${opt.accentGlow(0.8)};"></div></div>` : ''}
           ${subText ? `<div class="cap-tc cap-trunc" style="margin-top:6px; padding:1px 0; line-height:1.42; font-family:${fontStack}; font-size:${subSize}px; color:transparent; text-shadow:0 0 1.3px ${opt.inkSub}; opacity:${subOpCss};">${esc(subText)}</div>` : ''}
         </div>
       </div>`;
     const words = readTokenNodes(host, '.ink-ch');
     const thread = qRole('ink-thread');
     return (p: number) => {
-      if (thread) thread.style.width = `${Math.max(4, p * 100).toFixed(1)}%`;
+      if (thread) thread.style.transform = `scaleX(${Math.max(0.04, Math.min(1, p)).toFixed(3)})`;
       for (const w of words) {
         if (p >= w.s && p <= w.e) {
           w.el.style.color = opt.accent;
@@ -1249,7 +1264,7 @@ export function renderCaption(
             <div class="cap-col ${item.right ? 'cap-items-end' : 'cap-items-start'}" style="max-width:${isPreview ? '84%' : '78%'};">
               <div class="cap-row cap-items-center" style="gap:6px; margin-bottom:4px; padding:0 4px; font-size:${isPreview ? 11 : 12}px; color:${opt.inkMain};"><span style="font-weight:500;">${esc(item.spk)}</span>${eq}</div>
               <div class="cap-rel cap-oh" style="padding:${isPreview ? '7px 11px' : '9px 13px'}; background:${item.act ? tn.bgAct : tn.bgDim}; color:${tn.txt}; border:1px solid ${tn.bdr}; border-radius:${item.right ? '16px 16px 5px 16px' : '16px 16px 16px 5px'}; font-family:${fontStack}; font-size:${scaleFs}px; line-height:1.45;">
-                ${item.act && anim.shimmer !== false ? `<div class="stage-sheen" style="background:linear-gradient(105deg,transparent 0%,${tn.sheen} 48%,transparent 100%);"></div>` : ''}
+                ${item.act && anim.shimmer !== false ? `<div class="stage-sheen ${playing ? 'playing' : ''}" style="background:linear-gradient(105deg,transparent 0%,${tn.sheen} 48%,transparent 100%);"></div>` : ''}
                 <div class="cap-rel cap-z10" ${item.act ? 'data-role="stage-live-txt"' : ''}>${esc(item.txt)}</div>
               </div>
             </div>
@@ -1289,7 +1304,7 @@ export function renderCaption(
 
   host.innerHTML = `
     <div class="cap-rel cap-full cap-hfull cap-col cap-items-center cap-justify-between" style="padding:${isLeftDock ? '8px 4px 6px 16px' : '8px 16px 6px 4px'};">
-      ${anim.progressThread !== false ? `<div class="cap-abs cap-z10" style="top:8px; bottom:8px; ${isLeftDock ? 'left:2px;' : 'right:2px;'} width:1.5px; border-radius:99px; background:${opt.hairline};"><div data-role="v-thread" class="cap-rel" style="width:100%; height:40%; border-radius:99px; background:linear-gradient(180deg, transparent 0%, ${opt.accentGlow(0.7)} 75%, ${opt.accent} 100%);"><span class="cap-abs" style="bottom:-2.5px; left:-1.75px; width:5px; height:5px; border-radius:99px; background:${opt.accent}; box-shadow:0 0 8px ${opt.accentGlow(0.95)};"></span></div></div>` : ''}
+      ${anim.progressThread !== false ? `<div class="cap-abs cap-z10" style="top:8px; bottom:8px; ${isLeftDock ? 'left:2px;' : 'right:2px;'} width:1.5px; border-radius:99px; background:${opt.hairline};"><div data-role="v-thread" class="cap-abs" style="inset:0; transform-origin:50% 0; transform:scaleY(0.4); border-radius:99px; background:linear-gradient(180deg, transparent 0%, ${opt.accentGlow(0.7)} 75%, ${opt.accent} 100%);"></div><div data-role="v-thread-tip" class="cap-abs cap-pe-none" style="inset:0; transform:translate3d(0, -60%, 0);"><span class="cap-abs" style="bottom:-2.5px; left:-1.75px; width:5px; height:5px; border-radius:99px; background:${opt.accent}; box-shadow:0 0 8px ${opt.accentGlow(0.95)};"></span></div></div>` : ''}
       <div class="cap-rel cap-z10 cap-flex-1 cap-row cap-items-start cap-justify-center cap-oh ${animCls}" style="gap:${isPreview ? 10 : 12}px;">
         ${vSub ? `<div class="v-text v-sub-col cap-oh" style="font-size:${isPreview ? 11 : 11.5}px; max-height:100%; padding-top:4px; font-family:${fontStack}; color:${opt.inkSub}; letter-spacing:0.12em; opacity:${subOpCss};">${esc(vSub)}</div>` : ''}
         <div class="v-text v-main-col cap-oh" style="max-height:100%; font-family:${fontStack}; font-size:${scaleFs}px; ${effWtCss} letter-spacing:${tracking}; line-height:1.56;">${vSpans}</div>
@@ -1299,8 +1314,11 @@ export function renderCaption(
 
   const vchs = readTokenNodes(host, '.v-ch');
   const vth = qRole('v-thread');
+  const vtip = qRole('v-thread-tip');
   return (p: number) => {
-    if (vth) vth.style.height = `${Math.max(6, p * 100).toFixed(1)}%`;
+    const ratio = Math.max(0.06, Math.min(1, p));
+    if (vth) vth.style.transform = `scaleY(${ratio.toFixed(3)})`;
+    if (vtip) vtip.style.transform = `translate3d(0, ${((ratio - 1) * 100).toFixed(1)}%, 0)`;
     for (const w of vchs) {
       if (p >= w.s && p <= w.e) {
         w.el.style.color = opt.accent;

@@ -59,6 +59,7 @@ import app.yuyue.design.Icons
 import app.yuyue.design.YYSheetDragHandle
 import app.yuyue.design.YY
 import app.yuyue.design.YYMotion
+import app.yuyue.design.pressable
 import app.yuyue.library.Library
 import app.yuyue.library.author
 import app.yuyue.reader.ReaderModel
@@ -185,7 +186,11 @@ fun ReviewSheet(review: Review, library: Library, open: (ReviewItem) -> Unit, on
             Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 for (i in review.items.indices) Box(Modifier.weight(1f).height(3.dp).background(if (i < review.index) YY.c.t1 else YY.c.line, CircleShape))
             }
-            AnimatedContent(review.current, transitionSpec = { (slideInHorizontally(YYMotion.standard()) { it / 3 } + fadeIn(YYMotion.standard())) togetherWith fadeOut(YYMotion.exit()) }, label = "card", modifier = Modifier.weight(1f).padding(top = 22.dp)) { item ->
+            val reduceReview = YYMotion.isReduceMotion()
+            AnimatedContent(review.current, transitionSpec = {
+                if (reduceReview) fadeIn(YYMotion.quick()) togetherWith fadeOut(YYMotion.exit())
+                else (slideInHorizontally(YYMotion.navSpring()) { it / 3 } + fadeIn(YYMotion.standard())) togetherWith fadeOut(YYMotion.exit())
+            }, label = "card", modifier = Modifier.weight(1f).padding(top = 22.dp)) { item ->
                 Stack(Modifier.fillMaxSize(), under = 12f) {
                     if (item != null) Card(item, library, open) else Summary(review, library, only)
                 }
@@ -221,7 +226,7 @@ private fun Pill(title: String, icon: androidx.compose.ui.graphics.vector.ImageV
             .clip(shape)
             .background(bp.dryFill, shape)
             .border(if (main) bp.mainBorderDp.dp else 1.dp, if (main) bp.stroke else bp.neutralStroke, shape)
-            .clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp),
+            .pressable(label = title, scale = 0.97f, onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
     ) {
         val color = if (main) bp.ink else YY.c.t1

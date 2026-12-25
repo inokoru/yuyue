@@ -497,16 +497,32 @@ enum YYMotion {
         #endif
     }
 
-    /// Hover, press, an icon changing, a tick.
-    static var quick: Animation { EInk.on ? .linear(duration: 0) : .easeOut(duration: reduce ? 0.1 : YYDuration.quick) }
+    /// Press-down feedback (80ms strong ease-out).
+    static var press: Animation { EInk.on ? .linear(duration: 0) : .timingCurve(0.23, 1, 0.32, 1, duration: reduce ? 0.05 : YYDuration.press) }
+    /// Hover, release, icon change, compact state update (140ms strong ease-out).
+    static var quick: Animation { EInk.on ? .linear(duration: 0) : .timingCurve(0.23, 1, 0.32, 1, duration: reduce ? 0.1 : YYDuration.quick) }
+    /// Trigger-anchored popovers, menus, floating cards (160ms strong ease-out).
+    static var popover: Animation { EInk.on ? .linear(duration: 0) : (reduce ? .easeOut(duration: 0.1) : .timingCurve(0.23, 1, 0.32, 1, duration: YYDuration.popover)) }
     /// A card or panel coming and going, a colour, a progress line, a number.
-    static var standard: Animation { EInk.on ? .linear(duration: 0) : (reduce ? .easeOut(duration: 0.15) : .spring(duration: YYDuration.standard, bounce: 0)) }
-    /// Things moving to a new place: re-sorting, the sidebar's selection, opening and closing.
+    static var standard: Animation { EInk.on ? .linear(duration: 0) : (reduce ? .easeOut(duration: 0.14) : .spring(duration: YYDuration.standard, bounce: 0)) }
+    /// Things moving to a new place: re-sorting, the sidebar's selection, opening and closing (<= 280ms).
     /// Nil with 减弱动态效果 or 墨水屏: they're simply there.
     static var layout: Animation? { reduce ? nil : .spring(duration: YYDuration.layout, bounce: 0) }
-    /// Going away, a little quicker than coming.
+    /// Tactile spring for gesture snap-back and momentum rebound (never used on non-gesture opens).
+    static var tactile: Animation? { reduce ? nil : .spring(duration: 0.24, bounce: 0.12) }
+    /// Going away, a little quicker than coming (120ms strong ease-out).
     static var exit: Animation {
         EInk.on ? .linear(duration: 0) : (reduce ? .easeOut(duration: 0.08) : .timingCurve(0.23, 1, 0.32, 1, duration: YYDuration.exit))
+    }
+
+    /// Trigger-anchored popover transition: opacity + subtle scale from anchor (opacity-only under reduce motion).
+    static func popoverTransition(anchor: UnitPoint) -> AnyTransition {
+        reduce ? .opacity : .opacity.combined(with: .scale(scale: 0.94, anchor: anchor))
+    }
+
+    /// Edge slide transition: move + opacity, degrading to opacity-only under reduce motion.
+    static func slideTransition(edge: Edge) -> AnyTransition {
+        reduce ? .opacity : .move(edge: edge).combined(with: .opacity)
     }
 
     /// Content that changes in place (another 侧栏 page): fades in a few points lower.
@@ -539,7 +555,7 @@ struct YYToastMotion<Value: Equatable>: ViewModifier {
     let value: Value
 
     func body(content: Content) -> some View {
-        content.animation(YYMotion.reduce ? .easeOut(duration: 0.2) : .spring(duration: 0.4, bounce: 0), value: value)
+        content.animation(YYMotion.reduce ? .easeOut(duration: 0.15) : .spring(duration: YYDuration.layout, bounce: 0), value: value)
     }
 }
 
@@ -567,14 +583,30 @@ private struct YYLift: ViewModifier {
     }
 }
 
-/// A plain button that gives a little when pressed: down to 0.98, back as it's let go.
+/// A plain button that gives a little when pressed: crisp 80ms down, 140ms ease-out release.
 struct YYPressStyle: ButtonStyle {
     var scale: CGFloat = 0.98
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .contentShape(.rect)
             .scaleEffect(configuration.isPressed && !YYMotion.reduce ? scale : 1)
-            .animation(.easeOut(duration: configuration.isPressed ? 0.08 : YYDuration.quick), value: configuration.isPressed)
+            .animation(configuration.isPressed ? YYMotion.press : YYMotion.quick, value: configuration.isPressed)
+    }
+}
+
+/// Tactile press highlight for list / settings rows: instant highlight on touch-down, smooth fade on lift.
+struct YYRowPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .contentShape(.rect)
+            .background {
+                if configuration.isPressed {
+                    RoundedRectangle(cornerRadius: YYUI.s(8), style: .continuous)
+                        .fill(YYColor.inset)
+                        .padding(.horizontal, -YYUI.s(6))
+                }
+            }
+            .animation(configuration.isPressed ? nil : YYMotion.quick, value: configuration.isPressed)
     }
 }
 
@@ -3461,8 +3493,12 @@ private final class YYPaperDropdownPanelController {
         p.orderFront(nil)
 
         DispatchQueue.main.async {
-            withAnimation(.timingCurve(0.23, 1, 0.32, 1, duration: 0.16)) {
+            if YYMotion.reduce {
                 state.shown = true
+            } else {
+                withAnimation(YYMotion.popover) {
+                    state.shown = true
+                }
             }
         }
 
@@ -3887,8 +3923,12 @@ private final class YYSpeedPopoverController {
         p.orderFront(nil)
 
         DispatchQueue.main.async {
-            withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.18)) {
+            if YYMotion.reduce {
                 state.shown = true
+            } else {
+                withAnimation(YYMotion.popover) {
+                    state.shown = true
+                }
             }
         }
 
@@ -3985,9 +4025,24 @@ private final class YYSpeedPopoverController {
         if let closeObserver { NotificationCenter.default.removeObserver(closeObserver) }
         closeObserver = nil
         if let panel {
-            parentWindow?.removeChildWindow(panel)
-            panel.orderOut(nil)
+            let parent = parentWindow
+            let closingState = state
+            self.panel = nil
+            self.state = nil
+            self.parentWindow = nil
+            self.anchorView = nil
             lastDismissedAt = ProcessInfo.processInfo.systemUptime
+            if let closingState, !YYMotion.reduce {
+                withAnimation(YYMotion.exit) { closingState.shown = false }
+                DispatchQueue.main.asyncAfter(deadline: .now() + YYDuration.exit) {
+                    parent?.removeChildWindow(panel)
+                    panel.orderOut(nil)
+                }
+            } else {
+                parent?.removeChildWindow(panel)
+                panel.orderOut(nil)
+            }
+            return
         }
         panel = nil
         state = nil

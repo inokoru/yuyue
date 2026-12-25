@@ -141,6 +141,7 @@ public sealed class FluentSettingsCard : UserControl
 
         if (onClick is not null)
         {
+            bool pressed = false;
             _shell.PointerEntered += (_, _) =>
             {
                 _shell.Background = ThemeHelper.Brush(_dark
@@ -149,6 +150,11 @@ public sealed class FluentSettingsCard : UserControl
             };
             _shell.PointerExited += (_, _) =>
             {
+                if (pressed)
+                {
+                    pressed = false;
+                    YYMotion.AnimatePressScale(_shell, pressed: false, reduced: YYMotion.IsReducedMotion(), pressedScale: 0.99f);
+                }
                 _shell.Background = ThemeHelper.Brush(_dark
                     ? Windows.UI.Color.FromArgb(255, 36, 34, 32)
                     : Windows.UI.Color.FromArgb(255, 255, 255, 255));
@@ -157,9 +163,24 @@ public sealed class FluentSettingsCard : UserControl
             {
                 if (e.GetCurrentPoint(_shell).Properties.IsLeftButtonPressed)
                 {
-                    _onClick?.Invoke();
+                    pressed = true;
+                    YYMotion.AnimatePressScale(_shell, pressed: true, reduced: YYMotion.IsReducedMotion(), pressedScale: 0.99f);
                     e.Handled = true;
                 }
+            };
+            _shell.PointerReleased += (_, e) =>
+            {
+                if (!pressed) return;
+                pressed = false;
+                YYMotion.AnimatePressScale(_shell, pressed: false, reduced: YYMotion.IsReducedMotion(), pressedScale: 0.99f);
+                _onClick?.Invoke();
+                e.Handled = true;
+            };
+            _shell.PointerCaptureLost += (_, _) =>
+            {
+                if (!pressed) return;
+                pressed = false;
+                YYMotion.AnimatePressScale(_shell, pressed: false, reduced: YYMotion.IsReducedMotion(), pressedScale: 0.99f);
             };
         }
     }

@@ -168,7 +168,7 @@ internal fun AppIconCard() {
                     }
                 }
 
-                AnimatedVisibility(visible = iconError, enter = fadeIn(), exit = fadeOut()) {
+                AnimatedVisibility(visible = iconError, enter = fadeIn(app.yuyue.design.YYMotion.quick()), exit = fadeOut(app.yuyue.design.YYMotion.exit())) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(YY.s(5)),

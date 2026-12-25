@@ -208,6 +208,7 @@ html[data-yy-mode="scrolled"][data-yy-continuous] body {
   height: var(--yy-ph, 100vh);
   border: 0;
   opacity: 0;
+  transition: opacity var(--yy-motion-quick) var(--yy-ease-out);
 }
 .yy-continuous-preview iframe[data-yy-shown="1"] {
   opacity: 1;
@@ -815,10 +816,12 @@ html[data-yy-ink-style="focus"] ::highlight(yy-word) {
   background-color: transparent;
 }
 
-/* 聚光专注 (focus): gently dim surrounding sentences; transition only the active sentence to avoid thousands of simultaneous GPU layers. */
+/* 聚光专注 (focus): gently dim surrounding sentences; transition active + outgoing sentence symmetrically without creating thousands of GPU layers. */
 html[data-yy-ink-style="focus"]:not([data-yy-motion="reduced"]) #yy-content .s.yy-ink,
-html[data-yy-ink-style="focus"]:not([data-yy-motion="reduced"]) #yy-content yy-tr.yy-tr-ink {
-  transition: opacity 180ms ease;
+html[data-yy-ink-style="focus"]:not([data-yy-motion="reduced"]) #yy-content .s.yy-ink-prev,
+html[data-yy-ink-style="focus"]:not([data-yy-motion="reduced"]) #yy-content yy-tr.yy-tr-ink,
+html[data-yy-ink-style="focus"]:not([data-yy-motion="reduced"]) #yy-content yy-tr.yy-ink-prev {
+  transition: opacity 180ms var(--yy-ease-out);
 }
 html[data-yy-ink-style="focus"][data-yy-reading="1"] #yy-content .s:not(.yy-ink),
 html[data-yy-ink-style="focus"][data-yy-reading="1"][data-yy-tr-mode="only"] #yy-content yy-tr:not(.yy-tr-ink) {
@@ -875,7 +878,9 @@ html[data-yy-eink="1"][data-yy-ink-style="focus"][data-yy-reading="1"][data-yy-t
   html[data-yy-ink-style="line"] #yy-content .s.yy-ink { background-size: 100% var(--yy-ink-w); }
   html[data-yy-writing="vertical"][data-yy-ink-style="line"] #yy-content .s.yy-ink { background-size: var(--yy-ink-w) 100%; }
   yy-ink:not(.yy-ink-fill):not(.yy-ink-sweep):not(.yy-ink-focus) { display: none !important; }
-  #yy-content .s { transition: none; }
+  #yy-content .s,
+  #yy-content yy-tr.yy-tr-ink,
+  #yy-content yy-tr.yy-ink-prev { transition: none; }
 }
 
 /* 有声书: a stretch the recording doesn't line up with. A ::before bar sits in the margin gap
@@ -1141,7 +1146,7 @@ yy-handle > i::after {
   border-radius: 999px;
   background-color: var(--yy-p-pa);
   box-shadow: 0 1px 4px rgba(0, 0, 0, .28), 0 0 0 2px var(--yy-p-bg);
-  transition: transform 140ms cubic-bezier(.23, 1, .32, 1);
+  transition: transform var(--yy-motion-quick) var(--yy-ease-out);
 }
 yy-handle[data-edge="start"] > i::after { top: -6px; }
 yy-handle[data-edge="end"] > i::after { bottom: -6px; }
@@ -1151,13 +1156,16 @@ yy-handle[data-edge="end"] > i::after { bottom: -6px; }
 yy-handle[data-grabbed="1"] > i::after { transform: scale(1.32); }
 @keyframes yy-handle-pulse {
   0% { transform: scale(1); }
-  45% { transform: scale(1.38); }
+  45% { transform: scale(1.36); }
   100% { transform: scale(1); }
 }
-yy-handle[data-pulse="1"] > i::after { animation: yy-handle-pulse 560ms cubic-bezier(.23, 1, .32, 1) 2; }
+yy-handle[data-pulse="1"] > i::after { animation: yy-handle-pulse var(--yy-motion-layout) var(--yy-ease-out) 1; }
 html[data-yy-eink="1"] yy-handle > i,
 html[data-yy-eink="1"] yy-handle > i::after { background-color: #000000; box-shadow: none; }
 html[data-yy-motion="reduced"] yy-handle > i::after { transition: none; animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  yy-handle > i::after { transition: none; animation: none; }
+}
 ::highlight(yy-note) {
   text-decoration: underline dashed var(--yy-mk-line);
   text-decoration-thickness: 1px;
@@ -1480,7 +1488,7 @@ html[data-yy-bubbles] #yy-content .yy-bn { text-indent: 0 !important; }
 }
 #yy-content .yy-bq-av, #yy-content .yy-bq-who { cursor: pointer; }
 #yy-content .yy-bq-av, #yy-content .yy-bq-who {
-  transition: transform var(--yy-motion-quick) cubic-bezier(.23, 1, .32, 1), opacity var(--yy-motion-quick) ease-out, background-color var(--yy-motion-quick) ease-out;
+  transition: transform var(--yy-motion-quick) var(--yy-ease-out), opacity var(--yy-motion-quick) ease-out, background-color var(--yy-motion-quick) ease-out;
 }
 #yy-content .yy-bq-av:active { transform: scale(.95); opacity: .68; }
 #yy-content .yy-bq-who:active { opacity: .6; }
@@ -1491,8 +1499,15 @@ html[data-yy-bubbles] #yy-content .yy-bn { text-indent: 0 !important; }
   #yy-content .yy-bq-who:hover { opacity: .8; }
 }
 html[data-yy-eink="1"] #yy-content .yy-bq-av:active { transform: none; opacity: 1; background: rgba(0, 0, 0, .12); }
+html[data-yy-motion="reduced"] #yy-content .yy-bq-av,
+html[data-yy-motion="reduced"] #yy-content .yy-bq-who {
+  transition: opacity var(--yy-motion-quick) ease-out, background-color var(--yy-motion-quick) ease-out;
+}
+html[data-yy-motion="reduced"] #yy-content .yy-bq-av:active { transform: none; }
 @media (prefers-reduced-motion: reduce) {
-  #yy-content .yy-bq-av, #yy-content .yy-bq-who { transition: none !important; }
+  #yy-content .yy-bq-av, #yy-content .yy-bq-who {
+    transition: opacity var(--yy-motion-quick) ease-out, background-color var(--yy-motion-quick) ease-out;
+  }
   #yy-content .yy-bq-av:active { transform: none; }
 }
 /* Dark papers (dark, kaminight, and custom dark 我的纸): restore reader-owned bubbles with WCAG-checked contrast. */
@@ -1924,11 +1939,19 @@ html #yy-content .yy-ch-sum-chev {
   border-right: 1.35px solid currentColor !important;
   border-bottom: 1.35px solid currentColor !important;
   transform: translateY(-1.5px) rotate(45deg) !important;
+  transition: transform var(--yy-motion-quick) var(--yy-ease-out);
   flex-shrink: 0 !important;
   opacity: 0.72 !important;
 }
 html #yy-content .yy-ch-sum-chev.yy-ch-sum-chev-up {
   transform: translateY(1.5px) rotate(-135deg) !important;
+}
+@keyframes yy-sum-card-in {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+html #yy-content aside.yy-ch-summary.yy-ch-summary-enter {
+  animation: yy-sum-card-in var(--yy-motion-popover) var(--yy-ease-out) both;
 }
 
 /* Inline trigger mounted seamlessly inside `.yy-meta` */
@@ -1954,12 +1977,14 @@ html #yy-content .yy-meta .yy-ch-sum-meta-btn {
   cursor: pointer !important;
   -webkit-appearance: none !important;
   appearance: none !important;
-  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, transform 120ms ease;
+  transition: background-color var(--yy-motion-quick) ease-out, border-color var(--yy-motion-quick) ease-out, color var(--yy-motion-quick) ease-out, transform var(--yy-motion-press) var(--yy-ease-out);
 }
-html #yy-content .yy-meta .yy-ch-sum-meta-btn:hover {
-  background-color: var(--yy-sum-surface) !important;
-  border-color: var(--yy-sum-border) !important;
-  color: var(--yy-p-ink) !important;
+@media (hover: hover) and (pointer: fine) {
+  html #yy-content .yy-meta .yy-ch-sum-meta-btn:hover {
+    background-color: var(--yy-sum-surface) !important;
+    border-color: var(--yy-sum-border) !important;
+    color: var(--yy-p-ink) !important;
+  }
 }
 html #yy-content .yy-meta .yy-ch-sum-meta-btn:active {
   transform: scale(0.97);
@@ -2018,21 +2043,30 @@ html #yy-content aside.yy-ch-summary .yy-ch-sum-pill {
   cursor: pointer !important;
   -webkit-appearance: none !important;
   appearance: none !important;
-  transition: background-color 140ms ease, border-color 140ms ease, transform 120ms ease;
+  transition: background-color var(--yy-motion-quick) ease-out, border-color var(--yy-motion-quick) ease-out, transform var(--yy-motion-press) var(--yy-ease-out);
 }
-html #yy-content aside.yy-ch-summary .yy-ch-sum-pill:hover {
-  background-color: var(--yy-sum-surface-hover) !important;
-  border-color: var(--yy-sum-border-hover) !important;
+@media (hover: hover) and (pointer: fine) {
+  html #yy-content aside.yy-ch-summary .yy-ch-sum-pill:hover {
+    background-color: var(--yy-sum-surface-hover) !important;
+    border-color: var(--yy-sum-border-hover) !important;
+  }
 }
 html #yy-content aside.yy-ch-summary .yy-ch-sum-pill:active {
   transform: scale(0.98);
 }
 html #yy-content aside.yy-ch-summary .yy-ch-sum-pill-hide {
   opacity: 0;
-  transition: opacity 150ms ease, color 140ms ease, background-color 140ms ease;
+  transition: opacity var(--yy-motion-quick) ease-out, color var(--yy-motion-quick) ease-out, background-color var(--yy-motion-quick) ease-out;
 }
-html #yy-content aside.yy-ch-summary.yy-ch-summary-pill-row:hover .yy-ch-sum-pill-hide {
-  opacity: 0.85;
+@media (hover: hover) and (pointer: fine) {
+  html #yy-content aside.yy-ch-summary.yy-ch-summary-pill-row:hover .yy-ch-sum-pill-hide {
+    opacity: 0.85;
+  }
+}
+@media (hover: none) {
+  html #yy-content aside.yy-ch-summary .yy-ch-sum-pill-hide {
+    opacity: 0.72 !important;
+  }
 }
 
 /* Collapsed single-line paper strip */
@@ -2054,11 +2088,13 @@ html #yy-content aside.yy-ch-summary .yy-ch-sum-collapse-row {
   cursor: pointer !important;
   -webkit-appearance: none !important;
   appearance: none !important;
-  transition: background-color 140ms ease, border-color 140ms ease, transform 120ms ease;
+  transition: background-color var(--yy-motion-quick) ease-out, border-color var(--yy-motion-quick) ease-out, transform var(--yy-motion-press) var(--yy-ease-out);
 }
-html #yy-content aside.yy-ch-summary .yy-ch-sum-collapse-row:hover {
-  background-color: var(--yy-sum-surface-hover) !important;
-  border-color: var(--yy-sum-border-hover) !important;
+@media (hover: hover) and (pointer: fine) {
+  html #yy-content aside.yy-ch-summary .yy-ch-sum-collapse-row:hover {
+    background-color: var(--yy-sum-surface-hover) !important;
+    border-color: var(--yy-sum-border-hover) !important;
+  }
 }
 html #yy-content aside.yy-ch-summary .yy-ch-sum-collapse-row:active {
   transform: scale(0.99);
@@ -2160,13 +2196,17 @@ html #yy-content aside.yy-ch-summary .yy-ch-sum-actions {
   gap: 2px !important;
   flex-wrap: wrap !important;
   opacity: 0;
-  transition: opacity 160ms ease;
+  transition: opacity var(--yy-motion-popover) ease-out;
   font-family: var(--yy-sans) !important;
 }
-html #yy-content aside.yy-ch-summary.yy-ch-summary-card:hover .yy-ch-sum-actions,
 html #yy-content aside.yy-ch-summary.yy-ch-summary-card:focus-within .yy-ch-sum-actions,
 html #yy-content aside.yy-ch-summary .yy-ch-sum-actions.yy-ch-sum-actions-always {
   opacity: 1;
+}
+@media (hover: hover) and (pointer: fine) {
+  html #yy-content aside.yy-ch-summary.yy-ch-summary-card:hover .yy-ch-sum-actions {
+    opacity: 1;
+  }
 }
 @media (hover: none) {
   html #yy-content aside.yy-ch-summary .yy-ch-sum-actions {
@@ -2186,21 +2226,23 @@ html #yy-content aside.yy-ch-summary .yy-ch-sum-btn {
   cursor: pointer !important;
   -webkit-appearance: none !important;
   appearance: none !important;
-  transition: background-color 140ms ease, color 140ms ease, transform 120ms ease;
+  transition: background-color var(--yy-motion-quick) ease-out, color var(--yy-motion-quick) ease-out, transform var(--yy-motion-press) var(--yy-ease-out);
 }
-html #yy-content aside.yy-ch-summary .yy-ch-sum-btn:hover {
-  background-color: color-mix(in srgb, var(--yy-p-ink) 7%, transparent) !important;
-  color: var(--yy-p-ink) !important;
+@media (hover: hover) and (pointer: fine) {
+  html #yy-content aside.yy-ch-summary .yy-ch-sum-btn:hover {
+    background-color: color-mix(in srgb, var(--yy-p-ink) 7%, transparent) !important;
+    color: var(--yy-p-ink) !important;
+  }
+  html #yy-content aside.yy-ch-summary .yy-ch-sum-btn-danger:hover {
+    color: #B93E32 !important;
+  }
+  html[data-yy-paper="dark"] #yy-content aside.yy-ch-summary .yy-ch-sum-btn-danger:hover,
+  html[data-yy-paper="kaminight"] #yy-content aside.yy-ch-summary .yy-ch-sum-btn-danger:hover {
+    color: #E5786C !important;
+  }
 }
 html #yy-content aside.yy-ch-summary .yy-ch-sum-btn:active {
   transform: scale(0.96);
-}
-html #yy-content aside.yy-ch-summary .yy-ch-sum-btn-danger:hover {
-  color: #B93E32 !important;
-}
-html[data-yy-paper="dark"] #yy-content aside.yy-ch-summary .yy-ch-sum-btn-danger:hover,
-html[data-yy-paper="kaminight"] #yy-content aside.yy-ch-summary .yy-ch-sum-btn-danger:hover {
-  color: #E5786C !important;
 }
 
 /* Structured summary body: lead sentence + optional numbered key points */
@@ -2323,12 +2365,18 @@ html[data-yy-paper="kaminight"] #yy-content aside.yy-ch-summary .yy-ch-sum-colla
 html[data-yy-paper="dark"] #yy-content aside.yy-ch-summary .yy-ch-sum-pill,
 html[data-yy-paper="kaminight"] #yy-content aside.yy-ch-summary .yy-ch-sum-pill,
 html[data-yy-paper="dark"] #yy-content .yy-meta .yy-ch-sum-meta-btn.yy-ch-sum-meta-btn-active,
-html[data-yy-paper="kaminight"] #yy-content .yy-meta .yy-ch-sum-meta-btn.yy-ch-sum-meta-btn-active,
-html[data-yy-paper="dark"] #yy-content .yy-meta .yy-ch-sum-meta-btn:hover,
-html[data-yy-paper="kaminight"] #yy-content .yy-meta .yy-ch-sum-meta-btn:hover {
+html[data-yy-paper="kaminight"] #yy-content .yy-meta .yy-ch-sum-meta-btn.yy-ch-sum-meta-btn-active {
   background-color: var(--yy-sum-surface) !important;
   background-image: none !important;
   border-color: var(--yy-sum-border) !important;
+}
+@media (hover: hover) and (pointer: fine) {
+  html[data-yy-paper="dark"] #yy-content .yy-meta .yy-ch-sum-meta-btn:hover,
+  html[data-yy-paper="kaminight"] #yy-content .yy-meta .yy-ch-sum-meta-btn:hover {
+    background-color: var(--yy-sum-surface) !important;
+    background-image: none !important;
+    border-color: var(--yy-sum-border) !important;
+  }
 }
 html[data-yy-paper="dark"] #yy-content .yy-ch-sum-icon > i,
 html[data-yy-paper="kaminight"] #yy-content .yy-ch-sum-icon > i {
@@ -2766,7 +2814,7 @@ html[data-yy-kind="audiobook"] #yy-content .yy-media-block {
   position: relative;
   text-indent: 2em !important;
   margin: 0 0 1.22em !important;
-  transition: opacity 240ms cubic-bezier(0.23, 1, 0.32, 1);
+  transition: opacity var(--yy-motion-standard) var(--yy-ease-out);
 }
 /* Luminous 2px resonance filament gliding along the exact same margin thread */
 html[data-yy-kind="audiobook"] .yy-media-block::before {
@@ -2781,7 +2829,7 @@ html[data-yy-kind="audiobook"] .yy-media-block::before {
   box-shadow: 0 0 8px color-mix(in srgb, var(--yy-ab-hue) 34%, transparent);
   opacity: 0;
   transform: scaleY(0.45);
-  transition: opacity 240ms ease, transform 320ms cubic-bezier(0.23, 1, 0.32, 1);
+  transition: opacity var(--yy-motion-standard) ease-out, transform var(--yy-motion-standard) var(--yy-ease-out);
   pointer-events: none;
 }
 html[data-yy-kind="audiobook"] .yy-media-block.yy-media-active-block::before {
@@ -2803,7 +2851,7 @@ html[data-yy-kind="audiobook"] .yy-ab-breath {
   user-select: none;
   -webkit-user-select: none;
   text-indent: 0;
-  transition: opacity 220ms ease;
+  transition: opacity var(--yy-motion-standard) ease-out;
 }
 html[data-yy-kind="audiobook"] .yy-media-block.yy-media-active-block .yy-ab-breath {
   opacity: 1;
@@ -2811,27 +2859,33 @@ html[data-yy-kind="audiobook"] .yy-media-block.yy-media-active-block .yy-ab-brea
 html[data-yy-kind="audiobook"] .yy-ab-breath i {
   display: block;
   height: 1px;
-  width: 4px;
+  width: 9px;
   border-radius: 2px;
   background: var(--yy-ab-hue);
+  transform-origin: right center;
+  transform: scaleX(0.44);
   opacity: 0.58;
 }
 @keyframes yyAbBreath {
-  0%, 100% { width: 3px; opacity: 0.32; }
-  50% { width: 9px; opacity: 0.88; }
+  0%, 100% { transform: scaleX(0.33); opacity: 0.32; }
+  50% { transform: scaleX(1); opacity: 0.88; }
 }
-html[data-yy-kind="audiobook"][data-yy-reading="1"]:not([data-yy-eink="1"]) .yy-media-block.yy-media-active-block .yy-ab-breath i:nth-child(1) {
+html[data-yy-kind="audiobook"][data-yy-reading="1"]:not([data-yy-eink="1"]):not([data-yy-motion="reduced"]) .yy-media-block.yy-media-active-block .yy-ab-breath i:nth-child(1) {
   animation: yyAbBreath 1.12s ease-in-out infinite;
 }
-html[data-yy-kind="audiobook"][data-yy-reading="1"]:not([data-yy-eink="1"]) .yy-media-block.yy-media-active-block .yy-ab-breath i:nth-child(2) {
+html[data-yy-kind="audiobook"][data-yy-reading="1"]:not([data-yy-eink="1"]):not([data-yy-motion="reduced"]) .yy-media-block.yy-media-active-block .yy-ab-breath i:nth-child(2) {
   animation: yyAbBreath 0.86s ease-in-out 0.2s infinite;
 }
-html[data-yy-kind="audiobook"][data-yy-reading="1"]:not([data-yy-eink="1"]) .yy-media-block.yy-media-active-block .yy-ab-breath i:nth-child(3) {
+html[data-yy-kind="audiobook"][data-yy-reading="1"]:not([data-yy-eink="1"]):not([data-yy-motion="reduced"]) .yy-media-block.yy-media-active-block .yy-ab-breath i:nth-child(3) {
   animation: yyAbBreath 1.24s ease-in-out 0.38s infinite;
 }
 @media (prefers-reduced-motion: reduce) {
   html[data-yy-kind="audiobook"] .yy-ab-breath i {
     animation: none !important;
+  }
+  html[data-yy-kind="audiobook"] .yy-media-block::before {
+    transform: none !important;
+    transition: opacity var(--yy-motion-quick) ease-out;
   }
 }
 /* Whisper-soft active sentence paper sheen (zero border, zero box) */
@@ -2999,10 +3053,10 @@ html[data-yy-kind="podcast"] #yy-content .yy-media-block {
   border: 0.5px solid transparent;
   --yy-pod-active-hue: #246858;
   transition:
-    background-color 220ms cubic-bezier(0.23, 1, 0.32, 1),
-    border-color 220ms cubic-bezier(0.23, 1, 0.32, 1),
-    box-shadow 220ms cubic-bezier(0.23, 1, 0.32, 1),
-    opacity 240ms cubic-bezier(0.23, 1, 0.32, 1);
+    background-color var(--yy-motion-standard) var(--yy-ease-out),
+    border-color var(--yy-motion-standard) var(--yy-ease-out),
+    box-shadow var(--yy-motion-standard) var(--yy-ease-out),
+    opacity var(--yy-motion-standard) var(--yy-ease-out);
 }
 html[data-yy-paper="dark"][data-yy-kind="podcast"] #yy-content .yy-media-block,
 html[data-yy-paper="kaminight"][data-yy-kind="podcast"] #yy-content .yy-media-block {
@@ -3038,7 +3092,7 @@ html[data-yy-kind="podcast"] .yy-pod-solo-dot {
   border-radius: 999px;
   flex-shrink: 0;
   background: color-mix(in srgb, var(--yy-p-ink) 22%, transparent);
-  transition: background-color 200ms ease, transform 200ms ease;
+  transition: background-color var(--yy-motion-quick) ease-out, transform var(--yy-motion-quick) var(--yy-ease-out);
 }
 html[data-yy-kind="podcast"] .yy-media-active-block .yy-pod-solo-dot {
   background: var(--yy-pod-active-hue);
@@ -3183,18 +3237,21 @@ html[data-yy-kind="podcast"] .yy-pod-eq i {
   0%, 100% { transform: scaleY(0.32); }
   50% { transform: scaleY(1); }
 }
-html[data-yy-kind="podcast"][data-yy-reading="1"]:not([data-yy-eink="1"]) .yy-media-active-block .yy-pod-eq i:nth-child(1) {
+html[data-yy-kind="podcast"][data-yy-reading="1"]:not([data-yy-eink="1"]):not([data-yy-motion="reduced"]) .yy-media-active-block .yy-pod-eq i:nth-child(1) {
   animation: yyPodEq 0.96s ease-in-out infinite;
 }
-html[data-yy-kind="podcast"][data-yy-reading="1"]:not([data-yy-eink="1"]) .yy-media-active-block .yy-pod-eq i:nth-child(2) {
+html[data-yy-kind="podcast"][data-yy-reading="1"]:not([data-yy-eink="1"]):not([data-yy-motion="reduced"]) .yy-media-active-block .yy-pod-eq i:nth-child(2) {
   animation: yyPodEq 0.74s ease-in-out 0.16s infinite;
 }
-html[data-yy-kind="podcast"][data-yy-reading="1"]:not([data-yy-eink="1"]) .yy-media-active-block .yy-pod-eq i:nth-child(3) {
+html[data-yy-kind="podcast"][data-yy-reading="1"]:not([data-yy-eink="1"]):not([data-yy-motion="reduced"]) .yy-media-active-block .yy-pod-eq i:nth-child(3) {
   animation: yyPodEq 0.88s ease-in-out 0.30s infinite;
 }
 @media (prefers-reduced-motion: reduce) {
   html[data-yy-kind="podcast"] .yy-pod-eq i {
     animation: none !important;
+  }
+  html[data-yy-kind="podcast"] .yy-media-active-block .yy-pod-solo-dot {
+    transform: none !important;
   }
 }
 
@@ -3368,12 +3425,58 @@ html[data-yy-clean-fillers="1"] .yy-filler {
 html[data-yy-blind="1"] #yy-content .yy-media-block {
   filter: blur(5.5px);
   opacity: 0.65;
-  transition: filter 180ms ease, opacity 180ms ease;
+  transition: filter var(--yy-motion-quick) ease-out, opacity var(--yy-motion-quick) ease-out;
 }
 @media (hover: hover) and (pointer: fine) {
   html[data-yy-blind="1"] #yy-content .yy-media-block:hover {
     filter: none;
     opacity: 1;
+  }
+}
+
+/* Comprehensive reduced-motion coverage (both in-app data-yy-motion="reduced" and OS prefers-reduced-motion):
+   drop movement, scale pops, and infinite loops while preserving calm opacity/color feedback. */
+html[data-yy-motion="reduced"] #yy-content .yy-ch-sum-icon-pulse > i,
+html[data-yy-motion="reduced"] #yy-content aside.yy-ch-summary .yy-ch-sum-dot,
+html[data-yy-motion="reduced"] #yy-content aside.yy-ch-summary .yy-ch-sum-cursor,
+html[data-yy-motion="reduced"] #yy-content aside.yy-ch-summary .yy-ch-sum-skel span,
+html[data-yy-motion="reduced"] #yy-content aside.yy-ch-summary.yy-ch-summary-enter {
+  animation: none !important;
+}
+html[data-yy-motion="reduced"] #yy-content .yy-ch-sum-chev,
+html[data-yy-motion="reduced"] #yy-content .yy-meta .yy-ch-sum-meta-btn:active,
+html[data-yy-motion="reduced"] #yy-content aside.yy-ch-summary .yy-ch-sum-pill:active,
+html[data-yy-motion="reduced"] #yy-content aside.yy-ch-summary .yy-ch-sum-collapse-row:active,
+html[data-yy-motion="reduced"] #yy-content aside.yy-ch-summary .yy-ch-sum-btn:active {
+  transition-property: background-color, border-color, color, opacity !important;
+}
+html[data-yy-motion="reduced"] #yy-content .yy-meta .yy-ch-sum-meta-btn:active,
+html[data-yy-motion="reduced"] #yy-content aside.yy-ch-summary .yy-ch-sum-pill:active,
+html[data-yy-motion="reduced"] #yy-content aside.yy-ch-summary .yy-ch-sum-collapse-row:active,
+html[data-yy-motion="reduced"] #yy-content aside.yy-ch-summary .yy-ch-sum-btn:active,
+html[data-yy-motion="reduced"][data-yy-kind="audiobook"] .yy-media-block::before,
+html[data-yy-motion="reduced"][data-yy-kind="podcast"] .yy-media-active-block .yy-pod-solo-dot {
+  transform: none !important;
+}
+html[data-yy-motion="reduced"][data-yy-blind="1"] #yy-content .yy-media-block {
+  transition: opacity var(--yy-motion-quick) ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  html #yy-content .yy-ch-sum-icon-pulse > i,
+  html #yy-content aside.yy-ch-summary .yy-ch-sum-dot,
+  html #yy-content aside.yy-ch-summary .yy-ch-sum-cursor,
+  html #yy-content aside.yy-ch-summary .yy-ch-sum-skel span,
+  html #yy-content aside.yy-ch-summary.yy-ch-summary-enter {
+    animation: none !important;
+  }
+  html #yy-content .yy-ch-sum-chev {
+    transition: none !important;
+  }
+  html #yy-content .yy-meta .yy-ch-sum-meta-btn:active,
+  html #yy-content aside.yy-ch-summary .yy-ch-sum-pill:active,
+  html #yy-content aside.yy-ch-summary .yy-ch-sum-collapse-row:active,
+  html #yy-content aside.yy-ch-summary .yy-ch-sum-btn:active {
+    transform: none !important;
   }
 }
 

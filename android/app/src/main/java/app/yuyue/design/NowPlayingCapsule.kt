@@ -6,17 +6,24 @@ import android.graphics.Path as AndroidPath
 import android.graphics.RectF
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -247,11 +254,12 @@ fun SlimNowPlayingCapsule(
         targetState = collapsed,
         modifier = modifier.fillMaxWidth().then(mistBackdrop),
         transitionSpec = {
+            val origin = TransformOrigin(1f, 0.5f)
             val contentTransform = if (reduce || eink) {
-                fadeIn(tween(120)) togetherWith fadeOut(tween(90))
+                fadeIn(YYMotion.quick()) togetherWith fadeOut(YYMotion.exit())
             } else {
-                (fadeIn(tween(160, delayMillis = 45)) + scaleIn(tween(180, delayMillis = 35), initialScale = 0.96f)) togetherWith
-                    (fadeOut(tween(90)) + scaleOut(tween(90), targetScale = 0.96f))
+                (fadeIn(YYMotion.popover()) + scaleIn(YYMotion.tactileSpring(), initialScale = 0.94f, transformOrigin = origin)) togetherWith
+                    (fadeOut(YYMotion.exit()) + scaleOut(YYMotion.exit(), targetScale = 0.94f, transformOrigin = origin))
             }
             contentTransform using SizeTransform(clip = false)
         },
@@ -350,29 +358,53 @@ fun SlimNowPlayingCapsule(
             }
         } else {
             val density = LocalDensity.current
+            val scope = rememberCoroutineScope()
             val foldThresholdPx = with(density) { 56.dp.toPx() }
-            var dragX by remember { mutableFloatStateOf(0f) }
+            val dragX = remember { Animatable(0f) }
 
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 12.dp)
-                    .offset { IntOffset(dragX.roundToInt(), 0) }
-                    .alpha((1f - dragX / (foldThresholdPx * 3.2f)).coerceIn(0.45f, 1f))
-                    .pointerInput(Unit) {
+                    .graphicsLayer {
+                        val dx = dragX.value
+                        translationX = dx
+                        alpha = (1f - (dx.coerceAtLeast(0f) / (foldThresholdPx * 3.2f))).coerceIn(0.45f, 1f)
+                    }
+                    .pointerInput(reduce) {
+                        val velocityTracker = VelocityTracker()
+                        var rawX = 0f
                         detectHorizontalDragGestures(
+                            onDragStart = {
+                                rawX = dragX.value
+                                velocityTracker.resetTracking()
+                            },
                             onDragEnd = {
-                                if (dragX > foldThresholdPx) {
-                                    dragX = 0f
+                                val vx = velocityTracker.calculateVelocity().x
+                                val projected = dragX.value + vx * 0.12f
+                                if (projected > foldThresholdPx || vx > 420.dp.toPx()) {
+                                    scope.launch { dragX.snapTo(0f) }
                                     onCollapsedChange(true)
                                 } else {
-                                    dragX = 0f
+                                    scope.launch {
+                                        if (reduce) dragX.snapTo(0f)
+                                        else dragX.animateTo(0f, spring(dampingRatio = 0.82f, stiffness = 440f), initialVelocity = vx)
+                                    }
                                 }
                             },
-                            onDragCancel = { dragX = 0f },
-                            onHorizontalDrag = { _, dragAmount ->
-                                val next = dragX + dragAmount * 0.72f
-                                dragX = next.coerceAtLeast(0f)
+                            onDragCancel = {
+                                scope.launch {
+                                    if (reduce) dragX.snapTo(0f)
+                                    else dragX.animateTo(0f, spring(dampingRatio = 0.82f, stiffness = 440f))
+                                }
+                            },
+                            onHorizontalDrag = { change, dragAmount ->
+                                change.consume()
+                                velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                rawX += dragAmount
+                                // 1:1 follow to the right; subtle rubber-band resistance to the left.
+                                val visualX = if (rawX < 0f) rawX * 0.16f else rawX
+                                scope.launch { dragX.snapTo(visualX) }
                             },
                         )
                     },
@@ -553,26 +585,26 @@ fun SlimNowPlayingCapsule(
 @Composable
 private fun NowPlayingMicroWave(playing: Boolean, color: Color, eink: Boolean) {
     val animate = playing && !eink && !YYMotion.isReduceMotion()
-    val h1: Float
-    val h2: Float
-    val h3: Float
+    val s1: Float
+    val s2: Float
+    val s3: Float
     if (animate) {
         val inf = rememberInfiniteTransition(label = "npWave")
-        h1 = inf.animateFloat(3.2f, 8.8f, infiniteRepeatable(tween(720, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "w1").value
-        h2 = inf.animateFloat(9.2f, 3.5f, infiniteRepeatable(tween(580, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "w2").value
-        h3 = inf.animateFloat(3.8f, 8.2f, infiniteRepeatable(tween(840, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "w3").value
+        s1 = inf.animateFloat(0.35f, 0.96f, infiniteRepeatable(tween(720, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "w1").value
+        s2 = inf.animateFloat(1.00f, 0.38f, infiniteRepeatable(tween(580, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "w2").value
+        s3 = inf.animateFloat(0.41f, 0.89f, infiniteRepeatable(tween(840, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "w3").value
     } else if (playing) {
-        h1 = 5.6f; h2 = 8.4f; h3 = 4.8f
+        s1 = 0.61f; s2 = 0.91f; s3 = 0.52f
     } else {
-        h1 = 3.0f; h2 = 4.6f; h3 = 3.0f
+        s1 = 0.33f; s2 = 0.50f; s3 = 0.33f
     }
     Row(
         modifier = Modifier.height(9.5.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Box(Modifier.width(1.8.dp).height(h1.dp).clip(CircleShape).background(color))
-        Box(Modifier.width(1.8.dp).height(h2.dp).clip(CircleShape).background(color))
-        Box(Modifier.width(1.8.dp).height(h3.dp).clip(CircleShape).background(color))
+        Box(Modifier.width(1.8.dp).height(9.2.dp).graphicsLayer { scaleY = s1 }.clip(CircleShape).background(color))
+        Box(Modifier.width(1.8.dp).height(9.2.dp).graphicsLayer { scaleY = s2 }.clip(CircleShape).background(color))
+        Box(Modifier.width(1.8.dp).height(9.2.dp).graphicsLayer { scaleY = s3 }.clip(CircleShape).background(color))
     }
 }

@@ -127,11 +127,9 @@ struct MacSettings: View {
                 } jump: { item in
                     jumpToSetting(item)
                 }
-                .transition(.opacity)
                 .zIndex(20)
             }
         }
-        .animation(searchOpen ? YYMotion.standard : YYMotion.exit, value: searchOpen)
         // The title bar is see-through over the three columns; no toolbar, no title in it.
         .yyHideWindowToolbarChrome()
         .frame(minWidth: 860, idealWidth: 1020, maxWidth: .infinity, minHeight: 540, idealHeight: height, maxHeight: .infinity)
@@ -173,7 +171,7 @@ struct MacSettings: View {
             }
             try? await Task.sleep(for: .milliseconds(1600))
             guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.45)) {
+            withAnimation(YYMotion.layout) {
                 highlightedAnchor = nil
             }
         }
@@ -301,15 +299,11 @@ struct MacSettings: View {
 
     private func openSearch() {
         searchInitialQuery = ""
-        withAnimation(YYMotion.standard) {
-            searchOpen = true
-        }
+        searchOpen = true
     }
 
     private func closeSearch() {
-        withAnimation(YYMotion.exit) {
-            searchOpen = false
-        }
+        searchOpen = false
         searchInitialQuery = ""
     }
 
@@ -1076,9 +1070,9 @@ private struct GeneralSettings: View {
                         withAnimation(YYMotion.quick) { langMenuOpen = false }
                         pickLanguage(picked)
                     }
+                    .transition(YYMotion.popoverTransition(anchor: .topTrailing))
                     .padding(.top, triggerBottomBox.value + 6)
                     .padding(.trailing, 16)
-                    .transition(.opacity.combined(with: .scale(scale: 0.95, anchor: .topTrailing)))
                 }
             }
         }

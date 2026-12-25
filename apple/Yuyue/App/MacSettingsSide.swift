@@ -39,7 +39,6 @@ struct SettingsSidebar: View {
             }
             Spacer(minLength: 0)
         }
-        .animation(YYMotion.quick, value: page)
         .padding(.horizontal, 10)
         // Clear of the window's buttons, which sit in this column's top-left corner.
         .padding(.top, 46)
@@ -60,7 +59,7 @@ struct SettingsSidebar: View {
                 withAnimation(YYMotion.standard) { ToolsFocus.shared.close() }
             }
             if page != p {
-                page = p
+                withAnimation(YYMotion.quick) { page = p }
             }
         } label: {
             HStack(spacing: 9) {

@@ -384,9 +384,11 @@ public enum YYRadius {
 
 /// 动效 durations in seconds; the animations themselves are YYMotion (Parts.swift).
 public enum YYDuration {
+    public static let press: Double = 0.08
     public static let quick: Double = 0.14
-    public static let standard: Double = 0.24
-    public static let layout: Double = 0.35
+    public static let popover: Double = 0.16
+    public static let standard: Double = 0.22
+    public static let layout: Double = 0.28
     public static let exit: Double = 0.12
 }
 

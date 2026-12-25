@@ -70,7 +70,7 @@ public sealed partial class ReaderPaneView
         IsVertical ? LayoutMode.Paginated : (_settings?.Mode ?? LayoutMode.Paginated);
 
     private bool IsPageTurnReducedMotion =>
-        _library.Prefs.GlobalEinkMode || _library.Prefs.EffectivePageTurnStyle() == PageTurnStyle.None;
+        YYMotion.IsReducedMotion(_library.Prefs.GlobalEinkMode) || _library.Prefs.EffectivePageTurnStyle() == PageTurnStyle.None;
 
     /// <summary>
     /// Side margin matching reader.css (<c>column-gap = 2 * --yy-margin</c>, pitch <c>W / cols</c>).
@@ -2154,6 +2154,13 @@ public sealed partial class ReaderPaneView
         ImageLightboxHost.Children.Clear();
         ImageLightboxHost.Children.Add(lightbox);
         ImageLightboxHost.Visibility = Visibility.Visible;
+        YYMotion.AnimatePopoverEnter(
+            lightbox,
+            anchorX: 0.5f,
+            anchorY: 0.5f,
+            fromY: 0f,
+            reduced: YYMotion.IsReducedMotion(_library.Prefs.GlobalEinkMode),
+            durationMs: YYDuration.StandardMs);
     }
 
     private void CloseImageLightbox()
@@ -2588,6 +2595,12 @@ public sealed partial class ReaderPaneView
         double baseH = (hasNote ? 156 : 112) + (hasTappedBanner ? 38 : 0) + (visibleWebRows > 0 ? 12 + visibleWebRows * 44 : 0);
         PositionOverlayCard(SelectionCard, rect, 368, baseH);
         SelectionCard.Visibility = Visibility.Visible;
+        YYMotion.AnimatePopoverEnter(
+            SelectionCard,
+            anchorX: 0.5f,
+            anchorY: 0.0f,
+            fromY: 4f,
+            reduced: YYMotion.IsReducedMotion(_library.Prefs.GlobalEinkMode));
     }
 
     private void ApplyMarkRangeFromReader(string markId, ReaderPoint start, ReaderPoint end, string text, ReaderRect? rect)
@@ -2673,6 +2686,12 @@ public sealed partial class ReaderPaneView
 
         PositionOverlayCard(WordCard, w.Rect, 356, 165);
         WordCard.Visibility = Visibility.Visible;
+        YYMotion.AnimatePopoverEnter(
+            WordCard,
+            anchorX: 0.5f,
+            anchorY: 0.0f,
+            fromY: 4f,
+            reduced: YYMotion.IsReducedMotion(_library.Prefs.GlobalEinkMode));
         _ = UpdateWordCountAsync(w, headword, sourceText);
         _ = SetFullDictEntryAsync(hasRichHtml && _library.Prefs.ForeignExpandDefinition);
         _ = _pager.Current.SetLookingAsync(w.Start, w.End);
