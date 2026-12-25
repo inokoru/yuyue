@@ -408,6 +408,27 @@ const PROVIDERS: &[StaticProvider] = &[
         default_key: "",
     },
     StaticProvider {
+        id: "martllm",
+        title_zh: "MartLLM",
+        title_en: "MartLLM",
+        kind: CompanionProviderKind::OpenAi,
+        group: CompanionProviderGroup::Key,
+        account_zh: "MartLLM",
+        account_en: "MartLLM",
+        default_model: "deepseek/deepseek-v3.1",
+        default_fast_model: "google/gemma-4-31b-it",
+        retired_defaults: &[],
+        default_url: Some("https://api.martllm.com/v1/"),
+        local_port: None,
+        local_host: None,
+        key_hint_zh: "",
+        key_hint_en: "",
+        key_url: "https://martllm.com/signup?ref=agent:yuyue&next=/dashboard/keys",
+        aliases: "martllm mart",
+        blurb: None,
+        default_key: "",
+    },
+    StaticProvider {
         id: "magpie",
         title_zh: "magpie",
         title_en: "magpie",
@@ -1156,6 +1177,51 @@ mod tests {
             companion_completion_limit_key("aimlapi".into(), "".into()),
             "max_tokens"
         );
+    }
+
+    #[test]
+    fn martllm_is_a_key_provider_on_its_exact_https_host() {
+        let cat = companion_provider_catalog();
+        let pos = cat.iter().position(|p| p.id == "martllm").unwrap();
+        let aiml = cat.iter().position(|p| p.id == "aimlapi").unwrap();
+        let magpie = cat.iter().position(|p| p.id == "magpie").unwrap();
+        assert!(aiml < pos && pos < magpie);
+
+        let mart = &cat[pos];
+        assert_eq!(mart.title, "MartLLM");
+        assert_eq!(mart.kind, CompanionProviderKind::OpenAi);
+        assert_eq!(mart.group, CompanionProviderGroup::Key);
+        assert_eq!(mart.default_model, "deepseek/deepseek-v3.1");
+        assert!(mart.key_url.starts_with("https://martllm.com/"));
+        assert!(mart.default_key.is_empty());
+
+        let spec = find_static("martllm").unwrap();
+        assert!(uses_default_endpoint(spec, ""));
+        assert!(uses_default_endpoint(spec, "https://api.martllm.com/v1"));
+        assert!(!uses_default_endpoint(
+            spec,
+            "https://api.martllm.com.example.net/v1/"
+        ));
+        assert!(!uses_default_endpoint(spec, "http://api.martllm.com/v1/"));
+
+        let r = companion_resolve_saved_models("martllm".into(), "".into(), "".into(), "".into());
+        assert_eq!(r.model, "deepseek/deepseek-v3.1");
+        assert_eq!(
+            companion_completion_limit_key("martllm".into(), "".into()),
+            "max_tokens"
+        );
+
+        // MartLLM's /models rows are all chat models; every row is kept.
+        let raw = r#"{"object": "list", "data": [
+            {"id": "anthropic/claude-haiku-5.5", "object": "model", "type": "chat"},
+            {"id": "deepseek/deepseek-v3.1", "object": "model", "type": "chat"}
+        ]}"#;
+        let r = companion_parse_model_list("martllm".into(), raw.into());
+        assert_eq!(
+            r.models,
+            vec!["anthropic/claude-haiku-5.5", "deepseek/deepseek-v3.1"]
+        );
+        assert_eq!(r.suggested_model.as_deref(), Some("deepseek/deepseek-v3.1"));
     }
 
     #[test]
