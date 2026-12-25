@@ -465,12 +465,7 @@ private struct ReaderContent: View {
                 }
             }
             .bookFailure($model.failure, opened: model.detail != nil)
-            .yyNotice(String(localized: "朗读停下了"),
-                      message: model.player?.failure ?? "",
-                      isPresented: Binding(get: { model.player?.failure != nil }, set: { if !$0 { model.player?.failure = nil } }),
-                      secondaryTitle: String(localized: "关闭"),
-                      primaryTitle: String(localized: "换成系统声音"),
-                      onPrimary: { model.player?.useSystemVoice() })
+            .yyPlayerFailureNotice(model.player)
     }
 
     #if os(iOS)

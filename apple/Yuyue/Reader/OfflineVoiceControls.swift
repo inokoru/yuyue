@@ -612,7 +612,7 @@ final class ShadowingSpeaker: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesiz
     private func playBuffer(_ buffer: AVAudioPCMBuffer, rate: Float, gen: Int) {
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+        try? session.setCategory(.playback, mode: .spokenAudio, policy: .default, options: [.duckOthers])
         try? session.setActive(true)
         #endif
         if !engineWired {
@@ -654,7 +654,7 @@ final class ShadowingSpeaker: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesiz
     private func speakSystem(_ text: String, language: String, preferredVoiceID: String?, rate: Float, gen: Int) {
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+        try? session.setCategory(.playback, mode: .spokenAudio, policy: .default, options: [.duckOthers])
         try? session.setActive(true)
         #endif
         let utterance = AVSpeechUtterance(string: text)
@@ -694,7 +694,7 @@ final class ShadowingSpeaker: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesiz
         stopClip()
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playback, mode: .default)
+        try? session.setCategory(.playback, mode: .default, policy: .default, options: [])
         try? session.setActive(true)
         #endif
         guard let player = try? AVAudioPlayer(contentsOf: url) else { return false }

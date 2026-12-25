@@ -281,7 +281,10 @@ enum Voices {
     /// Configures and activates the audio session so 试听 plays even with the hardware mute switch on.
     @MainActor static func activatePreviewSession() {
         let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playback, mode: .spokenAudio, options: [.allowAirPlay, .allowBluetoothA2DP])
+        let opts: AVAudioSession.CategoryOptions = AudioMixPrefs.mixWithOthers ? [.mixWithOthers] : []
+        if (try? session.setCategory(.playback, mode: .spokenAudio, policy: .default, options: opts)) == nil {
+            try? session.setCategory(.playback, mode: .default, policy: .default, options: opts)
+        }
         try? session.setActive(true)
     }
     #endif

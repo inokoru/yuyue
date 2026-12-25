@@ -1,5 +1,6 @@
 import AVFoundation
 import MediaPlayer
+import os
 import YuyueCore
 #if os(iOS)
 import UIKit
@@ -16,7 +17,40 @@ import AppKit
 /// next and previous sentence.
 @Observable
 final class Player {
+    private nonisolated static let logger = Logger(subsystem: "app.yuyue", category: "Player")
+
     enum State { case stopped, loading, playing, paused }
+
+    nonisolated enum FailureKind: Equatable, Sendable {
+        /// A TTS voice or provider failed while rendering speech.
+        case voice
+        /// Audio session activation or AVAudioEngine startup failed; switching voices won't help.
+        case audioOutput
+        /// The book or remaining range contains no speakable text.
+        case noSpeakableText
+        /// No system voice is installed for the current language.
+        case missingSystemVoice
+    }
+
+    nonisolated enum FailureAction: Equatable, Sendable {
+        case switchToSystemVoice
+        case retry
+        case dismissOnly
+    }
+
+    nonisolated static func resolveFailureAction(
+        kind: FailureKind,
+        usingSystemVoice: Bool
+    ) -> FailureAction {
+        switch kind {
+        case .voice:
+            return usingSystemVoice ? .retry : .switchToSystemVoice
+        case .audioOutput:
+            return .retry
+        case .noSpeakableText, .missingSystemVoice:
+            return .dismissOnly
+        }
+    }
 
     /// A sentence of the book.
     nonisolated struct Spot: Equatable, Hashable, Sendable {
@@ -99,7 +133,20 @@ final class Player {
         BookVolumeStore.save(bookID: detail.summary.id, state: currentBookVolumeState)
         applyNodeVolume()
     }
-    var failure: String?
+    var failure: String? {
+        didSet {
+            if failure == nil {
+                failureKind = .voice
+                failedWithSystemVoice = false
+            }
+        }
+    }
+    private(set) var failureKind: FailureKind = .voice
+    private(set) var failedWithSystemVoice = false
+
+    var failureAction: FailureAction {
+        Self.resolveFailureAction(kind: failureKind, usingSystemVoice: failedWithSystemVoice)
+    }
     /// 设备过热（`.critical`）回退系统声音时在朗读面板顶部温和告知，进下一章恢复后自动消失。
     private(set) var thermalNotice: String?
     /// 离线默认旁白在播放/暂停期间下载完成后，提供给用户确认切换的候选声音（不自动静默切声）。
@@ -247,6 +294,8 @@ final class Player {
     @ObservationIgnored private var _node: AVAudioPlayerNode?
     @ObservationIgnored private var _speed: AVAudioUnitTimePitch?
     @ObservationIgnored private var _boostEQ: AVAudioUnitEQ?
+    @ObservationIgnored private var engineConfigObserver: (any NSObjectProtocol)?
+    @ObservationIgnored private var configChangeRestartTask: Task<Void, Never>?
 
     @discardableResult
     private func ensureAudioGraph() -> (engine: AVAudioEngine, node: AVAudioPlayerNode, speed: AVAudioUnitTimePitch, boostEQ: AVAudioUnitEQ) {
@@ -269,12 +318,73 @@ final class Player {
         _speed = speed
         _boostEQ = boostEQ
         applyNodeVolume()
-        observers.append(NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
-            // The output changed (headphones, AirPlay): the engine stopped, so start again where we were.
-            MainActor.assumeIsolated { self?.restartHere() }
-        })
+        engineConfigObserver = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
+            // The output changed (headphones, AirPlay, Bluetooth profile): tear down the stale graph
+            // and restart cleanly once concurrent route/interruption notifications have settled.
+            MainActor.assumeIsolated { self?.handleEngineConfigurationChange() }
+        }
         return (engine, node, speed, boostEQ)
     }
+
+    private func teardownAudioGraph() {
+        if let engineConfigObserver {
+            NotificationCenter.default.removeObserver(engineConfigObserver)
+            self.engineConfigObserver = nil
+        }
+        _node?.stop()
+        _engine?.stop()
+        _engine?.reset()
+        _engine = nil
+        _node = nil
+        _speed = nil
+        _boostEQ = nil
+    }
+
+    /// Moves buffers already handed to an invalidated `AVAudioPlayerNode` back to `staged` so
+    /// a freshly rebuilt audio graph replays them instead of stalling silently.
+    private func requeueQueuedIntoStaged() {
+        guard !queued.isEmpty else { return }
+        generation += 1
+        let replayable = queued.filter(\.canReplay)
+        if !replayable.isEmpty {
+            staged.insert(contentsOf: replayable, at: 0)
+        }
+        queued = []
+        scheduledFrames = 0
+        started = false
+        heard = 0
+        resumedAt = nil
+    }
+
+    private func handleEngineConfigurationChange() {
+        teardownAudioGraph()
+        requeueQueuedIntoStaged()
+        guard state == .playing || state == .loading else { return }
+        scheduleConfigChangeRestart()
+    }
+
+    private func scheduleConfigChangeRestart() {
+        configChangeRestartTask?.cancel()
+        configChangeRestartTask = Task { [weak self] in
+            // Coalesce burst Bluetooth route changes and let simultaneous route-unavailable or
+            // audio-interruption pause notifications run first before attempting engine restart.
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled, let self else { return }
+            self.configChangeRestartTask = nil
+            guard self.state == .playing || self.state == .loading else { return }
+            self.restartHere()
+        }
+    }
+
+    #if os(iOS)
+    private func handleMediaServicesReset() {
+        Self.logger.warning("AVAudioSession mediaServicesWereReset received; tearing down audio graph")
+        teardownAudioGraph()
+        requeueQueuedIntoStaged()
+        guard state == .playing || state == .loading else { return }
+        scheduleConfigChangeRestart()
+    }
+    #endif
 
     private struct Line {
         let spot: Spot
@@ -419,6 +529,9 @@ final class Player {
             guard reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue else { return }
             MainActor.assumeIsolated { self?.pause() }
         })
+        observers.append(center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.handleMediaServicesReset() }
+        })
         // 晃一下 while the timer fades out: 10 minutes more.
         observers.append(center.addObserver(forName: .yyShake, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.extendSleep() }
@@ -439,6 +552,8 @@ final class Player {
         #if os(iOS)
         resumeAfterInterruption = false
         #endif
+        configChangeRestartTask?.cancel()
+        configChangeRestartTask = nil
         failure = nil
         failedSpot = nil
         pausedAt = nil
@@ -452,6 +567,8 @@ final class Player {
         guard let start = targetSpot else {
             let hasAnySpeakable = first(from: Spot(section: detail.start, sentence: 0)) != nil
             stop()
+            failureKind = .noSpeakableText
+            failedWithSystemVoice = false
             failure = hasAnySpeakable
                 ? String(localized: "当前位置之后没有可朗读的正文内容")
                 : String(localized: "这本书没有可朗读的正文内容")
@@ -524,6 +641,8 @@ final class Player {
         #if os(iOS)
         resumeAfterInterruption = false
         #endif
+        configChangeRestartTask?.cancel()
+        configChangeRestartTask = nil
         guard state == .playing || state == .loading else { return }
         // 暂停即停预合成与云端预取，不继续在后台占算力、电量或额度。
         renderToken += 1
@@ -573,13 +692,18 @@ final class Player {
         }
         clearFadeIfNeeded()
         claimRemote()
+        guard !queued.isEmpty || !staged.isEmpty else {
+            state = .loading
+            updateNowPlaying()
+            return render()
+        }
+        guard startEngine() else { return }
         if queued.isEmpty { feedNode() }
         guard !queued.isEmpty else {
             state = .loading
             updateNowPlaying()
             return render()
         }
-        guard startEngine() else { return }
         _node?.play()
         if started {
             resumedAt = Date()
@@ -597,6 +721,8 @@ final class Player {
         #if os(iOS)
         resumeAfterInterruption = false
         #endif
+        configChangeRestartTask?.cancel()
+        configChangeRestartTask = nil
         let wasStopped = state == .stopped
         cancelFetchAhead()
         reset()
@@ -800,6 +926,7 @@ final class Player {
     /// Stops reading and lets go of the lock screen. The player can't be used afterwards.
     func close() {
         stop()
+        teardownAudioGraph()
         releaseRemote()
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
         observers = []
@@ -860,6 +987,8 @@ final class Player {
     }
 
     private func reset() {
+        configChangeRestartTask?.cancel()
+        configChangeRestartTask = nil
         generation += 1
         renderToken += 1
         extraPlaying = nil
@@ -1106,9 +1235,9 @@ final class Player {
                     guard let voice = chosenVoice else {
                         let name = Locale.current.localizedString(forLanguageCode: language) ?? language
                         #if os(macOS)
-                        self.failed(String(localized: "当前设备尚未安装\(name)系统语音，可在「系统设置 › 辅助功能 › 朗读内容」中下载。"))
+                        self.failed(String(localized: "当前设备尚未安装\(name)系统语音，可在「系统设置 › 辅助功能 › 朗读内容」中下载。"), kind: .missingSystemVoice)
                         #else
-                        self.failed(String(localized: "当前设备尚未安装\(name)系统语音，可在「设置 › 辅助功能 › 朗读内容」中下载。"))
+                        self.failed(String(localized: "当前设备尚未安装\(name)系统语音，可在「设置 › 辅助功能 › 朗读内容」中下载。"), kind: .missingSystemVoice)
                         #endif
                         return
                     }
@@ -1125,7 +1254,7 @@ final class Player {
                         }
                     } catch {
                         if error is CancellationError || Task.isCancelled || self.renderToken != token { return }
-                        self.failed(Self.failureMessage(for: error))
+                        self.failed(Self.failureMessage(for: error), kind: .voice, usingSystemVoice: voice is SystemVoice)
                         return
                     }
                     speech = speech?.trimmingExcessTrailingSilence()
@@ -1203,9 +1332,11 @@ final class Player {
         }
         staged.append(line)
         let wasEmpty = queued.isEmpty
+        if wasEmpty, state == .loading || state == .playing {
+            guard startEngine() else { return }
+        }
         feedNode()
         guard wasEmpty, !queued.isEmpty, state == .loading || state == .playing else { return }
-        guard startEngine() else { return }
         _node?.play()
         began()
     }
@@ -1242,11 +1373,13 @@ final class Player {
         }
         queued.removeFirst()
         let wasEmpty = queued.isEmpty
+        if wasEmpty, !staged.isEmpty, state == .loading || state == .playing {
+            guard startEngine() else { return }
+        }
         feedNode()
         started = false
         if !queued.isEmpty {
             if wasEmpty, state == .loading || state == .playing {
-                guard startEngine() else { return }
                 _node?.play()
             }
             // The node is already playing the next one.
@@ -1422,10 +1555,12 @@ final class Player {
         if newSection || resumedPlayback { updateNowPlaying() }
     }
 
-    private func failed(_ message: String) {
+    private func failed(_ message: String, kind: FailureKind = .voice, usingSystemVoice: Bool = false) {
         let resumeSpot = spot ?? nextToRender
         stop()
         failedSpot = resumeSpot
+        failureKind = kind
+        failedWithSystemVoice = usingSystemVoice
         failure = message
     }
 
@@ -1549,7 +1684,10 @@ final class Player {
         do {
             try AudioMixPrefs.activatePlaybackSession()
         } catch {
-            failed(String(localized: "音频播放受阻，请检查音量或播放设备后重试"))
+            let ns = error as NSError
+            let route = AVAudioSession.sharedInstance().currentRoute.outputs.map { "\($0.portType.rawValue):\($0.portName)" }.joined(separator: ",")
+            Self.logger.error("activatePlaybackSession failed domain=\(ns.domain, privacy: .public) code=\(ns.code) mix=\(AudioMixPrefs.mixWithOthers) route=\(route, privacy: .public) desc=\(ns.localizedDescription, privacy: .public)")
+            failed(String(localized: "音频播放受阻，请检查音量或播放设备后重试"), kind: .audioOutput)
             return false
         }
         #endif
@@ -1560,8 +1698,32 @@ final class Player {
             try engine.start()
             return true
         } catch {
-            failed(String(localized: "音频播放受阻，请检查音量或播放设备后重试"))
-            return false
+            let first = error as NSError
+            Self.logger.warning("AVAudioEngine start failed once; rebuilding graph domain=\(first.domain, privacy: .public) code=\(first.code) desc=\(first.localizedDescription, privacy: .public)")
+            teardownAudioGraph()
+            requeueQueuedIntoStaged()
+            #if os(iOS)
+            do {
+                try AudioMixPrefs.activatePlaybackSession()
+            } catch {
+                let ns = error as NSError
+                Self.logger.error("activatePlaybackSession retry failed domain=\(ns.domain, privacy: .public) code=\(ns.code) desc=\(ns.localizedDescription, privacy: .public)")
+                failed(String(localized: "音频播放受阻，请检查音量或播放设备后重试"), kind: .audioOutput)
+                return false
+            }
+            #endif
+            let fresh = ensureAudioGraph().engine
+            do {
+                fresh.prepare()
+                try fresh.start()
+                return true
+            } catch {
+                let second = error as NSError
+                Self.logger.error("AVAudioEngine rebuild start failed domain=\(second.domain, privacy: .public) code=\(second.code) desc=\(second.localizedDescription, privacy: .public)")
+                teardownAudioGraph()
+                failed(String(localized: "音频播放受阻，请检查音量或播放设备后重试"), kind: .audioOutput)
+                return false
+            }
         }
     }
 
@@ -1693,6 +1855,13 @@ final class Player {
             } else {
                 restartHere()
             }
+        } else {
+            let name = Locale.current.localizedString(forLanguageCode: lang) ?? lang
+            #if os(macOS)
+            failed(String(localized: "当前设备尚未安装\(name)系统语音，可在「系统设置 › 辅助功能 › 朗读内容」中下载。"), kind: .missingSystemVoice)
+            #else
+            failed(String(localized: "当前设备尚未安装\(name)系统语音，可在「设置 › 辅助功能 › 朗读内容」中下载。"), kind: .missingSystemVoice)
+            #endif
         }
     }
 
@@ -1959,10 +2128,21 @@ final class ClipPlayer {
         if token == nil {
             NotificationCenter.default.post(name: .yyAudioClaimed, object: self)
         }
+        #if os(iOS)
+        Voices.activatePreviewSession()
+        #endif
         node.stop()
         if !engine.isRunning {
             engine.prepare()
-            try? engine.start()
+            do {
+                try engine.start()
+            } catch {
+                engine.stop()
+                engine.reset()
+                engine.connect(node, to: engine.mainMixerNode, format: Speech.format)
+                engine.prepare()
+                try? engine.start()
+            }
         }
         node.scheduleBuffer(speech.buffer, completionHandler: nil)
         node.play()
@@ -1981,21 +2161,37 @@ nonisolated enum AudioMixPrefs {
     static let key = "audio.mixWithOthers"
     static var mixWithOthers: Bool { UserDefaults.standard.bool(forKey: key) }
 
+    /// Applies the `.playback` category using only documented `.playback`-valid options.
+    /// `.allowAirPlay` and `.allowBluetoothA2DP` are implicit on `.playback` (valid only on
+    /// `.playAndRecord` and otherwise fail with OSStatus -50). When mixing, explicitly sets
+    /// `policy: .default` so transitioning away from `.longFormAudio` never fails with -50.
+    static func applyPlaybackCategory(to session: AVAudioSession = .sharedInstance(), mix: Bool = mixWithOthers) throws {
+        if mix {
+            do {
+                try session.setCategory(.playback, mode: .spokenAudio, policy: .default, options: [.mixWithOthers])
+            } catch {
+                try session.setCategory(.playback, mode: .default, policy: .default, options: [.mixWithOthers])
+            }
+        } else {
+            do {
+                try session.setCategory(.playback, mode: .spokenAudio, policy: .longFormAudio, options: [])
+            } catch {
+                // Fallback if `.longFormAudio` or `.spokenAudio` is rejected in the current
+                // system/route state (e.g. iPadOS Picture-in-Picture or transitional Bluetooth profile).
+                try session.setCategory(.playback, mode: .default, policy: .default, options: [])
+            }
+        }
+    }
+
     static func activatePlaybackSession() throws {
         let session = AVAudioSession.sharedInstance()
-        if mixWithOthers {
-            try session.setCategory(.playback, mode: .spokenAudio, options: [.mixWithOthers, .allowAirPlay, .allowBluetoothA2DP])
-        } else {
-            try session.setCategory(.playback, mode: .spokenAudio, policy: .longFormAudio)
-        }
+        try applyPlaybackCategory(to: session)
         try session.setActive(true)
     }
 
     static func activatePodcastSession() {
         let session = AVAudioSession.sharedInstance()
-        var opts: AVAudioSession.CategoryOptions = [.allowAirPlay, .allowBluetoothA2DP]
-        if mixWithOthers { opts.insert(.mixWithOthers) }
-        try? session.setCategory(.playback, mode: .spokenAudio, options: opts)
+        try? applyPlaybackCategory(to: session)
         try? session.setActive(true)
     }
 }

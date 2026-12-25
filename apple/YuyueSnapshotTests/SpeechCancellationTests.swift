@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import YuyueCore
 @testable import Yuyue
 
 @Suite(.timeLimit(.minutes(1)))
@@ -115,5 +116,114 @@ struct SpeechCancellationTests {
         #expect(VoiceSource.neutts != VoiceSource.kokoro)
         #expect(VoiceSource.neutts.voices(for: "zh").allSatisfy { !$0.id.hasPrefix("kokoro.") })
         #expect(VoiceSource.kokoro.voices(for: "zh").allSatisfy { !$0.id.hasPrefix("neutts.") })
+    }
+
+    @Test func playerFailureActionMatchesTypedFailureKind() {
+        #expect(Player.resolveFailureAction(kind: .voice, usingSystemVoice: false) == .switchToSystemVoice)
+        #expect(Player.resolveFailureAction(kind: .voice, usingSystemVoice: true) == .retry)
+        #expect(Player.resolveFailureAction(kind: .audioOutput, usingSystemVoice: false) == .retry)
+        #expect(Player.resolveFailureAction(kind: .audioOutput, usingSystemVoice: true) == .retry)
+        #expect(Player.resolveFailureAction(kind: .noSpeakableText, usingSystemVoice: false) == .dismissOnly)
+        #expect(Player.resolveFailureAction(kind: .missingSystemVoice, usingSystemVoice: false) == .dismissOnly)
+    }
+
+    @MainActor
+    @Test func playerFailureKindsDriveNoticeActionsOnRealPlayer() async throws {
+        struct BoomError: LocalizedError {
+            var errorDescription: String? { "synthetic synthesis failure" }
+        }
+        struct FailingVoice: Voice {
+            let id = "test.failing"
+            let name = "Failing"
+            var qualityName: String? { nil }
+            var isOffline: Bool { false }
+            func speaks(_ language: String) -> Bool { true }
+            func render(_ text: String, language: String) async throws -> Speech? { throw BoomError() }
+        }
+
+        let root = FileManager.default.temporaryDirectory.appending(path: "player-failure-kind-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let core = try YuyueCore.open(dataDir: root.path, deviceName: "Test", platform: "macos")
+        let file = root.appending(path: "book.txt")
+        try Data("Hello world.".utf8).write(to: file)
+        let book = try core.importBook(path: file.path)
+        let detail = try core.book(id: book.id)
+
+        // 1. No speakable text -> dismissOnly (never "换成系统声音").
+        let emptyPlayer = Player(
+            core: core,
+            detail: detail,
+            script: Player.Script(
+                sentences: { _ in ["   "] },
+                next: { _ in nil },
+                previous: { _ in nil },
+                language: { _ in "en" },
+                title: { _ in nil }
+            )
+        )
+        defer { emptyPlayer.close() }
+        emptyPlayer.play(from: Position(section: 0, sentence: 0))
+        #expect(emptyPlayer.failure != nil)
+        #expect(emptyPlayer.failureKind == .noSpeakableText)
+        #expect(emptyPlayer.failureAction == .dismissOnly)
+        emptyPlayer.failure = nil
+        #expect(emptyPlayer.failureKind == .voice)
+
+        // 2. Non-system voice render error -> switchToSystemVoice.
+        let failingPlayer = Player(
+            core: core,
+            detail: detail,
+            script: Player.Script(
+                sentences: { _ in ["Hello world."] },
+                next: { _ in nil },
+                previous: { _ in nil },
+                language: { _ in "en" },
+                title: { _ in nil },
+                voice: { _, _, _ in FailingVoice() }
+            )
+        )
+        defer { failingPlayer.close() }
+        failingPlayer.play(from: Position(section: 0, sentence: 0))
+        for _ in 0..<200 where failingPlayer.failure == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(failingPlayer.failure != nil)
+        #expect(failingPlayer.failureKind == .voice)
+        #expect(failingPlayer.failureAction == .switchToSystemVoice)
+    }
+
+    @Test func iosAudioSessionNeverPassesInvalidCategoryOptions() throws {
+        let appleSources = URL(filePath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appending(path: "Yuyue")
+        let enumerator = try #require(FileManager.default.enumerator(
+            at: appleSources,
+            includingPropertiesForKeys: nil
+        ))
+        var checkedPlaybackCalls = 0
+        var checkedAmbientCalls = 0
+        for case let url as URL in enumerator where url.pathExtension == "swift" {
+            let text = try String(contentsOf: url, encoding: .utf8)
+            for (index, line) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+                let s = String(line)
+                guard s.contains("setCategory(") else { continue }
+                let loc = "\(url.lastPathComponent):\(index + 1)"
+                if s.contains("setCategory(.playback") {
+                    checkedPlaybackCalls += 1
+                    #expect(!s.contains(".allowAirPlay"), "\(loc) passes .allowAirPlay to .playback (OSStatus -50 on iOS)")
+                    #expect(!s.contains(".allowBluetoothA2DP"), "\(loc) passes .allowBluetoothA2DP to .playback (OSStatus -50 on iOS)")
+                    if s.contains("options:"), !s.contains("options: []") {
+                        #expect(s.contains("policy: .default"), "\(loc) sets non-empty .playback options without resetting policy: .default")
+                    }
+                }
+                if s.contains("setCategory(.ambient") {
+                    checkedAmbientCalls += 1
+                    #expect(!s.contains(".mixWithOthers"), "\(loc) passes .mixWithOthers to .ambient (OSStatus -50 on iOS)")
+                }
+            }
+        }
+        #expect(checkedPlaybackCalls >= 5)
+        #expect(checkedAmbientCalls >= 2)
     }
 }

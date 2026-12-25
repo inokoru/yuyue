@@ -709,10 +709,12 @@ final class PageTurnSound {
 
     fileprivate func makeWavPlayer(_ data: Data, volume: Double) -> AVAudioPlayer? {
         #if os(iOS)
-        // Respect hardware mute switch and never interrupt other apps' audio; avoid redundant audio HAL IPC on every turn.
+        // Respect hardware mute switch and never interrupt other apps' audio; never downgrade an active
+        // `.playback` session (read-aloud / audiobook / podcast), and omit `.mixWithOthers` because
+        // `.ambient` mixes inherently and rejects `.mixWithOthers` with OSStatus -50.
         let session = AVAudioSession.sharedInstance()
-        if session.category != .ambient || !session.categoryOptions.contains(.mixWithOthers) {
-            try? session.setCategory(.ambient, options: [.mixWithOthers])
+        if session.category != .playback && session.category != .ambient {
+            try? session.setCategory(.ambient, options: [])
         }
         #endif
         guard let player = try? AVAudioPlayer(data: data) else { return nil }
@@ -1253,7 +1255,10 @@ private final class PageTurnClipRecorder {
 
     private func restoreSession() {
         #if os(iOS)
-        try? AVAudioSession.sharedInstance().setCategory(.ambient, options: [.mixWithOthers])
+        let session = AVAudioSession.sharedInstance()
+        if session.category != .playback {
+            try? session.setCategory(.ambient, options: [])
+        }
         #endif
     }
 }

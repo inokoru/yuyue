@@ -2518,7 +2518,17 @@ private final class PodcastPCMPlayer {
             do {
                 try engine.start()
             } catch {
-                return
+                engine.stop()
+                engine.reset()
+                engine.connect(node, to: speed, format: Speech.format)
+                engine.connect(speed, to: boostEQ, format: Speech.format)
+                engine.connect(boostEQ, to: engine.mainMixerNode, format: Speech.format)
+                engine.prepare()
+                do {
+                    try engine.start()
+                } catch {
+                    return
+                }
             }
         }
         generation &+= 1

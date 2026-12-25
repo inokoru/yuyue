@@ -1,5 +1,6 @@
 import AVFoundation
 import MediaPlayer
+import os
 import YuyueCore
 #if os(iOS)
 import UIKit
@@ -21,6 +22,7 @@ import AppKit
 /// clearer, sentences the recording doesn't read read by a voice — each recording its own.
 @Observable
 final class AudiobookPlayer {
+    private nonisolated static let logger = Logger(subsystem: "app.yuyue", category: "AudiobookPlayer")
     let bookID: String
     private(set) var summary: BookSummary
     private(set) var recording: AudioRecording?
@@ -431,6 +433,9 @@ final class AudiobookPlayer {
         do {
             try AudioMixPrefs.activatePlaybackSession()
         } catch {
+            let ns = error as NSError
+            let route = AVAudioSession.sharedInstance().currentRoute.outputs.map { "\($0.portType.rawValue):\($0.portName)" }.joined(separator: ",")
+            Self.logger.error("activatePlaybackSession failed domain=\(ns.domain, privacy: .public) code=\(ns.code) mix=\(AudioMixPrefs.mixWithOthers) route=\(route, privacy: .public) desc=\(ns.localizedDescription, privacy: .public)")
             failure = String(localized: "音频播放受阻，请检查音量或播放设备后重试")
             return
         }

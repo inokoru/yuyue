@@ -1290,7 +1290,7 @@ private struct StyleClipRecordSheet: View {
                 discardBox.recorder?.stop()
                 try? FileManager.default.removeItem(at: targetURL)
                 #if os(iOS)
-                try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, policy: .longFormAudio)
+                try? AudioMixPrefs.applyPlaybackCategory()
                 #endif
             }
             return false
@@ -1329,7 +1329,7 @@ private struct StyleClipRecordSheet: View {
             Self.ioQueue.async {
                 stopBox.recorder?.stop()
                 #if os(iOS)
-                try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, policy: .longFormAudio)
+                try? AudioMixPrefs.applyPlaybackCategory()
                 #endif
                 cont.resume()
             }
@@ -1410,7 +1410,7 @@ private struct StyleClipRecordSheet: View {
         Self.ioQueue.async {
             if let targetURL { try? FileManager.default.removeItem(at: targetURL) }
             #if os(iOS)
-            try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, policy: .longFormAudio)
+            try? AudioMixPrefs.applyPlaybackCategory()
             #endif
         }
     }
@@ -1457,7 +1457,7 @@ private struct StyleClipRecordSheet: View {
         let targetURL = currentURL
         currentURL = nil
         #if os(iOS)
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, policy: .longFormAudio)
+        try? AudioMixPrefs.applyPlaybackCategory()
         #endif
         return targetURL
     }
@@ -1477,7 +1477,7 @@ private struct StyleClipRecordSheet: View {
             if let targetURL { try? FileManager.default.removeItem(at: targetURL) }
             #if os(iOS)
             if old != nil {
-                try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, policy: .longFormAudio)
+                try? AudioMixPrefs.applyPlaybackCategory()
             }
             #endif
         }

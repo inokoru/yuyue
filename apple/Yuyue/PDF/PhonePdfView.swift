@@ -83,6 +83,7 @@ struct PhonePdfView: View {
                     .presentationDragIndicator(.visible)
             }
             .bookFailure($model.failure, opened: model.opened)
+            .yyPlayerFailureNotice(model.player)
     }
 
     private var bars: some View {

@@ -126,6 +126,7 @@ struct MacPdfView: View {
             }
         }
         .bookFailure($model.failure, opened: model.opened)
+        .yyPlayerFailureNotice(model.player)
     }
 
     @ToolbarContentBuilder

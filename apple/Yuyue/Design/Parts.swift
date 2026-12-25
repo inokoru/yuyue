@@ -2190,6 +2190,36 @@ extension View {
         .animation(.easeOut(duration: 0.15), value: isPresented.wrappedValue)
     }
 
+    /// Presents the「朗读停下了」notice card with an action matched to the player's typed failure kind.
+    func yyPlayerFailureNotice(_ player: Player?, when condition: Bool = true) -> some View {
+        let action = player?.failureAction ?? .dismissOnly
+        let secondaryTitle: String? = switch action {
+        case .switchToSystemVoice, .retry: String(localized: "关闭")
+        case .dismissOnly: nil
+        }
+        let primaryTitle: String = switch action {
+        case .switchToSystemVoice: String(localized: "换成系统声音")
+        case .retry: String(localized: "重试")
+        case .dismissOnly: String(localized: "知道了")
+        }
+        let onPrimary: (() -> Void)? = switch action {
+        case .switchToSystemVoice: { player?.useSystemVoice() }
+        case .retry: { player?.retry() }
+        case .dismissOnly: nil
+        }
+        return yyNotice(
+            String(localized: "朗读停下了"),
+            message: player?.failure ?? "",
+            isPresented: Binding(
+                get: { condition && player?.failure != nil },
+                set: { if !$0 { player?.failure = nil } }
+            ),
+            secondaryTitle: secondaryTitle,
+            primaryTitle: primaryTitle,
+            onPrimary: onPrimary
+        )
+    }
+
     /// Asks before something is deleted, cleared or disconnected. Set `pending` and it shows;
     /// the red button runs the action. The Mac draws the paper card, the phone its own alert.
     func yyConfirm(_ pending: Binding<YYConfirm?>) -> some View {
