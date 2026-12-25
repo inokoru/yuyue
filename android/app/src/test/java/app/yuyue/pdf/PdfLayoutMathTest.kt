@@ -170,4 +170,21 @@ class PdfLayoutMathTest {
         val resolved = PdfLayoutMath.resolveMarkRangeOnPage(layout, 0, 999, 0, 1002, "朱自清", 0)
         assertEquals("朱自清", text.substring(resolved.first, resolved.second))
     }
+
+    @Test
+    fun pdfSystemBarsPolicyHidesStatusBarWhenReadingAndRespectsPreference() {
+        // Reading PDF with bars dismissed and default preference hides the system status bar
+        assertFalse(PdfSystemBarsPolicy.shouldShowStatusBar(chromeShown = false, sheetOpen = false, hidesStatusBar = true))
+        // Showing reader bars or opening TOC/search/thought sheet reveals the status bar
+        assertTrue(PdfSystemBarsPolicy.shouldShowStatusBar(chromeShown = true, sheetOpen = false, hidesStatusBar = true))
+        assertTrue(PdfSystemBarsPolicy.shouldShowStatusBar(chromeShown = false, sheetOpen = true, hidesStatusBar = true))
+        // Disabling "隐藏状态栏" keeps the status bar visible even when bars are dismissed
+        assertTrue(PdfSystemBarsPolicy.shouldShowStatusBar(chromeShown = false, sheetOpen = false, hidesStatusBar = false))
+
+        // Icon contrast follows chrome theme while bars are visible and PDF night mode while reading
+        assertFalse(PdfSystemBarsPolicy.barIconDark(chromeShown = true, appDark = false, pdfNight = true))
+        assertTrue(PdfSystemBarsPolicy.barIconDark(chromeShown = true, appDark = true, pdfNight = false))
+        assertTrue(PdfSystemBarsPolicy.barIconDark(chromeShown = false, appDark = false, pdfNight = true))
+        assertFalse(PdfSystemBarsPolicy.barIconDark(chromeShown = false, appDark = true, pdfNight = false))
+    }
 }

@@ -1468,6 +1468,28 @@ struct WalkthroughRegressionTests {
         ))
     }
 
+    @Test func macOSPdfBottomCapsuleAutoHidePinAndCompleteHide() {
+        // Default: auto-hidden while pointer is away from the bottom edge
+        #expect(MacPdfCapsulePrefs.shouldHide(
+            hidden: false, pinned: false, peeking: false, listenPopoverOpen: false
+        ))
+        // Revealed when hovering the bottom edge or peeking briefly on playback start
+        #expect(!MacPdfCapsulePrefs.shouldHide(
+            hidden: false, pinned: false, peeking: true, listenPopoverOpen: false
+        ))
+        // Stays visible while pinned or while the ListenCard popover is open
+        #expect(!MacPdfCapsulePrefs.shouldHide(
+            hidden: false, pinned: true, peeking: false, listenPopoverOpen: false
+        ))
+        #expect(!MacPdfCapsulePrefs.shouldHide(
+            hidden: false, pinned: false, peeking: false, listenPopoverOpen: true
+        ))
+        // Explicit "hide bottom listening bar" overrides pin, hover peek, and popover state
+        #expect(MacPdfCapsulePrefs.shouldHide(
+            hidden: true, pinned: true, peeking: true, listenPopoverOpen: true
+        ))
+    }
+
     @Test func `Beneath lookup card stays inside viewport and respects bottom insets`() {
         let viewport = CGSize(width: 900, height: 680)
         let card = CGSize(width: 330, height: 180)

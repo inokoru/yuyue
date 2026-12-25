@@ -99,11 +99,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import app.yuyue.design.Icons
+import app.yuyue.design.LocalSystemBarOverride
 import app.yuyue.design.Prefs
 import app.yuyue.design.YY
 import app.yuyue.design.rememberPref
 import app.yuyue.library.Library
+import app.yuyue.reader.ImmersivePrefs
 import app.yuyue.reader.PageTurnPrefs
 import app.yuyue.reader.PageTurnSound
 import app.yuyue.reader.TapTurnAction
@@ -956,6 +961,88 @@ class PdfModel(private val library: Library, val bookID: String, private val con
     }
 }
 
+internal object PdfSystemBarsPolicy {
+    fun shouldShowStatusBar(
+        chromeShown: Boolean,
+        sheetOpen: Boolean,
+        hidesStatusBar: Boolean,
+    ): Boolean = chromeShown || sheetOpen || !hidesStatusBar
+
+    fun barIconDark(chromeShown: Boolean, appDark: Boolean, pdfNight: Boolean): Boolean =
+        if (chromeShown) appDark else pdfNight
+}
+
+@Composable
+private fun PdfSystemBarsEffect(
+    chromeShown: Boolean,
+    sheetOpen: Boolean,
+    keepImeOpen: Boolean,
+    hidesStatusBar: Boolean,
+    pdfNight: Boolean,
+    lockLandscape: Boolean,
+) {
+    val activity = LocalActivity.current
+    val latestAppDark by rememberUpdatedState(YY.dark)
+    val barOverride = LocalSystemBarOverride.current
+    val barOwner = remember { Any() }
+    val statusBarDark = PdfSystemBarsPolicy.barIconDark(chromeShown, latestAppDark, pdfNight)
+    val navBarDark = statusBarDark
+    var resumeTick by remember { mutableIntStateOf(0) }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+
+    DisposableEffect(lifecycle) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                resumeTick++
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+
+    DisposableEffect(barOverride, statusBarDark, navBarDark) {
+        barOverride?.set(barOwner, statusBarDark, navBarDark)
+        onDispose { }
+    }
+
+    LaunchedEffect(
+        activity,
+        chromeShown,
+        sheetOpen,
+        keepImeOpen,
+        hidesStatusBar,
+        statusBarDark,
+        navBarDark,
+        lockLandscape,
+        resumeTick,
+    ) {
+        val window = activity?.window ?: return@LaunchedEffect
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.isAppearanceLightStatusBars = !statusBarDark
+        controller.isAppearanceLightNavigationBars = !navBarDark
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        val showStatus = PdfSystemBarsPolicy.shouldShowStatusBar(chromeShown, sheetOpen, hidesStatusBar)
+        if (showStatus) {
+            controller.show(WindowInsetsCompat.Type.statusBars())
+        } else {
+            controller.hide(WindowInsetsCompat.Type.statusBars())
+        }
+        if (!keepImeOpen) controller.hide(WindowInsetsCompat.Type.ime())
+    }
+
+    DisposableEffect(barOverride, activity) {
+        onDispose {
+            val cleared = barOverride?.clear(barOwner) ?: true
+            if (!cleared) return@onDispose
+            val window = activity?.window ?: return@onDispose
+            val controller = WindowCompat.getInsetsController(window, window.decorView)
+            controller.isAppearanceLightStatusBars = !latestAppDark
+            controller.isAppearanceLightNavigationBars = !latestAppDark
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+}
+
 /** A PDF on Android: continuous scroll or single page, auto-crop white margins, TOC, search, marks & thoughts. */
 @Composable
 fun PdfScreen(library: Library, bookID: String, close: () -> Unit) {
@@ -964,6 +1051,7 @@ fun PdfScreen(library: Library, bookID: String, close: () -> Unit) {
     var chrome by remember { mutableStateOf(true) }
     var tocTab by remember { mutableStateOf<Int?>(null) }
     var searchShown by remember { mutableStateOf(false) }
+    var hidesStatusBar by rememberPref(ImmersivePrefs.STATUS, true)
 
     DisposableEffect(model) {
         val pageTurnHandler: (Boolean) -> Boolean = { forward ->
@@ -1002,40 +1090,54 @@ fun PdfScreen(library: Library, bookID: String, close: () -> Unit) {
             if (lockLandscape && previous != null) activity.requestedOrientation = previous
         }
     }
+    PdfSystemBarsEffect(
+        chromeShown = chrome,
+        sheetOpen = tocTab != null || searchShown || model.writingMark != null,
+        keepImeOpen = searchShown || model.writingMark != null,
+        hidesStatusBar = hidesStatusBar,
+        pdfNight = model.night,
+        lockLandscape = lockLandscape,
+    )
     val bg = if (model.night) Color(0xFF1F1F1F) else Color(0xFFEBEBEB)
-    BoxWithConstraints(
+    Box(
         Modifier.fillMaxSize().background(bg).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)).clipToBounds(),
     ) {
-        val viewport = IntSize(constraints.maxWidth, constraints.maxHeight)
-        var zoom by remember(model, model.layout, model.fit, viewport) { mutableStateOf(1f) }
-        var pan by remember(model, model.layout, model.fit, viewport) { mutableStateOf(Offset.Zero) }
-        val scroll = if (model.layout == PdfModel.Layout.Scroll) rememberLazyListState(initialFirstVisibleItemIndex = model.page) else null
-        var renderZoom by remember(model) { mutableStateOf(1f) }
-        LaunchedEffect(zoom) {
-            delay(180)
-            renderZoom = when {
-                zoom <= 1f -> 1f
-                zoom <= 2f -> 2f
-                else -> 3f
-            }
-        }
-
-        PdfPagesHost(
-            model = model,
-            scroll = scroll,
-            zoom = zoom,
-            pan = pan,
-            viewport = viewport,
-            renderZoom = renderZoom,
-            onZoomPan = { nextZoom, nextPan -> zoom = nextZoom; pan = nextPan },
-            onToggleChrome = {
-                if (model.selection != null || model.editingMark != null) {
-                    model.clearSelection()
-                } else {
-                    chrome = !chrome
+        BoxWithConstraints(
+            Modifier
+                .fillMaxSize()
+                .then(if (!hidesStatusBar) Modifier.windowInsetsPadding(WindowInsets.statusBars) else Modifier),
+        ) {
+            val viewport = IntSize(constraints.maxWidth, constraints.maxHeight)
+            var zoom by remember(model, model.layout, model.fit, viewport) { mutableStateOf(1f) }
+            var pan by remember(model, model.layout, model.fit, viewport) { mutableStateOf(Offset.Zero) }
+            val scroll = if (model.layout == PdfModel.Layout.Scroll) rememberLazyListState(initialFirstVisibleItemIndex = model.page) else null
+            var renderZoom by remember(model) { mutableStateOf(1f) }
+            LaunchedEffect(zoom) {
+                delay(180)
+                renderZoom = when {
+                    zoom <= 1f -> 1f
+                    zoom <= 2f -> 2f
+                    else -> 3f
                 }
-            },
-        )
+            }
+
+            PdfPagesHost(
+                model = model,
+                scroll = scroll,
+                zoom = zoom,
+                pan = pan,
+                viewport = viewport,
+                renderZoom = renderZoom,
+                onZoomPan = { nextZoom, nextPan -> zoom = nextZoom; pan = nextPan },
+                onToggleChrome = {
+                    if (model.selection != null || model.editingMark != null) {
+                        model.clearSelection()
+                    } else {
+                        chrome = !chrome
+                    }
+                },
+            )
+        }
 
         AnimatedVisibility(chrome, enter = fadeIn(app.yuyue.design.YYMotion.quick()), exit = fadeOut(app.yuyue.design.YYMotion.exit())) {
             Bars(
@@ -1045,6 +1147,8 @@ fun PdfScreen(library: Library, bookID: String, close: () -> Unit) {
                 openSearch = { searchShown = true },
                 lockLandscape = lockLandscape,
                 toggleLandscape = { lockLandscape = !lockLandscape },
+                hidesStatusBar = hidesStatusBar,
+                toggleHidesStatusBar = { hidesStatusBar = !hidesStatusBar },
             )
         }
 
@@ -1428,6 +1532,8 @@ private fun Bars(
     openSearch: () -> Unit,
     lockLandscape: Boolean,
     toggleLandscape: () -> Unit,
+    hidesStatusBar: Boolean,
+    toggleHidesStatusBar: () -> Unit,
 ) {
     var showMenu by remember { mutableStateOf(false) }
     var sliding by remember { mutableStateOf<Float?>(null) }
@@ -1486,6 +1592,11 @@ private fun Bars(
                         text = { Text(t("夜间"), color = YY.c.t1) },
                         trailingIcon = { if (model.night) Icon(Icons.check, null, tint = YY.tint.accent) },
                         onClick = { model.changeNight(!model.night); showMenu = false },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(t("隐藏状态栏"), color = YY.c.t1) },
+                        trailingIcon = { if (hidesStatusBar) Icon(Icons.check, null, tint = YY.tint.accent) },
+                        onClick = { toggleHidesStatusBar(); showMenu = false },
                     )
                     DropdownMenuItem(
                         text = { Text(t("音量键翻页"), color = YY.c.t1) },
@@ -1557,6 +1668,7 @@ private fun Bars(
                     if (model.player.spot != null) {
                         Tool(Icons.previous, t("上一句")) { model.player.skip(false) }
                         Tool(Icons.next, t("下一句")) { model.player.skip(true) }
+                        Tool(Icons.close, t("停止朗读")) { model.player.stop() }
                     }
                 }
             }

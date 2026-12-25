@@ -11,6 +11,7 @@ struct PhonePdfView: View {
     @Bindable var model: PdfModel
     @Environment(\.dismiss) private var dismiss
     @State private var chrome = true
+    @AppStorage(ImmersivePrefs.statusKey) private var hidesStatusBar = true
     @State private var lockLandscape = false
     @State private var tocShown = false
     @State private var searchShown = false
@@ -20,7 +21,7 @@ struct PhonePdfView: View {
 
     var body: some View {
         PdfPhonePages(model: model, lockLandscape: $lockLandscape, clear: clear, selected: { selection = $0 }, tappedMark: { tappedMark = $0 }) { chrome.toggle() }
-            .ignoresSafeArea(edges: .vertical)
+            .ignoresSafeArea(edges: hidesStatusBar ? .vertical : .bottom)
             .background((model.night ? Color(white: 0.12) : PdfDesk.color).ignoresSafeArea())
             .overlay {
                 if chrome { bars.transition(.opacity) }
@@ -69,7 +70,7 @@ struct PhonePdfView: View {
                 }
             }
             .animation(YYMotion.standard, value: chrome)
-            .statusBarHidden(!chrome)
+            .statusBarHidden(chrome ? false : hidesStatusBar)
             .persistentSystemOverlays(chrome ? .automatic : .hidden)
             .preferredColorScheme(model.night ? .dark : nil)
             .sheet(isPresented: $tocShown) {
@@ -144,6 +145,7 @@ struct PhonePdfView: View {
                     Toggle("锁定横屏", systemImage: "rectangle.landscape.rotate", isOn: $lockLandscape)
                     Toggle("自动切白边", systemImage: "crop", isOn: $model.cropMargins)
                     Toggle("夜间", systemImage: "moon", isOn: $model.night)
+                    Toggle("隐藏状态栏", systemImage: "rectangle.topthird.inset.filled", isOn: $hidesStatusBar)
                 } label: {
                     Image(systemName: "textformat.size").frame(width: 44, height: 44)
                 }

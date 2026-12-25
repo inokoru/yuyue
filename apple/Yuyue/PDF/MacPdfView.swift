@@ -17,6 +17,16 @@ struct MacPdfView: View {
     @State private var voicePickerShown = false
     @State private var hoverEdgeLeft = false
     @State private var hoverEdgeRight = false
+    @State private var hoverPin = false
+    @State private var hoverStop = false
+    @AppStorage(MacReaderCapsulePrefs.pinnedKey) private var capsulePinned = false
+    @AppStorage(MacPdfCapsulePrefs.hiddenKey) private var capsuleHidden = false
+    @State private var peek = false
+    @State private var bottomEdgeHovered = false
+    @State private var capsuleHovered = false
+    @State private var enterPeekTask: Task<Void, Never>?
+    @State private var unpeekTask: Task<Void, Never>?
+    @State private var briefPeekTask: Task<Void, Never>?
     @State private var windowWidth: CGFloat = 1040
     @AppStorage("reader.panelWidth") private var panelWidth = 320.0
     @FocusState private var searchFocused: Bool
@@ -24,6 +34,15 @@ struct MacPdfView: View {
     private var tint: YYTint { YYTint.resolve(tintID) }
     @AppStorage(LiquidGlass.key) private var liquidChosen = false
     private var liquid: Bool { liquidChosen && LiquidGlass.supported }
+
+    private var barAway: Bool {
+        MacPdfCapsulePrefs.shouldHide(
+            hidden: capsuleHidden,
+            pinned: capsulePinned,
+            peeking: peek,
+            listenPopoverOpen: listenShown
+        )
+    }
 
     enum Panel { case toc, notes, search }
 
@@ -60,7 +79,59 @@ struct MacPdfView: View {
                     }
                 }
                 .overlay(alignment: .bottom) {
-                    capsule.padding(.bottom, 18)
+                    if !barAway {
+                        capsule
+                            .padding(.bottom, 18)
+                            .onHover { over in
+                                capsuleHovered = over
+                                syncCapsuleHoverState()
+                            }
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                }
+                .animation(YYMotion.layout, value: barAway)
+                .overlay(alignment: .bottom) {
+                    if !capsuleHidden {
+                        MacPdfBottomHoverSensor { inside in
+                            if bottomEdgeHovered != inside {
+                                bottomEdgeHovered = inside
+                                syncCapsuleHoverState()
+                            }
+                        }
+                        .frame(height: 88)
+                    }
+                }
+                .background {
+                    // Keep sentence/page stepping shortcuts active even while the bottom capsule is hidden.
+                    HStack(spacing: 0) {
+                        Button("") { step(forward: false) }.keyboardShortcut("[", modifiers: .command)
+                        Button("") { step(forward: true) }.keyboardShortcut("]", modifiers: .command)
+                    }
+                    .opacity(0)
+                    .frame(width: 0, height: 0)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
+                .onChange(of: model.isPlaying) { _, playing in
+                    if playing, !capsuleHidden { triggerBriefCapsulePeek(seconds: 2.2) }
+                }
+                .onChange(of: listenShown) { _, shown in
+                    if !shown { syncCapsuleHoverState() }
+                }
+                .onChange(of: capsulePinned) { _, pinned in
+                    if pinned { cancelCapsuleHoverTasks() } else { syncCapsuleHoverState() }
+                }
+                .onChange(of: capsuleHidden) { _, hidden in
+                    if hidden {
+                        cancelCapsuleHoverTasks()
+                        peek = false
+                        bottomEdgeHovered = false
+                        capsuleHovered = false
+                        listenShown = false
+                    }
+                }
+                .onDisappear {
+                    cancelCapsuleHoverTasks()
                 }
             if let panel {
                 YYResizeHandle(width: $panelWidth, minWidth: 272, maxWidth: maxPanel, defaultWidth: 320, chrome: .floatingCard)
@@ -100,6 +171,7 @@ struct MacPdfView: View {
                 Task {
                     try? await Task.sleep(for: .seconds(1.5))
                     model.debugVoice()
+                    peek = true
                 }
             }
             if d.bool(forKey: "debugPdfMenu") {
@@ -167,9 +239,22 @@ struct MacPdfView: View {
             }
             .keyboardShortcut("f", modifiers: .command)
             GlassToolDivider(color: YYColor.line)
+            if capsuleHidden, let player = model.player, player.spot != nil {
+                tool(
+                    model.isPlaying ? String(localized: "暂停") : String(localized: "继续"),
+                    model.isPlaying ? "pause.fill" : "play.fill",
+                    help: model.isPlaying ? String(localized: "暂停朗读") : String(localized: "继续朗读"),
+                    on: model.isPlaying
+                ) {
+                    model.togglePlay()
+                }
+                tool(String(localized: "停止"), "stop.fill", help: String(localized: "停止朗读"), on: false) {
+                    player.stop()
+                }
+            }
             tool(String(localized: "显示"), "doc.text.magnifyingglass", help: String(localized: "显示方式"), on: showShown) { showShown.toggle() }
                 .popover(isPresented: $showShown, arrowEdge: .bottom) {
-                    ShowCard(model: model)
+                    ShowCard(model: model, capsuleHidden: $capsuleHidden)
                         .presentationBackground(YYColor.card)
                 }
         }
@@ -225,7 +310,6 @@ struct MacPdfView: View {
             }
             .help(speaking ? String(localized: "上一句 ⌘[") : String(localized: "上一页"))
             .accessibilityLabel(speaking ? Text("上一句") : Text("上一页"))
-            .keyboardShortcut("[", modifiers: .command)
             Button { model.togglePlay() } label: {
                 Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
                     // ▶ and ❚❚ turn into each other.
@@ -244,15 +328,156 @@ struct MacPdfView: View {
             }
             .help(speaking ? String(localized: "下一句 ⌘]") : String(localized: "下一页"))
             .accessibilityLabel(speaking ? Text("下一句") : Text("下一页"))
-            .keyboardShortcut("]", modifiers: .command)
+            if speaking, let player {
+                capsuleStopButton(player: player)
+            }
+            capsulePinButton
         }
         .buttonStyle(.plain)
         .foregroundStyle(YYColor.t1)
         .padding(.horizontal, 6)
         .padding(.vertical, 5)
-        .frame(width: 300)
+        .frame(width: speaking ? 368 : 336)
+        .animation(YYMotion.standard, value: speaking)
         .yyGlass(Capsule(), fill: .clear, line: YYColor.line, shadow: model.night ? 0.4 : 0.1)
         .colorScheme(model.night ? .dark : .light)
+        .accessibilityIdentifier("yy.pdf.capsule")
+        .contextMenu {
+            if speaking, let player {
+                Button(String(localized: "停止朗读"), systemImage: "stop.fill") {
+                    stopPlayback(player)
+                }
+            }
+            Button(
+                capsulePinned ? String(localized: "移开自动隐藏") : String(localized: "锁定常驻"),
+                systemImage: capsulePinned ? "pin.slash" : "pin"
+            ) {
+                capsulePinned.toggle()
+            }
+            Divider()
+            Button(String(localized: "隐藏底部朗读条"), systemImage: "eye.slash") {
+                capsuleHidden = true
+            }
+        }
+    }
+
+    private func stopPlayback(_ player: Player) {
+        player.stop()
+        if !capsulePinned, !listenShown {
+            cancelCapsuleHoverTasks()
+            peek = false
+            bottomEdgeHovered = false
+            capsuleHovered = false
+        }
+    }
+
+    private func capsuleStopButton(player: Player) -> some View {
+        Button {
+            stopPlayback(player)
+        } label: {
+            Image(systemName: "xmark")
+                .font(.yy(size: 11, weight: .semibold))
+                .foregroundStyle(hoverStop ? YYColor.t1 : YYColor.t2)
+                .frame(width: 26, height: 26)
+                .background(hoverStop ? YYColor.t1.opacity(model.night ? 0.12 : 0.07) : .clear, in: .circle)
+                .frame(width: 28, height: 36)
+                .contentShape(.rect)
+        }
+        .onHover { hoverStop = $0 }
+        .animation(YYMotion.quick, value: hoverStop)
+        .help(String(localized: "停止朗读"))
+        .accessibilityLabel(Text("停止朗读"))
+        .accessibilityIdentifier("yy.pdf.capsule.stop")
+    }
+
+    private var capsulePinButton: some View {
+        let pinFill: Color = if capsulePinned {
+            tint.accentSoft
+        } else if hoverPin {
+            YYColor.t1.opacity(model.night ? 0.12 : 0.07)
+        } else {
+            .clear
+        }
+        return Button {
+            capsulePinned.toggle()
+        } label: {
+            Image(systemName: capsulePinned ? "pin.fill" : "pin")
+                .font(.yy(size: 11.5, weight: .semibold))
+                .foregroundStyle(capsulePinned ? tint.accent : (hoverPin ? YYColor.t1 : YYColor.t2))
+                .rotationEffect(.degrees(capsulePinned ? 0 : 35))
+                .frame(width: 28, height: 28)
+                .background(pinFill, in: .circle)
+                .frame(width: 30, height: 36)
+                .contentShape(.rect)
+        }
+        .onHover { hoverPin = $0 }
+        .animation(YYMotion.quick, value: capsulePinned)
+        .animation(YYMotion.quick, value: hoverPin)
+        .help(capsulePinned ? String(localized: "取消锁定：移开鼠标自动隐藏") : String(localized: "锁定胶囊：常驻显示"))
+        .accessibilityLabel(capsulePinned ? Text("取消锁定胶囊") : Text("锁定底部胶囊"))
+        .accessibilityIdentifier("yy.pdf.capsule.pin")
+    }
+
+    private func cancelCapsuleHoverTasks() {
+        enterPeekTask?.cancel()
+        enterPeekTask = nil
+        unpeekTask?.cancel()
+        unpeekTask = nil
+        briefPeekTask?.cancel()
+        briefPeekTask = nil
+    }
+
+    private func triggerBriefCapsulePeek(seconds: Double) {
+        guard !capsulePinned, !capsuleHidden else { return }
+        enterPeekTask?.cancel()
+        enterPeekTask = nil
+        unpeekTask?.cancel()
+        unpeekTask = nil
+        peek = true
+        briefPeekTask?.cancel()
+        briefPeekTask = Task {
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled else { return }
+            briefPeekTask = nil
+            syncCapsuleHoverState()
+        }
+    }
+
+    private func syncCapsuleHoverState() {
+        guard !capsulePinned, !capsuleHidden else {
+            cancelCapsuleHoverTasks()
+            return
+        }
+        let hovering = bottomEdgeHovered || capsuleHovered
+        if hovering || listenShown {
+            unpeekTask?.cancel()
+            unpeekTask = nil
+            if peek || capsuleHovered || listenShown {
+                enterPeekTask?.cancel()
+                enterPeekTask = nil
+                if !peek { peek = true }
+            } else if enterPeekTask == nil {
+                enterPeekTask = Task {
+                    try? await Task.sleep(for: .milliseconds(65))
+                    guard !Task.isCancelled else { return }
+                    enterPeekTask = nil
+                    if bottomEdgeHovered || capsuleHovered { peek = true }
+                }
+            }
+            return
+        }
+        enterPeekTask?.cancel()
+        enterPeekTask = nil
+        if briefPeekTask != nil { return }
+        guard peek, unpeekTask == nil else { return }
+        unpeekTask = Task {
+            try? await Task.sleep(for: .milliseconds(480))
+            guard !Task.isCancelled else { return }
+            unpeekTask = nil
+            if !(bottomEdgeHovered || capsuleHovered || listenShown || briefPeekTask != nil) {
+                peek = false
+            }
+        }
     }
 
     private var capsuleTitle: String {
@@ -315,6 +540,7 @@ struct MacPdfView: View {
 /// 显示: how the pages lie, and 夜间.
 private struct ShowCard: View {
     @Bindable var model: PdfModel
+    @Binding var capsuleHidden: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -343,6 +569,9 @@ private struct ShowCard: View {
             SettingsCard {
                 SettingsRow(String(localized: "自动切白边"), detail: String(localized: "裁去页边空白，放大正文")) { SettingsSwitch(isOn: $model.cropMargins) }
                 SettingsRow(String(localized: "夜间"), detail: String(localized: "白纸变黑，字变浅")) { SettingsSwitch(isOn: $model.night) }
+                SettingsRow(String(localized: "底部朗读条"), detail: String(localized: "移至底边唤出，关闭后不再浮现")) {
+                    SettingsSwitch(isOn: Binding(get: { !capsuleHidden }, set: { capsuleHidden = !$0 }))
+                }
             }
         }
         .padding(16)
@@ -1066,4 +1295,89 @@ private final class MenuRunner: NSObject {
     init(_ work: @escaping () -> Void) { self.work = work }
     @objc func run() { work() }
 }
+
+/// Click-through AppKit tracking strip along the bottom edge of the macOS PDF canvas.
+/// Detects pointer entry/exit without intercepting clicks, scrolling, or text selection.
+private struct MacPdfBottomHoverSensor: NSViewRepresentable {
+    var onHoverChange: (Bool) -> Void
+
+    func makeNSView(context: Context) -> SensorNSView {
+        let view = SensorNSView()
+        view.onHoverChange = onHoverChange
+        return view
+    }
+
+    func updateNSView(_ nsView: SensorNSView, context: Context) {
+        nsView.onHoverChange = onHoverChange
+    }
+
+    final class SensorNSView: NSView {
+        var onHoverChange: ((Bool) -> Void)?
+        private var tracking: NSTrackingArea?
+        private var isInside = false
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if let tracking { removeTrackingArea(tracking) }
+            let area = NSTrackingArea(
+                rect: .zero,
+                options: [.mouseEnteredAndExited, .mouseMoved, .activeInActiveApp, .inVisibleRect],
+                owner: self,
+                userInfo: nil
+            )
+            addTrackingArea(area)
+            tracking = area
+        }
+
+        override func mouseEntered(with event: NSEvent) {
+            guard NSEvent.pressedMouseButtons == 0 else { return }
+            setInside(true)
+        }
+
+        override func mouseMoved(with event: NSEvent) {
+            guard NSEvent.pressedMouseButtons == 0 else { return }
+            setInside(true)
+        }
+
+        override func mouseExited(with event: NSEvent) {
+            setInside(false)
+        }
+
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            if newWindow == nil { setInside(false) }
+            super.viewWillMove(toWindow: newWindow)
+        }
+
+        private func setInside(_ next: Bool) {
+            guard isInside != next else { return }
+            isInside = next
+            onHoverChange?(next)
+        }
+    }
+}
 #endif
+
+/// Shared preference and visibility rules for the macOS PDF reader's floating bottom capsule.
+enum MacPdfCapsulePrefs {
+    nonisolated static let hiddenKey = "pdf.capsuleHidden"
+
+    nonisolated static func shouldHide(
+        hidden: Bool,
+        pinned: Bool,
+        peeking: Bool,
+        listenPopoverOpen: Bool
+    ) -> Bool {
+        if hidden { return true }
+        return MacReaderCapsulePrefs.shouldHide(
+            pinned: pinned,
+            peeking: peeking,
+            listenPopoverOpen: listenPopoverOpen,
+            listenOnly: false,
+            capsuleModeActive: false,
+            hasAlert: false,
+            stepGuideOpen: false
+        )
+    }
+}

@@ -58,6 +58,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.yuyue.design.Icons
+import app.yuyue.design.SyncDialogSystemBars
 import app.yuyue.design.YY
 import app.yuyue.design.YYSegments
 import app.yuyue.design.YYSheetDragHandle
@@ -87,6 +88,7 @@ fun PdfTocAndNotesSheet(
         containerColor = YY.c.bg,
         dragHandle = { YYSheetDragHandle() },
     ) {
+        SyncDialogSystemBars()
         Column(
             Modifier
                 .fillMaxWidth()
@@ -353,6 +355,7 @@ fun PdfSearchSheet(
         containerColor = YY.c.bg,
         dragHandle = { YYSheetDragHandle() },
     ) {
+        SyncDialogSystemBars()
         Column(
             Modifier
                 .fillMaxWidth()
