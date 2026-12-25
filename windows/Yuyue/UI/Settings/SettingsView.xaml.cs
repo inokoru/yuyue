@@ -144,6 +144,7 @@ public sealed partial class SettingsView : UserControl, ITabContent
         try { _openRouterAuthCts?.Cancel(); _openRouterAuthCts?.Dispose(); } catch { }
         _openRouterAuthCts = null;
         DisposeCaptionPreview();
+        StopShortcutRecording();
         try { Speech.AudioPlayer.StopActivePreview(); } catch { }
     }
 
@@ -197,6 +198,7 @@ public sealed partial class SettingsView : UserControl, ITabContent
     [
         (null, "general", "通用", "语言、启动行为与导入方式", "sliders"),
         (null, "appearance", "外观", "应用界面的外观、字体与文字大小；书页纸色在「阅读」中设置", "sun"),
+        (null, "shortcuts", "快捷键", "自定义阅读、听书与窗口的键盘快捷键", "keyboard"),
         ("阅读与朗读", "reading", "阅读", "默认排版；单本书可在阅读页 Aa 中单独调整", "book-open"),
         (null, "foreign", "外文", "查词、MDict 词典、难词注释与生词", "char-book"),
         (null, "listening", "朗读", "朗读、查词发音与播客音色", "headphones"),
@@ -598,9 +600,12 @@ public sealed partial class SettingsView : UserControl, ITabContent
         SetInspectorVisible(showPreview);
         if (showPreview) RenderPaperLivePreview(dark);
 
+        if (_activePage != "shortcuts")
+            StopShortcutRecording();
         switch (_activePage)
         {
             case "appearance": BuildAppearancePage(dark); break;
+            case "shortcuts": BuildShortcutsPage(dark); break;
             case "reading": BuildReadingPage(dark); break;
             case "foreign": BuildForeignPage(dark); break;
             case "listening": BuildListeningPage(dark); break;
@@ -895,6 +900,7 @@ public sealed partial class SettingsView : UserControl, ITabContent
         [nameof(DevicePrefs.PaperFollowAppearance)] = "纸色跟随外观",
         [nameof(DevicePrefs.TwoColumns)] = "宽窗口双栏显示",
         [nameof(DevicePrefs.ReaderBottomBarMode)] = "底部控制栏样式",
+        [nameof(DevicePrefs.CustomShortcutsJson)] = "自定义快捷键",
         [nameof(DevicePrefs.ReaderFloatingBarPinned)] = "锁定底部胶囊",
         [nameof(DevicePrefs.PageTurnAnimation)] = "翻页动画",
         [nameof(DevicePrefs.PageTurnSound)] = "翻页音效",
@@ -1005,6 +1011,7 @@ public sealed partial class SettingsView : UserControl, ITabContent
             nameof(DevicePrefs.UiLanguage) => s switch { "zh-Hans" => "简体中文", "zh-Hant" => "繁體中文", "en" => "English", _ => L10n.T("跟随系统") },
             nameof(DevicePrefs.CloseWindowBehavior) => s switch { "always_tray" => L10n.T("最小化到托盘"), "exit" => L10n.T("直接退出"), _ => L10n.T("听书时到托盘") },
             nameof(DevicePrefs.ReaderSpaceAction) => s == "listen" ? L10n.T("朗读/暂停") : L10n.T("智能空格"),
+            nameof(DevicePrefs.CustomShortcutsJson) => string.IsNullOrWhiteSpace(s) ? L10n.T("默认") : L10n.T($"已自定义 {_library.Shortcuts.CustomCount} 项"),
             nameof(DevicePrefs.ReaderBottomBarMode) => string.Equals(s, "docked", StringComparison.OrdinalIgnoreCase) ? L10n.T("经典固定") : L10n.T("悬浮胶囊"),
             nameof(DevicePrefs.PageTurnAnimation) => L10n.T(PageTurnStyleHelper.Parse(s).DisplayLabel()),
             nameof(DevicePrefs.SyncMethod) => s switch { "webdav" => "WebDAV", "folder" => L10n.T("同步文件夹"), "gdrive" => "Google Drive", _ => L10n.T("关闭") },

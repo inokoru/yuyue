@@ -1766,30 +1766,6 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
             return true;
         }
 
-        if (ctrl && alt)
-        {
-            if (key == VirtualKey.T)
-            {
-                ToggleLeftPaneTab("toc");
-                return true;
-            }
-            if (key == VirtualKey.N)
-            {
-                ToggleRightPaneTab("notes");
-                return true;
-            }
-            if (key == VirtualKey.Up)
-            {
-                MoveToPreviousSection(joinAtEnd: false);
-                return true;
-            }
-            if (key == VirtualKey.Down)
-            {
-                MoveToNextSection();
-                return true;
-            }
-        }
-
         if (ctrl && !alt)
         {
             if (key == VirtualKey.Z && !shift)
@@ -1801,59 +1777,12 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
                 ToggleSelectAllNotesPane();
                 return true;
             }
-            if (key == VirtualKey.F)
-            {
-                OpenLeftPane("search");
-                FocusLeftSearchBox();
-                return true;
-            }
-            if (key == VirtualKey.D)
-            {
-                ToggleBookmarkAtCurrentPosition();
-                return true;
-            }
-            if (key == VirtualKey.G)
-            {
-                OpenProgressJump(initialEditing: true);
-                return true;
-            }
-            if (key == VirtualKey.I && !shift)
+            if (key == VirtualKey.I && !shift && _library.Shortcuts.ResolveAction(key, ctrl, shift, alt) is null)
             {
                 OpenBookInfo();
                 return true;
             }
-            if (key == VirtualKey.J && !shift)
-            {
-                ToggleRightPaneTab("companion");
-                return true;
-            }
-            if (key == (VirtualKey)219) // Ctrl+[
-            {
-                if (_audio.IsPlaying || _ttsSessionActive)
-                {
-                    _audio.Previous();
-                    return true;
-                }
-            }
-            if (key == (VirtualKey)221) // Ctrl+]
-            {
-                if (_audio.IsPlaying || _ttsSessionActive)
-                {
-                    _audio.Next();
-                    return true;
-                }
-            }
-            if (key == (VirtualKey)187 || key == VirtualKey.Add) // Ctrl+= / Ctrl++
-            {
-                AdjustFontSize(+1);
-                return true;
-            }
-            if (key == (VirtualKey)189 || key == VirtualKey.Subtract) // Ctrl+-
-            {
-                AdjustFontSize(-1);
-                return true;
-            }
-            if (key == VirtualKey.Number0 || key == VirtualKey.NumberPad0) // Ctrl+0 reset 18px
+            if ((key == VirtualKey.Number0 || key == VirtualKey.NumberPad0) && _library.Shortcuts.ResolveAction(key, ctrl, shift, alt) is null) // Ctrl+0 reset 18px
             {
                 SetFontSize(18);
                 return true;
@@ -1862,8 +1791,8 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
 
         if (alt && !ctrl)
         {
-            if (key == VirtualKey.Left) return NavigateHistory(isBack: true);
-            if (key == VirtualKey.Right) return NavigateHistory(isBack: false);
+            if (key == VirtualKey.Left && _library.Shortcuts.ResolveAction(key, ctrl, shift, alt) is null) return NavigateHistory(isBack: true);
+            if (key == VirtualKey.Right && _library.Shortcuts.ResolveAction(key, ctrl, shift, alt) is null) return NavigateHistory(isBack: false);
         }
 
         if (!ctrl && !alt)
@@ -1888,26 +1817,25 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
                 if (key == VirtualKey.Number3 || key == VirtualKey.NumberPad3) { ApplySelectionStyle(MarkStyle.Pink); return true; }
                 if (key == VirtualKey.Number4 || key == VirtualKey.NumberPad4) { ApplySelectionStyle(MarkStyle.Wave); return true; }
             }
-            if (key == VirtualKey.F3)
+            if (key == VirtualKey.H && TryHandleStepModeHighlightKey())
             {
-                StepSearchHit(forward: !shift);
                 return true;
             }
-            if (key == VirtualKey.Right)
-            {
-                if (TryHandleStepModeArrowKey("right")) return true;
-                _ = IsVertical ? PrevPageOrSectionAsync() : NextPageOrSectionAsync();
-                return true;
-            }
+            if (key == VirtualKey.Right && TryHandleStepModeArrowKey("right")) return true;
+            if (key == VirtualKey.Left && TryHandleStepModeArrowKey("left")) return true;
+            if (key == VirtualKey.Down && TryHandleStepModeArrowKey("down")) return true;
+            if (key == VirtualKey.Up && TryHandleStepModeArrowKey("up")) return true;
+        }
+
+        string? customAction = _library.Shortcuts.ResolveAction(key, ctrl, shift, alt);
+        if (customAction is not null && TryHandleCustomizableShortcut(customAction, shift))
+            return true;
+
+        if (!ctrl && !alt)
+        {
             if (key == VirtualKey.PageDown)
             {
                 _ = NextPageOrSectionAsync();
-                return true;
-            }
-            if (key == VirtualKey.Left)
-            {
-                if (TryHandleStepModeArrowKey("left")) return true;
-                _ = IsVertical ? NextPageOrSectionAsync() : PrevPageOrSectionAsync();
                 return true;
             }
             if (key == VirtualKey.PageUp)
@@ -1917,25 +1845,14 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
             }
             if (key == VirtualKey.Down)
             {
-                if (TryHandleStepModeArrowKey("down")) return true;
                 if (EffectiveLayoutMode == LayoutMode.Scrolled) _ = ScrollLinesAsync(down: true);
                 else _ = NextPageOrSectionAsync();
                 return true;
             }
             if (key == VirtualKey.Up)
             {
-                if (TryHandleStepModeArrowKey("up")) return true;
                 if (EffectiveLayoutMode == LayoutMode.Scrolled) _ = ScrollLinesAsync(down: false);
                 else _ = PrevPageOrSectionAsync();
-                return true;
-            }
-            if (key == VirtualKey.H && TryHandleStepModeHighlightKey())
-            {
-                return true;
-            }
-            if (key == VirtualKey.Space)
-            {
-                HandleSpaceKey(shift);
                 return true;
             }
             if (key == VirtualKey.Escape)

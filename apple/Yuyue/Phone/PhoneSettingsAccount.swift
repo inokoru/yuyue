@@ -1480,6 +1480,7 @@ struct PhoneSettingsHistory: View {
         switch page {
         case .general: PhoneGeneral(library: library)
         case .appearance: PhoneAppearance()
+        case .shortcuts: PhoneGeneral(library: library)
         case .reading: PhoneReading(library: library)
         case .foreign: PhoneForeign(library: library)
         case .listening: PhoneListening(library: library)

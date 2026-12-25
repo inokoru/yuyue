@@ -2164,18 +2164,31 @@ final class ReaderPager: PlatformView {
 
     private func key(_ event: NSEvent) -> Bool {
         if keyHandler?(event) == true { return true }
+        let store = ShortcutStore.shared
+        if store.matches(event, actionID: "next_page") {
+            let forward = (isVertical && store.chord(for: "next_page") == "right") ? false : true
+            delegate?.pagerTurnedByHand(self)
+            turn(forward: forward)
+            return true
+        }
+        if store.matches(event, actionID: "prev_page") {
+            let forward = (isVertical && store.chord(for: "prev_page") == "left") ? true : false
+            delegate?.pagerTurnedByHand(self)
+            turn(forward: forward)
+            return true
+        }
         guard event.modifierFlags.intersection([.command, .option, .control]).isEmpty else { return false }
         let forward: Bool
         switch event.keyCode {
-        case 123: forward = isVertical // ← (vertical RTL: next page; horizontal LTR: prev page)
-        case 124: forward = !isVertical // → (vertical RTL: prev page; horizontal LTR: next page)
+        case 123 where store.chord(for: "prev_page") == "left": forward = isVertical // ← (vertical RTL: next page; horizontal LTR: prev page)
+        case 124 where store.chord(for: "next_page") == "right": forward = !isVertical // → (vertical RTL: prev page; horizontal LTR: next page)
         case 116: forward = false // page up
         case 121: forward = true // page down
         // Scrolling, ↑ and ↓ move by lines as anywhere else; the other keys move by a screen
         // and carry on into the next section at the end of this one.
         case 126 where mode == .paginated: forward = false // ↑
         case 125 where mode == .paginated: forward = true // ↓
-        case 49: forward = !event.modifierFlags.contains(.shift) // space
+        case 49 where store.chord(for: "toggle_play") == "space": forward = !event.modifierFlags.contains(.shift) // space
         default: return false
         }
         delegate?.pagerTurnedByHand(self)

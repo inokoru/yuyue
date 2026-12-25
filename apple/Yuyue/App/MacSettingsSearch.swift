@@ -27,6 +27,9 @@ enum SettingsAnchor: String, CaseIterable, Hashable, Identifiable, Sendable {
     case appearanceWoodLedge
     case appearanceLiquidGlass
 
+    // 快捷键
+    case shortcutsCustomize
+
     // 阅读
     case readingPaper
     case readingFont
@@ -133,6 +136,8 @@ enum SettingsAnchor: String, CaseIterable, Hashable, Identifiable, Sendable {
              .appearanceCoverSize, .appearanceShowProgress,
              .appearanceShelfStyle, .appearanceWoodLedge, .appearanceLiquidGlass:
             .appearance
+        case .shortcutsCustomize:
+            .shortcuts
         case .readingPaper, .readingFont, .readingFontSize, .readingScript, .readingLineHeight, .readingMargin, .readingWritingDirection, .readingLayoutMode,
              .readingPageTurnAnimation, .readingTapTurnZone, .readingPageTurnSound, .readingTwoColumns, .readingCapsulePinned, .readingJustify,
              .readingIndent, .readingCompressPunctuation, .readingColorRules, .readingImmersiveShortcut, .readingImmersiveAlways,
@@ -413,6 +418,16 @@ enum SettingsSearchIndex {
         }
 
         items.append(contentsOf: [
+            // MARK: 快捷键
+            SettingsSearchItem(
+                anchor: .shortcutsCustomize,
+                title: String(localized: "自定义快捷键"),
+                detail: String(localized: "自定义翻页、章节跳转、搜索、书签、朗读与面板快捷键，支持冲突检测与恢复默认"),
+                section: nil,
+                keywords: ["shortcut", "shortcuts", "hotkey", "keybind", "keyboard", "快捷键", "热键", "按键", "翻页键", "自定义快捷键", "恢复默认"],
+                isPopular: true
+            ),
+
             // MARK: 阅读
             SettingsSearchItem(
                 anchor: .readingPaper,

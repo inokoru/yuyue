@@ -1252,8 +1252,6 @@ public sealed partial class ReaderPaneView
         string k = msg.Key ?? "";
         string c = msg.Code ?? "";
 
-        if (k == "F11") { _ownerWindow.ToggleFullScreen(); return; }
-        if (k == "F3") { StepSearchHit(forward: !shift); return; }
         if (k == "Escape")
         {
             if (ListenOnlyCover.Visibility == Visibility.Visible)
@@ -1269,13 +1267,6 @@ public sealed partial class ReaderPaneView
                 _ownerWindow.SetFullScreen(false);
             return;
         }
-        if (ctrl && alt)
-        {
-            if (k is "t" or "T" || c == "KeyT") { ToggleLeftPaneTab("toc"); return; }
-            if (k is "n" or "N" || c == "KeyN") { ToggleRightPaneTab("notes"); return; }
-            if (k == "ArrowUp") { MoveToPreviousSection(joinAtEnd: false); return; }
-            if (k == "ArrowDown") { MoveToNextSection(); return; }
-        }
         if (ctrl && !alt && !shift && (k == "z" || k == "Z"))
         {
             TryUndoLastMarkAction();
@@ -1286,7 +1277,6 @@ public sealed partial class ReaderPaneView
             DeleteMarkWithUndo(keyDelMark);
             return;
         }
-        if (!ctrl && !alt && (k == " " || k == "Spacebar" || c == "Space")) { HandleSpaceKey(shift); return; }
         if (!ctrl && !alt && (_activeSelection is not null || _editingMark is not null))
         {
             if (k == "1" || c == "Numpad1") { ApplySelectionStyle(MarkStyle.Yellow); return; }
@@ -1294,37 +1284,29 @@ public sealed partial class ReaderPaneView
             if (k == "3" || c == "Numpad3") { ApplySelectionStyle(MarkStyle.Pink); return; }
             if (k == "4" || c == "Numpad4") { ApplySelectionStyle(MarkStyle.Wave); return; }
         }
-        if (!ctrl && !alt && k == "ArrowRight")
-        {
-            if (TryHandleStepModeArrowKey("right")) return;
-            _ = IsVertical ? PrevPageOrSectionAsync() : NextPageOrSectionAsync();
+        if (!ctrl && !alt && !shift && (k == "h" || k == "H") && TryHandleStepModeHighlightKey()) return;
+        if (!ctrl && !alt && k == "ArrowRight" && TryHandleStepModeArrowKey("right")) return;
+        if (!ctrl && !alt && k == "ArrowLeft" && TryHandleStepModeArrowKey("left")) return;
+        if (!ctrl && !alt && k == "ArrowDown" && TryHandleStepModeArrowKey("down")) return;
+        if (!ctrl && !alt && k == "ArrowUp" && TryHandleStepModeArrowKey("up")) return;
+
+        string? customAction = _library.Shortcuts.ResolveWebAction(k, c, ctrl, shift, alt);
+        if (customAction is not null && TryHandleCustomizableShortcut(customAction, shift))
             return;
-        }
+
         if (!ctrl && !alt && k == "PageDown") { _ = NextPageOrSectionAsync(); return; }
-        if (!ctrl && !alt && k == "ArrowLeft")
-        {
-            if (TryHandleStepModeArrowKey("left")) return;
-            _ = IsVertical ? NextPageOrSectionAsync() : PrevPageOrSectionAsync();
-            return;
-        }
         if (!ctrl && !alt && k == "PageUp") { _ = PrevPageOrSectionAsync(); return; }
         if (!ctrl && !alt && k == "ArrowDown")
         {
-            if (TryHandleStepModeArrowKey("down")) return;
             if (EffectiveLayoutMode == LayoutMode.Scrolled) _ = ScrollLinesAsync(down: true);
             else _ = NextPageOrSectionAsync();
             return;
         }
         if (!ctrl && !alt && k == "ArrowUp")
         {
-            if (TryHandleStepModeArrowKey("up")) return;
             if (EffectiveLayoutMode == LayoutMode.Scrolled) _ = ScrollLinesAsync(down: false);
             else _ = PrevPageOrSectionAsync();
             return;
-        }
-        if (!ctrl && !alt && !shift && (k == "h" || k == "H"))
-        {
-            if (TryHandleStepModeHighlightKey()) return;
         }
         if (alt && !ctrl && k == "ArrowLeft") { NavigateHistory(isBack: true); return; }
         if (alt && !ctrl && k == "ArrowRight") { NavigateHistory(isBack: false); return; }
@@ -1344,26 +1326,9 @@ public sealed partial class ReaderPaneView
             }
             return;
         }
-        if (ctrl && !alt && (k == "f" || k == "F")) { OpenLeftPane("search"); FocusLeftSearchBox(); return; }
-        if (ctrl && !alt && (k == "d" || k == "D")) { ToggleBookmarkAtCurrentPosition(); return; }
-        if (ctrl && !alt && (k == "g" || k == "G")) { OpenProgressJump(initialEditing: true); return; }
         if (ctrl && !alt && !shift && (k == "i" || k == "I")) { OpenBookInfo(); return; }
-        if (ctrl && !alt && !shift && (k == "j" || k == "J")) { ToggleRightPaneTab("companion"); return; }
-        if (ctrl && !alt && (k == "[" || c == "BracketLeft"))
-        {
-            if (_audio.IsPlaying || _ttsSessionActive) _audio.Previous();
-            return;
-        }
-        if (ctrl && !alt && (k == "]" || c == "BracketRight"))
-        {
-            if (_audio.IsPlaying || _ttsSessionActive) _audio.Next();
-            return;
-        }
         if (ctrl && !alt && !shift && (k == "w" || k == "W")) { if (_ownerWindow.ActiveTab is { } tab && !tab.IsPinned) _ = _ownerWindow.CloseTabAsync(tab); return; }
-        if (ctrl && !alt && (k == "k" || k == "K") && _ownerWindow.WindowXamlRoot is { } xr) { _ = Yuyue.Shelf.QuickSearchDialog.ShowAsync(xr, _library, _bookId); return; }
         if (ctrl && !alt && k == ",") { _ownerWindow.ShowSettings("reading"); return; }
-        if (ctrl && !alt && (k == "=" || k == "+")) { AdjustFontSize(+1); return; }
-        if (ctrl && !alt && (k == "-" || k == "_")) { AdjustFontSize(-1); return; }
         if (ctrl && !alt && (k == "0" || c is "Digit0" or "Numpad0")) { SetFontSize(18); return; }
         if (ctrl && !alt && !shift)
         {
@@ -1378,6 +1343,97 @@ public sealed partial class ReaderPaneView
                 if (digit == '9' && _ownerWindow.Tabs.Count > 0) _ownerWindow.SelectTab(_ownerWindow.Tabs[^1]);
                 else if (idx < _ownerWindow.Tabs.Count) _ownerWindow.SelectTab(_ownerWindow.Tabs[idx]);
             }
+        }
+    }
+
+    private bool TryHandleCustomizableShortcut(string actionId, bool shift)
+    {
+        switch (actionId)
+        {
+            case "next_page":
+                _ = (IsVertical && _library.Shortcuts.GetChord("next_page") == "right")
+                    ? PrevPageOrSectionAsync()
+                    : NextPageOrSectionAsync();
+                return true;
+            case "prev_page":
+                _ = (IsVertical && _library.Shortcuts.GetChord("prev_page") == "left")
+                    ? NextPageOrSectionAsync()
+                    : PrevPageOrSectionAsync();
+                return true;
+            case "next_chapter":
+                MoveToNextSection();
+                return true;
+            case "prev_chapter":
+                MoveToPreviousSection(joinAtEnd: false);
+                return true;
+            case "jump_progress":
+                OpenProgressJump(initialEditing: true);
+                return true;
+            case "book_search":
+                OpenLeftPane("search");
+                FocusLeftSearchBox();
+                return true;
+            case "search_next":
+                StepSearchHit(forward: true);
+                return true;
+            case "search_prev":
+                StepSearchHit(forward: false);
+                return true;
+            case "toggle_bookmark":
+                ToggleBookmarkAtCurrentPosition();
+                return true;
+            case "font_increase":
+                AdjustFontSize(+1);
+                return true;
+            case "font_decrease":
+                AdjustFontSize(-1);
+                return true;
+            case "toggle_translate":
+                if (CanTranslateBook())
+                    _ = SetTranslateModeAsync(_translationsActive ? "off" : "bilingual", persist: true);
+                return true;
+            case "toggle_play":
+                HandleSpaceKey(shift);
+                return true;
+            case "prev_sentence":
+                if (_audio.IsPlaying || _ttsSessionActive)
+                {
+                    _audio.Previous();
+                    return true;
+                }
+                return false;
+            case "next_sentence":
+                if (_audio.IsPlaying || _ttsSessionActive)
+                {
+                    _audio.Next();
+                    return true;
+                }
+                return false;
+            case "replay_sentence":
+                if (_audio.IsPlaying || _ttsSessionActive)
+                {
+                    _audio.ReplayCurrent();
+                    return true;
+                }
+                return false;
+            case "quick_search":
+                if (_ownerWindow.WindowXamlRoot is { } xr)
+                    _ = Yuyue.Shelf.QuickSearchDialog.ShowAsync(xr, _library, _bookId);
+                return true;
+            case "toggle_toc":
+                ToggleLeftPaneTab("toc");
+                return true;
+            case "toggle_sidebar":
+                ToggleRightPaneTab("notes");
+                return true;
+            case "toggle_companion":
+                ToggleRightPaneTab("companion");
+                return true;
+            case "toggle_immersive":
+                _ownerWindow.ToggleFullScreen();
+                return true;
+            default:
+                return false;
         }
     }
 
