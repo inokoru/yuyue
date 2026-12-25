@@ -719,7 +719,7 @@ public sealed partial class DesktopCaptionWindow
             };
         }
 
-        Grid MakeLabeledRow(string label, UIElement control)
+        Grid MakeLabeledRow(string label, FrameworkElement control)
         {
             var g = new Grid { ColumnSpacing = 10 };
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(46) });

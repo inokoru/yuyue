@@ -1692,9 +1692,12 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
             await FilesDroppedHandler(paths);
     }
 
+    private bool _fullScreenPeekHovered;
+
     private void FullScreenPeek_Entered(object sender, PointerRoutedEventArgs e)
     {
         if (!_isFullScreen) return;
+        _fullScreenPeekHovered = true;
         FullScreenPeekBar.Visibility = Visibility.Visible;
         YYMotion.AnimateSlideYAndOpacity(
             FullScreenPeekBar,
@@ -1707,6 +1710,7 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
 
     private void FullScreenPeek_Exited(object sender, PointerRoutedEventArgs e)
     {
+        _fullScreenPeekHovered = false;
         YYMotion.AnimateSlideYAndOpacity(
             FullScreenPeekBar,
             toOpacity: 0.0f,
@@ -1715,7 +1719,7 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
             reduced: YYMotion.IsReducedMotion(),
             onCompleted: () =>
             {
-                if (!FullScreenPeekBar.IsPointerOver)
+                if (!_fullScreenPeekHovered)
                     FullScreenPeekBar.Visibility = Visibility.Collapsed;
             });
     }

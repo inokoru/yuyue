@@ -137,11 +137,11 @@ struct S3SyncTests {
         let propMsg = Sync.message(for: SyncError.webdavStatus(405, method: .propfind, detail: nil))
         #expect(propMsg.contains("/dav/"))
         let putMsg = Sync.message(for: SyncError.webdavStatus(405, method: .put, detail: nil))
-        #expect(putMsg.contains("写入"))
+        #expect(putMsg == String(localized: "服务器拒绝写入（HTTP 405），检查目录路径与 WebDAV 写入权限"))
         let atsMsg = Sync.message(for: URLError(.appTransportSecurityRequiresSecureConnection))
         #expect(atsMsg.contains("http://"))
         let certMsg = Sync.message(for: URLError(.serverCertificateUntrusted))
-        #expect(certMsg.contains("证书"))
+        #expect(certMsg == String(localized: "服务器证书不受信任，请点击「立即检查」核对证书指纹"))
 
         let withPin = RemoteSource(
             name: "NAS",

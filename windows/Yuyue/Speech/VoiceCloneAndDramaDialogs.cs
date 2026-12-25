@@ -1135,7 +1135,7 @@ public static class VoiceCloneAndDramaDialogs
                     {
                         try
                         {
-                            var ch = library.Core.CastCharacters(forBookId, null).FirstOrDefault(c => c.Name == forRoleName);
+                            var ch = library.Core.CastCharacters(forBookId, uint.MaxValue).FirstOrDefault(c => c.Name == forRoleName);
                             if (ch is not null)
                                 library.Core.CastEditCharacter(forBookId, new CastEditOp.SetVoice(ch.Id, savedCard.Id));
                             CastScriptWorker.NotifyUpdated(forBookId);
@@ -2152,7 +2152,7 @@ public static class VoiceCloneAndDramaDialogs
         root.Children.Add(createRow);
         root.Children.Add(scroller);
 
-        dlg = YYChrome.CreateFluentDialog(xamlRoot, dark, root, maxWidth: 380, tint: library.Prefs.Tint);
+        dlg = YYChrome.CreateFluentDialog(xamlRoot, dark, 380, root, tint: library.Prefs.Tint);
         await dlg.ShowAsync();
         return result;
     }
@@ -2188,7 +2188,7 @@ public static class VoiceCloneAndDramaDialogs
         root.Children.Add(YYChrome.MakeDialogHeader($"将「{source.Name}」合并到…", null, () => dlg?.Hide(), dark));
         root.Children.Add(new ScrollViewer { MaxHeight = 280, Content = listHost });
 
-        dlg = YYChrome.CreateFluentDialog(xamlRoot, dark, root, maxWidth: 360, tint: library.Prefs.Tint);
+        dlg = YYChrome.CreateFluentDialog(xamlRoot, dark, 360, root, tint: library.Prefs.Tint);
         await dlg.ShowAsync();
         return targetId;
     }
