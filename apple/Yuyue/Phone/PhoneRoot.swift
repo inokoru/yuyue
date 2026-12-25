@@ -19,6 +19,7 @@ struct PhoneRoot: View {
     /// 重新导入 from the card when a book could not be opened.
     @State private var importing = false
     @State private var signClosed = false
+    @State private var updateSheetShown = false
     @State private var podcastBookAfterDismiss: PodcastReaderView.BookSource?
     @Environment(\.scenePhase) private var phase
     @Environment(\.colorScheme) private var scheme
@@ -196,15 +197,41 @@ struct PhoneRoot: View {
         }
         .openingSnapshots(library)
         .overlay(alignment: .top) {
+            let updates = UpdateCenter.shared
             if let note = library.toast {
                 UndoToast(toast: note, undo: { library.undo() })
                     .padding(.horizontal, 16)
                     .padding(.top, 6)
                     .transition(UndoToast.transition)
                     .id(note.id)
+            } else if tab == .shelf,
+                      library.presented == nil,
+                      library.podcastHub.requestedOpenIssueID == nil,
+                      updates.showsFloatingCapsule,
+                      let offer = updates.offer {
+                UpdateFloatingCapsule(
+                    offer: offer,
+                    staged: false,
+                    onOpenNotes: { updateSheetShown = true },
+                    onPrimaryAction: { updateSheetShown = true },
+                    onDismiss: { updates.dismissCapsule() },
+                    onRemindLater: { updates.remindLater() },
+                    onSkip: { updates.skip() }
+                )
+                .padding(.horizontal, 16)
+                .padding(.top, 6)
+                .transition(UndoToast.transition)
+                .id(updates.floatingCapsuleIdentity)
             }
         }
         .yyToastMotion(value: library.toast?.id)
+        .yyToastMotion(value: UpdateCenter.shared.floatingCapsuleIdentity)
+        .sheet(isPresented: $updateSheetShown) {
+            NavigationStack {
+                PhoneUpdate(asSheet: true)
+            }
+            .presentationBackground(YYColor.bg)
+        }
         .audiobookSheets(library, active: library.presented == nil)
         .recordingImportSheet(library)
         .task {
@@ -216,6 +243,7 @@ struct PhoneRoot: View {
         }
         .task(id: phase == .active) {
             guard phase == .active else { return }
+            UpdateCenter.shared.checkIfDue()
             await library.sync.keepUp()
         }
         .sheet(isPresented: Binding(get: { UpdateCenter.shared.signatureWarn && !signClosed }, set: { if !$0 { signClosed = true } })) {

@@ -197,7 +197,7 @@ struct MacShelfView: View {
         .sheet(isPresented: $feedbackShown) {
             FeedbackForm { feedbackShown = false }
                 .frame(width: 500)
-                .frame(minHeight: 520, idealHeight: 532)
+                .frame(minHeight: 592, idealHeight: 608)
         }
         .onChange(of: Feedback.shared.requested, initial: true) { _, asked in
             guard asked else { return }
@@ -237,6 +237,7 @@ struct MacShelfView: View {
         }
         .task(id: isAppActive) {
             guard isAppActive else { return }
+            UpdateCenter.shared.checkIfDue()
             await library.sync.keepUp()
         }
         .task(id: library.books.map(\.id)) { await countNotesAsync() }
@@ -456,6 +457,7 @@ struct MacShelfView: View {
         }
         .overlay(alignment: .top) { toast.padding(.leading, sidebarShown ? 228 : 0).padding(.horizontal, 16) }
         .yyToastMotion(value: library.toast?.id)
+        .yyToastMotion(value: UpdateCenter.shared.floatingCapsuleIdentity)
         .ignoresSafeArea(.container, edges: .top)
         .onReceive(NotificationCenter.default.publisher(for: .toggleShelfSidebar)) { _ in toggleSidebar(animated: false) }
         .onGeometryChange(for: Bool.self) { $0.size.width < 760 } action: { narrow in
@@ -2157,11 +2159,34 @@ struct MacShelfView: View {
     // MARK: Overlays
 
     @ViewBuilder private var toast: some View {
+        let updates = UpdateCenter.shared
         if let note = library.toast {
             UndoToast(toast: note, undo: { library.undo() })
                 .padding(.top, 10)
                 .transition(UndoToast.transition)
                 .id(note.id)
+        } else if updates.showsFloatingCapsule,
+                  updates.dialog == .none,
+                  quick == nil,
+                  let offer = updates.offer {
+            UpdateFloatingCapsule(
+                offer: offer,
+                staged: updates.isStaged,
+                onOpenNotes: { updates.dialog = .flow },
+                onPrimaryAction: {
+                    if updates.isStaged {
+                        updates.install()
+                    } else {
+                        updates.dialog = .flow
+                    }
+                },
+                onDismiss: { updates.dismissCapsule() },
+                onRemindLater: { updates.remindLater() },
+                onSkip: { updates.skip() }
+            )
+            .padding(.top, 10)
+            .transition(UndoToast.transition)
+            .id(updates.floatingCapsuleIdentity)
         }
     }
 

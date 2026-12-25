@@ -416,6 +416,22 @@
                     <StackPanel x:Name="ImportProgressContent" Spacing="10" />
                 </Border>
 
+                <!-- 顶部居中悬浮更新胶囊（Style #1：乳白胶囊 + 翠绿上箭头 + 细竖线 + 无框翠绿操作文字） -->
+                <Border
+                    x:Name="UpdateCapsuleHost"
+                    AutomationProperties.AutomationId="yy.update.capsule"
+                    Grid.Row="0"
+                    Grid.RowSpan="2"
+                    Canvas.ZIndex="18"
+                    Visibility="Collapsed"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Top"
+                    Height="36"
+                    Margin="0,6,0,0"
+                    Padding="10,0,7,0"
+                    CornerRadius="18"
+                    BorderThickness="1" />
+
                 <!-- 笔记多选底部悬浮操作栏（仅在笔记页选择模式下显示） -->
                 <Grid
                     x:Name="NotesSelectionDockHost"

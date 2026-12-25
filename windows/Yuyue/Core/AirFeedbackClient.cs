@@ -15,7 +15,9 @@ public static class AirFeedbackClient
 {
     public const string Endpoint = "https://apps.air.build/v1/ingest/feedback";
     public static string AppKey => ReadBuildTimeAppKey();
+    public const string SupportEmail = "yuyue.app@icloud.com";
     public const int MaxMessageLength = 4000;
+    public const int MailBodyMaxLength = 1500;
     public const int MaxImages = 4;
     public const uint MaxImageLongSide = 2048;
     public const int MaxImageBytes = 8_000_000;
@@ -90,6 +92,42 @@ public static class AirFeedbackClient
     /// </summary>
     public static bool CanSubmit(string? text, int imageCount, bool sending) =>
         !sending && (!string.IsNullOrWhiteSpace(text) || imageCount > 0);
+
+    /// <summary>
+    /// Builds a <c>mailto:</c> URI prefilled with subject, trimmed user message (capped at <see cref="MailBodyMaxLength"/>),
+    /// and optional device summary so users who want a reply can switch to email in one click.
+    /// </summary>
+    public static string BuildMailtoUri(string? subject, string? message, string? deviceSummary = null)
+    {
+        var parts = new List<string>(2);
+        string trimmed = (message ?? "").Trim();
+        if (!string.IsNullOrEmpty(trimmed))
+            parts.Add(ClipMessage(trimmed, MailBodyMaxLength));
+        string info = (deviceSummary ?? "").Trim();
+        if (!string.IsNullOrEmpty(info))
+            parts.Add("---\n" + info);
+
+        var query = new List<string>(2);
+        if (!string.IsNullOrEmpty(subject))
+            query.Add("subject=" + Uri.EscapeDataString(subject));
+        if (parts.Count > 0)
+            query.Add("body=" + Uri.EscapeDataString(string.Join("\n\n", parts)));
+
+        return query.Count == 0
+            ? $"mailto:{SupportEmail}"
+            : $"mailto:{SupportEmail}?{string.Join("&", query)}";
+    }
+
+    /// <summary>
+    /// Formats support email + optional trimmed message for clipboard fallback when no mail client is installed.
+    /// </summary>
+    public static string BuildClipboardFollowUpText(string? message)
+    {
+        string trimmed = (message ?? "").Trim();
+        return string.IsNullOrEmpty(trimmed)
+            ? SupportEmail
+            : $"{SupportEmail}\n\n{ClipMessage(trimmed, MailBodyMaxLength)}";
+    }
 
     /// <summary>
     /// Builds the AirFeedback JSON payload with message, optional device info fields, and up to <see cref="MaxImages"/> JPEG images.

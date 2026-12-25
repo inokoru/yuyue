@@ -254,4 +254,53 @@ public sealed class AirFeedbackTests
         Assert.Equal(0, resTimeout.StatusCode);
         Assert.Equal(AirFeedbackClient.OfflineRetryMessage, resTimeout.ErrorMessage);
     }
+
+    [Fact]
+    public void BuildMailtoUri_And_ClipboardFollowUp_EncodeAndClipSafely()
+    {
+        string uri = AirFeedbackClient.BuildMailtoUri("语阅反馈", "  需要回复一下  ", "0.3.1 · Windows 11");
+        Assert.StartsWith($"mailto:{AirFeedbackClient.SupportEmail}?", uri);
+        Assert.Contains("subject=", uri);
+        Assert.Contains("body=", uri);
+        Assert.DoesNotContain("+", uri);
+
+        Assert.Equal($"mailto:{AirFeedbackClient.SupportEmail}", AirFeedbackClient.BuildMailtoUri("", "   ", null));
+        Assert.Equal(AirFeedbackClient.SupportEmail, AirFeedbackClient.BuildClipboardFollowUpText("   "));
+        Assert.Equal(
+            $"{AirFeedbackClient.SupportEmail}\n\n希望回信",
+            AirFeedbackClient.BuildClipboardFollowUpText("  希望回信  "));
+
+        string longEmoji = string.Concat(Enumerable.Repeat("📖", AirFeedbackClient.MailBodyMaxLength + 25));
+        string expected = $"{AirFeedbackClient.SupportEmail}\n\n{string.Concat(Enumerable.Repeat("📖", AirFeedbackClient.MailBodyMaxLength))}";
+        Assert.Equal(expected, AirFeedbackClient.BuildClipboardFollowUpText(longEmoji));
+    }
+
+    [Fact]
+    public void UpdateScheduling_RespectsCooldownRetryBackoffAndStaleOffer()
+    {
+        const long now = 1_800_000_000_000L;
+        Assert.False(UpdateAndFeedbackService.ShouldCheckAutomatically(false, null, true, false, null, now));
+
+        // Offline backoff retries after 30 minutes instead of locking out for 24h
+        Assert.False(UpdateAndFeedbackService.ShouldCheckAutomatically(true, null, false, false, now + 600_000L, now));
+        Assert.True(UpdateAndFeedbackService.ShouldCheckAutomatically(true, null, false, false, now - 1_000L, now));
+
+        // Successful current check waits 24h, while an active offer re-hydrates after restart without re-fetching once loaded
+        long tenHoursAgo = now - 10L * 3600_000L;
+        Assert.False(UpdateAndFeedbackService.ShouldCheckAutomatically(true, tenHoursAgo, true, false, null, now));
+        Assert.True(UpdateAndFeedbackService.ShouldCheckAutomatically(true, now - 25L * 3600_000L, true, false, null, now));
+        Assert.True(UpdateAndFeedbackService.ShouldCheckAutomatically(true, tenHoursAgo, false, false, null, now));
+        Assert.False(UpdateAndFeedbackService.ShouldCheckAutomatically(true, tenHoursAgo, false, true, null, now));
+    }
+
+    [Fact]
+    public void IsSilentSetupUrl_AcceptsOnlyHttpsSetupExe()
+    {
+        Assert.True(UpdateAndFeedbackService.IsSilentSetupUrl("https://github.com/inokoru/yuyue/releases/download/v0.3.2/Yuyue-0.3.2-windows-x64-Setup.exe"));
+        Assert.True(UpdateAndFeedbackService.IsSilentSetupUrl("https://cnb.cool/inokoru/yuyue/-/releases/download/v0.3.2/Yuyue-0.3.2-windows-arm64-Setup.exe?token=abc"));
+        Assert.False(UpdateAndFeedbackService.IsSilentSetupUrl("https://github.com/inokoru/yuyue/releases/download/v0.3.2/Yuyue-0.3.2-windows-x64.zip"));
+        Assert.False(UpdateAndFeedbackService.IsSilentSetupUrl("http://example.com/Yuyue-0.3.2-windows-x64-Setup.exe"));
+        Assert.False(UpdateAndFeedbackService.IsSilentSetupUrl(null));
+        Assert.False(UpdateAndFeedbackService.IsSilentSetupUrl(""));
+    }
 }

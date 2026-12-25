@@ -252,6 +252,7 @@ sealed interface Page {
     data object Watched : Page
     data object Feedback : Page
     data object Sync : Page
+    data object Update : Page
     data class Record(val book: String) : Page
 }
 
@@ -433,6 +434,7 @@ fun Root(library: Library) {
                                 Page.Watched -> app.yuyue.me.SubPage(t("自动导入文件夹"), { pages.removeAt(pages.lastIndex) }) { app.yuyue.shelf.WatchedPage(library) }
                                 Page.Feedback -> app.yuyue.me.SubPage(t("反馈"), { pages.removeAt(pages.lastIndex) }) { app.yuyue.feedback.FeedbackPage { pages.removeAt(pages.lastIndex) } }
                                 Page.Sync -> app.yuyue.me.SubPage(t("同步"), { pages.removeAt(pages.lastIndex) }) { app.yuyue.me.SyncPage(library.sync) }
+                                Page.Update -> app.yuyue.me.SubPage(t("检查更新"), { pages.removeAt(pages.lastIndex) }) { app.yuyue.update.UpdateScreen() }
                                 is Page.Record -> app.yuyue.shelf.BookRecordPage(library, page.book) { pages.removeAt(pages.lastIndex) }
                             }
                         }
@@ -462,8 +464,26 @@ fun Root(library: Library) {
                 tab = it; pages.clear()
             }
         }
-        library.toast?.let {
-            app.yuyue.shelf.UndoToast(it, { library.undo() }, Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.statusBars).padding(horizontal = 16.dp, vertical = 6.dp))
+        val activeToast = library.toast
+        if (activeToast != null) {
+            app.yuyue.shelf.UndoToast(activeToast, { library.undo() }, Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.statusBars).padding(horizontal = 16.dp, vertical = 6.dp))
+        } else if (rootTabForeground && tab == BottomTab.Shelf && app.yuyue.update.Updates.showsFloatingCapsule) {
+            app.yuyue.update.Updates.offer?.let { updateOffer ->
+                app.yuyue.update.UpdateFloatingCapsule(
+                    offer = updateOffer,
+                    phase = app.yuyue.update.Updates.phase,
+                    onOpenDetails = { pages += Page.Update },
+                    onPrimaryAction = {
+                        if (app.yuyue.update.Updates.phase == app.yuyue.update.UpdatePhase.Ready) {
+                            app.yuyue.update.Updates.startInstall(context)
+                        } else {
+                            pages += Page.Update
+                        }
+                    },
+                    onDismiss = { app.yuyue.update.Updates.dismissCapsule() },
+                    modifier = Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.statusBars).padding(horizontal = 16.dp, vertical = 6.dp),
+                )
+            }
         }
         BackHandler(enabled = captionSettingsOpen) { captionSettingsOpen = false }
         BackHandler(enabled = !captionSettingsOpen && pages.isNotEmpty()) { pages.removeAt(pages.lastIndex) }
@@ -554,6 +574,7 @@ fun Root(library: Library) {
                 isForeground = true
                 library.scope.launch { library.watched.scan(library) }
                 library.sync.onForeground()
+                app.yuyue.update.Updates.startCheck(context, byHand = false)
             }
             if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) app.yuyue.update.Updates.launchPendingConfirmIfAny(context)
             if (e == androidx.lifecycle.Lifecycle.Event.ON_STOP) {

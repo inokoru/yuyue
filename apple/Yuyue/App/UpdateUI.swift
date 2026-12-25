@@ -10,6 +10,165 @@ enum UpdatePaper {
     static let line = Color.yyDynamic(light: YYRGBA(38, 37, 31, 0.14), dark: YYRGBA(227, 222, 208, 0.14))
 }
 
+/// Top-center floating update capsule (Style #1: crisp white capsule, jade up-arrow disc, hairline
+/// vertical divider, and unboxed jade action text with soft hover wash — zero nested gray pill).
+struct UpdateFloatingCapsule: View {
+    let offer: UpdateOffer
+    var staged: Bool = false
+    var onOpenNotes: () -> Void
+    var onPrimaryAction: () -> Void
+    var onDismiss: () -> Void
+    var onRemindLater: () -> Void
+    var onSkip: () -> Void
+
+    @AppStorage(EInk.key) private var eink = false
+    @State private var hoverAction = false
+    @State private var hoverBody = false
+    @State private var hoverClose = false
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @State private var dragY: CGFloat = 0
+    #endif
+
+    private static let fill = Color.yyDynamic(light: YYRGBA(255, 255, 255, 0.96), dark: YYRGBA(39, 38, 37, 0.94))
+    private static let edge = Color.yyDynamic(light: YYRGBA(42, 43, 46, 0.13), dark: YYRGBA(255, 255, 255, 0.13))
+    private static let jadeInk = Color.yyDynamic(light: YYRGBA(41, 123, 80), dark: YYRGBA(114, 205, 155))
+    private static let jadeWash = Color.yyDynamic(light: YYRGBA(62, 155, 106, 0.11), dark: YYRGBA(93, 187, 136, 0.16))
+    private static let closeWash = Color.yyDynamic(light: YYRGBA(42, 43, 46, 0.07), dark: YYRGBA(255, 255, 255, 0.10))
+
+    private var titleText: String {
+        staged
+            ? String(localized: "语阅 \(offer.display) 已备好")
+            : String(localized: "语阅 \(offer.display) 已发布")
+    }
+
+    private var subtitleText: String? {
+        #if os(macOS)
+        return staged ? String(localized: "退出时自动更新") : String(localized: "有新版本可用")
+        #else
+        guard sizeClass == .regular else { return nil }
+        return String(localized: "有新版本可用")
+        #endif
+    }
+
+    private var actionTitle: String {
+        #if os(macOS)
+        return staged ? String(localized: "现在重启") : String(localized: "立即更新")
+        #else
+        return String(localized: "查看更新")
+        #endif
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Button(action: onOpenNotes) {
+                HStack(spacing: 8) {
+                    ZStack {
+                        Circle().fill(YYColor.ok)
+                        Image(systemName: "arrow.up")
+                            .font(.yy(size: 9.5, weight: .bold))
+                            .foregroundStyle(.white)
+                    }
+                    .frame(width: 18, height: 18)
+
+                    Text(titleText)
+                        .font(.yy(size: 12, weight: .medium))
+                        .foregroundStyle(YYColor.t1)
+                        .lineLimit(1)
+
+                    if let subtitle = subtitleText {
+                        Text(subtitle)
+                            .font(.yy(size: 11))
+                            .foregroundStyle(YYColor.t3)
+                            .lineLimit(1)
+                    }
+                }
+                .padding(.vertical, 6)
+                .contentShape(.rect)
+                .opacity(hoverBody ? 0.82 : 1)
+            }
+            .buttonStyle(.plain)
+            #if os(macOS)
+            .onHover { hoverBody = $0 }
+            .help(String(localized: "查看更新内容"))
+            #endif
+
+            Rectangle()
+                .fill(YYColor.line)
+                .frame(width: 0.75, height: 14)
+                .padding(.horizontal, 9)
+
+            Button(action: onPrimaryAction) {
+                Text(actionTitle)
+                    .font(.yy(size: 11.5, weight: .semibold))
+                    .foregroundStyle(Self.jadeInk)
+                    .lineLimit(1)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(hoverAction ? Self.jadeWash : Color.clear, in: Capsule())
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("yy.update.capsule.action")
+            #if os(macOS)
+            .onHover { hoverAction = $0 }
+            #endif
+
+            Button(action: onDismiss) {
+                Image(systemName: "xmark")
+                    .font(.yy(size: 9.5, weight: .medium))
+                    .foregroundStyle(hoverClose ? YYColor.t1 : YYColor.t3.opacity(0.68))
+                    .frame(width: 20, height: 20)
+                    .background(hoverClose ? Self.closeWash : Color.clear, in: Circle())
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(String(localized: "关闭"))
+            .accessibilityIdentifier("yy.update.capsule.close")
+            #if os(macOS)
+            .onHover { hoverClose = $0 }
+            .help(String(localized: "本次收起"))
+            #endif
+            .padding(.leading, 2)
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 8)
+        .frame(height: 36)
+        .background(Self.fill, in: Capsule())
+        .overlay(Capsule().strokeBorder(Self.edge, lineWidth: 0.5))
+        .shadow(color: .black.opacity(eink ? 0 : 0.045), radius: 2, y: 1)
+        .shadow(color: .black.opacity(eink ? 0 : 0.11), radius: 14, y: 7)
+        .fixedSize(horizontal: true, vertical: true)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("yy.update.capsule")
+        .contextMenu {
+            Button("查看更新内容", action: onOpenNotes)
+            Divider()
+            Button("本次收起", action: onDismiss)
+            Button("稍后提醒", action: onRemindLater)
+            Button("跳过此版本", action: onSkip)
+        }
+        #if os(iOS)
+        .offset(y: dragY)
+        .opacity(max(0.35, 1 - Double(-dragY) / 72.0))
+        .gesture(
+            DragGesture(minimumDistance: 6)
+                .onChanged { value in
+                    let dy = value.translation.height
+                    dragY = dy > 0 ? dy * 0.18 : dy
+                }
+                .onEnded { value in
+                    if value.translation.height < -22 || value.predictedEndTranslation.height < -48 {
+                        withAnimation(YYMotion.exit) { onDismiss() }
+                    } else {
+                        withAnimation(YYMotion.layout) { dragY = 0 }
+                    }
+                }
+        )
+        #endif
+    }
+}
+
 struct YuyueMark: View {
     var px: CGFloat = 64
 
@@ -204,6 +363,7 @@ struct UpdateToggles: View {
 
 #if os(iOS)
 struct PhoneUpdate: View {
+    var asSheet = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var howTo = false
@@ -229,7 +389,7 @@ struct PhoneUpdate: View {
         .onAppear { center.boot() }
     }
 
-    private var showsClose: Bool { fullRelease && !howTo }
+    private var showsClose: Bool { (asSheet || fullRelease) && !howTo }
 
     private var fullRelease: Bool {
         center.phase == .release && center.offer != nil

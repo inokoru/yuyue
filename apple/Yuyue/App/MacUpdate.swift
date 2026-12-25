@@ -51,11 +51,17 @@ struct MacUpdateDialog: View {
                     .frame(maxHeight: 360)
                     .padding(.top, 14)
             }
-            UpdateButton(title: String(localized: "下载并安装"), kind: .main, wide: true) { center.install() }
+            UpdateButton(
+                title: center.isStaged ? String(localized: "现在重启") : String(localized: "下载并安装"),
+                kind: .main,
+                wide: true
+            ) { center.install() }
                 .padding(.top, 14)
             HStack { Spacer(); UpdateButton(title: String(localized: "稍后提醒")) { center.remindLater() }; UpdateButton(title: String(localized: "跳过此版本")) { center.skip() }; Spacer() }
                 .padding(.top, 8)
-            Text("下载并校验签名后将自动更新并重启语阅。正在进行的朗读会暂时中断，阅读进度不会丢失。")
+            Text(center.isStaged
+                ? String(localized: "安装包已在后台备好，重启即可应用；不立即重启也会在退出语阅时自动更新。")
+                : String(localized: "下载并校验签名后将自动更新并重启语阅。正在进行的朗读会暂时中断，阅读进度不会丢失。"))
                 .font(YYUI.font(11.5)).foregroundStyle(YYColor.t3).padding(.top, 10)
         }
     }
@@ -286,20 +292,6 @@ struct MacUpdateSettings: View {
         VStack(alignment: .leading, spacing: 12) {
             if let offer = center.offer, center.phase == .release {
                 offerCard(offer)
-            } else if center.phase == .skipped {
-                AboutCard {
-                    AboutRow(String(localized: "已跳过 \(center.offer?.display ?? "")"),
-                             detail: String(localized: "有新版本时仍会提醒")) {
-                        Button("查看此版本") { center.lookAnyway() }
-                    }
-                }
-            } else if center.phase == .later {
-                AboutCard {
-                    AboutRow(String(localized: "\(center.offer?.display ?? "") · 稍后提醒"),
-                             detail: String(localized: "\(center.remindUntil.map(UpdateWhen.monthDay) ?? "") 之前不显示红点")) {
-                        Button("现在查看") { center.lookAnyway() }
-                    }
-                }
             }
 
             AboutCard {
@@ -415,7 +407,11 @@ struct MacUpdateSettings: View {
                 }
             }
             Spacer(minLength: 10)
-            if center.phase != .release {
+            if center.phase == .later || center.phase == .skipped, center.offer != nil {
+                AboutPillButton(title: String(localized: "查看更新")) {
+                    center.lookAnyway()
+                }
+            } else if center.phase != .release {
                 AboutPillButton(title: checkButtonTitle) {
                     Task { await center.check(manual: true) }
                 }
@@ -436,6 +432,15 @@ struct MacUpdateSettings: View {
             Text("无法检查更新，请检查网络连接后重试。")
                 .font(.yy(size: 12))
                 .foregroundStyle(YYColor.danger)
+        } else if center.phase == .later, let ver = center.offer?.display {
+            Text(center.remindUntil.map { String(localized: "已延后提醒 \(ver)（\(UpdateWhen.monthDay($0)) 后）") }
+                 ?? String(localized: "已延后提醒 \(ver)"))
+                .font(.yy(size: 12))
+                .foregroundStyle(YYColor.t3)
+        } else if center.phase == .skipped, let ver = center.offer?.display {
+            Text("已跳过 \(ver)")
+                .font(.yy(size: 12))
+                .foregroundStyle(YYColor.t3)
         } else if center.lastWasCurrent, center.lastSuccess != nil {
             Text(center.checkedLine())
                 .font(.yy(size: 12, weight: .medium))
@@ -480,7 +485,7 @@ struct MacUpdateSettings: View {
                     .font(YYUI.serif(18, .semibold))
                     .monospacedDigit()
                     .foregroundStyle(UpdatePaper.ink)
-                Text("可以安装")
+                Text(center.isStaged ? String(localized: "已备好") : String(localized: "可以安装"))
                     .font(.yy(size: 11, weight: .semibold))
                     .foregroundStyle(YYColor.ok)
                     .padding(.horizontal, 8)
@@ -526,7 +531,10 @@ struct MacUpdateSettings: View {
             .padding(.top, 7)
             .padding(.bottom, 10)
             HStack(spacing: 8) {
-                AboutPillButton(title: String(localized: "下载并安装"), primary: true) {
+                AboutPillButton(
+                    title: center.isStaged ? String(localized: "现在重启") : String(localized: "下载并安装"),
+                    primary: true
+                ) {
                     center.install()
                 }
                 AboutPillButton(title: String(localized: "稍后提醒")) {
@@ -562,7 +570,7 @@ struct MacUpdateSettings: View {
         case .feedback:
             FeedbackForm { activeSheet = nil }
                 .frame(width: 500)
-                .frame(minHeight: 520, idealHeight: 532)
+                .frame(minHeight: 592, idealHeight: 608)
                 .buttonStyle(.automatic)
                 .paperWindow()
         case .privacy:

@@ -222,6 +222,7 @@ public sealed class DevicePrefs
     public long UpdateRemindUntilMs { get; set; }
     public long? UpdateLastCheckedMs { get; set; }
     public ulong? UpdateCheckedBuild { get; set; }
+    public bool UpdateLastWasCurrent { get; set; } = true;
     public string FeedbackDraftText { get; set; } = "";
     public Dictionary<string, long[]> SleepReturnSpots { get; set; } = new();
     public string RemoteSourcesJson { get; set; } = "";

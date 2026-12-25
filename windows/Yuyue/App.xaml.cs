@@ -845,11 +845,13 @@ public partial class App : Application
         catch { }
     }
 
-    public void RelaunchApplication() => ShutdownAndExit(relaunch: true);
+    public void RelaunchApplication() => ShutdownAndExit(relaunch: true, skipAutoStagedUpdate: true);
 
-    private void ExitApplicationCleanly() => ShutdownAndExit(relaunch: false);
+    public void ExitForUpdateInstall() => ShutdownAndExit(relaunch: false, skipAutoStagedUpdate: true);
 
-    private void ShutdownAndExit(bool relaunch)
+    private void ExitApplicationCleanly() => ShutdownAndExit(relaunch: false, skipAutoStagedUpdate: false);
+
+    private void ShutdownAndExit(bool relaunch, bool skipAutoStagedUpdate = false)
     {
         if (_exitingApp) return;
         _exitingApp = true;
@@ -869,9 +871,14 @@ public partial class App : Application
         try { _mainWindow?.ForceCloseWindow(); } catch { }
         try { WebView2VirtualDesktopGuard.Shutdown(); } catch { }
         try { Library?.Sync.FlushBeforeExit(SyncService.ExitFlushTimeout); } catch { }
+        var updates = Library?.Updates;
         try { Library?.Dispose(); } catch { }
 
-        if (relaunch)
+        if (!relaunch && !skipAutoStagedUpdate && updates is not null && updates.IsStaged)
+        {
+            try { updates.LaunchStagedInstaller(relaunch: false); } catch { }
+        }
+        else if (relaunch)
         {
             try
             {
@@ -1070,6 +1077,7 @@ public partial class App : Application
             if (args.WindowActivationState != WindowActivationState.Deactivated)
             {
                 sync?.OnForeground();
+                _ = Library?.Updates.CheckIfDueAsync();
             }
             else
             {
