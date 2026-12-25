@@ -1521,3 +1521,27 @@ features:
           - rust:yuyue-core/src/tint.rs::custom_hex_normalizes_and_meets_contrast_bounds_across_extremes
           - reader:settings.spec.ts
           - windows:Yuyue.Tests/Win11RebuildTests.cs::ThemeHelper_ResolvesAll4OrientalTints_AndMigratesLegacyWinBlue
+
+  - id: settings.custom_shortcuts
+    title: 自定义桌面键盘快捷键（可视化录制、保留键保护、冲突检测与恢复默认）
+    owner_layer: core+native
+    testing_ref: 八.1
+    platforms:
+      mac:
+        status: done
+        tests:
+          - rust:yuyue-core/src/shortcuts.rs::normalizes_and_formats_mac_and_windows_chords
+          - rust:yuyue-core/src/shortcuts.rs::resolves_overrides_and_detects_conflicts
+          - apple:YuyueSnapshotTests/ShortcutSettingsTests.swift::ShortcutSettingsTests
+      ios:
+        status: na
+        note: 移动端以触屏交互为主，桌面快捷键自定义仅适用于 macOS 与 Windows
+      android:
+        status: na
+        note: 移动端以触屏与音量键翻页为主，桌面快捷键自定义仅适用于 macOS 与 Windows
+      windows:
+        status: done
+        tests:
+          - rust:yuyue-core/src/shortcuts.rs::normalizes_and_formats_mac_and_windows_chords
+          - rust:yuyue-core/src/shortcuts.rs::resolves_overrides_and_detects_conflicts
+          - windows:Yuyue.Tests/ShortcutServiceTests.cs::ShortcutService_AssignsConflictsReplacesPersistsAndResets

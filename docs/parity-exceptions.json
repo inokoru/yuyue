@@ -317,6 +317,36 @@
       "alternative": "update_release",
       "reason": "Update prompts across all four platforms now display only the target release's notes via update_release (with single-version fallback from parse_changelog) rather than listing every skipped historical version; kept exported for backward compatibility and tests."
     },
+    "shortcut_catalog": {
+      "category": "platform_only",
+      "missing": ["ios", "android"],
+      "reason": "Desktop keyboard shortcut customization (macOS + Windows only; iOS and Android are touch-first)."
+    },
+    "shortcut_find_conflict": {
+      "category": "platform_only",
+      "missing": ["ios", "android"],
+      "reason": "Desktop keyboard shortcut customization (macOS + Windows only; iOS and Android are touch-first)."
+    },
+    "shortcut_format_chord": {
+      "category": "platform_only",
+      "missing": ["ios", "android"],
+      "reason": "Desktop keyboard shortcut customization (macOS + Windows only; iOS and Android are touch-first)."
+    },
+    "shortcut_normalize_chord": {
+      "category": "platform_only",
+      "missing": ["ios", "android"],
+      "reason": "Desktop keyboard shortcut customization (macOS + Windows only; iOS and Android are touch-first)."
+    },
+    "shortcut_resolve_bindings": {
+      "category": "platform_only",
+      "missing": ["ios", "android"],
+      "reason": "Desktop keyboard shortcut customization (macOS + Windows only; iOS and Android are touch-first)."
+    },
+    "shortcut_validate_chord": {
+      "category": "platform_only",
+      "missing": ["ios", "android"],
+      "reason": "Desktop keyboard shortcut customization (macOS + Windows only; iOS and Android are touch-first)."
+    },
     "translate_detect_target_lang": {
       "category": "equivalent_api",
       "missing": ["mac", "ios", "android", "windows"],

@@ -310,6 +310,7 @@ public sealed class DevicePrefs
     public string LastShelfSection { get; set; } = "all"; // all | progress | podcasts | audio | notes | words | collections | col:<id>
     public bool NavPaneCompact { get; set; } = false;
     public string ReaderSpaceAction { get; set; } = "smart"; // smart (静读翻页/听书暂停) | listen (始终朗读暂停)
+    public string CustomShortcutsJson { get; set; } = "";
     public string ReaderBottomBarMode { get; set; } = "floating"; // floating (悬浮胶囊) | docked (经典固定底栏)
     public bool ReaderFloatingBarPinned { get; set; } = false; // 悬浮胶囊是否常驻显示
     public string ReaderFooterMode { get; set; } = "bookPage"; // bookPage | chapterRemain | bookRemain
@@ -631,6 +632,7 @@ public sealed class LibraryService : IDisposable
     public RemoteLibraryService RemoteLibraries { get; }
     public RecordingShareServer RecordingShare { get; }
     public Yuyue.Reader.PageTurnSoundService PageTurnSounds { get; }
+    public ShortcutService Shortcuts { get; }
     public SettingsHistoryStore SettingsHistory { get; }
     public AirTrafficClient Analytics { get; }
 
@@ -696,6 +698,7 @@ public sealed class LibraryService : IDisposable
         RecordingShare = new RecordingShareServer(this);
         RecordingShare.Start();
         PageTurnSounds = new Yuyue.Reader.PageTurnSoundService(this);
+        Shortcuts = new ShortcutService(this);
         SettingsHistory = new SettingsHistoryStore(DataDir)
         {
             PersistentActuator = ApplyPersistedHistoryRecord,

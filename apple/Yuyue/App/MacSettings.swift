@@ -261,6 +261,7 @@ struct MacSettings: View {
             switch p {
             case .general: GeneralSettings(library: library)
             case .appearance: AppearanceSettings()
+            case .shortcuts: MacShortcutsSettings()
             case .reading: ReadingSettings(library: library)
             case .listening: ListeningPage(library: library)
             case .foreign: ForeignSettings(library: library)
@@ -360,7 +361,7 @@ struct MacSettings: View {
 #endif
 
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case general, appearance, reading, foreign, listening, companion, tools, sync, notes, storage, data, update
+    case general, appearance, shortcuts, reading, foreign, listening, companion, tools, sync, notes, storage, data, update
 
     var id: String { rawValue }
 
@@ -368,6 +369,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         switch self {
         case .general: String(localized: "通用")
         case .appearance: String(localized: "外观")
+        case .shortcuts: String(localized: "快捷键")
         case .reading: String(localized: "阅读")
         case .foreign: String(localized: "外文")
         case .listening: String(localized: "朗读")
@@ -384,7 +386,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     /// Whether the right column has anything for this page (a sample, a card); without, it isn't shown.
     var hasInspector: Bool {
         switch self {
-        case .general, .appearance, .update: false
+        case .general, .appearance, .shortcuts, .update: false
         default: true
         }
     }
@@ -394,6 +396,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         switch self {
         case .general: String(localized: "语言、启动行为与导入方式")
         case .appearance: String(localized: "应用界面的外观、字体与文字大小；书页纸色在「阅读」中设置")
+        case .shortcuts: String(localized: "自定义阅读、听书与窗口的键盘快捷键")
         case .reading: String(localized: "默认排版；单本书可在阅读页 Aa 中单独调整")
         case .foreign: String(localized: "查词、MDict 词典、难词注释与生词")
         case .listening: String(localized: "朗读、查词发音与播客音色")
@@ -407,10 +410,10 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         }
     }
 
-    /// The small grey line over a group of pages in the sidebar; 通用 and 外观 stand alone at the top.
+    /// The small grey line over a group of pages in the sidebar; 通用, 外观 and 快捷键 stand alone at the top.
     var group: String? {
         switch self {
-        case .general, .appearance: nil
+        case .general, .appearance, .shortcuts: nil
         case .reading, .foreign, .listening: String(localized: "阅读与朗读")
         case .companion, .tools, .sync, .notes: String(localized: "连接")
         case .storage, .data, .update: String(localized: "数据与关于")
@@ -422,6 +425,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         switch self {
         case .general: "slider.horizontal.3"
         case .appearance: "sun.max"
+        case .shortcuts: "keyboard"
         case .reading: "book"
         case .foreign: "character.book.closed"
         case .listening: "headphones"
@@ -496,6 +500,8 @@ private struct SettingsWindowKeys: NSViewRepresentable {
             monitor = nil
             guard window != nil else { return }
             monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                let recording = MainActor.assumeIsolated { ShortcutStore.shared.isRecording }
+                if recording { return event }
                 let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
                 // Arrow-key page stepping without needing `.focusable()` on the sidebar container.
                 let nonArrowMods = mods.subtracting([.numericPad, .function])

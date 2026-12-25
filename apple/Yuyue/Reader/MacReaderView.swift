@@ -2045,8 +2045,20 @@ struct MacReaderView: View {
                 break
             }
         }
-        if event.keyCode == 49 {  // space reads aloud; never falls through to page-turn when text is selected
+        if ShortcutStore.shared.matches(event, actionID: "toggle_play") {
             model.togglePlay()
+            return true
+        }
+        if ShortcutStore.shared.matches(event, actionID: "toggle_immersive") {
+            model.immersive.toggle()
+            return true
+        }
+        if ShortcutStore.shared.matches(event, actionID: "search_next"), !model.hits.isEmpty {
+            model.nextHit(forward: true)
+            return true
+        }
+        if ShortcutStore.shared.matches(event, actionID: "search_prev"), !model.hits.isEmpty {
+            model.nextHit(forward: false)
             return true
         }
         return false

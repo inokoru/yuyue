@@ -1342,6 +1342,9 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
 
     private void RootGrid_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        if (ShortcutService.IsRecording)
+            return;
+
         if (YYChrome.HasBlockingModalOrFlyoutOpen(RootGrid.XamlRoot))
         {
             if (e.Key == VirtualKey.Escape && YYChrome.TryHideTopmostContentDialog(RootGrid.XamlRoot))
@@ -1354,9 +1357,17 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
         bool alt = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu).HasFlag(CoreVirtualKeyStates.Down);
         bool inTextInput = FocusManager.GetFocusedElement(RootGrid.XamlRoot) is TextBox or PasswordBox or RichEditBox;
 
-        if (e.Key == VirtualKey.F11)
+        string? globalAction = Library.Shortcuts.ResolveAction(e.Key, ctrl, shift, alt);
+        if (globalAction == "toggle_immersive" && (!inTextInput || ctrl || alt || e.Key == VirtualKey.F11))
         {
             ToggleFullScreen();
+            e.Handled = true;
+            return;
+        }
+        if (globalAction == "quick_search" && (!inTextInput || ctrl || alt))
+        {
+            if (RootGrid.XamlRoot is { } xr)
+                _ = QuickSearchDialog.ShowAsync(xr, Library, _activeTab?.BookId);
             e.Handled = true;
             return;
         }
@@ -1399,14 +1410,6 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
             {
                 if (IsSettingsOpen) CloseSettings();
                 else ShowSettings("general");
-                e.Handled = true;
-                return;
-            }
-
-            if (e.Key == VirtualKey.K)
-            {
-                if (RootGrid.XamlRoot is { } xr)
-                    _ = QuickSearchDialog.ShowAsync(xr, Library, _activeTab?.BookId);
                 e.Handled = true;
                 return;
             }
