@@ -1213,13 +1213,13 @@ mod tests {
 
         // MartLLM's /models rows are all chat models; every row is kept.
         let raw = r#"{"object": "list", "data": [
-            {"id": "anthropic/claude-haiku-5.5", "object": "model", "type": "chat"},
+            {"id": "moonshotai/kimi-k2.6", "object": "model", "type": "chat"},
             {"id": "deepseek/deepseek-v3.1", "object": "model", "type": "chat"}
         ]}"#;
         let r = companion_parse_model_list("martllm".into(), raw.into());
         assert_eq!(
             r.models,
-            vec!["anthropic/claude-haiku-5.5", "deepseek/deepseek-v3.1"]
+            vec!["moonshotai/kimi-k2.6", "deepseek/deepseek-v3.1"]
         );
         assert_eq!(r.suggested_model.as_deref(), Some("deepseek/deepseek-v3.1"));
     }
