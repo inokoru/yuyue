@@ -83,11 +83,19 @@ fn build_l2_lines(scene: &TheatreScene) -> Vec<TheatreCompiledLine> {
                 let voice_persona = sp.map(|s| s.voice_persona.clone()).unwrap_or_default();
 
                 // Rapid back-and-forth dialogue between two different speakers gets a gentle -120ms overlap.
+                // Clear the preceding line's trailing pause so the overlap lands on real speech tail instead of silence.
                 let rapid_handoff = ev.kind == TheatreEventKind::Dialogue
                     && prev_was_dialogue
                     && ev.speaker_id != prev_speaker
                     && ev.text.chars().count() <= 30;
-                let overlap_prev_ms = if rapid_handoff { 120 } else { 0 };
+                let overlap_prev_ms = if rapid_handoff {
+                    if let Some(prev_line) = out.last_mut() {
+                        prev_line.pause_after_ms = 0;
+                    }
+                    120
+                } else {
+                    0
+                };
 
                 let base_pause = match ev.kind {
                     TheatreEventKind::InnerOs => 320,
@@ -523,6 +531,7 @@ mod tests {
 
         let l2 = compile_scene(&sc, TheatreEngine::L2Sequential);
         assert_eq!(l2.lines.len(), 3);
+        assert_eq!(l2.lines[1].pause_after_ms, 0, "preceding pause clears so overlap blends speech");
         assert_eq!(l2.lines[2].overlap_prev_ms, 120);
         assert_eq!(l2.lines[2].prev_context.as_deref(), Some("你听见了吗？"));
     }

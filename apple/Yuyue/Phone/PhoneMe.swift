@@ -211,7 +211,7 @@ struct PhoneMe: View {
                     .frame(minHeight: YYUI.s(36))
                     .contentShape(.rect)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(YYRowPressStyle())
             // A new version lights its dot here; 检查更新 is inside.
             NavigationLink { PhoneAbout() } label: {
                 YYRow(title: String(localized: "关于"), icon: "info.circle",
@@ -225,7 +225,7 @@ struct PhoneMe: View {
                 }
                 .frame(minHeight: YYUI.s(36))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(YYRowPressStyle())
         }
     }
 
@@ -284,7 +284,7 @@ struct PhoneMe: View {
         } label: {
             YYRow(title, icon: symbol, value: value, chevron: true).frame(minHeight: YYUI.s(36))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(YYRowPressStyle())
     }
 
     private func load() {
@@ -334,6 +334,7 @@ struct PhoneMe: View {
         case .webdav: "WebDAV"
         case .s3: "S3"
         case .googleDrive: "Google Drive"
+        case .oneDrive: "OneDrive"
         default: "iCloud"
         }
         if case .failed = sync.state { return String(localized: "\(place) · 同步未成功") }

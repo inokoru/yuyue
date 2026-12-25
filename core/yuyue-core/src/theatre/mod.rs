@@ -155,6 +155,10 @@ pub struct TheatreEpisode {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
 pub struct TheatreScriptPrompt {
     pub section: u32,
+    pub part_index: u32,
+    pub total_parts: u32,
+    pub first_sentence: u32,
+    pub last_sentence: u32,
     pub system_prompt: String,
     pub user_prompt: String,
     pub max_output_tokens: u32,

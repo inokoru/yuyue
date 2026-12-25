@@ -20,11 +20,36 @@ public static class CastScriptWorker
     private static readonly ConcurrentDictionary<string, CancellationTokenSource> ActiveTasks = new(StringComparer.Ordinal);
     private static readonly ConcurrentDictionary<string, WorkerState> States = new(StringComparer.Ordinal);
     private static readonly ConcurrentDictionary<string, CancellationTokenSource> PrefetchTasks = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<string, byte> CheckingBooks = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<string, byte> FailedSections = new(StringComparer.Ordinal);
+    private static volatile bool _authBlocked;
 
     public static WorkerState GetState(string bookId) =>
         States.TryGetValue(bookId, out var st) ? st : new WorkerState(false, 0, 0, 0, null);
 
     public static void NotifyUpdated(string bookId) => Updated?.Invoke(bookId);
+
+    /// <summary>Pure gating predicate shared by auto-attribution and unit tests.</summary>
+    public static bool ShouldAutoAttribute(bool hasDialogue, uint doneChunks, uint totalChunks, bool alreadyFailed, bool authBlocked) =>
+        hasDialogue && totalChunks > 0 && doneChunks < totalChunks && !alreadyFailed && !authBlocked;
+
+    private static string SectionKey(string bookId, uint section) => $"{bookId}::{section}";
+
+    public static void ResetCooldown(string? bookId = null)
+    {
+        _authBlocked = false;
+        if (string.IsNullOrEmpty(bookId))
+        {
+            FailedSections.Clear();
+            return;
+        }
+        string prefix = $"{bookId}::";
+        foreach (string key in FailedSections.Keys)
+        {
+            if (key.StartsWith(prefix, StringComparison.Ordinal))
+                FailedSections.TryRemove(key, out _);
+        }
+    }
 
     // ── Shared Voice Helpers ──────────────────────────────────────────────────────
 
@@ -55,13 +80,69 @@ public static class CastScriptWorker
         Updated?.Invoke(bookId);
     }
 
-    public static void AttributeSection(LibraryService library, string bookId, uint section)
+    public static void EnsureAttributed(LibraryService library, string bookId, uint section, bool prefetchNext = true)
     {
+        if (!library.Companion.IsConfigured || _authBlocked) return;
+        if (ActiveTasks.ContainsKey(bookId) || !CheckingBooks.TryAdd(bookId, 0)) return;
+
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                CastSectionStatus? cur = null;
+                try { cur = library.Core.CastSectionStatus(bookId, section); } catch { }
+                if (ActiveTasks.ContainsKey(bookId) || _authBlocked) return;
+
+                if (cur is not null && ShouldAutoAttribute(
+                        cur.HasDialogue,
+                        cur.DoneChunks,
+                        cur.TotalChunks,
+                        FailedSections.ContainsKey(SectionKey(bookId, section)),
+                        _authBlocked))
+                {
+                    AttributeSection(library, bookId, section, prefetchNext: prefetchNext, userInitiated: false, silent: false);
+                    return;
+                }
+
+                if (prefetchNext && FindNextTextSection(library, bookId, section) is uint nextSec)
+                {
+                    CastSectionStatus? nextSt = null;
+                    try { nextSt = library.Core.CastSectionStatus(bookId, nextSec); } catch { }
+                    if (nextSt is not null && ShouldAutoAttribute(
+                            nextSt.HasDialogue,
+                            nextSt.DoneChunks,
+                            nextSt.TotalChunks,
+                            FailedSections.ContainsKey(SectionKey(bookId, nextSec)),
+                            _authBlocked))
+                    {
+                        AttributeSection(library, bookId, nextSec, prefetchNext: false, userInitiated: false, silent: true);
+                    }
+                }
+            }
+            finally
+            {
+                CheckingBooks.TryRemove(bookId, out _);
+            }
+        });
+    }
+
+    public static void AttributeSection(
+        LibraryService library,
+        string bookId,
+        uint section,
+        bool prefetchNext = true,
+        bool userInitiated = true,
+        bool silent = false)
+    {
+        if (userInitiated) ResetCooldown(bookId);
         Cancel(bookId);
         if (!library.Companion.IsConfigured)
         {
-            States[bookId] = new WorkerState(false, section, 0, 0, "未配置书伴大模型，可导入 .yyscript 剧本或使用双声模式");
-            Updated?.Invoke(bookId);
+            if (!silent)
+            {
+                States[bookId] = new WorkerState(false, section, 0, 0, "未配置书伴大模型，可导入 .yyscript 剧本或使用双声模式");
+                Updated?.Invoke(bookId);
+            }
             return;
         }
 
@@ -73,29 +154,13 @@ public static class CastScriptWorker
         {
             try
             {
-                while (!ct.IsCancellationRequested)
+                bool ok = await RunAttributionAsync(library, bookId, section, silent, ct);
+                if (ok && prefetchNext && !ct.IsCancellationRequested && !_authBlocked
+                    && FindNextTextSection(library, bookId, section) is uint nextSec
+                    && !FailedSections.ContainsKey(SectionKey(bookId, nextSec)))
                 {
-                    var prompt = library.Core.CastNextChunkPrompt(bookId, section);
-                    if (prompt is null) break;
-
-                    States[bookId] = new WorkerState(true, section, prompt.ChunkIndex, prompt.TotalChunks, null);
-                    Updated?.Invoke(bookId);
-
-                    string reply = await CallLlmWithRetryAsync(library, prompt, ct);
-                    ct.ThrowIfCancellationRequested();
-
-                    library.Core.CastApplyChunkLines(bookId, section, prompt.ChunkIndex, reply, true);
-                    Updated?.Invoke(bookId);
+                    _ = await RunAttributionAsync(library, bookId, nextSec, silent: true, ct);
                 }
-                States.TryRemove(bookId, out _);
-            }
-            catch (OperationCanceledException)
-            {
-                States.TryRemove(bookId, out _);
-            }
-            catch (Exception ex)
-            {
-                States[bookId] = new WorkerState(false, section, 0, 0, UserErrorFormatter.Format(ex, "台词识别中断，可重试或使用双声模式"));
             }
             finally
             {
@@ -105,6 +170,72 @@ public static class CastScriptWorker
                 Updated?.Invoke(bookId);
             }
         }, ct);
+    }
+
+    private static uint? FindNextTextSection(LibraryService library, string bookId, uint afterSection)
+    {
+        try
+        {
+            var detail = library.Core.Book(bookId);
+            for (int i = (int)afterSection + 1; i < detail.Sections.Length; i++)
+            {
+                var s = detail.Sections[i];
+                if (s.Linear && s.Kind == SectionKind.Text)
+                    return (uint)i;
+            }
+        }
+        catch { }
+        return null;
+    }
+
+    private static async Task<bool> RunAttributionAsync(
+        LibraryService library,
+        string bookId,
+        uint section,
+        bool silent,
+        CancellationToken ct)
+    {
+        string key = SectionKey(bookId, section);
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                var prompt = library.Core.CastNextChunkPrompt(bookId, section);
+                if (prompt is null) break;
+
+                if (!silent)
+                {
+                    States[bookId] = new WorkerState(true, section, prompt.ChunkIndex, prompt.TotalChunks, null);
+                    Updated?.Invoke(bookId);
+                }
+
+                string reply = await CallLlmWithRetryAsync(library, prompt, ct);
+                ct.ThrowIfCancellationRequested();
+
+                library.Core.CastApplyChunkLines(bookId, section, prompt.ChunkIndex, reply, true);
+                FailedSections.TryRemove(key, out _);
+                _authBlocked = false;
+                Updated?.Invoke(bookId);
+            }
+            FailedSections.TryRemove(key, out _);
+            if (!silent) States.TryRemove(bookId, out _);
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            if (!silent) States.TryRemove(bookId, out _);
+            return false;
+        }
+        catch (Exception ex)
+        {
+            if (CompanionClient.IsFatalModelError(ex))
+                _authBlocked = true;
+            else
+                FailedSections[key] = 0;
+            if (!silent)
+                States[bookId] = new WorkerState(false, section, 0, 0, UserErrorFormatter.Format(ex, "台词识别中断，可重试或使用双声模式"));
+            return false;
+        }
     }
 
     private static async Task<string> CallLlmWithRetryAsync(LibraryService library, CastChunkPrompt prompt, CancellationToken ct)
@@ -282,6 +413,8 @@ public static class CastScriptWorker
 
         if (!cfg.Enabled || cfg.Mode == CastMode.Off)
             return (false, null, null);
+        if (cfg.Mode == CastMode.Troupe)
+            EnsureAttributed(library, bookId, section, prefetchNext: true);
 
         var slots = BuildVoiceSlots(library, language, cfg.TroupePreset);
         CastPlaySegment[] plan;

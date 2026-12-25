@@ -39,6 +39,8 @@ class Recordings(private val context: Context, private val library: Library) {
 
     /** 转成文字 under way, by recording. */
     val textJobs = androidx.compose.runtime.mutableStateMapOf<String, TextJob>()
+    /** 边听边转: progressive per-chapter live transcription with disk cache. */
+    val liveTranscript = AudiobookLiveTranscript(library)
 
     class TextJob(val files: Int, val total: Double) {
         var file by mutableStateOf(0)
@@ -59,10 +61,11 @@ class Recordings(private val context: Context, private val library: Library) {
      *  own, and laid against it like any e-book. */
     fun makeTextVersion(audio: BookSummary) {
         if (textJobs[audio.id]?.problem == null && textJobs.containsKey(audio.id)) return
+        liveTranscript.cancelBook(audio.id)
         val rec = runCatching { library.core.audioRecording(audio.id) }.getOrElse { return }
         val job = TextJob(rec.files.size, rec.seconds)
         textJobs[audio.id] = job
-        val lang = CohereListener.normalizeRequestLanguage(audio.language)
+        val lang = liveTranscript.transcriptLanguage(audio.id)
         library.scope.launch {
             try {
                 if (!Listener.preferredInstalled(library.dataDir, lang)) {
@@ -152,6 +155,7 @@ class Recordings(private val context: Context, private val library: Library) {
 
     /** 合成: lays the 有声书 against the e-book on this device. */
     fun make(audio: BookSummary, ebook: BookSummary) {
+        liveTranscript.cancelBook(audio.id)
         making?.job?.cancel()
         val recording = runCatching { library.core.audioRecording(audio.id) }.getOrElse { return }
         val m = Making(ebook.id, audio.id, recording.seconds)

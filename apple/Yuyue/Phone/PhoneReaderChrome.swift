@@ -48,6 +48,7 @@ struct PhoneReaderChrome: View {
     @AppStorage(ImmersivePrefs.progressKey) private var hidesProgress = true
     @AppStorage(ImmersivePrefs.lineKey) private var keepsLine = true
     @AppStorage(ImmersivePrefs.footerKey) private var hidesFooter = false
+    @AppStorage(ImmersivePrefs.normalHairlineKey) private var showsNormalHairline = false
     @AppStorage(ReaderFooterMode.storageKey) private var footerModeRaw = ReaderFooterMode.bookPage.rawValue
     @State private var exported: URL?
     @FocusState private var typing: Bool
@@ -145,10 +146,10 @@ struct PhoneReaderChrome: View {
     }
 
     /// The bars and cards: quick, no overshoot; with 减弱动态效果 they only fade.
-    private static var barMotion: Animation { YYMotion.reduce ? .easeOut(duration: 0.15) : .spring(duration: 0.22, bounce: 0) }
-    /// Capsule shrinking into the corner orb, and the reverse expand.
-    private static var tuckMotion: Animation { YYMotion.reduce ? .easeOut(duration: 0.2) : .spring(duration: 0.38, bounce: 0.06) }
-    private static func slide(_ edge: Edge) -> AnyTransition { YYMotion.reduce ? .opacity : .move(edge: edge).combined(with: .opacity) }
+    private static var barMotion: Animation { YYMotion.reduce ? .easeOut(duration: 0.14) : .spring(duration: YYDuration.standard, bounce: 0) }
+    /// Capsule shrinking into the corner orb, and the reverse expand (<= 280ms ceiling).
+    private static var tuckMotion: Animation { YYMotion.reduce ? .easeOut(duration: 0.16) : .spring(duration: YYDuration.layout, bounce: 0.06) }
+    private static func slide(_ edge: Edge) -> AnyTransition { YYMotion.slideTransition(edge: edge) }
 
     var body: some View {
         layout
@@ -178,9 +179,9 @@ struct PhoneReaderChrome: View {
                         }
                     }
                     .frame(maxWidth: 360)
+                    .transition(YYMotion.popoverTransition(anchor: .top))
                     .padding(.horizontal, 16)
                     .padding(.top, 56)
-                    .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .top)))
                 }
             }
         }
@@ -214,7 +215,7 @@ struct PhoneReaderChrome: View {
                     onExpandChrome: { model.chromeShown = true },
                     onDismissGuide: { stepGuideSeen = true }
                 )
-                .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                .transition(YYMotion.popoverTransition(anchor: .trailing))
             }
         }
         .animation(Self.barMotion, value: showsStepCapsule)
@@ -232,7 +233,7 @@ struct PhoneReaderChrome: View {
                     .transition(.opacity)
             }
         }
-        .animation(.easeInOut(duration: 0.2), value: eyeCare)
+        .animation(YYMotion.standard, value: eyeCare)
         // The banners sit inside the animations below, so they come and go with the bars.
         .overlay(alignment: .top) {
             if RestReminderManager.shared.bannerVisible {
@@ -253,7 +254,7 @@ struct PhoneReaderChrome: View {
                 )
                 .padding(.horizontal, 16)
                 .padding(.top, model.chromeShown ? 56 : 10)
-                .transition(.move(edge: .top).combined(with: .opacity))
+                .transition(Self.slide(.top))
             } else if model.chapterOnlyHere, !model.searchShown {
                 ChapterOnlyBanner(paper: paper)
                     .padding(.horizontal, 16)
@@ -666,7 +667,11 @@ struct PhoneReaderChrome: View {
         // The pages' rectangle; the keyboard still pushes the search capsule up.
         .ignoresSafeArea(.container)
         .overlay(alignment: .bottom) {
-            let showHairline = spacingOriginal == nil && bottomMode == .none && keepsLine && ((model.immersive && hidesProgress) || (!model.immersive && hidesFooter && !model.barsAway))
+            let showHairline = spacingOriginal == nil
+                && !model.chromeShown
+                && !model.searchShown
+                && ((model.immersive && bottomMode == .none && hidesProgress && keepsLine)
+                    || (!model.immersive && showsNormalHairline && !model.barsAway))
             if showHairline { hairline }
         }
     }
@@ -848,17 +853,21 @@ struct PhoneReaderChrome: View {
         .animation(CapsuleMorph.animation(expanding: model.capsuleMode != .idle), value: model.capsuleMode)
     }
 
-    /// 沉浸 or footer-hidden mode, with the capsule away: the progress line, or the hairline.
+    /// Immersive progress readout/hairline, or independent normal-mode bottom progress hairline.
     @ViewBuilder private var immersiveNote: some View {
-        if spacingOriginal == nil, bottomMode == .none {
-            if model.immersive, !hidesProgress {
-                Text(model.footerProgressText(mode: ReaderFooterMode.of(footerModeRaw)))
-                    .font(.yy(size: 10).monospacedDigit())
-                    .foregroundStyle(paper.ink2)
-                    .padding(.bottom, 2)
-                    .allowsHitTesting(false)
-            } else if keepsLine, !InnerDisplay.isOn(sizeClass),
-                      (model.immersive && hidesProgress) || (!model.immersive && hidesFooter && !model.barsAway) {
+        if spacingOriginal == nil, !model.chromeShown, !model.searchShown {
+            if model.immersive, bottomMode == .none {
+                if !hidesProgress {
+                    Text(model.footerProgressText(mode: ReaderFooterMode.of(footerModeRaw)))
+                        .font(.yy(size: 10).monospacedDigit())
+                        .foregroundStyle(paper.ink2)
+                        .padding(.bottom, 2)
+                        .allowsHitTesting(false)
+                } else if keepsLine, !InnerDisplay.isOn(sizeClass) {
+                    hairline
+                }
+            } else if !model.immersive, showsNormalHairline, !model.barsAway, !InnerDisplay.isOn(sizeClass),
+                      bottomMode == .footer || bottomMode == .none {
                 hairline
             }
         }
@@ -1862,8 +1871,9 @@ struct PhoneStepCapsule: View {
                                         insetRight: insetR,
                                         insetBottom: insetB
                                     )
-                                    // Snap magnetically to leading (0.0) or trailing (1.0) edge for Mode A side clearance.
-                                    xRatio = finalPos.centerX < Double(g.size.width) / 2.0 ? 0.0 : 1.0
+                                    // Momentum projection: let fast flicks dock across the screen naturally.
+                                    let predictedX = finalPos.centerX + Double(value.predictedEndTranslation.width - value.translation.width) * 0.45
+                                    xRatio = predictedX < Double(g.size.width) / 2.0 ? 0.0 : 1.0
                                     yRatio = finalPos.yRatio
                                     UIImpactFeedbackGenerator(style: .soft).impactOccurred()
                                     return

@@ -964,14 +964,19 @@ fun BottomNavPage(collectionCount: Int = 0) {
             )
         }
         val activePopover = popover
+        val popoverOrigin = remember(activePopover, rootBounds) {
+            if (activePopover != null && rootBounds.width > 1f && rootBounds.height > 1f) {
+                val px = ((activePopover.boundsInRoot.center.x - rootBounds.left) / rootBounds.width).coerceIn(0.05f, 0.95f)
+                val py = ((activePopover.boundsInRoot.bottom - rootBounds.top) / rootBounds.height).coerceIn(0.05f, 0.95f)
+                TransformOrigin(px, py)
+            } else {
+                TransformOrigin(0.5f, 0f)
+            }
+        }
         AnimatedVisibility(
             visible = activePopover != null,
-            enter = if (reduce) fadeIn(YYMotion.quick()) else fadeIn(YYMotion.quick()) + scaleIn(
-                spring(dampingRatio = 0.72f, stiffness = 420f),
-                initialScale = 0.88f,
-                transformOrigin = TransformOrigin(0.5f, 0f),
-            ),
-            exit = if (reduce) fadeOut(YYMotion.exit()) else fadeOut(YYMotion.exit()) + scaleOut(YYMotion.exit(), targetScale = 0.9f),
+            enter = YYMotion.popoverIn(popoverOrigin, reduce),
+            exit = YYMotion.popoverOut(popoverOrigin, reduce),
             modifier = Modifier.fillMaxSize().zIndex(45f),
         ) {
             if (activePopover != null) {
@@ -1012,8 +1017,8 @@ fun BottomNavPage(collectionCount: Int = 0) {
         // ── Bottom Pill Toast Feedback ──
         AnimatedVisibility(
             visible = toastMsg != null,
-            enter = fadeIn(YYMotion.quick()) + slideInVertically(YYMotion.quick()) { it / 2 },
-            exit = fadeOut(YYMotion.exit()) + slideOutVertically(YYMotion.exit()) { it / 2 },
+            enter = YYMotion.toastIn(reduce),
+            exit = YYMotion.toastOut(reduce),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = LocalTabBarHeight.current + 12.dp, start = 20.dp, end = 20.dp)

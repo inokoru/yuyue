@@ -81,6 +81,7 @@ import app.yuyue.design.YY
 import app.yuyue.design.YYButton
 import app.yuyue.design.YYField
 import app.yuyue.design.YYGroup
+import app.yuyue.design.YYMotion
 import app.yuyue.design.YYNote
 import app.yuyue.design.YYRow
 import app.yuyue.design.YYSegments
@@ -343,16 +344,11 @@ fun ColorRulesSheet(
         }
 
         Box(Modifier.fillMaxWidth()) {
+        val reduceRoute = YYMotion.isReduceMotion() || EInk.on
         AnimatedContent(
             targetState = route,
             transitionSpec = {
-                val forward = targetState.depth > initialState.depth
-                val enterOffset = if (forward) slidePx else -slidePx
-                val exitOffset = if (forward) -slidePx else slidePx
-                (fadeIn(tween(240, easing = SheetEaseOut)) +
-                    slideInHorizontally(tween(240, easing = SheetEaseOut)) { enterOffset }) togetherWith
-                    (fadeOut(tween(180, easing = SheetEaseOut)) +
-                        slideOutHorizontally(tween(220, easing = SheetEaseOut)) { exitOffset })
+                YYMotion.push(targetState.depth > initialState.depth, reduceRoute)
             },
             label = "color-rules-route",
         ) { active ->

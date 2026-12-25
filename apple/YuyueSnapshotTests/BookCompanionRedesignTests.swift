@@ -742,6 +742,53 @@ struct BookCompanionRedesignTests {
         #expect(southExpanded.maxY == startScreen.maxY)
         #expect(southExpanded.height == 610)
     }
+
+    @MainActor
+    @Test func `CompanionFloatingPanel keeps default height on first open without stretching to full screen`() async throws {
+        let (core, dir) = try Self.makeTempCore("float-height")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let suiteName = "yuyue.test.companion.height.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let appearance = ReaderMediaAppearance(core: core)
+        let controller = MediaReaderController(core: core, appearance: appearance)
+        let layout = CompanionPanelLayout(defaults: defaults)
+
+        let readerWin = NSWindow(
+            contentRect: NSRect(x: 232, y: 239, width: 1102, height: 796),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        let deck = MacCompanionDeck(
+            layout: layout,
+            paper: appearance.paper,
+            tint: .standard,
+            onClose: { layout.setOpen(false) }
+        ) {
+            CompanionPanel(model: controller, layout: layout, onClose: { layout.setOpen(false) })
+        }
+        let host = NSHostingView(rootView: deck)
+        readerWin.contentView = host
+        readerWin.makeKeyAndOrderFront(nil)
+        defer {
+            layout.setOpen(false)
+            readerWin.orderOut(nil)
+            readerWin.close()
+        }
+
+        try await Task.sleep(for: .milliseconds(80))
+        layout.setOpen(true)
+        try await Task.sleep(for: .milliseconds(350))
+
+        let frame = try #require(layout.floatingPanelFrameForTesting)
+        let expected = layout.resolvedFloatingScreenFrame()
+        #expect(frame.width == CompanionGeometry.defaultFloatWidth)
+        #expect(frame.height == expected.height)
+        #expect(frame.height <= CompanionGeometry.defaultFloatHeight)
+        #expect(frame.height >= CompanionGeometry.minFloatHeight)
+    }
     #endif
 
     @Test func `ChapterSummaryController cleans reasoning tags, code fences, and redundant headings`() {
@@ -992,7 +1039,7 @@ struct BookCompanionRedesignTests {
         do {
             let (win, _, tv, scroll) = try await renderWindow(CompanionPromptPanel(promptID: "default-logic"))
             defer { win.orderOut(nil); win.contentView = nil }
-            #expect(tv.string == "提炼核心论点与逻辑")
+            #expect(tv.string == String(localized: "提炼核心论点与逻辑"))
             #expect(tv.textContainer?.lineFragmentPadding == 0)
             #expect(!scroll.hasVerticalScroller)
             #expect(scroll.scrollerStyle == .overlay)

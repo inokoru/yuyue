@@ -2,9 +2,10 @@
 <UserControl
     x:Class="Yuyue.UI.Audiobook.AudiobookTabView"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:automation="using:Microsoft.UI.Xaml.Automation">
 
-    <!-- Windows 11 原生有声书标签页：44px 工具栏（一键弹置顶迷你窗）+ 居中暖纸大封面播控舞台 + 右停靠章节/书签/配对栏 -->
+    <!-- Windows 11 原生有声书标签页：纸页跟读 (WebView2) 与只听封面舞台无缝切换 + 右停靠章节/书摘与书签/配对栏 -->
     <Grid x:Name="RootGrid" Background="{ThemeResource YYCanvasBrush}">
         <Grid.RowDefinitions>
             <RowDefinition Height="44" />
@@ -12,11 +13,12 @@
             <RowDefinition Height="28" />
         </Grid.RowDefinitions>
 
-        <!-- Row 0: 44px 顶部工具栏（与 YYCanvasBrush 同面，无缝衔接 Win11 激活标签） -->
+        <!-- Row 0: 44px 顶部工具栏 -->
         <Grid
+            x:Name="TopBarGrid"
             Grid.Row="0"
             Padding="14,0,12,0"
-            ColumnSpacing="12"
+            ColumnSpacing="10"
             Background="Transparent"
             BorderBrush="{ThemeResource YYLineBrush}"
             BorderThickness="0,1,0,1">
@@ -33,7 +35,68 @@
                 <TextBlock x:Name="TopTitleText" Grid.Column="1" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource YYText1Brush}" VerticalAlignment="Center" MaxLines="1" TextTrimming="CharacterEllipsis" />
             </Grid>
 
-            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right" VerticalAlignment="Center">
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="5" HorizontalAlignment="Right" VerticalAlignment="Center">
+                <Button
+                    x:Name="ModeToggleBtn"
+                    automation:AutomationProperties.AutomationId="yy.audiobook.modeToggle"
+                    Style="{StaticResource YYFluentButtonStyle}"
+                    Height="26"
+                    MinHeight="26"
+                    Padding="9,0"
+                    FontSize="11.5"
+                    Content="纸页"
+                    ToolTipService.ToolTip="切换纸页跟读与只听封面模式"
+                    Click="ModeToggle_Click" />
+                <Button
+                    x:Name="LiveTranscribeBtn"
+                    automation:AutomationProperties.AutomationId="yy.audiobook.liveTranscribe"
+                    Style="{StaticResource YYFluentButtonStyle}"
+                    Height="26"
+                    MinHeight="26"
+                    Padding="9,0"
+                    FontSize="11.5"
+                    Content="边听边转"
+                    ToolTipService.ToolTip="本机实时转写当前章节文稿" />
+                <Button
+                    x:Name="SearchBtn"
+                    automation:AutomationProperties.AutomationId="yy.audiobook.search"
+                    Style="{StaticResource YYToolbarIconButtonStyle}"
+                    ToolTipService.ToolTip="搜索文稿 (Ctrl+F)"
+                    Click="ToggleSearch_Click" />
+                <Button
+                    x:Name="TypographyBtn"
+                    automation:AutomationProperties.AutomationId="yy.audiobook.typography"
+                    Style="{StaticResource YYToolbarIconButtonStyle}"
+                    Width="Auto"
+                    MinWidth="30"
+                    Padding="7,0"
+                    FontSize="12.5"
+                    FontWeight="SemiBold"
+                    Content="Aa"
+                    ToolTipService.ToolTip="纸色、字体与音频聚焦" />
+                <Button
+                    x:Name="TranslateBtn"
+                    automation:AutomationProperties.AutomationId="yy.audiobook.translate"
+                    Style="{StaticResource YYToolbarIconButtonStyle}"
+                    Width="Auto"
+                    MinWidth="28"
+                    Padding="6,0"
+                    FontSize="12"
+                    Content="译"
+                    ToolTipService.ToolTip="双语对照翻译"
+                    Click="ToggleTranslate_Click" />
+                <Button
+                    x:Name="CompanionBtn"
+                    automation:AutomationProperties.AutomationId="yy.audiobook.companion"
+                    Style="{StaticResource YYToolbarIconButtonStyle}"
+                    Width="Auto"
+                    MinWidth="30"
+                    Padding="7,0"
+                    ToolTipService.ToolTip="结合当前文稿问书伴"
+                    Click="OpenCompanion_Click" />
+
+                <Border x:Name="TopToolbarSep" Width="1" Height="16" Background="{ThemeResource YYLineBrush}" Margin="2,0" />
+
                 <Button
                     x:Name="VolumeBtn"
                     Style="{StaticResource YYToolbarIconButtonStyle}"
@@ -46,7 +109,7 @@
                     Style="{StaticResource YYFluentButtonStyle}"
                     Height="26"
                     MinHeight="26"
-                    Padding="10,0"
+                    Padding="9,0"
                     FontSize="11.5"
                     Content="迷你听书"
                     ToolTipService.ToolTip="弹出置顶迷你听书浮窗，边办公边听书"
@@ -56,7 +119,7 @@
                     Style="{StaticResource YYFluentButtonStyle}"
                     Height="26"
                     MinHeight="26"
-                    Padding="10,0"
+                    Padding="9,0"
                     FontSize="11.5"
                     Content="加书签"
                     Click="AddBookmark_Click" />
@@ -68,71 +131,229 @@
             </StackPanel>
         </Grid>
 
-        <!-- Row 1: 主播放舞台 + 右侧章节/书签/配对停靠栏 -->
+        <!-- Row 1: 主播放舞台（纸页跟读 / 只听封面）+ 右侧章节/书摘与书签/配对停靠栏 -->
         <Grid Grid.Row="1">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="324" />
             </Grid.ColumnDefinitions>
 
-            <!-- 左侧居中大封面与五键播控台 -->
-            <Grid Grid.Column="0">
-                <StackPanel Width="420" Spacing="16" VerticalAlignment="Center" HorizontalAlignment="Center" Padding="16">
-                    <Border
-                        x:Name="CoverFrame"
-                        Width="236"
-                        Height="236"
-                        CornerRadius="12"
-                        Background="{ThemeResource YYInsetBrush}"
-                        BorderBrush="{ThemeResource YYLineBrush}"
-                        BorderThickness="1"
-                        HorizontalAlignment="Center">
-                        <Grid>
-                            <Image x:Name="CoverImage" Stretch="UniformToFill" Visibility="Collapsed" />
-                            <ContentPresenter x:Name="CoverFallbackIcon" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                        </Grid>
-                    </Border>
+            <!-- 左侧舞台容器 -->
+            <Grid x:Name="LeftStageGrid" Grid.Column="0" SizeChanged="LeftStageGrid_SizeChanged">
 
-                    <StackPanel Spacing="4" HorizontalAlignment="Center">
-                        <TextBlock x:Name="ChapterTitleText" FontSize="18.5" FontWeight="SemiBold" Foreground="{ThemeResource YYText1Brush}" TextAlignment="Center" MaxLines="1" TextTrimming="CharacterEllipsis" />
-                        <TextBlock x:Name="BookBylineText" FontSize="12" Foreground="{ThemeResource YYText2Brush}" TextAlignment="Center" MaxLines="1" TextTrimming="CharacterEllipsis" />
-                    </StackPanel>
+                <!-- 1. 纸页跟读舞台 (Unified MediaReaderWebViewHost) -->
+                <Grid x:Name="PaperStageGrid" Visibility="Collapsed">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
 
-                    <!-- 章节进度条 -->
-                    <StackPanel Spacing="4">
-                        <Slider
-                            x:Name="ChapterSlider"
-                            Minimum="0"
-                            Maximum="100"
-                            Value="0"
-                            IsThumbToolTipEnabled="False"
-                            ValueChanged="ChapterSlider_ValueChanged" />
-                        <Grid>
-                            <TextBlock x:Name="ElapsedText" Text="00:00" FontSize="11" Foreground="{ThemeResource YYText3Brush}" />
-                            <TextBlock x:Name="RemainingText" Text="" FontSize="11" Foreground="{ThemeResource YYText3Brush}" HorizontalAlignment="Center" />
-                            <TextBlock x:Name="DurationText" Text="00:00" FontSize="11" Foreground="{ThemeResource YYText3Brush}" HorizontalAlignment="Right" />
-                        </Grid>
-                    </StackPanel>
+                    <!-- 后台边听边转实时进度条 -->
+                    <ContentPresenter x:Name="LiveBannerHost" Grid.Row="0" Visibility="Collapsed" />
 
-                    <!-- 5 枚播控键：倍速 · -15s · 播放/暂停 · +30s · 睡眠定时 -->
-                    <Grid Padding="20,4">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
+                    <!-- 正文 WebView2 + 浮层卡片 -->
+                    <Grid Grid.Row="1">
+                        <Grid x:Name="MediaWebViewContainer" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
 
-                        <Button x:Name="RateBtn" Grid.Column="0" Style="{StaticResource YYTextActionButtonStyle}" Content="1.0×" FontSize="12.5" HorizontalAlignment="Center" Click="Rate_Click" />
-                        <Button x:Name="RewindBtn" Grid.Column="1" Style="{StaticResource YYToolbarIconButtonStyle}" Width="40" Height="40" CornerRadius="20" HorizontalAlignment="Center" ToolTipService.ToolTip="后退 15 秒 (←)" Click="Rewind15_Click" />
-                        <Button x:Name="PlayPauseBtn" Grid.Column="2" Style="{StaticResource YYFluentAccentButtonStyle}" BorderThickness="0" Width="58" Height="58" CornerRadius="29" Padding="0" HorizontalAlignment="Center" ToolTipService.ToolTip="播放 / 暂停 (空格)" Click="PlayPause_Click" />
-                        <Button x:Name="ForwardBtn" Grid.Column="3" Style="{StaticResource YYToolbarIconButtonStyle}" Width="40" Height="40" CornerRadius="20" HorizontalAlignment="Center" ToolTipService.ToolTip="前进 30 秒 (→)" Click="Forward30_Click" />
-                        <Button x:Name="SleepBtn" Grid.Column="4" Style="{StaticResource YYToolbarIconButtonStyle}" Width="40" Height="40" CornerRadius="20" HorizontalAlignment="Center" ToolTipService.ToolTip="定时" />
+                        <!-- 无文稿时的纸页引导卡 -->
+                        <Border
+                            x:Name="PaperEmptyOverlay"
+                            Visibility="Collapsed"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            MaxWidth="420"
+                            CornerRadius="14"
+                            Padding="24,20"
+                            Background="{ThemeResource YYCardBrush}"
+                            BorderBrush="{ThemeResource YYLineBrush}"
+                            BorderThickness="1">
+                            <StackPanel x:Name="PaperEmptyStack" Spacing="12" HorizontalAlignment="Center" />
+                        </Border>
+
+                        <!-- 行内搜索条 (Ctrl+F) -->
+                        <ContentPresenter
+                            x:Name="SearchBarHost"
+                            Visibility="Collapsed"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Top"
+                            Margin="0,12,18,0" />
+
+                        <!-- 划词与已有划线浮动工具条 -->
+                        <ContentPresenter
+                            x:Name="SelectionBarHost"
+                            Visibility="Collapsed"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Top"
+                            Margin="16,14,16,0" />
+
+                        <!-- 行内查词浮卡 -->
+                        <ContentPresenter
+                            x:Name="WordCardHost"
+                            Visibility="Collapsed"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Top"
+                            Margin="16,54,16,0" />
+
+                        <!-- 回声条：滚离声音位置时悬浮右下角 -->
+                        <ContentPresenter
+                            x:Name="ReturnToVoiceHost"
+                            Visibility="Collapsed"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Bottom"
+                            Margin="0,0,20,14" />
                     </Grid>
 
-                    <TextBlock x:Name="SleepStatusText" FontSize="11.5" Foreground="{ThemeResource YYAccentBrush}" HorizontalAlignment="Center" />
-                </StackPanel>
+                    <!-- 纸页模式底部紧凑播控条 -->
+                    <Border
+                        x:Name="PaperTransportBar"
+                        Grid.Row="2"
+                        Padding="14,6,14,6"
+                        Background="{ThemeResource YYCardBrush}"
+                        BorderBrush="{ThemeResource YYLineBrush}"
+                        BorderThickness="0,1,0,0">
+                        <Grid ColumnSpacing="10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <!-- 左：-15s · 播放/暂停 · +30s -->
+                            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                <Button
+                                    x:Name="PaperRewindBtn"
+                                    Style="{StaticResource YYToolbarIconButtonStyle}"
+                                    Width="30"
+                                    Height="30"
+                                    CornerRadius="15"
+                                    ToolTipService.ToolTip="后退 15 秒 (←)"
+                                    Click="Rewind15_Click" />
+                                <Button
+                                    x:Name="PaperPlayPauseBtn"
+                                    Style="{StaticResource YYFluentAccentButtonStyle}"
+                                    BorderThickness="0"
+                                    Width="34"
+                                    Height="34"
+                                    CornerRadius="17"
+                                    Padding="0"
+                                    ToolTipService.ToolTip="播放 / 暂停 (空格)"
+                                    Click="PlayPause_Click" />
+                                <Button
+                                    x:Name="PaperForwardBtn"
+                                    Style="{StaticResource YYToolbarIconButtonStyle}"
+                                    Width="30"
+                                    Height="30"
+                                    CornerRadius="15"
+                                    ToolTipService.ToolTip="前进 30 秒 (→)"
+                                    Click="Forward30_Click" />
+                            </StackPanel>
+
+                            <!-- 中：当前章节时间轴 -->
+                            <Grid Grid.Column="1" ColumnSpacing="8" VerticalAlignment="Center">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="PaperElapsedText" Grid.Column="0" Text="00:00" FontSize="11" Foreground="{ThemeResource YYText3Brush}" VerticalAlignment="Center" />
+                                <Slider
+                                    x:Name="PaperChapterSlider"
+                                    Grid.Column="1"
+                                    Minimum="0"
+                                    Maximum="100"
+                                    Value="0"
+                                    IsThumbToolTipEnabled="False"
+                                    VerticalAlignment="Center"
+                                    ValueChanged="PaperChapterSlider_ValueChanged" />
+                                <TextBlock x:Name="PaperDurationText" Grid.Column="2" Text="00:00" FontSize="11" Foreground="{ThemeResource YYText3Brush}" VerticalAlignment="Center" />
+                            </Grid>
+
+                            <!-- 右：倍速 · 定时 -->
+                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                <Button
+                                    x:Name="PaperRateBtn"
+                                    Style="{StaticResource YYTextActionButtonStyle}"
+                                    Content="1.0×"
+                                    FontSize="12"
+                                    Height="28"
+                                    MinHeight="28"
+                                    Padding="8,0"
+                                    Click="Rate_Click" />
+                                <Button
+                                    x:Name="PaperSleepBtn"
+                                    Style="{StaticResource YYToolbarIconButtonStyle}"
+                                    Width="30"
+                                    Height="30"
+                                    CornerRadius="15"
+                                    ToolTipService.ToolTip="定时" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                </Grid>
+
+                <!-- 2. 只听封面舞台（完整保留原大封面与五键播控台） -->
+                <Grid x:Name="CoverStageGrid">
+                    <StackPanel Width="420" Spacing="16" VerticalAlignment="Center" HorizontalAlignment="Center" Padding="16">
+                        <Border
+                            x:Name="CoverFrame"
+                            Width="236"
+                            Height="236"
+                            CornerRadius="12"
+                            Background="{ThemeResource YYInsetBrush}"
+                            BorderBrush="{ThemeResource YYLineBrush}"
+                            BorderThickness="1"
+                            HorizontalAlignment="Center">
+                            <Grid>
+                                <Image x:Name="CoverImage" Stretch="UniformToFill" Visibility="Collapsed" />
+                                <ContentPresenter x:Name="CoverFallbackIcon" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Grid>
+                        </Border>
+
+                        <StackPanel Spacing="4" HorizontalAlignment="Center">
+                            <TextBlock x:Name="ChapterTitleText" FontSize="18.5" FontWeight="SemiBold" Foreground="{ThemeResource YYText1Brush}" TextAlignment="Center" MaxLines="1" TextTrimming="CharacterEllipsis" />
+                            <TextBlock x:Name="BookBylineText" FontSize="12" Foreground="{ThemeResource YYText2Brush}" TextAlignment="Center" MaxLines="1" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+
+                        <!-- 章节进度条 -->
+                        <StackPanel Spacing="4">
+                            <Slider
+                                x:Name="ChapterSlider"
+                                Minimum="0"
+                                Maximum="100"
+                                Value="0"
+                                IsThumbToolTipEnabled="False"
+                                ValueChanged="ChapterSlider_ValueChanged" />
+                            <Grid>
+                                <TextBlock x:Name="ElapsedText" Text="00:00" FontSize="11" Foreground="{ThemeResource YYText3Brush}" />
+                                <TextBlock x:Name="RemainingText" Text="" FontSize="11" Foreground="{ThemeResource YYText3Brush}" HorizontalAlignment="Center" />
+                                <TextBlock x:Name="DurationText" Text="00:00" FontSize="11" Foreground="{ThemeResource YYText3Brush}" HorizontalAlignment="Right" />
+                            </Grid>
+                        </StackPanel>
+
+                        <!-- 5 枚播控键：倍速 · -15s · 播放/暂停 · +30s · 睡眠定时 -->
+                        <Grid Padding="20,4">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+
+                            <Button x:Name="RateBtn" Grid.Column="0" Style="{StaticResource YYTextActionButtonStyle}" Content="1.0×" FontSize="12.5" HorizontalAlignment="Center" Click="Rate_Click" />
+                            <Button x:Name="RewindBtn" Grid.Column="1" Style="{StaticResource YYToolbarIconButtonStyle}" Width="40" Height="40" CornerRadius="20" HorizontalAlignment="Center" ToolTipService.ToolTip="后退 15 秒 (←)" Click="Rewind15_Click" />
+                            <Button x:Name="PlayPauseBtn" Grid.Column="2" Style="{StaticResource YYFluentAccentButtonStyle}" BorderThickness="0" Width="58" Height="58" CornerRadius="29" Padding="0" HorizontalAlignment="Center" ToolTipService.ToolTip="播放 / 暂停 (空格)" Click="PlayPause_Click" />
+                            <Button x:Name="ForwardBtn" Grid.Column="3" Style="{StaticResource YYToolbarIconButtonStyle}" Width="40" Height="40" CornerRadius="20" HorizontalAlignment="Center" ToolTipService.ToolTip="前进 30 秒 (→)" Click="Forward30_Click" />
+                            <Button x:Name="SleepBtn" Grid.Column="4" Style="{StaticResource YYToolbarIconButtonStyle}" Width="40" Height="40" CornerRadius="20" HorizontalAlignment="Center" ToolTipService.ToolTip="定时" />
+                        </Grid>
+
+                        <TextBlock x:Name="SleepStatusText" FontSize="11.5" Foreground="{ThemeResource YYAccentBrush}" HorizontalAlignment="Center" />
+
+                        <!-- 无字幕时一键开启「边听边转」入口 -->
+                        <ContentPresenter x:Name="CoverLivePromptHost" Visibility="Collapsed" HorizontalAlignment="Center" />
+                    </StackPanel>
+                </Grid>
 
                 <!-- 睡前返回浮卡（底部居中） -->
                 <ContentPresenter
@@ -140,11 +361,11 @@
                     Visibility="Collapsed"
                     HorizontalAlignment="Center"
                     VerticalAlignment="Bottom"
-                    Margin="0,0,0,16" />
+                    Margin="0,0,0,60" />
             </Grid>
 
-            <!-- 右侧停靠栏：章节 / 书签 / 配对与对齐 -->
-            <Grid Grid.Column="1" Background="{ThemeResource YYSettingsSideBrush}" BorderBrush="{ThemeResource YYLineBrush}" BorderThickness="1,0,0,0">
+            <!-- 右侧停靠栏：章节 / 书摘与书签 / 配对与对齐 -->
+            <Grid x:Name="RightPaneGrid" Grid.Column="1" Background="{ThemeResource YYSettingsSideBrush}" BorderBrush="{ThemeResource YYLineBrush}" BorderThickness="1,0,0,0">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
@@ -157,14 +378,14 @@
         </Grid>
 
         <!-- Row 2: 28px 底栏 -->
-        <Border Grid.Row="2" Padding="14,0" Background="{ThemeResource YYCardBrush}" BorderBrush="{ThemeResource YYLineBrush}" BorderThickness="0,1,0,0">
+        <Border x:Name="StatusBarBorder" Grid.Row="2" Padding="14,0" Background="{ThemeResource YYCardBrush}" BorderBrush="{ThemeResource YYLineBrush}" BorderThickness="0,1,0,0">
             <Grid ColumnSpacing="12">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <TextBlock x:Name="StatusLeftText" Grid.Column="0" Text="有声书" FontSize="11" Foreground="{ThemeResource YYText3Brush}" VerticalAlignment="Center" MaxLines="1" TextTrimming="CharacterEllipsis" />
-                <TextBlock Grid.Column="1" Text="空格 播放/暂停 · ← 后退 15 秒 · → 前进 30 秒 · B 加书签" FontSize="11" Foreground="{ThemeResource YYText3Brush}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1" Text="空格 播放/暂停 · ← 后退 15 秒 · → 前进 30 秒 · B 加书签 · Ctrl+F 搜索" FontSize="11" Foreground="{ThemeResource YYText3Brush}" HorizontalAlignment="Right" VerticalAlignment="Center" />
             </Grid>
         </Border>
     </Grid>

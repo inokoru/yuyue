@@ -5,7 +5,7 @@ import SwiftUI
 /// phrase it was met in, where the meaning came from, 完整释义 and 加入生词本. A tap on the
 /// page puts it away (ReaderModel.closeLookup).
 struct PhoneWordCard: View {
-    let model: ReaderModel
+    let model: any WordCardHost
     let lookup: WordLookup
     let readerHeight: CGFloat
     @AppStorage(ForeignPrefs.definitionTallKey) private var definitionTall = false
@@ -170,7 +170,7 @@ struct PhoneWordCard: View {
 
 /// 双击一句 on the phone: the sentence and its translation, along the bottom.
 struct PhoneSentenceCard: View {
-    let model: ReaderModel
+    let model: any WordCardHost
     let item: SentenceTranslation
 
     var body: some View {

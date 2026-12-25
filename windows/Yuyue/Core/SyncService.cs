@@ -29,6 +29,7 @@ public sealed class SyncService
 {
     private const string Suffix = ".yuyue-sync.json";
     public const string GoogleRefreshSecretKey = "sync.google.refresh";
+    public const string OneDriveRefreshSecretKey = "sync.onedrive.refresh";
     public const string S3SecretKey = "sync.s3.secretAccessKey";
     public static readonly System.TimeSpan ForegroundMinInterval = System.TimeSpan.FromMinutes(2);
     public static readonly System.TimeSpan KeepUpInterval = System.TimeSpan.FromMinutes(30);
@@ -59,6 +60,7 @@ public sealed class SyncService
 
     private static readonly string s_buildGoogleClientId = ReadBuildMetadata("YuyueGoogleClientId");
     private static readonly string s_buildGoogleClientSecret = ReadBuildMetadata("YuyueGoogleClientSecret");
+    private static readonly string s_buildOneDriveClientId = ReadBuildMetadata("YuyueOneDriveClientId");
 
     private static string ReadBuildMetadata(string key)
     {
@@ -74,6 +76,29 @@ public sealed class SyncService
         !string.IsNullOrWhiteSpace(s_buildGoogleClientId)
         || !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("YY_GOOGLE_CLIENT_ID"))
         || !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("YUYUE_GOOGLE_DESKTOP_CLIENT_ID"));
+
+    internal static string BuiltInOneDriveClientId => s_buildOneDriveClientId;
+
+    public string EffectiveOneDriveClientId
+    {
+        get
+        {
+            foreach (string? raw in new[]
+            {
+                Environment.GetEnvironmentVariable("YY_ONEDRIVE_CLIENT_ID"),
+                Environment.GetEnvironmentVariable("YUYUE_ONEDRIVE_CLIENT_ID"),
+                s_buildOneDriveClientId,
+            })
+            {
+                if (string.IsNullOrWhiteSpace(raw)) continue;
+                string? normalized = YuyueCoreMethods.OnedriveNormalizeClientId(raw);
+                if (!string.IsNullOrEmpty(normalized)) return normalized;
+            }
+            return "";
+        }
+    }
+
+    public bool HasOneDriveOAuth => !string.IsNullOrWhiteSpace(EffectiveOneDriveClientId);
 
     public string EffectiveGoogleClientId =>
         !string.IsNullOrWhiteSpace(_library.Prefs.GoogleClientId)
@@ -109,6 +134,8 @@ public sealed class SyncService
         "folder" => !string.IsNullOrWhiteSpace(_library.Prefs.SyncLocalFolder),
         "gdrive" => !string.IsNullOrWhiteSpace(_library.Secrets.Get(GoogleRefreshSecretKey))
                     && !string.IsNullOrWhiteSpace(EffectiveGoogleClientId),
+        "onedrive" => !string.IsNullOrWhiteSpace(_library.Secrets.Get(OneDriveRefreshSecretKey))
+                    && HasOneDriveOAuth,
         _ => false,
     };
 
@@ -123,6 +150,7 @@ public sealed class SyncService
             "webdav" => "WebDAV",
             "s3" => string.IsNullOrWhiteSpace(_library.Prefs.S3Bucket) ? "S3" : $"S3 ({_library.Prefs.S3Bucket})",
             "gdrive" => string.IsNullOrWhiteSpace(_library.Prefs.GoogleEmail) ? "Google Drive" : $"Google Drive ({_library.Prefs.GoogleEmail})",
+            "onedrive" => string.IsNullOrWhiteSpace(_library.Prefs.OneDriveEmail) ? "OneDrive" : $"OneDrive ({_library.Prefs.OneDriveEmail})",
             _ => "同步文件夹",
         };
         if (LastSynced is null) return $"{place} · 待同步";
@@ -157,6 +185,7 @@ public sealed class SyncService
         "s3" => $"s3|{_library.Prefs.S3Endpoint}|{_library.Prefs.S3Bucket}|{_library.Prefs.S3Prefix}|{_library.Prefs.S3Region}|{_library.Prefs.S3Addressing}",
         "folder" => $"folder|{_library.Prefs.SyncLocalFolder}",
         "gdrive" => $"gdrive|{_library.Prefs.GoogleEmail}",
+        "onedrive" => $"onedrive|{_library.Prefs.OneDriveEmail}",
         _ => "",
     };
 
@@ -231,6 +260,11 @@ public sealed class SyncService
         {
             _library.Secrets.Set(GoogleRefreshSecretKey, "");
             _library.Prefs.GoogleEmail = "";
+        }
+        else if (_library.Prefs.SyncMethod == "onedrive")
+        {
+            _library.Secrets.Set(OneDriveRefreshSecretKey, "");
+            _library.Prefs.OneDriveEmail = "";
         }
         _preparedTargetKey = null;
         _library.Prefs.SyncMethod = "none";
@@ -423,6 +457,156 @@ public sealed class SyncService
         _library.Prefs.SyncMethod = "gdrive";
         _library.SavePrefs();
         await SyncNowAsync();
+    }
+
+    internal static string FormatOneDriveError(OneDriveApiError err) => err.Kind switch
+    {
+        OneDriveErrorKind.SignedOut => "OneDrive 账号授权已失效，请重新登录。",
+        OneDriveErrorKind.QuotaExceeded => "OneDrive 云端空间不足。",
+        OneDriveErrorKind.RateLimited => "OneDrive 请求过于频繁，请稍后重试。",
+        OneDriveErrorKind.AccessDenied => "没有 OneDrive 应用目录的访问权限，请重新登录。",
+        OneDriveErrorKind.NotFound => "OneDrive 中找不到该同步文件。",
+        OneDriveErrorKind.Conflict => "OneDrive 文件冲突，将在下次同步时重试。",
+        _ => !string.IsNullOrWhiteSpace(err.Message)
+            ? $"OneDrive 返回错误（{err.Status}）：{(err.Message.Length > 140 ? err.Message[..140] : err.Message)}"
+            : $"OneDrive 返回错误（{err.Status}）。",
+    };
+
+    /// <summary>
+    /// Connects personal OneDrive (<c>Files.ReadWrite.AppFolder</c> / <c>special/approot</c>) via
+    /// Microsoft identity platform v2.0 OAuth 2.0 loopback PKCE (<c>http://localhost:&lt;port&gt;</c>).
+    /// </summary>
+    public async Task ConnectOneDriveAsync(CancellationToken ct = default)
+    {
+        string clientId = EffectiveOneDriveClientId;
+        if (string.IsNullOrWhiteSpace(clientId))
+            throw new SyncDiagnosticException("当前版本暂未开通 OneDrive 同步，敬请期待。");
+
+        string verifier = Base64Url(RandomNumberGenerator.GetBytes(48));
+        string challenge = Base64Url(SHA256.HashData(Encoding.UTF8.GetBytes(verifier)));
+        string state = Base64Url(RandomNumberGenerator.GetBytes(16));
+
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        string redirectUri = $"http://localhost:{port}";
+        string authUrl = YuyueCoreMethods.OnedriveAuthorizeUrl(clientId, redirectUri, challenge, state);
+
+        Process.Start(new ProcessStartInfo(authUrl) { UseShellExecute = true });
+
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(System.TimeSpan.FromMinutes(3));
+        await using var stopListenerReg = timeoutCts.Token.Register(() =>
+        {
+            try { listener.Stop(); } catch { }
+        });
+
+        string? code = null;
+        try
+        {
+            while (!timeoutCts.IsCancellationRequested)
+            {
+                using var tcp = await listener.AcceptTcpClientAsync(timeoutCts.Token);
+                using var net = tcp.GetStream();
+                var buf = new byte[16 * 1024];
+                int n = await net.ReadAsync(buf.AsMemory(0, buf.Length), timeoutCts.Token);
+                if (n <= 0) continue;
+
+                string reqText = Encoding.UTF8.GetString(buf, 0, n);
+                string target = reqText.Split(' ').Skip(1).FirstOrDefault() ?? "";
+                if (!target.StartsWith("/?", StringComparison.Ordinal))
+                {
+                    byte[] ignore = Encoding.UTF8.GetBytes("HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n");
+                    await net.WriteAsync(ignore, timeoutCts.Token);
+                    continue;
+                }
+
+                var q = ParseQuery(target);
+                q.TryGetValue("code", out var gotCode);
+                q.TryGetValue("state", out var gotState);
+                bool ok = !string.IsNullOrEmpty(gotCode) && gotState == state && !q.ContainsKey("error");
+
+                string msg = ok ? "已完成 OneDrive 授权，现在可以返回语阅。" : "授权未完成，请返回语阅重试。";
+                byte[] html = Encoding.UTF8.GetBytes(
+                    $"<!doctype html><meta charset=utf-8><body style='font:16px \"Microsoft YaHei UI\",sans-serif;padding:48px 24px;text-align:center'>{msg}</body>");
+                byte[] head = Encoding.UTF8.GetBytes(
+                    $"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {html.Length}\r\nConnection: close\r\n\r\n");
+                await net.WriteAsync(head, timeoutCts.Token);
+                await net.WriteAsync(html, timeoutCts.Token);
+                await net.FlushAsync(timeoutCts.Token);
+
+                if (q.TryGetValue("error", out var errCode) && string.Equals(errCode, "access_denied", StringComparison.Ordinal))
+                    throw new OperationCanceledException(ct);
+                if (!ok) throw new SyncDiagnosticException("OneDrive 账号授权已取消或验证失败。");
+                code = gotCode;
+                break;
+            }
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or SocketException or ObjectDisposedException)
+        {
+            if (ct.IsCancellationRequested)
+                throw new OperationCanceledException(ct);
+            if (!timeoutCts.IsCancellationRequested)
+                throw;
+        }
+        finally
+        {
+            try { listener.Stop(); } catch { }
+        }
+
+        ct.ThrowIfCancellationRequested();
+        if (string.IsNullOrEmpty(code))
+            throw new SyncDiagnosticException("等待浏览器完成 OneDrive 授权超时。");
+
+        var form = new Dictionary<string, string>
+        {
+            ["client_id"] = clientId,
+            ["code"] = code!,
+            ["code_verifier"] = verifier,
+            ["grant_type"] = "authorization_code",
+            ["redirect_uri"] = redirectUri,
+            ["scope"] = "Files.ReadWrite.AppFolder offline_access User.Read",
+        };
+
+        using var http = new HttpClient { Timeout = System.TimeSpan.FromSeconds(30) };
+        using var tokenRes = await http.PostAsync(
+            "https://login.microsoftonline.com/consumers/oauth2/v2.0/token",
+            new FormUrlEncodedContent(form),
+            ct);
+        var tokenBody = await tokenRes.Content.ReadAsStringAsync(ct);
+        if (!tokenRes.IsSuccessStatusCode)
+        {
+            var parsed = YuyueCoreMethods.OnedriveParseError((ushort)Math.Clamp((int)tokenRes.StatusCode, 0, ushort.MaxValue), tokenBody);
+            throw new SyncDiagnosticException(FormatOneDriveError(parsed));
+        }
+
+        using var doc = JsonDocument.Parse(tokenBody);
+        string? refresh = doc.RootElement.TryGetProperty("refresh_token", out var rp) ? rp.GetString() : null;
+        if (string.IsNullOrWhiteSpace(refresh))
+            throw new SyncDiagnosticException("未获取到 OneDrive 离线刷新令牌，请重试登录。");
+
+        ct.ThrowIfCancellationRequested();
+        _library.Secrets.Set(OneDriveRefreshSecretKey, refresh);
+        using var oneDrive = new OneDriveSyncFolder(
+            clientId,
+            refresh,
+            onRefreshTokenRotated: rotated => _library.Secrets.Set(OneDriveRefreshSecretKey, rotated));
+        try
+        {
+            await oneDrive.PrepareAsync();
+            await oneDrive.ListAsync();
+        }
+        catch
+        {
+            _library.Secrets.Set(OneDriveRefreshSecretKey, "");
+            throw;
+        }
+        ct.ThrowIfCancellationRequested();
+        _library.Prefs.OneDriveEmail = await oneDrive.TryGetEmailAsync() ?? "";
+        _library.Prefs.SyncMethod = "onedrive";
+        _library.SavePrefs();
+        ResetRemoteCache();
+        await SyncNowAsync(force: true, ct: ct);
     }
 
     public async Task<(bool Ok, string Message)> DiagnoseWebDavAsync(string url, string user, string password, string folder)
@@ -1068,6 +1252,18 @@ public sealed class SyncService
             if (string.IsNullOrWhiteSpace(clientId) || string.IsNullOrWhiteSpace(refresh))
                 throw new SyncDiagnosticException("Google Drive 尚未登录或已过期，请重新登录。");
             return new GoogleDriveSyncFolder(clientId, secret, refresh);
+        }
+
+        if (_library.Prefs.SyncMethod == "onedrive")
+        {
+            var clientId = EffectiveOneDriveClientId;
+            var refresh = _library.Secrets.Get(OneDriveRefreshSecretKey);
+            if (string.IsNullOrWhiteSpace(clientId) || string.IsNullOrWhiteSpace(refresh))
+                throw new SyncDiagnosticException("OneDrive 尚未登录或已过期，请重新登录。");
+            return new OneDriveSyncFolder(
+                clientId,
+                refresh,
+                onRefreshTokenRotated: rotated => _library.Secrets.Set(OneDriveRefreshSecretKey, rotated));
         }
 
         if (_library.Prefs.SyncMethod == "s3")
@@ -1747,6 +1943,288 @@ public sealed class SyncService
             try { body = await res.Content.ReadAsStringAsync(); } catch { }
             var err = YuyueCoreMethods.S3ParseError(body);
             throw new SyncDiagnosticException(FormatS3Error((int)res.StatusCode, err?.Code, err?.Message));
+        }
+
+        public void Dispose()
+        {
+            if (_ownsHttp) _http.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Microsoft Graph OneDrive <c>special/approot</c> folder (<c>Files.ReadWrite.AppFolder</c>)
+    /// compatible 1:1 with macOS/iOS/Android <c>OneDrive.swift</c> &amp; <c>OneDrive.kt</c>.
+    /// </summary>
+    internal sealed class OneDriveSyncFolder : ISyncFolder, IDisposable
+    {
+        private const string DefaultGraphBase = "https://graph.microsoft.com/v1.0";
+        private const long SimpleUploadLimit = 4_000_000;
+        private const ulong DefaultChunkSize = 3_276_800UL;
+
+        private readonly string _clientId;
+        private string _refreshToken;
+        private readonly Action<string>? _onRefreshTokenRotated;
+        private readonly HttpClient _http;
+        private readonly bool _ownsHttp;
+        private readonly string? _graphBaseOverride;
+        private readonly Func<bool, Task<string>>? _tokenProvider;
+        private readonly ulong _chunkSize;
+        private string? _accessToken;
+        private DateTimeOffset _expiresAt = DateTimeOffset.MinValue;
+
+        public OneDriveSyncFolder(
+            string clientId,
+            string refreshToken,
+            Action<string>? onRefreshTokenRotated = null,
+            HttpClient? httpClient = null,
+            string? graphBaseOverride = null,
+            Func<bool, Task<string>>? tokenProvider = null,
+            ulong chunkSize = DefaultChunkSize)
+        {
+            _clientId = clientId;
+            _refreshToken = refreshToken;
+            _onRefreshTokenRotated = onRefreshTokenRotated;
+            _ownsHttp = httpClient is null;
+            _http = httpClient ?? new HttpClient { Timeout = System.TimeSpan.FromMinutes(5) };
+            _graphBaseOverride = graphBaseOverride?.TrimEnd('/');
+            _tokenProvider = tokenProvider;
+            _chunkSize = chunkSize;
+        }
+
+        private string RewriteUrl(string raw) =>
+            !string.IsNullOrEmpty(_graphBaseOverride) && raw.StartsWith(DefaultGraphBase, StringComparison.Ordinal)
+                ? _graphBaseOverride + raw[DefaultGraphBase.Length..]
+                : raw;
+
+        private async Task<string> GetAccessTokenAsync(bool forceRefresh)
+        {
+            if (_tokenProvider is not null)
+                return await _tokenProvider(forceRefresh).ConfigureAwait(false);
+
+            if (!forceRefresh && !string.IsNullOrEmpty(_accessToken) && DateTimeOffset.UtcNow < _expiresAt)
+                return _accessToken!;
+
+            var form = new Dictionary<string, string>
+            {
+                ["client_id"] = _clientId,
+                ["refresh_token"] = _refreshToken,
+                ["grant_type"] = "refresh_token",
+                ["scope"] = "Files.ReadWrite.AppFolder offline_access User.Read",
+            };
+            using var res = await _http.PostAsync(
+                "https://login.microsoftonline.com/consumers/oauth2/v2.0/token",
+                new FormUrlEncodedContent(form)).ConfigureAwait(false);
+            var raw = await res.Content.ReadAsStringAsync().ConfigureAwait(false);
+            if (!res.IsSuccessStatusCode)
+            {
+                var parsed = YuyueCoreMethods.OnedriveParseError((ushort)Math.Clamp((int)res.StatusCode, 0, ushort.MaxValue), raw);
+                throw new SyncDiagnosticException(
+                    parsed.Kind == OneDriveErrorKind.SignedOut || (int)res.StatusCode is 400 or 401
+                        ? "OneDrive 授权已过期，请在「设置 · 同步」中重新登录。"
+                        : FormatOneDriveError(parsed));
+            }
+
+            using var doc = JsonDocument.Parse(raw);
+            _accessToken = doc.RootElement.GetProperty("access_token").GetString() ?? "";
+            if (doc.RootElement.TryGetProperty("refresh_token", out var rotEl) && rotEl.ValueKind == JsonValueKind.String)
+            {
+                var rotated = rotEl.GetString()?.Trim();
+                if (!string.IsNullOrEmpty(rotated) && !string.Equals(rotated, _refreshToken, StringComparison.Ordinal))
+                {
+                    _refreshToken = rotated;
+                    _onRefreshTokenRotated?.Invoke(rotated);
+                }
+            }
+            double expSec = doc.RootElement.TryGetProperty("expires_in", out var ep) ? ep.GetDouble() : 3500;
+            _expiresAt = DateTimeOffset.UtcNow.AddSeconds(Math.Max(60, expSec - 60));
+            return _accessToken;
+        }
+
+        public async Task PrepareAsync()
+        {
+            string url = RewriteUrl($"{DefaultGraphBase}/me/drive/special/approot?$select=id");
+            _ = await SendAuthorizedAsync(() => new HttpRequestMessage(HttpMethod.Get, url)).ConfigureAwait(false);
+        }
+
+        public async Task<Dictionary<string, string>> ListAsync()
+        {
+            var map = new Dictionary<string, string>(StringComparer.Ordinal);
+            string? nextLink = null;
+            for (int i = 0; i < 500; i++)
+            {
+                string url = RewriteUrl(YuyueCoreMethods.OnedriveChildrenUrl(nextLink));
+                var bytes = await SendAuthorizedAsync(() => new HttpRequestMessage(HttpMethod.Get, url)).ConfigureAwait(false);
+                var page = YuyueCoreMethods.OnedriveParseList(Encoding.UTF8.GetString(bytes));
+                foreach (var item in page.Items)
+                {
+                    map[item.Name] = item.Tag;
+                }
+                if (string.IsNullOrEmpty(page.NextLink) || string.Equals(page.NextLink, nextLink, StringComparison.Ordinal))
+                    break;
+                nextLink = page.NextLink;
+            }
+            return map;
+        }
+
+        public async Task<byte[]> ReadAsync(string name)
+        {
+            string url = RewriteUrl(YuyueCoreMethods.OnedriveItemUrl(name, "/content"));
+            return await SendAuthorizedAsync(() => new HttpRequestMessage(HttpMethod.Get, url)).ConfigureAwait(false);
+        }
+
+        public async Task WriteAsync(string name, byte[] data)
+        {
+            if (data.LongLength > SimpleUploadLimit)
+            {
+                string temp = Path.Combine(Path.GetTempPath(), "yuyue-od-" + Guid.NewGuid().ToString("N"));
+                try
+                {
+                    await File.WriteAllBytesAsync(temp, data).ConfigureAwait(false);
+                    await UploadFileAsync(name, temp).ConfigureAwait(false);
+                }
+                finally
+                {
+                    try { if (File.Exists(temp)) File.Delete(temp); } catch { }
+                }
+                return;
+            }
+
+            string url = RewriteUrl(YuyueCoreMethods.OnedriveItemUrl(name, "/content"));
+            string mediaType = name.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
+                ? "application/json"
+                : "application/octet-stream";
+            _ = await SendAuthorizedAsync(() =>
+            {
+                var req = new HttpRequestMessage(HttpMethod.Put, url)
+                {
+                    Content = new ByteArrayContent(data),
+                };
+                req.Content.Headers.ContentType = new MediaTypeHeaderValue(mediaType);
+                return req;
+            }).ConfigureAwait(false);
+        }
+
+        public async Task UploadFileAsync(string name, string localPath)
+        {
+            var info = new FileInfo(localPath);
+            long size = info.Length;
+            string mediaType = name.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
+                ? "application/json"
+                : "application/octet-stream";
+
+            if (size <= SimpleUploadLimit)
+            {
+                string url = RewriteUrl(YuyueCoreMethods.OnedriveItemUrl(name, "/content"));
+                for (int attempt = 0; attempt < 2; attempt++)
+                {
+                    string token = await GetAccessTokenAsync(attempt > 0).ConfigureAwait(false);
+                    await using var fs = File.OpenRead(localPath);
+                    using var req = new HttpRequestMessage(HttpMethod.Put, url)
+                    {
+                        Content = new StreamContent(fs),
+                    };
+                    req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+                    req.Content.Headers.ContentType = new MediaTypeHeaderValue(mediaType);
+                    req.Content.Headers.ContentLength = size;
+                    using var res = await _http.SendAsync(req).ConfigureAwait(false);
+                    if (res.StatusCode == HttpStatusCode.Unauthorized && attempt == 0) continue;
+                    if (!res.IsSuccessStatusCode)
+                        throw CreateApiError((int)res.StatusCode, await res.Content.ReadAsStringAsync().ConfigureAwait(false));
+                    return;
+                }
+                throw new SyncDiagnosticException("OneDrive 授权已失效，请重新登录。");
+            }
+
+            string sessionUrl = RewriteUrl(YuyueCoreMethods.OnedriveItemUrl(name, "/createUploadSession"));
+            byte[] sessionResp = await SendAuthorizedAsync(() => new HttpRequestMessage(HttpMethod.Post, sessionUrl)
+            {
+                Content = new StringContent("{\"item\":{\"@microsoft.graph.conflictBehavior\":\"replace\"}}", Encoding.UTF8, "application/json"),
+            }).ConfigureAwait(false);
+            string uploadUrl = RewriteUrl(YuyueCoreMethods.OnedriveParseUploadSession(Encoding.UTF8.GetString(sessionResp)));
+
+            var ranges = YuyueCoreMethods.OnedriveUploadRanges((ulong)size, _chunkSize);
+            await using var stream = File.OpenRead(localPath);
+            foreach (var range in ranges)
+            {
+                int len = checked((int)(range.EndInclusive - range.Start + 1UL));
+                byte[] chunk = new byte[len];
+                stream.Seek((long)range.Start, SeekOrigin.Begin);
+                int readTotal = 0;
+                while (readTotal < len)
+                {
+                    int r = await stream.ReadAsync(chunk.AsMemory(readTotal, len - readTotal)).ConfigureAwait(false);
+                    if (r <= 0) break;
+                    readTotal += r;
+                }
+
+                // Graph upload sessions are pre-authenticated; omit Authorization header.
+                using var put = new HttpRequestMessage(HttpMethod.Put, uploadUrl)
+                {
+                    Content = new ByteArrayContent(chunk, 0, readTotal),
+                };
+                put.Content.Headers.ContentLength = readTotal;
+                put.Content.Headers.TryAddWithoutValidation("Content-Range", range.ContentRange);
+                using var res = await _http.SendAsync(put).ConfigureAwait(false);
+                if (!res.IsSuccessStatusCode)
+                    throw CreateApiError((int)res.StatusCode, await res.Content.ReadAsStringAsync().ConfigureAwait(false));
+            }
+        }
+
+        public async Task DownloadFileAsync(string name, string localPath)
+        {
+            string url = RewriteUrl(YuyueCoreMethods.OnedriveItemUrl(name, "/content"));
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                string token = await GetAccessTokenAsync(attempt > 0).ConfigureAwait(false);
+                using var req = new HttpRequestMessage(HttpMethod.Get, url);
+                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+                using var res = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
+                if (res.StatusCode == HttpStatusCode.Unauthorized && attempt == 0) continue;
+                if (!res.IsSuccessStatusCode)
+                    throw CreateApiError((int)res.StatusCode, await res.Content.ReadAsStringAsync().ConfigureAwait(false));
+                await using var fs = File.Create(localPath);
+                await res.Content.CopyToAsync(fs).ConfigureAwait(false);
+                return;
+            }
+            throw new SyncDiagnosticException("OneDrive 授权已失效，请重新登录。");
+        }
+
+        public async Task<string?> TryGetEmailAsync()
+        {
+            try
+            {
+                string url = RewriteUrl($"{DefaultGraphBase}/me?$select=mail,userPrincipalName");
+                var bytes = await SendAuthorizedAsync(() => new HttpRequestMessage(HttpMethod.Get, url)).ConfigureAwait(false);
+                return YuyueCoreMethods.OnedriveParseUserEmail(Encoding.UTF8.GetString(bytes));
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private async Task<byte[]> SendAuthorizedAsync(Func<HttpRequestMessage> buildReq)
+        {
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                string token = await GetAccessTokenAsync(attempt > 0).ConfigureAwait(false);
+                using var req = buildReq();
+                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+                using var res = await _http.SendAsync(req).ConfigureAwait(false);
+                if (res.StatusCode == HttpStatusCode.Unauthorized && attempt == 0) continue;
+                if (!res.IsSuccessStatusCode)
+                    throw CreateApiError((int)res.StatusCode, await res.Content.ReadAsStringAsync().ConfigureAwait(false));
+                return await res.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
+            }
+            throw new SyncDiagnosticException("OneDrive 授权已失效，请重新登录。");
+        }
+
+        private static SyncDiagnosticException CreateApiError(int status, string? rawBody)
+        {
+            var parsed = YuyueCoreMethods.OnedriveParseError(
+                (ushort)Math.Clamp(status, 0, ushort.MaxValue),
+                rawBody ?? "");
+            return new SyncDiagnosticException(FormatOneDriveError(parsed));
         }
 
         public void Dispose()

@@ -65,45 +65,198 @@ let demoIdx = 0;
 let nativeLineSupplied = false;
 let resizeObserverInstalled = false;
 let lastRootSize = '';
+interface TokenMetric {
+  s: number;
+  e: number;
+  midY: number;
+}
+
+let cachedAvailH = 0;
 let cachedMaxShift = 0;
 let lastAppliedShift = -1;
+let cachedTokens: TokenMetric[] = [];
+let manualShift: number | null = null;
+let manualResumeTimer = 0;
+let wheelListenerInstalled = false;
 let demoLastRenderTs = 0;
+
+function clearManualResumeTimer(): void {
+  if (manualResumeTimer) {
+    window.clearTimeout(manualResumeTimer);
+    manualResumeTimer = 0;
+  }
+}
+
+function resetManualScroll(): void {
+  clearManualResumeTimer();
+  manualShift = null;
+}
+
+function applyOverflowEdge(root: HTMLElement, shift: number): void {
+  if (cachedMaxShift <= 0) {
+    root.dataset.overflowEdge = 'none';
+    return;
+  }
+  const atTop = shift <= 2;
+  const atBottom = shift >= cachedMaxShift - 2;
+  if (atTop && atBottom) {
+    root.dataset.overflowEdge = 'none';
+  } else if (atTop) {
+    root.dataset.overflowEdge = 'bottom';
+  } else if (atBottom) {
+    root.dataset.overflowEdge = 'top';
+  } else {
+    root.dataset.overflowEdge = 'both';
+  }
+}
 
 function measureOverflow(root: HTMLElement, host: HTMLElement): void {
   if (currentState.previewMode || host.dataset.vertical === 'true') {
+    cachedAvailH = 0;
     cachedMaxShift = 0;
+    cachedTokens = [];
     lastAppliedShift = -1;
+    resetManualScroll();
     root.dataset.overflow = 'false';
+    root.dataset.overflowEdge = 'none';
     host.style.transition = '';
     return;
   }
   const availH = root.clientHeight;
   const contentH = host.scrollHeight;
   const maxShift = availH > 20 ? Math.max(0, contentH - availH) : 0;
+  cachedAvailH = availH;
   cachedMaxShift = maxShift > 2 ? maxShift : 0;
+
   if (cachedMaxShift === 0) {
+    cachedTokens = [];
     lastAppliedShift = -1;
+    resetManualScroll();
     root.dataset.overflow = 'false';
+    root.dataset.overflowEdge = 'none';
     host.style.transition = '';
     host.style.transform = '';
-  } else {
-    root.dataset.overflow = 'true';
+    return;
+  }
+
+  root.dataset.overflow = 'true';
+  const hostRect = host.getBoundingClientRect();
+  const nodes = host.querySelectorAll<HTMLElement>('[data-s][data-e]');
+  const metrics: TokenMetric[] = [];
+  for (let i = 0; i < nodes.length; i++) {
+    const el = nodes[i];
+    const r = el.getBoundingClientRect();
+    if (r.height <= 0) continue;
+    metrics.push({
+      s: parseFloat(el.dataset.s || '0'),
+      e: parseFloat(el.dataset.e || '1'),
+      midY: r.top - hostRect.top + r.height * 0.5,
+    });
+  }
+  cachedTokens = metrics;
+  if (manualShift !== null) {
+    manualShift = Math.max(0, Math.min(cachedMaxShift, manualShift));
   }
 }
 
-function syncOverflowScroll(host: HTMLElement, progress: number, instant: boolean): void {
-  if (cachedMaxShift <= 0 || currentState.previewMode || host.dataset.vertical === 'true') {
-    return;
+function resolveActiveTokenMidY(host: HTMLElement, progress: number): number | null {
+  const n = cachedTokens.length;
+  if (n > 0) {
+    if (progress <= cachedTokens[0].s) return cachedTokens[0].midY;
+    const last = cachedTokens[n - 1];
+    if (progress >= last.e) return last.midY;
+    let lo = 0;
+    let hi = n - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const tk = cachedTokens[mid];
+      if (progress < tk.s) {
+        hi = mid - 1;
+      } else if (progress > tk.e) {
+        lo = mid + 1;
+      } else {
+        return tk.midY;
+      }
+    }
+    const prev = cachedTokens[Math.max(0, hi)];
+    const next = cachedTokens[Math.min(n - 1, lo)];
+    if (!prev) return next.midY;
+    if (!next || prev === next) return prev.midY;
+    const gapMid = (prev.e + next.s) * 0.5;
+    return progress >= gapMid ? next.midY : prev.midY;
   }
-  const clamped = Math.max(0, Math.min(1, Number.isFinite(progress) ? progress : 0));
-  const t = Math.max(0, Math.min(1, (clamped - 0.1) / 0.8));
-  const shift = cachedMaxShift * t;
+
+  // Typewriter style grows live with a caret element.
+  const caret = host.querySelector<HTMLElement>('.tw-caret');
+  if (caret) {
+    const hostRect = host.getBoundingClientRect();
+    const cr = caret.getBoundingClientRect();
+    if (cr.height > 0) return cr.top - hostRect.top + cr.height * 0.5;
+  }
+
+  // Stage bubble style appends plain text progressively without token spans.
+  const stageLive = host.querySelector<HTMLElement>('[data-role="stage-live-txt"]');
+  if (stageLive) {
+    const hostRect = host.getBoundingClientRect();
+    const sr = stageLive.getBoundingClientRect();
+    if (sr.height > 0) return sr.bottom - hostRect.top;
+  }
+
+  return null;
+}
+
+function applyOverflowShift(root: HTMLElement, host: HTMLElement, rawShift: number, instant: boolean): void {
+  const shift = Math.max(0, Math.min(cachedMaxShift, rawShift));
+  applyOverflowEdge(root, shift);
   if (!instant && lastAppliedShift >= 0 && Math.abs(shift - lastAppliedShift) < 0.4) {
     return;
   }
   lastAppliedShift = shift;
-  host.style.transition = instant ? 'none' : 'transform 140ms linear';
+  host.classList.toggle('cap-host-smooth', !instant);
   host.style.transform = `translate3d(0, ${-shift.toFixed(1)}px, 0)`;
+}
+
+function syncOverflowScroll(root: HTMLElement, host: HTMLElement, progress: number, instant: boolean): void {
+  if (currentState.previewMode || host.dataset.vertical === 'true') {
+    return;
+  }
+  // Progressive text styles (typewriter / stage) can cross the overflow threshold mid-sentence.
+  if (cachedTokens.length === 0) {
+    const availH = root.clientHeight;
+    const contentH = host.scrollHeight;
+    const nextMax = availH > 20 ? Math.max(0, contentH - availH) : 0;
+    const effectiveMax = nextMax > 2 ? nextMax : 0;
+    if (effectiveMax !== cachedMaxShift) {
+      cachedAvailH = availH;
+      cachedMaxShift = effectiveMax;
+      if (cachedMaxShift === 0) {
+        lastAppliedShift = -1;
+        root.dataset.overflow = 'false';
+        root.dataset.overflowEdge = 'none';
+        host.classList.remove('cap-host-smooth');
+        host.style.transform = '';
+        return;
+      }
+      root.dataset.overflow = 'true';
+    }
+  }
+  if (cachedMaxShift <= 0) {
+    return;
+  }
+  if (manualShift !== null) {
+    applyOverflowShift(root, host, manualShift, true);
+    return;
+  }
+  const clamped = Math.max(0, Math.min(1, Number.isFinite(progress) ? progress : 0));
+  const activeMidY = resolveActiveTokenMidY(host, clamped);
+  let targetShift: number;
+  if (activeMidY !== null && cachedAvailH > 20) {
+    targetShift = activeMidY - cachedAvailH * 0.5;
+  } else {
+    const t = Math.max(0, Math.min(1, (clamped - 0.1) / 0.8));
+    targetShift = cachedMaxShift * t;
+  }
+  applyOverflowShift(root, host, targetShift, instant);
 }
 
 function fitPreviewToRoot(root: HTMLElement, host: HTMLElement): void {
@@ -135,12 +288,36 @@ function ensureDom(): { root: HTMLElement; host: HTMLElement } {
     host.id = 'caption-host';
     root.appendChild(host);
   }
+  if (!wheelListenerInstalled) {
+    wheelListenerInstalled = true;
+    root.addEventListener(
+      'wheel',
+      (e: WheelEvent) => {
+        if (cachedMaxShift <= 0 || currentState.previewMode || host!.dataset.vertical === 'true') {
+          return;
+        }
+        e.preventDefault();
+        const base = manualShift !== null ? manualShift : Math.max(0, lastAppliedShift);
+        manualShift = Math.max(0, Math.min(cachedMaxShift, base + e.deltaY * 0.6));
+        applyOverflowShift(root!, host!, manualShift, true);
+        clearManualResumeTimer();
+        if (currentState.playing !== false) {
+          manualResumeTimer = window.setTimeout(() => {
+            manualResumeTimer = 0;
+            manualShift = null;
+            syncOverflowScroll(root!, host!, currentState.progress ?? 0, false);
+          }, 2400);
+        }
+      },
+      { passive: false },
+    );
+  }
   if (!resizeObserverInstalled && typeof ResizeObserver !== 'undefined') {
     resizeObserverInstalled = true;
     new ResizeObserver(() => {
       if (!currentState.previewMode) {
         measureOverflow(root!, host!);
-        syncOverflowScroll(host!, currentState.progress ?? 0, true);
+        syncOverflowScroll(root!, host!, currentState.progress ?? 0, true);
         return;
       }
       // 竖笺 fills the root's height (column count depends on it), so a new height needs a
@@ -188,13 +365,14 @@ function renderNow(): void {
   root.dataset.lit = currentState.lit ? 'true' : 'false';
   root.dataset.preview = currentState.previewMode ? 'true' : 'false';
   applyCustomFontFace(currentState.customFontFaceCss);
+  resetManualScroll();
   updater = renderCaption(host, currentState);
   const p = Math.max(0, Math.min(1, currentState.progress ?? 0));
   updater(p);
   updatePrismBlurPeek(host);
   fitPreviewToRoot(root, host);
   measureOverflow(root, host);
-  syncOverflowScroll(host, p, true);
+  syncOverflowScroll(root, host, p, true);
 }
 
 function stopDemoLoop(): void {
@@ -240,8 +418,8 @@ function demoTick(now: number): void {
     } else {
       currentState.progress = nextP;
       if (updater) updater(nextP);
-      const { host } = ensureDom();
-      syncOverflowScroll(host, nextP, false);
+      const { root, host } = ensureDom();
+      syncOverflowScroll(root, host, nextP, false);
     }
   }
   demoRaf = requestAnimationFrame(demoTick);
@@ -269,18 +447,22 @@ const api: CaptionBridgeApi = {
     const clamped = Math.max(0, Math.min(1, Number.isFinite(progress) ? progress : 0));
     currentState.progress = clamped;
     if (updater) updater(clamped);
-    const { host } = ensureDom();
-    syncOverflowScroll(host, clamped, false);
+    const { root, host } = ensureDom();
+    syncOverflowScroll(root, host, clamped, false);
   },
 
   setPlaying(playing: boolean): void {
     currentState.playing = playing;
-    const { host } = ensureDom();
-    host.querySelectorAll('.wave-bar, .eq-bars').forEach((el) => {
+    const { root, host } = ensureDom();
+    host.querySelectorAll('.wave-bar, .eq-bars, .stage-sheen, .tw-caret').forEach((el) => {
       el.classList.toggle('playing', playing);
     });
     const mxState = host.querySelector<HTMLElement>('[data-role="mx-state"]');
     if (mxState) mxState.textContent = playing ? 'PLAY' : 'PAUSE';
+    if (playing && manualShift !== null) {
+      resetManualScroll();
+      syncOverflowScroll(root, host, currentState.progress ?? 0, false);
+    }
   },
 
   setLit(lit: boolean): void {

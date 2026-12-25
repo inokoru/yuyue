@@ -720,9 +720,9 @@ features:
         tests:
           - manual:testing.md#二.4
 
-  # ==================== 三、分角色与声剧 ====================
+  # ==================== 三、对话气泡与分角色后端 ====================
   - id: drama.bubbles_and_cast
-    title: 分角色认人、气泡模式与原生多音色/导演控情朗读
+    title: 对话气泡模式、说话人归属与分角色/有声剧后端管线（分角色与有声剧界面暂隐待重设计）
     owner_layer: core+reader+native
     testing_ref: 三.1-3
     platforms:
@@ -746,7 +746,7 @@ features:
           - android:app/src/test/java/app/yuyue/speech/CastScriptWorkerTest.kt::defaultEdgeSlotsHaveBalancedGenderAndUniqueIds
       windows:
         status: partial
-        note: 新一代整章分角色认人、气泡、原生多音色与 L2 导演控情管道（含 MOSS/Gemini/MiniMax 2.8）及单测已同步落地，待 Windows 实机 dotnet 编译验收
+        note: 对话气泡模式、说话人归属及 Core/CastScriptWorker 后端管线与单测已对齐，分角色与有声剧界面已按发版要求统一隐藏待重设计，待 Windows 实机 dotnet 编译验收
         tests:
           - reader:bubbles.spec.ts
           - rust:yuyue-core/src/cast/api.rs::end_to_end_streaming_attribution_bubbles_edit_yyscript_and_plan
@@ -770,15 +770,17 @@ features:
           - reader:flag.spec.ts
       android:
         status: partial
-        note: 主干已实现（含 Cohere 2.0 转写与对齐），仍在真机验收打磨中
+        note: 主干已实现（含 Cohere 2.0 边听边转、强制对齐与统一 WebView 纸页跟读），仍在真机验收打磨中
         tests:
           - reader:flag.spec.ts
+          - android:app/src/test/java/app/yuyue/reader/MediaReaderHTMLBuilderTest.kt::MediaReaderHTMLBuilderTest
       windows:
         status: partial
-        note: 对齐服务已接入，长书真机回归进行中
+        note: 强制对齐、边听边转与统一 WebView2 纸页跟读已接入，长书真机回归进行中
         tests:
           - reader:flag.spec.ts
           - windows:Yuyue.Tests/AlignerTests.cs::AlignerTests
+          - windows:Yuyue.Tests/MediaReaderEngineTests.cs::BuildBodyInnerHtml_AudiobookRendersSilkThreadAndSentenceSpans
 
   # ==================== 五、外文阅读与书伴 ====================
   - id: foreign.lookup_and_vocab
@@ -1143,6 +1145,35 @@ features:
           - sync-e2e:s3.idempotent_reconvergence
           - sync-e2e:s3.custom_user_agent
 
+  - id: sync.onedrive
+    title: OneDrive 个人云盘同步（Microsoft Graph 应用专属目录 Files.ReadWrite.AppFolder 与大文件分片上传）
+    owner_layer: core+native
+    testing_ref: 五.1-5
+    platforms:
+      mac:
+        status: done
+        tests:
+          - rust:yuyue-core/src/onedrive.rs::builds_authorize_url_with_pkce_and_appfolder_scope
+          - rust:yuyue-core/src/onedrive.rs::plans_320kib_aligned_upload_ranges
+          - apple:YuyueSnapshotTests/OneDriveSyncTests.swift::OneDriveSyncTests
+      ios:
+        status: done
+        tests:
+          - rust:yuyue-core/src/onedrive.rs::builds_authorize_url_with_pkce_and_appfolder_scope
+          - rust:yuyue-core/src/onedrive.rs::plans_320kib_aligned_upload_ranges
+          - apple:YuyueSnapshotTests/OneDriveSyncTests.swift::OneDriveSyncTests
+      android:
+        status: done
+        tests:
+          - rust:yuyue-core/src/onedrive.rs::builds_authorize_url_with_pkce_and_appfolder_scope
+          - android:app/src/test/java/app/yuyue/sync/OneDriveFolderTest.kt::listPaginatesSkipsFoldersAndRetriesOnceOn401
+          - android:app/src/test/java/app/yuyue/sync/OneDriveFolderTest.kt::chunkedUploadSessionSplitsLargeFileWithoutAuthOnUploadUrl
+      windows:
+        status: done
+        tests:
+          - rust:yuyue-core/src/onedrive.rs::builds_authorize_url_with_pkce_and_appfolder_scope
+          - windows:Yuyue.Tests/SyncAndPodcastTests.cs::OneDriveCoreProtocolAndUploadRanges_ValidateUrlsErrorsAndChunking
+
   - id: sync.kosync
     title: KOReader 外部进度同步（KOSync API v1，支持 BookOrbit / KOReader / Komga / BookLore / Calibre-Web，独立于主网盘同步）
     owner_layer: core+native
@@ -1274,10 +1305,12 @@ features:
           - rust:yuyue-core/src/podcast_hub/store.rs::parses_podcasting_2_rss_and_shownote_chapters
           - rust:yuyue-core/src/podcast_hub/store.rs::imports_subtitle_bytes_and_backfills_legacy_word_timings_and_rss_transcript_url
           - rust:yuyue-core/src/podcast_hub/parse.rs::groups_heard_words_with_exact_spans_and_cjk_char_split
+          - android:app/src/test/java/app/yuyue/reader/MediaReaderHTMLBuilderTest.kt::MediaReaderHTMLBuilderTest
       windows:
         status: done
         tests:
           - windows:Yuyue.Tests/SyncAndPodcastTests.cs::GroupWordsIntoMagazineSentences_SplitsByPunctuationAndPause
+          - windows:Yuyue.Tests/MediaReaderEngineTests.cs::BuildBodyInnerHtml_MultiSpeakerPodcastRendersPillsAdsFillersBookRefsAndCoach
           - rust:yuyue-core/src/podcast_hub/store.rs::imports_subtitle_bytes_and_backfills_legacy_word_timings_and_rss_transcript_url
 
   - id: podcast.cohere_offline_asr
@@ -1524,3 +1557,27 @@ features:
           - rust:yuyue-core/src/tint.rs::custom_hex_normalizes_and_meets_contrast_bounds_across_extremes
           - reader:settings.spec.ts
           - windows:Yuyue.Tests/Win11RebuildTests.cs::ThemeHelper_ResolvesAll4OrientalTints_AndMigratesLegacyWinBlue
+
+  - id: settings.custom_shortcuts
+    title: 自定义桌面键盘快捷键（可视化录制、保留键保护、冲突检测与恢复默认）
+    owner_layer: core+native
+    testing_ref: 八.1
+    platforms:
+      mac:
+        status: done
+        tests:
+          - rust:yuyue-core/src/shortcuts.rs::normalizes_and_formats_mac_and_windows_chords
+          - rust:yuyue-core/src/shortcuts.rs::resolves_overrides_and_detects_conflicts
+          - apple:YuyueSnapshotTests/ShortcutSettingsTests.swift::ShortcutSettingsTests
+      ios:
+        status: na
+        note: 移动端以触屏交互为主，桌面快捷键自定义仅适用于 macOS 与 Windows
+      android:
+        status: na
+        note: 移动端以触屏与音量键翻页为主，桌面快捷键自定义仅适用于 macOS 与 Windows
+      windows:
+        status: done
+        tests:
+          - rust:yuyue-core/src/shortcuts.rs::normalizes_and_formats_mac_and_windows_chords
+          - rust:yuyue-core/src/shortcuts.rs::resolves_overrides_and_detects_conflicts
+          - windows:Yuyue.Tests/ShortcutServiceTests.cs::ShortcutService_AssignsConflictsReplacesPersistsAndResets

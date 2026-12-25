@@ -102,7 +102,7 @@ fun ListenSheet(model: ReaderModel, dismiss: () -> Unit) {
             )
             ReadHighlightListenRow(model) { page = ListenPage.Highlight }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                val stepModifier = if (model.hasDialogue || player.spot != null) Modifier.weight(1f) else Modifier.fillMaxWidth()
+                val stepModifier = if (player.spot != null) Modifier.weight(1f) else Modifier.fillMaxWidth()
                 Tile(
                     Icons.arrowDownCircle,
                     t("逐句模式"),
@@ -110,32 +110,8 @@ fun ListenSheet(model: ReaderModel, dismiss: () -> Unit) {
                     player.stepMode,
                     stepModifier,
                 ) { player.stepMode = !player.stepMode }
-                if (model.hasDialogue) {
-                    // 分角色朗读: Touchpoint 1 (single status tile opening minimal CastSheet).
-                    var cfg by remember { mutableStateOf<uniffi.yuyue_core.CastConfig?>(null) }
-                    var charCount by remember { mutableStateOf(0) }
-                    LaunchedEffect(model.castShown) {
-                        cfg = runCatching { model.core.castConfig(model.bookID) }.getOrNull()
-                        charCount = runCatching { model.core.castCharacters(model.bookID, model.section.coerceAtLeast(0).toUInt()) }.getOrDefault(emptyList()).size
-                    }
-                    val enabled = cfg?.let { it.enabled && it.mode != uniffi.yuyue_core.CastMode.OFF } == true
-                    val detail = when {
-                        enabled && cfg?.mode == uniffi.yuyue_core.CastMode.TROUPE -> t("剧团演播")
-                        enabled && cfg?.mode == uniffi.yuyue_core.CastMode.DUAL_VOICE -> t("双声直出")
-                        charCount > 0 -> t("已识别 %lld 人", charCount)
-                        else -> t("关")
-                    }
-                    Tile(Icons.personTwo, t("分角色朗读"), detail, enabled, Modifier.weight(1f)) {
-                        dismiss()
-                        model.castShown = true
-                    }
-                } else if (player.spot != null) {
+                if (player.spot != null) {
                     Tile(Icons.stop, t("停止朗读"), t("回到翻页"), false, Modifier.weight(1f)) { player.stop(); dismiss() }
-                }
-            }
-            if (model.hasDialogue && player.spot != null) {
-                Row(Modifier.fillMaxWidth()) {
-                    Tile(Icons.stop, t("停止朗读"), t("回到翻页"), false, Modifier.fillMaxWidth()) { player.stop(); dismiss() }
                 }
             }
             run {

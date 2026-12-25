@@ -1147,23 +1147,33 @@ final class MarkingPDFView: PDFView {
             clearSelection()
             return
         }
-        if model?.layout.isPaged == true,
-           event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {
-            switch event.keyCode {
-            case 123, 116: // Left arrow, Page Up
+        if model?.layout.isPaged == true {
+            let store = ShortcutStore.shared
+            if store.matches(event, actionID: "prev_page") {
                 performManualTurn(forward: false)
                 return
-            case 124, 121: // Right arrow, Page Down
+            }
+            if store.matches(event, actionID: "next_page") {
                 performManualTurn(forward: true)
                 return
-            case 126 where !scrollMetrics.canScrollY: // Up arrow when page fits vertically
-                performManualTurn(forward: false)
-                return
-            case 125 where !scrollMetrics.canScrollY: // Down arrow when page fits vertically
-                performManualTurn(forward: true)
-                return
-            default:
-                break
+            }
+            if event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {
+                switch event.keyCode {
+                case 116: // Page Up
+                    performManualTurn(forward: false)
+                    return
+                case 121: // Page Down
+                    performManualTurn(forward: true)
+                    return
+                case 126 where !scrollMetrics.canScrollY: // Up arrow when page fits vertically
+                    performManualTurn(forward: false)
+                    return
+                case 125 where !scrollMetrics.canScrollY: // Down arrow when page fits vertically
+                    performManualTurn(forward: true)
+                    return
+                default:
+                    break
+                }
             }
         }
         super.keyDown(with: event)

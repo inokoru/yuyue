@@ -32,7 +32,10 @@ interface TextRun {
 
 let active: number | null = null;
 let activeEls: HTMLElement[] = [];
+let prevInkEls: HTMLElement[] = [];
+let prevInkTimer = 0;
 let activeBubbles: Element[] = [];
+let activeMediaBlocks: Element[] = [];
 let bars: Bar[] = [];
 let inkLayer: HTMLElement | null = null;
 let total = 0;
@@ -264,10 +267,20 @@ function startReadText(nodes: Text[]): void {
   showReadText();
 }
 
+function clearPrevInk(): void {
+  if (prevInkTimer) {
+    clearTimeout(prevInkTimer);
+    prevInkTimer = 0;
+  }
+  for (const el of prevInkEls) el.classList.remove('yy-ink-prev');
+  prevInkEls = [];
+}
+
 function teardown(keepReading = false): void {
   clearTimers();
   stopWords();
   stopReadText();
+  clearPrevInk();
   if (!keepReading) document.documentElement.removeAttribute('data-yy-reading');
   for (const b of bars) if (b.anim) b.anim.cancel();
   bars = [];
@@ -275,10 +288,22 @@ function teardown(keepReading = false): void {
     inkLayer.textContent = '';
     inkLayer.classList.remove('yy-ink-lite', 'yy-ink-fill', 'yy-ink-sweep', 'yy-ink-focus');
   }
-  for (const el of activeEls) el.classList.remove('yy-ink', 'yy-ink-full', 'yy-ink-pending', 'yy-ink-lite', 'yy-tr-ink');
+  const keepFocusFade = keepReading && !useFull() && inkStyle() === 'focus';
+  for (const el of activeEls) {
+    el.classList.remove('yy-ink', 'yy-ink-full', 'yy-ink-pending', 'yy-ink-lite', 'yy-tr-ink');
+    if (keepFocusFade) {
+      el.classList.add('yy-ink-prev');
+      prevInkEls.push(el);
+    }
+  }
+  if (prevInkEls.length) {
+    prevInkTimer = window.setTimeout(clearPrevInk, 220);
+  }
   activeEls = [];
   for (const bq of activeBubbles) bq.classList.remove('yy-bq-active');
   activeBubbles = [];
+  for (const mb of activeMediaBlocks) mb.classList.remove('yy-media-active-block');
+  activeMediaBlocks = [];
   events = [];
   pending = false;
 }
@@ -564,6 +589,11 @@ function build(s: number, dur: number, e: number, play: boolean, list: number[] 
     if (bq && activeBubbles.indexOf(bq) < 0) {
       bq.classList.add('yy-bq-active');
       activeBubbles.push(bq);
+    }
+    const mb = el.closest('.yy-media-block');
+    if (mb && activeMediaBlocks.indexOf(mb) < 0) {
+      mb.classList.add('yy-media-active-block');
+      activeMediaBlocks.push(mb);
     }
     if (pend && !full) el.classList.add('yy-ink-pending');
     if ((full || !hasHighlightApi) && (currentStyle === 'line' || currentStyle === 'text')) {

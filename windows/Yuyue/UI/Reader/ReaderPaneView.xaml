@@ -272,18 +272,6 @@
                                     <TextBlock x:Name="LabelTopCompanion" Text="书伴" FontSize="12" TextLineBounds="Tight" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Button>
-                            <Button
-                                x:Name="CastPaneBtn"
-                                Style="{StaticResource YYToolbarIconButtonStyle}"
-                                Padding="8,0"
-                                ToolTipService.ToolTip="人物：谁说了话，各用什么声音"
-                                Click="RightPaneTab_Click"
-                                Tag="cast">
-                                <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                                    <ContentPresenter x:Name="IconTopCast" VerticalAlignment="Center" />
-                                    <TextBlock x:Name="LabelTopCast" Text="人物" FontSize="12" TextLineBounds="Tight" VerticalAlignment="Center" />
-                                </StackPanel>
-                            </Button>
 
                         </StackPanel>
                         <Button
@@ -1077,7 +1065,7 @@
             <!-- 右侧栏拖拽分割线 -->
             <controls:PaneSplitter x:Name="RightSplitter" Grid.Column="1" Visibility="Collapsed" />
 
-            <!-- 右侧停靠栏：本书笔记 / AI 书伴 / 演播与声剧 -->
+            <!-- 右侧停靠栏：本书笔记 / AI 书伴 -->
             <Grid
                 x:Name="RightPaneHost"
                 Grid.Column="2"

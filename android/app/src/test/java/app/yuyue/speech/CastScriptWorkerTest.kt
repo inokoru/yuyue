@@ -43,4 +43,15 @@ class CastScriptWorkerTest {
         assertEquals("disgusted", mapped.emotion)
         assertEquals("[sarcastically] ", mapped.head)
     }
+
+    @Test
+    fun autoAttributionPredicateRespectsDialogueCompletionAndCooldown() {
+        assertTrue(CastScriptWorker.shouldAutoAttribute(hasDialogue = true, doneChunks = 0u, totalChunks = 2u, alreadyFailed = false, authBlocked = false))
+        assertTrue(CastScriptWorker.shouldAutoAttribute(hasDialogue = true, doneChunks = 1u, totalChunks = 2u, alreadyFailed = false, authBlocked = false))
+        assertTrue(!CastScriptWorker.shouldAutoAttribute(hasDialogue = false, doneChunks = 0u, totalChunks = 1u, alreadyFailed = false, authBlocked = false))
+        assertTrue(!CastScriptWorker.shouldAutoAttribute(hasDialogue = true, doneChunks = 2u, totalChunks = 2u, alreadyFailed = false, authBlocked = false))
+        assertTrue(!CastScriptWorker.shouldAutoAttribute(hasDialogue = true, doneChunks = 0u, totalChunks = 0u, alreadyFailed = false, authBlocked = false))
+        assertTrue(!CastScriptWorker.shouldAutoAttribute(hasDialogue = true, doneChunks = 0u, totalChunks = 2u, alreadyFailed = true, authBlocked = false))
+        assertTrue(!CastScriptWorker.shouldAutoAttribute(hasDialogue = true, doneChunks = 0u, totalChunks = 2u, alreadyFailed = false, authBlocked = true))
+    }
 }

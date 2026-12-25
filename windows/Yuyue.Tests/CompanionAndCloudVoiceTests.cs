@@ -83,10 +83,6 @@ public sealed class CompanionAndCloudVoiceTests : IDisposable
 
         Assert.Equal("sad", CloudVoiceService.MiniMaxEmotion(new CloudVoiceActing("悲伤低沉", Emotion: "sad")));
         Assert.Null(CloudVoiceService.MiniMaxEmotion(new CloudVoiceActing("带点冷笑、叹气")));
-        Assert.Equal("sad", CloudVoiceService.MapMiniMaxEmotion(ActEmotion.Sadness, 2));
-        Assert.Equal("sad", CloudVoiceService.MapMiniMaxEmotion(ActEmotion.Weary, 1));
-        Assert.Null(CloudVoiceService.MapMiniMaxEmotion(ActEmotion.Mocking, 2));
-        Assert.Null(CloudVoiceService.MapMiniMaxEmotion(ActEmotion.Joy, 0));
         Assert.Equal("wav", CloudVoiceService.SniffExt([(byte)'R', (byte)'I', (byte)'F', (byte)'F'], "mp3"));
         Assert.Equal("mp3", CloudVoiceService.SniffExt([(byte)'I', (byte)'D', (byte)'3', 0x03], "wav"));
 

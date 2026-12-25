@@ -132,6 +132,8 @@ object Updates {
         private set
     var lastWasCurrent by mutableStateOf(sameBuild && Prefs.bool(LAST_CURRENT_KEY, false))
         private set
+    var capsuleDismissedVersion by mutableStateOf<String?>(null)
+        private set
 
     init {
         if (!sameBuild) {
@@ -148,6 +150,7 @@ object Updates {
     private val pendingConfirmRef = AtomicReference<Intent?>(null)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var checkJob: Job? = null
+    private var retryAfterMs: Long? = null
     private var checkSeq = 0L
     private var beforeCheck: UpdatePhase = UpdatePhase.Idle
 
@@ -168,6 +171,18 @@ object Updates {
             if (remindVersion == o.display && until != null && System.currentTimeMillis() < until) return false
             return true
         }
+
+    val showsFloatingCapsule: Boolean
+        get() {
+            if (!enabled || !showsBadge) return false
+            val o = offer ?: return false
+            if (capsuleDismissedVersion == o.display) return false
+            return phase !is UpdatePhase.Skipped && phase !is UpdatePhase.Later
+        }
+
+    fun dismissCapsule() {
+        capsuleDismissedVersion = offer?.display
+    }
 
     private val http by lazy { OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build() }
     private val metaHttp by lazy {
@@ -235,16 +250,22 @@ object Updates {
         return null
     }
 
-    /** On opening: once a day at most, when 自动检查 is on; `byHand` from 检查更新, always.
-     *  Runs on `Updates`'s process-wide scope so `AnimatedContent` swaps or leaving the screen
-     *  never cancel an in-flight check and leave `phase` wedged at `Checking`. */
+    /** On opening or foregrounding: at most once per 24h after the last *successful* check (with a
+     *  30-minute backoff after transient offline failures) or to rehydrate a previously found offer.
+     *  Runs on `Updates`'s process-wide scope so navigation swaps never cancel an in-flight check. */
     fun startCheck(context: Context, byHand: Boolean = false, force: Boolean = false): Job? {
         if (!enabled) return null
+        val now = System.currentTimeMillis()
         if (!byHand) {
-            if (!autoOn) return null
-            val last = Prefs.long(CHECKED_KEY) ?: 0L
-            val staleOffer = lastSuccess != null && !lastWasCurrent
-            if (!staleOffer && System.currentTimeMillis() - last < DAY) {
+            if (!UpdateVerifier.shouldCheckAutomatically(
+                    autoOn = autoOn,
+                    lastSuccessMs = lastSuccess,
+                    lastWasCurrent = lastWasCurrent,
+                    hasLoadedOffer = offer != null,
+                    retryAfterMs = retryAfterMs,
+                    nowMs = now,
+                )
+            ) {
                 if (phase == UpdatePhase.Idle && lastSuccess != null) phase = UpdatePhase.Current
                 return null
             }
@@ -258,7 +279,6 @@ object Updates {
         val seq = ++checkSeq
         running?.cancel()
         if (byHand) phase = UpdatePhase.Checking
-        Prefs.set(CHECKED_KEY, System.currentTimeMillis())
         val job = scope.launch {
             var settled = false
             try {
@@ -266,12 +286,14 @@ object Updates {
                 if (checkSeq != seq) return@launch
                 offer = found?.first
                 apk = found?.second
-                val now = System.currentTimeMillis()
-                lastSuccess = now
+                val doneAt = System.currentTimeMillis()
+                retryAfterMs = null
+                lastSuccess = doneAt
                 lastSuccessAuto = !byHand
                 lastWasCurrent = found == null
+                Prefs.set(CHECKED_KEY, doneAt)
                 Prefs.set(CHECKED_BUILD_KEY, BuildConfig.VERSION_CODE.toLong())
-                Prefs.set(LAST_SUCCESS_KEY, now)
+                Prefs.set(LAST_SUCCESS_KEY, doneAt)
                 Prefs.set(LAST_AUTO_KEY, !byHand)
                 Prefs.set(LAST_CURRENT_KEY, found == null)
                 reconcile(appContext)
@@ -281,6 +303,9 @@ object Updates {
                 throw e
             } catch (e: Throwable) {
                 if (checkSeq == seq) {
+                    if (!byHand) {
+                        retryAfterMs = System.currentTimeMillis() + UpdateVerifier.RETRY_BACKOFF_MS
+                    }
                     phase = if (byHand) UpdatePhase.CheckFailed else before
                     settled = true
                 }
@@ -394,6 +419,7 @@ object Updates {
         skipped = null
         remindVersion = null
         remindUntil = null
+        capsuleDismissedVersion = null
         listOf(SKIPPED_KEY, REMIND_VERSION_KEY, REMIND_UNTIL_KEY).forEach { Prefs.set(it, null) }
         reconcile(context)
     }
@@ -674,9 +700,27 @@ object Updates {
     }
 }
 
-/** Pure APK integrity & signer verification helpers (kept free of Prefs/Android init for JVM tests). */
+/** Pure APK integrity & scheduling helpers (kept free of Prefs/Android init for JVM tests). */
 internal object UpdateVerifier {
+    const val DAY_MS = 24 * 3600 * 1000L
+    const val RETRY_BACKOFF_MS = 30 * 60 * 1000L
+
     enum class InstallCheckResult { Ok, MissingOrCorrupt, WrongSigner }
+
+    fun shouldCheckAutomatically(
+        autoOn: Boolean,
+        lastSuccessMs: Long?,
+        lastWasCurrent: Boolean,
+        hasLoadedOffer: Boolean = false,
+        retryAfterMs: Long?,
+        nowMs: Long,
+    ): Boolean {
+        if (!autoOn) return false
+        if (retryAfterMs != null && nowMs < retryAfterMs) return false
+        if (lastSuccessMs != null && !lastWasCurrent && !hasLoadedOffer) return true
+        if (lastSuccessMs == null) return true
+        return nowMs - lastSuccessMs >= DAY_MS
+    }
 
     /** Picks the first per-ABI APK matching the device's preferred `supportedAbis`, or falls back to the universal APK. */
     fun selectApk(info: UpdateInfo, supportedAbis: List<String>): ResolvedApk {

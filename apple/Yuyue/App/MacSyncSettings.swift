@@ -16,6 +16,8 @@ final class SyncFocus {
     var kosyncFocused = false
     var signingInGoogle = false
     var googleProblem: String?
+    var signingInOneDrive = false
+    var oneDriveProblem: String?
 
     func active(for sync: Sync) -> Sync.Method {
         if let selected, selected != .none { return selected }
@@ -163,6 +165,9 @@ struct SyncSettings: View {
                 methodCard(.googleDrive, symbol: "globe", title: "Google Drive",
                            detail: GoogleAuth.clientID == nil ? String(localized: "适合跨 Android · 即将支持") : (sync.googleEmail ?? String(localized: "用你自己的 Google 账号")))
                     .settingsAnchor(.syncGoogleDrive, card: true)
+                methodCard(.oneDrive, symbol: "icloud.and.arrow.up", title: "OneDrive",
+                           detail: OneDriveAuth.clientID == nil ? String(localized: "个人云盘 · 即将支持") : (sync.oneDriveEmail ?? String(localized: "用你自己的 Microsoft 账号")))
+                    .settingsAnchor(.syncOneDrive, card: true)
             }
             SettingsHeading(String(localized: "同步内容"))
             SettingsCard {
@@ -225,6 +230,7 @@ struct SyncSettings: View {
         case .webdav: String(localized: "网盘")
         case .s3: "S3 "
         case .googleDrive: "Google Drive "
+        case .oneDrive: "OneDrive "
         default: "iCloud "
         }
     }
@@ -315,6 +321,7 @@ struct SyncSettings: View {
                 "WebDAV"
             }
         case .googleDrive: "Google Drive"
+        case .oneDrive: "OneDrive"
         case .s3:
             if let account = sync.s3 {
                 "S3（\(account.bucket)）"
@@ -360,7 +367,8 @@ struct SyncSettings: View {
     private func methodCard(_ m: Sync.Method, symbol: String, title: String, detail: String) -> some View {
         let on = sync.method == m
         let focused = !focus.kosyncFocused && focus.active(for: sync) == m
-        let later = m == .googleDrive && GoogleAuth.clientID == nil
+        let later = (m == .googleDrive && GoogleAuth.clientID == nil)
+            || (m == .oneDrive && OneDriveAuth.clientID == nil)
         return Button {
             withAnimation(YYMotion.standard) {
                 focus.kosyncFocused = false
@@ -501,6 +509,8 @@ struct SyncInspector: View {
                     S3Inspector(sync: library.sync)
                 case .googleDrive:
                     GoogleDriveInspector(sync: library.sync)
+                case .oneDrive:
+                    OneDriveInspector(sync: library.sync)
                 case .icloud, .none:
                     ICloudInspector(library: library)
                 }
@@ -1072,6 +1082,112 @@ private struct GoogleDriveInspector: View {
                 focus.googleProblem = Sync.message(for: error)
             }
             focus.signingInGoogle = false
+        }
+    }
+}
+
+/// OneDrive sign-in & status in the right column.
+private struct OneDriveInspector: View {
+    let sync: Sync
+    private var focus: SyncFocus { .shared }
+    @Environment(\.webAuthenticationSession) private var webAuthenticationSession
+
+    var body: some View {
+        let _ = sync.targetRevision
+        VStack(alignment: .leading, spacing: 10) {
+            PanelHeader(
+                title: "OneDrive",
+                detail: sync.method == .oneDrive ? String(localized: "当前使用中") : String(localized: "跨平台个人云盘同步")
+            ) {
+                SyncMethodTile(symbol: "icloud.and.arrow.up", active: sync.method == .oneDrive, size: 30)
+            }
+
+            if sync.method == .oneDrive {
+                PanelCard {
+                    if let email = sync.oneDriveEmail, !email.isEmpty {
+                        PanelRow { Text("账号") } trailing: {
+                            Text(verbatim: email)
+                                .font(.yy(size: PanelScale.k * 12))
+                                .foregroundStyle(YYColor.t2)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                    }
+                    PanelRow { Text("位置") } trailing: {
+                        Text("应用专属目录")
+                            .font(.yy(size: PanelScale.k * 12))
+                            .foregroundStyle(YYColor.t2)
+                    }
+                }
+                PanelHint(String(localized: "数据存放在你自己的 OneDrive 应用专属目录（Apps/语阅），语阅看不到其他文件。"))
+                if case .failed = sync.state {
+                    PanelCard {
+                        PanelButton(systemImage: "arrow.clockwise", tint: YYColor.t1) {
+                            Text(focus.signingInOneDrive ? String(localized: "在弹出的窗口里登录 OneDrive…") : String(localized: "重新登录 OneDrive 账号"))
+                            Spacer(minLength: 6)
+                            if focus.signingInOneDrive {
+                                ProgressView().controlSize(.mini)
+                            }
+                        } action: {
+                            signIn()
+                        }
+                        .disabled(focus.signingInOneDrive)
+                    }
+                    if let problem = focus.oneDriveProblem {
+                        Text(problem)
+                            .font(.yy(size: PanelScale.k * 11))
+                            .foregroundStyle(YYColor.danger)
+                            .padding(.horizontal, 12)
+                    }
+                }
+                PanelDestructive(String(localized: "退出并停止同步")) {
+                    sync.stop()
+                }
+            } else if OneDriveAuth.clientID == nil {
+                PanelHint(String(localized: "这个版本还没开通 OneDrive，敬请期待。"))
+            } else {
+                PanelCard {
+                    PanelButton(systemImage: "person.crop.circle", tint: YYColor.t1) {
+                        Text(focus.signingInOneDrive ? String(localized: "在弹出的窗口里登录 OneDrive…") : String(localized: "登录 OneDrive 账号"))
+                        Spacer(minLength: 6)
+                        if focus.signingInOneDrive {
+                            ProgressView().controlSize(.mini)
+                        } else {
+                            Image(systemName: "arrow.up.forward")
+                                .font(.yy(size: PanelScale.k * 9.5, weight: .semibold))
+                                .foregroundStyle(YYColor.t3)
+                        }
+                    } action: {
+                        signIn()
+                    }
+                    .disabled(focus.signingInOneDrive)
+                }
+                if let problem = focus.oneDriveProblem {
+                    Text(problem)
+                        .font(.yy(size: PanelScale.k * 11))
+                        .foregroundStyle(YYColor.danger)
+                        .padding(.horizontal, 12)
+                }
+                PanelHint(String(localized: "数据存放在你自己的个人 OneDrive 应用专属目录，方便在 Mac、iPhone、Android 与 Windows 间同步。"))
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 14)
+    }
+
+    private func signIn() {
+        guard !focus.signingInOneDrive else { return }
+        focus.signingInOneDrive = true
+        focus.oneDriveProblem = nil
+        Task {
+            do {
+                try await sync.connectOneDrive { url, scheme in
+                    try await webAuthenticationSession.authenticate(using: url, callbackURLScheme: scheme)
+                }
+            } catch {
+                focus.oneDriveProblem = Sync.message(for: error)
+            }
+            focus.signingInOneDrive = false
         }
     }
 }

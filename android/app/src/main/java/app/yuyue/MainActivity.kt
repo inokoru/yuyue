@@ -252,6 +252,7 @@ sealed interface Page {
     data object Watched : Page
     data object Feedback : Page
     data object Sync : Page
+    data object Update : Page
     data class Record(val book: String) : Page
 }
 
@@ -426,14 +427,21 @@ fun Root(library: Library) {
                     label = "page",
                 ) { (page, _) ->
                     if (page != null) {
-                        Box(Modifier.fillMaxSize().pointerInput(Unit) {}) {
-                            when (page) {
-                                Page.Wifi -> app.yuyue.me.SubPage(t("Wi‑Fi 传书"), { pages.removeAt(pages.lastIndex) }) { app.yuyue.shelf.WifiPage(library) }
-                                Page.Remote -> app.yuyue.shelf.RemotePage(library) { pages.removeAt(pages.lastIndex) }
-                                Page.Watched -> app.yuyue.me.SubPage(t("自动导入文件夹"), { pages.removeAt(pages.lastIndex) }) { app.yuyue.shelf.WatchedPage(library) }
-                                Page.Feedback -> app.yuyue.me.SubPage(t("反馈"), { pages.removeAt(pages.lastIndex) }) { app.yuyue.feedback.FeedbackPage { pages.removeAt(pages.lastIndex) } }
-                                Page.Sync -> app.yuyue.me.SubPage(t("同步"), { pages.removeAt(pages.lastIndex) }) { app.yuyue.me.SyncPage(library) }
-                                is Page.Record -> app.yuyue.shelf.BookRecordPage(library, page.book) { pages.removeAt(pages.lastIndex) }
+                        app.yuyue.design.PredictiveBackSurface(
+                            enabled = !captionSettingsOpen && pages.isNotEmpty(),
+                            reduce = reducePages,
+                            onBack = { if (pages.isNotEmpty()) pages.removeAt(pages.lastIndex) },
+                        ) {
+                            Box(Modifier.fillMaxSize().pointerInput(Unit) {}) {
+                                when (page) {
+                                    Page.Wifi -> app.yuyue.me.SubPage(t("Wi‑Fi 传书"), { pages.removeAt(pages.lastIndex) }) { app.yuyue.shelf.WifiPage(library) }
+                                    Page.Remote -> app.yuyue.shelf.RemotePage(library) { pages.removeAt(pages.lastIndex) }
+                                    Page.Watched -> app.yuyue.me.SubPage(t("自动导入文件夹"), { pages.removeAt(pages.lastIndex) }) { app.yuyue.shelf.WatchedPage(library) }
+                                    Page.Feedback -> app.yuyue.me.SubPage(t("反馈"), { pages.removeAt(pages.lastIndex) }) { app.yuyue.feedback.FeedbackPage { pages.removeAt(pages.lastIndex) } }
+                                    Page.Sync -> app.yuyue.me.SubPage(t("同步"), { pages.removeAt(pages.lastIndex) }) { app.yuyue.me.SyncPage(library) }
+                                    Page.Update -> app.yuyue.me.SubPage(t("检查更新"), { pages.removeAt(pages.lastIndex) }) { app.yuyue.update.UpdateScreen() }
+                                    is Page.Record -> app.yuyue.shelf.BookRecordPage(library, page.book) { pages.removeAt(pages.lastIndex) }
+                                }
                             }
                         }
                     }
@@ -445,8 +453,14 @@ fun Root(library: Library) {
                 enter = app.yuyue.design.YYMotion.push(true, app.yuyue.design.YYMotion.isReduceMotion()).targetContentEnter,
                 exit = app.yuyue.design.YYMotion.push(false, app.yuyue.design.YYMotion.isReduceMotion()).initialContentExit,
             ) {
-                app.yuyue.me.SubPage(t("悬浮书词"), { captionSettingsOpen = false }) {
-                    app.yuyue.caption.CaptionSettingsPage(library)
+                app.yuyue.design.PredictiveBackSurface(
+                    enabled = captionSettingsOpen,
+                    reduce = app.yuyue.design.YYMotion.isReduceMotion(),
+                    onBack = { captionSettingsOpen = false },
+                ) {
+                    app.yuyue.me.SubPage(t("悬浮书词"), { captionSettingsOpen = false }) {
+                        app.yuyue.caption.CaptionSettingsPage(library)
+                    }
                 }
             }
         }
@@ -462,14 +476,29 @@ fun Root(library: Library) {
                 tab = it; pages.clear()
             }
         }
-        library.toast?.let {
-            app.yuyue.shelf.UndoToast(it, { library.undo() }, Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.statusBars).padding(horizontal = 16.dp, vertical = 6.dp))
+        val activeToast = library.toast
+        if (activeToast != null) {
+            app.yuyue.shelf.UndoToast(activeToast, { library.undo() }, Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.statusBars).padding(horizontal = 16.dp, vertical = 6.dp))
+        } else if (rootTabForeground && tab == BottomTab.Shelf && app.yuyue.update.Updates.showsFloatingCapsule) {
+            app.yuyue.update.Updates.offer?.let { updateOffer ->
+                app.yuyue.update.UpdateFloatingCapsule(
+                    offer = updateOffer,
+                    phase = app.yuyue.update.Updates.phase,
+                    onOpenDetails = { pages += Page.Update },
+                    onPrimaryAction = {
+                        if (app.yuyue.update.Updates.phase == app.yuyue.update.UpdatePhase.Ready) {
+                            app.yuyue.update.Updates.startInstall(context)
+                        } else {
+                            pages += Page.Update
+                        }
+                    },
+                    onDismiss = { app.yuyue.update.Updates.dismissCapsule() },
+                    modifier = Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.statusBars).padding(horizontal = 16.dp, vertical = 6.dp),
+                )
+            }
         }
-        BackHandler(enabled = captionSettingsOpen) { captionSettingsOpen = false }
-        BackHandler(enabled = !captionSettingsOpen && pages.isNotEmpty()) { pages.removeAt(pages.lastIndex) }
-
-        // A book opens with a quick fade up from a touch smaller (or slides up like a sheet for
-        // 有声书 matching its 收起 chevron), and closes the same way back; the last one stays drawn while it goes.
+        // A book opens via the WebView-safe cover hero overlay (or slides up like a sheet for
+        // 有声书 matching its 收起 chevron), and closes smoothly back; the last one stays drawn while it goes.
         var shownBook by remember { mutableStateOf<String?>(null) }
         var shownFormat by remember { mutableStateOf<uniffi.yuyue_core.BookFormat?>(null) }
         if (presentedBook != null) {
@@ -488,23 +517,22 @@ fun Root(library: Library) {
         val isWebReader = shownFormat != null && shownFormat != uniffi.yuyue_core.BookFormat.AUDIO && shownFormat != uniffi.yuyue_core.BookFormat.PDF
         // Avoid animating scale or starting from alpha=0 on WebView-backed ReaderScreen: Android 15/16
         // HWUI can skip or stall the initial WebView functor draw pass under animated transform layers.
+        // Instead, BookOpenHeroOverlay below renders a pure Compose cover-to-page hero above the WebView.
         val bookEnter = when {
             isWebReader && reduceBook -> androidx.compose.animation.EnterTransition.None
             isWebReader -> androidx.compose.animation.fadeIn(app.yuyue.design.YYMotion.quick(), initialAlpha = 0.01f)
-            reduceBook -> androidx.compose.animation.fadeIn(app.yuyue.design.YYMotion.standard())
-            isAudioBook -> androidx.compose.animation.fadeIn(app.yuyue.design.YYMotion.standard()) +
-                androidx.compose.animation.slideInVertically(app.yuyue.design.YYMotion.standard()) { it / 5 }
-            else -> androidx.compose.animation.fadeIn(app.yuyue.design.YYMotion.standard()) +
-                androidx.compose.animation.scaleIn(app.yuyue.design.YYMotion.standard(), initialScale = 0.97f)
+            reduceBook -> androidx.compose.animation.fadeIn(app.yuyue.design.YYMotion.quick())
+            isAudioBook -> androidx.compose.animation.slideInVertically(app.yuyue.design.YYMotion.layout()) { it }
+            else -> androidx.compose.animation.fadeIn(app.yuyue.design.YYMotion.popover()) +
+                androidx.compose.animation.scaleIn(app.yuyue.design.YYMotion.layout(), initialScale = 0.95f)
         }
         val bookExit = when {
             isWebReader && reduceBook -> androidx.compose.animation.ExitTransition.None
             isWebReader -> androidx.compose.animation.fadeOut(app.yuyue.design.YYMotion.exit())
             reduceBook -> androidx.compose.animation.fadeOut(app.yuyue.design.YYMotion.exit())
-            isAudioBook -> androidx.compose.animation.fadeOut(app.yuyue.design.YYMotion.exit()) +
-                androidx.compose.animation.slideOutVertically(app.yuyue.design.YYMotion.exit()) { it / 4 }
+            isAudioBook -> androidx.compose.animation.slideOutVertically(app.yuyue.design.YYMotion.exit()) { it }
             else -> androidx.compose.animation.fadeOut(app.yuyue.design.YYMotion.exit()) +
-                androidx.compose.animation.scaleOut(app.yuyue.design.YYMotion.exit(), targetScale = 0.98f)
+                androidx.compose.animation.scaleOut(app.yuyue.design.YYMotion.exit(), targetScale = 0.96f)
         }
         androidx.compose.animation.AnimatedVisibility(
             presentedBook != null,
@@ -525,6 +553,11 @@ fun Root(library: Library) {
                 }
             }
         }
+        app.yuyue.design.BookOpenHeroOverlay(
+            book = if (isWebReader || shownFormat == uniffi.yuyue_core.BookFormat.PDF) presentedBook else null,
+            paperBg = YY.c.bg,
+            reduce = reduceBook,
+        )
 
         var shownPodcast by remember { mutableStateOf<String?>(null) }
         if (openPodcastID != null) shownPodcast = openPodcastID
@@ -555,6 +588,7 @@ fun Root(library: Library) {
                 library.scope.launch { library.watched.scan(library) }
                 library.sync.onForeground()
                 library.kosync.onForeground()
+                app.yuyue.update.Updates.startCheck(context, byHand = false)
             }
             if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) app.yuyue.update.Updates.launchPendingConfirmIfAny(context)
             if (e == androidx.lifecycle.Lifecycle.Event.ON_STOP) {

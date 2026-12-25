@@ -77,11 +77,27 @@ enum UpdateChannel: String, CaseIterable, Identifiable {
 }
 
 enum UpdateRules {
-    static let repo = "inokoru/yuyue"
-    static let remindInterval: TimeInterval = 3 * 24 * 60 * 60
-    static let checkInterval: TimeInterval = 24 * 60 * 60
-    static let signDays: TimeInterval = 7 * 24 * 60 * 60
-    static let signWarnDays = 2
+    nonisolated static let repo = "inokoru/yuyue"
+    nonisolated static let remindInterval: TimeInterval = 3 * 24 * 60 * 60
+    nonisolated static let checkInterval: TimeInterval = 24 * 60 * 60
+    nonisolated static let retryBackoffInterval: TimeInterval = 30 * 60
+    nonisolated static let signDays: TimeInterval = 7 * 24 * 60 * 60
+    nonisolated static let signWarnDays = 2
+
+    nonisolated static func shouldCheckAutomatically(
+        autoOn: Bool,
+        lastSuccess: Date?,
+        lastWasCurrent: Bool,
+        hasLoadedOffer: Bool = false,
+        retryAfter: Date?,
+        now: Date = Date()
+    ) -> Bool {
+        guard autoOn else { return false }
+        if let retryAfter, now < retryAfter { return false }
+        if lastSuccess != nil, !lastWasCurrent, !hasLoadedOffer { return true }
+        guard let lastSuccess else { return true }
+        return now.timeIntervalSince(lastSuccess) >= checkInterval
+    }
 
     static func megabytes(_ bytes: Int64) -> String { String(format: "%.1f MB", Double(bytes) / 1024 / 1024) }
 
@@ -122,14 +138,48 @@ enum UpdateRules {
 
     /// 1-based release ordinal (oldest = 1) for `version` in a newest-first changelog.
     static func edition(of version: String, in releases: [Release]) -> Int? {
-        guard !releases.isEmpty else { return nil }
-        if let idx = releases.firstIndex(where: { $0.version == version }) {
-            return releases.count - idx
+        edition(of: version, inVersions: releases.map(\.version))
+    }
+
+    /// 1-based release ordinal (oldest = 1) for `version` in a newest-first structured changelog.
+    static func edition(of version: String, in releases: [StructuredRelease]) -> Int? {
+        edition(of: version, inVersions: releases.map(\.version))
+    }
+
+    private static func edition(of version: String, inVersions versions: [String]) -> Int? {
+        guard !versions.isEmpty else { return nil }
+        if let idx = versions.firstIndex(where: { $0 == version }) {
+            return versions.count - idx
         }
-        if compareVersions(a: version, b: releases[0].version) > 0 {
-            return releases.count + 1
+        if compareVersions(a: version, b: versions[0]) > 0 {
+            return versions.count + 1
         }
         return nil
+    }
+}
+
+/// Offline structured changelog loader backed by `changelog/{zh-Hans,zh-Hant,en}.md` in the app bundle.
+enum BundledChangelog {
+    static var preferredFileStem: String {
+        switch AppLanguage.running {
+        case .en: "en"
+        case .zhHant: "zh-Hant"
+        case .zh, .system: "zh-Hans"
+        }
+    }
+
+    static func load() -> [StructuredRelease] {
+        var stems = [preferredFileStem, "zh-Hans", "en"]
+        var seen = Set<String>()
+        stems = stems.filter { seen.insert($0).inserted }
+        for stem in stems {
+            if let url = Bundle.main.url(forResource: stem, withExtension: "md", subdirectory: "changelog"),
+               let text = try? String(contentsOf: url, encoding: .utf8) {
+                let parsed = parseStructuredChangelog(text: text)
+                if !parsed.isEmpty { return parsed }
+            }
+        }
+        return []
     }
 }
 
@@ -176,10 +226,15 @@ final class UpdateCenter {
     private(set) var lastSuccess: Date?
     private(set) var lastSuccessAuto = false
     private(set) var lastWasCurrent = false
+    /// Non-nil on macOS once Sparkle has silently downloaded and staged the update for install-on-quit / immediate relaunch.
+    private(set) var stagedVersion: String?
+    /// In-memory per-session capsule dismissal (cleared when a newer version arrives or user views again).
+    private(set) var capsuleDismissedVersion: String?
     /// Set when 检查更新… is used, so the shelf window shows the dialog.
     var dialog: Dialog = .none
     private var booted = false
     private var signAnchor: Date?
+    private var retryAfter: Date?
     private var activeCheck: Task<Void, Never>?
     private var activeCheckManual = false
     private var checkSeq = 0
@@ -309,6 +364,31 @@ final class UpdateCenter {
         return true
     }
 
+    /// True on macOS when the offer's update package is already downloaded & staged for install on quit.
+    var isStaged: Bool {
+        #if os(macOS)
+        guard let offer else { return false }
+        #if DEBUG
+        if UserDefaults.standard.bool(forKey: "debugUpdateStaged") { return true }
+        #endif
+        guard let stagedVersion else { return false }
+        return stagedVersion == offer.display || compareVersions(a: stagedVersion, b: offer.display) >= 0
+        #else
+        false
+        #endif
+    }
+
+    /// True when the top-center floating update capsule should appear on the shelf.
+    var showsFloatingCapsule: Bool {
+        guard Self.enabled, showsBadge, let offer else { return false }
+        return capsuleDismissedVersion != offer.display
+    }
+
+    var floatingCapsuleIdentity: String? {
+        guard showsFloatingCapsule, let offer else { return nil }
+        return "\(offer.display)-\(isStaged ? "staged" : "avail")"
+    }
+
     var signatureDaysLeft: Int? {
         #if os(iOS) && SIDELOAD
         guard let signAnchor else { return nil }
@@ -323,7 +403,7 @@ final class UpdateCenter {
         return days <= UpdateRules.signWarnDays
     }
 
-    /// On opening: once a day at most, when 自动检查 is on.
+    /// On opening: triggers a throttled background check.
     func boot() {
         guard Self.enabled, !booted else { return }
         booted = true
@@ -335,12 +415,26 @@ final class UpdateCenter {
         #if os(iOS)
         if signAnchor == nil { resignNoted() }
         #endif
-        let last = UserDefaults.standard.object(forKey: UpdateKeys.checked) as? Date
-        let staleOffer = lastSuccess != nil && !lastWasCurrent
-        if autoOn, staleOffer || (last.map({ Date().timeIntervalSince($0) >= UpdateRules.checkInterval }) ?? true) {
+        checkIfDue()
+    }
+
+    /// Foreground/active-window throttled check: runs at most once per 24h after the last *successful*
+    /// check (with a 30-minute backoff after transient offline failures) or when a known offer needs
+    /// re-hydrating after restart.
+    func checkIfDue() {
+        guard Self.enabled else { return }
+        let now = Date()
+        if UpdateRules.shouldCheckAutomatically(
+            autoOn: autoOn,
+            lastSuccess: lastSuccess,
+            lastWasCurrent: lastWasCurrent,
+            hasLoadedOffer: offer != nil,
+            retryAfter: retryAfter,
+            now: now
+        ) {
             Task { await check(manual: false) }
-        } else {
-            phase = lastSuccess == nil ? .idle : .current
+        } else if phase == .idle, lastSuccess != nil {
+            phase = .current
         }
     }
 
@@ -376,7 +470,6 @@ final class UpdateCenter {
         activeCheckManual = manual
         if manual { phase = .checking }
         let now = Date()
-        UserDefaults.standard.set(now, forKey: UpdateKeys.checked)
         let task = Task {
             defer {
                 if checkSeq == seq {
@@ -429,10 +522,12 @@ final class UpdateCenter {
                 } else {
                     offer = nil
                 }
+                retryAfter = nil
                 lastSuccess = now
                 lastSuccessAuto = !manual
                 lastWasCurrent = offer == nil
                 let d = UserDefaults.standard
+                d.set(now, forKey: UpdateKeys.checked)
                 d.set(Self.build, forKey: UpdateKeys.checkedBuild)
                 d.set(now.timeIntervalSince1970, forKey: UpdateKeys.lastSuccess)
                 d.set(!manual, forKey: UpdateKeys.lastSuccessAuto)
@@ -441,7 +536,12 @@ final class UpdateCenter {
             } catch is CancellationError {
                 if checkSeq == seq, phase == .checking { phase = before }
             } catch {
-                if checkSeq == seq { phase = manual ? .checkFailed : before }
+                if checkSeq == seq {
+                    if !manual {
+                        retryAfter = Date().addingTimeInterval(UpdateRules.retryBackoffInterval)
+                    }
+                    phase = manual ? .checkFailed : before
+                }
             }
         }
         activeCheck = task
@@ -453,6 +553,24 @@ final class UpdateCenter {
         if skipped == offer.display { phase = .skipped; return }
         if remindVersion == offer.display, let remindUntil, Date() < remindUntil { phase = .later; return }
         phase = .release
+        #if os(macOS)
+        if autoOn {
+            Updates.shared.stageInBackground()
+        }
+        #endif
+    }
+
+    #if os(macOS)
+    func markStaged(version: String) {
+        stagedVersion = version
+        if capsuleDismissedVersion == version {
+            capsuleDismissedVersion = nil
+        }
+    }
+    #endif
+
+    func dismissCapsule() {
+        capsuleDismissedVersion = offer?.display
     }
 
     func skip() {
@@ -477,15 +595,16 @@ final class UpdateCenter {
         skipped = nil
         remindVersion = nil
         remindUntil = nil
+        capsuleDismissedVersion = nil
         for key in [UpdateKeys.skipped, UpdateKeys.remindVersion, UpdateKeys.remindUntil] { UserDefaults.standard.removeObject(forKey: key) }
         phase = offer == nil ? .current : .release
     }
 
     #if os(macOS)
-    /// 下载并安装: Sparkle downloads, checks the signature, swaps the app and opens it again.
+    /// 下载并安装 / 现在重启: applies staged Sparkle update immediately or hands over to Sparkle.
     func install() {
         dialog = .none
-        Updates.shared.check()
+        Updates.shared.installNow()
     }
     #endif
 

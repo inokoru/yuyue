@@ -330,7 +330,7 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
         controller.isAppearanceLightStatusBars = !paper.isDark
         controller.isAppearanceLightNavigationBars = !paper.isDark
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        val show = model.chromeShown || model.searchShown || !hidesStatusBar
+        val show = model.chromeShown || model.searchShown || (!model.immersive && !hidesStatusBar)
         if (show) controller.show(WindowInsetsCompat.Type.statusBars()) else controller.hide(WindowInsetsCompat.Type.statusBars())
         if (!model.searchShown) controller.hide(WindowInsetsCompat.Type.ime())
         // 沉浸: the navigation bar goes too, until a swipe from the edge.
@@ -342,7 +342,7 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
     var eyeCare by app.yuyue.design.rememberPref(ReaderBrightness.EYE_CARE_KEY, false)
     val eyeCareAlpha by animateFloatAsState(
         targetValue = if (eyeCare && !EInk.on) (if (paper.isDark) 0.08f else 0.12f) else 0f,
-        animationSpec = tween(200),
+        animationSpec = YYMotion.standard(),
         label = "eyeCare",
     )
     LaunchedEffect(activity, brightnessFollow, readerBrightness) {
@@ -375,7 +375,7 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
 
     val chromeBusy = moreShown || timerDirectShown || RestReminderManager.bannerVisible || toolbarSettingsShown || model.listenShown || model.settingsShown || model.tocShown
         || model.progressJumpShown || model.openImage != null
-        || model.castShown || model.immersiveShown || model.rulesShown || model.colorRulesShown || model.quickColorText != null || model.txtShown
+        || model.immersiveShown || model.rulesShown || model.colorRulesShown || model.quickColorText != null || model.txtShown
         || model.infoShown || model.companionShown || readyVoicePickerShown
         || model.searchShown || thought != null || translating != null || webSearchRequest != null || model.translatingSentence != null
 
@@ -411,16 +411,9 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
         StepGuideSentenceObserver(model = model, onGuided = { stepGuideSeen = true })
     }
     val stepSideClear = model.stepMode && model.player != null
-    val stepStartPad by androidx.compose.animation.core.animateDpAsState(
-        targetValue = if (stepSideClear && stepCapsuleX < 0.5f) 26.dp else 0.dp,
-        animationSpec = if (YYMotion.isReduceMotion() || EInk.on) androidx.compose.animation.core.snap() else spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 360f),
-        label = "stepStartClearance",
-    )
-    val stepEndPad by androidx.compose.animation.core.animateDpAsState(
-        targetValue = if (stepSideClear && stepCapsuleX >= 0.5f) 26.dp else 0.dp,
-        animationSpec = if (YYMotion.isReduceMotion() || EInk.on) androidx.compose.animation.core.snap() else spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 360f),
-        label = "stepEndClearance",
-    )
+    // Snap WebView side clearance directly instead of animating .padding around AndroidView(WebView) every spring frame.
+    val stepStartPad = if (stepSideClear && stepCapsuleX < 0.5f) 26.dp else 0.dp
+    val stepEndPad = if (stepSideClear && stepCapsuleX >= 0.5f) 26.dp else 0.dp
 
     CompositionLocalProvider(LocalStatusBarDark provides paper.isDark) {
         Box(Modifier.fillMaxSize().background(paper.bg)) {
@@ -494,14 +487,23 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
             }
             if (model.detail == null) app.yuyue.shelf.BookFailure(model.failure, close)
             else model.failure?.let { app.yuyue.shelf.FailureDialog(it) { model.failure = null } }
-            model.openImage?.let { img ->
-                ReaderImageLightbox(
-                    image = img,
-                    core = library.core,
-                    bookID = bookID,
-                    paper = paper,
-                    dismiss = { model.openImage = null },
-                )
+            var lastOpenImage by remember { mutableStateOf<ReaderImage?>(null) }
+            if (model.openImage != null) lastOpenImage = model.openImage
+            val reduceLightbox = YYMotion.isReduceMotion() || EInk.on
+            AnimatedVisibility(
+                visible = model.openImage != null,
+                enter = YYMotion.popoverIn(TransformOrigin.Center, reduceLightbox),
+                exit = YYMotion.popoverOut(TransformOrigin.Center, reduceLightbox),
+            ) {
+                lastOpenImage?.let { img ->
+                    ReaderImageLightbox(
+                        image = img,
+                        core = library.core,
+                        bookID = bookID,
+                        paper = paper,
+                        dismiss = { model.openImage = null },
+                    )
+                }
             }
             if (eyeCareAlpha > 0.001f) {
                 Box(Modifier.fillMaxSize().background(Color(0xFFF5A63B).copy(alpha = eyeCareAlpha)))
@@ -547,7 +549,6 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
         model.shadowingRequest?.let { req ->
             ShadowingPracticeSheet(req) { model.shadowingRequest = null }
         }
-        if (model.castShown) CastSheet(model) { model.castShown = false }
         if (model.immersiveShown) ImmersiveSheet(model) { model.immersiveShown = false }
         if (model.rulesShown) ReplaceRulesSheet(library.core, bookID, changed = model::reloadBookText) { model.rulesShown = false }
         model.quickColorText?.let { pickedText ->
@@ -727,6 +728,7 @@ private fun Chrome(
     val hidesProgress by rememberPref(ImmersivePrefs.PROGRESS, true)
     val keepsLine by rememberPref(ImmersivePrefs.LINE, true)
     val hidesFooter by rememberPref(ImmersivePrefs.FOOTER, false)
+    val showsNormalHairline by rememberPref(ImmersivePrefs.NORMAL_HAIRLINE, false)
     val format = model.detail?.summary?.format
     val isPdf = format == BookFormat.PDF
     val isPodcast = format == BookFormat.PODCAST
@@ -844,19 +846,25 @@ private fun Chrome(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Box(Modifier.windowInsetsPadding(WindowInsets.statusBars).padding(horizontal = 12.dp).padding(top = 4.dp).widthIn(max = 560.dp)) {
-                    if (model.searchShown) {
-                        SearchField(model, paper, haze)
-                    } else {
-                        TopBar(
-                            model = model,
-                            paper = paper,
-                            haze = haze,
-                            tools = visibleTopTools,
-                            eyeCare = eyeCare,
-                            onTool = runTool,
-                            openMore = openMore,
-                            close = close,
-                        )
+                    androidx.compose.animation.AnimatedContent(
+                        targetState = model.searchShown,
+                        transitionSpec = { YYMotion.swap(reduce) },
+                        label = "readerTopBarMode",
+                    ) { searching ->
+                        if (searching) {
+                            SearchField(model, paper, haze)
+                        } else {
+                            TopBar(
+                                model = model,
+                                paper = paper,
+                                haze = haze,
+                                tools = visibleTopTools,
+                                eyeCare = eyeCare,
+                                onTool = runTool,
+                                openMore = openMore,
+                                close = close,
+                            )
+                        }
                     }
                 }
                 if (!model.searchShown && !RestReminderManager.bannerVisible) {
@@ -874,8 +882,8 @@ private fun Chrome(
         }
         AnimatedVisibility(
             visible = model.progressJumpShown && !model.searchShown && !popupOpen,
-            enter = fadeIn(tween(150)),
-            exit = fadeOut(tween(120)),
+            enter = YYMotion.popoverIn(TransformOrigin(0.5f, 0f), reduce),
+            exit = YYMotion.popoverOut(TransformOrigin(0.5f, 0f), reduce),
             modifier = Modifier.fillMaxSize(),
         ) {
             Box(Modifier.fillMaxSize()) {
@@ -1124,24 +1132,16 @@ private fun Chrome(
                     MiniListenOrb(model, paper, haze)
                 }
             }
-            val showBottomNote = bottomMode == BottomBarMode.None && !popupOpen && (model.immersive || (hidesFooter && !model.barsAway))
-            AnimatedVisibility(showBottomNote, enter = fadeIn(YYMotion.standard()), exit = fadeOut(YYMotion.exit())) {
-                if (model.immersive && !hidesProgress) {
-                    val footerModeRaw by rememberPref(ReaderFooterMode.STORAGE_KEY, ReaderFooterMode.BookPage.raw)
-                    Text(
-                        model.footerProgressText(ReaderFooterMode.of(footerModeRaw)),
-                        fontSize = 12.sp,
-                        color = paper.ink2,
-                        style = YY.tnum,
-                        modifier = Modifier.padding(bottom = 2.dp),
-                    )
-                } else if (keepsLine && ((model.immersive && hidesProgress) || (!model.immersive && hidesFooter))) {
-                    val frac = model.bookFraction.toFloat().coerceIn(0f, 1f)
-                    val lineColor = paper.ink.copy(alpha = 0.25f)
-                    Box(Modifier.fillMaxWidth().height(1.dp).drawBehind {
-                        if (frac > 0f) drawRect(lineColor, size = Size(size.width * frac, size.height))
-                    })
-                }
+            val showImmersiveText = bottomMode == BottomBarMode.None && !popupOpen && model.immersive && !hidesProgress
+            AnimatedVisibility(showImmersiveText, enter = fadeIn(YYMotion.standard()), exit = fadeOut(YYMotion.exit())) {
+                val footerModeRaw by rememberPref(ReaderFooterMode.STORAGE_KEY, ReaderFooterMode.BookPage.raw)
+                Text(
+                    model.footerProgressText(ReaderFooterMode.of(footerModeRaw)),
+                    fontSize = 12.sp,
+                    color = paper.ink2,
+                    style = YY.tnum,
+                    modifier = Modifier.padding(bottom = 2.dp),
+                )
             }
         }
         }
@@ -1152,6 +1152,21 @@ private fun Chrome(
         ) {
             val footerModifier = Modifier.fillMaxWidth().padding(horizontal = maxOf(12, model.activeSideMargin.roundToInt()).dp)
             ReadingFooter(model, paper, footerModifier)
+        }
+        val showHairline = !popupOpen && !model.chromeShown && !model.searchShown && (
+            (model.immersive && bottomMode == BottomBarMode.None && hidesProgress && keepsLine) ||
+            (!model.immersive && showsNormalHairline && !model.barsAway && (bottomMode == BottomBarMode.Footer || bottomMode == BottomBarMode.None))
+        )
+        AnimatedVisibility(
+            showHairline,
+            enter = fadeIn(YYMotion.standard()),
+            exit = fadeOut(YYMotion.exit()),
+        ) {
+            val frac = model.bookFraction.toFloat().coerceIn(0f, 1f)
+            val lineColor = paper.ink.copy(alpha = 0.25f)
+            Box(Modifier.fillMaxWidth().height(1.5.dp).drawBehind {
+                if (frac > 0f) drawRect(lineColor, size = Size(size.width * frac, size.height))
+            })
         }
         }
     }
@@ -1422,9 +1437,9 @@ private fun Capsule(model: ReaderModel, paper: YYPaper, haze: HazeState, reduce:
         (1f - (travel / fadeRangePx)).coerceIn(0.75f, 1f)
     }
 
-    fun resetDrag() {
-        scope.launch { dragX.animateTo(0f, YYMotion.quick()) }
-        scope.launch { dragY.animateTo(0f, YYMotion.quick()) }
+    fun resetDrag(vx: Float = 0f, vy: Float = 0f) {
+        scope.launch { dragX.animateTo(0f, YYMotion.tactileSpring(), initialVelocity = vx) }
+        scope.launch { dragY.animateTo(0f, YYMotion.tactileSpring(), initialVelocity = vy) }
     }
 
     Box(
@@ -1433,12 +1448,18 @@ private fun Capsule(model: ReaderModel, paper: YYPaper, haze: HazeState, reduce:
             .alpha(dragAlpha)
             .pointerInput(canTuck, reduce) {
                 if (!canTuck) return@pointerInput
+                val velocityTracker = androidx.compose.ui.input.pointer.util.VelocityTracker()
                 var totalX = 0f
                 var totalY = 0f
                 detectDragGestures(
-                    onDragStart = { totalX = 0f; totalY = 0f },
+                    onDragStart = {
+                        totalX = 0f
+                        totalY = 0f
+                        velocityTracker.resetTracking()
+                    },
                     onDrag = { change, amount ->
                         change.consume()
+                        velocityTracker.addPosition(change.uptimeMillis, change.position)
                         totalX += amount.x
                         totalY += amount.y
                         if (!reduce) {
@@ -1455,18 +1476,21 @@ private fun Capsule(model: ReaderModel, paper: YYPaper, haze: HazeState, reduce:
                         }
                     },
                     onDragEnd = {
-                        val horizontal = abs(totalX) > abs(totalY) * 1.25f
+                        val vel = velocityTracker.calculateVelocity()
+                        val projX = totalX + vel.x * 0.12f
+                        val projY = totalY + vel.y * 0.12f
+                        val horizontal = abs(projX) > abs(projY) * 1.25f
                         when {
-                            horizontal && abs(totalX) > sideThresholdPx -> {
-                                model.playerTuckOnRight = totalX > 0f
+                            horizontal && abs(projX) > sideThresholdPx -> {
+                                model.playerTuckOnRight = projX > 0f
                                 model.chromeShown = false
                                 model.playerTucked = true
                             }
-                            totalY > downThresholdPx && totalY > abs(totalX) -> {
+                            projY > downThresholdPx && projY > abs(projX) -> {
                                 model.chromeShown = false
                                 model.playerTucked = true
                             }
-                            else -> resetDrag()
+                            else -> resetDrag(vel.x, vel.y)
                         }
                     },
                     onDragCancel = { resetDrag() },
@@ -2074,8 +2098,8 @@ private fun Cards(
 
                 AnimatedVisibility(
                     visible = showsExpand && expanded && (extraActions.isNotEmpty() || (hasWebSearch && webPlacement == "drawer")),
-                    enter = if (reduce) fadeIn(tween(0)) else fadeIn(tween(180)) + expandVertically(spring(dampingRatio = 0.84f, stiffness = 420f)),
-                    exit = if (reduce) fadeOut(tween(0)) else fadeOut(tween(130)) + shrinkVertically(spring(dampingRatio = 0.88f, stiffness = 460f)),
+                    enter = if (reduce) fadeIn(tween(0)) else fadeIn(YYMotion.popover()) + expandVertically(spring(dampingRatio = 0.84f, stiffness = 420f)),
+                    exit = if (reduce) fadeOut(tween(0)) else fadeOut(YYMotion.exit()) + shrinkVertically(spring(dampingRatio = 0.88f, stiffness = 460f)),
                 ) {
                     Column(Modifier.fillMaxWidth()) {
                         if (extraActions.isNotEmpty()) {
@@ -2594,7 +2618,7 @@ internal fun StepModeCapsule(
                                 3 -> {
                                     if (!reduce && !eink) {
                                         scope.launch {
-                                            replayAngle.animateTo(-38f, tween(95))
+                                            replayAngle.animateTo(-38f, YYMotion.press())
                                             replayAngle.animateTo(0f, spring(dampingRatio = 0.62f, stiffness = 360f))
                                         }
                                     }
@@ -2859,11 +2883,14 @@ private fun SpeakerLayer(model: ReaderModel) {
             val h = maxHeight
             val x = (pick.x.toFloat().dp + 4.dp).coerceAtMost(w - 238.dp).coerceAtLeast(8.dp)
             val y = (pick.y.toFloat().dp + 4.dp).coerceAtMost(h - 380.dp).coerceAtLeast(8.dp)
+            val originX = ((pick.x.toFloat().dp - x) / 230.dp).coerceIn(0f, 1f)
+            val originY = ((pick.y.toFloat().dp - y) / 280.dp).coerceIn(0f, 1f)
+            val origin = TransformOrigin(originX, originY)
             AnimatedVisibility(
                 visible = active != null,
                 modifier = Modifier.offset(x = x, y = y),
-                enter = fadeIn(YYMotion.quick()) + scaleIn(YYMotion.quick(), initialScale = if (reduce) 1f else 0.92f, transformOrigin = TransformOrigin(0f, 0f)),
-                exit = fadeOut(YYMotion.exit()),
+                enter = YYMotion.popoverIn(origin, reduce),
+                exit = YYMotion.popoverOut(origin, reduce),
             ) {
                 SpeakerCard(
                     pick,

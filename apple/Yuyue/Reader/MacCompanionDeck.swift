@@ -86,7 +86,7 @@ nonisolated enum CompanionGeometry {
     static let minFloatWidth: CGFloat = 340
     static let minFloatHeight: CGFloat = 400
     static let defaultFloatWidth: CGFloat = 404
-    static let defaultFloatHeight: CGFloat = 600
+    static let defaultFloatHeight: CGFloat = 700
     static let minSidebarWidth: CGFloat = 320
     static let maxSidebarWidthCap: CGFloat = 680
     static let minReaderWidthWhenDocked: CGFloat = 360
@@ -363,8 +363,8 @@ nonisolated enum CompanionGeometry {
 final class CompanionPanelLayout {
     private enum Keys {
         static let mode = "companion.panel.mode.v1"
-        static let floatW = "companion.panel.floatW.v1"
-        static let floatH = "companion.panel.floatH.v1"
+        static let floatW = "companion.panel.floatW.v2"
+        static let floatH = "companion.panel.floatH.v2"
         static let floatX = "companion.panel.floatX.v1"
         static let floatY = "companion.panel.floatY.v1"
         static let screenX = "companion.panel.screenX.v1"
@@ -502,6 +502,11 @@ final class CompanionPanelLayout {
     }
 
     @MainActor
+    var floatingPanelFrameForTesting: CGRect? {
+        floatingPanel?.frame
+    }
+
+    @MainActor
     func resolvedFloatingScreenFrame() -> CGRect {
         let readerFrame = readerWindow?.frame ?? CGRect(x: 200, y: 140, width: containerSize.width, height: containerSize.height)
         let screens = NSScreen.screens.map(\.visibleFrame)
@@ -541,7 +546,7 @@ final class CompanionPanelLayout {
                     y = r.y + 12
                     scale = 0.94
                     opacity = 0
-                    animateTo(rect: r, scale: 1, opacity: 1, stiffness: 420, dampingRatio: 0.82)
+                    animateTo(rect: r, scale: 1, opacity: 1, stiffness: 460, dampingRatio: 1.0)
                 }
             }
             return
@@ -576,7 +581,7 @@ final class CompanionPanelLayout {
                     opacity = 0
                 }
             }
-            animateTo(rect: r, scale: 1, opacity: 1, stiffness: 420, dampingRatio: 0.82)
+            animateTo(rect: r, scale: 1, opacity: 1, stiffness: 460, dampingRatio: 1.0)
         } else {
             dockArmed = false
             isDragging = false
@@ -777,8 +782,6 @@ final class CompanionPanelLayout {
         if let panel = floatingPanel {
             screenX = panel.frame.origin.x.rounded()
             screenY = panel.frame.origin.y.rounded()
-            floatWidth = max(CompanionGeometry.minFloatWidth, panel.frame.width.rounded())
-            floatHeight = max(CompanionGeometry.minFloatHeight, panel.frame.height.rounded())
         }
         persist()
     }
@@ -1008,7 +1011,7 @@ final class CompanionPanelLayout {
 /// hosted in its own OS `NSPanel` so it can move freely outside the reader window and across displays.
 struct MacCompanionDeck<Content: View>: View {
     @Bindable var layout: CompanionPanelLayout
-    let model: ReaderModel
+    var model: ReaderModel? = nil
     let paper: YYPaper
     let tint: YYTint
     let onClose: () -> Void
@@ -1189,9 +1192,21 @@ fileprivate final class CompanionFloatingPanel: NSPanel {
     }
 }
 
+/// Plain `NSView` wrapper around `NSHostingView` so `CompanionFloatingPanel.contentView` is never
+/// directly an `NSHostingView` (which otherwise triggers `NSHostingView.windowDidLayout()` ->
+/// `updateAnimatedWindowSize(_:)` +32pt/frame feedback growth with `.titled` + `.fullSizeContentView`).
+fileprivate final class CompanionPanelContainerView: NSView {
+    override func layout() {
+        super.layout()
+        for subview in subviews where subview.frame != bounds {
+            subview.frame = bounds
+        }
+    }
+}
+
 private struct CompanionFloatingWindowRoot<Content: View>: View {
     @Bindable var layout: CompanionPanelLayout
-    let model: ReaderModel
+    let model: ReaderModel?
     let paper: YYPaper
     let tint: YYTint
     let flatMode: Bool
@@ -1239,7 +1254,7 @@ private struct CompanionFloatingWindowRoot<Content: View>: View {
 
 private struct CompanionFloatingWindowHost<Content: View>: NSViewRepresentable {
     let layout: CompanionPanelLayout
-    let model: ReaderModel
+    let model: ReaderModel?
     let paper: YYPaper
     let tint: YYTint
     let flatMode: Bool
@@ -1320,7 +1335,7 @@ private struct CompanionFloatingWindowHost<Content: View>: NSViewRepresentable {
 
         func update<C: View>(
             layout: CompanionPanelLayout,
-            model: ReaderModel,
+            model: ReaderModel?,
             paper: YYPaper,
             tint: YYTint,
             flatMode: Bool,
@@ -1368,10 +1383,12 @@ private struct CompanionFloatingWindowHost<Content: View>: NSViewRepresentable {
                     )
                 }
 
+                var appliedFrame: CGRect?
                 if !wasShowing || lastAppliedRevision != layout.floatingFrameRevision {
                     lastAppliedRevision = layout.floatingFrameRevision
                     if !layout.isDragging && !layout.isResizing {
                         let targetFrame = layout.resolvedFloatingScreenFrame()
+                        appliedFrame = targetFrame
                         p.setFrame(targetFrame, display: true)
                     }
                 }
@@ -1379,6 +1396,9 @@ private struct CompanionFloatingWindowHost<Content: View>: NSViewRepresentable {
                     syncFloatingLevel()
                     if !wasShowing {
                         p.makeKeyAndOrderFront(nil)
+                        if let appliedFrame, p.frame != appliedFrame {
+                            p.setFrame(appliedFrame, display: true)
+                        }
                     } else {
                         p.orderFront(nil)
                     }
@@ -1415,10 +1435,17 @@ private struct CompanionFloatingWindowHost<Content: View>: NSViewRepresentable {
             p.isReleasedWhenClosed = false
             p.tidyChrome()
 
+            let container = CompanionPanelContainerView(frame: NSRect(origin: .zero, size: initialFrame.size))
+            container.autoresizingMask = [.width, .height]
+
             let host = NSHostingView(rootView: AnyView(EmptyView()))
+            host.sizingOptions = []
             host.safeAreaRegions = []
+            host.translatesAutoresizingMaskIntoConstraints = true
             host.autoresizingMask = [.width, .height]
-            p.contentView = host
+            host.frame = container.bounds
+            container.addSubview(host)
+            p.contentView = container
 
             self.panel = p
             self.hosting = host

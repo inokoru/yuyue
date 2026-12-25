@@ -16,7 +16,7 @@ public static class SettingsSearchIndex
         new("general", "通用", "关闭主窗口行为", "听书时最小化到托盘、始终最小化到托盘或直接退出", "close tray minimize 托盘 关闭 后台 退出"),
         new("general", "通用", "书架打开习惯", "单击选中+双击打开（支持多选）或单击直开", "click double select 单击 双击 多选 书架 书库"),
         new("general", "通用", "阅读器空格键行为", "智能空格（静读翻页/听书暂停）或始终控制朗读", "space key smart 空格 翻页 朗读"),
-        new("general", "通用", "Windows 快捷键速查", "F11 全屏、Ctrl+滚轮缩放、Alt+←/→ 历史、Ctrl+W/Shift+T", "shortcut hotkey keyboard 快捷键 全屏 缩放"),
+        new("shortcuts", "快捷键", "自定义快捷键", "自定义翻页、章节跳转、搜索、书签、朗读与面板快捷键，支持冲突检测与恢复默认", "shortcut shortcuts hotkey keybind keyboard 快捷键 热键 按键 翻页键 自定义快捷键 恢复默认 全屏 缩放"),
         new("general", "通用", "文件格式关联", "将 EPUB / PDF / TXT / MD / MOBI / AZW3 关联到语阅打开", "file association epub pdf txt md mobi 文件 关联 默认"),
         new("general", "通用", "开机自动启动", "登录 Windows 时静默常驻系统托盘", "startup login autolaunch 开机 自启"),
         new("general", "通用", "朗读时防止系统休眠", "朗读或播放有声书期间保持系统唤醒", "awake sleep power 休眠 常亮"),
@@ -71,7 +71,7 @@ public static class SettingsSearchIndex
         new("companion", "书伴", "省费与用量", "轻量任务自动走快速模型并统计 30 天用量", "tier budget token usage 路由 用量 限额 省费"),
 
         // 同步
-        new("sync", "同步", "WebDAV / S3 / 本地目录 / Google Drive 同步", "坚果云等 WebDAV、Cloudflare R2 / MinIO / OSS 等 S3 对象存储同步配置", "sync webdav s3 r2 minio oss cos aws user-agent ua jianguoyun onedrive gdrive 同步 坚果云 对象存储 存储桶 网盘"),
+        new("sync", "同步", "WebDAV / S3 / 本地目录 / Google Drive / OneDrive 同步", "坚果云等 WebDAV、S3 对象存储、Google Drive 与 OneDrive 应用目录同步配置", "sync webdav s3 r2 minio oss cos aws user-agent ua jianguoyun onedrive microsoft gdrive 同步 坚果云 对象存储 存储桶 微软网盘 网盘"),
         new("sync", "同步", "同步内容与冲突处理", "选择同步进度和书签、笔记和生词、设置和替换规则或书文件", "conflict selective 冲突 进度 笔记同步"),
 
         // 笔记导出

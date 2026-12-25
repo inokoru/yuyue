@@ -74,11 +74,63 @@ final class Feedback {
         #endif
     }
 
-    static let textMax = 4000
+    nonisolated static let textMax = 4000
+    nonisolated static let mailBodyMax = 1500
     static let filesMax = 4
     nonisolated static let fileBytesMax = 8_000_000
-    static let supportEmail = "yuyue.app@icloud.com"
-    static let mailURL = URL(string: "mailto:\(supportEmail)")!
+    nonisolated static let supportEmail = "yuyue.app@icloud.com"
+    nonisolated static let mailURL = URL(string: "mailto:\(supportEmail)")!
+
+    /// Builds a `mailto:` URL that optionally carries the user's draft message and device info
+    /// so people who want a reply can switch to email without retyping.
+    nonisolated static func mailtoURL(
+        subject: String = String(localized: "语阅反馈（需要回复）"),
+        message: String,
+        deviceSummary: String?
+    ) -> URL {
+        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        let summary = deviceSummary?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        var parts: [String] = []
+        if !trimmed.isEmpty {
+            parts.append(clip(trimmed, mailBodyMax))
+        }
+        if !summary.isEmpty {
+            parts.append("---\n\(summary)")
+        }
+        var components = URLComponents()
+        components.scheme = "mailto"
+        components.path = supportEmail
+        var items: [URLQueryItem] = []
+        let cleanSubject = subject.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanSubject.isEmpty {
+            items.append(URLQueryItem(name: "subject", value: cleanSubject))
+        }
+        if !parts.isEmpty {
+            items.append(URLQueryItem(name: "body", value: parts.joined(separator: "\n\n")))
+        }
+        if !items.isEmpty {
+            components.queryItems = items
+        }
+        return components.url ?? mailURL
+    }
+
+    static func copyToClipboard(_ value: String) {
+        #if os(macOS)
+        let board = NSPasteboard.general
+        board.clearContents()
+        board.setString(value, forType: .string)
+        #else
+        UIPasteboard.general.string = value
+        #endif
+    }
+
+    /// Formats email + submitted message for pasting into any webmail/client.
+    nonisolated static func clipboardFollowUpText(message: String) -> String {
+        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return supportEmail }
+        return "\(String(localized: "收件人："))\(supportEmail)\n\n\(trimmed)"
+    }
+
     /// 早期版本: the entries wear the theme colour. Set to false once 语阅 settles.
     static let early = true
 
@@ -413,7 +465,7 @@ final class Feedback {
         return String(localized: "语阅 \(short) · \(osVersion) · \(device)")
     }
 
-    static func clip(_ text: String, _ max: Int) -> String {
+    nonisolated static func clip(_ text: String, _ max: Int) -> String {
         guard text.unicodeScalars.count > max else { return text }
         var scalars = String.UnicodeScalarView()
         scalars.append(contentsOf: text.unicodeScalars.prefix(max))
@@ -421,11 +473,12 @@ final class Feedback {
     }
 }
 
-/// Single-channel private feedback form: message + up to 4 images, optional device info, mailto
-/// hint for replies, and sticky private-send footer.
+/// Single-channel private feedback form: upfront one-way email notice (Route A), message + up to 4
+/// images, optional device info, and sticky private-send footer.
 struct FeedbackForm: View {
     let close: () -> Void
     @State private var text = ""
+    @State private var lastSentText = ""
     @State private var sending = false
     @State private var done = false
     @State private var notice: String?
@@ -433,6 +486,8 @@ struct FeedbackForm: View {
     @State private var infoExpanded = false
     @State private var files: [Feedback.Attachment] = []
     @State private var restored = false
+    @State private var copiedTag: String?
+    @State private var copyResetTask: Task<Void, Never>?
     #if os(macOS)
     @State private var choosingFiles = false
     @State private var pasteMonitor: Any?
@@ -454,11 +509,6 @@ struct FeedbackForm: View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: YYUI.s(3)) {
                 YYSheetHeader(title: String(localized: "反馈"), close: close)
-                if !done {
-                    Text("欢迎反馈使用中遇到的问题或功能建议。")
-                        .font(YYUI.font(12))
-                        .foregroundStyle(YYColor.t3)
-                }
             }
             .padding(.leading, YYUI.s(20))
             .padding(.trailing, YYUI.s(16))
@@ -467,7 +517,7 @@ struct FeedbackForm: View {
             #else
             .padding(.top, YYUI.s(14))
             #endif
-            .padding(.bottom, YYUI.s(10))
+            .padding(.bottom, YYUI.s(8))
 
             if done {
                 thanks
@@ -480,6 +530,7 @@ struct FeedbackForm: View {
         .background(YYColor.bg)
         .interactiveDismissDisabled(sending)
         .onAppear(perform: restore)
+        .onDisappear { copyResetTask?.cancel() }
         .onChange(of: text) { save() }
         .onChange(of: withInfo) { save() }
         .onChange(of: files.map(\.id)) {
@@ -578,9 +629,9 @@ struct FeedbackForm: View {
     private var form: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: YYUI.s(12)) {
+                replyNoticeCard
                 editor
                 infoCard
-                mailHint
                 if let notice {
                     HStack(alignment: .top, spacing: YYUI.s(8)) {
                         Image(systemName: "exclamationmark.circle").foregroundStyle(YYAlertTone.warn.ink)
@@ -701,7 +752,7 @@ struct FeedbackForm: View {
         .background(YYColor.card, in: .rect(cornerRadius: YYUI.s(14)))
         .overlay {
             RoundedRectangle(cornerRadius: YYUI.s(14))
-                .strokeBorder(isEditorFocused ? tint.edge : YYColor.line, lineWidth: isEditorFocused ? 1 : 0.5)
+                .strokeBorder(isEditorFocused ? YYColor.t3.opacity(0.45) : YYColor.line, lineWidth: isEditorFocused ? 1 : 0.5)
         }
         #if os(macOS)
         .overlay {
@@ -991,22 +1042,115 @@ struct FeedbackForm: View {
         }
     }
 
-    private var mailHint: some View {
-        HStack(spacing: YYUI.s(5)) {
-            Image(systemName: "envelope")
-                .font(YYUI.font(11))
-                .foregroundStyle(YYColor.t3)
-            Text("需要回复？")
-                .foregroundStyle(YYColor.t3)
-            Link(destination: Feedback.mailURL) {
-                Text("直接发邮件 ↗")
-                    .foregroundStyle(tint.accent)
+    private var replyNoticeCard: some View {
+        let copied = copiedTag == "top"
+        return VStack(alignment: .leading, spacing: YYUI.s(8)) {
+            HStack(alignment: .top, spacing: YYUI.s(8)) {
+                Image(systemName: "envelope")
+                    .font(YYUI.font(12, .regular))
+                    .foregroundStyle(YYColor.t2)
+                    .padding(.top, YYUI.s(2))
+                VStack(alignment: .leading, spacing: YYUI.s(2)) {
+                    Text("语阅没有账号，这里提交后无法直接回复。")
+                        .font(YYUI.font(12, .medium))
+                        .foregroundStyle(YYColor.t1)
+                    HStack(spacing: 0) {
+                        Text("如需回复，请发邮件至 ")
+                            .font(YYUI.font(11.5))
+                            .foregroundStyle(YYColor.t2)
+                        Text(verbatim: Feedback.supportEmail)
+                            .font(.system(size: YYUI.s(11.5), weight: .medium, design: .monospaced))
+                            .foregroundStyle(YYColor.t1)
+                            .textSelection(.enabled)
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
             }
-            .buttonStyle(.plain)
-            Spacer(minLength: 0)
+            HStack(spacing: YYUI.s(8)) {
+                Button {
+                    copySupportEmail(tag: "top")
+                } label: {
+                    HStack(spacing: YYUI.s(4)) {
+                        Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                            .font(YYUI.font(10.5, .medium))
+                            .foregroundStyle(copied ? YYColor.ok : YYColor.t2)
+                        Text(copied ? String(localized: "已复制邮箱") : String(localized: "复制邮箱"))
+                            .foregroundStyle(YYColor.t1)
+                    }
+                    .font(YYUI.font(11.5, .medium))
+                    .padding(.horizontal, YYUI.s(10))
+                    .frame(height: YYUI.s(26))
+                    .background(YYColor.bg, in: RoundedRectangle(cornerRadius: YYUI.s(7), style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: YYUI.s(7), style: .continuous).strokeBorder(YYColor.line, lineWidth: 0.5))
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("yy.feedback.copyEmail")
+
+                Button {
+                    openMailClient(message: text)
+                } label: {
+                    Text(textBlank ? String(localized: "发邮件 ↗") : String(localized: "带内容发邮件 ↗"))
+                        .font(YYUI.font(11.5, .medium))
+                        .foregroundStyle(YYColor.t1)
+                        .padding(.horizontal, YYUI.s(10))
+                        .frame(height: YYUI.s(26))
+                        .background(YYColor.bg, in: RoundedRectangle(cornerRadius: YYUI.s(7), style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: YYUI.s(7), style: .continuous).strokeBorder(YYColor.line, lineWidth: 0.5))
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("yy.feedback.sendEmail")
+            }
+            .padding(.leading, YYUI.s(22))
         }
-        .font(YYUI.font(11.5))
-        .padding(.horizontal, YYUI.s(4))
+        .padding(.horizontal, YYUI.s(12))
+        .padding(.vertical, YYUI.s(10))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(YYColor.card, in: RoundedRectangle(cornerRadius: YYUI.s(12), style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: YYUI.s(12), style: .continuous).strokeBorder(YYColor.line, lineWidth: 0.5))
+    }
+
+    private func copySupportEmail(tag: String) {
+        Feedback.copyToClipboard(Feedback.supportEmail)
+        markCopied(tag)
+    }
+
+    private func copyFollowUpContent() {
+        Feedback.copyToClipboard(Feedback.clipboardFollowUpText(message: lastSentText))
+        markCopied("both")
+    }
+
+    private func markCopied(_ tag: String) {
+        copyResetTask?.cancel()
+        withAnimation(.easeOut(duration: YYMotion.reduce ? 0.01 : 0.14)) {
+            copiedTag = tag
+        }
+        copyResetTask = Task {
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: YYMotion.reduce ? 0.01 : 0.14)) {
+                if copiedTag == tag { copiedTag = nil }
+            }
+        }
+    }
+
+    private func openMailClient(message: String) {
+        let summary = withInfo ? "\(Feedback.shortInfo) · \(Locale.current.identifier)" : nil
+        let url = Feedback.mailtoURL(message: message, deviceSummary: summary)
+        #if os(macOS)
+        if !NSWorkspace.shared.open(url) {
+            Feedback.copyToClipboard(Feedback.supportEmail)
+            notice = String(localized: "没有找到邮件应用，已复制邮箱：\(Feedback.supportEmail)。")
+        }
+        #else
+        UIApplication.shared.open(url) { opened in
+            if !opened {
+                Task { @MainActor in
+                    Feedback.copyToClipboard(Feedback.supportEmail)
+                    notice = String(localized: "没有找到邮件应用，已复制邮箱：\(Feedback.supportEmail)。")
+                }
+            }
+        }
+        #endif
     }
 
     private func resetDraft() {
@@ -1023,7 +1167,7 @@ struct FeedbackForm: View {
             Image(systemName: "lock.fill")
                 .font(YYUI.font(10.5, .medium))
                 .foregroundStyle(YYColor.ok)
-            Text("仅发给开发者，不会公开")
+            Text("仅发给开发者，不会公开 · 匿名提交不提供回复")
                 .font(YYUI.font(11.5))
                 .foregroundStyle(YYColor.t2)
             Spacer(minLength: 0)
@@ -1112,6 +1256,7 @@ struct FeedbackForm: View {
         guard canSend else { return }
         sending = true
         notice = nil
+        let submittedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
         Task {
             defer { sending = false }
             do {
@@ -1120,6 +1265,7 @@ struct FeedbackForm: View {
                     imageCount: min(files.count, Feedback.filesMax),
                     includeDeviceInfo: withInfo
                 )
+                lastSentText = submittedText
                 feedback.clearDraft()
                 withAnimation(.easeOut(duration: YYMotion.reduce ? 0.01 : 0.25)) {
                     done = true
@@ -1134,53 +1280,125 @@ struct FeedbackForm: View {
     // MARK: Sent
 
     private var thanks: some View {
-        VStack(spacing: YYUI.s(12)) {
-            Spacer(minLength: YYUI.s(24))
-            Image(systemName: "checkmark")
-                .font(YYUI.font(24, .semibold))
-                .foregroundStyle(YYColor.ok)
-                .frame(width: YYUI.s(60), height: YYUI.s(60))
-                .background(YYColor.ok.opacity(0.14), in: .circle)
-                .overlay(Circle().strokeBorder(YYColor.ok.opacity(0.32), lineWidth: 0.5))
-                .symbolEffect(.bounce, value: done)
-            Text("已发给开发者，谢谢")
-                .font(YYUI.font(17, .semibold))
-                .foregroundStyle(YYColor.t1)
-            Text("这条反馈仅开发者可见，不会公开。")
-                .font(YYUI.font(12.5))
-                .foregroundStyle(YYColor.t2)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 260)
-            HStack(spacing: 0) {
-                Text("如需回复，可发邮件至 ")
-                    .foregroundStyle(YYColor.t3)
-                Link(destination: Feedback.mailURL) {
-                    Text(verbatim: Feedback.supportEmail)
-                        .foregroundStyle(tint.accent)
+        let emailCopied = copiedTag == "thanks"
+        let bothCopied = copiedTag == "both"
+        return ScrollView {
+            VStack(spacing: YYUI.s(12)) {
+                Spacer(minLength: YYUI.s(16))
+                Image(systemName: "checkmark")
+                    .font(YYUI.font(24, .semibold))
+                    .foregroundStyle(YYColor.ok)
+                    .frame(width: YYUI.s(58), height: YYUI.s(58))
+                    .background(YYColor.ok.opacity(0.14), in: .circle)
+                    .overlay(Circle().strokeBorder(YYColor.ok.opacity(0.32), lineWidth: 0.5))
+                    .symbolEffect(.bounce, value: done)
+                Text("已发给开发者，谢谢")
+                    .font(YYUI.font(17, .semibold))
+                    .foregroundStyle(YYColor.t1)
+                Text("这条反馈仅开发者可见，不会公开。")
+                    .font(YYUI.font(12.5))
+                    .foregroundStyle(YYColor.t2)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 280)
+
+                VStack(alignment: .leading, spacing: YYUI.s(8)) {
+                    HStack(spacing: YYUI.s(6)) {
+                        Image(systemName: "envelope")
+                            .font(YYUI.font(11.5, .regular))
+                            .foregroundStyle(YYColor.t2)
+                        Text("如果希望收到回复")
+                            .font(YYUI.font(12.5, .semibold))
+                            .foregroundStyle(YYColor.t1)
+                    }
+                    VStack(alignment: .leading, spacing: YYUI.s(2)) {
+                        Text("匿名反馈无法在应用内回复。如需跟进处理结果，请联系：")
+                            .font(YYUI.font(11.5))
+                            .foregroundStyle(YYColor.t2)
+                        Text(verbatim: Feedback.supportEmail)
+                            .font(.system(size: YYUI.s(11.5), weight: .medium, design: .monospaced))
+                            .foregroundStyle(YYColor.t1)
+                            .textSelection(.enabled)
+                    }
+                    HStack(spacing: YYUI.s(8)) {
+                        Button {
+                            openMailClient(message: lastSentText)
+                        } label: {
+                            Text(lastSentText.isEmpty ? String(localized: "发邮件 ↗") : String(localized: "带刚才内容发邮件 ↗"))
+                                .font(YYUI.font(11.5, .medium))
+                                .foregroundStyle(YYColor.t1)
+                                .padding(.horizontal, YYUI.s(10))
+                                .frame(height: YYUI.s(28))
+                                .background(YYColor.bg, in: RoundedRectangle(cornerRadius: YYUI.s(8), style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: YYUI.s(8), style: .continuous).strokeBorder(YYColor.line, lineWidth: 0.5))
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            copySupportEmail(tag: "thanks")
+                        } label: {
+                            HStack(spacing: YYUI.s(4)) {
+                                Image(systemName: emailCopied ? "checkmark" : "doc.on.doc")
+                                    .font(YYUI.font(10.5, .medium))
+                                    .foregroundStyle(emailCopied ? YYColor.ok : YYColor.t2)
+                                Text(emailCopied ? String(localized: "已复制") : String(localized: "复制邮箱"))
+                                    .foregroundStyle(YYColor.t1)
+                            }
+                            .font(YYUI.font(11.5, .medium))
+                            .padding(.horizontal, YYUI.s(10))
+                            .frame(height: YYUI.s(28))
+                            .background(YYColor.bg, in: RoundedRectangle(cornerRadius: YYUI.s(8), style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: YYUI.s(8), style: .continuous).strokeBorder(YYColor.line, lineWidth: 0.5))
+                        }
+                        .buttonStyle(.plain)
+
+                        if !lastSentText.isEmpty {
+                            Button {
+                                copyFollowUpContent()
+                            } label: {
+                                Text(bothCopied ? String(localized: "已复制") : String(localized: "复制邮箱和正文"))
+                                    .font(YYUI.font(11.5))
+                                    .foregroundStyle(bothCopied ? YYColor.ok : YYColor.t2)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
                 }
-                .buttonStyle(.plain)
-            }
-            .font(YYUI.font(11.5))
-            HStack(spacing: YYUI.s(10)) {
-                Button("再写一条") {
-                    text = ""
-                    withInfo = true
-                    infoExpanded = false
-                    files = []
-                    notice = nil
-                    done = false
-                    focusEditor()
+                .padding(YYUI.s(13))
+                .frame(maxWidth: 370, alignment: .leading)
+                .background(YYColor.card, in: RoundedRectangle(cornerRadius: YYUI.s(14), style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: YYUI.s(14), style: .continuous).strokeBorder(YYColor.line, lineWidth: 0.5))
+                .padding(.top, YYUI.s(4))
+
+                if let notice {
+                    Text(notice)
+                        .font(YYUI.font(11.5))
+                        .foregroundStyle(YYColor.t2)
+                        .multilineTextAlignment(.center)
                 }
-                .buttonStyle(YYButtonStyle(kind: .plain))
-                Button("完成", action: close)
-                    .buttonStyle(YYButtonStyle(kind: .main))
-                    .keyboardShortcut(.defaultAction)
+
+                HStack(spacing: YYUI.s(10)) {
+                    Button("再写一条") {
+                        text = ""
+                        lastSentText = ""
+                        withInfo = true
+                        infoExpanded = false
+                        files = []
+                        notice = nil
+                        done = false
+                        focusEditor()
+                    }
+                    .buttonStyle(YYButtonStyle(kind: .plain))
+                    Button("完成", action: close)
+                        .buttonStyle(YYButtonStyle(kind: .main))
+                        .keyboardShortcut(.defaultAction)
+                }
+                .padding(.top, YYUI.s(6))
+                Spacer(minLength: YYUI.s(20))
             }
-            .padding(.top, YYUI.s(6))
-            Spacer(minLength: YYUI.s(32))
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, YYUI.s(20))
         }
-        .frame(maxWidth: .infinity)
-        .padding(.horizontal, YYUI.s(20))
+        .scrollBounceBehavior(.basedOnSize)
     }
 }
 

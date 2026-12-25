@@ -1070,60 +1070,6 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
                 } else if (thermalNotice != null) {
                     thermalNotice = null
                 }
-                // 分角色朗读: native multi-voice casting + full acting pass-through + 1ms Rust DSP polish.
-                if (lib != null && !isCustomScript) {
-                    val defaultNarratorId = runCatching { resolveVoiceForPlayback(language)?.id }.getOrNull().orEmpty()
-                    val castRendered = try {
-                        CastScriptWorker.renderSentence(
-                            core = core,
-                            dataDir = lib.dataDir,
-                            bookId = detail.summary.id,
-                            section = s.section,
-                            sentence = s.sentence,
-                            language = language,
-                            defaultNarratorId = defaultNarratorId,
-                        )
-                    } catch (e: kotlinx.coroutines.CancellationException) {
-                        throw e
-                    } catch (e: Throwable) {
-                        if (renderToken != token) return@launch
-                        failed(playbackErrorMessage(e), voiceId = defaultNarratorId.ifEmpty { null })
-                        return@launch
-                    }
-                    if (renderToken != token) return@launch
-                    if (castRendered != null) {
-                        val roleName = castRendered.roleName
-                        if (!roleName.isNullOrBlank()) speakerNames[s] = roleName else speakerNames.remove(s)
-                        if (castRendered.speech != null) {
-                            lastBufferMode = BufferMode.Standard
-                            if (!ttsTrackedForSession) {
-                                ttsTrackedForSession = true
-                                app.yuyue.analytics.AirTraffic.trackTtsStarted(
-                                    app.yuyue.analytics.AirTraffic.ttsEngineForVoiceId(defaultNarratorId.ifEmpty { null }),
-                                    "reader",
-                                )
-                            }
-                            if (!stepMode) {
-                                CastScriptWorker.prefetchAhead(
-                                    core = core,
-                                    dataDir = lib.dataDir,
-                                    bookId = detail.summary.id,
-                                    section = s.section,
-                                    fromSentence = s.sentence,
-                                    language = language,
-                                    defaultNarratorId = defaultNarratorId,
-                                )
-                            }
-                            nextToRender = after(s)
-                            schedule(Line(s, castRendered.speech))
-                            continue
-                        } else {
-                            // Skipped speech tag (轻剧化) or empty segment.
-                            nextToRender = after(s)
-                            continue
-                        }
-                    }
-                }
                 val voice = try {
                     resolveVoiceForPlayback(language)
                 } catch (e: kotlinx.coroutines.CancellationException) {

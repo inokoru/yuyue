@@ -127,11 +127,9 @@ struct MacSettings: View {
                 } jump: { item in
                     jumpToSetting(item)
                 }
-                .transition(.opacity)
                 .zIndex(20)
             }
         }
-        .animation(searchOpen ? YYMotion.standard : YYMotion.exit, value: searchOpen)
         // The title bar is see-through over the three columns; no toolbar, no title in it.
         .yyHideWindowToolbarChrome()
         .frame(minWidth: 860, idealWidth: 1020, maxWidth: .infinity, minHeight: 540, idealHeight: height, maxHeight: .infinity)
@@ -173,7 +171,7 @@ struct MacSettings: View {
             }
             try? await Task.sleep(for: .milliseconds(1600))
             guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.45)) {
+            withAnimation(YYMotion.layout) {
                 highlightedAnchor = nil
             }
         }
@@ -263,6 +261,7 @@ struct MacSettings: View {
             switch p {
             case .general: GeneralSettings(library: library)
             case .appearance: AppearanceSettings()
+            case .shortcuts: MacShortcutsSettings()
             case .reading: ReadingSettings(library: library)
             case .listening: ListeningPage(library: library)
             case .foreign: ForeignSettings(library: library)
@@ -301,15 +300,11 @@ struct MacSettings: View {
 
     private func openSearch() {
         searchInitialQuery = ""
-        withAnimation(YYMotion.standard) {
-            searchOpen = true
-        }
+        searchOpen = true
     }
 
     private func closeSearch() {
-        withAnimation(YYMotion.exit) {
-            searchOpen = false
-        }
+        searchOpen = false
         searchInitialQuery = ""
     }
 
@@ -336,6 +331,8 @@ struct MacSettings: View {
             SyncFocus.shared.selected = .s3
         case .syncGoogleDrive:
             if GoogleAuth.clientID != nil { SyncFocus.shared.selected = .googleDrive }
+        case .syncOneDrive:
+            if OneDriveAuth.clientID != nil { SyncFocus.shared.selected = .oneDrive }
         case .syncKosync:
             SyncFocus.shared.kosyncFocused = true
         case .notesObsidian:
@@ -366,7 +363,7 @@ struct MacSettings: View {
 #endif
 
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case general, appearance, reading, foreign, listening, companion, tools, sync, notes, storage, data, update
+    case general, appearance, shortcuts, reading, foreign, listening, companion, tools, sync, notes, storage, data, update
 
     var id: String { rawValue }
 
@@ -374,6 +371,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         switch self {
         case .general: String(localized: "通用")
         case .appearance: String(localized: "外观")
+        case .shortcuts: String(localized: "快捷键")
         case .reading: String(localized: "阅读")
         case .foreign: String(localized: "外文")
         case .listening: String(localized: "朗读")
@@ -390,7 +388,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     /// Whether the right column has anything for this page (a sample, a card); without, it isn't shown.
     var hasInspector: Bool {
         switch self {
-        case .general, .appearance, .update: false
+        case .general, .appearance, .shortcuts, .update: false
         default: true
         }
     }
@@ -400,6 +398,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         switch self {
         case .general: String(localized: "语言、启动行为与导入方式")
         case .appearance: String(localized: "应用界面的外观、字体与文字大小；书页纸色在「阅读」中设置")
+        case .shortcuts: String(localized: "自定义阅读、听书与窗口的键盘快捷键")
         case .reading: String(localized: "默认排版；单本书可在阅读页 Aa 中单独调整")
         case .foreign: String(localized: "查词、MDict 词典、难词注释与生词")
         case .listening: String(localized: "朗读、查词发音与播客音色")
@@ -413,10 +412,10 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         }
     }
 
-    /// The small grey line over a group of pages in the sidebar; 通用 and 外观 stand alone at the top.
+    /// The small grey line over a group of pages in the sidebar; 通用, 外观 and 快捷键 stand alone at the top.
     var group: String? {
         switch self {
-        case .general, .appearance: nil
+        case .general, .appearance, .shortcuts: nil
         case .reading, .foreign, .listening: String(localized: "阅读与朗读")
         case .companion, .tools, .sync, .notes: String(localized: "连接")
         case .storage, .data, .update: String(localized: "数据与关于")
@@ -428,6 +427,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         switch self {
         case .general: "slider.horizontal.3"
         case .appearance: "sun.max"
+        case .shortcuts: "keyboard"
         case .reading: "book"
         case .foreign: "character.book.closed"
         case .listening: "headphones"
@@ -502,6 +502,8 @@ private struct SettingsWindowKeys: NSViewRepresentable {
             monitor = nil
             guard window != nil else { return }
             monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                let recording = MainActor.assumeIsolated { ShortcutStore.shared.isRecording }
+                if recording { return event }
                 let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
                 // Arrow-key page stepping without needing `.focusable()` on the sidebar container.
                 let nonArrowMods = mods.subtracting([.numericPad, .function])
@@ -1078,9 +1080,9 @@ private struct GeneralSettings: View {
                         withAnimation(YYMotion.quick) { langMenuOpen = false }
                         pickLanguage(picked)
                     }
+                    .transition(YYMotion.popoverTransition(anchor: .topTrailing))
                     .padding(.top, triggerBottomBox.value + 6)
                     .padding(.trailing, 16)
-                    .transition(.opacity.combined(with: .scale(scale: 0.95, anchor: .topTrailing)))
                 }
             }
         }
@@ -1687,6 +1689,7 @@ private struct ReadingSettings: View {
     @AppStorage(ImmersivePrefs.progressKey) private var immersiveProgress = true
     @AppStorage(ImmersivePrefs.chapterMetaKey) private var hideChapterMeta = false
     @AppStorage(ImmersivePrefs.footerKey) private var hideFooter = false
+    @AppStorage(ImmersivePrefs.normalHairlineKey) private var showNormalHairline = false
     @AppStorage(MacReaderCapsulePrefs.pinnedKey) private var capsulePinned = false
     @AppStorage(ReaderFooterMode.storageKey) private var footerModeRaw = ReaderFooterMode.bookPage.rawValue
     @AppStorage(ChapterSummaryPrefs.showAtTopKey) private var showChapterSummaryAtTop = true
@@ -1963,6 +1966,24 @@ private struct ReadingSettings: View {
                 }
                 .settingsAnchor(.readingColorRules)
             }
+            SettingsHeading(String(localized: "书页显示"))
+            SettingsCard {
+                SettingsRow(String(localized: "显示章首读/听时长"), detail: String(localized: "在章节标题下方显示预计读、听分钟数")) {
+                    SettingsSwitch(isOn: Binding(
+                        get: { !hideChapterMeta },
+                        set: {
+                            hideChapterMeta = !$0
+                            NotificationCenter.default.post(name: .readerSettingsChanged, object: nil)
+                        }
+                    ))
+                }
+                SettingsRow(String(localized: "显示底部章节与页码"), detail: String(localized: "在页面底部显示章节标题与阅读进度")) {
+                    SettingsSwitch(isOn: Binding(get: { !hideFooter }, set: { hideFooter = !$0 }))
+                }
+                SettingsRow(String(localized: "显示底部进度细线"), detail: String(localized: "在页面底边显示一条极细进度线")) {
+                    SettingsSwitch(isOn: $showNormalHairline)
+                }
+            }
             SettingsHeading(String(localized: "沉浸阅读"))
             SettingsCard {
                 SettingsRow(String(localized: "进入与退出"), detail: String(localized: "全屏隐藏界面，指针移至底部唤出控制栏")) {
@@ -1972,23 +1993,11 @@ private struct ReadingSettings: View {
                 .settingsAnchor(.readingImmersiveShortcut)
                 SettingsRow(String(localized: "打开书籍时自动进入")) { SettingsSwitch(isOn: $immersiveAlways) }
                     .settingsAnchor(.readingImmersiveAlways)
-                SettingsRow(String(localized: "底部保留进度细线")) { SettingsSwitch(isOn: $immersiveLine) }
-                    .settingsAnchor(.readingImmersiveLine)
-                SettingsRow(String(localized: "隐藏每章读/听时间"), detail: String(localized: "隐藏章节标题下方的阅读与听书时长")) {
-                    SettingsSwitch(isOn: Binding(
-                        get: { hideChapterMeta },
-                        set: {
-                            hideChapterMeta = $0
-                            NotificationCenter.default.post(name: .readerSettingsChanged, object: nil)
-                        }
-                    ))
-                }
-                SettingsRow(String(localized: "隐藏底部进度"), detail: String(localized: "常规阅读时也隐藏底部的章节与页码栏")) {
-                    SettingsSwitch(isOn: $hideFooter)
-                }
-                SettingsRow(String(localized: "隐藏进度、页码和剩余时间"), detail: String(localized: "沉浸阅读时隐藏")) {
+                SettingsRow(String(localized: "沉浸时隐藏底部进度"), detail: String(localized: "沉浸阅读时隐藏底部页码与剩余时间")) {
                     SettingsSwitch(isOn: $immersiveProgress)
                 }
+                SettingsRow(String(localized: "沉浸时保留底部细线"), detail: String(localized: "沉浸阅读隐藏底部进度后保留极细进度线")) { SettingsSwitch(isOn: $immersiveLine) }
+                    .settingsAnchor(.readingImmersiveLine)
                 SettingsRow(String(localized: "隐藏划线与想法"), detail: String(localized: "退出沉浸后恢复显示")) { SettingsSwitch(isOn: $immersiveMarks) }
                     .settingsAnchor(.readingImmersiveMarks)
                 SettingsRow(String(localized: "隐藏书伴提示与难词注释")) { SettingsSwitch(isOn: $immersiveHints) }

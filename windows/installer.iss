@@ -187,8 +187,14 @@ Root: HKA; Subkey: "Software\Classes\.yuyue\OpenWithProgids"; ValueType: string;
 
 [Run]
 Filename: "{app}\Yuyue.exe"; Description: "{cm:LaunchApp}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\Yuyue.exe"; Flags: nowait postinstall skipifnotsilent; Check: WantsSilentRelaunch
 
 [Code]
+function WantsSilentRelaunch(): Boolean;
+begin
+  Result := ExpandConstant('{param:RELAUNCH|0}') = '1';
+end;
+
 function IsWebView2Installed(): Boolean;
 var
   Ver: String;

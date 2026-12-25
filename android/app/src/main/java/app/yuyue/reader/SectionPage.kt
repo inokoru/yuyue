@@ -669,7 +669,7 @@ class SectionPage(context: Context, private val core: YuyueCore, private val boo
             return java.lang.Long.toHexString(crc.value)
         }
 
-        private fun loadAppAsset(context: Context, name: String): ByteArray {
+        internal fun loadAppAsset(context: Context, name: String): ByteArray {
             appAssetCache[name]?.let { existing ->
                 appAssetVersionCache.putIfAbsent(name, assetFingerprint(existing))
                 return existing
@@ -680,7 +680,7 @@ class SectionPage(context: Context, private val core: YuyueCore, private val boo
             return chosen
         }
 
-        private fun appAssetVersion(context: Context, name: String): String? {
+        internal fun appAssetVersion(context: Context, name: String): String? {
             appAssetVersionCache[name]?.let { return it }
             runCatching { loadAppAsset(context, name) }
             return appAssetVersionCache[name]

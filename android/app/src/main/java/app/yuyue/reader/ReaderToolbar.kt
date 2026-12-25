@@ -751,14 +751,15 @@ fun ReaderToolbarSettingsPage(
         }
 
         // Subtle floating pill toast feedback
+        val reduceToast = YYMotion.isReduceMotion() || EInk.on
         AnimatedVisibility(
             visible = toastMsg != null,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = if (inModal) 20.dp else LocalTabBarHeight.current + 12.dp)
                 .padding(horizontal = 20.dp),
-            enter = fadeIn(YYMotion.quick()) + slideInVertically(YYMotion.quick()) { it / 2 },
-            exit = fadeOut(YYMotion.quick()) + slideOutVertically(YYMotion.quick()) { it / 2 },
+            enter = YYMotion.toastIn(reduceToast),
+            exit = YYMotion.toastOut(reduceToast),
         ) {
             toastMsg?.let { msg ->
                 Text(

@@ -51,11 +51,17 @@ struct MacUpdateDialog: View {
                     .frame(maxHeight: 360)
                     .padding(.top, 14)
             }
-            UpdateButton(title: String(localized: "下载并安装"), kind: .main, wide: true) { center.install() }
+            UpdateButton(
+                title: center.isStaged ? String(localized: "现在重启") : String(localized: "下载并安装"),
+                kind: .main,
+                wide: true
+            ) { center.install() }
                 .padding(.top, 14)
             HStack { Spacer(); UpdateButton(title: String(localized: "稍后提醒")) { center.remindLater() }; UpdateButton(title: String(localized: "跳过此版本")) { center.skip() }; Spacer() }
                 .padding(.top, 8)
-            Text("下载并校验签名后将自动更新并重启语阅。正在进行的朗读会暂时中断，阅读进度不会丢失。")
+            Text(center.isStaged
+                ? String(localized: "安装包已在后台备好，重启即可应用；不立即重启也会在退出语阅时自动更新。")
+                : String(localized: "下载并校验签名后将自动更新并重启语阅。正在进行的朗读会暂时中断，阅读进度不会丢失。"))
                 .font(YYUI.font(11.5)).foregroundStyle(YYColor.t3).padding(.top, 10)
         }
     }
@@ -143,7 +149,7 @@ struct MacUpdateSettings: View {
     @State private var hoverSkip = false
     /// A click on the signature or the line under it writes the signature out.
     @State private var signRun = 0
-    @State private var releases: [Release] = Self.bundledReleases
+    @State private var releases: [StructuredRelease] = BundledChangelog.load()
 
     private static let author = URL(string: "https://github.com/nowtin")!
     private static let source = URL(string: "https://github.com/inokoru/yuyue")!
@@ -286,20 +292,6 @@ struct MacUpdateSettings: View {
         VStack(alignment: .leading, spacing: 12) {
             if let offer = center.offer, center.phase == .release {
                 offerCard(offer)
-            } else if center.phase == .skipped {
-                AboutCard {
-                    AboutRow(String(localized: "已跳过 \(center.offer?.display ?? "")"),
-                             detail: String(localized: "有新版本时仍会提醒")) {
-                        Button("查看此版本") { center.lookAnyway() }
-                    }
-                }
-            } else if center.phase == .later {
-                AboutCard {
-                    AboutRow(String(localized: "\(center.offer?.display ?? "") · 稍后提醒"),
-                             detail: String(localized: "\(center.remindUntil.map(UpdateWhen.monthDay) ?? "") 之前不显示红点")) {
-                        Button("现在查看") { center.lookAnyway() }
-                    }
-                }
             }
 
             AboutCard {
@@ -415,7 +407,11 @@ struct MacUpdateSettings: View {
                 }
             }
             Spacer(minLength: 10)
-            if center.phase != .release {
+            if center.phase == .later || center.phase == .skipped, center.offer != nil {
+                AboutPillButton(title: String(localized: "查看更新")) {
+                    center.lookAnyway()
+                }
+            } else if center.phase != .release {
                 AboutPillButton(title: checkButtonTitle) {
                     Task { await center.check(manual: true) }
                 }
@@ -436,6 +432,15 @@ struct MacUpdateSettings: View {
             Text("无法检查更新，请检查网络连接后重试。")
                 .font(.yy(size: 12))
                 .foregroundStyle(YYColor.danger)
+        } else if center.phase == .later, let ver = center.offer?.display {
+            Text(center.remindUntil.map { String(localized: "已延后提醒 \(ver)（\(UpdateWhen.monthDay($0)) 后）") }
+                 ?? String(localized: "已延后提醒 \(ver)"))
+                .font(.yy(size: 12))
+                .foregroundStyle(YYColor.t3)
+        } else if center.phase == .skipped, let ver = center.offer?.display {
+            Text("已跳过 \(ver)")
+                .font(.yy(size: 12))
+                .foregroundStyle(YYColor.t3)
         } else if center.lastWasCurrent, center.lastSuccess != nil {
             Text(center.checkedLine())
                 .font(.yy(size: 12, weight: .medium))
@@ -461,10 +466,10 @@ struct MacUpdateSettings: View {
 
     private var changelogSummary: String {
         guard let latest = releases.first else { return UpdateCenter.current }
-        let items = Self.notes(for: latest)
-        if !latest.date.isEmpty, !items.isEmpty {
+        let count = latest.sections.reduce(0) { $0 + $1.items.count }
+        if !latest.date.isEmpty, count > 0 {
             let day = latest.date.replacingOccurrences(of: "-", with: ".")
-            return "\(day) · " + String(localized: "\(items.count) 项")
+            return "\(day) · " + String(localized: "\(count) 项")
         }
         return latest.version
     }
@@ -480,7 +485,7 @@ struct MacUpdateSettings: View {
                     .font(YYUI.serif(18, .semibold))
                     .monospacedDigit()
                     .foregroundStyle(UpdatePaper.ink)
-                Text("可以安装")
+                Text(center.isStaged ? String(localized: "已备好") : String(localized: "可以安装"))
                     .font(.yy(size: 11, weight: .semibold))
                     .foregroundStyle(YYColor.ok)
                     .padding(.horizontal, 8)
@@ -526,7 +531,10 @@ struct MacUpdateSettings: View {
             .padding(.top, 7)
             .padding(.bottom, 10)
             HStack(spacing: 8) {
-                AboutPillButton(title: String(localized: "下载并安装"), primary: true) {
+                AboutPillButton(
+                    title: center.isStaged ? String(localized: "现在重启") : String(localized: "下载并安装"),
+                    primary: true
+                ) {
                     center.install()
                 }
                 AboutPillButton(title: String(localized: "稍后提醒")) {
@@ -562,7 +570,7 @@ struct MacUpdateSettings: View {
         case .feedback:
             FeedbackForm { activeSheet = nil }
                 .frame(width: 500)
-                .frame(minHeight: 520, idealHeight: 532)
+                .frame(minHeight: 592, idealHeight: 608)
                 .buttonStyle(.automatic)
                 .paperWindow()
         case .privacy:
@@ -578,23 +586,6 @@ struct MacUpdateSettings: View {
                 LicencesSheetContent(tint: tint, noticeURL: Self.noticeURL)
             }
         }
-    }
-
-    fileprivate static let bundledReleases: [Release] = loadBundledReleases()
-
-    fileprivate static func loadBundledReleases() -> [Release] {
-        guard let url = Bundle.main.url(forResource: "CHANGELOG", withExtension: "md"),
-              let text = try? String(contentsOf: url, encoding: .utf8) else {
-            return []
-        }
-        return parseChangelog(text: text)
-    }
-
-    fileprivate static func notes(for release: Release) -> [String] {
-        let isEn = AppLanguage.running == .en
-        let primary = isEn ? release.notesEn : release.notesZh
-        let fallback = isEn ? release.notesZh : release.notesEn
-        return primary.isEmpty ? fallback : primary
     }
 }
 
@@ -923,7 +914,7 @@ private struct AboutPaperSheet<Content: View>: View {
 }
 
 private struct ChangelogSheetContent: View {
-    let releases: [Release]
+    let releases: [StructuredRelease]
     let offer: UpdateOffer?
     let tint: YYTint
     let releasesURL: URL
@@ -960,7 +951,6 @@ private struct ChangelogSheetContent: View {
         }
         ForEach(Array(releases.enumerated()), id: \.offset) { index, release in
             let edition = releases.count - index
-            let items = MacUpdateSettings.notes(for: release)
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text("第 \(edition) 版")
@@ -979,18 +969,33 @@ private struct ChangelogSheetContent: View {
                         Text(day).font(.yy(size: 11.5)).monospacedDigit().foregroundStyle(YYColor.t3)
                     }
                 }
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(Array(items.enumerated()), id: \.offset) { _, item in
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Circle()
-                                .fill(YYColor.t3.opacity(0.65))
-                                .frame(width: 4, height: 4)
-                                .alignmentGuide(.firstTextBaseline) { $0.height }
-                            Text(item)
-                                .font(.yy(size: 12.5))
-                                .lineSpacing(3)
-                                .foregroundStyle(UpdatePaper.ink)
-                                .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 10) {
+                    if !release.lead.isEmpty {
+                        Text(verbatim: release.lead)
+                            .font(.yy(size: 12.5))
+                            .lineSpacing(3.5)
+                            .foregroundStyle(UpdatePaper.ink2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    ForEach(Array(release.sections.enumerated()), id: \.offset) { _, section in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(verbatim: section.title)
+                                .font(.yy(size: 11, weight: .semibold))
+                                .foregroundStyle(YYColor.t3)
+                                .padding(.top, 2)
+                            ForEach(Array(section.items.enumerated()), id: \.offset) { _, item in
+                                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                    Circle()
+                                        .fill(YYColor.t3.opacity(0.65))
+                                        .frame(width: 4, height: 4)
+                                        .alignmentGuide(.firstTextBaseline) { $0.height }
+                                    structuredItemText(item, isEn: isEn)
+                                        .font(.yy(size: 12.5))
+                                        .lineSpacing(3)
+                                        .foregroundStyle(UpdatePaper.ink)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
                         }
                     }
                 }
@@ -1008,6 +1013,17 @@ private struct ChangelogSheetContent: View {
             Spacer()
         }
         .padding(.top, 4)
+    }
+
+    private func structuredItemText(_ item: ChangelogItem, isEn: Bool) -> Text {
+        guard !item.label.isEmpty else { return Text(verbatim: item.body) }
+        let sep = isEn ? ": " : "："
+        let plat: Text = if let p = item.platform, !p.isEmpty {
+            Text(verbatim: isEn ? " (\(p))" : "（\(p)）").foregroundStyle(UpdatePaper.ink2)
+        } else {
+            Text(verbatim: "")
+        }
+        return Text(verbatim: item.label).fontWeight(.semibold) + plat + Text(verbatim: "\(sep)\(item.body)")
     }
 
     private func badge(_ text: String) -> some View {

@@ -42,18 +42,11 @@ android/keystore.properties
 # Release files
 /dist/
 
-# Local models, voice auditions, and internal tooling (kept local, excluded from open-source repo)
+# Local models and internal tooling (kept local, excluded from open-source repo)
 /models/
-/voice-audition/
 /.agents/
 /.claude/
 /skills-lock.json
-/docs/test/
-/scripts/voice-lab/audition.py
-/scripts/align-bench/
-/scripts/actor-server/
-/scripts/sound-lab/
-/scripts/drama-gold/
 /fixtures/books/
 
 # Windows

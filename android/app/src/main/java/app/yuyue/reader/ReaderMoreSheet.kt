@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -169,14 +170,38 @@ fun ReaderMoreSheet(
                 .padding(bottom = 18.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            if (timerOpen) {
+        val subpageDepth = when {
+            languageSubpageOpen -> 2
+            timerOpen || engineSubpageOpen -> 1
+            else -> 0
+        }
+        val subpageKey = when {
+            timerOpen -> "timer"
+            languageSubpageOpen -> "lang"
+            engineSubpageOpen -> "engine"
+            else -> "root"
+        }
+        val reduceSheet = YYMotion.isReduceMotion() || eink
+        androidx.compose.animation.AnimatedContent(
+            targetState = subpageKey to subpageDepth,
+            transitionSpec = {
+                (YYMotion.push(targetState.second > initialState.second, reduceSheet)) using
+                    androidx.compose.animation.SizeTransform(clip = false)
+            },
+            label = "readerMoreSubpage",
+        ) { (activeSubpage, _) ->
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+            if (activeSubpage == "timer") {
                 ReaderTimerSubpage(
                     model = model,
                     initialTab = ReaderTimerTab.Rest,
                     backTitle = t("更多"),
                     onBack = { timerOpen = false },
                 )
-            } else if (languageSubpageOpen) {
+            } else if (activeSubpage == "lang") {
                 ReaderTranslateLanguageSubpage(
                     model = model,
                     selectedEngine = selectedEngine,
@@ -191,7 +216,7 @@ fun ReaderMoreSheet(
                     ink2 = ink2,
                     eink = eink,
                 )
-            } else if (engineSubpageOpen) {
+            } else if (activeSubpage == "engine") {
                 ReaderTranslateEngineSubpage(
                     model = model,
                     selectedEngine = selectedEngine,
@@ -382,6 +407,9 @@ fun ReaderMoreSheet(
                         items.forEach { (label, icon, wantDark) ->
                             val selected = isDark == wantDark
                             val shape = RoundedCornerShape(14.dp)
+                            val itemBg by animateColorAsState(if (selected) cardBg else recessedBg, YYMotion.quick(), label = "polarityBg")
+                            val itemBorder by animateColorAsState(if (selected) borderColor else Color.Transparent, YYMotion.quick(), label = "polarityBdr")
+                            val itemInk by animateColorAsState(if (selected) ink else ink2, YYMotion.quick(), label = "polarityInk")
                             Row(
                                 modifier = Modifier
                                     .weight(1f)
@@ -391,8 +419,8 @@ fun ReaderMoreSheet(
                                         else Modifier
                                     )
                                     .clip(shape)
-                                    .background(if (selected) cardBg else recessedBg)
-                                    .border(0.5.dp, if (selected) borderColor else Color.Transparent, shape)
+                                    .background(itemBg)
+                                    .border(0.5.dp, itemBorder, shape)
                                     .semantics { this.selected = selected }
                                     .pressable(scale = 0.96f, label = label) {
                                         if (isDark != wantDark) {
@@ -405,14 +433,14 @@ fun ReaderMoreSheet(
                                 Icon(
                                     icon,
                                     contentDescription = null,
-                                    tint = if (selected) ink else ink2,
+                                    tint = itemInk,
                                     modifier = Modifier.size(16.dp),
                                 )
                                 Text(
                                     label,
                                     fontSize = 12.5.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = if (selected) ink else ink2,
+                                    color = itemInk,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -733,41 +761,64 @@ fun ReaderMoreSheet(
                             color = ink2,
                             modifier = Modifier.padding(start = 4.dp),
                         )
-                        Row(
+                        val modes = listOf(
+                            TranslateMode.OFF to t("原文"),
+                            TranslateMode.BILINGUAL to t("对照"),
+                            TranslateMode.ONLY to t("仅译文"),
+                        )
+                        val activeModeIdx = modes.indexOfFirst { it.first == model.translateMode }.coerceAtLeast(0)
+                        val modePos by androidx.compose.animation.core.animateFloatAsState(
+                            targetValue = activeModeIdx.toFloat(),
+                            animationSpec = if (YYMotion.isReduceMotion() || eink) androidx.compose.animation.core.snap() else YYMotion.tactileSpring(),
+                            label = "translateModePos",
+                        )
+                        val segShape = RoundedCornerShape(8.dp)
+                        androidx.compose.foundation.layout.BoxWithConstraints(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(34.dp)
                                 .clip(RoundedCornerShape(11.dp))
                                 .background(insetBg)
                                 .padding(3.dp),
-                            horizontalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
-                            val modes = listOf(
-                                TranslateMode.OFF to t("原文"),
-                                TranslateMode.BILINGUAL to t("对照"),
-                                TranslateMode.ONLY to t("仅译文"),
+                            val slotW = (maxWidth - 6.dp) / 3f
+                            val density = androidx.compose.ui.platform.LocalDensity.current
+                            Box(
+                                modifier = Modifier
+                                    .width(slotW)
+                                    .fillMaxHeight()
+                                    .offset {
+                                        val stepPx = with(density) { (slotW + 3.dp).toPx() }
+                                        androidx.compose.ui.unit.IntOffset((modePos * stepPx).roundToInt(), 0)
+                                    }
+                                    .then(if (!eink) Modifier.shadow(1.5.dp, segShape) else Modifier)
+                                    .clip(segShape)
+                                    .background(cardBg),
                             )
-                            for ((mode, label) in modes) {
-                                val on = model.translateMode == mode
-                                val segShape = RoundedCornerShape(8.dp)
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight()
-                                        .then(if (on && !eink) Modifier.shadow(1.5.dp, segShape) else Modifier)
-                                        .clip(segShape)
-                                        .background(if (on) cardBg else Color.Transparent)
-                                        .clickable { model.setTranslateMode(mode) },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        label,
-                                        fontSize = 12.sp,
-                                        fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
-                                        color = if (on) ink else ink2,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
+                            Row(
+                                modifier = Modifier.fillMaxSize(),
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                for ((mode, label) in modes) {
+                                    val on = model.translateMode == mode
+                                    val segInk by animateColorAsState(if (on) ink else ink2, YYMotion.quick(), label = "trModeInk")
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                            .clip(segShape)
+                                            .clickable { model.setTranslateMode(mode) },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            label,
+                                            fontSize = 12.sp,
+                                            fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
+                                            color = segInk,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1012,6 +1063,8 @@ fun ReaderMoreSheet(
                 )
             }
             }
+            }
+        }
         }
     }
 }
@@ -1389,8 +1442,15 @@ private fun MoreMiniSwitch(
     onKnob: Color,
     offTrack: Color,
 ) {
+    val reduce = YYMotion.isReduceMotion() || EInk.on
     val track by animateColorAsState(if (checked) onTrack else offTrack, YYMotion.quick(), label = "miniTrack")
-    val knobOffset by animateDpAsState(if (checked) 14.dp else 0.dp, YYMotion.quick(), label = "miniKnob")
+    val knobProgress by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (checked) 1f else 0f,
+        animationSpec = if (reduce) androidx.compose.animation.core.snap() else YYMotion.tactileSpring(),
+        label = "miniKnob",
+    )
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val travelPx = with(density) { 14.dp.toPx() }
     Box(
         modifier = Modifier
             .size(width = 34.dp, height = 20.dp)
@@ -1401,7 +1461,7 @@ private fun MoreMiniSwitch(
     ) {
         Box(
             modifier = Modifier
-                .offset(x = knobOffset)
+                .offset { androidx.compose.ui.unit.IntOffset((knobProgress * travelPx).roundToInt(), 0) }
                 .size(16.dp)
                 .shadow(1.dp, CircleShape)
                 .clip(CircleShape)

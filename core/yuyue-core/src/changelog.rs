@@ -178,6 +178,231 @@ pub fn parse_update(json: String) -> Result<UpdateInfo> {
     Ok(u)
 }
 
+/// Section category inside a structured single-language changelog (`changelog/{zh-Hans,zh-Hant,en}.md`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+pub enum ChangelogSectionKind {
+    Breaking,
+    Features,
+    Improvements,
+    Fixes,
+    Upgrading,
+    Other,
+}
+
+/// One bullet item inside a structured changelog section: `**Label** (Platform): Body`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct ChangelogItem {
+    pub label: String,
+    pub platform: Option<String>,
+    pub body: String,
+}
+
+/// A grouped section (e.g. `新功能` / `体验优化` / `修复`) within one release.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct ChangelogSection {
+    pub kind: ChangelogSectionKind,
+    pub title: String,
+    pub items: Vec<ChangelogItem>,
+}
+
+/// One release parsed from a structured single-language changelog file (`changelog/<lang>.md`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct StructuredRelease {
+    pub version: String,
+    pub date: String,
+    pub lead: String,
+    pub sections: Vec<ChangelogSection>,
+}
+
+fn classify_section(title: &str) -> ChangelogSectionKind {
+    match title.trim() {
+        "破坏性变更" | "破壞性變更" | "Breaking Changes" => ChangelogSectionKind::Breaking,
+        "新功能" | "What's New" | "Features" => ChangelogSectionKind::Features,
+        "体验优化" | "體驗優化" | "體驗最佳化" | "Improvements" => ChangelogSectionKind::Improvements,
+        "修复" | "修復" | "Fixes" => ChangelogSectionKind::Fixes,
+        "升级提示" | "升級提示" | "Upgrading" => ChangelogSectionKind::Upgrading,
+        _ => ChangelogSectionKind::Other,
+    }
+}
+
+fn strip_inline_md(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let bytes = input.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        // Markdown link: [label](url) -> label
+        if bytes[i] == b'['
+            && let Some(close_br) = input[i + 1..].find(']')
+        {
+            let label_end = i + 1 + close_br;
+            if bytes.get(label_end + 1) == Some(&b'(')
+                && let Some(close_paren) = input[label_end + 2..].find(')')
+            {
+                out.push_str(&input[i + 1..label_end]);
+                i = label_end + 2 + close_paren + 1;
+                continue;
+            }
+        }
+        // Bold: **text** -> text
+        if bytes.get(i..i + 2) == Some(b"**")
+            && let Some(close_bold) = input[i + 2..].find("**")
+        {
+            out.push_str(&input[i + 2..i + 2 + close_bold]);
+            i = i + 2 + close_bold + 2;
+            continue;
+        }
+        // Inline code: `text` -> text
+        if bytes[i] == b'`'
+            && let Some(close_tick) = input[i + 1..].find('`')
+        {
+            out.push_str(&input[i + 1..i + 1 + close_tick]);
+            i = i + 1 + close_tick + 1;
+            continue;
+        }
+        if let Some(ch) = input[i..].chars().next() {
+            out.push(ch);
+            i += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    out.trim().to_string()
+}
+
+fn parse_structured_heading(head: &str) -> Option<(String, String)> {
+    let trimmed = head.trim();
+    let (ver_part, date_part) = if let Some(rest) = trimmed.strip_prefix('[') {
+        let close_br = rest.find(']')?;
+        let ver = rest[..close_br].trim();
+        let after_br = &rest[close_br + 1..];
+        let after_link = if let Some(link_rest) = after_br.strip_prefix('(') {
+            let close_paren = link_rest.find(')')?;
+            &link_rest[close_paren + 1..]
+        } else {
+            after_br
+        };
+        let cut = [" - ", " · ", " — "]
+            .iter()
+            .filter_map(|sep| after_link.find(sep).map(|idx| (idx, sep.len())))
+            .min();
+        let date = match cut {
+            Some((idx, len)) => after_link[idx + len..].trim(),
+            None => "",
+        };
+        (ver, date)
+    } else {
+        let cut = [" - ", " · ", " — "]
+            .iter()
+            .filter_map(|sep| trimmed.find(sep).map(|idx| (idx, sep.len())))
+            .min();
+        match cut {
+            Some((idx, len)) => (&trimmed[..idx], trimmed[idx + len..].trim()),
+            None => (trimmed, ""),
+        }
+    };
+    let version = ver_part.trim().trim_start_matches('v').to_string();
+    if version.is_empty() {
+        return None;
+    }
+    Some((version, date_part.to_string()))
+}
+
+fn parse_structured_item(raw: &str) -> ChangelogItem {
+    let trimmed = raw.trim();
+    if let Some(rest) = trimmed.strip_prefix("**")
+        && let Some(end_bold) = rest.find("**")
+    {
+        let label = rest[..end_bold].trim().to_string();
+        let after = &rest[end_bold + 2..];
+        // Optional platform badge: `（iOS / Android）` or ` (iOS / Android)`
+        let (platform, after_plat) = if let Some(p_rest) = after.strip_prefix('（') {
+            if let Some(p_end) = p_rest.find('）') {
+                (Some(p_rest[..p_end].trim().to_string()), &p_rest[p_end + '）'.len_utf8()..])
+            } else {
+                (None, after)
+            }
+        } else if let Some(p_rest) = after.strip_prefix(" (") {
+            if let Some(p_end) = p_rest.find(')') {
+                (Some(p_rest[..p_end].trim().to_string()), &p_rest[p_end + 1..])
+            } else {
+                (None, after)
+            }
+        } else {
+            (None, after)
+        };
+        let body_raw = after_plat
+            .strip_prefix('：')
+            .or_else(|| after_plat.strip_prefix(':'))
+            .map(str::trim);
+        if let Some(body) = body_raw {
+            return ChangelogItem { label, platform, body: strip_inline_md(body) };
+        }
+    }
+    ChangelogItem { label: String::new(), platform: None, body: strip_inline_md(trimmed) }
+}
+
+/// Parses a structured single-language changelog (`changelog/{zh-Hans,zh-Hant,en}.md`), newest first.
+#[uniffi::export]
+pub fn parse_structured_changelog(text: String) -> Vec<StructuredRelease> {
+    let mut out: Vec<StructuredRelease> = Vec::new();
+    let mut raw_items: Vec<Vec<Vec<String>>> = Vec::new();
+    let mut in_sections = false;
+
+    for raw in text.lines() {
+        let line = raw.trim_end();
+        if line.starts_with("# ") {
+            continue;
+        }
+        if let Some(head) = line.strip_prefix("## ") {
+            if let Some((version, date)) = parse_structured_heading(head) {
+                out.push(StructuredRelease { version, date, ..Default::default() });
+                raw_items.push(Vec::new());
+                in_sections = false;
+            }
+            continue;
+        }
+        let Some(rel) = out.last_mut() else { continue };
+        let Some(rel_raw) = raw_items.last_mut() else { continue };
+
+        if let Some(sec_head) = line.strip_prefix("### ") {
+            let title = sec_head.trim().to_string();
+            let kind = classify_section(&title);
+            rel.sections.push(ChangelogSection { kind, title, items: Vec::new() });
+            rel_raw.push(Vec::new());
+            in_sections = true;
+            continue;
+        }
+
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+
+        if !in_sections {
+            if !rel.lead.is_empty() {
+                rel.lead.push(' ');
+            }
+            rel.lead.push_str(&strip_inline_md(trimmed));
+        } else if let Some(sec_items) = rel_raw.last_mut() {
+            if let Some(bullet) = line.trim_start().strip_prefix("- ").filter(|_| !line.starts_with("  ")) {
+                sec_items.push(bullet.trim().to_string());
+            } else if let Some(last) = sec_items.last_mut() {
+                if !last.ends_with(' ') && trimmed.is_ascii() {
+                    last.push(' ');
+                }
+                last.push_str(trimmed);
+            }
+        }
+    }
+
+    for (rel, rel_raw) in out.iter_mut().zip(raw_items.into_iter()) {
+        for (sec, items) in rel.sections.iter_mut().zip(rel_raw.into_iter()) {
+            sec.items = items.into_iter().map(|raw| parse_structured_item(&raw)).collect();
+        }
+    }
+    out
+}
+
 /// The newest version's notes as a `Release`, for a list that also holds the changelog's.
 #[uniffi::export]
 pub fn update_release(u: UpdateInfo) -> Release {
@@ -216,6 +441,68 @@ mod tests {
         assert_eq!(r[2].version, "0.1.0");
         assert_eq!(r[1].notes(false), ["只有中文。"]);
         assert_eq!(r[2].notes(true), ["Only English."]);
+    }
+
+    #[test]
+    fn parses_structured_changelog_across_languages() {
+        let zh = "\
+# 更新日志（简体中文）
+
+## [0.3.1](https://github.com/inokoru/yuyue/compare/v0.3.0...v0.3.1) - 2026-12-19
+
+0.3.1 重点加速了全端翻页。
+
+### 新功能
+
+- **精细间距**：支持行距微调（`排版`）。
+
+### 修复
+
+- **墨水屏残影**（Android）：修复半屏残影。
+
+## 0.1.0 - 2026-11-23
+
+首个版本。
+
+### 新功能
+
+- **本地书库**：支持 EPUB。
+";
+        let releases = parse_structured_changelog(zh.into());
+        assert_eq!(releases.len(), 2);
+        assert_eq!((releases[0].version.as_str(), releases[0].date.as_str()), ("0.3.1", "2026-12-19"));
+        assert_eq!(releases[0].lead, "0.3.1 重点加速了全端翻页。");
+        assert_eq!(releases[0].sections.len(), 2);
+        assert_eq!(releases[0].sections[0].kind, ChangelogSectionKind::Features);
+        assert_eq!(releases[0].sections[0].items[0], ChangelogItem {
+            label: "精细间距".into(),
+            platform: None,
+            body: "支持行距微调（排版）。".into(),
+        });
+        assert_eq!(releases[0].sections[1].kind, ChangelogSectionKind::Fixes);
+        assert_eq!(releases[0].sections[1].items[0], ChangelogItem {
+            label: "墨水屏残影".into(),
+            platform: Some("Android".into()),
+            body: "修复半屏残影。".into(),
+        });
+        assert_eq!(releases[1].version, "0.1.0");
+
+        let en = "\
+## [0.3.2] - 2026-12-25
+
+Faster reading with cleaner controls.
+
+### Fixes
+
+- **Accidental immersive trigger** (iOS / Android): Removed edge double-tap (`0.12`).
+";
+        let en_rel = parse_structured_changelog(en.into());
+        assert_eq!(en_rel.len(), 1);
+        assert_eq!(en_rel[0].sections[0].items[0], ChangelogItem {
+            label: "Accidental immersive trigger".into(),
+            platform: Some("iOS / Android".into()),
+            body: "Removed edge double-tap (0.12).".into(),
+        });
     }
 
     #[test]

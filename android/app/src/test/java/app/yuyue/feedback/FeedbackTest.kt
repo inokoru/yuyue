@@ -161,6 +161,29 @@ class FeedbackTest {
         assertEquals("图片格式不支持", capturedError?.message)
     }
 
+    @Test
+    fun buildMailtoUriAndClipboardFollowUpPreserveContentAndClipSafely() {
+        val uri = Feedback.buildMailtoUri(
+            subject = "语阅反馈",
+            message = "  书页翻不动  ",
+            deviceSummary = "0.3.1 · Android 15",
+        )
+        assertTrue(uri.startsWith("mailto:${Feedback.SUPPORT_EMAIL}?"))
+        assertTrue(uri.contains("subject="))
+        assertTrue(uri.contains("body="))
+        assertFalse("Spaces must use %20, not +", uri.contains("+"))
+
+        val bare = Feedback.buildMailtoUri(subject = "", message = "   ", deviceSummary = null)
+        assertEquals("mailto:${Feedback.SUPPORT_EMAIL}", bare)
+
+        assertEquals(Feedback.SUPPORT_EMAIL, Feedback.clipboardFollowUpText("  "))
+        assertEquals("${Feedback.SUPPORT_EMAIL}\n\n请帮我看看", Feedback.clipboardFollowUpText("  请帮我看看  "))
+
+        val longText = "😀".repeat(Feedback.MAIL_BODY_MAX + 50)
+        val clipped = Feedback.clipboardFollowUpText(longText)
+        assertEquals(Feedback.SUPPORT_EMAIL + "\n\n" + "😀".repeat(Feedback.MAIL_BODY_MAX), clipped)
+    }
+
     private data class CapturedRequest(
         val requestLine: String,
         val headers: Map<String, String>,

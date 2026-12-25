@@ -479,11 +479,25 @@ export function clearTarget(): void {
   targetY = null;
 }
 
+const reducedMotionMedia =
+  typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    ? window.matchMedia('(prefers-reduced-motion: reduce)')
+    : null;
+
+function motionReduced(): boolean {
+  const root = document.documentElement;
+  return (
+    root.getAttribute('data-yy-motion') === 'reduced' ||
+    root.getAttribute('data-yy-eink') === '1' ||
+    !!(reducedMotionMedia && reducedMotionMedia.matches)
+  );
+}
+
 // In native paging the platform scroll view animates page turns; script must never do it.
-const smooth = (animated: boolean): boolean => animated && paging() === 'snap' && smoothOK;
+const smooth = (animated: boolean): boolean => animated && paging() === 'snap' && smoothOK && !motionReduced();
 
 function scrollTo(x: number, y: number, animated: boolean): void {
-  if (smooth(animated)) window.scrollTo({ left: x, top: y, behavior: 'smooth' });
+  if (smooth(animated)) window.scrollTo({ left: x, top: y, behavior: 'smooth' }); // motion-check: ignore (gated by motionReduced + e-ink)
   else window.scrollTo(x, y);
 }
 

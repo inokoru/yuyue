@@ -11,6 +11,7 @@ struct PhoneImmersiveSheet: View {
     @AppStorage(ImmersivePrefs.lineKey) private var line = true
     @AppStorage(ImmersivePrefs.chapterMetaKey) private var chapterMeta = false
     @AppStorage(ImmersivePrefs.footerKey) private var hideFooter = false
+    @AppStorage(ImmersivePrefs.normalHairlineKey) private var showNormalHairline = false
     @AppStorage(ImmersivePrefs.quietKey) private var quiet = true
     @AppStorage(ImmersivePrefs.hintsKey) private var hints = true
     @AppStorage(ImmersivePrefs.stillKey) private var still = true
@@ -32,17 +33,14 @@ struct PhoneImmersiveSheet: View {
                         }
                     }, label: String(localized: "沉浸阅读"))
                 }
-                Text(model == nil ? String(localized: "打开书籍时自动进入沉浸阅读，以下项目将默认隐藏或关闭，也可逐项保留。") : String(localized: "开启后全屏隐藏界面要素，以下项目将默认隐藏或关闭，也可逐项保留。"))
+                Text(model == nil ? String(localized: "打开书籍时自动进入沉浸阅读，自动隐藏顶部状态栏与底部栏。") : String(localized: "开启后全屏隐藏顶部状态栏与界面元素，可按需调整以下沉浸项。"))
                     .font(YYUI.font(10)).lineSpacing(YYUI.s(3)).foregroundStyle(YYColor.t3)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, YYUI.s(6))
                     .padding(.bottom, YYUI.s(12))
                 YYGroup {
-                    row(String(localized: "隐藏状态栏、时间和电量"), $status)
-                    row(String(localized: "隐藏进度、页码和剩余时间"), $progress)
-                    row(String(localized: "底部保留进度细线"), $line)
-                    row(String(localized: "隐藏每章读/听时间"), $chapterMeta)
-                    row(String(localized: "隐藏底部进度"), $hideFooter)
+                    row(String(localized: "沉浸时隐藏底部进度"), $progress)
+                    row(String(localized: "沉浸时保留底部细线"), $line)
                     row(String(localized: "专注模式联动"), $quiet)
                     row(String(localized: "隐藏书伴提示与难词注释"), $hints)
                     row(String(localized: "关闭翻页动画"), $still)
@@ -52,7 +50,27 @@ struct PhoneImmersiveSheet: View {
                     YYNote(String(localized: "iOS 暂不支持应用自动开启勿扰；请在系统「设置 › 专注模式」中添加「阅读」，阅读前从控制中心开启。"))
                         .transition(.opacity)
                 }
-                Text("双击屏幕边缘进出，轻点中央临时唤出控制栏")
+                Text("书页显示（常规阅读）")
+                    .font(YYUI.font(11, .semibold))
+                    .foregroundStyle(YYColor.t2)
+                    .padding(.top, YYUI.s(14))
+                    .padding(.bottom, YYUI.s(6))
+                YYGroup {
+                    row(
+                        String(localized: "显示顶部状态栏"),
+                        Binding(get: { !status }, set: { status = !$0 })
+                    )
+                    row(
+                        String(localized: "显示章首读/听时长"),
+                        Binding(get: { !chapterMeta }, set: { chapterMeta = !$0 })
+                    )
+                    row(
+                        String(localized: "显示底部章节与页码"),
+                        Binding(get: { !hideFooter }, set: { hideFooter = !$0 })
+                    )
+                    row(String(localized: "显示底部进度细线"), $showNormalHairline)
+                }
+                Text("轻点屏幕中央唤出控制栏，在顶部阅读栏或「⋯」中进出沉浸")
                     .font(YYUI.font(9.5)).foregroundStyle(YYColor.t3)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity)
@@ -65,7 +83,7 @@ struct PhoneImmersiveSheet: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .background(YYColor.bg)
-        .presentationDetents([.height(YYUI.s(440)), .large])
+        .presentationDetents([.height(YYUI.s(500)), .large])
         .presentationDragIndicator(.visible)
         // Each change shows at once on the page behind.
         .onChange(of: [hints, still, marks]) { if let model { model.immersive = model.immersive } }

@@ -36,6 +36,9 @@ public sealed class AudiobookWork : IDisposable
     private readonly ConcurrentDictionary<string, double> _focus = new();
     private readonly ConcurrentDictionary<string, AudiobookWorkStatus> _statuses = new();
 
+    /// <summary>Focus-first live chapter transcription ("边听边转") — cancelled automatically when full alignment starts.</summary>
+    public AudiobookLiveTranscriptService LiveTranscript { get; }
+
     public event Action<AudiobookWorkStatus>? StatusChanged;
 
     /// <summary>
@@ -50,6 +53,7 @@ public sealed class AudiobookWork : IDisposable
         _dataDir = dataDir;
         _onAlignStarted = onAlignStarted;
         _library = library;
+        LiveTranscript = new AudiobookLiveTranscriptService(core, dataDir, library);
     }
 
     private bool ShouldUseCohereForLanguage(string? language)
@@ -81,6 +85,8 @@ public sealed class AudiobookWork : IDisposable
     /// </summary>
     public void Start(string recordingId, string? ebookId = null, double? focusSec = null, bool autoDownloadModel = false, bool trackAnalytics = true)
     {
+        // Cancel any live chapter transcription for this recording so ASR never contends with full alignment.
+        LiveTranscript.CancelForBook(recordingId);
         if (focusSec is double f) _focus[recordingId] = f;
 
         if (!string.IsNullOrEmpty(ebookId))
@@ -144,6 +150,7 @@ public sealed class AudiobookWork : IDisposable
 
     public void Dispose()
     {
+        LiveTranscript.Dispose();
         foreach (var kv in _running.ToArray())
             Stop(kv.Key);
         CohereListener.Unload();

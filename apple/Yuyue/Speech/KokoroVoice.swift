@@ -244,16 +244,18 @@ final class KokoroDownload {
         case unsupported
         case idle
         case downloading(Double)
+        case paused(Double)
         case ready
         case failed
 
-        enum Kind: Equatable { case unsupported, idle, downloading, ready, failed }
+        enum Kind: Equatable { case unsupported, idle, downloading, paused, ready, failed }
 
         var kind: Kind {
             switch self {
             case .unsupported: .unsupported
             case .idle: .idle
             case .downloading: .downloading
+            case .paused: .paused
             case .ready: .ready
             case .failed: .failed
             }
@@ -282,7 +284,7 @@ final class KokoroDownload {
         UserDefaults.standard.set(pendingVoice, forKey: Self.pendingVoiceKey)
         if phase == .ready {
             applyPendingVoices()
-        } else if phase == .idle || phase == .failed {
+        } else if phase == .idle || phase == .failed || phase.kind == .paused {
             start()
         }
     }
@@ -387,7 +389,8 @@ final class KokoroDownload {
         }
         runID &+= 1
         let currentRun = runID
-        phase = .downloading(0)
+        let initialFrac: Double = if case .paused(let f) = phase { f } else { 0 }
+        phase = .downloading(initialFrac)
         let core = ctx.core
         let dataDir = ctx.dataDir
         let relay = ModelDownload.ProgressRelay { [weak self] frac in
@@ -410,11 +413,22 @@ final class KokoroDownload {
                 self.applyPendingVoices()
                 NotificationCenter.default.post(name: KokoroModel.ready, object: nil)
             } catch is CancellationError {
-                if let self, self.runID == currentRun, self.phase != .ready { self.phase = .idle }
+                if let self, self.runID == currentRun, self.phase != .ready, self.phase.kind != .paused {
+                    self.phase = .idle
+                }
             } catch {
                 if let self, self.runID == currentRun { self.phase = .failed }
             }
         }
+    }
+
+    func pause() {
+        guard case .downloading(let frac) = phase else { return }
+        runID &+= 1
+        pendingWifiAutoStart = false
+        task?.cancel()
+        task = nil
+        phase = .paused(frac)
     }
 
     func cancel() {
@@ -750,6 +764,22 @@ struct KokoroPrepBanner: View {
                             .animation(YYMotion.reduce ? nil : .linear(duration: 0.12), value: frac)
                     }
                     .frame(width: 88, height: 4)
+                    action(String(localized: "暂停"), color: YYColor.t2) { download.pause() }
+                }
+
+            case .paused(let frac):
+                line {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("已暂停下载 Kokoro 离线语音 \(Int((frac * 100).rounded()))%")
+                            .monospacedDigit()
+                            .font(.yy(size: 12, weight: .medium))
+                            .foregroundStyle(YYColor.t1)
+                        Text("支持断点续传，随时点击继续")
+                            .font(.yy(size: 10.5))
+                            .foregroundStyle(YYColor.t3)
+                    }
+                    Spacer(minLength: 8)
+                    action(String(localized: "继续下载"), color: YYTint.standard.accent) { download.start() }
                 }
 
             case .idle where alwaysShowIdle || !KokoroModel.isInstalled:

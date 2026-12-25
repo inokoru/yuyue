@@ -24,6 +24,9 @@ import YuyueCore
     private(set) var states: [String: State] = [:]
     private var tasks: [String: Task<Void, Never>] = [:]
     private var prefetchTasks: [String: Task<Void, Never>] = [:]
+    private var checkingBooks: Set<String> = []
+    private var failedSections: Set<String> = []
+    private var authBlocked = false
 
     /// Companion LLM config suitable for 1-Pass cloud attribution (online-only; never Apple on-device).
     static var llmConfig: CompanionConfig? {
@@ -40,29 +43,105 @@ import YuyueCore
         return false
     }
 
+    /// Pure gating predicate shared by auto-attribution & unit tests.
+    nonisolated static func shouldAutoAttribute(
+        hasDialogue: Bool,
+        doneChunks: UInt32,
+        totalChunks: UInt32,
+        alreadyFailed: Bool,
+        authBlocked: Bool
+    ) -> Bool {
+        hasDialogue && totalChunks > 0 && doneChunks < totalChunks && !alreadyFailed && !authBlocked
+    }
+
+    private static func sectionKey(bookID: String, section: UInt32) -> String {
+        "\(bookID)::\(section)"
+    }
+
+    /// Clears automatic-attribution failure cooldown (e.g. after user updates Companion settings or retries manually).
+    func resetCooldown(bookID: String? = nil) {
+        authBlocked = false
+        if let bookID {
+            let prefix = "\(bookID)::"
+            failedSections = failedSections.filter { !$0.hasPrefix(prefix) }
+        } else {
+            failedSections.removeAll()
+        }
+    }
+
+    /// Ensures `section` (and optionally `section + 1` once `section` is complete) is attributed in
+    /// the background without interrupting playback or repeatedly retrying failed requests.
+    func ensureAttributed(
+        core: YuyueCore,
+        bookID: String,
+        section: UInt32,
+        prefetchNext: Bool = true
+    ) {
+        guard Self.llmConfig != nil, !authBlocked else { return }
+        guard tasks[bookID] == nil, !checkingBooks.contains(bookID) else { return }
+        checkingBooks.insert(bookID)
+        Task { [weak self] in
+            defer { self?.checkingBooks.remove(bookID) }
+            let check = await Self.inspectAttributionTarget(core: core, bookID: bookID, section: section, prefetchNext: prefetchNext)
+            guard let self, self.tasks[bookID] == nil, !self.authBlocked else { return }
+            if let cur = check.current,
+               Self.shouldAutoAttribute(
+                   hasDialogue: cur.hasDialogue,
+                   doneChunks: cur.doneChunks,
+                   totalChunks: cur.totalChunks,
+                   alreadyFailed: self.failedSections.contains(Self.sectionKey(bookID: bookID, section: section)),
+                   authBlocked: self.authBlocked
+               ) {
+                self.attributeSection(core: core, bookID: bookID, section: section, prefetchNext: prefetchNext, userInitiated: false)
+                return
+            }
+            if prefetchNext, let nextSec = check.nextSection, let nextSt = check.nextStatus,
+               Self.shouldAutoAttribute(
+                   hasDialogue: nextSt.hasDialogue,
+                   doneChunks: nextSt.doneChunks,
+                   totalChunks: nextSt.totalChunks,
+                   alreadyFailed: self.failedSections.contains(Self.sectionKey(bookID: bookID, section: nextSec)),
+                   authBlocked: self.authBlocked
+               ) {
+                self.attributeSection(core: core, bookID: bookID, section: nextSec, prefetchNext: false, userInitiated: false, silent: true)
+            }
+        }
+    }
+
     /// Starts 1-Pass chapter attribution for `section` (and optionally prefetches `section + 1`).
-    func attributeSection(core: YuyueCore, bookID: String, section: UInt32, prefetchNext: Bool = true) {
+    func attributeSection(
+        core: YuyueCore,
+        bookID: String,
+        section: UInt32,
+        prefetchNext: Bool = true,
+        userInitiated: Bool = true,
+        silent: Bool = false
+    ) {
         if case .running(let cur, _, _) = states[bookID], cur == section, tasks[bookID] != nil {
             return
         }
+        if userInitiated {
+            resetCooldown(bookID: bookID)
+        }
         guard let config = Self.llmConfig else {
-            #if os(macOS)
-            states[bookID] = .stopped(String(localized: "尚未配置大模型，请在「设置 · 书伴」中添加服务商；当前仍可用双声模式"))
-            #else
-            states[bookID] = .stopped(String(localized: "尚未配置大模型，请在「我的 › 书伴」中添加服务商；当前仍可用双声模式"))
-            #endif
+            if !silent {
+                #if os(macOS)
+                states[bookID] = .stopped(String(localized: "尚未配置大模型，请在「设置 · 书伴」中添加服务商；当前仍可用双声模式"))
+                #else
+                states[bookID] = .stopped(String(localized: "尚未配置大模型，请在「我的 › 书伴」中添加服务商；当前仍可用双声模式"))
+                #endif
+            }
             return
         }
 
         tasks[bookID]?.cancel()
         tasks[bookID] = Task { [weak self] in
             guard let self else { return }
-            await self.runAttribution(core: core, bookID: bookID, section: section, config: config)
-            if prefetchNext, !Task.isCancelled {
-                let totalSections = (try? core.book(id: bookID).sections.count) ?? 0
-                let nextSec = Int(section) + 1
-                if nextSec < totalSections {
-                    await self.runAttribution(core: core, bookID: bookID, section: UInt32(nextSec), config: config, silent: true)
+            let ok = await self.runAttribution(core: core, bookID: bookID, section: section, config: config, silent: silent)
+            if ok, prefetchNext, !Task.isCancelled, !self.authBlocked {
+                let nextSec = await Self.nextTextSection(core: core, bookID: bookID, after: section)
+                if let nextSec, !self.failedSections.contains(Self.sectionKey(bookID: bookID, section: nextSec)) {
+                    _ = await self.runAttribution(core: core, bookID: bookID, section: nextSec, config: config, silent: true)
                 }
             }
             self.tasks[bookID] = nil
@@ -75,18 +154,21 @@ import YuyueCore
         states[bookID] = .idle
     }
 
+    @discardableResult
     private func runAttribution(
         core: YuyueCore,
         bookID: String,
         section: UInt32,
         config: CompanionConfig,
         silent: Bool = false
-    ) async {
+    ) async -> Bool {
+        let key = Self.sectionKey(bookID: bookID, section: section)
         while !Task.isCancelled {
             let prompt = await Self.nextPrompt(core: core, bookID: bookID, section: section)
             guard let prompt else {
+                failedSections.remove(key)
                 if !silent { states[bookID] = .idle }
-                return
+                return true
             }
             if !silent {
                 states[bookID] = .running(
@@ -105,8 +187,11 @@ import YuyueCore
                     text: text,
                     isFinal: true
                 )
+                failedSections.remove(key)
+                authBlocked = false
                 NotificationCenter.default.post(name: Self.updated, object: bookID)
             } catch CompanionError.badKey {
+                authBlocked = true
                 if !silent {
                     #if os(macOS)
                     states[bookID] = .stopped(String(localized: "密钥无效或已过期，请在「设置 · 书伴」中重新填写"))
@@ -114,22 +199,66 @@ import YuyueCore
                     states[bookID] = .stopped(String(localized: "密钥无效或已过期，请在「我的 › 书伴」中重新填写"))
                     #endif
                 }
-                return
+                return false
             } catch CompanionError.noCredit {
+                authBlocked = true
                 if !silent { states[bookID] = .stopped(String(localized: "账户余额不足，请检查服务商余额")) }
-                return
+                return false
             } catch CompanionError.budgetExceeded(let detail) {
+                authBlocked = true
                 if !silent {
                     states[bookID] = .stopped(CompanionError.budgetExceeded(detail).errorDescription ?? String(localized: "已达到今日用量上限"))
                 }
-                return
+                return false
             } catch is CancellationError {
-                return
+                return false
             } catch {
+                failedSections.insert(key)
                 if !silent { states[bookID] = .stopped(Companion.message(for: error)) }
-                return
+                return false
             }
         }
+        return false
+    }
+
+    @concurrent nonisolated private static func inspectAttributionTarget(
+        core: YuyueCore,
+        bookID: String,
+        section: UInt32,
+        prefetchNext: Bool
+    ) async -> (current: CastSectionStatus?, nextSection: UInt32?, nextStatus: CastSectionStatus?) {
+        let cur = try? core.castSectionStatus(bookId: bookID, section: section)
+        guard prefetchNext else { return (cur, nil, nil) }
+        guard let nextSec = nextTextSectionSync(core: core, bookID: bookID, after: section) else {
+            return (cur, nil, nil)
+        }
+        let nextSt = try? core.castSectionStatus(bookId: bookID, section: nextSec)
+        return (cur, nextSec, nextSt)
+    }
+
+    @concurrent nonisolated private static func nextTextSection(
+        core: YuyueCore,
+        bookID: String,
+        after section: UInt32
+    ) async -> UInt32? {
+        nextTextSectionSync(core: core, bookID: bookID, after: section)
+    }
+
+    private nonisolated static func nextTextSectionSync(
+        core: YuyueCore,
+        bookID: String,
+        after section: UInt32
+    ) -> UInt32? {
+        guard let sections = try? core.book(id: bookID).sections else { return nil }
+        let start = Int(section) + 1
+        guard start < sections.count else { return nil }
+        for idx in start ..< sections.count {
+            let s = sections[idx]
+            if s.linear && s.kind == .text {
+                return UInt32(idx)
+            }
+        }
+        return nil
     }
 
     @concurrent nonisolated private static func nextPrompt(
@@ -246,19 +375,26 @@ import YuyueCore
             }
         }
 
-        // 2. Offline Kokoro speakers (structured gender directly from Core catalog).
+        // 2. Offline NeuTTS Mini 1 built-in voices (9 languages, structured gender from Core catalog).
+        if NeuTtsModel.isReadyToSpeak, NeuTtsModel.supportsLanguage(language) {
+            for nv in NeuTtsModel.builtinVoices(for: language) {
+                appendUnique(CastVoiceSlot(id: nv.id, gender: nv.spec.gender, age: .young))
+            }
+        }
+
+        // 3. Offline Kokoro speakers (structured gender directly from Core catalog).
         if KokoroModel.isInstalled {
             for kv in KokoroModel.builtinVoices(for: language) {
                 appendUnique(CastVoiceSlot(id: kv.id, gender: kv.speaker.gender, age: .young))
             }
         }
 
-        // 3. Playable cloud-backed cloned voices.
+        // 4. Playable cloned voices (NeuTTS local offline clones, ElevenLabs, or Fish zero-shot).
         for entry in ClonedVoices.entries() where entry.isPlayable {
             appendUnique(CastVoiceSlot(id: entry.id, gender: entry.card.gender, age: entry.card.age))
         }
 
-        // 4. Ensure curated Edge troupe slots exist for Edge Free or when pool is thin.
+        // 5. Ensure curated Edge troupe slots exist for Edge Free or when pool is thin.
         if preset == "edge_free" || out.isEmpty {
             let edgeDefaults = isEnglish ? defaultEdgeEnSlots : defaultEdgeZhSlots
             for slot in edgeDefaults {
@@ -323,6 +459,11 @@ import YuyueCore
     ) async throws -> (speech: Speech?, roleName: String?)? {
         guard let cfg = try? core.castConfig(bookId: bookID), cfg.enabled, cfg.mode != .off else {
             return nil
+        }
+        if cfg.mode == .troupe {
+            await MainActor.run {
+                CastScriptWorker.shared.ensureAttributed(core: core, bookID: bookID, section: section, prefetchNext: true)
+            }
         }
         let slots = await voiceSlots(core: core, dataDir: dataDir, language: language, bookID: bookID, preset: cfg.troupePreset)
         let plan = try core.castSectionPlan(

@@ -414,8 +414,15 @@ private fun VolumeMiniSwitch(
     onTrack: Color,
     offTrack: Color,
 ) {
+    val reduce = YYMotion.isReduceMotion() || LocalEInkOn.current
     val track by animateColorAsState(if (checked) onTrack else offTrack, YYMotion.quick(), label = "volMiniTrack")
-    val knobOffset by animateDpAsState(if (checked) 14.dp else 0.dp, YYMotion.quick(), label = "volMiniKnob")
+    val knobProgress by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (checked) 1f else 0f,
+        animationSpec = if (reduce) androidx.compose.animation.core.snap() else YYMotion.tactileSpring(),
+        label = "volMiniKnob",
+    )
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val travelPx = with(density) { 14.dp.toPx() }
     Box(
         modifier = Modifier
             .size(width = 34.dp, height = 20.dp)
@@ -426,7 +433,7 @@ private fun VolumeMiniSwitch(
     ) {
         Box(
             modifier = Modifier
-                .offset(x = knobOffset)
+                .offset { androidx.compose.ui.unit.IntOffset((knobProgress * travelPx).roundToInt(), 0) }
                 .size(16.dp)
                 .shadow(1.dp, CircleShape)
                 .clip(CircleShape)

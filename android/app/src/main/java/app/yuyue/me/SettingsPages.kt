@@ -548,6 +548,7 @@ fun ReadingPage(library: Library, push: (MePage) -> Unit) {
     var progress by rememberPref(ImmersivePrefs.PROGRESS, true)
     var hideChapterMeta by rememberPref(ImmersivePrefs.CHAPTER_META, false)
     var hideFooter by rememberPref(ImmersivePrefs.FOOTER, false)
+    var showNormalHairline by rememberPref(ImmersivePrefs.NORMAL_HAIRLINE, false)
     var quiet by rememberPref(ImmersivePrefs.QUIET, true)
     val eink = app.yuyue.design.LocalEInkOn.current
     var pageTurnRaw by rememberPref(app.yuyue.reader.PageTurnPrefs.KEY, app.yuyue.reader.PageTurn.SLIDE.key)
@@ -927,24 +928,31 @@ fun ReadingPage(library: Library, push: (MePage) -> Unit) {
             }
         }
         }
-        item(key = "immersive") {
-        YYLabel(t("沉浸阅读"))
+        item(key = "pageDisplay") {
+        YYLabel(t("书页显示"))
         YYGroup {
-            row { DetailRow(t("进入与退出"), t("双击屏幕边缘进出，轻点中央临时唤出控制栏")) }
-            row { DetailSwitch(t("打开书籍时自动进入"), null, always) { always = it } }
-            row { DetailSwitch(t("底部保留进度细线"), null, line) { line = it } }
-            row { DetailSwitch(t("隐藏划线与想法"), t("退出沉浸后恢复显示"), marks) { marks = it } }
-            row { DetailSwitch(t("隐藏书伴提示与难词注释"), null, hints) { hints = it } }
-            row { DetailSwitch(t("关闭翻页动画"), t("直接切换整页，无滑动过渡"), still) { still = it } }
-            row { DetailSwitch(t("隐藏状态栏、时间和电量"), null, status) { status = it } }
+            row { DetailSwitch(t("显示顶部状态栏"), t("常规阅读时显示时间与电量"), !status) { status = !it } }
             row {
-                DetailSwitch(t("隐藏每章读/听时间"), t("隐藏章节标题下方的阅读与听书时长"), hideChapterMeta) {
-                    hideChapterMeta = it
+                DetailSwitch(t("显示章首读/听时长"), t("在章节标题下方显示预计读、听分钟数"), !hideChapterMeta) {
+                    hideChapterMeta = !it
                     (library.nowPlaying as? app.yuyue.reader.ReaderModel)?.applyChapterMetaPreference()
                 }
             }
-            row { DetailSwitch(t("隐藏底部进度"), t("常规阅读时也隐藏底部的章节与页码栏"), hideFooter) { hideFooter = it } }
-            row { DetailSwitch(t("隐藏进度、页码和剩余时间"), t("沉浸阅读时隐藏"), progress) { progress = it } }
+            row { DetailSwitch(t("显示底部章节与页码"), t("在页面底部显示章节标题与阅读进度"), !hideFooter) { hideFooter = !it } }
+            row { DetailSwitch(t("显示底部进度细线"), t("在页面底边显示一条极细进度线"), showNormalHairline) { showNormalHairline = it } }
+        }
+        Spacer(Modifier.height(YY.s(12)))
+        }
+        item(key = "immersive") {
+        YYLabel(t("沉浸阅读"))
+        YYGroup {
+            row { DetailRow(t("进入与退出"), t("轻点屏幕中央唤出控制栏，在顶部阅读栏或「⋯」中进出沉浸")) }
+            row { DetailSwitch(t("打开书籍时自动进入"), null, always) { always = it } }
+            row { DetailSwitch(t("沉浸时隐藏底部进度"), t("沉浸阅读时隐藏底部页码与剩余时间"), progress) { progress = it } }
+            row { DetailSwitch(t("沉浸时保留底部细线"), t("沉浸阅读隐藏底部进度后保留极细进度线"), line) { line = it } }
+            row { DetailSwitch(t("隐藏划线与想法"), t("退出沉浸后恢复显示"), marks) { marks = it } }
+            row { DetailSwitch(t("隐藏书伴提示与难词注释"), null, hints) { hints = it } }
+            row { DetailSwitch(t("关闭翻页动画"), t("直接切换整页，无滑动过渡"), still) { still = it } }
             row { DetailSwitch(t("专注模式联动"), t("沉浸阅读时自动开启系统勿扰，退出后恢复；不影响手动开启的勿扰"), quiet) { quiet = it } }
             // Not let in yet: the way to the system page, as a row of its own under the switch.
             if (quiet && !allowed) row { YYRow(t("在系统设置中允许语阅管理勿扰"), titleColor = YY.c.warn, chevron = true) { DoNotDisturb.ask(context) } }
@@ -1188,12 +1196,15 @@ object SettingsLog {
         app.yuyue.reader.ReaderColumns.KEY to Watched({ t("宽屏双栏阅读") }, MePage.Reading, app.yuyue.reader.ReaderColumns.DEFAULT),
         app.yuyue.reader.PageTurnPrefs.VOLUME_KEYS_KEY to Watched({ t("音量键翻页") }, MePage.Reading, app.yuyue.reader.PageTurnPrefs.VOLUME_KEYS_DEFAULT),
         ImmersivePrefs.ALWAYS to Watched({ t("打开书籍时自动进入") }, MePage.Reading, false),
-        ImmersivePrefs.LINE to Watched({ t("进度细线") }, MePage.Reading, true),
+        ImmersivePrefs.LINE to Watched({ t("沉浸时保留底部细线") }, MePage.Reading, true),
         ImmersivePrefs.MARKS to Watched({ t("沉浸时隐藏划线") }, MePage.Reading, false),
         ImmersivePrefs.HINTS to Watched({ t("沉浸时隐藏提示") }, MePage.Reading, true),
         ImmersivePrefs.STILL to Watched({ t("关闭翻页动画") }, MePage.Reading, true),
-        ImmersivePrefs.STATUS to Watched({ t("隐藏状态栏") }, MePage.Reading, true),
-        ImmersivePrefs.PROGRESS to Watched({ t("隐藏进度和页码") }, MePage.Reading, true),
+        ImmersivePrefs.STATUS to Watched({ t("显示顶部状态栏") }, MePage.Reading, true),
+        ImmersivePrefs.CHAPTER_META to Watched({ t("显示章首读/听时长") }, MePage.Reading, false),
+        ImmersivePrefs.FOOTER to Watched({ t("显示底部章节与页码") }, MePage.Reading, false),
+        ImmersivePrefs.NORMAL_HAIRLINE to Watched({ t("显示底部进度细线") }, MePage.Reading, false),
+        ImmersivePrefs.PROGRESS to Watched({ t("沉浸时隐藏底部进度") }, MePage.Reading, true),
         ImmersivePrefs.QUIET to Watched({ t("专注模式联动") }, MePage.Reading, true),
         "companion.provider" to Watched({ t("书伴使用") }, MePage.Companion, "") { v ->
             app.yuyue.companion.CompanionProvider.find("$v")?.title ?: t("未选择")

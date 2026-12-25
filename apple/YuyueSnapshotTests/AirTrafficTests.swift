@@ -323,6 +323,70 @@ struct DramaNarratorTests {
         #expect(zh.count >= 6)
     }
 
+    @Test func `auto attribution predicate gates dialogue, completion, failure cooldown, and auth block`() {
+        #expect(CastScriptWorker.shouldAutoAttribute(hasDialogue: true, doneChunks: 0, totalChunks: 2, alreadyFailed: false, authBlocked: false))
+        #expect(CastScriptWorker.shouldAutoAttribute(hasDialogue: true, doneChunks: 1, totalChunks: 2, alreadyFailed: false, authBlocked: false))
+        #expect(!CastScriptWorker.shouldAutoAttribute(hasDialogue: false, doneChunks: 0, totalChunks: 1, alreadyFailed: false, authBlocked: false))
+        #expect(!CastScriptWorker.shouldAutoAttribute(hasDialogue: true, doneChunks: 2, totalChunks: 2, alreadyFailed: false, authBlocked: false))
+        #expect(!CastScriptWorker.shouldAutoAttribute(hasDialogue: true, doneChunks: 0, totalChunks: 0, alreadyFailed: false, authBlocked: false))
+        #expect(!CastScriptWorker.shouldAutoAttribute(hasDialogue: true, doneChunks: 0, totalChunks: 2, alreadyFailed: true, authBlocked: false))
+        #expect(!CastScriptWorker.shouldAutoAttribute(hasDialogue: true, doneChunks: 0, totalChunks: 2, alreadyFailed: false, authBlocked: true))
+    }
+
+    @Test func `cast edit ops support rename, age, persona, bubble side, and skipSpeechTags round-trip`() throws {
+        let dir = FileManager.default.temporaryDirectory.appending(path: "yuyue-cast-ops-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let txt = dir.appending(path: "sample.txt")
+        try "红楼选段\n\n第一回\n\n宝玉道：“你来了。”黛玉笑道：“早来了。”\n".write(to: txt, atomically: true, encoding: .utf8)
+
+        let core = try YuyueCore.open(dataDir: dir.appending(path: "lib").path, deviceName: "TestMac", platform: "macos")
+        let book = try core.importBook(path: txt.path)
+        let detail = try core.book(id: book.id)
+        let sec = UInt32((0 ..< detail.sections.count).first { s in
+            ((try? core.castSectionStatus(bookId: book.id, section: UInt32(s)).hasDialogue) ?? false)
+        } ?? 0)
+
+        let cfg = CastConfig(
+            enabled: true,
+            mode: .troupe,
+            troupePreset: "cloud_director",
+            narratorVoice: "cloud.edge.zh-CN-YunxiNeural",
+            dialogueVoice: nil,
+            skipSpeechTags: true
+        )
+        try core.castSetConfig(bookId: book.id, config: cfg)
+        let reloadedCfg = try core.castConfig(bookId: book.id)
+        #expect(reloadedCfg.skipSpeechTags == true)
+
+        _ = try core.castSetLineSpeaker(bookId: book.id, section: sec, quoteIndex: 0, pick: .newCharacter(name: "宝二爷", gender: .m))
+        let chars0 = try core.castCharacters(bookId: book.id, uptoSection: sec)
+        let c1 = try #require(chars0.first(where: { $0.name == "宝二爷" }))
+
+        try core.castEditCharacter(bookId: book.id, op: .rename(charId: c1.id, name: "贾宝玉"))
+        try core.castEditCharacter(bookId: book.id, op: .setAge(charId: c1.id, age: .teen))
+        try core.castEditCharacter(bookId: book.id, op: .setPersona(charId: c1.id, persona: "清朗少年"))
+        try core.castEditCharacter(bookId: book.id, op: .setBubbleRight(charId: c1.id, right: true))
+
+        let chars1 = try core.castCharacters(bookId: book.id, uptoSection: sec)
+        let updated = try #require(chars1.first(where: { $0.id == c1.id }))
+        #expect(updated.name == "贾宝玉")
+        #expect(updated.aliases.contains("宝二爷"))
+        #expect(updated.age == .teen)
+        #expect(updated.voicePersona == "清朗少年")
+        #expect(updated.bubbleRight == true)
+
+        let plan = try core.castSectionPlan(
+            bookId: book.id,
+            section: sec,
+            voices: CastScriptWorker.defaultEdgeZhSlots,
+            defaultNarratorVoice: "cloud.edge.zh-CN-YunxiNeural"
+        )
+        #expect(plan.contains { $0.roleId == c1.id && $0.text.contains("你来了") })
+        #expect(!plan.contains { !$0.isDialogue && $0.text.trimmingCharacters(in: .whitespacesAndNewlines) == "宝玉道：" })
+    }
+
     @Test func `voice acting preserves direction and structured mood without losing cues`() {
         let va = VoiceActing(
             direction: "压低声音，带着克制的冷笑",
@@ -357,21 +421,62 @@ struct DramaNarratorTests {
             ((try? core.sentences(bookId: book.id, section: UInt32(s))) ?? []).isEmpty == false
         } ?? 0)
 
-        let prompt = try core.theatreScriptPrompt(bookId: book.id, section: sec, engine: .gemini38Multi, directorNote: nil)
-        #expect(prompt.systemPrompt.contains("统一声学空间"))
-
-        let json = """
-        {"scenes":[{"title":"夜雨","acoustic_space":"木质客栈，窗外暴雨","ambience_cue":"细雨敲窗","bgm_cue":null,"speakers":[{"id":"narrator","name":"旁白","gender":"M","age":"middle","voice_persona":"沉稳叙事"},{"id":"s1","name":"少年","gender":"M","age":"teen","voice_persona":"清亮紧张"}],"events":[{"kind":"narration","speaker_id":"narrator","text":"窗外暴雨如注。","direction":"沉静","mood":"calm","source_sentence":0},{"kind":"dialogue","speaker_id":"s1","text":"别出声。","direction":"贴耳压低","mood":"whisper","source_sentence":1}]}]}
-        """
-        let ep = try core.theatreApplyScript(
+        let prompt = try #require(try core.theatreScriptPartPrompt(
             bookId: book.id,
             section: sec,
+            partIndex: 0,
+            engine: .gemini38Multi,
+            directorNote: nil
+        ))
+        #expect(prompt.systemPrompt.contains("统一声学空间"))
+        #expect(prompt.partIndex == 0)
+        #expect(prompt.totalParts >= 1)
+
+        let json = """
+        {"scenes":[{"title":"夜雨","acoustic_space":"木质客栈，窗外暴雨","ambience_cue":"细雨敲窗","bgm_cue":"古琴铺底","speakers":[{"id":"narrator","name":"旁白","gender":"M","age":"middle","voice_persona":"沉稳叙事"},{"id":"s1","name":"少年","gender":"M","age":"teen","voice_persona":"清亮紧张"}],"events":[{"kind":"narration","speaker_id":"narrator","text":"窗外暴雨如注。","direction":"沉静","mood":"calm","source_sentence":0},{"kind":"dialogue","speaker_id":"s1","text":"别出声。","direction":"贴耳压低","mood":"whisper","source_sentence":1}]}]}
+        """
+        let ep = try core.theatreApplyScriptPart(
+            bookId: book.id,
+            section: sec,
+            partIndex: 0,
             engine: .gemini38Multi,
             llmOutput: json,
             voices: CastScriptWorker.defaultEdgeZhSlots,
             defaultNarratorVoice: "cloud.edge.zh-CN-YunxiNeural"
         )
         #expect(ep.scenes.count == 1)
+        let editedSp = try core.theatreUpdateSceneSpeaker(
+            bookId: book.id,
+            section: sec,
+            sceneIndex: 0,
+            speakerId: "s1",
+            voiceId: "cloned.hero01",
+            voiceCardId: nil
+        )
+        #expect(editedSp.scenes[0].speakers[1].voiceId == "cloned.hero01")
+        #expect(editedSp.scenes[0].speakers[1].voiceCardId == "cloned.hero01")
+
+        let editedCues = try core.theatreUpdateSceneCues(
+            bookId: book.id,
+            section: sec,
+            sceneIndex: 0,
+            acousticSpace: "木质客栈，雨声渐歇",
+            ambienceCue: "屋檐滴水",
+            bgmCue: nil
+        )
+        #expect(editedCues.scenes[0].bgmCue == nil)
+
+        let resolved = try core.theatreResolveVoices(
+            bookId: book.id,
+            section: sec,
+            voices: CastScriptWorker.defaultEdgeZhSlots,
+            defaultNarratorVoice: "cloud.edge.zh-CN-YunxiNeural"
+        )
+        #expect(resolved.scenes[0].speakers[1].voiceId == "cloned.hero01")
+
+        let episodes = try core.theatreListEpisodes(bookId: book.id)
+        #expect(episodes.count == 1)
+
         let compiled = try core.theatreCompileScene(bookId: book.id, section: sec, sceneIndex: 0, engine: .gemini38Multi)
         #expect(compiled.jsonBody.contains("multiSpeakerVoiceConfig"))
         #expect(compiled.lines.count == 2)

@@ -549,21 +549,18 @@ public sealed class ReaderWebViewHost : IDisposable
                     const shift = e.shiftKey;
                     const k = e.key;
                     const c = e.code || '';
-                    if (ctrl && (k === 'c' || k === 'C' || k === 'a' || k === 'A')) return;
-                    const isCtrlShortcut = ctrl && (
-                        ['f','F','k','K','g','G','d','D','b','B','i','I','j','J','z','Z','w','W','0','1','2','3','4','5','6','7','8','9','[',']','=','+','-','_',',','Tab'].includes(k) ||
-                        (shift && (k === 't' || k === 'T')) ||
-                        c === 'BracketLeft' || c === 'BracketRight' || /^Digit[0-9]$/.test(c) || /^Numpad[0-9]$/.test(c) ||
-                        (alt && (['t','T','n','N','ArrowUp','ArrowDown'].includes(k) || c === 'KeyT' || c === 'KeyN'))
-                    );
-                    const isAltShortcut = !ctrl && alt && (k === 'ArrowLeft' || k === 'ArrowRight');
+                    if (k === 'Control' || k === 'Shift' || k === 'Alt' || k === 'Meta') return;
+                    if (ctrl && !alt && !shift && ['c','C','a','A','v','V','x','X'].includes(k)) return;
+                    const isFunctionKey = /^F([1-9]|1[0-2])$/.test(k);
                     const isNavKey = !ctrl && !alt && (
-                        ['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','PageUp','PageDown',' ','Escape','F3','F11','1','2','3','4','c','C','n','N','Delete','Backspace'].includes(k) ||
-                        c === 'Space' || c === 'Numpad1' || c === 'Numpad2' || c === 'Numpad3' || c === 'Numpad4'
+                        ['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','PageUp','PageDown','Home','End',' ','Escape','Delete','Backspace'].includes(k) ||
+                        c === 'Space' || k.length === 1
                     );
-                    if (isCtrlShortcut || isAltShortcut || isNavKey) {
-                        e.preventDefault();
-                        e.stopPropagation();
+                    if (ctrl || alt || isFunctionKey || isNavKey) {
+                        if (ctrl || alt || isFunctionKey || k !== 'h' && k !== 'H') {
+                            e.preventDefault();
+                            e.stopPropagation();
+                        }
                         window.chrome?.webview?.postMessage({ type: 'winKey', key: k, code: c, ctrl, shift, alt });
                     }
                 }, true);

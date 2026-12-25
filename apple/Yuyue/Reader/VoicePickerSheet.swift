@@ -99,7 +99,7 @@ struct VoiceCatalogSections: View {
                             Text("克隆一个声音")
                                 .font(YYUI.font(12.5, .semibold))
                                 .foregroundStyle(tint.accent)
-                            Text("录 10 秒参考音频 · 供云端克隆与有声剧复用")
+                            Text("录 10 秒参考音频 · 供云端克隆朗读")
                                 .font(YYUI.font(10.5))
                                 .foregroundStyle(YYColor.t3)
                         }
@@ -628,7 +628,7 @@ struct ReadyOfflineVoiceOrb: View {
     }
 
     private var morphAnimation: Animation {
-        YYMotion.reduce ? .easeOut(duration: 0.2) : .spring(duration: 0.44, bounce: 0)
+        YYMotion.layout ?? YYMotion.quick
     }
 
     var body: some View {
@@ -759,7 +759,7 @@ struct ReadyOfflineVoiceOrb: View {
         .buttonStyle(.plain)
         .offset(x: -8, y: -8)
         .opacity(visible ? 1 : 0)
-        .scaleEffect(visible ? 1 : 0.78)
+        .scaleEffect(visible || YYMotion.reduce ? 1 : 0.92)
         .allowsHitTesting(visible)
         .accessibilityLabel(String(localized: "暂不换声音，关闭提示"))
     }

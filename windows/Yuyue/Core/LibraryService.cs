@@ -181,6 +181,10 @@ public sealed class DevicePrefs
     public string CollectionSort { get; set; } = "custom";
     public string NotesViewMode { get; set; } = "book"; // book | timeline
     public double AudiobookRate { get; set; } = 1.0;
+    public bool AudiobookAudioFocus { get; set; } = false;
+    public Dictionary<string, string> AudiobookTranscriptLangOverrides { get; set; } = new();
+    public bool PodcastAudioFocus { get; set; } = false;
+    public bool PodcastCleanFillers { get; set; } = false;
     public string QuoteShareLook { get; set; } = "cover";
     public string QuoteShareShape { get; set; } = "tall";
     public bool QuoteShareIncludeThought { get; set; } = true;
@@ -222,6 +226,7 @@ public sealed class DevicePrefs
     public long UpdateRemindUntilMs { get; set; }
     public long? UpdateLastCheckedMs { get; set; }
     public ulong? UpdateCheckedBuild { get; set; }
+    public bool UpdateLastWasCurrent { get; set; } = true;
     public string FeedbackDraftText { get; set; } = "";
     public Dictionary<string, long[]> SleepReturnSpots { get; set; } = new();
     public string RemoteSourcesJson { get; set; } = "";
@@ -232,7 +237,7 @@ public sealed class DevicePrefs
     public bool PodcastStepGuideSeen { get; set; } = false;
 
     // 同步配置
-    public string SyncMethod { get; set; } = "none"; // none | webdav | s3 | folder | gdrive
+    public string SyncMethod { get; set; } = "none"; // none | webdav | s3 | folder | gdrive | onedrive
     public string WebDavUrl { get; set; } = "https://dav.jianguoyun.com/dav/";
     public string WebDavUser { get; set; } = "";
     public string WebDavFolder { get; set; } = "yuyue";
@@ -248,6 +253,7 @@ public sealed class DevicePrefs
     public string SyncLocalFolder { get; set; } = "";
     public string GoogleClientId { get; set; } = "";
     public string GoogleEmail { get; set; } = "";
+    public string OneDriveEmail { get; set; } = "";
     public bool SyncReading { get; set; } = true;
     public bool SyncNotes { get; set; } = true;
     public bool SyncSettings { get; set; } = true;
@@ -312,11 +318,13 @@ public sealed class DevicePrefs
     public string LastShelfSection { get; set; } = "all"; // all | progress | podcasts | audio | notes | words | collections | col:<id>
     public bool NavPaneCompact { get; set; } = false;
     public string ReaderSpaceAction { get; set; } = "smart"; // smart (静读翻页/听书暂停) | listen (始终朗读暂停)
+    public string CustomShortcutsJson { get; set; } = "";
     public string ReaderBottomBarMode { get; set; } = "floating"; // floating (悬浮胶囊) | docked (经典固定底栏)
     public bool ReaderFloatingBarPinned { get; set; } = false; // 悬浮胶囊是否常驻显示
     public string ReaderFooterMode { get; set; } = "bookPage"; // bookPage | chapterRemain | bookRemain
     public bool HideReaderFooter { get; set; } = false;
     public bool KeepProgressHairline { get; set; } = true;
+    public bool ShowProgressHairline { get; set; } = false;
     public bool HideChapterMeta { get; set; } = false;
     public bool ReaderChapterSummaryAtTop { get; set; } = true;
     public bool UseWarmMica { get; set; } = true;
@@ -622,6 +630,7 @@ public sealed class LibraryService : IDisposable
     public KokoroVoiceModel Kokoro { get; }
     public LiveVoiceModel LiveVoice { get; }
     public AudiobookWork AudiobookWork { get; }
+    public AudiobookLiveTranscriptService AudiobookLiveTranscript => AudiobookWork.LiveTranscript;
     public CloudVoiceService CloudVoices { get; }
     public FontShelfService Fonts { get; }
     public PodcastService Podcasts { get; }
@@ -632,6 +641,7 @@ public sealed class LibraryService : IDisposable
     public RemoteLibraryService RemoteLibraries { get; }
     public RecordingShareServer RecordingShare { get; }
     public Yuyue.Reader.PageTurnSoundService PageTurnSounds { get; }
+    public ShortcutService Shortcuts { get; }
     public SettingsHistoryStore SettingsHistory { get; }
     public AirTrafficClient Analytics { get; }
 
@@ -698,6 +708,7 @@ public sealed class LibraryService : IDisposable
         RecordingShare = new RecordingShareServer(this);
         RecordingShare.Start();
         PageTurnSounds = new Yuyue.Reader.PageTurnSoundService(this);
+        Shortcuts = new ShortcutService(this);
         SettingsHistory = new SettingsHistoryStore(DataDir)
         {
             PersistentActuator = ApplyPersistedHistoryRecord,

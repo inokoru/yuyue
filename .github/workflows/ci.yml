@@ -59,6 +59,14 @@ jobs:
         run: |
           node scripts/check-csharp-name-collisions.mjs
           node scripts/check-csharp-name-collisions.mjs --expect-hits scripts/fixtures/csharp-name-collisions
+      - name: 界面文案与术语规范检查
+        run: |
+          node scripts/check-copy.mjs
+          node scripts/check-copy.mjs --expect-hits scripts/fixtures/copy-regressions
+      - name: 全端动效与手势规范检查
+        run: |
+          node scripts/check-motion.mjs
+          node scripts/check-motion.mjs --expect-hits scripts/fixtures/motion-regressions
 
   core:
     name: 核心测试

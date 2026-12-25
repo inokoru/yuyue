@@ -29,6 +29,9 @@
     <YuyueGoogleClientId Condition="'$(YuyueGoogleClientId)' == ''">$(YY_GOOGLE_CLIENT_ID)</YuyueGoogleClientId>
     <YuyueGoogleClientSecret Condition="'$(YuyueGoogleClientSecret)' == ''">$(YUYUE_GOOGLE_DESKTOP_CLIENT_SECRET)</YuyueGoogleClientSecret>
     <YuyueGoogleClientSecret Condition="'$(YuyueGoogleClientSecret)' == ''">$(YY_GOOGLE_CLIENT_SECRET)</YuyueGoogleClientSecret>
+    <YuyueOneDriveClientId Condition="'$(YuyueOneDriveClientId)' == ''">$(YUYUE_ONEDRIVE_CLIENT_ID)</YuyueOneDriveClientId>
+    <YuyueOneDriveClientId Condition="'$(YuyueOneDriveClientId)' == ''">$(YY_ONEDRIVE_CLIENT_ID)</YuyueOneDriveClientId>
+    <YuyueOneDriveClientId Condition="'$(YuyueOneDriveClientId)' == ''">77196afa-1b5d-42db-aea4-fa564c8161c7</YuyueOneDriveClientId>
   </PropertyGroup>
 
   <ItemGroup>
@@ -43,6 +46,10 @@
     <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
       <_Parameter1>YuyueGoogleClientSecret</_Parameter1>
       <_Parameter2>$(YuyueGoogleClientSecret)</_Parameter2>
+    </AssemblyAttribute>
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>YuyueOneDriveClientId</_Parameter1>
+      <_Parameter2>$(YuyueOneDriveClientId)</_Parameter2>
     </AssemblyAttribute>
   </ItemGroup>
 
@@ -124,8 +131,8 @@
       <Link>Assets\Shared\book-opening.png</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
-    <Content Include="..\..\CHANGELOG.md" Condition="Exists('..\..\CHANGELOG.md')">
-      <Link>Assets\Shared\CHANGELOG.md</Link>
+    <Content Include="..\..\changelog\*.md" Condition="Exists('..\..\changelog\zh-Hans.md')">
+      <Link>Assets\Shared\changelog\%(Filename)%(Extension)</Link>
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
   </ItemGroup>

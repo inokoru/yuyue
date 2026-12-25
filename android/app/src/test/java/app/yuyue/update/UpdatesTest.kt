@@ -189,4 +189,24 @@ class UpdatesTest {
         assertEquals(listOf("新版说明"), pickedBeta.notesZh)
         assertEquals(listOf("New notes"), pickedBeta.notesEn)
     }
+
+    @Test
+    fun autoCheckSchedulingRespectsCooldownRetryBackoffAndStaleOffer() {
+        val now = 1_800_000_000_000L
+
+        assertFalse(UpdateVerifier.shouldCheckAutomatically(false, null, true, false, null, now))
+
+        // Offline startup retries after 30-minute backoff rather than locking out for 24h.
+        assertFalse(UpdateVerifier.shouldCheckAutomatically(true, null, false, false, now + 10 * 60_000L, now))
+        assertTrue(UpdateVerifier.shouldCheckAutomatically(true, null, false, false, now - 1_000L, now))
+
+        // Successful current check waits 24h.
+        val tenHoursAgo = now - 10 * 3600_000L
+        assertFalse(UpdateVerifier.shouldCheckAutomatically(true, tenHoursAgo, true, false, null, now))
+        assertTrue(UpdateVerifier.shouldCheckAutomatically(true, now - 25 * 3600_000L, true, false, null, now))
+
+        // Previously discovered offer re-checks inside 24h after restart, without re-fetching once loaded.
+        assertTrue(UpdateVerifier.shouldCheckAutomatically(true, tenHoursAgo, false, false, null, now))
+        assertFalse(UpdateVerifier.shouldCheckAutomatically(true, tenHoursAgo, false, true, null, now))
+    }
 }

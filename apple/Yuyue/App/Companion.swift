@@ -376,7 +376,7 @@ nonisolated enum CompanionUsage {
 
         var title: String {
             switch self {
-            case .drama: String(localized: "声剧角色识别")
+            case .drama: String(localized: "对话角色识别")
             case .companion: String(localized: "书伴问答")
             case .polish: String(localized: "错字整理")
             case .recap: String(localized: "前情提要")

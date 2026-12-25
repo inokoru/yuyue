@@ -75,6 +75,7 @@ object ImmersivePrefs {
     const val ALWAYS = "immersive.always"
     const val CHAPTER_META = "reader.hideChapterMeta"
     const val FOOTER = "reader.hideFooter"
+    const val NORMAL_HAIRLINE = "reader.showProgressHairline"
 
     val keepsLine get() = Prefs.bool(LINE, true)
     /** Off at first: a highlight is the reader's own and stays unless asked. */
@@ -88,6 +89,8 @@ object ImmersivePrefs {
     val always get() = Prefs.bool(ALWAYS, false)
     val hidesChapterMeta get() = Prefs.bool(CHAPTER_META, false)
     val hidesFooter get() = Prefs.bool(FOOTER, false)
+    /** Independent bottom progress hairline in normal reading mode (off by default). */
+    val showsNormalHairline get() = Prefs.bool(NORMAL_HAIRLINE, false)
 }
 
 /**
@@ -190,11 +193,8 @@ fun ImmersiveSheet(model: ReaderModel?, dismiss: () -> Unit) {
 fun ImmersiveSettings(model: ReaderModel?) {
     val context = LocalContext.current
     var always by rememberPref(ImmersivePrefs.ALWAYS, false)
-    var status by rememberPref(ImmersivePrefs.STATUS, true)
     var progress by rememberPref(ImmersivePrefs.PROGRESS, true)
     var line by rememberPref(ImmersivePrefs.LINE, true)
-    var chapterMeta by rememberPref(ImmersivePrefs.CHAPTER_META, false)
-    var hideFooter by rememberPref(ImmersivePrefs.FOOTER, false)
     var quiet by rememberPref(ImmersivePrefs.QUIET, true)
     var still by rememberPref(ImmersivePrefs.STILL, true)
     var marks by rememberPref(ImmersivePrefs.MARKS, false)
@@ -209,15 +209,12 @@ fun ImmersiveSettings(model: ReaderModel?) {
         )
     }
     Text(
-        if (model == null) t("打开书籍时自动进入沉浸阅读，以下项目将默认隐藏或关闭，也可逐项保留。") else t("开启后全屏隐藏界面要素，以下项目将默认隐藏或关闭，也可逐项保留。"),
+        if (model == null) t("打开书籍时自动进入沉浸阅读，自动隐藏顶部状态栏与底部栏。") else t("开启后全屏隐藏顶部状态栏与界面元素，可按需调整以下沉浸项。"),
         style = YY.font(10f), color = YY.c.t3, modifier = Modifier.padding(top = 6.dp, bottom = 12.dp),
     )
     YYGroup {
-        row { SwitchRow(t("隐藏状态栏、时间和电量"), status) { status = it } }
-        row { SwitchRow(t("隐藏进度、页码和剩余时间"), progress) { progress = it } }
-        row { SwitchRow(t("底部保留进度细线"), line) { line = it } }
-        row { SwitchRow(t("隐藏每章读/听时间"), chapterMeta) { chapterMeta = it; model?.applyChapterMetaPreference() } }
-        row { SwitchRow(t("隐藏底部进度"), hideFooter) { hideFooter = it } }
+        row { SwitchRow(t("沉浸时隐藏底部进度"), progress) { progress = it } }
+        row { SwitchRow(t("沉浸时保留底部细线"), line) { line = it } }
         row { SwitchRow(t("专注模式联动"), quiet) { quiet = it } }
         row { SwitchRow(t("关闭翻页动画"), still) { still = it; model?.applyImmersive() } }
         row { SwitchRow(t("隐藏划线与想法"), marks) { marks = it; model?.applyImmersive() } }
@@ -229,6 +226,28 @@ fun ImmersiveSettings(model: ReaderModel?) {
         YYButton(t("打开设置"), ButtonKind.Raised, ButtonSize.Small) { DoNotDisturb.ask(context) }
     } else if (quiet) {
         YYNote(t("沉浸阅读时自动开启系统勿扰，退出后恢复；不影响手动开启的勿扰。"))
+    }
+    Spacer(Modifier.height(14.dp))
+    Text(
+        t("书页显示（常规阅读）"),
+        style = YY.font(11f, FontWeight.SemiBold),
+        color = YY.c.t2,
+        modifier = Modifier.padding(bottom = 6.dp),
+    )
+    PageDisplaySwitches(model)
+}
+
+@Composable
+private fun PageDisplaySwitches(model: ReaderModel?) {
+    var status by rememberPref(ImmersivePrefs.STATUS, true)
+    var chapterMeta by rememberPref(ImmersivePrefs.CHAPTER_META, false)
+    var hideFooter by rememberPref(ImmersivePrefs.FOOTER, false)
+    var showNormalHairline by rememberPref(ImmersivePrefs.NORMAL_HAIRLINE, false)
+    YYGroup {
+        row { SwitchRow(t("显示顶部状态栏"), !status) { status = !it } }
+        row { SwitchRow(t("显示章首读/听时长"), !chapterMeta) { chapterMeta = !it; model?.applyChapterMetaPreference() } }
+        row { SwitchRow(t("显示底部章节与页码"), !hideFooter) { hideFooter = !it } }
+        row { SwitchRow(t("显示底部进度细线"), showNormalHairline) { showNormalHairline = it } }
     }
 }
 

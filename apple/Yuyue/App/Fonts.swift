@@ -377,13 +377,26 @@ final class FontShelf {
     nonisolated static func guessKind(_ family: String) -> FontKind {
         if let hit = kindCache.withLock({ $0[family] }) { return hit }
         let resolved: FontKind = {
-            let query = CTFontDescriptorCreateWithAttributes([kCTFontFamilyNameAttribute: family] as CFDictionary)
-            if let matched = CTFontDescriptorCreateMatchingFontDescriptor(query, nil) {
-                let font = CTFontCreateWithFontDescriptor(matched, 12, nil)
-                let traits = CTFontGetSymbolicTraits(font)
-                let styleClass = CTFontStylisticClass(rawValue: traits.rawValue & CTFontSymbolicTraits.traitClassMask.rawValue)
-                if styleClass == .sansSerifClass { return .hei }
-                if styleClass == .scriptsClass { return .hand }
+            // Only query CoreText for already-installed local faces; querying uninstalled Apple
+            // downloadable fonts (e.g. "Yuanti SC" on en_US macOS) blocks on fontd/MobileAsset.
+            #if os(macOS)
+            let isInstalled = ((CTFontManagerCopyAvailableFontFamilyNames() as? [String]) ?? []).contains(family)
+            #else
+            let isInstalled = true
+            #endif
+            if isInstalled {
+                let query = CTFontDescriptorCreateWithAttributes([
+                    kCTFontFamilyNameAttribute: family,
+                    kCTFontDownloadableAttribute: kCFBooleanFalse as Any,
+                ] as CFDictionary)
+                let mandatory: Set<CFString> = [kCTFontFamilyNameAttribute, kCTFontDownloadableAttribute]
+                if let matched = CTFontDescriptorCreateMatchingFontDescriptor(query, mandatory as CFSet) {
+                    let font = CTFontCreateWithFontDescriptor(matched, 12, nil)
+                    let traits = CTFontGetSymbolicTraits(font)
+                    let styleClass = CTFontStylisticClass(rawValue: traits.rawValue & CTFontSymbolicTraits.traitClassMask.rawValue)
+                    if styleClass == .sansSerifClass { return .hei }
+                    if styleClass == .scriptsClass { return .hand }
+                }
             }
 
             let f = family.lowercased()

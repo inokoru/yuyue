@@ -134,6 +134,7 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
         InitializeMarqueeSelection();
         YYChrome.WireClearButton(InlineFilterBox);
         ThemeHelper.ApplyElevation(ImportProgressCard, CoverShadowReceiver, z: 24f);
+        ThemeHelper.ApplyElevation(UpdateCapsuleHost, CoverShadowReceiver, z: 24f);
 
         _recordBuilder = new BookRecordPageBuilder(this, library);
         _podcastBuilder = new PodcastWorkspaceBuilder(this, library);
@@ -152,6 +153,7 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
         BuildBatchStatusFlyout();
 
         _library.SystemIntegration.PlaybackStateChanged += OnPlaybackStateChanged;
+        _library.Updates.StateChanged += OnUpdateStateChanged;
         RootGrid.SizeChanged += (_, args) =>
         {
             double w = args.NewSize.Width;
@@ -160,6 +162,7 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
 
         ApplyNavCompactState();
         ApplyAppearance(rebuildContent: false);
+        RefreshUpdateCapsule();
         RefreshBooks();
         L10n.ApplyTree(RootGrid);
     }
@@ -219,11 +222,13 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
 
     public void OnAppearanceChanged() => ApplyAppearance();
 
-    public void OnReaderSettingsChanged() { }
+    public void OnReaderSettingsChanged() => _podcastBuilder.OnReaderSettingsChanged();
 
     public void OnVoiceChanged() { }
 
-    public void OnForeignPrefsChanged() { }
+    public void OnForeignPrefsChanged() => _podcastBuilder.OnForeignPrefsChanged();
+
+    public void SetHostWindowHidden(bool hidden) => _podcastBuilder.SetHostWindowHidden(hidden);
 
     public void OnSnapshotRestored()
     {
@@ -281,6 +286,9 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
             CancelMarqueeSelection(restoreInitialSelection: true);
             return true;
         }
+
+        if (_activeSection == "podcasts" && ctrl && !alt && key == VirtualKey.F && _podcastBuilder.HandleCtrlF())
+            return true;
 
         if (_activeSection == "podcasts" && !ctrl && !alt && _podcastBuilder.HandleKeyDown(key))
             return true;
@@ -366,6 +374,7 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
 
         _statusPillsSignature = null;
         UpdateViewToggleButtons();
+        RefreshUpdateCapsule();
         if (!rebuildContent) return;
         RebuildNavItems();
         UpdateClickModePill();
@@ -2822,6 +2831,221 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
         _highlightTimer.Start();
     }
 
+    private void OnUpdateStateChanged()
+    {
+        if (_disposed) return;
+        DispatcherQueue?.TryEnqueue(() =>
+        {
+            if (!_disposed) RefreshUpdateCapsule();
+        });
+    }
+
+    private void RefreshUpdateCapsule()
+    {
+        var updates = _library.Updates;
+        var offer = updates.LatestOffer;
+        if (!updates.ShowsFloatingCapsule || offer is null)
+        {
+            UpdateCapsuleHost.Visibility = Visibility.Collapsed;
+            UpdateCapsuleHost.Child = null;
+            return;
+        }
+
+        bool dark = ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
+        var p = ThemeHelper.Palette(dark);
+        bool staged = updates.IsStaged;
+
+        var capBg = dark ? Color.FromArgb(242, 39, 38, 37) : Color.FromArgb(248, 255, 255, 255);
+        var capEdge = dark ? Color.FromArgb(36, 255, 255, 255) : Color.FromArgb(34, 42, 43, 46);
+        var okBg = dark ? Color.FromArgb(255, 93, 187, 136) : Color.FromArgb(255, 62, 155, 106);
+        var jadeInk = dark ? Color.FromArgb(255, 114, 205, 155) : Color.FromArgb(255, 41, 123, 80);
+        var jadeWash = dark ? Color.FromArgb(40, 93, 187, 136) : Color.FromArgb(28, 62, 155, 106);
+
+        UpdateCapsuleHost.Background = ThemeHelper.Brush(capBg);
+        UpdateCapsuleHost.BorderBrush = ThemeHelper.Brush(capEdge);
+
+        var disc = new Border
+        {
+            Width = 18,
+            Height = 18,
+            CornerRadius = new CornerRadius(9),
+            Background = ThemeHelper.Brush(okBg),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = YYIcons.Make("arrow-up", 10, ThemeHelper.Brush(Colors.White)),
+        };
+
+        string titleText = staged
+            ? L10n.Tr($"语阅 {offer.Version} 已备好", $"Yuyue {offer.Version} Ready")
+            : L10n.Tr($"语阅 {offer.Version} 已发布", $"Yuyue {offer.Version} Available");
+        string subtitleText = staged
+            ? L10n.T("退出时自动更新")
+            : L10n.T("有新版本可用");
+        string actionLabel = staged
+            ? L10n.T("现在重启")
+            : L10n.T("立即更新");
+
+        var bodyRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        bodyRow.Children.Add(disc);
+        bodyRow.Children.Add(new TextBlock
+        {
+            Text = titleText,
+            FontSize = 12,
+            FontWeight = FontWeights.Medium,
+            Foreground = ThemeHelper.Brush(p.T1),
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        bodyRow.Children.Add(new TextBlock
+        {
+            Text = subtitleText,
+            FontSize = 11,
+            Foreground = ThemeHelper.Brush(p.T3),
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+
+        var bodyBtn = new Button
+        {
+            Background = new SolidColorBrush(Colors.Transparent),
+            BorderThickness = new Thickness(0),
+            Padding = new Thickness(0, 4, 0, 4),
+            MinWidth = 0,
+            MinHeight = 0,
+            UseSystemFocusVisuals = false,
+            VerticalAlignment = VerticalAlignment.Center,
+            Content = bodyRow,
+        };
+        ToolTipService.SetToolTip(bodyBtn, L10n.T("查看更新内容"));
+        bodyBtn.PointerEntered += (_, _) => bodyRow.Opacity = 0.82;
+        bodyBtn.PointerExited += (_, _) => bodyRow.Opacity = 1.0;
+        bodyBtn.Click += async (_, _) =>
+        {
+            if (RootGrid.XamlRoot is not null)
+                await _library.Updates.ShowCurrentOfferDialogAsync(RootGrid.XamlRoot);
+        };
+
+        var divider = new Border
+        {
+            Width = 1,
+            Height = 14,
+            Margin = new Thickness(9, 0, 9, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Background = ThemeHelper.Brush(p.Line),
+        };
+
+        var actionPill = new Border
+        {
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(8, 3, 8, 3),
+            Background = new SolidColorBrush(Colors.Transparent),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new TextBlock
+            {
+                Text = actionLabel,
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ThemeHelper.Brush(jadeInk),
+                VerticalAlignment = VerticalAlignment.Center,
+            },
+        };
+        var actionBtn = new Button
+        {
+            Background = new SolidColorBrush(Colors.Transparent),
+            BorderThickness = new Thickness(0),
+            Padding = new Thickness(0),
+            MinWidth = 0,
+            MinHeight = 0,
+            UseSystemFocusVisuals = false,
+            VerticalAlignment = VerticalAlignment.Center,
+            Content = actionPill,
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(actionBtn, "yy.update.capsule.action");
+        actionBtn.PointerEntered += (_, _) => actionPill.Background = ThemeHelper.Brush(jadeWash);
+        actionBtn.PointerExited += (_, _) => actionPill.Background = new SolidColorBrush(Colors.Transparent);
+        actionBtn.Click += async (_, _) =>
+        {
+            if (RootGrid.XamlRoot is null) return;
+            if (_library.Updates.IsStaged)
+                await _library.Updates.InstallOfferAsync(RootGrid.XamlRoot);
+            else
+                await _library.Updates.ShowCurrentOfferDialogAsync(RootGrid.XamlRoot);
+        };
+
+        var closeWash = dark ? Color.FromArgb(28, 255, 255, 255) : Color.FromArgb(18, 42, 43, 46);
+        var closeIcon = YYIcons.Make("xmark", 9.5, ThemeHelper.Brush(Color.FromArgb(176, p.T3.R, p.T3.G, p.T3.B)));
+        var closeCircle = new Border
+        {
+            Width = 20,
+            Height = 20,
+            CornerRadius = new CornerRadius(10),
+            Background = new SolidColorBrush(Colors.Transparent),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = closeIcon,
+        };
+        var closeBtn = new Button
+        {
+            Background = new SolidColorBrush(Colors.Transparent),
+            BorderThickness = new Thickness(0),
+            Padding = new Thickness(0),
+            Margin = new Thickness(2, 0, 0, 0),
+            MinWidth = 0,
+            MinHeight = 0,
+            UseSystemFocusVisuals = false,
+            VerticalAlignment = VerticalAlignment.Center,
+            Content = closeCircle,
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(closeBtn, "yy.update.capsule.close");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(closeBtn, L10n.T("关闭"));
+        ToolTipService.SetToolTip(closeBtn, L10n.T("本次收起"));
+        closeBtn.PointerEntered += (_, _) =>
+        {
+            closeCircle.Background = ThemeHelper.Brush(closeWash);
+            closeCircle.Child = YYIcons.Make("xmark", 9.5, ThemeHelper.Brush(p.T1));
+        };
+        closeBtn.PointerExited += (_, _) =>
+        {
+            closeCircle.Background = new SolidColorBrush(Colors.Transparent);
+            closeCircle.Child = YYIcons.Make("xmark", 9.5, ThemeHelper.Brush(Color.FromArgb(176, p.T3.R, p.T3.G, p.T3.B)));
+        };
+        closeBtn.Click += (_, _) => _library.Updates.DismissCapsule();
+
+        var row = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        row.Children.Add(bodyBtn);
+        row.Children.Add(divider);
+        row.Children.Add(actionBtn);
+        row.Children.Add(closeBtn);
+
+        var menu = new MenuFlyout();
+        var viewItem = new MenuFlyoutItem { Text = L10n.T("查看更新内容") };
+        viewItem.Click += async (_, _) =>
+        {
+            if (RootGrid.XamlRoot is not null)
+                await _library.Updates.ShowCurrentOfferDialogAsync(RootGrid.XamlRoot);
+        };
+        var hideItem = new MenuFlyoutItem { Text = L10n.T("本次收起") };
+        hideItem.Click += (_, _) => _library.Updates.DismissCapsule();
+        var laterItem = new MenuFlyoutItem { Text = L10n.T("稍后提醒") };
+        laterItem.Click += (_, _) => _library.Updates.RemindLaterCurrentOffer();
+        var skipItem = new MenuFlyoutItem { Text = L10n.T("跳过此版本") };
+        skipItem.Click += (_, _) => _library.Updates.SkipCurrentOffer();
+        menu.Items.Add(viewItem);
+        menu.Items.Add(new MenuFlyoutSeparator());
+        menu.Items.Add(hideItem);
+        menu.Items.Add(laterItem);
+        menu.Items.Add(skipItem);
+
+        UpdateCapsuleHost.ContextFlyout = menu;
+        UpdateCapsuleHost.Child = row;
+        UpdateCapsuleHost.Visibility = Visibility.Visible;
+    }
+
     public void Dispose()
     {
         if (_disposed) return;
@@ -2833,6 +3057,7 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
         _coverZoomTimer?.Stop();
         _scrollerResizeTimer?.Stop();
         _library.SystemIntegration.PlaybackStateChanged -= OnPlaybackStateChanged;
+        _library.Updates.StateChanged -= OnUpdateStateChanged;
         try { _podcastBuilder.Dispose(); } catch { }
     }
 }

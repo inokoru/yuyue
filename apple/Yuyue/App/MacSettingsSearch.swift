@@ -27,6 +27,9 @@ enum SettingsAnchor: String, CaseIterable, Hashable, Identifiable, Sendable {
     case appearanceWoodLedge
     case appearanceLiquidGlass
 
+    // 快捷键
+    case shortcutsCustomize
+
     // 阅读
     case readingPaper
     case readingFont
@@ -96,6 +99,7 @@ enum SettingsAnchor: String, CaseIterable, Hashable, Identifiable, Sendable {
     case syncWebDAV
     case syncS3
     case syncGoogleDrive
+    case syncOneDrive
     case syncContent
     case syncKosync
 
@@ -134,6 +138,8 @@ enum SettingsAnchor: String, CaseIterable, Hashable, Identifiable, Sendable {
              .appearanceCoverSize, .appearanceShowProgress,
              .appearanceShelfStyle, .appearanceWoodLedge, .appearanceLiquidGlass:
             .appearance
+        case .shortcutsCustomize:
+            .shortcuts
         case .readingPaper, .readingFont, .readingFontSize, .readingScript, .readingLineHeight, .readingMargin, .readingWritingDirection, .readingLayoutMode,
              .readingPageTurnAnimation, .readingTapTurnZone, .readingPageTurnSound, .readingTwoColumns, .readingCapsulePinned, .readingJustify,
              .readingIndent, .readingCompressPunctuation, .readingColorRules, .readingImmersiveShortcut, .readingImmersiveAlways,
@@ -150,7 +156,7 @@ enum SettingsAnchor: String, CaseIterable, Hashable, Identifiable, Sendable {
         case .companionProviders, .companionAddProvider, .companionGlobalPrompt, .companionSelectionAction,
              .companionIncludeNotes, .companionQuickPrompts, .companionUsage, .companionTierRouting, .companionDailyLimit:
             .companion
-        case .syncStatus, .syncICloud, .syncWebDAV, .syncS3, .syncGoogleDrive, .syncContent, .syncKosync:
+        case .syncStatus, .syncICloud, .syncWebDAV, .syncS3, .syncGoogleDrive, .syncOneDrive, .syncContent, .syncKosync:
             .sync
         case .notesObsidian, .notesNotion, .notesFlomo, .notesXinzhi:
             .notes
@@ -414,6 +420,16 @@ enum SettingsSearchIndex {
         }
 
         items.append(contentsOf: [
+            // MARK: 快捷键
+            SettingsSearchItem(
+                anchor: .shortcutsCustomize,
+                title: String(localized: "自定义快捷键"),
+                detail: String(localized: "自定义翻页、章节跳转、搜索、书签、朗读与面板快捷键，支持冲突检测与恢复默认"),
+                section: nil,
+                keywords: ["shortcut", "shortcuts", "hotkey", "keybind", "keyboard", "快捷键", "热键", "按键", "翻页键", "自定义快捷键", "恢复默认"],
+                isPopular: true
+            ),
+
             // MARK: 阅读
             SettingsSearchItem(
                 anchor: .readingPaper,
@@ -561,10 +577,10 @@ enum SettingsSearchIndex {
             ),
             SettingsSearchItem(
                 anchor: .readingImmersiveLine,
-                title: String(localized: "底部保留进度细线"),
-                detail: String(localized: "沉浸阅读时在页面底部显示极细进度条"),
+                title: String(localized: "沉浸时保留底部细线"),
+                detail: String(localized: "沉浸阅读隐藏底部进度后保留极细进度线"),
                 section: String(localized: "沉浸阅读"),
-                keywords: ["progress line", "immersive", "进度细线", "进度条", "沉浸"],
+                keywords: ["progress line", "immersive", "进度细线", "进度条", "沉浸", "底部细线", "书页显示"],
                 isPopular: false
             ),
             SettingsSearchItem(
@@ -889,6 +905,14 @@ enum SettingsSearchIndex {
                 isPopular: false
             ),
             SettingsSearchItem(
+                anchor: .syncOneDrive,
+                title: String(localized: "OneDrive 同步"),
+                detail: String(localized: "用你自己的 Microsoft 账号跨平台同步"),
+                section: String(localized: "同步方式"),
+                keywords: ["onedrive", "microsoft", "ms", "微软网盘", "微软云盘", "同步"],
+                isPopular: false
+            ),
+            SettingsSearchItem(
                 anchor: .syncContent,
                 title: String(localized: "同步内容"),
                 detail: String(localized: "进度和书签、笔记和生词、设置和替换规则、书文件、有声书录音"),
@@ -1097,6 +1121,7 @@ enum SettingsSearchIndex {
                     detailLower: detailLower,
                     pageTitle: item.page.title,
                     pageLower: pageLower,
+                    pageAliases: pageAliases(for: item.page),
                     section: item.section,
                     sectionLower: sectionLower,
                     keywords: item.keywords
@@ -1128,6 +1153,7 @@ enum SettingsSearchIndex {
         detailLower: String,
         pageTitle: String,
         pageLower: String,
+        pageAliases: [String],
         section: String?,
         sectionLower: String?,
         keywords: [String]
@@ -1170,6 +1196,17 @@ enum SettingsSearchIndex {
             consider(36)
         }
 
+        for alias in pageAliases {
+            let aliasLower = alias.lowercased()
+            if aliasLower == term {
+                consider(52)
+            } else if aliasLower.contains(term) {
+                consider(42)
+            } else if term.allSatisfy(\.isASCII), !aliasLower.allSatisfy(\.isASCII), matcher.match(alias) != nil {
+                consider(36)
+            }
+        }
+
         for kw in keywords {
             let kwLower = kw.lowercased()
             if kwLower == term {
@@ -1190,6 +1227,27 @@ enum SettingsSearchIndex {
         }
 
         return best
+    }
+
+    /// Bilingual page aliases keyed by `rawValue` so multi-term search works under any macOS locale
+    /// without coupling exhaustively to `SettingsPage` cases.
+    private static func pageAliases(for page: SettingsPage) -> [String] {
+        switch page.rawValue {
+        case "general": ["通用", "general"]
+        case "appearance": ["外观", "appearance"]
+        case "shortcuts": ["快捷键", "shortcuts", "hotkey", "keyboard"]
+        case "reading": ["阅读", "reading"]
+        case "foreign": ["外文", "foreign", "language"]
+        case "listening": ["朗读", "listening", "tts", "voice"]
+        case "companion": ["书伴", "companion", "ai"]
+        case "tools": ["工具", "tools"]
+        case "sync": ["同步", "sync"]
+        case "notes": ["笔记导出", "笔记", "notes", "export"]
+        case "storage": ["存储", "storage"]
+        case "data": ["数据", "data"]
+        case "update": ["关于", "更新", "about", "update"]
+        default: [page.rawValue]
+        }
     }
 
     /// Highlights every matched term (direct substring or Pinyin span) in `accent`.

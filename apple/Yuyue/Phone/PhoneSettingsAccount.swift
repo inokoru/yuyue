@@ -12,6 +12,7 @@ struct PhoneSync: View {
     let library: Library
     @State private var picking = false
     @State private var signingIn = false
+    @State private var signingInMethod: Sync.Method?
     @State private var problem: String?
     @Environment(\.webAuthenticationSession) private var webAuthenticationSession
     private let tint = YYTint.standard
@@ -39,10 +40,14 @@ struct PhoneSync: View {
                 method(.googleDrive, "globe", "Google Drive",
                        GoogleAuth.clientID == nil ? String(localized: "适合跨 Android 同步 · 即将支持") : sync.method == .googleDrive ? (sync.googleEmail ?? String(localized: "已登录")) : String(localized: "用你自己的 Google 账号"))
                     .disabled(GoogleAuth.clientID == nil || signingIn)
+                method(.oneDrive, "icloud.and.arrow.up", "OneDrive",
+                       OneDriveAuth.clientID == nil ? String(localized: "跨平台个人云盘 · 即将支持") : sync.method == .oneDrive ? (sync.oneDriveEmail ?? String(localized: "已登录")) : String(localized: "用你自己的 Microsoft 账号"))
+                    .disabled(OneDriveAuth.clientID == nil || signingIn)
                 if signingIn {
                     HStack(spacing: YYUI.s(8)) {
                         ProgressView().controlSize(.small)
-                        Text("在弹出的页面里登录 Google…").font(YYUI.font(11)).foregroundStyle(YYColor.t2)
+                        Text(signingInMethod == .oneDrive ? String(localized: "在弹出的页面里登录 OneDrive…") : String(localized: "在弹出的页面里登录 Google…"))
+                            .font(YYUI.font(11)).foregroundStyle(YYColor.t2)
                     }
                     .frame(minHeight: YYUI.s(38))
                 }
@@ -176,6 +181,10 @@ struct PhoneSync: View {
                         Button("重新登录") { pick(.googleDrive) }
                             .buttonStyle(YYButtonStyle(kind: .plain, size: .small))
                             .disabled(signingIn)
+                    } else if failed, sync.method == .oneDrive, sync.needsReauth {
+                        Button("重新登录") { pick(.oneDrive) }
+                            .buttonStyle(YYButtonStyle(kind: .plain, size: .small))
+                            .disabled(signingIn)
                     } else {
                         Button("立即同步") { sync.now(force: true) }
                             .buttonStyle(YYButtonStyle(kind: .plain, size: .small))
@@ -271,6 +280,7 @@ struct PhoneSync: View {
         case .googleDrive:
             guard !signingIn else { return }
             signingIn = true
+            signingInMethod = .googleDrive
             problem = nil
             Task {
                 do {
@@ -281,6 +291,23 @@ struct PhoneSync: View {
                     problem = Sync.message(for: error)
                 }
                 signingIn = false
+                signingInMethod = nil
+            }
+        case .oneDrive:
+            guard !signingIn else { return }
+            signingIn = true
+            signingInMethod = .oneDrive
+            problem = nil
+            Task {
+                do {
+                    try await sync.connectOneDrive { url, scheme in
+                        try await webAuthenticationSession.authenticate(using: url, callbackURLScheme: scheme)
+                    }
+                } catch {
+                    problem = Sync.message(for: error)
+                }
+                signingIn = false
+                signingInMethod = nil
             }
         default:
             break
@@ -321,6 +348,7 @@ struct PhoneSync: View {
         case .webdav: "WebDAV"
         case .s3: "S3"
         case .googleDrive: "Google Drive"
+        case .oneDrive: "OneDrive"
         default: "iCloud"
         }
         return [sync.lastSynced.map(Sync.ago), place].compactMap { $0 }.joined(separator: " · ")
@@ -1258,6 +1286,10 @@ struct PhoneAbout: View {
                     }
                     .buttonStyle(.plain)
                 }
+                NavigationLink { PhoneChangelog() } label: {
+                    YYRow(String(localized: "更新日志"), icon: "doc.text", value: UpdateCenter.current, chevron: true)
+                }
+                .buttonStyle(.plain)
                 NavigationLink { PhoneTextPage(title: String(localized: "开源许可"), text: Self.licences) } label: {
                     YYRow(String(localized: "开源许可"), icon: "chevron.left.forwardslash.chevron.right", chevron: true)
                 }
@@ -1354,6 +1386,108 @@ private struct PhoneTextPage: View {
         }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private struct PhoneChangelog: View {
+    @State private var releases: [StructuredRelease] = BundledChangelog.load()
+
+    var body: some View {
+        let isEn = AppLanguage.running == .en
+        YYPage {
+            VStack(alignment: .leading, spacing: YYUI.s(14)) {
+                ForEach(Array(releases.enumerated()), id: \.offset) { index, release in
+                    let edition = releases.count - index
+                    VStack(alignment: .leading, spacing: YYUI.s(6)) {
+                        HStack(alignment: .firstTextBaseline, spacing: YYUI.s(8)) {
+                            Text("第 \(edition) 版")
+                                .font(isEn ? .system(size: YYUI.s(15), weight: .semibold, design: .serif) : YYUI.serif(YYUI.s(15), .semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(YYColor.t1)
+                            Text(verbatim: "v\(release.version)")
+                                .font(.system(size: YYUI.s(11.5), design: .monospaced))
+                                .monospacedDigit()
+                                .foregroundStyle(YYColor.t3)
+                            if release.version == UpdateCenter.current {
+                                Text("当前版本")
+                                    .font(YYUI.font(10, .medium))
+                                    .foregroundStyle(YYColor.t2)
+                                    .padding(.horizontal, YYUI.s(7))
+                                    .padding(.vertical, 2)
+                                    .background(YYColor.inset, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(YYColor.line, lineWidth: 0.5))
+                            }
+                            Spacer()
+                            if let day = UpdateRules.monthDay(release.date) {
+                                Text(day)
+                                    .font(YYUI.font(11.5))
+                                    .monospacedDigit()
+                                    .foregroundStyle(YYColor.t3)
+                            }
+                        }
+                        .padding(.horizontal, YYUI.s(4))
+
+                        VStack(alignment: .leading, spacing: YYUI.s(10)) {
+                            if !release.lead.isEmpty {
+                                Text(verbatim: release.lead)
+                                    .font(YYUI.font(12.5))
+                                    .lineSpacing(3.5)
+                                    .foregroundStyle(UpdatePaper.ink2)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            ForEach(Array(release.sections.enumerated()), id: \.offset) { _, section in
+                                VStack(alignment: .leading, spacing: YYUI.s(6)) {
+                                    Text(verbatim: section.title)
+                                        .font(YYUI.font(11, .semibold))
+                                        .foregroundStyle(YYColor.t3)
+                                        .padding(.top, 2)
+                                    ForEach(Array(section.items.enumerated()), id: \.offset) { _, item in
+                                        HStack(alignment: .firstTextBaseline, spacing: YYUI.s(8)) {
+                                            Circle()
+                                                .fill(YYColor.t3.opacity(0.65))
+                                                .frame(width: 4, height: 4)
+                                                .alignmentGuide(.firstTextBaseline) { $0.height }
+                                            structuredText(item, isEn: isEn)
+                                                .font(YYUI.font(12.5))
+                                                .lineSpacing(3)
+                                                .foregroundStyle(UpdatePaper.ink)
+                                                .fixedSize(horizontal: false, vertical: true)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        .padding(YYUI.s(14))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(UpdatePaper.bg, in: RoundedRectangle(cornerRadius: YYUI.s(14), style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: YYUI.s(14), style: .continuous).strokeBorder(UpdatePaper.line, lineWidth: 0.5))
+                    }
+                }
+                HStack {
+                    Spacer()
+                    Link(String(localized: "在 GitHub 查看全部发布记录"), destination: URL(string: "https://github.com/inokoru/yuyue/releases")!)
+                        .font(YYUI.font(12, .medium))
+                    Spacer()
+                }
+                .padding(.vertical, YYUI.s(8))
+            }
+            .padding(.top, YYUI.s(8))
+            .padding(.bottom, YYUI.s(20))
+        }
+        .navigationTitle("更新日志")
+        .navigationBarTitleDisplayMode(.inline)
+        .airTrafficScreen("About")
+    }
+
+    private func structuredText(_ item: ChangelogItem, isEn: Bool) -> Text {
+        guard !item.label.isEmpty else { return Text(verbatim: item.body) }
+        let sep = isEn ? ": " : "："
+        let plat: Text = if let p = item.platform, !p.isEmpty {
+            Text(verbatim: isEn ? " (\(p))" : "（\(p)）").foregroundStyle(UpdatePaper.ink2)
+        } else {
+            Text(verbatim: "")
+        }
+        return Text(verbatim: item.label).fontWeight(.semibold) + plat + Text(verbatim: "\(sep)\(item.body)")
     }
 }
 // MARK: - 最近改过
@@ -1718,6 +1852,7 @@ struct PhoneSettingsHistory: View {
         switch page {
         case .general: PhoneGeneral(library: library)
         case .appearance: PhoneAppearance()
+        case .shortcuts: PhoneGeneral(library: library)
         case .reading: PhoneReading(library: library)
         case .foreign: PhoneForeign(library: library)
         case .listening: PhoneListening(library: library)

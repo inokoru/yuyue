@@ -19,9 +19,11 @@ import kotlinx.coroutines.withContext
 import uniffi.yuyue_core.CastChunkPrompt
 import uniffi.yuyue_core.CastMode
 import uniffi.yuyue_core.CastPlaySegment
+import uniffi.yuyue_core.CastSectionStatus
 import uniffi.yuyue_core.CastVoiceSlot
 import uniffi.yuyue_core.CharacterAge
 import uniffi.yuyue_core.CharacterGender
+import uniffi.yuyue_core.SectionKind
 import uniffi.yuyue_core.YuyueCore
 import java.io.File
 import kotlin.math.roundToInt
@@ -49,29 +51,109 @@ object CastScriptWorker {
     private val scope: CoroutineScope = MainScope()
     private val jobs = HashMap<String, Job>()
     private val prefetchJobs = HashMap<String, Job>()
+    private val checkingBooks = HashSet<String>()
+    private val failedSections = HashSet<String>()
+    @Volatile
+    private var authBlocked: Boolean = false
 
     val llmConfig: CompanionConfig?
         get() = CompanionConfig.current?.takeIf { it.isReady }
 
     fun state(bookId: String): State = states[bookId] ?: State.Idle
 
-    fun attributeSection(core: YuyueCore, bookId: String, section: Int, prefetchNext: Boolean = true) {
+    /** Pure gating predicate shared by auto-attribution and unit tests. */
+    fun shouldAutoAttribute(
+        hasDialogue: Boolean,
+        doneChunks: UInt,
+        totalChunks: UInt,
+        alreadyFailed: Boolean,
+        authBlocked: Boolean,
+    ): Boolean = hasDialogue && totalChunks > 0u && doneChunks < totalChunks && !alreadyFailed && !authBlocked
+
+    private fun sectionKey(bookId: String, section: Int): String = "$bookId::$section"
+
+    fun resetCooldown(bookId: String? = null) {
+        authBlocked = false
+        if (bookId != null) {
+            val prefix = "$bookId::"
+            failedSections.removeAll { it.startsWith(prefix) }
+        } else {
+            failedSections.clear()
+        }
+    }
+
+    /**
+     * Ensures `section` (and optionally the next text section once `section` is complete) is
+     * attributed in the background without blocking playback or repeatedly retrying failures.
+     */
+    fun ensureAttributed(core: YuyueCore, bookId: String, section: Int, prefetchNext: Boolean = true) {
+        if (llmConfig == null || authBlocked) return
+        scope.launch {
+            if (jobs[bookId]?.isActive == true || !checkingBooks.add(bookId)) return@launch
+            try {
+                val (curStatus, nextSec, nextStatus) = withContext(Dispatchers.IO) {
+                    val cur = runCatching { core.castSectionStatus(bookId, section.toUInt()) }.getOrNull()
+                    if (!prefetchNext) {
+                        Triple(cur, null, null)
+                    } else {
+                        val next = nextTextSectionSync(core, bookId, section)
+                        val nextSt = next?.let { runCatching { core.castSectionStatus(bookId, it.toUInt()) }.getOrNull() }
+                        Triple(cur, next, nextSt)
+                    }
+                }
+                if (jobs[bookId]?.isActive == true || authBlocked) return@launch
+                if (curStatus != null && shouldAutoAttribute(
+                        hasDialogue = curStatus.hasDialogue,
+                        doneChunks = curStatus.doneChunks,
+                        totalChunks = curStatus.totalChunks,
+                        alreadyFailed = failedSections.contains(sectionKey(bookId, section)),
+                        authBlocked = authBlocked,
+                    )
+                ) {
+                    attributeSection(core, bookId, section, prefetchNext = prefetchNext, userInitiated = false)
+                    return@launch
+                }
+                if (prefetchNext && nextSec != null && nextStatus != null && shouldAutoAttribute(
+                        hasDialogue = nextStatus.hasDialogue,
+                        doneChunks = nextStatus.doneChunks,
+                        totalChunks = nextStatus.totalChunks,
+                        alreadyFailed = failedSections.contains(sectionKey(bookId, nextSec)),
+                        authBlocked = authBlocked,
+                    )
+                ) {
+                    attributeSection(core, bookId, nextSec, prefetchNext = false, userInitiated = false, silent = true)
+                }
+            } finally {
+                checkingBooks.remove(bookId)
+            }
+        }
+    }
+
+    fun attributeSection(
+        core: YuyueCore,
+        bookId: String,
+        section: Int,
+        prefetchNext: Boolean = true,
+        userInitiated: Boolean = true,
+        silent: Boolean = false,
+    ) {
         val cur = states[bookId]
         if (cur is State.Running && cur.section == section && jobs[bookId]?.isActive == true) return
+        if (userInitiated) resetCooldown(bookId)
         val cfg = llmConfig
         if (cfg == null) {
-            states[bookId] = State.Stopped(t("尚未配置大模型，请在「我的 › 书伴」中添加服务商；当前仍可用双声模式"))
+            if (!silent) {
+                states[bookId] = State.Stopped(t("尚未配置大模型，请在「我的 › 书伴」中添加服务商；当前仍可用双声模式"))
+            }
             return
         }
         jobs.remove(bookId)?.cancel()
         jobs[bookId] = scope.launch {
-            runAttribution(core, bookId, section, cfg, silent = false)
-            if (prefetchNext && isActive) {
-                val total = withContext(Dispatchers.IO) {
-                    runCatching { core.book(bookId).sections.size }.getOrDefault(0)
-                }
-                if (section + 1 < total) {
-                    runAttribution(core, bookId, section + 1, cfg, silent = true)
+            val ok = runAttribution(core, bookId, section, cfg, silent = silent)
+            if (ok && prefetchNext && isActive && !authBlocked) {
+                val nextSec = withContext(Dispatchers.IO) { nextTextSectionSync(core, bookId, section) }
+                if (nextSec != null && !failedSections.contains(sectionKey(bookId, nextSec))) {
+                    runAttribution(core, bookId, nextSec, cfg, silent = true)
                 }
             }
             jobs.remove(bookId)
@@ -83,19 +165,32 @@ object CastScriptWorker {
         states[bookId] = State.Idle
     }
 
+    private fun nextTextSectionSync(core: YuyueCore, bookId: String, afterSection: Int): Int? {
+        val sections = runCatching { core.book(bookId).sections }.getOrNull() ?: return null
+        val start = afterSection + 1
+        if (start >= sections.size) return null
+        for (idx in start until sections.size) {
+            val s = sections[idx]
+            if (s.linear && s.kind == SectionKind.TEXT) return idx
+        }
+        return null
+    }
+
     private suspend fun runAttribution(
         core: YuyueCore,
         bookId: String,
         section: Int,
         config: CompanionConfig,
         silent: Boolean,
-    ) {
+    ): Boolean {
+        val key = sectionKey(bookId, section)
         while (scope.isActive) {
             val prompt = withContext(Dispatchers.IO) {
                 runCatching { core.castNextChunkPrompt(bookId, section.toUInt()) }.getOrNull()
             } ?: run {
+                failedSections.remove(key)
                 if (!silent) states[bookId] = State.Idle
-                return
+                return true
             }
             if (!silent) {
                 states[bookId] = State.Running(section, prompt.chunkIndex.toInt(), prompt.totalChunks.toInt().coerceAtLeast(1))
@@ -105,17 +200,29 @@ object CastScriptWorker {
                 withContext(Dispatchers.IO) {
                     core.castApplyChunkLines(bookId, section.toUInt(), prompt.chunkIndex, text, isFinal = true)
                 }
+                failedSections.remove(key)
+                authBlocked = false
                 updated.tryEmit(bookId)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: CompanionError) {
+                if (e.kind == CompanionError.Kind.BadKey ||
+                    e.kind == CompanionError.Kind.NoCredit ||
+                    e.kind == CompanionError.Kind.BudgetExceeded
+                ) {
+                    authBlocked = true
+                } else {
+                    failedSections.add(key)
+                }
                 if (!silent) states[bookId] = State.Stopped(e.message ?: t("角色识别暂停，请检查书伴模型设置"))
-                return
+                return false
             } catch (e: Throwable) {
+                failedSections.add(key)
                 if (!silent) states[bookId] = State.Stopped(Companion.message(e))
-                return
+                return false
             }
         }
+        return false
     }
 
     private suspend fun askFastLlm(config: CompanionConfig, prompt: CastChunkPrompt): String {
@@ -291,6 +398,9 @@ object CastScriptWorker {
         val cfg = withContext(Dispatchers.IO) { runCatching { core.castConfig(bookId) }.getOrNull() }
             ?: return null
         if (!cfg.enabled || cfg.mode == CastMode.OFF) return null
+        if (cfg.mode == CastMode.TROUPE) {
+            ensureAttributed(core, bookId, section, prefetchNext = true)
+        }
 
         val slots = voiceSlots(core, dataDir, language, bookId, cfg.troupePreset)
         val plan = withContext(Dispatchers.IO) {

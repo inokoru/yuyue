@@ -76,6 +76,8 @@ function genCss() {
   for (const s of SHADOWS) root.push(`--yy-shadow-${kebab(s)}:${cssShadow(T.shadow.light[s])}`);
   for (const r of RADII) root.push(`--yy-radius-${kebab(r)}:${T.radius[r]}px`);
   for (const m of MOTION) root.push(`--yy-motion-${kebab(m)}:${T.motion[m]}ms`);
+  root.push('--yy-ease-out:cubic-bezier(.23,1,.32,1)');
+  root.push('--yy-ease-drawer:cubic-bezier(.32,.72,0,1)');
   root.push(`--yy-ink-w:${cssNum(T.ink.widthPx)}px`);
   L.push(`:root{${root.join(';')}}`);
   const dark = [];

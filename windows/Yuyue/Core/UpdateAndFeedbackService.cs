@@ -17,6 +17,7 @@ using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -29,7 +30,7 @@ namespace Yuyue.Core;
 /// 1:1 port of <c>Update.swift</c>, <c>MacUpdate.swift</c>, <c>UpdateUI.swift</c>, and <c>Feedback.swift</c>:
 /// - Stable &amp; Beta GitHub Releases update feed check via <see cref="YuyueCoreMethods.ParseUpdate"/> / <see cref="YuyueCoreMethods.CompareVersions"/>
 /// - Optional in-app Windows installer download with SHA-256 verification and progress dialog
-/// - Bundled <c>CHANGELOG.md</c> viewer via <see cref="YuyueCoreMethods.ParseChangelog"/>, Privacy sheet, and Open-Source Licenses sheet
+/// - Bundled structured tri-lingual changelog viewer (<c>changelog/{zh-Hans,zh-Hant,en}.md</c>) via <see cref="YuyueCoreMethods.ParseStructuredChangelog"/>, Privacy sheet, and Open-Source Licenses sheet
 /// - Single-channel AirFeedback frameless sheet composer with persisted draft, up to 4 EXIF-stripped JPEG images (≤ 2048 px, ≤ 8 MB), drag-and-drop &amp; Ctrl+V paste, collapsible device info card, inline error retry, and in-sheet thanks view.
 /// </summary>
 public sealed class UpdateAndFeedbackService
@@ -68,11 +69,110 @@ public sealed class UpdateAndFeedbackService
     private static readonly HttpClient DownloadHttp = new() { Timeout = System.TimeSpan.FromMinutes(10) };
     private readonly LibraryService _library;
 
+    public const long DayMs = 24L * 3600_000L;
+    public const long RetryBackoffMs = 30L * 60_000L;
+
     public UpdateInfo? LatestOffer { get; private set; }
     public string? LatestWinInstallerUrl { get; private set; }
     public string? LatestWinInstallerSha256 { get; private set; }
     public Release[] OfferNotes { get; private set; } = [];
+    public string? StagedVersion { get; private set; }
+    public string? StagedInstallerPath { get; private set; }
+    public string? CapsuleDismissedVersion { get; private set; }
     public event Action? StateChanged;
+
+    private long? _retryAfterMs;
+    private bool _checkInFlight;
+    private int _stagingInFlight;
+    private int _stagedLaunchOnce;
+
+    public bool IsStaged =>
+        !string.IsNullOrWhiteSpace(StagedInstallerPath) &&
+        File.Exists(StagedInstallerPath) &&
+        LatestOffer is not null &&
+        string.Equals(StagedVersion, LatestOffer.Version, StringComparison.OrdinalIgnoreCase);
+
+    public bool ShowsFloatingCapsule =>
+        HasUnreadBadge &&
+        LatestOffer is not null &&
+        !string.Equals(CapsuleDismissedVersion, LatestOffer.Version, StringComparison.OrdinalIgnoreCase);
+
+    internal static bool IsSilentSetupUrl(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url) || !url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
+            return false;
+        return uri.AbsolutePath.EndsWith("-Setup.exe", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public void DismissCapsule()
+    {
+        if (LatestOffer is null) return;
+        CapsuleDismissedVersion = LatestOffer.Version;
+        StateChanged?.Invoke();
+    }
+
+    public void RemindLaterCurrentOffer()
+    {
+        if (LatestOffer is null) return;
+        _library.Prefs.UpdateRemindVersion = LatestOffer.Version;
+        _library.Prefs.UpdateRemindUntilMs = DateTimeOffset.UtcNow.AddDays(3).ToUnixTimeMilliseconds();
+        _library.SavePrefs();
+        StateChanged?.Invoke();
+    }
+
+    public void SkipCurrentOffer()
+    {
+        if (LatestOffer is null) return;
+        _library.Prefs.UpdateSkippedVersion = LatestOffer.Version;
+        _library.SavePrefs();
+        StateChanged?.Invoke();
+    }
+
+    /// <summary>
+    /// Launches the verified staged Inno Setup installer silently.
+    /// When <paramref name="relaunch"/> is true, passes <c>/RELAUNCH=1</c> so Setup reopens Yuyue
+    /// immediately after swapping files; otherwise applies quietly after exit.
+    /// </summary>
+    public bool LaunchStagedInstaller(bool relaunch)
+    {
+        if (!IsStaged || string.IsNullOrWhiteSpace(StagedInstallerPath)) return false;
+        if (Interlocked.Exchange(ref _stagedLaunchOnce, 1) != 0) return false;
+        try
+        {
+            string args = relaunch
+                ? "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /RELAUNCH=1"
+                : "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS";
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = StagedInstallerPath,
+                Arguments = args,
+                UseShellExecute = true,
+            });
+            return true;
+        }
+        catch
+        {
+            Interlocked.Exchange(ref _stagedLaunchOnce, 0);
+            return false;
+        }
+    }
+
+    public static bool ShouldCheckAutomatically(
+        bool autoOn,
+        long? lastSuccessMs,
+        bool lastWasCurrent,
+        bool hasLoadedOffer,
+        long? retryAfterMs,
+        long nowMs)
+    {
+        if (!autoOn) return false;
+        if (retryAfterMs is long retry && nowMs < retry) return false;
+        if (lastSuccessMs is not null && !lastWasCurrent && !hasLoadedOffer) return true;
+        if (lastSuccessMs is null) return true;
+        return nowMs - lastSuccessMs.Value >= DayMs;
+    }
 
     public static string ResolvePreferredRepoUrl() =>
         Yuyue.Speech.ModelDownload.PrefersChinaMirror()
@@ -229,17 +329,31 @@ public sealed class UpdateAndFeedbackService
         }
     }
 
+    public Task CheckIfDueAsync() => CheckForUpdatesAsync(manual: false);
+
     public async Task<(bool HasUpdate, UpdateInfo? Info, string Message)> CheckForUpdatesAsync(bool manual = false, CancellationToken ct = default)
     {
         if (!manual && !_library.Prefs.AutoCheckUpdates)
             return (false, null, "自动检查已关闭");
 
-        if (!manual && _library.Prefs.UpdateCheckedBuild == CurrentBuild &&
-            _library.Prefs.UpdateLastCheckedMs is long lastMs &&
-            DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - lastMs < 24L * 3600_000L)
+        long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        long? lastSuccessForBuild = _library.Prefs.UpdateCheckedBuild == CurrentBuild
+            ? _library.Prefs.UpdateLastCheckedMs
+            : null;
+        if (!manual && !ShouldCheckAutomatically(
+            autoOn: _library.Prefs.AutoCheckUpdates,
+            lastSuccessMs: lastSuccessForBuild,
+            lastWasCurrent: _library.Prefs.UpdateLastWasCurrent,
+            hasLoadedOffer: LatestOffer is not null,
+            retryAfterMs: _retryAfterMs,
+            nowMs: nowMs))
         {
             return (LatestOffer is not null, LatestOffer, "24 小时内已检查过");
         }
+
+        if (_checkInFlight && !manual)
+            return (LatestOffer is not null, LatestOffer, "正在检查更新");
+        _checkInFlight = true;
 
         try
         {
@@ -266,13 +380,15 @@ public sealed class UpdateAndFeedbackService
                 throw lastErr ?? new UserFacingException("未能获取更新信息，请稍后重试");
             var info = YuyueCoreMethods.ParseUpdate(updateJson);
 
-            _library.Prefs.UpdateLastCheckedMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            _library.Prefs.UpdateCheckedBuild = CurrentBuild;
-            _library.SavePrefs();
-
             bool newer = info.Code > 0
                 ? info.Code > CurrentBuild
                 : YuyueCoreMethods.CompareVersions(info.Version, CurrentVersion) > 0;
+
+            _retryAfterMs = null;
+            _library.Prefs.UpdateLastCheckedMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            _library.Prefs.UpdateCheckedBuild = CurrentBuild;
+            _library.Prefs.UpdateLastWasCurrent = !newer;
+            _library.SavePrefs();
 
             if (!newer)
             {
@@ -280,6 +396,8 @@ public sealed class UpdateAndFeedbackService
                 LatestWinInstallerUrl = null;
                 LatestWinInstallerSha256 = null;
                 OfferNotes = [];
+                StagedVersion = null;
+                StagedInstallerPath = null;
                 StateChanged?.Invoke();
                 return (false, info, $"当前已是最新版本（v{CurrentVersion}）");
             }
@@ -304,11 +422,19 @@ public sealed class UpdateAndFeedbackService
             OfferNotes = [SelectOfferRelease(directRelease, parsedChangelog)];
 
             StateChanged?.Invoke();
+            if (_library.Prefs.AutoCheckUpdates && HasUnreadBadge && IsSilentSetupUrl(LatestWinInstallerUrl))
+                _ = StageInstallerInBackgroundAsync(info.Version, LatestWinInstallerUrl!, LatestWinInstallerSha256);
             return (true, info, $"发现新版本 v{info.Version}");
         }
         catch (Exception ex)
         {
+            if (!manual)
+                _retryAfterMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + RetryBackoffMs;
             return (false, null, $"{L10n.Tr($"暂时无法检查更新（当前 v{CurrentVersion}）：", $"Unable to check for updates (current v{CurrentVersion}): ")}{UserErrorFormatter.Format(ex, "请检查网络后重试")}");
+        }
+        finally
+        {
+            _checkInFlight = false;
         }
     }
 
@@ -405,52 +531,143 @@ public sealed class UpdateAndFeedbackService
         return v.Build > 0 ? $"{name} (Build {v.Build})" : name;
     }
 
-    public Release[] LoadBundledChangelog()
+    public StructuredRelease[] LoadBundledChangelog()
     {
+        string preferred = L10n.IsEnglish ? "en.md" : L10n.IsTraditional ? "zh-Hant.md" : "zh-Hans.md";
+        string[] files = preferred == "zh-Hans.md"
+            ? ["zh-Hans.md", "en.md"]
+            : [preferred, "zh-Hans.md", "en.md"];
         try
         {
-            string[] candidates =
-            [
-                Path.Combine(AppContext.BaseDirectory, "Assets", "Shared", "CHANGELOG.md"),
-                Path.Combine(AppContext.BaseDirectory, "CHANGELOG.md"),
-                Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "..", "..", "CHANGELOG.md")),
-            ];
-            string? found = candidates.FirstOrDefault(File.Exists);
-            if (found is not null)
+            foreach (string file in files)
             {
-                string raw = File.ReadAllText(found, Encoding.UTF8);
-                var parsed = YuyueCoreMethods.ParseChangelog(raw);
-                if (parsed.Length > 0) return parsed;
+                string[] candidates =
+                [
+                    Path.Combine(AppContext.BaseDirectory, "Assets", "Shared", "changelog", file),
+                    Path.Combine(AppContext.BaseDirectory, "changelog", file),
+                    Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "..", "..", "changelog", file)),
+                ];
+                string? found = candidates.FirstOrDefault(File.Exists);
+                if (found is not null)
+                {
+                    string raw = File.ReadAllText(found, Encoding.UTF8);
+                    var parsed = YuyueCoreMethods.ParseStructuredChangelog(raw);
+                    if (parsed.Length > 0) return parsed;
+                }
             }
         }
         catch { }
 
-        return
-        [
-            new Release("0.1.0", "2026-11-23",
-            [
-                "全新桌面端书架、在读封面取色横带与内联书籍档案页",
-                "双栏仿真暖纸电子书阅读器、自定义纸张与字样册",
-                "本地离线 Kokoro 24kHz 自然人声、多角色原生演播与参考音色卡",
-                "书房电台双主播播客、有声书与电子书对齐",
-                "个人云盘 / WebDAV 无账号多端同步与本地快照备份",
-            ],
-            [
-                "Desktop library shelf, cover-dyed reading band, and inline book record page",
-                "Two-column warm-paper EPUB/MOBI/TXT/PDF reader with custom paper studio",
-                "On-device Kokoro 24kHz neural TTS, native multi-role casting, and reference voice cards",
-                "Private Studio dual-host podcasts and audiobook-to-ebook alignment",
-                "Serverless personal cloud / WebDAV sync and portable .yuyue snapshots",
-            ]),
-        ];
+        return [];
+    }
+
+    private async Task StageInstallerInBackgroundAsync(string version, string installerUrl, string? expectedSha256)
+    {
+        if (IsStaged && string.Equals(StagedVersion, version, StringComparison.OrdinalIgnoreCase))
+            return;
+        if (Interlocked.Exchange(ref _stagingInFlight, 1) != 0)
+            return;
+        try
+        {
+            string updateDir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "Yuyue",
+                "Updates");
+            Directory.CreateDirectory(updateDir);
+            string fileName = Path.GetFileName(new Uri(installerUrl).AbsolutePath);
+            if (string.IsNullOrWhiteSpace(fileName)) fileName = $"Yuyue-{version}-Setup.exe";
+            string destPath = Path.Combine(updateDir, fileName);
+
+            if (File.Exists(destPath) && await VerifyInstallerFileAsync(destPath, expectedSha256))
+            {
+                StagedVersion = version;
+                StagedInstallerPath = destPath;
+                if (string.Equals(CapsuleDismissedVersion, version, StringComparison.OrdinalIgnoreCase))
+                    CapsuleDismissedVersion = null;
+                StateChanged?.Invoke();
+                return;
+            }
+
+            string partPath = destPath + ".part";
+            using var resp = await DownloadHttp.GetAsync(installerUrl, HttpCompletionOption.ResponseHeadersRead);
+            if (!resp.IsSuccessStatusCode) return;
+
+            using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            await using (var remote = await resp.Content.ReadAsStreamAsync())
+            await using (var local = File.Create(partPath))
+            {
+                byte[] buf = new byte[65536];
+                int read;
+                while ((read = await remote.ReadAsync(buf)) > 0)
+                {
+                    await local.WriteAsync(buf.AsMemory(0, read));
+                    sha.AppendData(buf, 0, read);
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(expectedSha256))
+            {
+                string actualHex = Convert.ToHexString(sha.GetHashAndReset()).ToLowerInvariant();
+                if (!string.Equals(actualHex, expectedSha256, StringComparison.OrdinalIgnoreCase))
+                {
+                    try { File.Delete(partPath); } catch { }
+                    return;
+                }
+            }
+
+            File.Move(partPath, destPath, overwrite: true);
+            StagedVersion = version;
+            StagedInstallerPath = destPath;
+            if (string.Equals(CapsuleDismissedVersion, version, StringComparison.OrdinalIgnoreCase))
+                CapsuleDismissedVersion = null;
+            StateChanged?.Invoke();
+        }
+        catch
+        {
+            // Silent background staging failure falls back gracefully to interactive download.
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _stagingInFlight, 0);
+        }
+    }
+
+    private static async Task<bool> VerifyInstallerFileAsync(string path, string? expectedSha256)
+    {
+        try
+        {
+            var fi = new FileInfo(path);
+            if (!fi.Exists || fi.Length < 1024 * 1024) return false;
+            if (string.IsNullOrWhiteSpace(expectedSha256)) return true;
+            using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            await using var stream = File.OpenRead(path);
+            byte[] buf = new byte[65536];
+            int read;
+            while ((read = await stream.ReadAsync(buf)) > 0)
+                sha.AppendData(buf, 0, read);
+            string actualHex = Convert.ToHexString(sha.GetHashAndReset()).ToLowerInvariant();
+            return string.Equals(actualHex, expectedSha256, StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public async Task ShowCurrentOfferDialogAsync(XamlRoot xamlRoot)
+    {
+        if (LatestOffer is null)
+        {
+            await ShowUpdateCheckDialogAsync(xamlRoot);
+            return;
+        }
+        await ShowOfferDialogCoreAsync(xamlRoot, LatestOffer);
     }
 
     public async Task ShowUpdateCheckDialogAsync(XamlRoot xamlRoot)
     {
         bool dark = ThemeHelper.IsDark(xamlRoot.Content is FrameworkElement fe ? fe.ActualTheme : ElementTheme.Light);
         var p = ThemeHelper.Palette(dark);
-        var tint = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
-        var serif = new FontFamily(YYFontFamily.Serif.WindowsFamily());
 
         var (hasUpdate, info, msg) = await CheckForUpdatesAsync(manual: true);
         if (!hasUpdate || info is null)
@@ -481,6 +698,16 @@ public sealed class UpdateAndFeedbackService
                 _ = Launcher.LaunchUriAsync(new Uri(GetPreferredReleasesUrl()));
             return;
         }
+
+        await ShowOfferDialogCoreAsync(xamlRoot, info);
+    }
+
+    private async Task ShowOfferDialogCoreAsync(XamlRoot xamlRoot, UpdateInfo info)
+    {
+        bool dark = ThemeHelper.IsDark(xamlRoot.Content is FrameworkElement fe ? fe.ActualTheme : ElementTheme.Light);
+        var p = ThemeHelper.Palette(dark);
+        var tint = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
+        var serif = new FontFamily(YYFontFamily.Serif.WindowsFamily());
 
         // 440px Bookplate Release Offer Sheet (1:1 MacUpdate.swift)
         ContentDialog? offerDlg = null;
@@ -521,15 +748,15 @@ public sealed class UpdateAndFeedbackService
             Child = new ScrollViewer { MaxHeight = 240, Content = notesStack },
         };
 
-        string primaryLabel = !string.IsNullOrWhiteSpace(LatestWinInstallerUrl) ? "下载并安装" : "前往下载安装";
+        string primaryLabel = IsStaged
+            ? "现在重启"
+            : (!string.IsNullOrWhiteSpace(LatestWinInstallerUrl) ? "下载并安装" : "前往下载安装");
         var installBtn = YYChrome.MakeDialogButton(primaryLabel, () => { action = 1; offerDlg?.Hide(); }, dark, _library.Prefs.Tint, "dark", height: 40, stretch: true);
 
         var subRow = new Grid { Margin = new Thickness(0, 2, 0, 0) };
         var skipBtn = YYChrome.MakeSettingsActionButton("跳过此版本", () =>
         {
-            _library.Prefs.UpdateSkippedVersion = info.Version;
-            _library.SavePrefs();
-            StateChanged?.Invoke();
+            SkipCurrentOffer();
             offerDlg?.Hide();
         }, dark);
         skipBtn.HorizontalAlignment = HorizontalAlignment.Left;
@@ -555,10 +782,7 @@ public sealed class UpdateAndFeedbackService
         }
         else if (action == 2)
         {
-            _library.Prefs.UpdateRemindVersion = info.Version;
-            _library.Prefs.UpdateRemindUntilMs = DateTimeOffset.UtcNow.AddDays(3).ToUnixTimeMilliseconds();
-            _library.SavePrefs();
-            StateChanged?.Invoke();
+            RemindLaterCurrentOffer();
         }
     }
 
@@ -566,6 +790,14 @@ public sealed class UpdateAndFeedbackService
     {
         var info = offerOverride ?? LatestOffer;
         if (info is null) return;
+        if (IsStaged && string.Equals(StagedVersion, info.Version, StringComparison.OrdinalIgnoreCase))
+        {
+            if (LaunchStagedInstaller(relaunch: true))
+            {
+                (Application.Current as App)?.ExitForUpdateInstall();
+                return;
+            }
+        }
         if (!string.IsNullOrWhiteSpace(LatestWinInstallerUrl))
         {
             await DownloadAndInstallUpdateAsync(xamlRoot, info, LatestWinInstallerUrl!, LatestWinInstallerSha256);
@@ -722,6 +954,7 @@ public sealed class UpdateAndFeedbackService
         var mono = new FontFamily(YYFontFamily.Mono.WindowsFamily());
         ContentDialog? dlgRef = null;
 
+        bool isEn = L10n.IsEnglish;
         var releases = LoadBundledChangelog();
         var stack = new StackPanel { Spacing = 12 };
         for (int i = 0; i < releases.Length; i++)
@@ -730,7 +963,7 @@ public sealed class UpdateAndFeedbackService
             int edition = releases.Length - i;
             bool isCurrent = string.Equals(r.Version, CurrentVersion, StringComparison.OrdinalIgnoreCase);
 
-            var card = new StackPanel { Spacing = 6 };
+            var card = new StackPanel { Spacing = 8 };
             var head = new Grid();
             var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
             titleRow.Children.Add(new TextBlock { Text = L10n.T($"第 {edition} 版"), FontFamily = serif, FontSize = 15, FontWeight = Microsoft.UI.Text.FontWeights.Bold, Foreground = ThemeHelper.Brush(p.T1) });
@@ -752,9 +985,66 @@ public sealed class UpdateAndFeedbackService
             head.Children.Add(new TextBlock { Text = r.Date, FontSize = 11.5, Foreground = ThemeHelper.Brush(p.T3), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center });
             card.Children.Add(head);
 
-            var lines = L10n.IsEnglish && r.NotesEn.Length > 0 ? r.NotesEn : r.NotesZh;
-            foreach (var item in lines)
-                card.Children.Add(new TextBlock { Text = "• " + item, FontSize = 12.5, Foreground = ThemeHelper.Brush(p.T2), TextWrapping = TextWrapping.Wrap, LineHeight = 20 });
+            if (!string.IsNullOrWhiteSpace(r.Lead))
+            {
+                var leadTb = new TextBlock
+                {
+                    Text = r.Lead,
+                    FontSize = 12.5,
+                    Foreground = ThemeHelper.Brush(p.T3),
+                    TextWrapping = TextWrapping.Wrap,
+                    LineHeight = 20,
+                };
+                L10n.Skip(leadTb);
+                card.Children.Add(leadTb);
+            }
+
+            foreach (var sec in r.Sections)
+            {
+                var secTitle = new TextBlock
+                {
+                    Text = sec.Title,
+                    FontSize = 11,
+                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                    Foreground = ThemeHelper.Brush(p.T3),
+                    Margin = new Thickness(0, 4, 0, 0),
+                };
+                L10n.Skip(secTitle);
+                card.Children.Add(secTitle);
+
+                foreach (var item in sec.Items)
+                {
+                    var tb = new TextBlock
+                    {
+                        FontSize = 12.5,
+                        Foreground = ThemeHelper.Brush(p.T2),
+                        TextWrapping = TextWrapping.Wrap,
+                        LineHeight = 20,
+                    };
+                    L10n.Skip(tb);
+                    tb.Inlines.Add(new Run { Text = "• " });
+                    if (!string.IsNullOrEmpty(item.Label))
+                    {
+                        tb.Inlines.Add(new Run
+                        {
+                            Text = item.Label,
+                            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                            Foreground = ThemeHelper.Brush(p.T1),
+                        });
+                        if (!string.IsNullOrEmpty(item.Platform))
+                        {
+                            tb.Inlines.Add(new Run
+                            {
+                                Text = isEn ? $" ({item.Platform})" : $"（{item.Platform}）",
+                                Foreground = ThemeHelper.Brush(p.T3),
+                            });
+                        }
+                        tb.Inlines.Add(new Run { Text = isEn ? ": " : "：" });
+                    }
+                    tb.Inlines.Add(new Run { Text = item.Body });
+                    card.Children.Add(tb);
+                }
+            }
 
             stack.Children.Add(new Border
             {
@@ -1027,6 +1317,7 @@ public sealed class UpdateAndFeedbackService
         bool deviceExpanded = false;
         bool isSending = false;
         bool captureRequested = false;
+        string lastSentText = "";
         var attachments = new List<(string Name, byte[] Data, string? SourcePath)>();
 
         void ClearPersistedDraft()
@@ -1162,7 +1453,19 @@ public sealed class UpdateAndFeedbackService
         Button? cancelBtn = null;
         Button? addImageBtn = null;
         Button? snapWindowBtn = null;
+        Button? mailNoticeBtn = null;
         StackPanel? draftBar = null;
+
+        void CopyPlainText(string textToCopy)
+        {
+            try
+            {
+                var dp = new DataPackage();
+                dp.SetText(textToCopy);
+                Clipboard.SetContent(dp);
+            }
+            catch { }
+        }
 
         void SyncButtonsAndDraftBar()
         {
@@ -1175,6 +1478,8 @@ public sealed class UpdateAndFeedbackService
                 addImageBtn.IsEnabled = !isSending && attachments.Count < AirFeedbackClient.MaxImages;
             if (snapWindowBtn is not null)
                 snapWindowBtn.IsEnabled = !isSending && attachments.Count < AirFeedbackClient.MaxImages;
+            if (mailNoticeBtn?.Content is TextBlock mtb)
+                mtb.Text = L10n.T(string.IsNullOrWhiteSpace(bodyBox.Text) ? "发邮件 ↗" : "带内容发邮件 ↗");
             if (draftBar is not null)
             {
                 bool hasDraft = !isSending && (!string.IsNullOrWhiteSpace(bodyBox.Text) || attachments.Count > 0);
@@ -1519,25 +1824,106 @@ public sealed class UpdateAndFeedbackService
             Child = new StackPanel { Children = { devHeaderGrid, deviceDetailPanel } },
         };
 
-        // Direct mail row (no email input collected in form)
-        var mailRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
-        mailRow.Children.Add(new TextBlock { Text = L10n.T("需要回复？"), FontSize = 11.5, Foreground = ThemeHelper.Brush(p.T3), VerticalAlignment = VerticalAlignment.Center });
-        mailRow.Children.Add(new HyperlinkButton
+        // Upfront Route A one-way notice card (clean neutral surface; zero email input collected)
+        string mailSummaryStr = $"{L10n.T("语阅")} {CurrentVersion} · {osDisplay} · Windows";
+        async Task LaunchMailAsync(string messageText)
         {
-            Content = L10n.T("直接发邮件 ↗"),
-            NavigateUri = new Uri("mailto:yuyue.app@icloud.com"),
-            FontSize = 11.5,
-            Padding = new Thickness(2, 0, 2, 0),
-            MinHeight = 0,
-            MinWidth = 0,
-        });
+            string trimmed = (messageText ?? "").Trim();
+            string uriStr = AirFeedbackClient.BuildMailtoUri(
+                subject: L10n.T("语阅反馈"),
+                message: trimmed,
+                deviceSummary: withDeviceInfo ? mailSummaryStr : null);
+            bool launched = false;
+            try
+            {
+                launched = await Launcher.LaunchUriAsync(new Uri(uriStr));
+            }
+            catch { }
+            if (!launched)
+            {
+                CopyPlainText(AirFeedbackClient.BuildClipboardFollowUpText(trimmed));
+                ShowError(string.IsNullOrEmpty(trimmed)
+                    ? L10n.Tr($"没有找到邮件应用，已复制邮箱：{AirFeedbackClient.SupportEmail}。", $"No mail app found. Copied email: {AirFeedbackClient.SupportEmail}.")
+                    : L10n.T("没有找到邮件应用，已复制邮箱和正文，可直接粘贴到网页邮箱发送。"));
+            }
+        }
 
-        // Privacy indicator row (green lock + private notice)
+        var mono = new FontFamily(YYFontFamily.Mono.WindowsFamily());
+        Button? copyEmailBtn = null;
+        copyEmailBtn = YYChrome.MakeDialogButton(L10n.T("复制邮箱"), async () =>
+        {
+            CopyPlainText(AirFeedbackClient.SupportEmail);
+            if (copyEmailBtn?.Content is TextBlock tb) tb.Text = L10n.T("✓ 已复制");
+            await Task.Delay(2000);
+            if (copyEmailBtn?.Content is TextBlock tb2) tb2.Text = L10n.T("复制邮箱");
+        }, dark, _library.Prefs.Tint, "secondary", height: 26, horizontalPadding: 10);
+
+        mailNoticeBtn = YYChrome.MakeDialogButton(
+            L10n.T(string.IsNullOrWhiteSpace(initialBody) ? "发邮件 ↗" : "带内容发邮件 ↗"),
+            () => _ = LaunchMailAsync(YYChrome.GetNormalizedText(bodyBox)),
+            dark, _library.Prefs.Tint, "secondary", height: 26, horizontalPadding: 10);
+
+        var noticeHeaderRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Top };
+        noticeHeaderRow.Children.Add(YYIcons.Make("envelope", 13.5, ThemeHelper.Brush(p.T2)));
+        var noticeCopyStack = new StackPanel { Spacing = 2 };
+        noticeCopyStack.Children.Add(new TextBlock
+        {
+            Text = L10n.T("应用内提交不收集邮箱，无法直接回复"),
+            FontSize = 12.5,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            Foreground = ThemeHelper.Brush(p.T1),
+            TextWrapping = TextWrapping.Wrap,
+        });
+        noticeCopyStack.Children.Add(new TextBlock
+        {
+            Text = L10n.T("如需回复或跟进，请直接发邮件联系开发者："),
+            FontSize = 11.5,
+            Foreground = ThemeHelper.Brush(p.T2),
+            TextWrapping = TextWrapping.Wrap,
+        });
+        noticeHeaderRow.Children.Add(noticeCopyStack);
+
+        var emailChip = new Border
+        {
+            CornerRadius = new CornerRadius(6),
+            Background = ThemeHelper.Brush(p.Inset),
+            Padding = new Thickness(8, 3, 8, 3),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = L10n.Skip(new TextBlock
+            {
+                Text = AirFeedbackClient.SupportEmail,
+                FontFamily = mono,
+                FontSize = 11.5,
+                Foreground = ThemeHelper.Brush(p.T1),
+                IsTextSelectionEnabled = true,
+            }),
+        };
+
+        var noticeActionRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 7,
+            Margin = new Thickness(21, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Children = { emailChip, copyEmailBtn, mailNoticeBtn },
+        };
+
+        var replyNoticeCard = new Border
+        {
+            CornerRadius = new CornerRadius(8),
+            Background = ThemeHelper.Brush(p.Card),
+            BorderBrush = ThemeHelper.Brush(p.Line),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(13, 10, 13, 10),
+            Child = new StackPanel { Spacing = 8, Children = { noticeHeaderRow, noticeActionRow } },
+        };
+
+        // Privacy indicator row (green lock + private one-way notice)
         var privacyRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
         privacyRow.Children.Add(YYIcons.Make("lock", 12, ThemeHelper.Brush(p.Ok)));
         privacyRow.Children.Add(new TextBlock
         {
-            Text = L10n.T("仅发给开发者，不会公开"),
+            Text = L10n.T("仅发给开发者，不会公开 · 匿名提交不提供回复"),
             FontSize = 11.5,
             Foreground = ThemeHelper.Brush(p.T3),
             VerticalAlignment = VerticalAlignment.Center,
@@ -1588,13 +1974,81 @@ public sealed class UpdateAndFeedbackService
                 CornerRadius = new CornerRadius(28),
                 Background = ThemeHelper.Brush(Windows.UI.Color.FromArgb(dark ? (byte)38 : (byte)26, 45, 190, 96)),
                 HorizontalAlignment = HorizontalAlignment.Center,
-                Margin = new Thickness(0, 8, 0, 4),
+                Margin = new Thickness(0, 6, 0, 2),
                 Child = YYIcons.Make("checkmark", 22, ThemeHelper.Brush(p.Ok)),
             };
 
-            var thanksBtns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 8, 0, 0) };
+            var followHead = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+            followHead.Children.Add(YYIcons.Make("envelope", 13, ThemeHelper.Brush(p.T2)));
+            followHead.Children.Add(new TextBlock
+            {
+                Text = L10n.T("如果希望收到回复"),
+                FontSize = 12.5,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                Foreground = ThemeHelper.Brush(p.T1),
+            });
+
+            var followBtns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            followBtns.Children.Add(YYChrome.MakeDialogButton(
+                L10n.T(string.IsNullOrEmpty(lastSentText) ? "发邮件 ↗" : "带刚才内容发邮件 ↗"),
+                () => _ = LaunchMailAsync(lastSentText),
+                dark, _library.Prefs.Tint, "secondary", height: 28, horizontalPadding: 11));
+
+            Button? thanksCopyEmailBtn = null;
+            thanksCopyEmailBtn = YYChrome.MakeDialogButton(L10n.T("复制邮箱"), async () =>
+            {
+                CopyPlainText(AirFeedbackClient.SupportEmail);
+                if (thanksCopyEmailBtn?.Content is TextBlock tb) tb.Text = L10n.T("✓ 已复制");
+                await Task.Delay(2000);
+                if (thanksCopyEmailBtn?.Content is TextBlock tb2) tb2.Text = L10n.T("复制邮箱");
+            }, dark, _library.Prefs.Tint, "secondary", height: 28, horizontalPadding: 11);
+            followBtns.Children.Add(thanksCopyEmailBtn);
+
+            if (!string.IsNullOrEmpty(lastSentText))
+            {
+                Button? thanksCopyBothBtn = null;
+                thanksCopyBothBtn = YYChrome.MakeDialogButton(L10n.T("复制邮箱和正文"), async () =>
+                {
+                    string suffix = withDeviceInfo ? $"\n\n---\n{mailSummaryStr}" : "";
+                    CopyPlainText(AirFeedbackClient.BuildClipboardFollowUpText(lastSentText) + suffix);
+                    if (thanksCopyBothBtn?.Content is TextBlock tb) tb.Text = L10n.T("✓ 已复制");
+                    await Task.Delay(2000);
+                    if (thanksCopyBothBtn?.Content is TextBlock tb2) tb2.Text = L10n.T("复制邮箱和正文");
+                }, dark, _library.Prefs.Tint, "secondary", height: 28, horizontalPadding: 11);
+                followBtns.Children.Add(thanksCopyBothBtn);
+            }
+
+            var followUpCard = new Border
+            {
+                CornerRadius = new CornerRadius(10),
+                Background = ThemeHelper.Brush(p.Card),
+                BorderBrush = ThemeHelper.Brush(p.Line),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(14, 12, 14, 12),
+                Margin = new Thickness(0, 4, 0, 0),
+                Child = new StackPanel
+                {
+                    Spacing = 8,
+                    Children =
+                    {
+                        followHead,
+                        new TextBlock
+                        {
+                            Text = L10n.Tr($"应用内反馈为匿名发送，开发者看不到你的联系方式。如需回信，可发邮件至 {AirFeedbackClient.SupportEmail}。", $"In-app feedback is sent anonymously without your contact details. If you'd like a reply, email {AirFeedbackClient.SupportEmail}."),
+                            FontSize = 11.5,
+                            Foreground = ThemeHelper.Brush(p.T2),
+                            TextWrapping = TextWrapping.Wrap,
+                            LineHeight = 18,
+                        },
+                        followBtns,
+                    },
+                },
+            };
+
+            var thanksBtns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 6, 0, 0) };
             thanksBtns.Children.Add(YYChrome.MakeDialogButton("再写一条", () =>
             {
+                lastSentText = "";
                 ResetComposerToEmpty();
                 outerSwitchHost.Content = composerRoot;
                 L10n.ApplyTree(outerSwitchHost);
@@ -1605,7 +2059,7 @@ public sealed class UpdateAndFeedbackService
             var thanksStack = new StackPanel
             {
                 Spacing = 12,
-                Padding = new Thickness(28, 28, 28, 24),
+                Padding = new Thickness(24, 24, 24, 22),
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 Children =
                 {
@@ -1613,7 +2067,7 @@ public sealed class UpdateAndFeedbackService
                     new TextBlock
                     {
                         Text = L10n.T("反馈已发送，感谢你的支持"),
-                        FontSize = 19,
+                        FontSize = 18,
                         FontWeight = Microsoft.UI.Text.FontWeights.Bold,
                         Foreground = ThemeHelper.Brush(p.T1),
                         HorizontalAlignment = HorizontalAlignment.Center,
@@ -1621,19 +2075,13 @@ public sealed class UpdateAndFeedbackService
                     new TextBlock
                     {
                         Text = L10n.T("这条反馈仅开发者可见，不会公开。"),
-                        FontSize = 13,
+                        FontSize = 12.5,
                         Foreground = ThemeHelper.Brush(p.T2),
                         TextWrapping = TextWrapping.Wrap,
                         TextAlignment = TextAlignment.Center,
                         HorizontalAlignment = HorizontalAlignment.Center,
                     },
-                    new HyperlinkButton
-                    {
-                        Content = L10n.T("如需回复，可发邮件至 yuyue.app@icloud.com"),
-                        NavigateUri = new Uri("mailto:yuyue.app@icloud.com"),
-                        FontSize = 12,
-                        HorizontalAlignment = HorizontalAlignment.Center,
-                    },
+                    followUpCard,
                     thanksBtns,
                 },
             };
@@ -1665,11 +2113,13 @@ public sealed class UpdateAndFeedbackService
                     : null;
 
                 var imageBytes = attachments.Select(a => a.Data).ToList();
-                var sendResult = await AirFeedbackClient.SendAsync(YYChrome.GetNormalizedText(bodyBox), deviceInfo, imageBytes);
+                string submittedText = YYChrome.GetNormalizedText(bodyBox).Trim();
+                var sendResult = await AirFeedbackClient.SendAsync(submittedText, deviceInfo, imageBytes);
 
                 if (sendResult.Success)
                 {
                     _library.Analytics.TrackFeedbackSubmitted(Math.Min(imageBytes.Count, AirFeedbackClient.MaxImages), withDeviceInfo);
+                    lastSentText = submittedText;
                     ClearPersistedDraft();
                     attachments.Clear();
                     bodyBox.Text = "";
@@ -1717,10 +2167,10 @@ public sealed class UpdateAndFeedbackService
             Children =
             {
                 YYChrome.MakeDialogHeader("反馈", L10n.T("欢迎反馈使用中遇到的问题或功能建议。"), () => { if (!isSending) { SaveDraftState(); activeDlg?.Hide(); } }, dark, titleSize: 17),
+                replyNoticeCard,
                 bodyGroupCard,
                 errorBanner,
                 deviceCard,
-                mailRow,
                 privacyRow,
                 footerGrid,
             },

@@ -96,9 +96,11 @@ import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.net.URLEncoder
 import java.util.Base64
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.delay
 
 /**
  * 反馈: single-channel AirFeedback submission.
@@ -111,6 +113,7 @@ object Feedback {
     const val ENDPOINT = "https://apps.air.build/v1/ingest/feedback"
     private val appKeyDefault: String get() = BuildConfig.AIR_APP_KEY.trim()
     const val TEXT_MAX = 4000
+    const val MAIL_BODY_MAX = 1500
     const val FILES_MAX = 4
     const val FILE_BYTES_MAX = 8_000_000
     const val IMAGE_MAX_SIDE = 2048
@@ -373,9 +376,58 @@ object Feedback {
             t("语言") to locale,
         )
 
+    /** Builds a `mailto:` URI prefilled with subject, trimmed user message, and optional device summary. */
+    internal fun buildMailtoUri(
+        subject: String,
+        message: String,
+        deviceSummary: String? = null,
+    ): String {
+        val parts = mutableListOf<String>()
+        val trimmed = message.trim()
+        if (trimmed.isNotEmpty()) {
+            parts += clip(trimmed, MAIL_BODY_MAX)
+        }
+        val info = deviceSummary?.trim().orEmpty()
+        if (info.isNotEmpty()) {
+            parts += "---\n$info"
+        }
+        val params = mutableListOf<String>()
+        if (subject.isNotEmpty()) {
+            params += "subject=${encodeMailQuery(subject)}"
+        }
+        if (parts.isNotEmpty()) {
+            params += "body=${encodeMailQuery(parts.joinToString("\n\n"))}"
+        }
+        return if (params.isEmpty()) {
+            "mailto:$SUPPORT_EMAIL"
+        } else {
+            "mailto:$SUPPORT_EMAIL?${params.joinToString("&")}"
+        }
+    }
+
+    internal fun clipboardFollowUpText(message: String): String {
+        val trimmed = message.trim()
+        if (trimmed.isEmpty()) return SUPPORT_EMAIL
+        return "$SUPPORT_EMAIL\n\n${clip(trimmed, MAIL_BODY_MAX)}"
+    }
+
+    private fun encodeMailQuery(value: String): String =
+        URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+
+    fun copyText(context: Context, label: String, value: String) {
+        (context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
+            ?.setPrimaryClip(ClipData.newPlainText(label, value))
+    }
+
     /** Opens the user's mail app to write to the developer without the app collecting their email. */
-    fun openMail(context: Context): Boolean {
-        val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:$SUPPORT_EMAIL"))
+    fun openMail(
+        context: Context,
+        subject: String = t("语阅反馈"),
+        message: String = "",
+        deviceSummary: String? = null,
+    ): Boolean {
+        val uri = buildMailtoUri(subject = subject, message = message, deviceSummary = deviceSummary)
+        val intent = Intent(Intent.ACTION_SENDTO, Uri.parse(uri))
         return runCatching { context.startActivity(intent) }.isSuccess
     }
 
@@ -573,6 +625,7 @@ object Feedback {
 @Composable
 fun FeedbackPage(close: () -> Unit) {
     var text by remember { mutableStateOf("") }
+    var lastSentText by remember { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
     var done by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
@@ -587,11 +640,17 @@ fun FeedbackPage(close: () -> Unit) {
     val context = LocalContext.current
     val canSend = Feedback.canSend(text, files.size, sending)
 
-    fun openMail() {
-        if (!Feedback.openMail(context)) {
-            (context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
-                ?.setPrimaryClip(ClipData.newPlainText("email", Feedback.SUPPORT_EMAIL))
-            notice = t("没有找到邮件应用，已复制邮箱：%@。", Feedback.SUPPORT_EMAIL)
+    fun openMailWith(message: String) {
+        val trimmed = message.trim()
+        val summary = if (withInfo) Feedback.shortInfo else null
+        if (!Feedback.openMail(context, subject = t("语阅反馈"), message = trimmed, deviceSummary = summary)) {
+            val payload = Feedback.clipboardFollowUpText(trimmed)
+            Feedback.copyText(context, "email", payload)
+            notice = if (trimmed.isEmpty()) {
+                t("没有找到邮件应用，已复制邮箱：%@。", Feedback.SUPPORT_EMAIL)
+            } else {
+                t("没有找到邮件应用，已复制邮箱和正文，可直接粘贴到网页邮箱发送。")
+            }
         }
     }
 
@@ -648,9 +707,12 @@ fun FeedbackPage(close: () -> Unit) {
 
     if (done) {
         Thanks(
-            onMail = { openMail() },
+            lastSentText = lastSentText,
+            withInfo = withInfo,
+            onMail = { openMailWith(lastSentText) },
             again = {
                 text = ""
+                lastSentText = ""
                 withInfo = true
                 infoExpanded = false
                 files.clear()
@@ -677,6 +739,11 @@ fun FeedbackPage(close: () -> Unit) {
         ) {
             Text(t("欢迎反馈使用中遇到的问题或功能建议。"), style = YY.font(11.5f), color = YY.c.t2)
 
+            ReplyNoticeCard(
+                hasDraftText = text.isNotBlank(),
+                onOpenMail = { openMailWith(text) },
+            )
+
             // Unified editor card: multi-line input, screenshot strip, divider, bottom toolbar.
             Column(
                 Modifier
@@ -684,7 +751,7 @@ fun FeedbackPage(close: () -> Unit) {
                     .background(YY.c.card, RoundedCornerShape(14.dp))
                     .border(
                         if (focused) 1.dp else 0.5.dp,
-                        if (focused) YY.tint.edge else YY.c.line,
+                        if (focused) YY.c.t3.copy(alpha = 0.45f) else YY.c.line,
                         RoundedCornerShape(14.dp),
                     ),
             ) {
@@ -892,19 +959,6 @@ fun FeedbackPage(close: () -> Unit) {
                 }
             }
 
-            // Mail hint row.
-            Row(Modifier.padding(horizontal = YY.s(2)), verticalAlignment = Alignment.CenterVertically) {
-                Text(t("需要回复？"), style = YY.font(10.5f), color = YY.c.t3)
-                Text(
-                    t("直接发邮件 ↗"),
-                    style = YY.font(10.5f),
-                    color = YY.tint.accent,
-                    modifier = Modifier
-                        .clickable(onClickLabel = t("直接发邮件 ↗")) { openMail() }
-                        .padding(horizontal = YY.s(4), vertical = YY.s(2)),
-                )
-            }
-
             // Inline notice banner.
             notice?.let {
                 Row(
@@ -937,7 +991,7 @@ fun FeedbackPage(close: () -> Unit) {
                 horizontalArrangement = Arrangement.spacedBy(YY.s(5)),
             ) {
                 Icon(Icons.lockFill, null, tint = YY.c.ok, modifier = Modifier.size(YY.s(11)))
-                Text(t("仅发给开发者，不会公开"), style = YY.font(10f), color = YY.c.t3)
+                Text(t("仅发给开发者，不会公开 · 匿名提交不提供回复"), style = YY.font(10f), color = YY.c.t3)
             }
             YYButton(
                 title = if (sending) t("正在发送…") else t("发送给开发者"),
@@ -948,9 +1002,11 @@ fun FeedbackPage(close: () -> Unit) {
             ) {
                 sending = true
                 notice = null
+                val submittedText = text.trim()
                 scope.launch {
                     try {
                         Feedback.send(text, withInfo, files.toList())
+                        lastSentText = submittedText
                         Feedback.clearDraft(context)
                         done = true
                     } catch (e: Exception) {
@@ -988,16 +1044,132 @@ fun FeedbackPage(close: () -> Unit) {
 }
 
 @Composable
-private fun Thanks(onMail: () -> Unit, again: () -> Unit, close: () -> Unit) {
+private fun ReplyNoticeCard(
+    hasDraftText: Boolean,
+    onOpenMail: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var emailCopied by remember { mutableStateOf(false) }
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(YY.c.card)
+            .border(0.5.dp, YY.c.line, RoundedCornerShape(14.dp))
+            .padding(horizontal = YY.s(12), vertical = YY.s(10)),
+        verticalArrangement = Arrangement.spacedBy(YY.s(7)),
+    ) {
+        Row(
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(YY.s(8)),
+        ) {
+            Icon(
+                Icons.envelope,
+                contentDescription = null,
+                tint = YY.c.t2,
+                modifier = Modifier.padding(top = 2.dp).size(YY.s(13.5f)),
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(YY.s(2))) {
+                Text(
+                    t("应用内提交不收集邮箱，无法直接回复"),
+                    style = YY.font(11.5f, FontWeight.SemiBold),
+                    color = YY.c.t1,
+                )
+                Text(
+                    t("如需回复或跟进，请直接发邮件联系开发者："),
+                    style = YY.font(10.5f),
+                    color = YY.c.t2,
+                )
+            }
+        }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(YY.s(7)),
+        ) {
+            Text(
+                Feedback.SUPPORT_EMAIL,
+                style = YY.font(10.5f, FontWeight.Medium),
+                color = YY.c.t1,
+                maxLines = 1,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(YY.c.inset)
+                    .padding(horizontal = YY.s(7), vertical = YY.s(3.5f)),
+            )
+            FeedbackActionChip(
+                label = if (emailCopied) t("已复制") else t("复制邮箱"),
+                icon = if (emailCopied) Icons.check else Icons.copy,
+                positive = emailCopied,
+            ) {
+                Feedback.copyText(context, "email", Feedback.SUPPORT_EMAIL)
+                emailCopied = true
+                scope.launch {
+                    delay(2000)
+                    emailCopied = false
+                }
+            }
+            FeedbackActionChip(
+                label = if (hasDraftText) t("带内容发邮件 ↗") else t("发邮件 ↗"),
+                icon = null,
+                onClick = onOpenMail,
+            )
+        }
+    }
+}
+
+@Composable
+private fun FeedbackActionChip(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector?,
+    positive: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val fg = if (positive) YY.c.ok else YY.c.t1
+    Row(
+        Modifier
+            .clip(CircleShape)
+            .background(YY.c.inset)
+            .border(0.5.dp, YY.c.line, CircleShape)
+            .clickable(onClickLabel = label, onClick = onClick)
+            .padding(horizontal = YY.s(9), vertical = YY.s(4)),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(YY.s(4)),
+    ) {
+        if (icon != null) {
+            Icon(icon, null, tint = if (positive) YY.c.ok else YY.c.t2, modifier = Modifier.size(YY.s(11)))
+        }
+        Text(label, style = YY.font(10.5f, FontWeight.Medium), color = fg, maxLines = 1)
+    }
+}
+
+@Composable
+private fun Thanks(
+    lastSentText: String,
+    withInfo: Boolean,
+    onMail: () -> Unit,
+    again: () -> Unit,
+    close: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var copiedKind by remember { mutableStateOf<String?>(null) }
+
     Column(
         Modifier
             .fillMaxSize()
             .background(YY.c.bg)
+            .verticalScroll(rememberScrollState())
             .padding(bottom = app.yuyue.LocalTabBarHeight.current)
-            .padding(horizontal = YY.s(24)),
+            .padding(horizontal = YY.s(20)),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
+        Spacer(Modifier.height(YY.s(28)))
         Box(
             Modifier
                 .size(YY.s(56))
@@ -1017,26 +1189,70 @@ private fun Thanks(onMail: () -> Unit, again: () -> Unit, close: () -> Unit) {
             style = YY.font(11.5f),
             color = YY.c.t2,
             textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = YY.s(8)).widthIn(max = YY.s(260)),
+            modifier = Modifier.padding(top = YY.s(6)).widthIn(max = YY.s(280)),
         )
-        Row(
-            Modifier.padding(top = YY.s(8)),
-            verticalAlignment = Alignment.CenterVertically,
+
+        Column(
+            Modifier
+                .padding(top = YY.s(16))
+                .widthIn(max = 360.dp)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(YY.c.card)
+                .border(0.5.dp, YY.c.line, RoundedCornerShape(14.dp))
+                .padding(YY.s(13)),
+            verticalArrangement = Arrangement.spacedBy(YY.s(8)),
         ) {
-            Text(t("如需回复，可发邮件至"), style = YY.font(10.5f), color = YY.c.t3)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(YY.s(6)),
+            ) {
+                Icon(Icons.envelope, null, tint = YY.c.t2, modifier = Modifier.size(YY.s(13)))
+                Text(t("如果希望收到回复"), style = YY.font(11.5f, FontWeight.SemiBold), color = YY.c.t1)
+            }
             Text(
-                Feedback.SUPPORT_EMAIL,
+                t("应用内反馈为匿名发送，开发者看不到你的联系方式。如需回信，可发邮件至 %@。", Feedback.SUPPORT_EMAIL),
                 style = YY.font(10.5f),
-                color = YY.tint.accent,
-                modifier = Modifier
-                    .clickable(onClickLabel = Feedback.SUPPORT_EMAIL, onClick = onMail)
-                    .padding(horizontal = YY.s(4), vertical = YY.s(2)),
+                color = YY.c.t2,
             )
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(YY.s(7)),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FeedbackActionChip(
+                    label = if (lastSentText.isNotEmpty()) t("带刚才内容发邮件 ↗") else t("发邮件 ↗"),
+                    icon = null,
+                    onClick = onMail,
+                )
+                FeedbackActionChip(
+                    label = if (copiedKind == "email") t("已复制邮箱") else t("复制邮箱"),
+                    icon = if (copiedKind == "email") Icons.check else Icons.copy,
+                    positive = copiedKind == "email",
+                ) {
+                    Feedback.copyText(context, "email", Feedback.SUPPORT_EMAIL)
+                    copiedKind = "email"
+                    scope.launch { delay(2000); if (copiedKind == "email") copiedKind = null }
+                }
+                if (lastSentText.isNotEmpty()) {
+                    FeedbackActionChip(
+                        label = if (copiedKind == "both") t("已复制") else t("复制邮箱和正文"),
+                        icon = if (copiedKind == "both") Icons.check else Icons.copy,
+                        positive = copiedKind == "both",
+                    ) {
+                        val suffix = if (withInfo) "\n\n---\n${Feedback.shortInfo}" else ""
+                        Feedback.copyText(context, "feedback", Feedback.clipboardFollowUpText(lastSentText) + suffix)
+                        copiedKind = "both"
+                        scope.launch { delay(2000); if (copiedKind == "both") copiedKind = null }
+                    }
+                }
+            }
         }
+
         Row(Modifier.padding(top = YY.s(18)), horizontalArrangement = Arrangement.spacedBy(YY.s(10))) {
             YYButton(t("再写一条"), ButtonKind.Plain, onClick = again)
             YYButton(t("完成"), ButtonKind.Main, onClick = close)
         }
-        Spacer(Modifier.height(YY.s(60)))
+        Spacer(Modifier.height(YY.s(48)))
     }
 }

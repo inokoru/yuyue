@@ -11,6 +11,53 @@ nonisolated struct CompanionAnchor: Equatable, Sendable {
     let text: String
 }
 
+/// Shared host contract so E-book (`ReaderModel`), Audiobook, and Podcast (`MediaReaderController`)
+/// all drive the exact same `BookCompanion`, `CompanionPanel`, `MacCompanionDeck`, and `PhoneCompanion`.
+@MainActor
+protocol CompanionHost: AnyObject {
+    var core: YuyueCore { get }
+    var library: Library? { get }
+    var bookID: String { get }
+    var companionDetail: BookDetail? { get }
+    var companionSummary: BookSummary? { get }
+    var chapterTitle: String? { get }
+    var companion: BookCompanion { get }
+    var companionQuote: String? { get set }
+    var companionAnchor: CompanionAnchor? { get }
+    var companionReturnSpot: Position? { get }
+    var companionListeningPosition: Position? { get }
+    var companionCurrentPosition: Position? { get }
+    var marks: [Mark] { get }
+    var lastStyle: MarkStyle { get }
+    var failure: String? { get set }
+    /// Non-nil when the open media (Podcast or unpaired live-ASR Audiobook) does not live as a
+    /// core text book, supplying the live transcript window around the current playback head.
+    var companionMediaContext: (() -> (title: String, window: String))? { get }
+    func clearCompanionQuote()
+    func returnFromCompanionSource()
+    func show(_ toast: Library.Toast)
+    func clearCompanionSourceHighlight()
+    func keepCompanionMarkShown(_ id: String)
+    func reloadNotes()
+    func discardPendingReadSpans()
+    func flushReadCoverageAsync() async
+    func estimatedPage(section: UInt32, sentence: Int) -> Int?
+    func jumpToCompanionSource(_ position: Position, span: TextSpan?)
+    func playFromCompanionSource(_ position: Position)
+    func goToMark(_ mark: Mark)
+}
+
+extension ReaderModel: CompanionHost {
+    var companionDetail: BookDetail? { detail }
+    var companionSummary: BookSummary? { detail?.summary }
+    var companionCurrentPosition: Position? { pager.position }
+    var companionMediaContext: (() -> (title: String, window: String))? { nil }
+    func clearCompanionSourceHighlight() { pager.setSource(nil) }
+    func keepCompanionMarkShown(_ id: String) { pager.keepShown(id) }
+    func reloadNotes() { reloadNotes(notify: true) }
+    func goToMark(_ mark: Mark) { go(to: mark) }
+}
+
 /// 与书对话: questions about the book open in this window. By default only the
 /// part already read is handed to the model, so it can't give away what comes later; 问全书
 /// lifts that. The sentences it gets are numbered, and the answer points back at them: 出处.
@@ -174,7 +221,12 @@ final class BookCompanion {
     /// Whether 书伴 is allowed to read/search this reader's highlights and written thoughts.
     private(set) var includeNotes: Bool = CompanionPrompts.includeNotes
 
-    @ObservationIgnored weak var model: ReaderModel?
+    @ObservationIgnored weak var host: (any CompanionHost)?
+    /// Back-compatible accessor for e-book `ReaderModel` callers and tests.
+    var model: ReaderModel? {
+        get { host as? ReaderModel }
+        set { host = newValue }
+    }
     @ObservationIgnored private var asking: Task<Void, Never>?
     @ObservationIgnored private var activeAttemptID: String?
     @ObservationIgnored private var activeTurnID: String?
@@ -202,8 +254,12 @@ final class BookCompanion {
     /// Loads the saved scope at open. The companion panel requests coverage when shown.
     func loadBookState() {
         includeNotes = CompanionPrompts.includeNotes
-        guard let model else { return }
-        let whole = (try? model.core.companionWholeBook(bookId: model.bookID)) ?? false
+        guard let host else { return }
+        if host.companionMediaContext != nil {
+            scope = .read
+            return
+        }
+        let whole = (try? host.core.companionWholeBook(bookId: host.bookID)) ?? false
         scope = whole ? .whole : .read
     }
 
@@ -220,12 +276,15 @@ final class BookCompanion {
     @ObservationIgnored private var coverageRefreshTask: Task<Void, Never>?
 
     func refreshCoverageSummary() {
-        guard let model else { return }
+        guard let host, host.companionMediaContext == nil else {
+            coverageSummary = nil
+            return
+        }
         coverageRefreshEpoch &+= 1
         let epoch = coverageRefreshEpoch
         coverageRefreshTask?.cancel()
-        let core = model.core
-        let bookID = model.bookID
+        let core = host.core
+        let bookID = host.bookID
         let lang = Self.currentUILang
         coverageRefreshTask = Task { [weak self] in
             let summary = await Self.loadCoverageSummary(core, bookID: bookID, lang: lang)
@@ -254,13 +313,13 @@ final class BookCompanion {
     func selectScope(_ newScope: Scope) {
         let wasWhole = scope.isWhole
         scope = newScope
-        guard let model else { return }
+        guard let host, host.companionMediaContext == nil else { return }
         switch newScope {
         case .whole:
-            try? model.core.setCompanionWholeBook(bookId: model.bookID, whole: true)
+            try? host.core.setCompanionWholeBook(bookId: host.bookID, whole: true)
             refreshCoverageSummary()
         case .read:
-            try? model.core.setCompanionWholeBook(bookId: model.bookID, whole: false)
+            try? host.core.setCompanionWholeBook(bookId: host.bookID, whole: false)
             if wasWhole {
                 // Narrowing scope cancels any running request immediately and marks prior whole replies.
                 if busy { stop() }
@@ -276,26 +335,26 @@ final class BookCompanion {
     }
 
     func confirmLegacyReadUpTo() {
-        guard let model, let bp = coverageSummary?.legacyBreakpoint else { return }
-        if let updated = try? model.core.confirmReadUpTo(bookId: model.bookID, position: bp, uiLang: Self.currentUILang) {
+        guard let host, let bp = coverageSummary?.legacyBreakpoint else { return }
+        if let updated = try? host.core.confirmReadUpTo(bookId: host.bookID, position: bp, uiLang: Self.currentUILang) {
             applyCoverageSummary(updated)
         }
     }
 
     func setReadCoverage(_ spans: [TextSpan]) {
-        guard let model else { return }
+        guard let host else { return }
         if busy { stop() }
-        model.discardPendingReadSpans()
-        if let updated = try? model.core.setReadCoverage(bookId: model.bookID, spans: spans, uiLang: Self.currentUILang) {
+        host.discardPendingReadSpans()
+        if let updated = try? host.core.setReadCoverage(bookId: host.bookID, spans: spans, uiLang: Self.currentUILang) {
             applyCoverageSummary(updated)
         }
     }
 
     func clearReadCoverage() {
-        guard let model else { return }
+        guard let host else { return }
         if busy { stop() }
-        model.discardPendingReadSpans()
-        if let updated = try? model.core.clearReadCoverage(bookId: model.bookID, uiLang: Self.currentUILang) {
+        host.discardPendingReadSpans()
+        if let updated = try? host.core.clearReadCoverage(bookId: host.bookID, uiLang: Self.currentUILang) {
             applyCoverageSummary(updated)
         }
     }
@@ -307,7 +366,7 @@ final class BookCompanion {
         activeAttemptID = nil
         if let tid = activeTurnID {
             activeTurnID = nil
-            try? model?.core.companionCancelTurn(turnId: tid)
+            try? host?.core.companionCancelTurn(turnId: tid)
         }
         if let idx = turns.indices.last, turns[idx].answer == nil && turns[idx].failed == nil && !turns[idx].incomplete {
             turns[idx].incomplete = true
@@ -321,7 +380,7 @@ final class BookCompanion {
         }
         // One-shot whole-book authorization expires immediately on cancel.
         if scope == .wholeOnce {
-            let persistent = (try? model?.core.companionWholeBook(bookId: model?.bookID ?? "")) ?? false
+            let persistent = (try? host?.core.companionWholeBook(bookId: host?.bookID ?? "")) ?? false
             scope = persistent ? .whole : .read
         }
     }
@@ -339,7 +398,7 @@ final class BookCompanion {
         shown = nil
         previewingSource = nil
         strictTextOnly = false
-        model?.pager.setSource(nil)
+        host?.clearCompanionSourceHighlight()
         return snapshot
     }
 
@@ -370,11 +429,11 @@ final class BookCompanion {
 
     /// Explicitly resolves concurrent cross-device coverage calibration branches (spec §2).
     func mergeCoverageBranches(mode: String, preferredGeneration: String? = nil) {
-        guard let model else { return }
+        guard let host else { return }
         stop()
-        model.discardPendingReadSpans()
-        if let summary = try? model.core.mergeReadCoverageBranches(
-            bookId: model.bookID,
+        host.discardPendingReadSpans()
+        if let summary = try? host.core.mergeReadCoverageBranches(
+            bookId: host.bookID,
             mode: mode,
             preferredGeneration: preferredGeneration,
             uiLang: Self.currentUILang
@@ -386,7 +445,7 @@ final class BookCompanion {
     /// Replays audio from the cited source sentence without widening read coverage ("回听这一句").
     func replaySourceAudio(_ source: Source) {
         jumpToSource(source)
-        model?.playFromCompanionSource(Position(section: source.section, sentence: source.sentence))
+        host?.playFromCompanionSource(Position(section: source.section, sentence: source.sentence))
     }
 
     /// Asks, in `scope` (the current one when nil). Words chosen on the page go along as `quote`.
@@ -404,22 +463,22 @@ final class BookCompanion {
         readingPosition: Position? = nil
     ) {
         let q = question.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty, let model, !busy else { return }
-        let isResume = action == .recap && quote == nil && !referencedBooks.contains { $0.id != model.bookID }
+        guard !q.isEmpty, let host, !busy else { return }
+        let isResume = action == .recap && quote == nil && !referencedBooks.contains { $0.id != host.bookID }
         let effectiveScope = isResume ? Scope.read : (scope ?? self.scope)
         // One-shot authorization is bound to this attempt only: restore base scope right away.
         if self.scope == .wholeOnce {
-            let persistent = (try? model.core.companionWholeBook(bookId: model.bookID)) ?? false
+            let persistent = (try? host.core.companionWholeBook(bookId: host.bookID)) ?? false
             self.scope = persistent ? .whole : .read
         }
 
         let config = CompanionConfig.current
-        let detail = model.detail
-        let here = readingPosition ?? (anchor == nil && quote == nil ? model.companionListeningPosition : nil)
-            ?? model.pager.position
-            ?? (try? model.core.progress(bookId: model.bookID))?.position
+        let detail = host.companionDetail
+        let here = readingPosition ?? (anchor == nil && quote == nil ? host.companionListeningPosition : nil)
+            ?? host.companionCurrentPosition
+            ?? (try? host.core.progress(bookId: host.bookID))?.position
             ?? Position(section: detail?.start ?? 0, sentence: 0)
-        let resolvedAnchor = quote != nil ? (anchor ?? model.companionAnchor) : nil
+        let resolvedAnchor = quote != nil ? (anchor ?? host.companionAnchor) : nil
         let cleanDisplay = displayQuestion?.trimmingCharacters(in: .whitespacesAndNewlines)
         let attemptID = UUID().uuidString
 
@@ -458,18 +517,23 @@ final class BookCompanion {
         }
 
         activeAttemptID = attemptID
-        let core = model.core
-        let book = model.bookID
+        let core = host.core
+        let book = host.bookID
         let uiLang = Self.currentUILang
         let globalPrompt = CompanionPrompts.globalPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
         let priorSummaries = Self.buildPriorSummaries(from: Array(turns.prefix(index)))
         let inheritedStrict = strictTextOnly
         let transport = customTransport
         let isMultiBook = referencedBooks.contains(where: { $0.id != book })
+        let mediaSnapshot = host.companionMediaContext?()
+        let recentMediaHistory: [(q: String, a: String)] = turns.prefix(index).suffix(6).compactMap { t in
+            guard let ans = t.answer?.text, !ans.isEmpty else { return nil }
+            return (t.question, ans)
+        }
 
-        asking = Task { [weak self, weak model] in
-            await model?.flushReadCoverageAsync()
-            guard let self, let model, !Task.isCancelled, self.activeAttemptID == attemptID else { return }
+        asking = Task { [weak self, weak host] in
+            await host?.flushReadCoverageAsync()
+            guard let self, let host, !Task.isCancelled, self.activeAttemptID == attemptID else { return }
 
             let selectionSpan: TextSpan? = resolvedAnchor.map {
                 TextSpan(section: $0.section, start: $0.start, end: $0.end)
@@ -491,7 +555,7 @@ final class BookCompanion {
                         initialCapability: initialCap,
                         uiLang: uiLang,
                         globalPrompt: globalPrompt.isEmpty ? nil : globalPrompt,
-                        estimatePage: { sec, sent in model.estimatedPage(section: sec, sentence: sent) },
+                        estimatePage: { sec, sent in host.estimatedPage(section: sec, sentence: sent) },
                         here: here,
                         transport: transport,
                         onToolStatus: { [weak self] label in
@@ -500,6 +564,30 @@ final class BookCompanion {
                                 self.turns[index].toolStatus = label
                             }
                         },
+                        onStream: { [weak self] raw in
+                            let (preview, isThinking) = Self.streamingPreview(from: raw)
+                            Task { @MainActor [weak self] in
+                                guard let self, self.activeAttemptID == attemptID,
+                                      self.turns.indices.contains(index),
+                                      self.turns[index].answer == nil, !self.turns[index].incomplete
+                                else { return }
+                                self.turns[index].thinking = isThinking
+                                if !preview.isEmpty {
+                                    self.turns[index].toolStatus = nil
+                                    self.turns[index].streaming = preview
+                                }
+                            }
+                        }
+                    )
+                } else if let media = mediaSnapshot {
+                    outcome = try await Self.executeMediaTurn(
+                        config: config,
+                        mediaTitle: media.title,
+                        transcriptWindow: media.window,
+                        question: q,
+                        quote: quote,
+                        priorHistory: recentMediaHistory,
+                        globalPrompt: globalPrompt.isEmpty ? nil : globalPrompt,
                         onStream: { [weak self] raw in
                             let (preview, isThinking) = Self.streamingPreview(from: raw)
                             Task { @MainActor [weak self] in
@@ -544,7 +632,7 @@ final class BookCompanion {
                         makeRequest: makeRequest,
                         initialCapability: initialCap,
                         detail: detail,
-                        estimatePage: { sec, sent in model.estimatedPage(section: sec, sentence: sent) },
+                        estimatePage: { sec, sent in host.estimatedPage(section: sec, sentence: sent) },
                         here: here,
                         transport: transport,
                         onPlan: { [weak self] plan in
@@ -613,6 +701,51 @@ final class BookCompanion {
                 }
             }
         }
+    }
+
+    /// Direct transcript-grounded turn for Podcasts and unpaired live-ASR Audiobooks while
+    /// preserving the exact `BookCompanion` turn model, streaming preview, Markdown, copy & thought save.
+    private static func executeMediaTurn(
+        config: CompanionConfig,
+        mediaTitle: String,
+        transcriptWindow: String,
+        question: String,
+        quote: String?,
+        priorHistory: [(q: String, a: String)],
+        globalPrompt: String?,
+        onStream: (@Sendable (String) -> Void)?
+    ) async throws -> Answer {
+        var system = """
+        你是语阅（Yuyue）的听读伴侣「书伴」。用户正在一边收听一边阅读《\(mediaTitle)》。
+        回答要求：紧扣提供的原文/逐字稿语境，语言精炼、清晰、有洞见，不编造未出现的内容，使用\(Companion.replyLanguage)作答。
+        """
+        if let globalPrompt, !globalPrompt.isEmpty {
+            system += "\n\n【用户全局提示词】\n\(globalPrompt)"
+        }
+        var prompt = ""
+        if !transcriptWindow.isEmpty {
+            prompt += "【当前收听上下文】\n\(transcriptWindow)\n\n"
+        }
+        if !priorHistory.isEmpty {
+            prompt += "【近期对话记录】\n"
+            for item in priorHistory {
+                prompt += "读者：\(item.q)\n书伴：\(item.a)\n"
+            }
+            prompt += "\n"
+        }
+        if let quote, !quote.isEmpty {
+            prompt += "【用户选中片段】\n「\(quote)」\n\n"
+        }
+        prompt += "【用户问题】\n\(question)"
+        let final = try await Companion.answer(
+            config,
+            system: system,
+            prompt: prompt,
+            maxTokens: 1024,
+            source: .other,
+            onStream: onStream
+        )
+        return Answer(text: final, sources: [:], label: config.label)
     }
 
     /// Reusable, deterministic turn execution loop shared by runtime UI and fake-provider tests.
@@ -1271,18 +1404,18 @@ final class BookCompanion {
 
     /// Jumps to a verified source span without pushing read coverage forward and saves return spot.
     func jumpToSource(_ source: Source) {
-        if let bookID = source.bookID, let currentID = model?.bookID, bookID != currentID {
+        if let bookID = source.bookID, let currentID = host?.bookID, bookID != currentID {
             previewingSource = source
             return
         }
         shown = source
         let position = Position(section: source.section, sentence: source.sentence)
-        model?.jumpToCompanionSource(position, span: source.textSpan)
+        host?.jumpToCompanionSource(position, span: source.textSpan)
     }
 
     /// 出处: opens preview if full quote text is available (or if the source is from another book), otherwise jumps directly.
     func show(_ source: Source) {
-        if let bookID = source.bookID, let currentID = model?.bookID, bookID != currentID {
+        if let bookID = source.bookID, let currentID = host?.bookID, bookID != currentID {
             previewingSource = source
             return
         }
@@ -1334,10 +1467,10 @@ final class BookCompanion {
     func saveThought(for turnID: UUID) {
         guard let index = turns.firstIndex(where: { $0.id == turnID }),
               let answer = turns[index].answer,
-              let model else { return }
+              let host else { return }
         if let savedID = turns[index].savedMarkID,
-           let existing = model.marks.first(where: { $0.id == savedID }) {
-            model.go(to: existing)
+           let existing = host.marks.first(where: { $0.id == savedID }) {
+            host.goToMark(existing)
             return
         }
         let clean = Self.noteText(from: answer.text)
@@ -1392,7 +1525,7 @@ final class BookCompanion {
         markTurnIDs: [UUID],
         merged: Bool
     ) -> Bool {
-        guard let model else { return false }
+        guard let host else { return false }
         let toastTitle = merged ? String(localized: "已合并存进想法") : String(localized: "已存进想法")
         func stampSaved(_ markID: String?) {
             for tid in markTurnIDs {
@@ -1414,21 +1547,21 @@ final class BookCompanion {
 
         // 1. Existing highlight tapped via 问: append/update its thought.
         if let markID = anchor?.markID,
-           let targetMark = model.marks.first(where: { $0.id == markID }) {
+           let targetMark = host.marks.first(where: { $0.id == markID }) {
             let previousNote = targetMark.note
             let combined = Self.mergeNote(existing: previousNote, addition: clean)
             do {
-                try model.core.setMarkNote(book: model.bookID, id: markID, note: combined)
-                model.reloadNotes()
+                try host.core.setMarkNote(book: host.bookID, id: markID, note: combined)
+                host.reloadNotes()
                 stampSaved(markID)
-                model.show(Library.Toast(
+                host.show(Library.Toast(
                     icon: "square.and.pencil",
                     title: toastTitle,
                     detail: "“\(targetMark.text.prefix(16))”",
-                    undo: { [weak self, weak model] in
-                        guard let model else { return }
-                        try? model.core.setMarkNote(book: model.bookID, id: markID, note: previousNote)
-                        model.reloadNotes()
+                    undo: { [weak self, weak host] in
+                        guard let host else { return }
+                        try? host.core.setMarkNote(book: host.bookID, id: markID, note: previousNote)
+                        host.reloadNotes()
                         for (tid, prev) in previousSaved {
                             if let i = self?.turns.firstIndex(where: { $0.id == tid }) {
                                 self?.turns[i].savedMarkID = prev
@@ -1438,7 +1571,7 @@ final class BookCompanion {
                 ))
                 return true
             } catch {
-                model.failure = Library.message(for: error)
+                host.failure = Library.message(for: error)
                 return false
             }
         }
@@ -1446,26 +1579,26 @@ final class BookCompanion {
         // 2. Fresh text selection handed via 问: highlight that exact span with the thought.
         if let anchor, !anchor.text.isEmpty {
             do {
-                let created = try model.core.addMark(
-                    book: model.bookID,
+                let created = try host.core.addMark(
+                    book: host.bookID,
                     section: anchor.section,
                     start: anchor.start,
                     end: anchor.end,
                     text: anchor.text,
-                    style: model.lastStyle,
+                    style: host.lastStyle,
                     note: clean
                 )
-                model.pager.keepShown(created.id)
-                model.reloadNotes()
+                host.keepCompanionMarkShown(created.id)
+                host.reloadNotes()
                 stampSaved(created.id)
-                model.show(Library.Toast(
+                host.show(Library.Toast(
                     icon: "square.and.pencil",
                     title: toastTitle,
                     detail: "“\(created.text.prefix(16))”",
-                    undo: { [weak self, weak model] in
-                        guard let model else { return }
-                        try? model.core.deleteMark(book: model.bookID, id: created.id)
-                        model.reloadNotes()
+                    undo: { [weak self, weak host] in
+                        guard let host else { return }
+                        try? host.core.deleteMark(book: host.bookID, id: created.id)
+                        host.reloadNotes()
                         for (tid, prev) in previousSaved {
                             if let i = self?.turns.firstIndex(where: { $0.id == tid }) {
                                 self?.turns[i].savedMarkID = prev
@@ -1475,7 +1608,7 @@ final class BookCompanion {
                 ))
                 return true
             } catch {
-                model.failure = Library.message(for: error)
+                host.failure = Library.message(for: error)
                 return false
             }
         }
@@ -1483,7 +1616,11 @@ final class BookCompanion {
         // 3. No selection quote: anchor to the first cited sentence, or the sentence where the question was asked.
         let targetSection = fallbackSource?.section ?? askedAt.section
         let targetSentence = Int(fallbackSource?.sentence ?? askedAt.sentence)
-        guard let all = try? model.core.sentences(bookId: model.bookID, section: targetSection), !all.isEmpty else { return false }
+        guard let all = try? host.core.sentences(bookId: host.bookID, section: targetSection), !all.isEmpty else {
+            TranslatePrefs.copyToClipboard(clean)
+            host.show(Library.Toast(icon: "square.and.pencil", title: String(localized: "已复制书伴回答"), detail: String(localized: "可直接粘贴至想法")))
+            return true
+        }
         let clamped = min(max(0, targetSentence), all.count - 1)
         let chosenIndex = (clamped ..< all.count).first { !all[$0].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             ?? (0 ..< clamped).reversed().first { !all[$0].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -1494,21 +1631,21 @@ final class BookCompanion {
         let start = TextPoint(sentence: UInt32(chosenIndex), offset: UInt32(raw.utf16.distance(from: raw.startIndex, to: range.lowerBound)))
         let end = TextPoint(sentence: UInt32(chosenIndex), offset: UInt32(raw.utf16.distance(from: raw.startIndex, to: range.upperBound)))
 
-        if let existing = model.marks.first(where: { $0.section == targetSection && $0.start == start && $0.end == end }) {
+        if let existing = host.marks.first(where: { $0.section == targetSection && $0.start == start && $0.end == end }) {
             let previousNote = existing.note
             let combined = Self.mergeNote(existing: previousNote, addition: clean)
             do {
-                try model.core.setMarkNote(book: model.bookID, id: existing.id, note: combined)
-                model.reloadNotes()
+                try host.core.setMarkNote(book: host.bookID, id: existing.id, note: combined)
+                host.reloadNotes()
                 stampSaved(existing.id)
-                model.show(Library.Toast(
+                host.show(Library.Toast(
                     icon: "square.and.pencil",
                     title: toastTitle,
                     detail: "“\(existing.text.prefix(16))”",
-                    undo: { [weak self, weak model] in
-                        guard let model else { return }
-                        try? model.core.setMarkNote(book: model.bookID, id: existing.id, note: previousNote)
-                        model.reloadNotes()
+                    undo: { [weak self, weak host] in
+                        guard let host else { return }
+                        try? host.core.setMarkNote(book: host.bookID, id: existing.id, note: previousNote)
+                        host.reloadNotes()
                         for (tid, prev) in previousSaved {
                             if let i = self?.turns.firstIndex(where: { $0.id == tid }) {
                                 self?.turns[i].savedMarkID = prev
@@ -1518,32 +1655,32 @@ final class BookCompanion {
                 ))
                 return true
             } catch {
-                model.failure = Library.message(for: error)
+                host.failure = Library.message(for: error)
                 return false
             }
         }
 
         do {
-            let created = try model.core.addMark(
-                book: model.bookID,
+            let created = try host.core.addMark(
+                book: host.bookID,
                 section: targetSection,
                 start: start,
                 end: end,
                 text: trimmed,
-                style: model.lastStyle,
+                style: host.lastStyle,
                 note: clean
             )
-            model.pager.keepShown(created.id)
-            model.reloadNotes()
+            host.keepCompanionMarkShown(created.id)
+            host.reloadNotes()
             stampSaved(created.id)
-            model.show(Library.Toast(
+            host.show(Library.Toast(
                 icon: "square.and.pencil",
                 title: toastTitle,
                 detail: "“\(created.text.prefix(16))”",
-                undo: { [weak self, weak model] in
-                    guard let model else { return }
-                    try? model.core.deleteMark(book: model.bookID, id: created.id)
-                    model.reloadNotes()
+                undo: { [weak self, weak host] in
+                    guard let host else { return }
+                    try? host.core.deleteMark(book: host.bookID, id: created.id)
+                    host.reloadNotes()
                     for (tid, prev) in previousSaved {
                         if let i = self?.turns.firstIndex(where: { $0.id == tid }) {
                             self?.turns[i].savedMarkID = prev
@@ -1554,7 +1691,7 @@ final class BookCompanion {
             _ = restoreSaved
             return true
         } catch {
-            model.failure = Library.message(for: error)
+            host.failure = Library.message(for: error)
             return false
         }
     }
@@ -2099,6 +2236,8 @@ nonisolated struct CompanionCommand: Identifiable, Hashable, Sendable {
     let takesArgument: Bool
     /// Extra keywords matched alongside `name` and `title` (Chinese + English).
     let keywords: [String]
+    /// Canonical slash aliases (e.g. Chinese command names) accepted by `parse(_:)` regardless of UI locale.
+    var aliases: [String] = []
 
     var slashName: String { "/\(name)" }
 
@@ -2113,7 +2252,8 @@ nonisolated struct CompanionCommand: Identifiable, Hashable, Sendable {
                 category: .ask,
                 action: .recap,
                 takesArgument: true,
-                keywords: ["前情", "回顾", "剧情", "摘要", "summary", "previously"]
+                keywords: ["前情", "回顾", "剧情", "摘要", "summary", "previously"],
+                aliases: ["回顾前情"]
             ),
             CompanionCommand(
                 id: "chapter",
@@ -2124,7 +2264,8 @@ nonisolated struct CompanionCommand: Identifiable, Hashable, Sendable {
                 category: .ask,
                 action: .chapter,
                 takesArgument: true,
-                keywords: ["本章", "章节", "总结", "这一章", "summary"]
+                keywords: ["本章", "章节", "总结", "这一章", "summary"],
+                aliases: ["总结本章"]
             ),
             CompanionCommand(
                 id: "characters",
@@ -2135,7 +2276,8 @@ nonisolated struct CompanionCommand: Identifiable, Hashable, Sendable {
                 category: .ask,
                 action: .characters,
                 takesArgument: true,
-                keywords: ["人物", "角色", "关系", "谁", "who", "cast"]
+                keywords: ["人物", "角色", "关系", "谁", "who", "cast"],
+                aliases: ["人物关系"]
             ),
             CompanionCommand(
                 id: "explain",
@@ -2146,7 +2288,8 @@ nonisolated struct CompanionCommand: Identifiable, Hashable, Sendable {
                 category: .ask,
                 action: .explain,
                 takesArgument: true,
-                keywords: ["解释", "解析", "意思", "含义", "meaning"]
+                keywords: ["解释", "解析", "意思", "含义", "meaning"],
+                aliases: ["解释含义"]
             ),
             CompanionCommand(
                 id: "quote",
@@ -2157,7 +2300,8 @@ nonisolated struct CompanionCommand: Identifiable, Hashable, Sendable {
                 category: .ask,
                 action: .quote,
                 takesArgument: true,
-                keywords: ["金句", "摘录", "名句", "句子", "highlight"]
+                keywords: ["金句", "摘录", "名句", "句子", "highlight"],
+                aliases: ["挑出金句"]
             ),
             CompanionCommand(
                 id: "quiz",
@@ -2168,7 +2312,8 @@ nonisolated struct CompanionCommand: Identifiable, Hashable, Sendable {
                 category: .ask,
                 action: .quiz,
                 takesArgument: true,
-                keywords: ["考考我", "测验", "提问", "思考", "test"]
+                keywords: ["考考我", "测验", "提问", "思考", "test"],
+                aliases: ["考考我"]
             ),
             CompanionCommand(
                 id: "notes",
@@ -2179,7 +2324,8 @@ nonisolated struct CompanionCommand: Identifiable, Hashable, Sendable {
                 category: .ask,
                 action: .notes,
                 takesArgument: true,
-                keywords: ["想法", "笔记", "批注", "划线", "notes", "thoughts", "annotations"]
+                keywords: ["想法", "笔记", "批注", "划线", "notes", "thoughts", "annotations"],
+                aliases: ["我的想法"]
             ),
         ] + customCommands(from: CompanionPrompts.items) + [
             CompanionCommand(
@@ -2191,7 +2337,8 @@ nonisolated struct CompanionCommand: Identifiable, Hashable, Sendable {
                 category: .control,
                 action: .scope(.read),
                 takesArgument: true,
-                keywords: ["已读", "不剧透", "防剧透", "spoiler"]
+                keywords: ["已读", "不剧透", "防剧透", "spoiler"],
+                aliases: ["仅限已读"]
             ),
             CompanionCommand(
                 id: "whole",
@@ -2202,7 +2349,8 @@ nonisolated struct CompanionCommand: Identifiable, Hashable, Sendable {
                 category: .control,
                 action: .scope(.whole),
                 takesArgument: true,
-                keywords: ["全书", "剧透", "整本", "all"]
+                keywords: ["全书", "剧透", "整本", "all"],
+                aliases: ["全书范围"]
             ),
             CompanionCommand(
                 id: "model",
@@ -2213,7 +2361,8 @@ nonisolated struct CompanionCommand: Identifiable, Hashable, Sendable {
                 category: .control,
                 action: .model,
                 takesArgument: false,
-                keywords: ["模型", "服务商", "切换", "provider"]
+                keywords: ["模型", "服务商", "切换", "provider"],
+                aliases: ["切换模型"]
             ),
             CompanionCommand(
                 id: "clear",
@@ -2224,7 +2373,8 @@ nonisolated struct CompanionCommand: Identifiable, Hashable, Sendable {
                 category: .control,
                 action: .clear,
                 takesArgument: false,
-                keywords: ["清空", "新对话", "清除", "重置", "reset", "new"]
+                keywords: ["清空", "新对话", "清除", "重置", "reset", "new"],
+                aliases: ["清空对话"]
             ),
             CompanionCommand(
                 id: "settings",
@@ -2235,7 +2385,8 @@ nonisolated struct CompanionCommand: Identifiable, Hashable, Sendable {
                 category: .control,
                 action: .settings,
                 takesArgument: false,
-                keywords: ["设置", "配置", "key", "api"]
+                keywords: ["设置", "配置", "key", "api"],
+                aliases: ["书伴设置"]
             ),
         ]
     }
@@ -2298,7 +2449,9 @@ nonisolated struct CompanionCommand: Identifiable, Hashable, Sendable {
         guard !token.isEmpty else { return nil }
         let arg = String(body[splitIndex...]).trimmingCharacters(in: .whitespacesAndNewlines)
         guard let cmd = commands.first(where: {
-            $0.name == token || $0.title.lowercased() == token
+            $0.name == token
+                || $0.title.lowercased() == token
+                || $0.aliases.contains(where: { $0.lowercased() == token })
         }) else {
             return nil
         }

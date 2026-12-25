@@ -261,7 +261,7 @@ struct ReaderImageLightbox: View {
                         if abs(dismissDragY) > 110 || abs(value.predictedEndTranslation.height) > 220 {
                             dismiss()
                         } else {
-                            withAnimation(YYMotion.quick) { dismissDragY = 0 }
+                            withAnimation(YYMotion.tactile ?? YYMotion.quick) { dismissDragY = 0 }
                         }
                     }
             )

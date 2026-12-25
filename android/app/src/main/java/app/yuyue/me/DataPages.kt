@@ -39,6 +39,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -64,6 +65,7 @@ import app.yuyue.shelf.Field
 import app.yuyue.sync.PinnedTls
 import app.yuyue.sync.Sync
 import app.yuyue.sync.DriveAuth
+import app.yuyue.sync.OneDriveAuth
 import app.yuyue.sync.WebDAVCheck
 import androidx.activity.result.IntentSenderRequest
 import app.yuyue.t
@@ -94,6 +96,7 @@ fun SyncPage(library: Library) {
     var editingS3 by remember { mutableStateOf(false) }
     var editingKosync by remember { mutableStateOf(false) }
     var driving by remember { mutableStateOf(false) }
+    var oneDriving by remember { mutableStateOf(false) }
     var driveProblem by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -167,6 +170,22 @@ fun SyncPage(library: Library) {
             }
         }
     }
+    fun launchOneDriveAuth() {
+        if (oneDriving || OneDriveAuth.clientId == null) return
+        oneDriving = true
+        driveProblem = null
+        scope.launch {
+            try {
+                OneDriveAuth.authorizeViaBrowser(context)
+                withContext(Dispatchers.IO) { sync.connectOneDrive() }
+            } catch (_: kotlinx.coroutines.CancellationException) {
+                // User dismissed Microsoft sign-in.
+            } catch (e: Exception) {
+                driveProblem = Sync.message(e)
+            }
+            oneDriving = false
+        }
+    }
     LaunchedEffect(Unit) {
         sync.loadDevices()
         sync.loadConflicts()
@@ -174,7 +193,12 @@ fun SyncPage(library: Library) {
     YYPage {
         SettingsLead(t("通过个人云盘在多台设备间同步"))
         Spacer(Modifier.height(YY.s(10)))
-        StatusCard(sync, onCheckWebDAV = { checkNow = true; editing = true }, onReconnectDrive = ::launchDriveAuth)
+        StatusCard(
+            sync,
+            onCheckWebDAV = { checkNow = true; editing = true },
+            onReconnectDrive = ::launchDriveAuth,
+            onReconnectOneDrive = ::launchOneDriveAuth,
+        )
         ConflictsBanner(sync)
         YYLabel(t("同步方式"))
         YYGroup {
@@ -193,6 +217,29 @@ fun SyncPage(library: Library) {
                 }
             }
             row {
+                val odReady = OneDriveAuth.clientId != null
+                val odFailed = sync.method == "onedrive" && sync.state is Sync.State.Failed
+                val odNeedsReauth = (sync.state as? Sync.State.Failed)?.needsReauth == true
+                val odSubtitle = when {
+                    !odReady -> t("跨平台个人云盘 · 即将支持")
+                    odFailed && odNeedsReauth -> t("授权已失效，点击重新登录")
+                    sync.method == "onedrive" && sync.on -> sync.oneDriveEmail ?: t("已连接")
+                    else -> t("使用你自己的 Microsoft 账号")
+                }
+                MethodRow(
+                    Icons.icloud,
+                    "OneDrive",
+                    odSubtitle,
+                    on = sync.method == "onedrive" && sync.on,
+                    chevron = false,
+                    busy = oneDriving,
+                    enabled = odReady,
+                ) {
+                    if (sync.method == "onedrive" && !odFailed) return@MethodRow
+                    launchOneDriveAuth()
+                }
+            }
+            row {
                 MethodRow(Icons.server, "WebDAV", if (sync.method == "webdav" && sync.on) sync.webdav?.url?.let { Uri.parse(it).host } ?: "" else t("坚果云、群晖、Nextcloud…"),
                     on = sync.method == "webdav" && sync.on, chevron = true) { checkNow = false; editing = true }
             }
@@ -201,7 +248,7 @@ fun SyncPage(library: Library) {
                     on = sync.method == "s3" && sync.on, chevron = true) { editingS3 = true }
             }
         }
-        YYNote(driveProblem ?: t("在其他设备上选择同一种方式即可同步；每台设备会各自生成一份同步文件并自动合并，Google Drive 存放于应用专属目录。"), if (driveProblem != null) YY.c.danger else YY.c.t3)
+        YYNote(driveProblem ?: t("在其他设备上选择同一种方式即可同步；每台设备会各自生成一份同步文件并自动合并，Google Drive 与 OneDrive 均存放于应用专属目录。"), if (driveProblem != null) YY.c.danger else YY.c.t3)
         YYLabel(t("同步内容"))
         YYGroup {
             row { DetailSwitch(t("进度和书签"), null, sync.includes(SyncPart.READING)) { sync.include(SyncPart.READING, it) } }
@@ -240,7 +287,12 @@ fun SyncPage(library: Library) {
 }
 
 @Composable
-private fun StatusCard(sync: Sync, onCheckWebDAV: () -> Unit = {}, onReconnectDrive: () -> Unit = {}) {
+private fun StatusCard(
+    sync: Sync,
+    onCheckWebDAV: () -> Unit = {},
+    onReconnectDrive: () -> Unit = {},
+    onReconnectOneDrive: () -> Unit = {},
+) {
     val failedState = sync.state as? Sync.State.Failed
     val failed = failedState != null
     val tint = YY.tint
@@ -287,7 +339,7 @@ private fun StatusCard(sync: Sync, onCheckWebDAV: () -> Unit = {}, onReconnectDr
                 Text(
                     (sync.state as? Sync.State.Failed)?.message
                         ?: if (!sync.on) t("选择下方任一方式，跨设备同步进度、笔记与设置")
-                        else listOfNotNull(sync.lastSynced?.let { ago(it, nowMs) }, when (sync.method) { "drive" -> "Google Drive"; "s3" -> "S3"; else -> "WebDAV" }).joinToString(" · "),
+                        else listOfNotNull(sync.lastSynced?.let { ago(it, nowMs) }, when (sync.method) { "drive" -> "Google Drive"; "onedrive" -> "OneDrive"; "s3" -> "S3"; else -> "WebDAV" }).joinToString(" · "),
                     style = YY.font(10f, tnum = true), color = YY.c.t3, maxLines = 2,
                 )
             }
@@ -296,6 +348,8 @@ private fun StatusCard(sync: Sync, onCheckWebDAV: () -> Unit = {}, onReconnectDr
                     YYButton(t("立即检查"), ButtonKind.Plain, ButtonSize.Small, onClick = onCheckWebDAV)
                 } else if (failedState?.needsReauth == true && sync.method == "drive") {
                     YYButton(t("重新登录"), ButtonKind.Plain, ButtonSize.Small, onClick = onReconnectDrive)
+                } else if (failedState?.needsReauth == true && sync.method == "onedrive") {
+                    YYButton(t("重新登录"), ButtonKind.Plain, ButtonSize.Small, onClick = onReconnectOneDrive)
                 } else {
                     YYButton(t("立即同步"), ButtonKind.Plain, ButtonSize.Small, enabled = sync.state != Sync.State.Syncing) { sync.now(force = true) }
                 }
@@ -345,9 +399,26 @@ private fun StatusCard(sync: Sync, onCheckWebDAV: () -> Unit = {}, onReconnectDr
 
 /** A way to sync: a small icon tile, the name and a grey line, a tick on the one in use. */
 @Composable
-private fun MethodRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, detail: String, on: Boolean, chevron: Boolean, busy: Boolean = false, onClick: () -> Unit) {
+private fun MethodRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    detail: String,
+    on: Boolean,
+    chevron: Boolean,
+    busy: Boolean = false,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
     val tint = YY.tint
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = YY.s(8)), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(YY.s(10))) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .alpha(if (enabled) 1f else 0.55f)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(vertical = YY.s(8)),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(YY.s(10)),
+    ) {
         Box(Modifier.size(YY.s(26)).background(if (on) tint.accentSoft else YY.c.inset, RoundedCornerShape(YY.s(7))), contentAlignment = Alignment.Center) {
             Icon(icon, null, tint = if (on) tint.accent else YY.c.t1, modifier = Modifier.size(YY.s(14)))
         }

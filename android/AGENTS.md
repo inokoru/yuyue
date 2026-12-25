@@ -10,7 +10,7 @@
 - **Zero-emulator UI verification**:
   - Unit + UniFFI conformance tests run on JVM via `./gradlew testDebugUnitTest` (pass `-Djna.library.path="$PWD/../core/target/debug"`).
   - Compose Preview Screenshot tests (`android/app/src/screenshotTest/`) render real Compose screens on JVM via `layoutlib` — **no Android emulator required** (`./gradlew :app:validateDebugScreenshotTest` / `:app:updateDebugScreenshotTest`).
-- **Localization**: run `python3 scripts/l10n-android-missing.py` and keep `extra-en.json` complete.
+- **Localization & copy**: follow `docs/copy-style.md` (run `node scripts/check-copy.mjs --diff --list`), run `python3 scripts/l10n-android-missing.py`, and keep `extra-en.json` complete.
 
 ## Verification Commands
 ```sh

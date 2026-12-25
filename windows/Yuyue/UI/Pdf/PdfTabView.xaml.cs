@@ -593,23 +593,9 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
             PdfScroller.ActualHeight - padding.Top - padding.Bottom, aspect, columns);
     }
 
-    private static void AnimatePageSlide(UIElement target, int direction)
+    private static void AnimatePageSlide(UIElement target, int direction, bool reduced)
     {
-        var tt = new TranslateTransform { X = direction * 52.0 };
-        target.RenderTransform = tt;
-        target.Opacity = 0.42;
-        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-        var dur = new Duration(System.TimeSpan.FromMilliseconds(185));
-        var xAnim = new DoubleAnimation { From = direction * 52.0, To = 0.0, Duration = dur, EasingFunction = ease };
-        var opAnim = new DoubleAnimation { From = 0.42, To = 1.0, Duration = dur, EasingFunction = ease };
-        Storyboard.SetTarget(xAnim, tt);
-        Storyboard.SetTargetProperty(xAnim, "X");
-        Storyboard.SetTarget(opAnim, target);
-        Storyboard.SetTargetProperty(opAnim, "Opacity");
-        var sb = new Storyboard();
-        sb.Children.Add(xAnim);
-        sb.Children.Add(opAnim);
-        sb.Begin();
+        YYMotion.AnimateCardSlide(target, fromX: (float)(direction * 44.0), reduced: reduced, durationMs: YYDuration.StandardMs);
     }
 
     private async Task RenderVisiblePagesAsync()
@@ -663,8 +649,8 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
 
             PagesStack.Children.Add(stageElement);
             PdfScroller.ChangeView(0, 0, null, disableAnimation: true);
-            if (slideDir != 0 && !_library.Prefs.GlobalEinkMode && _library.Prefs.EffectivePageTurnStyle() != Yuyue.Reader.PageTurnStyle.None)
-                AnimatePageSlide(stageElement, slideDir);
+            if (slideDir != 0 && !YYMotion.IsReducedMotion(_library.Prefs.GlobalEinkMode) && _library.Prefs.EffectivePageTurnStyle() != Yuyue.Reader.PageTurnStyle.None)
+                AnimatePageSlide(stageElement, slideDir, reduced: false);
 
             SaveProgress();
             UpdateHeaderLabels();

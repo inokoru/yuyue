@@ -166,9 +166,43 @@ final class PhoneChrome {
     var onNotes = false
     /// Whether the bottom floating 播放条 is folded into its trailing corner mini-pill.
     var nowPlayingCollapsed = false
+    /// Active iOS 18 matched-transition source ID for the book cover currently opening.
+    var zoomSourceID: String?
 
-    static var motion: Animation? { YYMotion.reduce ? nil : .spring(duration: 0.26, bounce: 0) }
+    static var motion: Animation? { YYMotion.reduce ? nil : .spring(duration: 0.24, bounce: 0) }
     static var dismissMotion: Animation? { YYMotion.reduce ? nil : YYMotion.exit }
+}
+
+private struct YYBookZoomNamespaceKey: EnvironmentKey {
+    static let defaultValue: Namespace.ID? = nil
+}
+
+extension EnvironmentValues {
+    var yyBookZoomNamespace: Namespace.ID? {
+        get { self[YYBookZoomNamespaceKey.self] }
+        set { self[YYBookZoomNamespaceKey.self] = newValue }
+    }
+}
+
+extension View {
+    @ViewBuilder
+    func yyBookZoomSource(id: String) -> some View {
+        modifier(YYBookZoomSourceModifier(id: id))
+    }
+}
+
+private struct YYBookZoomSourceModifier: ViewModifier {
+    let id: String
+    @Environment(\.yyBookZoomNamespace) private var ns
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *), let ns, !YYMotion.reduce {
+            content.matchedTransitionSource(id: id, in: ns)
+        } else {
+            content
+        }
+    }
 }
 
 /// A place's mark: a square of warm paper with one thin line drawing on a horizon — round in the

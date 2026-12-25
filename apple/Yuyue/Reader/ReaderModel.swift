@@ -1778,6 +1778,9 @@ extension ReaderModel: ReaderPagerDelegate {
         if section != current.section {
             flushReadCoverage()
             tick()
+            if bubbles, let sec = current.section {
+                CastScriptWorker.shared.ensureAttributed(core: core, bookID: bookID, section: sec, prefetchNext: false)
+            }
             // Only force bars back when the new chapter cannot scroll continuously.
             #if os(iOS)
             if effectiveMode != .scrolled || !pager.hasAnyContinuousNeighbor {
@@ -2355,9 +2358,10 @@ enum ImmersivePrefs {
     static let alwaysKey = "immersive.always"
     static let chapterMetaKey = "reader.hideChapterMeta"
     static let footerKey = "reader.hideFooter"
+    static let normalHairlineKey = "reader.showProgressHairline"
 
     private static func flag(_ key: String, _ otherwise: Bool = true) -> Bool { UserDefaults.standard.object(forKey: key) as? Bool ?? otherwise }
-    /// A hairline at the very bottom for how far through the book.
+    /// A hairline at the very bottom for how far through the book in immersive mode.
     static var keepsLine: Bool { flag(lineKey) }
     /// Off at first: a highlight is the reader's own and stays unless asked.
     static var hidesMarks: Bool { flag(marksKey, false) }
@@ -2375,6 +2379,8 @@ enum ImmersivePrefs {
     static var hidesChapterMeta: Bool { flag(chapterMetaKey, false) }
     /// Hide the quiet bottom reading footer in normal reading mode.
     static var hidesFooter: Bool { flag(footerKey, false) }
+    /// Show the ultra-thin bottom progress hairline independently in normal reading mode.
+    static var showsNormalHairline: Bool { flag(normalHairlineKey, false) }
 }
 
 /// Matches newly dragged text selections against existing highlights (mirroring Windows `MarkLookup`).

@@ -1381,14 +1381,9 @@ final class Library {
                 names: audio.files.map { URL(filePath: $0.path).lastPathComponent },
                 match: audiobooks.match(probe, in: books),
                 source: source)
-            #if DEBUG
-            // `-debugImportDirect 1`: straight onto the shelf, as 完成 would.
-            if UserDefaults.standard.bool(forKey: "debugImportDirect") {
-                finishRecording(pending)
-                return
-            }
-            #endif
-            pendingRecording = pending
+            // Import straight onto the shelf just like EPUB/PDF/TXT — no blocking confirmation modal.
+            // Title, author, cover, chapter names, and e-book pairing remain editable anytime after import.
+            finishRecording(pending)
         } catch {
             try? FileManager.default.removeItem(at: scratch)
             alert = "\(files.first?.lastPathComponent ?? "")：\((error as? AudiobookError)?.message ?? Self.message(for: error))"
@@ -1423,12 +1418,17 @@ final class Library {
         }
     }
 
-    /// 合成听读书 from an 有声书 on the shelf: laid against `ebook`, as a recording brought in to
-    /// pair would be.
-    func pair(_ audio: BookSummary, with ebook: BookSummary) {
+    /// 合成听读书 from an 有声书 on the shelf: laid against `ebook`.
+    /// On macOS, defaults to quiet inline focus-first alignment without hijacking the window with a phone modal.
+    func pair(_ audio: BookSummary, with ebook: BookSummary, focusChapter: Int? = nil, showSheet: Bool? = nil) {
         do {
             let a = try audiobooks.add(shelf: audio)
-            audiobooks.make(a, with: ebook)
+            #if os(macOS)
+            let opensModal = showSheet ?? false
+            #else
+            let opensModal = showSheet ?? true
+            #endif
+            audiobooks.make(a, with: ebook, focusChapter: focusChapter, showSheet: opensModal)
         } catch {
             alert = Self.message(for: error)
         }

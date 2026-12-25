@@ -28,8 +28,10 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -39,8 +41,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -62,6 +66,16 @@ import app.yuyue.design.YY
 import app.yuyue.design.YYSegments
 import app.yuyue.design.yyCard
 import app.yuyue.library.Library
+import app.yuyue.reader.FontShelf
+import app.yuyue.reader.MediaReaderController
+import app.yuyue.reader.MediaReaderDocument
+import app.yuyue.reader.MediaReaderHTMLBuilder
+import app.yuyue.reader.MediaReaderKind
+import app.yuyue.reader.MediaReaderMark
+import app.yuyue.reader.PaperAppearance
+import app.yuyue.reader.Papers
+import app.yuyue.reader.TextSelection
+import app.yuyue.speech.AudiobookLiveTranscript
 import app.yuyue.speech.AudiobookPlayer
 import app.yuyue.speech.Player
 import app.yuyue.t
@@ -73,15 +87,16 @@ import app.yuyue.design.YYButton
 import app.yuyue.design.pressable
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
+import java.util.Locale
 
-/** 有声书 open: the cover, the chapter, the scrubber with the 书签 on
- *  it, and the controls; 章节 and 书签 come up from the bottom. */
+/** 有声书 open: unified Paper Reader (`书页`) alongside the Listen-Only cover stage (`只听`),
+ *  with live chapter transcription (`边听边转`), audio-bound highlights, search, bilingual translation,
+ *  shared typography (`Aa`), companion (`问书伴`), chapters, bookmarks, and sleep controls. */
 @UnstableApi
 @Composable
 fun AudiobookScreen(library: Library, bookID: String, close: () -> Unit) {
     val context = LocalContext.current
     val player = remember(bookID) {
-        // Still playing with the page closed: picked up as it is.
         (library.nowPlaying as? AudiobookPlayer)?.takeIf { it.bookID == bookID }?.also { p ->
             library.nowPlaying = null
             when (library.takeIntent(bookID)) {
@@ -101,28 +116,185 @@ fun AudiobookScreen(library: Library, bookID: String, close: () -> Unit) {
         }
     }
     if (player == null) {
-        androidx.compose.runtime.LaunchedEffect(bookID) { close() }
+        LaunchedEffect(bookID) { close() }
         return
     }
-    DisposableEffect(player) {
+    val controller = remember(bookID) {
+        MediaReaderController(
+            context = context,
+            core = library.core,
+            audioFocusKey = "audiobook.audioFocus",
+            defaultAudioFocus = false,
+            topInset = 14.0,
+            bottomInset = 84.0,
+        )
+    }
+    DisposableEffect(player, controller) {
         onDispose {
-            // Closed while it plays: it goes on, with the 播放条 over the tabs.
+            controller.destroy()
             val stillInLibrary = library.books.any { it.id == player.bookID }
             if (stillInLibrary && (player.isPlaying || player.waiting)) library.nowPlaying = player else player.close()
         }
     }
-    BackHandler(onBack = close)
+
+    val live = library.recordings.liveTranscript
+    val chapterIdx = player.chapter
+    val liveKey = AudiobookLiveTranscript.key(player.bookID, chapterIdx)
+    val syncedLines = remember(player.hasMap, chapterIdx, player.bookTitles) {
+        if (player.hasMap) player.syncedLines(chapterIdx) else emptyList()
+    }
+    val liveLines = live.lines[liveKey].orEmpty()
+    val displayedLines = if (player.hasMap && syncedLines.isNotEmpty()) syncedLines else liveLines
+    val pairedForMarks = player.hasMap && player.heardBookID != null
+
+    var userPickedMode by remember(bookID) { mutableStateOf(false) }
+    var listenOnly by remember(bookID) {
+        val initHasText = (player.hasMap && syncedLines.isNotEmpty()) ||
+            live.loadIfCached(player.bookID, chapterIdx).isNotEmpty()
+        mutableStateOf(!initHasText)
+    }
     var list by remember { mutableStateOf<Int?>(null) }
     var settingsShown by remember { mutableStateOf(false) }
     var volumeShown by remember { mutableStateOf(false) }
-    // 合成, 微调 or another device changed the map or the settings.
-    androidx.compose.runtime.LaunchedEffect(player) {
+    var typesetShown by remember { mutableStateOf(false) }
+    var companionShown by remember { mutableStateOf(false) }
+    var companionQuote by remember { mutableStateOf<String?>(null) }
+    var thoughtSelection by remember { mutableStateOf<TextSelection?>(null) }
+    var editingMark by remember { mutableStateOf<MediaReaderMark?>(null) }
+    var marksVersion by remember { mutableIntStateOf(0) }
+
+    fun reloadMarks() {
+        val loaded = loadAudiobookChapterMarks(library, player.bookID, chapterIdx, pairedForMarks, displayedLines)
+        controller.syncMarks(loaded)
+        marksVersion++
+    }
+
+    fun startChapterTranscribe(forceRestart: Boolean = false) {
+        val (at, _) = player.inChapter
+        live.startChapter(player.summary, chapterIdx, at, forceRestart = forceRestart)
+    }
+
+    LaunchedEffect(player) {
         app.yuyue.speech.Recordings.changed.collect { if (it == player.bookID) player.loadMap() }
+    }
+    LaunchedEffect(player.bookID, chapterIdx, player.hasMap) {
+        if (!player.hasMap) live.loadIfCached(player.bookID, chapterIdx)
+    }
+    LaunchedEffect(displayedLines.isNotEmpty(), userPickedMode) {
+        if (!userPickedMode && displayedLines.isNotEmpty()) {
+            listenOnly = false
+        }
+    }
+    LaunchedEffect(PaperAppearance.version, Papers.version, FontShelf.version) {
+        controller.syncAppearance()
+    }
+    LaunchedEffect(player.bookID, chapterIdx, player.hasMap, displayedLines) {
+        controller.vocabBookId = player.heardBookID ?: player.bookID
+        val mediaLines = MediaReaderHTMLBuilder.buildAudiobookLines(displayedLines)
+        val credit = listOfNotNull(player.summary.title, player.summary.authors.firstOrNull()).joinToString(" · ")
+        val chNum = if (player.chapters.size > 1) String.format(Locale.US, "%02d", chapterIdx + 1) else null
+        val prefLang = live.transcriptLanguage(player.bookID)
+        val doc = MediaReaderDocument(
+            docKey = "ab-${player.bookID}-ch$chapterIdx-${if (player.hasMap) "map" else "asr"}",
+            kind = MediaReaderKind.Audiobook,
+            section = chapterIdx.coerceAtLeast(0).toUInt(),
+            lang = if (prefLang == "auto") "zh-CN" else prefLang,
+            kicker = credit,
+            title = player.title(chapterIdx),
+            subtitle = "",
+            isSoloPodcast = false,
+            chapterNumber = chNum,
+            lines = mediaLines,
+        )
+        controller.syncDocument(doc)
+        reloadMarks()
+    }
+    LaunchedEffect(controller, player.bookID, chapterIdx, pairedForMarks, displayedLines) {
+        controller.onSeekSentence = { idx ->
+            displayedLines.getOrNull(idx)?.let { line ->
+                player.seekTo(line.startSec)
+                if (!player.isPlaying) player.play()
+            }
+        }
+        controller.onSaveMark = { sel, style, note ->
+            val saved = saveAudiobookMark(library, player.bookID, chapterIdx, pairedForMarks, displayedLines, sel, style, note)
+            if (saved != null) {
+                reloadMarks()
+                player.toast = Library.Toast(Library.Toast.Icon.Highlight, t("已划线并绑定原声"), "")
+            }
+            saved
+        }
+        controller.onThoughtSelection = { sel -> thoughtSelection = sel }
+        controller.onUpdateMarkStyle = { mark, style ->
+            updateAudiobookMarkStyle(library, player.bookID, pairedForMarks, mark, style)
+            reloadMarks()
+        }
+        controller.onUpdateMarkNote = { mark, note ->
+            updateAudiobookMarkNote(library, player.bookID, pairedForMarks, mark, note)
+            reloadMarks()
+        }
+        controller.onUpdateMarkRange = { mark, st, en, txt ->
+            updateAudiobookMarkRange(library, player.bookID, pairedForMarks, displayedLines, mark, st, en, txt)
+            reloadMarks()
+        }
+        controller.onDeleteMark = { mark ->
+            deleteAudiobookMark(library, player.bookID, pairedForMarks, mark)
+            reloadMarks()
+        }
+        controller.onOpenCompanion = { q ->
+            companionQuote = q
+            companionShown = true
+        }
+        controller.onVocabChanged = { library.notesChanged() }
+        controller.onToast = { msg ->
+            if (msg.isNotBlank()) player.toast = Library.Toast(Library.Toast.Icon.Check, msg, "")
+        }
+    }
+
+    BackHandler {
+        when {
+            controller.lookup != null -> controller.closeLookup()
+            controller.sentenceTranslation != null -> controller.sentenceTranslation = null
+            controller.selection != null || controller.openMark != null -> controller.dismissCards()
+            controller.searchShown -> controller.closeSearch()
+            else -> close()
+        }
+    }
+
+    if (!listenOnly) {
+        AudiobookPlaybackBridge(player = player, controller = controller, lines = displayedLines)
     }
 
     val scope = rememberCoroutineScope()
     val pullOffsetY = remember { Animatable(0f) }
     var rawPullY by remember { mutableFloatStateOf(0f) }
+    val pullGestureMod = Modifier.pointerInput(Unit) {
+        val velocityTracker = VelocityTracker()
+        detectVerticalDragGestures(
+            onDragStart = {
+                rawPullY = pullOffsetY.value
+                velocityTracker.resetTracking()
+            },
+            onDragEnd = {
+                val vy = velocityTracker.calculateVelocity().y
+                if (pullOffsetY.value + vy * 0.10f > 72.dp.toPx() || vy > 500.dp.toPx()) {
+                    close()
+                } else {
+                    scope.launch { pullOffsetY.animateTo(0f, app.yuyue.design.YYMotion.layout(), initialVelocity = vy) }
+                }
+            },
+            onDragCancel = {
+                scope.launch { pullOffsetY.animateTo(0f, app.yuyue.design.YYMotion.layout()) }
+            },
+        ) { change, dragAmount ->
+            change.consume()
+            velocityTracker.addPosition(change.uptimeMillis, change.position)
+            rawPullY += dragAmount
+            val visualY = if (rawPullY < 0f) rawPullY * 0.12f else rawPullY
+            scope.launch { pullOffsetY.snapTo(visualY) }
+        }
+    }
+
     Column(
         Modifier
             .fillMaxSize()
@@ -133,61 +305,138 @@ fun AudiobookScreen(library: Library, bookID: String, close: () -> Unit) {
                 clip = dy > 1f
             }
             .background(YY.c.bg)
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .padding(horizontal = 16.dp),
+            .windowInsetsPadding(WindowInsets.safeDrawing),
     ) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(top = YY.s(4))
-                .pointerInput(Unit) {
-                    val velocityTracker = VelocityTracker()
-                    detectVerticalDragGestures(
-                        onDragStart = {
-                            rawPullY = pullOffsetY.value
-                            velocityTracker.resetTracking()
-                        },
-                        onDragEnd = {
-                            val vy = velocityTracker.calculateVelocity().y
-                            if (pullOffsetY.value > 72.dp.toPx() || vy > 500.dp.toPx()) {
-                                close()
-                            } else {
-                                scope.launch { pullOffsetY.animateTo(0f, app.yuyue.design.YYMotion.layout()) }
-                            }
-                        },
-                        onDragCancel = {
-                            scope.launch { pullOffsetY.animateTo(0f, app.yuyue.design.YYMotion.layout()) }
-                        },
-                    ) { change, dragAmount ->
-                        change.consume()
-                        velocityTracker.addPosition(change.uptimeMillis, change.position)
-                        rawPullY += dragAmount
-                        val visualY = if (rawPullY < 0f) rawPullY * 0.12f else rawPullY
-                        scope.launch { pullOffsetY.snapTo(visualY) }
+        AudiobookTopBar(
+            player = player,
+            controller = controller,
+            listenOnly = listenOnly,
+            volumeShown = volumeShown,
+            onToggleListenOnly = {
+                userPickedMode = true
+                listenOnly = it
+            },
+            onToggleSearch = {
+                if (controller.searchShown) controller.closeSearch() else controller.searchShown = true
+            },
+            onToggleBilingual = { controller.toggleBilingual() },
+            onOpenTypeset = { typesetShown = true },
+            onOpenCompanion = {
+                companionQuote = null
+                companionShown = true
+            },
+            onOpenVolume = { volumeShown = true },
+            onClose = close,
+            modifier = pullGestureMod,
+        )
+
+        if (!listenOnly) {
+            AudiobookPaperStage(
+                library = library,
+                player = player,
+                controller = controller,
+                lines = displayedLines,
+                onStartTranscribe = { force -> startChapterTranscribe(force) },
+                onOpenThoughtForSelection = { sel -> thoughtSelection = sel },
+                onOpenThoughtForMark = { om -> editingMark = om.mark },
+                onOpenCompanion = { q ->
+                    companionQuote = q
+                    companionShown = true
+                },
+                onOpenChapters = { list = it },
+                onOpenRecordingSettings = { settingsShown = true },
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            )
+        } else {
+            AudiobookCoverStage(
+                library = library,
+                player = player,
+                onOpenList = { list = it },
+                onOpenSettings = { settingsShown = true },
+                onStartAndOpenPaper = {
+                    userPickedMode = true
+                    listenOnly = false
+                    if (displayedLines.isEmpty() && !live.isTranscribing(player.bookID, chapterIdx)) {
+                        startChapterTranscribe(false)
                     }
                 },
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(Modifier.size(maxOf(44.dp, YY.s(36))).clip(CircleShape).pressable(label = t("收起"), scale = 0.92f, onClick = close), contentAlignment = Alignment.Center) {
-                Icon(Icons.chevronDown, t("收起"), tint = YY.c.t1, modifier = Modifier.size(YY.s(22)))
-            }
-            Spacer(Modifier.weight(1f))
-            BookVolumeButton(
-                followSystem = player.followSystemVolume,
-                volume = player.bookVolume,
-                active = volumeShown,
-                onClick = { volumeShown = true },
+                modifier = Modifier.weight(1f).fillMaxWidth(),
             )
         }
+    }
+
+    list?.let { ChapterSheet(player, it, { list = it }) { list = null } }
+    if (settingsShown) RecordingSheet(player) { settingsShown = false }
+    if (volumeShown) VolumeSheet(player) { volumeShown = false }
+    AudiobookMediaSheetsHost(
+        player = player,
+        controller = controller,
+        lines = displayedLines,
+        typesetShown = typesetShown,
+        companionShown = companionShown,
+        companionQuote = companionQuote,
+        thoughtSelection = thoughtSelection,
+        editingMark = editingMark,
+        onDismissTypeset = { typesetShown = false },
+        onDismissCompanion = { companionShown = false },
+        onDismissThoughtSelection = { thoughtSelection = null },
+        onSaveSelectionThought = { sel, note ->
+            val saved = saveAudiobookMark(library, player.bookID, chapterIdx, pairedForMarks, displayedLines, sel, controller.lastStyle, note)
+            controller.clearSelection()
+            if (saved != null) {
+                reloadMarks()
+                player.toast = Library.Toast(Library.Toast.Icon.Highlight, t("已保存想法"), "")
+            }
+        },
+        onDismissEditMark = { editingMark = null },
+        onSaveMarkThought = { mark, note ->
+            updateAudiobookMarkNote(library, player.bookID, pairedForMarks, mark, note)
+            reloadMarks()
+            controller.dismissCards()
+        },
+        onSaveCompanionAsNote = { answer ->
+            val idx = findActiveAudiobookLineIndex(displayedLines, player.time) ?: 0
+            val line = displayedLines.getOrNull(idx)
+            if (line != null) {
+                val sel = TextSelection(
+                    section = chapterIdx,
+                    start = app.yuyue.reader.TextPoint(idx, 0),
+                    end = app.yuyue.reader.TextPoint(idx, line.text.length),
+                    text = line.text,
+                    rect = null,
+                )
+                saveAudiobookMark(library, player.bookID, chapterIdx, pairedForMarks, displayedLines, sel, controller.lastStyle, answer)
+                reloadMarks()
+                player.toast = Library.Toast(Library.Toast.Icon.Check, t("已存为想法"), "")
+            }
+        },
+    )
+    AudiobookOverlays(player)
+}
+
+@UnstableApi
+@Composable
+private fun AudiobookCoverStage(
+    library: Library,
+    player: AudiobookPlayer,
+    onOpenList: (Int) -> Unit,
+    onOpenSettings: () -> Unit,
+    onStartAndOpenPaper: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp)
+            .padding(bottom = YY.s(20)),
+    ) {
         SquareCover(player.summary, Modifier.align(Alignment.CenterHorizontally).padding(top = YY.s(14), bottom = YY.s(18)).width(YY.s(188)))
-        // 进度冲突: another device listened further on.
         player.elsewhere?.let { e -> ElsewhereCard(player, e) }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(YY.s(8))) {
             Column(Modifier.weight(1f)) {
                 Text(player.title(player.chapter), style = YY.font(17f, FontWeight.Bold), color = YY.c.t1, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(listOfNotNull(player.summary.title, player.summary.authors.firstOrNull()).joinToString(" · "), style = YY.font(11f), color = YY.c.t2, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            // Long press: the sentence just heard, highlighted in the e-book (the lock screen's 书签 on Apple).
             Box(Modifier.offset(x = 4.dp).size(44.dp).clip(CircleShape).combinedClickable(onClickLabel = t("加书签"), onLongClickLabel = t("标注刚听到的句子"), onLongClick = { player.highlightHeard() }) { player.addBookmark() }, contentAlignment = Alignment.Center) {
                 Icon(Icons.bookmarkOutline, t("加书签"), tint = YY.c.t1, modifier = Modifier.size(YY.s(18)))
             }
@@ -200,18 +449,21 @@ fun AudiobookScreen(library: Library, bookID: String, close: () -> Unit) {
             Text(player.stream.problem[player.bookID] ?: t("正在下载第 %lld 集，完成后自动继续播放", (w + 1).toLong()),
                 style = YY.font(11f), color = YY.c.t3, modifier = Modifier.padding(top = 0.dp, bottom = YY.s(8)))
         }
-        Tiles(player, { settingsShown = true }) { list = it }
+        Tiles(player, onOpenSettings, onOpenList)
+        AudiobookCoverLiveCard(library, player, onStartAndOpenPaper)
         PairCard(library, player.summary)
         if (library.recordings.ebookFor(player.summary) == null && library.recordings.making?.audio != player.bookID && !player.hasMap) TextVersionCard(library, player.summary)
         if (player.waiting) Text(t("已暂停 · 通话结束后继续"), style = YY.font(11f), color = YY.c.t2, modifier = Modifier.padding(top = YY.s(10)))
         player.failure?.let { Text(it, style = YY.font(11f), color = YY.c.danger, modifier = Modifier.padding(top = YY.s(10))) }
     }
-    list?.let { ChapterSheet(player, it, { list = it }) { list = null } }
-    if (settingsShown) RecordingSheet(player) { settingsShown = false }
-    if (volumeShown) VolumeSheet(player) { volumeShown = false }
+}
+
+@UnstableApi
+@Composable
+private fun AudiobookOverlays(player: AudiobookPlayer) {
     Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
         player.toast?.let { toast ->
-            androidx.compose.runtime.LaunchedEffect(toast.id) {
+            LaunchedEffect(toast.id) {
                 kotlinx.coroutines.delay(if (toast.undo != null) 6200 else 3000)
                 if (player.toast?.id == toast.id) player.toast = null
             }
@@ -226,8 +478,8 @@ fun AudiobookScreen(library: Library, bookID: String, close: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(YY.s(6)),
             ) {
                 Text(t("%@定时从 %@ 开始，之后睡着了？", whenText, place), style = YY.font(12.5f), color = YY.c.t1, modifier = Modifier.weight(1f))
-                app.yuyue.design.YYButton(t("回到上次位置"), kind = app.yuyue.design.ButtonKind.Main, size = app.yuyue.design.ButtonSize.Small) { player.answerSleepReturn(true) }
-                app.yuyue.design.YYButton(t("忽略"), size = app.yuyue.design.ButtonSize.Small) { player.answerSleepReturn(false) }
+                YYButton(t("回到上次位置"), kind = ButtonKind.Main, size = ButtonSize.Small) { player.answerSleepReturn(true) }
+                YYButton(t("忽略"), size = ButtonSize.Small) { player.answerSleepReturn(false) }
             }
         }
     }
@@ -236,7 +488,7 @@ fun AudiobookScreen(library: Library, bookID: String, close: () -> Unit) {
 /** 跳过了片头 · 点这里听, 不在书里的话 · 跳过, 朗读补上: under the times. */
 @UnstableApi
 @Composable
-private fun NoticeLine(player: AudiobookPlayer) {
+internal fun NoticeLine(player: AudiobookPlayer) {
     val n = player.notice ?: return
     if (n.kind == AudiobookPlayer.Notice.Kind.Head) {
         androidx.compose.runtime.LaunchedEffect(n.extra) { kotlinx.coroutines.delay(5000); player.dismissNotice() }
@@ -343,7 +595,7 @@ private fun Toggle(on: Boolean, set: (Boolean) -> Unit) {
 /** 书架上有同一本电子书: 合成 lays the recording against it; while it runs, how far. */
 @UnstableApi
 @Composable
-private fun PairCard(library: Library, audio: uniffi.yuyue_core.BookSummary) {
+internal fun PairCard(library: Library, audio: uniffi.yuyue_core.BookSummary) {
     val r = library.recordings
     val making = r.making?.takeIf { it.audio == audio.id }
     val ebook = making?.let { m -> library.books.firstOrNull { it.id == m.ebook } } ?: r.ebookFor(audio) ?: return
@@ -496,7 +748,7 @@ private fun EbookPickerSheet(
 /** The chapter: what's been heard, the 书签 in it as small marks, and a knob to drag. */
 @UnstableApi
 @Composable
-private fun Scrubber(player: AudiobookPlayer, modifier: Modifier) {
+internal fun Scrubber(player: AudiobookPlayer, modifier: Modifier) {
     var dragging by remember { mutableStateOf<Double?>(null) }
     var settledSeek by remember(player.chapter) { mutableStateOf<Pair<Double, Long>?>(null) }
     val (at, of) = player.inChapter
@@ -563,7 +815,7 @@ private fun Scrubber(player: AudiobookPlayer, modifier: Modifier) {
 
 @UnstableApi
 @Composable
-private fun Times(player: AudiobookPlayer) {
+internal fun Times(player: AudiobookPlayer) {
     val (at, of) = player.inChapter
     val left = player.remaining
     val tnum = YY.font(10f).copy(fontFeatureSettings = "tnum")
