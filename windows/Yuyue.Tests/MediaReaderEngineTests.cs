@@ -153,19 +153,19 @@ public sealed class MediaReaderEngineTests
 
         string html = MediaReaderHTMLBuilder.BuildFullDocument(
             doc,
-            paperCssId: "kami",
-            fontSize: 18.0,
+            paperId: "kami",
+            fontSizePx: 18.0,
             topInset: 24.0,
             bottomInset: 68.0,
             sideMargin: 44.0,
-            readHighlight: ReadHighlightStyle.Sweep,
-            hasCustomFont: true,
+            readHighlightCss: "sweep",
             einkOn: false,
-            einkGrayscale: false,
+            einkGray: false,
+            hasCustomFont: true,
+            installedFontsCss: "@font-face{font-family:\"yy-test\";src:url(\"/fonts/a.woff2\");}",
             audioFocus: true,
             cleanFillers: true,
-            blindBlur: true,
-            fontFaceCss: "@font-face{font-family:\"yy-test\";src:url(\"/fonts/a.woff2\");}");
+            blindBlur: true);
 
         Assert.Contains("data-yy-kind=\"audiobook\"", html);
         Assert.Contains("data-yy-mode=\"scrolled\"", html);
@@ -213,9 +213,9 @@ public sealed class MediaReaderEngineTests
 
         Assert.True(MediaReaderHTMLBuilder.IsDuplicatePodcastClip(10.0, 14.0, "Hello", 10.4, 14.5, "Hello"));
         Assert.False(MediaReaderHTMLBuilder.IsDuplicatePodcastClip(10.0, 14.0, "Hello", 35.0, 40.0, "World"));
-        Assert.True(MediaReaderHTMLBuilder.ShouldDetachScroll(visibleSentence: 30, activeIndex: 10, currentDetached: false, out var dir));
+        Assert.True(MediaReaderHTMLBuilder.ShouldDetachScroll(visibleSentence: 30, activeIndex: 10, currentlyDetached: false, out var dir));
         Assert.Equal(MediaDetachDirection.Above, dir);
-        Assert.False(MediaReaderHTMLBuilder.ShouldDetachScroll(visibleSentence: 12, activeIndex: 10, currentDetached: true, out _));
+        Assert.False(MediaReaderHTMLBuilder.ShouldDetachScroll(visibleSentence: 12, activeIndex: 10, currentlyDetached: true, out _));
         Assert.NotEmpty(Encoding.UTF8.GetBytes(md));
     }
 }
