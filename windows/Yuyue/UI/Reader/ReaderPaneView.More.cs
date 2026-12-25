@@ -605,7 +605,7 @@ public sealed partial class ReaderPaneView
             }
 
             // Per-book target language selector row
-            if (supportedLangs.Count > 0)
+            if (supportedLangs.Any())
             {
                 root.Children.Add(new Border { Height = 1, Background = ThemeHelper.Brush(p.Line), Margin = new Thickness(4, 4, 4, 4) });
                 bool isCustomLang = !string.Equals(curTargetLang, "auto", StringComparison.OrdinalIgnoreCase);

@@ -261,57 +261,30 @@ public sealed partial class ReaderPaneView
         UpdateBottomHairlineVisual();
         UpdateBottomOverlayLift();
 
-        bool reduceMotion = immediate || IsPageTurnReducedMotion;
+        bool reduceMotion = immediate || IsPageTurnReducedMotion || YYMotion.IsReducedMotion(_library.Prefs.GlobalEinkMode);
         _floatingAnimStoryboard?.Stop();
         _floatingAnimStoryboard = null;
 
-        double targetCapsuleOpacity = show ? 1.0 : 0.0;
-        double targetCapsuleY = show ? 0.0 : 10.0;
-        double targetBadgeOpacity = (show || hideFooter) ? 0.0 : 0.72;
+        float targetCapsuleOpacity = show ? 1.0f : 0.0f;
+        float targetCapsuleY = show ? 0.0f : 10.0f;
+        float targetBadgeOpacity = (show || hideFooter) ? 0.0f : 0.72f;
 
-        if (reduceMotion)
-        {
-            FloatingCapsuleBorder.Opacity = targetCapsuleOpacity;
-            FloatingCapsuleTranslate.Y = targetCapsuleY;
-            FloatingIdleBadge.Opacity = targetBadgeOpacity;
-            return;
-        }
+        FloatingCapsuleTranslate.Y = 0.0;
+        FloatingCapsuleBorder.Opacity = 1.0;
+        FloatingIdleBadge.Opacity = 1.0;
 
-        var sb = new Storyboard();
-        var dur = System.TimeSpan.FromMilliseconds(show ? 180 : 130);
-        var easeMode = show ? EasingMode.EaseOut : EasingMode.EaseIn;
+        YYMotion.AnimateSlideYAndOpacity(
+            FloatingCapsuleBorder,
+            toOpacity: targetCapsuleOpacity,
+            toY: targetCapsuleY,
+            durationMs: show ? YYDuration.StandardMs : YYDuration.ExitMs,
+            reduced: reduceMotion);
 
-        var animOpacity = new DoubleAnimation
-        {
-            To = targetCapsuleOpacity,
-            Duration = new Duration(dur),
-            EasingFunction = new CubicEase { EasingMode = easeMode },
-        };
-        Storyboard.SetTarget(animOpacity, FloatingCapsuleBorder);
-        Storyboard.SetTargetProperty(animOpacity, "Opacity");
-        sb.Children.Add(animOpacity);
-
-        var animY = new DoubleAnimation
-        {
-            To = targetCapsuleY,
-            Duration = new Duration(dur),
-            EasingFunction = new CubicEase { EasingMode = easeMode },
-        };
-        Storyboard.SetTarget(animY, FloatingCapsuleTranslate);
-        Storyboard.SetTargetProperty(animY, "Y");
-        sb.Children.Add(animY);
-
-        var animBadge = new DoubleAnimation
-        {
-            To = targetBadgeOpacity,
-            Duration = new Duration(System.TimeSpan.FromMilliseconds(show ? 110 : 180)),
-        };
-        Storyboard.SetTarget(animBadge, FloatingIdleBadge);
-        Storyboard.SetTargetProperty(animBadge, "Opacity");
-        sb.Children.Add(animBadge);
-
-        _floatingAnimStoryboard = sb;
-        sb.Begin();
+        YYMotion.AnimateOpacity(
+            FloatingIdleBadge,
+            toOpacity: targetBadgeOpacity,
+            durationMs: show ? YYDuration.ExitMs : YYDuration.PopoverMs,
+            reduced: reduceMotion);
     }
 
     private void ApplyFloatingBarTheme(Color bg, Color sidePaneBg, Color ink1, Color ink2, Color line, bool pDark, bool eink)

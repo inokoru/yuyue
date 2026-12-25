@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
+import app.yuyue.design.trackBookHeroBounds
 import kotlinx.coroutines.launch
 import androidx.activity.compose.BackHandler
 import android.net.Uri
@@ -872,7 +873,7 @@ private fun Cell(
         Column(
             Modifier.pressScale(press).combinedClickable(
                 interactionSource = press,
-                indication = androidx.compose.material3.ripple(),
+                indication = null,
                 onClick = onTap,
                 onLongClick = if (selecting) null else ({ haptics.performHapticFeedback(HapticFeedbackType.LongPress); menu = true }),
             ),
@@ -892,7 +893,7 @@ private fun Cell(
             }
             val downloading = !book.available && book.id in library.sync.downloadingBooks
             Box(Modifier.padding(bottom = 8.dp)) {
-                BookCover(book, Modifier.fillMaxWidth().alpha(coverAlpha), saturation = coverSaturation)
+                BookCover(book, Modifier.fillMaxWidth().alpha(coverAlpha).trackBookHeroBounds(book.id), saturation = coverSaturation)
                 when {
                     selecting -> Box(Modifier.align(Alignment.BottomEnd).padding(6.dp)) {
                         Icon(
@@ -990,7 +991,7 @@ private fun ShelfListRow(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            BookCover(book, Modifier.width(36.dp).alpha(coverAlpha), saturation = coverSaturation)
+            BookCover(book, Modifier.width(36.dp).alpha(coverAlpha).trackBookHeroBounds(book.id), saturation = coverSaturation)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     book.title,

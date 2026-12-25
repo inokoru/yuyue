@@ -229,7 +229,7 @@ struct IslandEqualizerView: View {
     var maxHeight: CGFloat = 11
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: !playing)) { timeline in
+        TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: !playing || YYMotion.reduce)) { timeline in
             let t = timeline.date.timeIntervalSinceReferenceDate
             HStack(alignment: .center, spacing: 2) {
                 ForEach(0..<4, id: \.self) { idx in

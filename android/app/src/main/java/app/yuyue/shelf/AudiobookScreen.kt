@@ -277,10 +277,10 @@ fun AudiobookScreen(library: Library, bookID: String, close: () -> Unit) {
             },
             onDragEnd = {
                 val vy = velocityTracker.calculateVelocity().y
-                if (pullOffsetY.value > 72.dp.toPx() || vy > 500.dp.toPx()) {
+                if (pullOffsetY.value + vy * 0.10f > 72.dp.toPx() || vy > 500.dp.toPx()) {
                     close()
                 } else {
-                    scope.launch { pullOffsetY.animateTo(0f, app.yuyue.design.YYMotion.layout()) }
+                    scope.launch { pullOffsetY.animateTo(0f, app.yuyue.design.YYMotion.layout(), initialVelocity = vy) }
                 }
             },
             onDragCancel = {

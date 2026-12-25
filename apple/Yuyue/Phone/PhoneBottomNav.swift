@@ -460,7 +460,7 @@ struct PhoneBottomNavSettings: View {
                     .zIndex(40)
 
                 inPagePopover(for: anchor)
-                    .transition(YYMotion.reduce ? .opacity : .scale(scale: 0.88).combined(with: .opacity))
+                    .transition(YYMotion.popoverTransition(anchor: .top))
                     .zIndex(45)
             }
 
@@ -481,7 +481,7 @@ struct PhoneBottomNavSettings: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .allowsHitTesting(false)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .transition(YYMotion.slideTransition(edge: .bottom))
                 .zIndex(60)
             }
         }

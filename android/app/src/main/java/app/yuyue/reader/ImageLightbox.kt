@@ -259,12 +259,12 @@ fun ReaderImageLightbox(
     val scaleAnim = remember(image.src) { Animatable(1f) }
     val offsetXAnim = remember(image.src) { Animatable(0f) }
     val offsetYAnim = remember(image.src) { Animatable(0f) }
-    var dismissDragY by remember(image.src) { mutableFloatStateOf(0f) }
+    val dismissDragY = remember(image.src) { Animatable(0f) }
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
 
     val density = LocalDensity.current
     val dismissThresholdPx = with(density) { 112.dp.toPx() }
-    val dismissProgress = (abs(dismissDragY) / (dismissThresholdPx * 2.2f)).coerceIn(0f, 1f)
+    val dismissProgress = (abs(dismissDragY.value) / (dismissThresholdPx * 2.2f)).coerceIn(0f, 1f)
     val scrimColor = if (eink) paper.bg else Color.Black.copy(alpha = (0.92f * (1f - dismissProgress * 0.65f)).coerceIn(0.25f, 0.92f))
 
     fun animateZoomTo(targetScale: Float, targetOffset: Offset = Offset.Zero) {
@@ -333,8 +333,10 @@ fun ReaderImageLightbox(
                 )
             }
             .pointerInput(image.src, loaded) {
+                val velocityTracker = androidx.compose.ui.input.pointer.util.VelocityTracker()
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
+                    velocityTracker.resetTracking()
                     var verticalDismissing = false
                     var totalDy = 0f
                     var totalDx = 0f
@@ -346,11 +348,12 @@ fun ReaderImageLightbox(
                         val zoomChange = event.calculateZoom()
                         val panChange = event.calculatePan()
                         val centroid = event.calculateCentroid(useCurrent = true)
+                        event.changes.firstOrNull()?.let { velocityTracker.addPosition(it.uptimeMillis, it.position) }
 
                         val isPinching = pressedCount >= 2 || abs(zoomChange - 1f) > 0.004f
                         if (isPinching) {
                             verticalDismissing = false
-                            dismissDragY = 0f
+                            scope.launch { dismissDragY.snapTo(0f) }
                             val oldScale = scaleAnim.value
                             val newScale = (oldScale * zoomChange).coerceIn(
                                 ReaderImageLightboxMath.MIN_SCALE,
@@ -374,7 +377,7 @@ fun ReaderImageLightbox(
                             event.changes.forEach { if (it.positionChanged()) it.consume() }
                         } else if (scaleAnim.value > 1.02f) {
                             verticalDismissing = false
-                            dismissDragY = 0f
+                            scope.launch { dismissDragY.snapTo(0f) }
                             val rawOffset = Offset(offsetXAnim.value + panChange.x, offsetYAnim.value + panChange.y)
                             val clamped = ReaderImageLightboxMath.clampOffset(rawOffset, scaleAnim.value, bmp.width, bmp.height, containerSize)
                             scope.launch {
@@ -391,17 +394,23 @@ fun ReaderImageLightbox(
                                 verticalDismissing = true
                             }
                             if (verticalDismissing) {
-                                dismissDragY += panChange.y
+                                val nextY = dismissDragY.value + panChange.y
+                                scope.launch { dismissDragY.snapTo(nextY) }
                                 event.changes.forEach { if (it.positionChanged()) it.consume() }
                             }
                         }
                     } while (true)
 
                     if (verticalDismissing) {
-                        if (abs(dismissDragY) >= dismissThresholdPx) {
+                        val vy = velocityTracker.calculateVelocity().y
+                        val projected = abs(dismissDragY.value + vy * 0.12f)
+                        if (abs(dismissDragY.value) >= dismissThresholdPx || projected >= dismissThresholdPx * 1.15f) {
                             dismiss()
                         } else {
-                            dismissDragY = 0f
+                            scope.launch {
+                                if (reduceMotion) dismissDragY.snapTo(0f)
+                                else dismissDragY.animateTo(0f, spring(dampingRatio = 0.84f, stiffness = 420f), initialVelocity = vy)
+                            }
                         }
                     }
                 }
@@ -427,7 +436,7 @@ fun ReaderImageLightbox(
                             scaleX = s
                             scaleY = s
                             translationX = offsetXAnim.value
-                            translationY = offsetYAnim.value + dismissDragY
+                            translationY = offsetYAnim.value + dismissDragY.value
                         }
                         .then(
                             if (imgData.hasTransparency) {

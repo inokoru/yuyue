@@ -337,7 +337,7 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
     var eyeCare by app.yuyue.design.rememberPref(ReaderBrightness.EYE_CARE_KEY, false)
     val eyeCareAlpha by animateFloatAsState(
         targetValue = if (eyeCare && !EInk.on) (if (paper.isDark) 0.08f else 0.12f) else 0f,
-        animationSpec = tween(200),
+        animationSpec = YYMotion.standard(),
         label = "eyeCare",
     )
     LaunchedEffect(activity, brightnessFollow, readerBrightness) {
@@ -406,16 +406,9 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
         StepGuideSentenceObserver(model = model, onGuided = { stepGuideSeen = true })
     }
     val stepSideClear = model.stepMode && model.player != null
-    val stepStartPad by androidx.compose.animation.core.animateDpAsState(
-        targetValue = if (stepSideClear && stepCapsuleX < 0.5f) 26.dp else 0.dp,
-        animationSpec = if (YYMotion.isReduceMotion() || EInk.on) androidx.compose.animation.core.snap() else spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 360f),
-        label = "stepStartClearance",
-    )
-    val stepEndPad by androidx.compose.animation.core.animateDpAsState(
-        targetValue = if (stepSideClear && stepCapsuleX >= 0.5f) 26.dp else 0.dp,
-        animationSpec = if (YYMotion.isReduceMotion() || EInk.on) androidx.compose.animation.core.snap() else spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 360f),
-        label = "stepEndClearance",
-    )
+    // Snap WebView side clearance directly instead of animating .padding around AndroidView(WebView) every spring frame.
+    val stepStartPad = if (stepSideClear && stepCapsuleX < 0.5f) 26.dp else 0.dp
+    val stepEndPad = if (stepSideClear && stepCapsuleX >= 0.5f) 26.dp else 0.dp
 
     CompositionLocalProvider(LocalStatusBarDark provides paper.isDark) {
         Box(Modifier.fillMaxSize().background(paper.bg)) {
@@ -489,14 +482,23 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
             }
             if (model.detail == null) app.yuyue.shelf.BookFailure(model.failure, close)
             else model.failure?.let { app.yuyue.shelf.FailureDialog(it) { model.failure = null } }
-            model.openImage?.let { img ->
-                ReaderImageLightbox(
-                    image = img,
-                    core = library.core,
-                    bookID = bookID,
-                    paper = paper,
-                    dismiss = { model.openImage = null },
-                )
+            var lastOpenImage by remember { mutableStateOf<ReaderImage?>(null) }
+            if (model.openImage != null) lastOpenImage = model.openImage
+            val reduceLightbox = YYMotion.isReduceMotion() || EInk.on
+            AnimatedVisibility(
+                visible = model.openImage != null,
+                enter = YYMotion.popoverIn(TransformOrigin.Center, reduceLightbox),
+                exit = YYMotion.popoverOut(TransformOrigin.Center, reduceLightbox),
+            ) {
+                lastOpenImage?.let { img ->
+                    ReaderImageLightbox(
+                        image = img,
+                        core = library.core,
+                        bookID = bookID,
+                        paper = paper,
+                        dismiss = { model.openImage = null },
+                    )
+                }
             }
             if (eyeCareAlpha > 0.001f) {
                 Box(Modifier.fillMaxSize().background(Color(0xFFF5A63B).copy(alpha = eyeCareAlpha)))
@@ -839,19 +841,25 @@ private fun Chrome(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Box(Modifier.windowInsetsPadding(WindowInsets.statusBars).padding(horizontal = 12.dp).padding(top = 4.dp).widthIn(max = 560.dp)) {
-                    if (model.searchShown) {
-                        SearchField(model, paper, haze)
-                    } else {
-                        TopBar(
-                            model = model,
-                            paper = paper,
-                            haze = haze,
-                            tools = visibleTopTools,
-                            eyeCare = eyeCare,
-                            onTool = runTool,
-                            openMore = openMore,
-                            close = close,
-                        )
+                    androidx.compose.animation.AnimatedContent(
+                        targetState = model.searchShown,
+                        transitionSpec = { YYMotion.swap(reduce) },
+                        label = "readerTopBarMode",
+                    ) { searching ->
+                        if (searching) {
+                            SearchField(model, paper, haze)
+                        } else {
+                            TopBar(
+                                model = model,
+                                paper = paper,
+                                haze = haze,
+                                tools = visibleTopTools,
+                                eyeCare = eyeCare,
+                                onTool = runTool,
+                                openMore = openMore,
+                                close = close,
+                            )
+                        }
                     }
                 }
                 if (!model.searchShown && !RestReminderManager.bannerVisible) {
@@ -869,8 +877,8 @@ private fun Chrome(
         }
         AnimatedVisibility(
             visible = model.progressJumpShown && !model.searchShown && !popupOpen,
-            enter = fadeIn(tween(150)),
-            exit = fadeOut(tween(120)),
+            enter = YYMotion.popoverIn(TransformOrigin(0.5f, 0f), reduce),
+            exit = YYMotion.popoverOut(TransformOrigin(0.5f, 0f), reduce),
             modifier = Modifier.fillMaxSize(),
         ) {
             Box(Modifier.fillMaxSize()) {
@@ -1424,9 +1432,9 @@ private fun Capsule(model: ReaderModel, paper: YYPaper, haze: HazeState, reduce:
         (1f - (travel / fadeRangePx)).coerceIn(0.75f, 1f)
     }
 
-    fun resetDrag() {
-        scope.launch { dragX.animateTo(0f, YYMotion.quick()) }
-        scope.launch { dragY.animateTo(0f, YYMotion.quick()) }
+    fun resetDrag(vx: Float = 0f, vy: Float = 0f) {
+        scope.launch { dragX.animateTo(0f, YYMotion.tactileSpring(), initialVelocity = vx) }
+        scope.launch { dragY.animateTo(0f, YYMotion.tactileSpring(), initialVelocity = vy) }
     }
 
     Box(
@@ -1435,12 +1443,18 @@ private fun Capsule(model: ReaderModel, paper: YYPaper, haze: HazeState, reduce:
             .alpha(dragAlpha)
             .pointerInput(canTuck, reduce) {
                 if (!canTuck) return@pointerInput
+                val velocityTracker = androidx.compose.ui.input.pointer.util.VelocityTracker()
                 var totalX = 0f
                 var totalY = 0f
                 detectDragGestures(
-                    onDragStart = { totalX = 0f; totalY = 0f },
+                    onDragStart = {
+                        totalX = 0f
+                        totalY = 0f
+                        velocityTracker.resetTracking()
+                    },
                     onDrag = { change, amount ->
                         change.consume()
+                        velocityTracker.addPosition(change.uptimeMillis, change.position)
                         totalX += amount.x
                         totalY += amount.y
                         if (!reduce) {
@@ -1457,18 +1471,21 @@ private fun Capsule(model: ReaderModel, paper: YYPaper, haze: HazeState, reduce:
                         }
                     },
                     onDragEnd = {
-                        val horizontal = abs(totalX) > abs(totalY) * 1.25f
+                        val vel = velocityTracker.calculateVelocity()
+                        val projX = totalX + vel.x * 0.12f
+                        val projY = totalY + vel.y * 0.12f
+                        val horizontal = abs(projX) > abs(projY) * 1.25f
                         when {
-                            horizontal && abs(totalX) > sideThresholdPx -> {
-                                model.playerTuckOnRight = totalX > 0f
+                            horizontal && abs(projX) > sideThresholdPx -> {
+                                model.playerTuckOnRight = projX > 0f
                                 model.chromeShown = false
                                 model.playerTucked = true
                             }
-                            totalY > downThresholdPx && totalY > abs(totalX) -> {
+                            projY > downThresholdPx && projY > abs(projX) -> {
                                 model.chromeShown = false
                                 model.playerTucked = true
                             }
-                            else -> resetDrag()
+                            else -> resetDrag(vel.x, vel.y)
                         }
                     },
                     onDragCancel = { resetDrag() },
@@ -2076,8 +2093,8 @@ private fun Cards(
 
                 AnimatedVisibility(
                     visible = showsExpand && expanded && (extraActions.isNotEmpty() || (hasWebSearch && webPlacement == "drawer")),
-                    enter = if (reduce) fadeIn(tween(0)) else fadeIn(tween(180)) + expandVertically(spring(dampingRatio = 0.84f, stiffness = 420f)),
-                    exit = if (reduce) fadeOut(tween(0)) else fadeOut(tween(130)) + shrinkVertically(spring(dampingRatio = 0.88f, stiffness = 460f)),
+                    enter = if (reduce) fadeIn(tween(0)) else fadeIn(YYMotion.popover()) + expandVertically(spring(dampingRatio = 0.84f, stiffness = 420f)),
+                    exit = if (reduce) fadeOut(tween(0)) else fadeOut(YYMotion.exit()) + shrinkVertically(spring(dampingRatio = 0.88f, stiffness = 460f)),
                 ) {
                     Column(Modifier.fillMaxWidth()) {
                         if (extraActions.isNotEmpty()) {
@@ -2596,7 +2613,7 @@ internal fun StepModeCapsule(
                                 3 -> {
                                     if (!reduce && !eink) {
                                         scope.launch {
-                                            replayAngle.animateTo(-38f, tween(95))
+                                            replayAngle.animateTo(-38f, YYMotion.press())
                                             replayAngle.animateTo(0f, spring(dampingRatio = 0.62f, stiffness = 360f))
                                         }
                                     }
@@ -2861,11 +2878,14 @@ private fun SpeakerLayer(model: ReaderModel) {
             val h = maxHeight
             val x = (pick.x.toFloat().dp + 4.dp).coerceAtMost(w - 238.dp).coerceAtLeast(8.dp)
             val y = (pick.y.toFloat().dp + 4.dp).coerceAtMost(h - 380.dp).coerceAtLeast(8.dp)
+            val originX = ((pick.x.toFloat().dp - x) / 230.dp).coerceIn(0f, 1f)
+            val originY = ((pick.y.toFloat().dp - y) / 280.dp).coerceIn(0f, 1f)
+            val origin = TransformOrigin(originX, originY)
             AnimatedVisibility(
                 visible = active != null,
                 modifier = Modifier.offset(x = x, y = y),
-                enter = fadeIn(YYMotion.quick()) + scaleIn(YYMotion.quick(), initialScale = if (reduce) 1f else 0.92f, transformOrigin = TransformOrigin(0f, 0f)),
-                exit = fadeOut(YYMotion.exit()),
+                enter = YYMotion.popoverIn(origin, reduce),
+                exit = YYMotion.popoverOut(origin, reduce),
             ) {
                 SpeakerCard(
                     pick,

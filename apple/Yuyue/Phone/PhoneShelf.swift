@@ -807,10 +807,10 @@ struct PhoneShelf: View {
                         withAnimation(PhoneChrome.dismissMotion) { chrome.switching = false }
                         if to != place { go(to) }
                     }
+                    .transition(YYMotion.popoverTransition(anchor: stackAnchor))
                     .padding(.horizontal, max(12, inset - 8))
                     .padding(.bottom, 10)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: chrome.shelfStackAlignment)
-                    .transition(YYMotion.reduce ? .opacity : .scale(scale: 0.92, anchor: stackAnchor).combined(with: .opacity))
                 }
                 if chipShown {
                     PlaceChip(info: info(place)) { openPanel(.chip) }
@@ -850,10 +850,10 @@ struct PhoneShelf: View {
                                library: library)
                         // Across the screen, the same margin either side.
                         .frame(maxWidth: 520)
+                        .transition(YYMotion.popoverTransition(anchor: UnitPoint(x: 0.12, y: 0.0)))
                         .padding(.horizontal, 16)
                         .frame(maxWidth: .infinity)
                         .offset(y: top)
-                        .transition(YYMotion.reduce ? .opacity : .scale(scale: 0.95, anchor: UnitPoint(x: 0.12, y: 0.06)).combined(with: .opacity))
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -1077,8 +1077,12 @@ struct PhoneShelf: View {
             Text("继续").font(.subheadline.weight(.semibold)).foregroundStyle(YYColor.t1)
             HStack(alignment: .center, spacing: 16) {
                 BookCover(book: book)
+                    .yyBookZoomSource(id: "continue:\(book.id)")
                     .frame(width: 104, height: 156)
-                    .onTapGesture { open(book, nil) }
+                    .onTapGesture {
+                        chrome.zoomSourceID = "continue:\(book.id)"
+                        open(book, nil)
+                    }
                 VStack(alignment: .leading, spacing: 0) {
                     Text(book.title)
                         .font(YYUI.serif(20, .semibold))
@@ -1137,11 +1141,13 @@ struct PhoneShelf: View {
             if selecting {
                 if selected.contains(book.id) { selected.remove(book.id) } else { selected.insert(book.id) }
             } else {
+                chrome.zoomSourceID = "grid:\(book.id)"
                 open(book, nil)
             }
         } label: {
             VStack(alignment: .leading, spacing: 0) {
                 BookCover(book: book)
+                    .yyBookZoomSource(id: "grid:\(book.id)")
                     .saturation(book.available ? book.status.shelfCoverSaturation : 1)
                     .opacity(book.available ? book.status.shelfCoverOpacity(eink: eink) : 0.45)
                     .overlay(alignment: .bottomTrailing) {
@@ -1200,11 +1206,13 @@ struct PhoneShelf: View {
             if selecting {
                 if chosen { selected.remove(book.id) } else { selected.insert(book.id) }
             } else {
+                chrome.zoomSourceID = "list:\(book.id)"
                 open(book, nil)
             }
         } label: {
             HStack(spacing: 12) {
                 BookCover(book: book)
+                    .yyBookZoomSource(id: "list:\(book.id)")
                     .saturation(book.available ? book.status.shelfCoverSaturation : 1)
                     .opacity(book.available ? book.status.shelfCoverOpacity(eink: eink) : 0.45)
                     .frame(width: 36, height: 52)

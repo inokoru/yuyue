@@ -1,6 +1,10 @@
 package app.yuyue.reader
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -740,7 +744,12 @@ private fun SleepTimerTabContent(
                 }
             }
 
-            AnimatedVisibility(visible = sleepCustomOpen) {
+            val reduceCustom = YYMotion.isReduceMotion() || EInk.on
+            AnimatedVisibility(
+                visible = sleepCustomOpen,
+                enter = if (reduceCustom) fadeIn(YYMotion.quick()) else fadeIn(YYMotion.popover()) + expandVertically(YYMotion.layout()),
+                exit = if (reduceCustom) fadeOut(YYMotion.exit()) else fadeOut(YYMotion.exit()) + shrinkVertically(YYMotion.exit()),
+            ) {
                 Column(
                     Modifier
                         .fillMaxWidth()
@@ -1041,7 +1050,7 @@ private fun MinuteInputPill(
 ) {
     val focusManager = LocalFocusManager.current
     var focused by remember { mutableStateOf(false) }
-    val borderColor by animateColorAsState(if (focused) YY.tint.fill else YY.c.line, label = "minInputBorder")
+    val borderColor by animateColorAsState(if (focused) YY.tint.fill else YY.c.line, YYMotion.quick(), label = "minInputBorder")
     Box(
         modifier = Modifier
             .width(46.dp)
@@ -1097,8 +1106,15 @@ private fun RestSwitchRow(title: String, checked: Boolean, enabled: Boolean, onT
 
 @Composable
 private fun TimerSwitch(checked: Boolean) {
+    val reduce = YYMotion.isReduceMotion() || EInk.on
     val trackColor by animateColorAsState(if (checked) YY.tint.fill else YY.c.line, YYMotion.quick(), label = "timerSwTrack")
-    val knobOffset by animateDpAsState(if (checked) 16.dp else 0.dp, YYMotion.quick(), label = "timerSwKnob")
+    val knobProgress by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (checked) 1f else 0f,
+        animationSpec = if (reduce) androidx.compose.animation.core.snap() else YYMotion.tactileSpring(),
+        label = "timerSwKnob",
+    )
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val travelPx = with(density) { 16.dp.toPx() }
     Box(
         modifier = Modifier
             .width(40.dp)
@@ -1110,7 +1126,7 @@ private fun TimerSwitch(checked: Boolean) {
     ) {
         Box(
             modifier = Modifier
-                .offset(x = knobOffset)
+                .offset { androidx.compose.ui.unit.IntOffset((knobProgress * travelPx).roundToInt(), 0) }
                 .size(20.dp)
                 .shadow(1.5.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.16f))
                 .clip(CircleShape)

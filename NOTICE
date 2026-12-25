@@ -37,10 +37,6 @@ Third-party components keep their own licences:
   Windows App SDK, WebView2                   MIT / Microsoft Software License
   Simple Icons (Notion, Obsidian, Synology, Nextcloud logos)  CC0 1.0
 
-The Meta MMS alignment model is not part of this repository or covered by the
-GPL. The apps download it separately when it is first needed. It is licensed
-under CC-BY-NC 4.0, which does not allow commercial use.
-
 The NeuTTS Mini 1 on-device speech synthesis model (neuphonic/neutts-mini-1,
 powered by the neuphonic/neutts C/ggml runtime compiled with telemetry disabled)
 is downloaded separately on demand for 9-language offline reading and on-device
@@ -55,36 +51,13 @@ with Misaki Mandarin/English pronunciation lexicons) is downloaded separately fo
 cross-platform offline reading. Its model weights, speaker embeddings and lexicons
 are licensed under Apache-2.0 / MIT.
 
-The ZipVoice-Distill speech synthesis model (k2-fsa/ZipVoice) and Vocos 24 kHz
-vocoder (charactr/vocos-mel-24khz) are likewise downloaded separately for on-device
-reading and zero-shot voice cloning. ZipVoice's code is Apache-2.0 and its
-pre-trained weights (trained on the Emilia corpus) are licensed under CC-BY-NC 4.0
-(non-commercial use only); Vocos is licensed under MIT.
-
-The built-in voice card pack (voices-1) is generated entirely from text descriptions
-using Qwen3-TTS VoiceDesign with no human voice recordings, and is dedicated to the
-public domain under CC0 1.0.
-
-The sound library (sounds-1) is generated with MOSS-SoundEffect v2.0 (Apache-2.0)
-from text descriptions and is dedicated to the public domain under CC0 1.0.
-
-The 3D-Speaker CAM++ speaker-embedding model (iic/speech_campplus_sv_zh-cn_16k-common)
-is likewise downloaded separately, for telling voices apart in radio plays. It is
-licensed under Apache-2.0 (3D-Speaker / speakerlab/models/campplus, Copyright 3D-Speaker).
-
-On Android and Windows, the SenseVoice-Small speech recognition model (FunAudioLLM, as
-exported by sherpa-onnx) is downloaded separately when needed (including Cantonese). It is
-licensed under the FunASR Model License Agreement
-(https://github.com/modelscope/FunASR/blob/main/MODEL_LICENSE), which asks that its
-source, authors and model name be credited.
-
 On macOS, iOS, Android, and Windows, the quantized Cohere Transcribe 2.0 Nano and
 Cohere Transcribe 2.0 Full models (cohere-transcribe-2.0-nano-Q4_K_M.gguf and
 cohere-transcribe-2.0-Q4_K_M.gguf, Apache-2.0) powered by transcribe.cpp / ggml
 (MIT) are downloaded separately on demand for multi-language offline transcription
 (progressive podcasts, 14-language audiobooks, voice notes/companion input,
-shadowing coach, and voice-cloning checks), while keeping SenseVoice and system
-ASR as optional/fallback engines.
+shadowing coach, and voice-cloning checks), with system speech recognition as a
+lightweight fallback.
 
 Optional companion models downloaded separately on demand alongside transcribe.cpp:
   - Silero VAD v6.2 (silero-vad-v6.2-F32.gguf) — MIT License, for neural speech

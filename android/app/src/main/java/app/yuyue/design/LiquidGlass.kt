@@ -493,7 +493,7 @@ fun LiquidBottomTabBar(
                             currentOnSelect(downSlot)
 
                             settleJob = scope.launch {
-                                launch { stretchAnim.animateTo(0f, tween(120)) }
+                                launch { stretchAnim.animateTo(0f, YYMotion.exit()) }
                                 if (tappedDifferent && !startedFromInactive && !currentReduce) {
                                     // Brief refractive lens swell while gliding across to the tapped tab.
                                     val glide = launch {

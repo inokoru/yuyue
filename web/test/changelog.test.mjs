@@ -14,30 +14,69 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SITE_JS = path.join(ROOT, 'dist', 'site.js');
 
-const SAMPLE_MARKDOWN = `## 0.1.9 · 2026-11-29
+const SAMPLE_ZH_HANS = `# 更新日志（简体中文）
 
-### zh
-- 词典导入：全端改进词典导入。
-- Windows 导入与阅读：目录跳转会落到正确的章节。
+## [0.1.9](https://github.com/inokoru/yuyue/compare/v0.1.8...v0.1.9) - 2026-11-29
 
-### en
-- Dictionary import: improved dictionary import on all platforms.
-- Windows import and reading: table-of-contents jumps land correctly.
+0.1.9 改进了词典导入与 Windows 阅读体验。
 
-## 0.1.8 · 2026-11-27
+### 新功能
 
-### zh
-- 仅 Mac 的一项。
+- **词典导入**：全端改进词典导入。
+- **导入与阅读**（Windows）：目录跳转会落到正确的章节。
 
-### en
-- A Mac-only item.
+## [0.1.8](https://github.com/inokoru/yuyue/compare/v0.1.7...v0.1.8) - 2026-11-27
+
+0.1.8 优化了 Mac 体验。
+
+### 体验优化
+
+- **仅 Mac 的一项**（Mac）：说明。
 `;
 
-const EMPTY_RELEASE_MARKDOWN = `## 0.1.9 · 2026-11-29
+const SAMPLE_ZH_HANT = `# 更新日誌（繁體中文）
 
-### zh
+## [0.1.9](https://github.com/inokoru/yuyue/compare/v0.1.8...v0.1.9) - 2026-11-29
 
-### en
+0.1.9 改進了詞典匯入與 Windows 閱讀體驗。
+
+### 新功能
+
+- **詞典匯入**：全端改進詞典匯入。
+- **匯入與閱讀**（Windows）：目錄跳轉會落到正確的章節。
+
+## [0.1.8](https://github.com/inokoru/yuyue/compare/v0.1.7...v0.1.8) - 2026-11-27
+
+0.1.8 優化了 Mac 體驗。
+
+### 體驗優化
+
+- **僅 Mac 的一項**（Mac）：說明。
+`;
+
+const SAMPLE_EN = `# Changelog (English)
+
+## [0.1.9](https://github.com/inokoru/yuyue/compare/v0.1.8...v0.1.9) - 2026-11-29
+
+0.1.9 improves dictionary imports and Windows reading.
+
+### What's New
+
+- **Dictionary import**: improved dictionary import on all platforms.
+- **Import and reading** (Windows): table-of-contents jumps land correctly.
+
+## [0.1.8](https://github.com/inokoru/yuyue/compare/v0.1.7...v0.1.8) - 2026-11-27
+
+0.1.8 polishes Mac reading.
+
+### Improvements
+
+- **A Mac-only item** (Mac): details.
+`;
+
+const EMPTY_RELEASE_MARKDOWN = `## [0.1.9] - 2026-11-29
+
+### 新功能
 `;
 
 /* -------------------------------------------------------------------------- */
@@ -383,7 +422,7 @@ function createDocument(html) {
 
 function loadChangelogApi(document, fetchImpl) {
   const siteJs = fs.readFileSync(SITE_JS, 'utf8');
-  const start = siteJs.indexOf('  const CHANGELOG_SOURCES = [');
+  const start = siteJs.indexOf('  const CHANGELOG_SOURCE_BASES = [');
   const end = siteJs.indexOf('  initChangelogFilter();');
   if (start < 0 || end < 0 || end <= start) {
     throw new Error('could not extract changelog helpers from site.js');
@@ -398,7 +437,7 @@ function loadChangelogApi(document, fetchImpl) {
     'document',
     'fetch',
     'AbortController',
-    `'use strict';\n${body}\nreturn {\n  parseOfficialChangelog,\n  renderChangelogReleases,\n  loadOfficialChangelog,\n  applyChangelogFilter,\n  CHANGELOG_SOURCES,\n  CHANGELOG_TIMEOUT_MS,\n};\n`,
+    `'use strict';\n${body}\nreturn {\n  parseStructuredLangChangelog,\n  mergeTriLingualChangelog,\n  renderChangelogReleases,\n  loadOfficialChangelog,\n  applyChangelogFilter,\n  CHANGELOG_SOURCE_BASES,\n  CHANGELOG_TIMEOUT_MS,\n};\n`,
   );
   return { api: fn(window, document, fetchImpl, AbortController), window };
 }
@@ -458,18 +497,40 @@ function sequenceFetch(handlers) {
   };
 }
 
+function bundleFetch({ failGithub = false, omitHant = false } = {}) {
+  const seen = [];
+  const fn = async (url) => {
+    seen.push(url);
+    if (failGithub && /githubusercontent/.test(url)) throw new Error('github down');
+    if (url.endsWith('/zh-Hans.md')) return jsonResponse(SAMPLE_ZH_HANS);
+    if (url.endsWith('/zh-Hant.md')) {
+      if (omitHant) throw new Error('hant missing');
+      return jsonResponse(SAMPLE_ZH_HANT);
+    }
+    if (url.endsWith('/en.md')) return jsonResponse(SAMPLE_EN);
+    throw new Error(`unexpected url: ${url}`);
+  };
+  fn.seen = seen;
+  return fn;
+}
+
 /* -------------------------------------------------------------------------- */
 /* Tests                                                                      */
 /* -------------------------------------------------------------------------- */
 
-test('parseOfficialChangelog reads bilingual releases', () => {
+test('parseStructuredLangChangelog and mergeTriLingualChangelog read tri-lingual releases', () => {
   const document = createDocument('<div></div>');
   const { api } = loadChangelogApi(document, failingFetch());
-  const releases = api.parseOfficialChangelog(SAMPLE_MARKDOWN);
+  const releases = api.mergeTriLingualChangelog(
+    api.parseStructuredLangChangelog(SAMPLE_ZH_HANS),
+    api.parseStructuredLangChangelog(SAMPLE_ZH_HANT),
+    api.parseStructuredLangChangelog(SAMPLE_EN),
+  );
   assert.equal(releases.length, 2);
   assert.equal(releases[0].version, '0.1.9');
   assert.equal(releases[0].date, '2026-11-29');
   assert.equal(releases[0].zh.length, 2);
+  assert.equal(releases[0].zhHant.length, 2);
   assert.equal(releases[0].en.length, 2);
   assert.equal(releases[1].version, '0.1.8');
   assert.match(releases[1].zh[0], /仅 Mac/);
@@ -477,10 +538,7 @@ test('parseOfficialChangelog reads bilingual releases', () => {
 
 test('successful fetch replaces the shell with rendered releases and updates the pill', async () => {
   const document = createDocument(fixtureHtml({ withStatic: true, withHost: true, withPill: true }));
-  const fetchImpl = sequenceFetch([
-    async () => jsonResponse(SAMPLE_MARKDOWN),
-  ]);
-  const { api } = loadChangelogApi(document, fetchImpl);
+  const { api } = loadChangelogApi(document, bundleFetch());
   const ok = await api.loadOfficialChangelog();
   assert.equal(ok, true);
 
@@ -494,6 +552,7 @@ test('successful fetch replaces the shell with rendered releases and updates the
   assert.equal(document.querySelector('.dl-release-dot').hidden, false);
   assert.equal(document.body.textContent.includes('0.0.0-stale'), false);
   assert.match(document.body.textContent, /词典导入/);
+  assert.match(document.body.textContent, /詞典匯入/);
   assert.match(document.body.textContent, /Dictionary import/);
 
   api.applyChangelogFilter('mac');
@@ -552,18 +611,12 @@ test('parse failure after a heading-only payload shows the failure state, not st
 
 test('GitHub failure falls through to jsDelivr and still renders on success', async () => {
   const document = createDocument(fixtureHtml({ withStatic: true }));
-  const seen = [];
-  const fetchImpl = async (url) => {
-    seen.push(url);
-    if (/githubusercontent/.test(url)) throw new Error('github down');
-    return jsonResponse(SAMPLE_MARKDOWN);
-  };
+  const fetchImpl = bundleFetch({ failGithub: true });
   const { api } = loadChangelogApi(document, fetchImpl);
   const ok = await api.loadOfficialChangelog();
   assert.equal(ok, true);
-  assert.equal(seen.length, 2);
-  assert.match(seen[0], /raw\.githubusercontent\.com/);
-  assert.match(seen[1], /jsdelivr/);
+  assert.ok(fetchImpl.seen.some((u) => /raw\.githubusercontent\.com/.test(u)));
+  assert.ok(fetchImpl.seen.some((u) => /jsdelivr/.test(u)));
   assert.equal(document.querySelectorAll('section[data-release]').length, 2);
   assert.equal(document.querySelector('.dl-release-ver').textContent, 'v0.1.9');
 });
@@ -571,33 +624,22 @@ test('GitHub failure falls through to jsDelivr and still renders on success', as
 test('does not request CNB from the browser changelog loader', async () => {
   const document = createDocument(fixtureHtml());
   const { api } = loadChangelogApi(document, failingFetch());
-  assert.equal(api.CHANGELOG_SOURCES.length, 2);
-  for (const url of api.CHANGELOG_SOURCES) {
+  assert.equal(api.CHANGELOG_SOURCE_BASES.length, 2);
+  for (const url of api.CHANGELOG_SOURCE_BASES) {
     assert.doesNotMatch(url, /cnb\.cool/i);
   }
 });
 
-test('supports optional zh-Hant changelog sections and falls back to zh when absent', () => {
-  const md = `## 0.2.0 · 2026-12-02
+test('renders zh-Hant changelog when present and falls back to zh-Hans when zh-Hant is absent', async () => {
+  const document = createDocument(fixtureHtml({ withStatic: false }));
+  const { api } = loadChangelogApi(document, bundleFetch({ omitHant: true }));
+  const ok = await api.loadOfficialChangelog();
+  assert.equal(ok, true);
+  assert.match(document.body.innerHTML, /class="i18n-zh-hant"><strong>词典导入<\/strong>/);
 
-### zh
-- 简体条目。
-
-### zh-Hant
-- 繁體條目。
-
-### en
-- English item.
-`;
-  const document = createDocument('<div></div>');
-  const { api } = loadChangelogApi(document, failingFetch());
-  const releases = api.parseOfficialChangelog(md);
-  assert.equal(releases.length, 1);
-  assert.deepEqual(releases[0].zhHant, ['繁體條目。']);
-  const html = api.renderChangelogReleases(releases);
-  assert.match(html, /class="i18n-zh-hant">繁體條目。/);
-
-  const fallback = api.parseOfficialChangelog(SAMPLE_MARKDOWN);
-  const fallbackHtml = api.renderChangelogReleases(fallback);
-  assert.match(fallbackHtml, /class="i18n-zh-hant"><strong>词典导入<\/strong>/);
+  const doc2 = createDocument(fixtureHtml({ withStatic: false }));
+  const { api: api2 } = loadChangelogApi(doc2, bundleFetch({ omitHant: false }));
+  const ok2 = await api2.loadOfficialChangelog();
+  assert.equal(ok2, true);
+  assert.match(doc2.body.innerHTML, /class="i18n-zh-hant"><strong>詞典匯入<\/strong>/);
 });

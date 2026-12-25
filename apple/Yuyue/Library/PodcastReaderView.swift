@@ -232,10 +232,36 @@ struct PodcastReaderView: View {
         return spoken.first?.id
     }
 
+    private var autoTranscribeTaskID: String {
+        let busy = hub.isTranscribingIssueID == nil ? 1 : 0
+        let canAuto = hub.issue(issueID).map { hub.canAutoTranscribe($0) } == true ? 1 : 0
+        return "\(issueID):\(busy):\(canAuto)"
+    }
+
     var body: some View {
         Group {
             if let issue {
-                GeometryReader { geo in
+                podcastSheetsView(
+                    podcastLifecycleView(podcastStageContent(issue), issue: issue),
+                    issue: issue
+                )
+            } else {
+                ContentUnavailableView(String(localized: "该期节目已不存在或已被移除"), systemImage: "headphones")
+            }
+        }
+        #if os(macOS)
+        .background { macKeyboardShortcutsOverlay }
+        .background {
+            PodcastReaderKeyMonitor { event, inPopover in
+                handleMacKey(event, inPopover: inPopover)
+            }
+        }
+        #endif
+    }
+
+    @ViewBuilder
+    private func podcastStageContent(_ issue: PodcastIssue) -> some View {
+        GeometryReader { geo in
                     #if os(macOS)
                     let maxPanel = max(272.0, min(480.0, Double(max(viewWidth, geo.size.width)) * 0.46))
                     let panelW = min(max(sidePanelWidth, 272.0), maxPanel)
@@ -411,168 +437,176 @@ struct PodcastReaderView: View {
                         }
                     }
                     #endif
+        }
+        .background(currentPaper.bg.ignoresSafeArea())
+        .preferredColorScheme(currentPaper.isDark ? .dark : .light)
+        .tint(tint.accent)
+        #if os(macOS)
+        .overlay { MacReaderBrightnessOverlay(paper: currentPaper) }
+        .ignoresSafeArea(.container, edges: .top)
+        #endif
+        .animation(YYMotion.standard, value: interrupting)
+        .animation(YYMotion.quick, value: clipFlash)
+    }
+
+    private func podcastLifecycleView<Content: View>(_ content: Content, issue: PodcastIssue) -> some View {
+        content
+            .onAppear {
+                edition = issue.edition
+                track = issue.track
+                reloadSavedWords()
+                reloadReadHighlight()
+                wirePodcastReaderCallbacks(issue)
+                loadPodcastMarks(for: issue.id)
+                syncPodcastWebDocument(issue)
+                #if DEBUG
+                let dbg = UserDefaults.standard.string(forKey: "debugPodcast")
+                if dbg == "reader-coach" { track = .coach }
+                if dbg == "reader-orig" { track = .original }
+                if dbg == "reader-interrupt" { interrupting = true }
+                if dbg == "reader-reply" {
+                    interrupting = true
+                    latestInterruptReply = issueInterrupts.first
                 }
-                .background(currentPaper.bg.ignoresSafeArea())
-                .preferredColorScheme(currentPaper.isDark ? .dark : .light)
-                .tint(tint.accent)
-                #if os(macOS)
-                .overlay { MacReaderBrightnessOverlay(paper: currentPaper) }
-                .ignoresSafeArea(.container, edges: .top)
                 #endif
-                .animation(YYMotion.standard, value: interrupting)
-                .animation(YYMotion.quick, value: clipFlash)
-                .onAppear {
-                    edition = issue.edition
-                    track = issue.track
-                    reloadSavedWords()
-                    reloadReadHighlight()
-                    wirePodcastReaderCallbacks(issue)
-                    loadPodcastMarks(for: issue.id)
-                    syncPodcastWebDocument(issue)
-                    #if DEBUG
-                    let dbg = UserDefaults.standard.string(forKey: "debugPodcast")
-                    if dbg == "reader-coach" { track = .coach }
-                    if dbg == "reader-orig" { track = .original }
-                    if dbg == "reader-interrupt" { interrupting = true }
-                    if dbg == "reader-reply" {
-                        interrupting = true
-                        latestInterruptReply = issueInterrupts.first
-                    }
-                    #endif
+            }
+            .onChange(of: allSentences) { _, _ in
+                syncPodcastWebDocument(issue)
+            }
+            .onChange(of: currentActiveSentenceID) { _, _ in
+                syncPodcastWebPlayback(issue)
+            }
+            .onChange(of: isActive && hub.isPlaying) { _, _ in
+                syncPodcastWebPlayback(issue)
+            }
+            .onChange(of: track) { _, _ in
+                syncPodcastWebDocument(issue)
+            }
+            .onChange(of: edition) { _, _ in
+                syncPodcastWebDocument(issue)
+            }
+            .onChange(of: appearance.settings) { _, _ in
+                readerController.syncAppearance()
+            }
+            .onChange(of: audioFocus) { _, on in
+                readerController.audioFocus = on
+            }
+            .onChange(of: listenOnly) { _, on in
+                readerController.blindBlur = on
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .vocabChanged)) { _ in
+                reloadSavedWords()
+                readerController.syncVocab()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .fontsChanged)) { _ in
+                readerController.syncFontsToWebView()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .readerSettingsChanged)) { _ in
+                reloadReadHighlight()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .readHighlightChanged)) { _ in
+                reloadReadHighlight()
+            }
+            .task(id: autoTranscribeTaskID) {
+                guard allSentences.isEmpty, let cur = hub.issue(issueID) else { return }
+                await hub.ensureTranscriptIfNeeded(for: cur)
+            }
+            .onChange(of: issueID) { previous, nextID in
+                stopSubtitleWork(for: previous)
+                if let nextIssue = hub.issue(nextID) {
+                    wirePodcastReaderCallbacks(nextIssue)
+                    loadPodcastMarks(for: nextID)
+                    syncPodcastWebDocument(nextIssue)
                 }
-                .onChange(of: allSentences) { _, _ in
-                    syncPodcastWebDocument(issue)
+            }
+            .onDisappear {
+                #if os(macOS)
+                companionLayout.setOpen(false)
+                cancelCapsuleHoverTasks()
+                #endif
+                stopSubtitleWork(for: issueID)
+                stopPodcastShadowingPlayback()
+                hub.stopVoiceInterrupt(cancel: true)
+                hub.stopSpeakingInterruptAnswer()
+            }
+    }
+
+    private func podcastSheetsView<Content: View>(_ content: Content, issue: PodcastIssue) -> some View {
+        content
+            .sheet(item: $thoughtMark) { mark in
+                #if os(macOS)
+                ThoughtSheet(
+                    mark: mark,
+                    subtitle: issue.showTitle,
+                    onCopy: { readerController.copyText($0) },
+                    onStyleChange: { readerController.setStyle($0, of: mark) }
+                ) { text in
+                    readerController.onUpdateMarkNote?(mark, text)
+                    thoughtMark = nil
+                } cancel: {
+                    thoughtMark = nil
                 }
-                .onChange(of: currentActiveSentenceID) { _, _ in
-                    syncPodcastWebPlayback(issue)
+                #else
+                PhoneThoughtSheet(
+                    mark: mark,
+                    subtitle: issue.showTitle,
+                    onCopy: { readerController.copyText($0) },
+                    onStyleChange: { readerController.setStyle($0, of: mark) }
+                ) { text in
+                    readerController.onUpdateMarkNote?(mark, text)
+                    thoughtMark = nil
+                } cancel: {
+                    thoughtMark = nil
                 }
-                .onChange(of: isActive && hub.isPlaying) { _, _ in
-                    syncPodcastWebPlayback(issue)
-                }
-                .onChange(of: track) { _, _ in
-                    syncPodcastWebDocument(issue)
-                }
-                .onChange(of: edition) { _, _ in
-                    syncPodcastWebDocument(issue)
-                }
-                .onChange(of: appearance.settings) { _, _ in
-                    readerController.syncAppearance()
-                }
-                .onChange(of: audioFocus) { _, on in
-                    readerController.audioFocus = on
-                }
-                .onChange(of: listenOnly) { _, on in
-                    readerController.blindBlur = on
-                }
-                .onReceive(NotificationCenter.default.publisher(for: .vocabChanged)) { _ in
-                    reloadSavedWords()
-                    readerController.syncVocab()
-                }
-                .onReceive(NotificationCenter.default.publisher(for: .fontsChanged)) { _ in
-                    readerController.syncFontsToWebView()
-                }
-                .sheet(item: $thoughtMark) { mark in
-                    #if os(macOS)
-                    ThoughtSheet(
-                        mark: mark,
-                        subtitle: issue.showTitle,
-                        onCopy: { readerController.copyText($0) },
-                        onStyleChange: { readerController.setStyle($0, of: mark) }
-                    ) { text in
-                        readerController.onUpdateMarkNote?(mark, text)
-                        thoughtMark = nil
-                    } cancel: {
-                        thoughtMark = nil
-                    }
-                    #else
-                    PhoneThoughtSheet(
-                        mark: mark,
-                        subtitle: issue.showTitle,
-                        onCopy: { readerController.copyText($0) },
-                        onStyleChange: { readerController.setStyle($0, of: mark) }
-                    ) { text in
-                        readerController.onUpdateMarkNote?(mark, text)
-                        thoughtMark = nil
-                    } cancel: {
-                        thoughtMark = nil
-                    }
-                    #endif
-                }
-                .sheet(item: $webSearchSheet) { req in
-                    WebSearchSheetView(
-                        core: library.core,
-                        request: req,
-                        onClipToNote: { snippet in
-                            TranslatePrefs.copyToClipboard(snippet)
-                            showToast(String(localized: "已摘录查词记录"))
-                        },
-                        onClose: { webSearchSheet = nil }
-                    )
-                    #if os(macOS)
-                    .frame(width: 820, height: 640)
-                    .background(MacPaperSize(width: 820, height: 640))
-                    .buttonStyle(.automatic)
-                    .paperWindow()
-                    #else
-                    .presentationDetents([.medium, .large])
-                    .presentationDragIndicator(.visible)
-                    #endif
-                }
-                .onReceive(NotificationCenter.default.publisher(for: .readerSettingsChanged)) { _ in
-                    reloadReadHighlight()
-                }
-                .onReceive(NotificationCenter.default.publisher(for: .readHighlightChanged)) { _ in
-                    reloadReadHighlight()
-                }
-                .task(id: "\(issueID):\(hub.isTranscribingIssueID == nil ? 1 : 0):\(hub.issue(issueID).map { hub.canAutoTranscribe($0) } == true ? 1 : 0)") {
-                    guard allSentences.isEmpty, let cur = hub.issue(issueID) else { return }
-                    await hub.ensureTranscriptIfNeeded(for: cur)
-                }
-                .yyFilePicker(
-                    isPresented: $importingSubtitle,
-                    contentTypes: Self.subtitleContentTypes,
-                    onPick: { url in
-                        Task {
-                            let count = await hub.importSubtitle(from: url, for: issueID)
-                            #if os(iOS)
-                            Library.removeInboxCopy(url)
-                            #endif
-                            if count > 0 {
-                                showToast(String(localized: "已导入字幕（共 \(count) 句），支持逐字逐行跟读"))
-                            } else if let note = hub.lastNotice {
-                                showToast(note)
-                            }
-                        }
+                #endif
+            }
+            .sheet(item: $webSearchSheet) { req in
+                WebSearchSheetView(
+                    core: library.core,
+                    request: req,
+                    onClipToNote: { snippet in
+                        TranslatePrefs.copyToClipboard(snippet)
+                        showToast(String(localized: "已摘录查词记录"))
                     },
-                    onFailure: { error in
-                        showToast(Library.message(for: error))
-                    }
+                    onClose: { webSearchSheet = nil }
                 )
-                .onChange(of: issueID) { previous, nextID in
-                    stopSubtitleWork(for: previous)
-                    if let nextIssue = hub.issue(nextID) {
-                        wirePodcastReaderCallbacks(nextIssue)
-                        loadPodcastMarks(for: nextID)
-                        syncPodcastWebDocument(nextIssue)
+                #if os(macOS)
+                .frame(width: 820, height: 640)
+                .background(MacPaperSize(width: 820, height: 640))
+                .buttonStyle(.automatic)
+                .paperWindow()
+                #else
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+                #endif
+            }
+            .yyFilePicker(
+                isPresented: $importingSubtitle,
+                contentTypes: Self.subtitleContentTypes,
+                onPick: { url in
+                    Task {
+                        let count = await hub.importSubtitle(from: url, for: issueID)
+                        #if os(iOS)
+                        Library.removeInboxCopy(url)
+                        #endif
+                        if count > 0 {
+                            showToast(String(localized: "已导入字幕（共 \(count) 句），支持逐字逐行跟读"))
+                        } else if let note = hub.lastNotice {
+                            showToast(note)
+                        }
                     }
+                },
+                onFailure: { error in
+                    showToast(Library.message(for: error))
                 }
-                .onDisappear {
-                    #if os(macOS)
-                    companionLayout.setOpen(false)
-                    cancelCapsuleHoverTasks()
-                    #endif
-                    stopSubtitleWork(for: issueID)
-                    stopPodcastShadowingPlayback()
-                    hub.stopVoiceInterrupt(cancel: true)
-                    hub.stopSpeakingInterruptAnswer()
+            )
+            .shadowingPracticeHost(request: Binding(
+                get: { shadowingRequest },
+                set: { next in
+                    if next == nil { stopPodcastShadowingPlayback() }
+                    shadowingRequest = next
                 }
-                .shadowingPracticeHost(request: Binding(
-                    get: { shadowingRequest },
-                    set: { next in
-                        if next == nil { stopPodcastShadowingPlayback() }
-                        shadowingRequest = next
-                    }
-                ))
+            ))
                 #if os(macOS)
                 .sheet(item: $sharingQuote) { quote in
                     QuoteShareSheet(quote: quote) { sharingQuote = nil }
@@ -698,56 +732,49 @@ struct PodcastReaderView: View {
                     .presentationBackground(YYColor.card)
                 }
                 #endif
-            } else {
-                ContentUnavailableView(String(localized: "该期节目已不存在或已被移除"), systemImage: "headphones")
-            }
-        }
-        #if os(macOS)
-        .background {
-            Group {
-                Button("搜索") {
-                    withAnimation(YYMotion.quick) {
-                        if coverMode { coverMode = false }
-                        readerController.searchShown.toggle()
-                    }
-                }.keyboardShortcut("f", modifiers: [.command])
-                Button("下一个搜索结果") {
-                    if readerController.searchShown { readerController.stepSearchHit(forward: true) }
-                }.keyboardShortcut("g", modifiers: [.command])
-                Button("上一个搜索结果") {
-                    if readerController.searchShown { readerController.stepSearchHit(forward: false) }
-                }.keyboardShortcut("g", modifiers: [.command, .shift])
-                Button("书伴") {
-                    withAnimation(YYMotion.standard) {
-                        sidePanel = sidePanel == .companion ? nil : .companion
-                    }
-                }.keyboardShortcut("j", modifiers: [.command])
-                Button("笔记") {
-                    withAnimation(YYMotion.standard) {
-                        sidePanel = sidePanel == .notes ? nil : .notes
-                    }
-                }.keyboardShortcut("n", modifiers: [.command, .option])
-                Button("目录") {
-                    withAnimation(YYMotion.standard) {
-                        sidePanel = sidePanel == .chapters ? nil : .chapters
-                    }
-                }.keyboardShortcut("t", modifiers: [.command, .option])
-                Button("增大字号") {
-                    appearance.update { $0.fontSize = min(34, $0.fontSize + 1) }
-                }.keyboardShortcut("+", modifiers: [.command])
-                Button("减小字号") {
-                    appearance.update { $0.fontSize = max(12, $0.fontSize - 1) }
-                }.keyboardShortcut("-", modifiers: [.command])
-            }
-            .hidden()
-        }
-        .background {
-            PodcastReaderKeyMonitor { event, inPopover in
-                handleMacKey(event, inPopover: inPopover)
-            }
-        }
-        #endif
     }
+
+    #if os(macOS)
+    @ViewBuilder
+    private var macKeyboardShortcutsOverlay: some View {
+        Group {
+            Button("搜索") {
+                withAnimation(YYMotion.quick) {
+                    if coverMode { coverMode = false }
+                    readerController.searchShown.toggle()
+                }
+            }.keyboardShortcut("f", modifiers: [.command])
+            Button("下一个搜索结果") {
+                if readerController.searchShown { readerController.stepSearchHit(forward: true) }
+            }.keyboardShortcut("g", modifiers: [.command])
+            Button("上一个搜索结果") {
+                if readerController.searchShown { readerController.stepSearchHit(forward: false) }
+            }.keyboardShortcut("g", modifiers: [.command, .shift])
+            Button("书伴") {
+                withAnimation(YYMotion.standard) {
+                    sidePanel = sidePanel == .companion ? nil : .companion
+                }
+            }.keyboardShortcut("j", modifiers: [.command])
+            Button("笔记") {
+                withAnimation(YYMotion.standard) {
+                    sidePanel = sidePanel == .notes ? nil : .notes
+                }
+            }.keyboardShortcut("n", modifiers: [.command, .option])
+            Button("目录") {
+                withAnimation(YYMotion.standard) {
+                    sidePanel = sidePanel == .chapters ? nil : .chapters
+                }
+            }.keyboardShortcut("t", modifiers: [.command, .option])
+            Button("增大字号") {
+                appearance.update { $0.fontSize = min(34, $0.fontSize + 1) }
+            }.keyboardShortcut("+", modifiers: [.command])
+            Button("减小字号") {
+                appearance.update { $0.fontSize = max(12, $0.fontSize - 1) }
+            }.keyboardShortcut("-", modifiers: [.command])
+        }
+        .hidden()
+    }
+    #endif
 
     #if os(macOS)
     /// Intercepts podcast reader shortcuts at the window / popover level before AppKit/SwiftUI

@@ -1097,6 +1097,7 @@ enum SettingsSearchIndex {
                     detailLower: detailLower,
                     pageTitle: item.page.title,
                     pageLower: pageLower,
+                    pageAliases: pageAliases(for: item.page),
                     section: item.section,
                     sectionLower: sectionLower,
                     keywords: item.keywords
@@ -1128,6 +1129,7 @@ enum SettingsSearchIndex {
         detailLower: String,
         pageTitle: String,
         pageLower: String,
+        pageAliases: [String],
         section: String?,
         sectionLower: String?,
         keywords: [String]
@@ -1170,6 +1172,17 @@ enum SettingsSearchIndex {
             consider(36)
         }
 
+        for alias in pageAliases {
+            let aliasLower = alias.lowercased()
+            if aliasLower == term {
+                consider(52)
+            } else if aliasLower.contains(term) {
+                consider(42)
+            } else if term.allSatisfy(\.isASCII), !aliasLower.allSatisfy(\.isASCII), matcher.match(alias) != nil {
+                consider(36)
+            }
+        }
+
         for kw in keywords {
             let kwLower = kw.lowercased()
             if kwLower == term {
@@ -1190,6 +1203,27 @@ enum SettingsSearchIndex {
         }
 
         return best
+    }
+
+    /// Bilingual page aliases keyed by `rawValue` so multi-term search works under any macOS locale
+    /// without coupling exhaustively to `SettingsPage` cases.
+    private static func pageAliases(for page: SettingsPage) -> [String] {
+        switch page.rawValue {
+        case "general": ["通用", "general"]
+        case "appearance": ["外观", "appearance"]
+        case "shortcuts": ["快捷键", "shortcuts", "hotkey", "keyboard"]
+        case "reading": ["阅读", "reading"]
+        case "foreign": ["外文", "foreign", "language"]
+        case "listening": ["朗读", "listening", "tts", "voice"]
+        case "companion": ["书伴", "companion", "ai"]
+        case "tools": ["工具", "tools"]
+        case "sync": ["同步", "sync"]
+        case "notes": ["笔记导出", "笔记", "notes", "export"]
+        case "storage": ["存储", "storage"]
+        case "data": ["数据", "data"]
+        case "update": ["关于", "更新", "about", "update"]
+        default: [page.rawValue]
+        }
     }
 
     /// Highlights every matched term (direct substring or Pinyin span) in `accent`.

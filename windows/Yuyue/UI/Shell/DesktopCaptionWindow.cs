@@ -2336,16 +2336,32 @@ public sealed partial class DesktopCaptionWindow : Window
         }
         ApplyWindowAlpha();
         double target = faded ? 0.0 : 1.0;
-        double step = faded ? 1.0 / 18 : 1.0 / 7; // ~600ms out, ~230ms back
         _fadeTimer?.Stop();
+        if (YYMotion.IsReducedMotion())
+        {
+            _fadeAlpha = target;
+            ApplyWindowAlpha();
+            return;
+        }
+        double startAlpha = _fadeAlpha;
+        double durationMs = faded ? YYDuration.StandardMs : YYDuration.PopoverMs;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
         _fadeTimer = DispatcherQueue.CreateTimer();
-        _fadeTimer.Interval = System.TimeSpan.FromMilliseconds(33);
+        _fadeTimer.Interval = System.TimeSpan.FromMilliseconds(16);
         _fadeTimer.Tick += (t, _) =>
         {
             if (_closed) { t.Stop(); return; }
-            _fadeAlpha = faded ? Math.Max(target, _fadeAlpha - step) : Math.Min(target, _fadeAlpha + step);
+            double raw = Math.Clamp(sw.Elapsed.TotalMilliseconds / durationMs, 0.0, 1.0);
+            // Smooth ease-out (1 - (1 - t)^3) in <= 220ms instead of 600ms linear ramp.
+            double eased = 1.0 - Math.Pow(1.0 - raw, 3.0);
+            _fadeAlpha = startAlpha + (target - startAlpha) * eased;
             ApplyWindowAlpha();
-            if (Math.Abs(_fadeAlpha - target) < 0.001) t.Stop();
+            if (raw >= 1.0)
+            {
+                _fadeAlpha = target;
+                ApplyWindowAlpha();
+                t.Stop();
+            }
         };
         _fadeTimer.Start();
     }

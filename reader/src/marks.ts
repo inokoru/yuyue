@@ -850,9 +850,11 @@ export function placeHandles(pulse = false): void {
   if (pulse) {
     startHandleEl!.removeAttribute('data-pulse');
     endHandleEl!.removeAttribute('data-pulse');
-    void startHandleEl!.offsetWidth;
-    startHandleEl!.setAttribute('data-pulse', '1');
-    endHandleEl!.setAttribute('data-pulse', '1');
+    requestAnimationFrame(() => {
+      if (!activeMarkId || !startHandleEl || !endHandleEl) return;
+      startHandleEl.setAttribute('data-pulse', '1');
+      endHandleEl.setAttribute('data-pulse', '1');
+    });
   }
 }
 

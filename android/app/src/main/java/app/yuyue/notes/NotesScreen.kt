@@ -357,9 +357,20 @@ fun NotesScreen(
 
     Box(Modifier.fillMaxSize().background(YY.c.bg)) {
         val open = opened?.let { id -> notes.firstOrNull { it.id == id } }
-        if (open != null) {
-            BookNotes(library, open, kind, isForeground = isForeground, back = { opened = null }, review = { review(Review(library.core, open.book)) }) { a, m -> act(a, open, m) }
-        } else Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars)) {
+        val reduceNotes = app.yuyue.design.YYMotion.isReduceMotion()
+        app.yuyue.design.PredictiveBackSurface(
+            enabled = isForeground && open != null,
+            reduce = reduceNotes,
+            onBack = { opened = null },
+        ) {
+            androidx.compose.animation.AnimatedContent(
+                targetState = open != null,
+                transitionSpec = { app.yuyue.design.YYMotion.push(targetState, reduceNotes) },
+                label = "notesDetail",
+            ) { isBookOpen ->
+                if (isBookOpen && open != null) {
+                    BookNotes(library, open, kind, isForeground = isForeground, back = { opened = null }, review = { review(Review(library.core, open.book)) }) { a, m -> act(a, open, m) }
+                } else Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars)) {
             // The title is the page's own, as on the shelf: the mark and 笔记 in 宋体, 导出 and 选择 beside it.
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (titleContent != null && !selecting) {
@@ -446,6 +457,8 @@ fun NotesScreen(
             androidx.compose.animation.AnimatedVisibility(selecting, enter = app.yuyue.design.YYMotion.barIn(false, reduceBar), exit = app.yuyue.design.YYMotion.barOut(false, reduceBar)) {
                 val allKeys = shown.flatMap { n -> n.marks.map { key(n, it) } }
                 SelectionBar(shown, selected, library, onSelectAllToggle = { toggleGroup(allKeys) }) { stopSelecting() }
+            }
+        }
             }
         }
     }

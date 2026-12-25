@@ -2236,6 +2236,8 @@ nonisolated struct CompanionCommand: Identifiable, Hashable, Sendable {
     let takesArgument: Bool
     /// Extra keywords matched alongside `name` and `title` (Chinese + English).
     let keywords: [String]
+    /// Canonical slash aliases (e.g. Chinese command names) accepted by `parse(_:)` regardless of UI locale.
+    var aliases: [String] = []
 
     var slashName: String { "/\(name)" }
 
@@ -2250,7 +2252,8 @@ nonisolated struct CompanionCommand: Identifiable, Hashable, Sendable {
                 category: .ask,
                 action: .recap,
                 takesArgument: true,
-                keywords: ["前情", "回顾", "剧情", "摘要", "summary", "previously"]
+                keywords: ["前情", "回顾", "剧情", "摘要", "summary", "previously"],
+                aliases: ["回顾前情"]
             ),
             CompanionCommand(
                 id: "chapter",
@@ -2261,7 +2264,8 @@ nonisolated struct CompanionCommand: Identifiable, Hashable, Sendable {
                 category: .ask,
                 action: .chapter,
                 takesArgument: true,
-                keywords: ["本章", "章节", "总结", "这一章", "summary"]
+                keywords: ["本章", "章节", "总结", "这一章", "summary"],
+                aliases: ["总结本章"]
             ),
             CompanionCommand(
                 id: "characters",
@@ -2272,7 +2276,8 @@ nonisolated struct CompanionCommand: Identifiable, Hashable, Sendable {
                 category: .ask,
                 action: .characters,
                 takesArgument: true,
-                keywords: ["人物", "角色", "关系", "谁", "who", "cast"]
+                keywords: ["人物", "角色", "关系", "谁", "who", "cast"],
+                aliases: ["人物关系"]
             ),
             CompanionCommand(
                 id: "explain",
@@ -2283,7 +2288,8 @@ nonisolated struct CompanionCommand: Identifiable, Hashable, Sendable {
                 category: .ask,
                 action: .explain,
                 takesArgument: true,
-                keywords: ["解释", "解析", "意思", "含义", "meaning"]
+                keywords: ["解释", "解析", "意思", "含义", "meaning"],
+                aliases: ["解释含义"]
             ),
             CompanionCommand(
                 id: "quote",
@@ -2294,7 +2300,8 @@ nonisolated struct CompanionCommand: Identifiable, Hashable, Sendable {
                 category: .ask,
                 action: .quote,
                 takesArgument: true,
-                keywords: ["金句", "摘录", "名句", "句子", "highlight"]
+                keywords: ["金句", "摘录", "名句", "句子", "highlight"],
+                aliases: ["挑出金句"]
             ),
             CompanionCommand(
                 id: "quiz",
@@ -2305,7 +2312,8 @@ nonisolated struct CompanionCommand: Identifiable, Hashable, Sendable {
                 category: .ask,
                 action: .quiz,
                 takesArgument: true,
-                keywords: ["考考我", "测验", "提问", "思考", "test"]
+                keywords: ["考考我", "测验", "提问", "思考", "test"],
+                aliases: ["考考我"]
             ),
             CompanionCommand(
                 id: "notes",
@@ -2316,7 +2324,8 @@ nonisolated struct CompanionCommand: Identifiable, Hashable, Sendable {
                 category: .ask,
                 action: .notes,
                 takesArgument: true,
-                keywords: ["想法", "笔记", "批注", "划线", "notes", "thoughts", "annotations"]
+                keywords: ["想法", "笔记", "批注", "划线", "notes", "thoughts", "annotations"],
+                aliases: ["我的想法"]
             ),
         ] + customCommands(from: CompanionPrompts.items) + [
             CompanionCommand(
@@ -2328,7 +2337,8 @@ nonisolated struct CompanionCommand: Identifiable, Hashable, Sendable {
                 category: .control,
                 action: .scope(.read),
                 takesArgument: true,
-                keywords: ["已读", "不剧透", "防剧透", "spoiler"]
+                keywords: ["已读", "不剧透", "防剧透", "spoiler"],
+                aliases: ["仅限已读"]
             ),
             CompanionCommand(
                 id: "whole",
@@ -2339,7 +2349,8 @@ nonisolated struct CompanionCommand: Identifiable, Hashable, Sendable {
                 category: .control,
                 action: .scope(.whole),
                 takesArgument: true,
-                keywords: ["全书", "剧透", "整本", "all"]
+                keywords: ["全书", "剧透", "整本", "all"],
+                aliases: ["全书范围"]
             ),
             CompanionCommand(
                 id: "model",
@@ -2350,7 +2361,8 @@ nonisolated struct CompanionCommand: Identifiable, Hashable, Sendable {
                 category: .control,
                 action: .model,
                 takesArgument: false,
-                keywords: ["模型", "服务商", "切换", "provider"]
+                keywords: ["模型", "服务商", "切换", "provider"],
+                aliases: ["切换模型"]
             ),
             CompanionCommand(
                 id: "clear",
@@ -2361,7 +2373,8 @@ nonisolated struct CompanionCommand: Identifiable, Hashable, Sendable {
                 category: .control,
                 action: .clear,
                 takesArgument: false,
-                keywords: ["清空", "新对话", "清除", "重置", "reset", "new"]
+                keywords: ["清空", "新对话", "清除", "重置", "reset", "new"],
+                aliases: ["清空对话"]
             ),
             CompanionCommand(
                 id: "settings",
@@ -2372,7 +2385,8 @@ nonisolated struct CompanionCommand: Identifiable, Hashable, Sendable {
                 category: .control,
                 action: .settings,
                 takesArgument: false,
-                keywords: ["设置", "配置", "key", "api"]
+                keywords: ["设置", "配置", "key", "api"],
+                aliases: ["书伴设置"]
             ),
         ]
     }
@@ -2435,7 +2449,9 @@ nonisolated struct CompanionCommand: Identifiable, Hashable, Sendable {
         guard !token.isEmpty else { return nil }
         let arg = String(body[splitIndex...]).trimmingCharacters(in: .whitespacesAndNewlines)
         guard let cmd = commands.first(where: {
-            $0.name == token || $0.title.lowercased() == token
+            $0.name == token
+                || $0.title.lowercased() == token
+                || $0.aliases.contains(where: { $0.lowercased() == token })
         }) else {
             return nil
         }
