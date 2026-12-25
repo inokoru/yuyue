@@ -138,14 +138,48 @@ enum UpdateRules {
 
     /// 1-based release ordinal (oldest = 1) for `version` in a newest-first changelog.
     static func edition(of version: String, in releases: [Release]) -> Int? {
-        guard !releases.isEmpty else { return nil }
-        if let idx = releases.firstIndex(where: { $0.version == version }) {
-            return releases.count - idx
+        edition(of: version, inVersions: releases.map(\.version))
+    }
+
+    /// 1-based release ordinal (oldest = 1) for `version` in a newest-first structured changelog.
+    static func edition(of version: String, in releases: [StructuredRelease]) -> Int? {
+        edition(of: version, inVersions: releases.map(\.version))
+    }
+
+    private static func edition(of version: String, inVersions versions: [String]) -> Int? {
+        guard !versions.isEmpty else { return nil }
+        if let idx = versions.firstIndex(where: { $0 == version }) {
+            return versions.count - idx
         }
-        if compareVersions(a: version, b: releases[0].version) > 0 {
-            return releases.count + 1
+        if compareVersions(a: version, b: versions[0]) > 0 {
+            return versions.count + 1
         }
         return nil
+    }
+}
+
+/// Offline structured changelog loader backed by `changelog/{zh-Hans,zh-Hant,en}.md` in the app bundle.
+enum BundledChangelog {
+    static var preferredFileStem: String {
+        switch AppLanguage.running {
+        case .en: "en"
+        case .zhHant: "zh-Hant"
+        case .zh, .system: "zh-Hans"
+        }
+    }
+
+    static func load() -> [StructuredRelease] {
+        var stems = [preferredFileStem, "zh-Hans", "en"]
+        var seen = Set<String>()
+        stems = stems.filter { seen.insert($0).inserted }
+        for stem in stems {
+            if let url = Bundle.main.url(forResource: stem, withExtension: "md", subdirectory: "changelog"),
+               let text = try? String(contentsOf: url, encoding: .utf8) {
+                let parsed = parseStructuredChangelog(text: text)
+                if !parsed.isEmpty { return parsed }
+            }
+        }
+        return []
     }
 }
 

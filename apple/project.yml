@@ -68,8 +68,9 @@ targets:
         buildPhase: resources
       - path: ../core/yuyue-core/data/hardwords-full.tsv
         buildPhase: resources
-      # 更新日志 in 关于, parsed offline by `parseChangelog`.
-      - path: ../CHANGELOG.md
+      # 更新日志 in 关于, parsed offline by `parseStructuredChangelog` (zh-Hans / zh-Hant / en).
+      - path: ../changelog
+        type: folder
         buildPhase: resources
     dependencies:
       - package: YuyueCore

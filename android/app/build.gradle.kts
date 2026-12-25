@@ -113,6 +113,8 @@ android {
     sourceSets["main"].assets.directories.add("../../reader/dist")
     // Wi‑Fi 传书's page for the computer, shared with Apple (provider-icons/*.svg excluded below).
     sourceSets["main"].assets.directories.add("../../shared")
+    // Structured tri-lingual changelogs (zh-Hans.md / zh-Hant.md / en.md) for 关于 › 更新日志.
+    sourceSets["main"].assets.directories.add("../../changelog")
     androidResources {
         ignoreAssetsPatterns += "provider-icons"
     }

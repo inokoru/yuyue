@@ -1626,11 +1626,11 @@
   });
 
   /* ------------------------------------------------------------------------
-     Official changelog (CHANGELOG.md)
+     Official changelog (changelog/{zh-Hans,zh-Hant,en}.md)
      ------------------------------------------------------------------------ */
-  const CHANGELOG_SOURCES = [
-    'https://raw.githubusercontent.com/inokoru/yuyue/main/CHANGELOG.md',
-    'https://cdn.jsdelivr.net/gh/inokoru/yuyue@main/CHANGELOG.md',
+  const CHANGELOG_SOURCE_BASES = [
+    'https://raw.githubusercontent.com/inokoru/yuyue/main/changelog',
+    'https://cdn.jsdelivr.net/gh/inokoru/yuyue@main/changelog',
   ];
   const CHANGELOG_TIMEOUT_MS = 8000;
   const CHANGELOG_PLATFORMS = ['mac', 'ios', 'android', 'windows'];
@@ -1645,18 +1645,23 @@
   }
 
   function formatChangelogInline(text) {
-    return escapeChangelogHtml(text).replace(/`([^`]+)`/g, '<code>$1</code>');
+    return escapeChangelogHtml(text)
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
+      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/`([^`]+)`/g, '<code>$1</code>');
   }
 
   function emphasizeChangelogTitle(text) {
-    const match = String(text).match(/^([^:：]+)([:：])([\s\S]*)$/);
-    if (!match) return formatChangelogInline(text);
+    const str = String(text || '');
+    if (/\*\*[^*]+\*\*/.test(str)) return formatChangelogInline(str);
+    const match = str.match(/^([^:：]+)([:：])([\s\S]*)$/);
+    if (!match) return formatChangelogInline(str);
     return `<strong>${formatChangelogInline(match[1].trim())}</strong>${formatChangelogInline(match[2] + match[3])}`;
   }
 
   function inferChangelogPlatforms(...texts) {
     const text = texts.filter(Boolean).join(' ');
-    if (/全端|全平台|各端|all platforms|across platforms|every platform/i.test(text)) {
+    if (/全端|全平台|各端|四端|all platforms|all four platforms|across platforms|every platform/i.test(text)) {
       return CHANGELOG_PLATFORMS.slice();
     }
     const found = [];
@@ -1677,32 +1682,51 @@
     return platforms.map((p) => CHANGELOG_PLATFORM_LABELS[p] || p).join(' · ');
   }
 
-  function parseOfficialChangelog(markdown) {
+  function parseStructuredLangChangelog(markdown) {
     const source = String(markdown || '').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
     const releases = [];
     let current = null;
-    let lang = null;
+    let curSection = null;
     source.split('\n').forEach((line) => {
-      const heading = line.match(/^##\s+(\S+)\s+·\s+(\d{4}-\d{2}-\d{2})\s*$/);
+      const heading = line.match(/^##\s+(?:\[v?([^\]]+)\](?:\([^)]+\))?|v?([^\s]+))\s+(?:-|·|—)\s+(\d{4}-\d{2}-\d{2})\s*$/);
       if (heading) {
-        current = { version: heading[1], date: heading[2], zh: [], zhHant: [], en: [] };
+        current = { version: (heading[1] || heading[2]).trim(), date: heading[3].trim(), lead: [], items: [] };
         releases.push(current);
-        lang = null;
+        curSection = null;
         return;
       }
       if (!current) return;
-      const section = line.match(/^###\s+(zh-hant|zh|en)\s*$/i);
-      if (section) {
-        const tag = section[1].toLowerCase();
-        lang = tag === 'zh-hant' ? 'zhHant' : tag;
+      if (line.startsWith('### ')) {
+        curSection = line.slice(4).trim();
         return;
       }
       const bullet = line.match(/^- (.+)$/);
-      if (bullet && (lang === 'zh' || lang === 'zhHant' || lang === 'en')) {
-        current[lang].push(bullet[1].trim());
+      if (bullet && curSection) {
+        current.items.push({ section: curSection, text: bullet[1].trim() });
+      } else if (!curSection && line.trim() && !line.startsWith('#')) {
+        current.lead.push(line.trim());
       }
     });
-    return releases.filter((rel) => rel.version && rel.date && (rel.zh.length || rel.zhHant.length || rel.en.length));
+    return releases.filter((rel) => rel.version && rel.date && rel.items.length);
+  }
+
+  function mergeTriLingualChangelog(zhList, zhHantList, enList) {
+    const hantByVer = new Map((zhHantList || []).map((r) => [r.version, r]));
+    const enByVer = new Map((enList || []).map((r) => [r.version, r]));
+    return (zhList || []).map((z) => {
+      const t = hantByVer.get(z.version);
+      const e = enByVer.get(z.version);
+      return {
+        version: z.version,
+        date: z.date,
+        leadZh: z.lead.join(' '),
+        leadZhHant: t ? t.lead.join(' ') : z.lead.join(' '),
+        leadEn: e ? e.lead.join(' ') : '',
+        zh: z.items.map((x) => x.text),
+        zhHant: t ? t.items.map((x) => x.text) : [],
+        en: e ? e.items.map((x) => x.text) : [],
+      };
+    });
   }
 
   function renderChangelogItem(zh, zhHant, en) {
@@ -1733,6 +1757,15 @@
       const latest = index === 0
         ? '\n          <span class="release-latest"><span class="i18n-zh">最新</span><span class="i18n-zh-hant">最新</span><span class="i18n-en">Latest</span></span>'
         : '';
+      const leadHtml = rel.leadZh || rel.leadEn
+        ? [
+            '      <p class="release-lead" style="margin:0 0 14px;color:var(--t2);line-height:1.7">',
+            `        <span class="i18n-zh">${formatChangelogInline(rel.leadZh || '')}</span>`,
+            `        <span class="i18n-zh-hant">${formatChangelogInline(rel.leadZhHant || rel.leadZh || '')}</span>`,
+            `        <span class="i18n-en">${formatChangelogInline(rel.leadEn || rel.leadZh || '')}</span>`,
+            '      </p>',
+          ].join('\n')
+        : '';
       return [
         '    <section class="doc" data-release style="padding-bottom:24px">',
         '      <div class="release-meta">',
@@ -1741,11 +1774,12 @@
         '        </span>',
         `        <span class="release-date">${escapeChangelogHtml(rel.date)}</span>`,
         '      </div>',
+        leadHtml,
         '      <ul class="change-list">',
         items.join('\n'),
         '      </ul>',
         '    </section>',
-      ].join('\n');
+      ].filter(Boolean).join('\n');
     }).join('\n\n');
   }
 
@@ -1874,13 +1908,26 @@
       const res = await fetch(url, { signal: ctrl.signal, cache: 'no-cache' });
       if (!res.ok) throw new Error('changelog fetch failed');
       const text = await res.text();
-      if (!text || !/^##\s+\S+\s+·\s+\d{4}-\d{2}-\d{2}/m.test(text)) {
+      if (!text || !/^##\s+/m.test(text)) {
         throw new Error('changelog empty');
       }
       return text;
     } finally {
       window.clearTimeout(timer);
     }
+  }
+
+  async function fetchChangelogBundle(base) {
+    const [zhText, hantText, enText] = await Promise.all([
+      fetchChangelogText(`${base}/zh-Hans.md`),
+      fetchChangelogText(`${base}/zh-Hant.md`).catch(() => ''),
+      fetchChangelogText(`${base}/en.md`).catch(() => ''),
+    ]);
+    return mergeTriLingualChangelog(
+      parseStructuredLangChangelog(zhText),
+      hantText ? parseStructuredLangChangelog(hantText) : [],
+      enText ? parseStructuredLangChangelog(enText) : [],
+    );
   }
 
   async function loadOfficialChangelog() {
@@ -1892,14 +1939,13 @@
     if (hasPill) clearDownloadReleasePill();
 
     try {
-      let markdown = null;
-      for (let i = 0; i < CHANGELOG_SOURCES.length; i += 1) {
+      let releases = [];
+      for (let i = 0; i < CHANGELOG_SOURCE_BASES.length; i += 1) {
         try {
-          markdown = await fetchChangelogText(CHANGELOG_SOURCES[i]);
-          break;
+          releases = await fetchChangelogBundle(CHANGELOG_SOURCE_BASES[i]);
+          if (releases.length) break;
         } catch (_) {}
       }
-      const releases = markdown ? parseOfficialChangelog(markdown) : [];
       if (!releases.length) {
         if (listHost) showChangelogStatus('failure');
         if (hasPill) clearDownloadReleasePill();

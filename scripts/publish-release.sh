@@ -1,6 +1,6 @@
 #!/bin/bash
 # 发一版：四端一体打包（本机打 Mac / iOS / Android，同时并行触发 GitHub Actions 打 Windows x64 + arm64），
-# 从 CHANGELOG.md 生成更新元数据，一次性建一个包含全四端产物的 GitHub 草稿 Release。
+# 从三语真源 changelog/{zh-Hans,zh-Hant,en}.md 生成更新元数据，一次性建一个包含全四端产物的 GitHub 草稿 Release。
 # 草稿不会被 App 查到（App 查的是最新一个正式 Release），在 GitHub 网页上点“发布”后才算发出去。
 #
 # 用法：scripts/publish-release.sh            四端打包、生成，建草稿 Release
@@ -75,8 +75,8 @@ esac
 
 yuyue() { cargo run -q --release --manifest-path "$ROOT/core/Cargo.toml" -p yuyue-cli -- "$@"; }
 
-# 没写这一版的更新日志就不发。
-yuyue release-notes "$ROOT/CHANGELOG.md" "$VERSION" md > /dev/null
+# 没写这一版的更新日志就不发：校验三语结构化真源 changelog/{zh-Hans,zh-Hant,en}.md。
+node "$ROOT/scripts/release-notes.mjs" verify "$VERSION"
 
 # —— Windows 云端打包：尽早触发，与本机 Mac / iOS / Android 编译并行跑 ——
 WANT_WINDOWS=0
@@ -235,14 +235,20 @@ page() { # 语言 标题 → 更新窗口里显示的那页（字体、纸色和
 <html lang="$1"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>$2</title>
 <style>
-  :root { color-scheme: light dark; --bg: #F8F5F0; --t1: #2A2B2E; --t3: #8A8682; }
-  @media (prefers-color-scheme: dark) { :root { --bg: #1A1613; --t1: #EDEDEE; --t3: #8E8C89; } }
+  :root { color-scheme: light dark; --bg: #F8F5F0; --t1: #2A2B2E; --t2: #5D5A55; --t3: #8A8682; --chip: rgba(42,43,46,0.07); }
+  @media (prefers-color-scheme: dark) { :root { --bg: #1A1613; --t1: #EDEDEE; --t2: #B9B6B1; --t3: #8E8C89; --chip: rgba(255,255,255,0.1); } }
   body { margin: 0; padding: 18px 22px; background: var(--bg); color: var(--t1);
-         font: 14px/1.75 "Songti SC", "STSong", serif; -webkit-font-smoothing: antialiased; }
-  h1 { font-size: 17px; font-weight: 600; margin: 0 0 2px; }
-  .date { color: var(--t3); font: 12px -apple-system, sans-serif; margin-bottom: 12px; }
-  ul { margin: 0; padding-left: 1.1em; }
-  li { margin: 0 0 6px; }
+         font: 14px/1.75 -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif; -webkit-font-smoothing: antialiased; }
+  h1 { font: 600 18px/1.3 "Songti SC", "STSong", serif; margin: 0 0 2px; }
+  .date { color: var(--t3); font-size: 12px; margin-bottom: 12px; }
+  .lead { color: var(--t2); margin: 0 0 14px; }
+  h2 { font-size: 13px; font-weight: 600; color: var(--t3); letter-spacing: 0.02em; margin: 14px 0 6px; }
+  ul { margin: 0; padding-left: 1.15em; }
+  li { margin: 0 0 7px; }
+  strong { font-weight: 600; color: var(--t1); }
+  .plat { display: inline-block; font-size: 11px; line-height: 1.4; padding: 0 5px; margin: 0 2px;
+          border-radius: 4px; background: var(--chip); color: var(--t2); vertical-align: 1px; }
+  code { font: 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; padding: 1px 4px; border-radius: 4px; background: var(--chip); }
 </style></head><body>
 <h1>$2</h1>
 <div class="date">$3</div>
@@ -250,9 +256,13 @@ $4
 </body></html>
 HTML
 }
-DATE="$(grep -m1 "^## v\{0,1\}$VERSION " "$ROOT/CHANGELOG.md" | sed 's/^## [^ ]* [·—-] //')"
-page zh-Hans "语阅 $VERSION" "$DATE" "$(yuyue release-notes "$ROOT/CHANGELOG.md" "$VERSION" html-zh)" > "$OUT/notes-zh.html"
-page en "Yuyue $VERSION" "$DATE" "$(yuyue release-notes "$ROOT/CHANGELOG.md" "$VERSION" html-en)" > "$OUT/notes-en.html"
+DATE="$(node "$ROOT/scripts/release-notes.mjs" date "$VERSION")"
+HTML_ZH="$(node "$ROOT/scripts/release-notes.mjs" html "$VERSION" zh-Hans)"
+HTML_ZH_HANT="$(node "$ROOT/scripts/release-notes.mjs" html "$VERSION" zh-Hant)"
+HTML_EN="$(node "$ROOT/scripts/release-notes.mjs" html "$VERSION" en)"
+page zh-Hans "语阅 $VERSION" "$DATE" "$HTML_ZH" > "$OUT/notes-zh.html"
+page zh-Hant "語閱 $VERSION" "$DATE" "$HTML_ZH_HANT" > "$OUT/notes-zh-Hant.html"
+page en "Yuyue $VERSION" "$DATE" "$HTML_EN" > "$OUT/notes-en.html"
 
 PUBDATE="$(LC_ALL=C date -u '+%a, %d %b %Y %H:%M:%S +0000')"
 write_appcast() { # out-file zip-name sig-attrs
@@ -269,6 +279,7 @@ write_appcast() { # out-file zip-name sig-attrs
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
       <sparkle:releaseNotesLink>$BASE/notes-en.html</sparkle:releaseNotesLink>
       <sparkle:releaseNotesLink xml:lang="zh-Hans">$BASE/notes-zh.html</sparkle:releaseNotesLink>
+      <sparkle:releaseNotesLink xml:lang="zh-Hant">$BASE/notes-zh-Hant.html</sparkle:releaseNotesLink>
       <sparkle:fullReleaseNotesLink>https://github.com/$REPO/blob/main/CHANGELOG.md</sparkle:fullReleaseNotesLink>
       <enclosure url="$BASE/$2" type="application/octet-stream" $3 />
     </item>
@@ -292,8 +303,10 @@ SIZE_ARM64="$(stat -f %z "$OUT/$APK_ARM64_NAME")"
 SHA_ARM64="$(shasum -a 256 "$OUT/$APK_ARM64_NAME" | cut -d' ' -f1)"
 SIZE_ARMV7="$(stat -f %z "$OUT/$APK_ARMV7_NAME")"
 SHA_ARMV7="$(shasum -a 256 "$OUT/$APK_ARMV7_NAME" | cut -d' ' -f1)"
+# 发版时在 dist/ 临时生成旧版兼容的平铺 CHANGELOG.md（不提交进 git），供旧版 App 与 update.json 读取。
+node "$ROOT/scripts/release-notes.mjs" legacy-changelog > "$OUT/CHANGELOG.md"
 PAGE="https://github.com/$REPO/releases/tag/$TAG"
-yuyue update-json "$ROOT/CHANGELOG.md" "$VERSION" "$CODE" "$PAGE" \
+yuyue update-json "$OUT/CHANGELOG.md" "$VERSION" "$CODE" "$PAGE" \
   "$BASE/$APK_NAME" "$SIZE" "$SHA" "$BASE/CHANGELOG.md" \
   --abi arm64-v8a "$BASE/$APK_ARM64_NAME" "$SIZE_ARM64" "$SHA_ARM64" \
   --abi armeabi-v7a "$BASE/$APK_ARMV7_NAME" "$SIZE_ARMV7" "$SHA_ARMV7" \
@@ -312,8 +325,7 @@ fi
 cp "$DMG" "$OUT/Yuyue-mac-arm64.dmg"
 cp "$DMG_X64" "$OUT/Yuyue-mac-x86_64.dmg"
 cp "$IPA" "$OUT/Yuyue-ios-unsigned.ipa"
-cp "$ROOT/CHANGELOG.md" "$OUT/"
-yuyue release-notes "$ROOT/CHANGELOG.md" "$VERSION" md > "$DIST/release-$VERSION-notes.md"
+node "$ROOT/scripts/release-notes.mjs" github "$VERSION" --tag "$TAG" > "$DIST/release-$VERSION-notes.md"
 
 if [ "$WANT_WINDOWS" = 1 ]; then
   collect_windows

@@ -17,6 +17,7 @@ using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -29,7 +30,7 @@ namespace Yuyue.Core;
 /// 1:1 port of <c>Update.swift</c>, <c>MacUpdate.swift</c>, <c>UpdateUI.swift</c>, and <c>Feedback.swift</c>:
 /// - Stable &amp; Beta GitHub Releases update feed check via <see cref="YuyueCoreMethods.ParseUpdate"/> / <see cref="YuyueCoreMethods.CompareVersions"/>
 /// - Optional in-app Windows installer download with SHA-256 verification and progress dialog
-/// - Bundled <c>CHANGELOG.md</c> viewer via <see cref="YuyueCoreMethods.ParseChangelog"/>, Privacy sheet, and Open-Source Licenses sheet
+/// - Bundled structured tri-lingual changelog viewer (<c>changelog/{zh-Hans,zh-Hant,en}.md</c>) via <see cref="YuyueCoreMethods.ParseStructuredChangelog"/>, Privacy sheet, and Open-Source Licenses sheet
 /// - Single-channel AirFeedback frameless sheet composer with persisted draft, up to 4 EXIF-stripped JPEG images (≤ 2048 px, ≤ 8 MB), drag-and-drop &amp; Ctrl+V paste, collapsible device info card, inline error retry, and in-sheet thanks view.
 /// </summary>
 public sealed class UpdateAndFeedbackService
@@ -530,44 +531,34 @@ public sealed class UpdateAndFeedbackService
         return v.Build > 0 ? $"{name} (Build {v.Build})" : name;
     }
 
-    public Release[] LoadBundledChangelog()
+    public StructuredRelease[] LoadBundledChangelog()
     {
+        string preferred = L10n.IsEnglish ? "en.md" : L10n.IsTraditional ? "zh-Hant.md" : "zh-Hans.md";
+        string[] files = preferred == "zh-Hans.md"
+            ? ["zh-Hans.md", "en.md"]
+            : [preferred, "zh-Hans.md", "en.md"];
         try
         {
-            string[] candidates =
-            [
-                Path.Combine(AppContext.BaseDirectory, "Assets", "Shared", "CHANGELOG.md"),
-                Path.Combine(AppContext.BaseDirectory, "CHANGELOG.md"),
-                Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "..", "..", "CHANGELOG.md")),
-            ];
-            string? found = candidates.FirstOrDefault(File.Exists);
-            if (found is not null)
+            foreach (string file in files)
             {
-                string raw = File.ReadAllText(found, Encoding.UTF8);
-                var parsed = YuyueCoreMethods.ParseChangelog(raw);
-                if (parsed.Length > 0) return parsed;
+                string[] candidates =
+                [
+                    Path.Combine(AppContext.BaseDirectory, "Assets", "Shared", "changelog", file),
+                    Path.Combine(AppContext.BaseDirectory, "changelog", file),
+                    Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "..", "..", "changelog", file)),
+                ];
+                string? found = candidates.FirstOrDefault(File.Exists);
+                if (found is not null)
+                {
+                    string raw = File.ReadAllText(found, Encoding.UTF8);
+                    var parsed = YuyueCoreMethods.ParseStructuredChangelog(raw);
+                    if (parsed.Length > 0) return parsed;
+                }
             }
         }
         catch { }
 
-        return
-        [
-            new Release("0.1.0", "2026-11-23",
-            [
-                "全新桌面端书架、在读封面取色横带与内联书籍档案页",
-                "双栏仿真暖纸电子书阅读器、自定义纸张与字样册",
-                "本地离线 Kokoro 24kHz 自然人声、多角色原生演播与参考音色卡",
-                "书房电台双主播播客、有声书与电子书对齐",
-                "个人云盘 / WebDAV 无账号多端同步与本地快照备份",
-            ],
-            [
-                "Desktop library shelf, cover-dyed reading band, and inline book record page",
-                "Two-column warm-paper EPUB/MOBI/TXT/PDF reader with custom paper studio",
-                "On-device Kokoro 24kHz neural TTS, native multi-role casting, and reference voice cards",
-                "Private Studio dual-host podcasts and audiobook-to-ebook alignment",
-                "Serverless personal cloud / WebDAV sync and portable .yuyue snapshots",
-            ]),
-        ];
+        return [];
     }
 
     private async Task StageInstallerInBackgroundAsync(string version, string installerUrl, string? expectedSha256)
@@ -963,6 +954,7 @@ public sealed class UpdateAndFeedbackService
         var mono = new FontFamily(YYFontFamily.Mono.WindowsFamily());
         ContentDialog? dlgRef = null;
 
+        bool isEn = L10n.IsEnglish;
         var releases = LoadBundledChangelog();
         var stack = new StackPanel { Spacing = 12 };
         for (int i = 0; i < releases.Length; i++)
@@ -971,7 +963,7 @@ public sealed class UpdateAndFeedbackService
             int edition = releases.Length - i;
             bool isCurrent = string.Equals(r.Version, CurrentVersion, StringComparison.OrdinalIgnoreCase);
 
-            var card = new StackPanel { Spacing = 6 };
+            var card = new StackPanel { Spacing = 8 };
             var head = new Grid();
             var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
             titleRow.Children.Add(new TextBlock { Text = L10n.T($"第 {edition} 版"), FontFamily = serif, FontSize = 15, FontWeight = Microsoft.UI.Text.FontWeights.Bold, Foreground = ThemeHelper.Brush(p.T1) });
@@ -993,9 +985,66 @@ public sealed class UpdateAndFeedbackService
             head.Children.Add(new TextBlock { Text = r.Date, FontSize = 11.5, Foreground = ThemeHelper.Brush(p.T3), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center });
             card.Children.Add(head);
 
-            var lines = L10n.IsEnglish && r.NotesEn.Length > 0 ? r.NotesEn : r.NotesZh;
-            foreach (var item in lines)
-                card.Children.Add(new TextBlock { Text = "• " + item, FontSize = 12.5, Foreground = ThemeHelper.Brush(p.T2), TextWrapping = TextWrapping.Wrap, LineHeight = 20 });
+            if (!string.IsNullOrWhiteSpace(r.Lead))
+            {
+                var leadTb = new TextBlock
+                {
+                    Text = r.Lead,
+                    FontSize = 12.5,
+                    Foreground = ThemeHelper.Brush(p.T3),
+                    TextWrapping = TextWrapping.Wrap,
+                    LineHeight = 20,
+                };
+                L10n.Skip(leadTb);
+                card.Children.Add(leadTb);
+            }
+
+            foreach (var sec in r.Sections)
+            {
+                var secTitle = new TextBlock
+                {
+                    Text = sec.Title,
+                    FontSize = 11,
+                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                    Foreground = ThemeHelper.Brush(p.T3),
+                    Margin = new Thickness(0, 4, 0, 0),
+                };
+                L10n.Skip(secTitle);
+                card.Children.Add(secTitle);
+
+                foreach (var item in sec.Items)
+                {
+                    var tb = new TextBlock
+                    {
+                        FontSize = 12.5,
+                        Foreground = ThemeHelper.Brush(p.T2),
+                        TextWrapping = TextWrapping.Wrap,
+                        LineHeight = 20,
+                    };
+                    L10n.Skip(tb);
+                    tb.Inlines.Add(new Run { Text = "• " });
+                    if (!string.IsNullOrEmpty(item.Label))
+                    {
+                        tb.Inlines.Add(new Run
+                        {
+                            Text = item.Label,
+                            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                            Foreground = ThemeHelper.Brush(p.T1),
+                        });
+                        if (!string.IsNullOrEmpty(item.Platform))
+                        {
+                            tb.Inlines.Add(new Run
+                            {
+                                Text = isEn ? $" ({item.Platform})" : $"（{item.Platform}）",
+                                Foreground = ThemeHelper.Brush(p.T3),
+                            });
+                        }
+                        tb.Inlines.Add(new Run { Text = isEn ? ": " : "：" });
+                    }
+                    tb.Inlines.Add(new Run { Text = item.Body });
+                    card.Children.Add(tb);
+                }
+            }
 
             stack.Children.Add(new Border
             {
