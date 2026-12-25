@@ -10,6 +10,7 @@
 - **No process-random hashing for stable IDs/seeds**: use deterministic keys or FNV-1a / SHA-256.
 - **Conformance coverage**: any new cross-platform core behavior gets a declarative scenario in `fixtures/conformance/` so Rust, Swift, Kotlin, and C# all verify identical output.
 - **Backward compatibility**: never break existing libraries/snapshots in `fixtures/legacy/`.
+- **UI copy & terminology**: follow `docs/copy-style.md` for any `crate::i18n::tr(...)` user-facing text and run `node scripts/check-copy.mjs --diff --list`.
 
 ## Verification Commands
 ```sh

@@ -1,0 +1,5 @@
+<UserControl xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
+    <StackPanel>
+        <Button Content="资料库" ToolTipService.ToolTip="一键导入书籍" />
+    </StackPanel>
+</UserControl>
