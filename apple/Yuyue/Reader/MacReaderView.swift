@@ -123,20 +123,24 @@ struct MacReaderView: View {
                     .animation(
                         companionLayout.isResizing || YYMotion.reduce
                             ? nil
-                            : .spring(duration: 0.36, bounce: 0.04),
+                            : YYMotion.layout,
                         value: companionDockedInset
                     )
                 if let panel, panel != .companion {
-                    YYResizeHandle(width: $panelWidth, minWidth: 272, maxWidth: maxPanel, defaultWidth: 320, chrome: .floatingCard)
-                        .padding(.top, 6)
-                        .padding(.bottom, 14)
-                    side(panel)
-                        .frame(width: sideWidth)
-                        .padding(.trailing, 14)
-                        .padding(.bottom, 14)
-                        .padding(.top, 6)
+                    HStack(spacing: 0) {
+                        YYResizeHandle(width: $panelWidth, minWidth: 272, maxWidth: maxPanel, defaultWidth: 320, chrome: .floatingCard)
+                            .padding(.top, 6)
+                            .padding(.bottom, 14)
+                        side(panel)
+                            .frame(width: sideWidth)
+                            .padding(.trailing, 14)
+                            .padding(.bottom, 14)
+                            .padding(.top, 6)
+                    }
+                    .transition(YYMotion.slideTransition(edge: .trailing))
                 }
             }
+            .animation(YYMotion.reduce ? nil : YYMotion.standard, value: panel == nil || panel == .companion)
 
             MacCompanionDeck(
                 layout: companionLayout,
@@ -259,7 +263,7 @@ struct MacReaderView: View {
             }
         }
         .allowsHitTesting(false)
-        .animation(.easeInOut(duration: 0.2), value: eyeCare)
+        .animation(YYMotion.standard, value: eyeCare)
     }
 
     @ViewBuilder
@@ -292,10 +296,10 @@ struct MacReaderView: View {
                     ) {
                         model.openImage = nil
                     }
-                    .transition(.opacity)
+                    .transition(YYMotion.popoverTransition(anchor: .center))
                 }
             }
-            .animation(YYMotion.quick, value: model.openImage != nil)
+            .animation(YYMotion.standard, value: model.openImage != nil)
             .overlay { quickSearchOverlay }
             .background(paper.bg.ignoresSafeArea())
             .preferredColorScheme(paper.isDark ? .dark : .light)
@@ -679,17 +683,17 @@ struct MacReaderView: View {
                 if let e = model.elsewhere {
                     ElsewhereCard(elsewhere: e, tint: tint, stay: { model.elsewhere = nil }, jump: { model.jumpElsewhere() })
                         .frame(width: 396)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .transition(YYMotion.slideTransition(edge: .bottom))
                 }
                 if let open = model.openNote {
                     FootnoteCard(open: open, bookTitle: model.detail?.summary.title ?? "", tint: tint,
                                  toNotes: { model.goToNotes() }, done: { model.openNote = nil })
                         .frame(width: 396)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .transition(YYMotion.slideTransition(edge: .bottom))
                 }
                 if let back = model.sleepReturn {
                     SleepReturnCard(when: back.when, place: "\(back.chapter) \(back.at)") { model.answerSleepReturn(go: $0) }
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .transition(YYMotion.slideTransition(edge: .bottom))
                 }
                 if let back = model.returnTo, !model.immersive || peek {
                     ReturnPill(
@@ -699,7 +703,7 @@ struct MacReaderView: View {
                         dismiss: { model.dismissReturn() },
                         action: { model.goBack() }
                     )
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .transition(YYMotion.slideTransition(edge: .bottom))
                 }
                 if showsStepGuide {
                     MacStepGuideRibbon(paper: paper, tint: tint) {
@@ -710,7 +714,7 @@ struct MacReaderView: View {
                         capsuleHovered = over
                         syncCapsuleHoverState()
                     }
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .transition(YYMotion.slideTransition(edge: .bottom))
                 }
                 bottomCapsuleRow
                     .onHover { over in
@@ -1772,11 +1776,11 @@ struct MacReaderView: View {
                 .frame(width: 392)
                 .clipShape(.rect(cornerRadius: 14))
                 .yyFloatCard(.rect(cornerRadius: 14), shadow: ForeignCardShadow.layers)
+                .transition(YYMotion.popoverTransition(anchor: .topTrailing))
                 .padding(.top, 56)
                 .padding(.trailing, 20)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-            .transition(.opacity)
         }
     }
 

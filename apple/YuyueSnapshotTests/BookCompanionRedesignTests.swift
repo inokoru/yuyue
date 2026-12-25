@@ -783,8 +783,11 @@ struct BookCompanionRedesignTests {
         try await Task.sleep(for: .milliseconds(350))
 
         let frame = try #require(layout.floatingPanelFrameForTesting)
+        let expected = layout.resolvedFloatingScreenFrame()
         #expect(frame.width == CompanionGeometry.defaultFloatWidth)
-        #expect(frame.height == CompanionGeometry.defaultFloatHeight)
+        #expect(frame.height == expected.height)
+        #expect(frame.height <= CompanionGeometry.defaultFloatHeight)
+        #expect(frame.height >= CompanionGeometry.minFloatHeight)
     }
     #endif
 
@@ -1036,7 +1039,7 @@ struct BookCompanionRedesignTests {
         do {
             let (win, _, tv, scroll) = try await renderWindow(CompanionPromptPanel(promptID: "default-logic"))
             defer { win.orderOut(nil); win.contentView = nil }
-            #expect(tv.string == "提炼核心论点与逻辑")
+            #expect(tv.string == String(localized: "提炼核心论点与逻辑"))
             #expect(tv.textContainer?.lineFragmentPadding == 0)
             #expect(!scroll.hasVerticalScroller)
             #expect(scroll.scrollerStyle == .overlay)

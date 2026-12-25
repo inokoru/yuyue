@@ -576,7 +576,6 @@ public static class YYChrome
         dlg.Opened += (_, _) =>
         {
             UnclampDialogTemplateBounds(dlg, effectiveMaxW, maxHeight);
-            AnimateEntrance(surface, fromY: 6f, durationMs: 140);
         };
         return dlg;
     }
@@ -1214,52 +1213,17 @@ public static class YYChrome
     }
 
     /// <summary>
-    /// Smooth XAML RenderTransform vertical fade+slide entrance.
+    /// Smooth GPU Composition popover entrance via <see cref="YYMotion"/> (auto-retargeting &amp; reduced-motion aware).
     /// </summary>
-    public static void AnimateEntrance(UIElement element, float fromY = 6f, int durationMs = 140)
+    public static void AnimateEntrance(UIElement element, float fromY = 6f, int durationMs = YYDuration.PopoverMs)
     {
-        try
-        {
-            if (element.RenderTransform is not TranslateTransform tt)
-            {
-                tt = new TranslateTransform();
-                element.RenderTransform = tt;
-            }
-            tt.X = 0;
-            tt.Y = fromY;
-            element.Opacity = 0.0;
-
-            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-            var sb = new Storyboard();
-
-            var yAnim = new DoubleAnimation
-            {
-                From = fromY,
-                To = 0,
-                Duration = new Duration(System.TimeSpan.FromMilliseconds(durationMs)),
-                EasingFunction = ease,
-            };
-            Storyboard.SetTarget(yAnim, tt);
-            Storyboard.SetTargetProperty(yAnim, "Y");
-            sb.Children.Add(yAnim);
-
-            var opAnim = new DoubleAnimation
-            {
-                From = 0.0,
-                To = 1.0,
-                Duration = new Duration(System.TimeSpan.FromMilliseconds(Math.Max(80, durationMs - 20))),
-                EasingFunction = ease,
-            };
-            Storyboard.SetTarget(opAnim, element);
-            Storyboard.SetTargetProperty(opAnim, "Opacity");
-            sb.Children.Add(opAnim);
-
-            sb.Begin();
-        }
-        catch
-        {
-            element.Opacity = 1.0;
-        }
+        YYMotion.AnimatePopoverEnter(
+            element,
+            anchorX: 0.5f,
+            anchorY: 0.0f,
+            fromY: fromY,
+            reduced: YYMotion.IsReducedMotion(),
+            durationMs: durationMs);
     }
 
     /// <summary>
@@ -1397,6 +1361,11 @@ public static class YYChrome
         void Write()
         {
             timer?.Stop();
+            if (YYMotion.IsReducedMotion())
+            {
+                RenderInstant();
+                return;
+            }
             for (int i = 0; i < 3; i++)
             {
                 mainLines[i].Points.Clear();

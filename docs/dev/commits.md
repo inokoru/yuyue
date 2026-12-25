@@ -89,9 +89,9 @@ perf(core): find anchors by longest increasing subsequence
   - 正式版 `v0.1.0`
   - 测试版 `v0.1.0-beta.1`，在 GitHub 上标成预发布，App 检查更新不会查到它
   - 模型 `models-1`，App 里写死了这个地址，发出去就不再移动、不删
-- **发版提交**：`chore(release): 0.1.0`，只改版本号、编号和 `CHANGELOG.md`。
+- **发版提交**：`chore(release): 0.1.0`，只改版本号、编号和 `changelog/{zh-Hans,zh-Hant,en}.md`。
 
-`CHANGELOG.md` 是写给用户看的，手写，不从提交里生成。
+`changelog/` 里的三语日志是写给用户看的，按 `yuyue-changelog` 规范整理，不直接贴提交记录。
 
 ## 检查
 

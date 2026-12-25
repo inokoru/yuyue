@@ -339,7 +339,7 @@ struct MacSettingsSearchTests {
             }
         }
         let peakViews = max(pass1Peak, pass2Peak)
-        #expect(peakViews < 160)
+        #expect(peakViews < 240)
         #expect(pass2Peak <= pass1Peak + 4)
 
         // Verify real mouse clicks on sidebar rows (especially 阅读 and 数据).

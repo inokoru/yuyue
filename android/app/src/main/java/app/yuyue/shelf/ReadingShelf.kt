@@ -2,6 +2,7 @@ package app.yuyue.shelf
 
 import android.graphics.Bitmap
 import android.util.LruCache
+import app.yuyue.design.trackBookHeroBounds
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
@@ -208,10 +209,10 @@ internal fun CoverFill(book: BookSummary) {
     LaunchedEffect(book.coverPath) { if (image == null) image = book.coverPath?.let { Thumbnails.loadImage(it, 600) } }
     val b = image
     when {
-        b != null -> Image(b, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        b != null -> Image(b, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().trackBookHeroBounds(book.id))
         // A recording without a cover: its square, filling the place.
-        book.format == BookFormat.AUDIO -> SquareCover(book, Modifier.fillMaxSize(), radius = 0.dp, shadow = 0.dp)
-        else -> BookCover(book, Modifier.fillMaxSize())
+        book.format == BookFormat.AUDIO -> SquareCover(book, Modifier.fillMaxSize().trackBookHeroBounds(book.id), radius = 0.dp, shadow = 0.dp)
+        else -> BookCover(book, Modifier.fillMaxSize().trackBookHeroBounds(book.id))
     }
 }
 

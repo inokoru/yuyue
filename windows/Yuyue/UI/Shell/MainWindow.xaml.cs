@@ -1296,7 +1296,17 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
         _toastTimer.Tick += (_, _) =>
         {
             _toastTimer.Stop();
-            ShellToastBanner.Visibility = Visibility.Collapsed;
+            YYMotion.AnimatePopoverExit(
+                ShellToastBanner,
+                anchorX: 0.5f,
+                anchorY: 1.0f,
+                toY: 6.0f,
+                reduced: YYMotion.IsReducedMotion(),
+                onCompleted: () =>
+                {
+                    if (_toastTimer is null || !_toastTimer.IsEnabled)
+                        ShellToastBanner.Visibility = Visibility.Collapsed;
+                });
         };
         _toastTimer.Start();
     }
@@ -1455,11 +1465,7 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
     private static Color WithAlpha(Color c, double opacity) =>
         Color.FromArgb((byte)Math.Clamp((int)Math.Round(opacity * 255), 0, 255), c.R, c.G, c.B);
 
-    private static bool IsDropReducedMotion()
-    {
-        try { return !new Windows.UI.ViewManagement.UISettings().AnimationsEnabled; }
-        catch { return false; }
-    }
+    private static bool IsDropReducedMotion() => YYMotion.IsReducedMotion();
 
     internal static (string Headline, string Subtitle, string DragCaption) FormatFileDropHintCopy(
         string? collection,
@@ -1612,39 +1618,16 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
         _dropOverlayAnim?.Stop();
         _dropOverlayAnim = null;
         DropOverlay.Visibility = Visibility.Visible;
+        DropOverlayHeroTranslate.Y = 0.0;
+        DropOverlay.Opacity = 1.0;
 
-        if (IsDropReducedMotion())
-        {
-            DropOverlay.Opacity = 1.0;
-            DropOverlayHeroTranslate.Y = 0.0;
-            return;
-        }
-
-        DropOverlayHeroTranslate.Y = 8.0;
-        var sb = new Storyboard();
-
-        var opAnim = new DoubleAnimation
-        {
-            To = 1.0,
-            Duration = new Duration(System.TimeSpan.FromMilliseconds(150)),
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
-        };
-        Storyboard.SetTarget(opAnim, DropOverlay);
-        Storyboard.SetTargetProperty(opAnim, "Opacity");
-        sb.Children.Add(opAnim);
-
-        var yAnim = new DoubleAnimation
-        {
-            To = 0.0,
-            Duration = new Duration(System.TimeSpan.FromMilliseconds(170)),
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
-        };
-        Storyboard.SetTarget(yAnim, DropOverlayHeroTranslate);
-        Storyboard.SetTargetProperty(yAnim, "Y");
-        sb.Children.Add(yAnim);
-
-        _dropOverlayAnim = sb;
-        sb.Begin();
+        YYMotion.AnimateSlideYAndOpacity(
+            DropOverlay,
+            toOpacity: 1.0f,
+            toY: 0.0f,
+            durationMs: YYDuration.PopoverMs,
+            reduced: IsDropReducedMotion(),
+            fromY: 8.0f);
     }
 
     internal void ScheduleHideFileDropHint()
@@ -1675,46 +1658,17 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
         _dropOverlayAnim?.Stop();
         _dropOverlayAnim = null;
 
-        if (immediate || IsDropReducedMotion())
-        {
-            DropOverlay.Opacity = 0.0;
-            DropOverlayHeroTranslate.Y = 8.0;
-            DropOverlay.Visibility = Visibility.Collapsed;
-            return;
-        }
-
-        var sb = new Storyboard();
-
-        var opAnim = new DoubleAnimation
-        {
-            To = 0.0,
-            Duration = new Duration(System.TimeSpan.FromMilliseconds(110)),
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn },
-        };
-        Storyboard.SetTarget(opAnim, DropOverlay);
-        Storyboard.SetTargetProperty(opAnim, "Opacity");
-        sb.Children.Add(opAnim);
-
-        var yAnim = new DoubleAnimation
-        {
-            To = 4.0,
-            Duration = new Duration(System.TimeSpan.FromMilliseconds(110)),
-            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn },
-        };
-        Storyboard.SetTarget(yAnim, DropOverlayHeroTranslate);
-        Storyboard.SetTargetProperty(yAnim, "Y");
-        sb.Children.Add(yAnim);
-
-        sb.Completed += (_, _) =>
-        {
-            if (!_dropOverlayVisible)
+        YYMotion.AnimateSlideYAndOpacity(
+            DropOverlay,
+            toOpacity: 0.0f,
+            toY: 8.0f,
+            durationMs: YYDuration.ExitMs,
+            reduced: immediate || IsDropReducedMotion(),
+            onCompleted: () =>
             {
-                DropOverlay.Visibility = Visibility.Collapsed;
-                DropOverlayHeroTranslate.Y = 8.0;
-            }
-        };
-        _dropOverlayAnim = sb;
-        sb.Begin();
+                if (!_dropOverlayVisible)
+                    DropOverlay.Visibility = Visibility.Collapsed;
+            });
     }
 
     private void RootGrid_DragLeave(object sender, DragEventArgs e) => ScheduleHideFileDropHint();
@@ -1741,14 +1695,36 @@ public sealed partial class MainWindow : Window, IDebugScreenshotCapable
             await FilesDroppedHandler(paths);
     }
 
+    private bool _fullScreenPeekHovered;
+
     private void FullScreenPeek_Entered(object sender, PointerRoutedEventArgs e)
     {
-        if (_isFullScreen) FullScreenPeekBar.Visibility = Visibility.Visible;
+        if (!_isFullScreen) return;
+        _fullScreenPeekHovered = true;
+        FullScreenPeekBar.Visibility = Visibility.Visible;
+        YYMotion.AnimateSlideYAndOpacity(
+            FullScreenPeekBar,
+            toOpacity: 1.0f,
+            toY: 0.0f,
+            durationMs: YYDuration.QuickMs,
+            reduced: YYMotion.IsReducedMotion(),
+            fromY: -6.0f);
     }
 
     private void FullScreenPeek_Exited(object sender, PointerRoutedEventArgs e)
     {
-        FullScreenPeekBar.Visibility = Visibility.Collapsed;
+        _fullScreenPeekHovered = false;
+        YYMotion.AnimateSlideYAndOpacity(
+            FullScreenPeekBar,
+            toOpacity: 0.0f,
+            toY: -6.0f,
+            durationMs: YYDuration.ExitMs,
+            reduced: YYMotion.IsReducedMotion(),
+            onCompleted: () =>
+            {
+                if (!_fullScreenPeekHovered)
+                    FullScreenPeekBar.Visibility = Visibility.Collapsed;
+            });
     }
 
     private void ExitFullScreen_Click(object sender, RoutedEventArgs e) => SetFullScreen(false);

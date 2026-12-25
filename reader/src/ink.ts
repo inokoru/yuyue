@@ -32,6 +32,8 @@ interface TextRun {
 
 let active: number | null = null;
 let activeEls: HTMLElement[] = [];
+let prevInkEls: HTMLElement[] = [];
+let prevInkTimer = 0;
 let activeBubbles: Element[] = [];
 let activeMediaBlocks: Element[] = [];
 let bars: Bar[] = [];
@@ -265,10 +267,20 @@ function startReadText(nodes: Text[]): void {
   showReadText();
 }
 
+function clearPrevInk(): void {
+  if (prevInkTimer) {
+    clearTimeout(prevInkTimer);
+    prevInkTimer = 0;
+  }
+  for (const el of prevInkEls) el.classList.remove('yy-ink-prev');
+  prevInkEls = [];
+}
+
 function teardown(keepReading = false): void {
   clearTimers();
   stopWords();
   stopReadText();
+  clearPrevInk();
   if (!keepReading) document.documentElement.removeAttribute('data-yy-reading');
   for (const b of bars) if (b.anim) b.anim.cancel();
   bars = [];
@@ -276,7 +288,17 @@ function teardown(keepReading = false): void {
     inkLayer.textContent = '';
     inkLayer.classList.remove('yy-ink-lite', 'yy-ink-fill', 'yy-ink-sweep', 'yy-ink-focus');
   }
-  for (const el of activeEls) el.classList.remove('yy-ink', 'yy-ink-full', 'yy-ink-pending', 'yy-ink-lite', 'yy-tr-ink');
+  const keepFocusFade = keepReading && !useFull() && inkStyle() === 'focus';
+  for (const el of activeEls) {
+    el.classList.remove('yy-ink', 'yy-ink-full', 'yy-ink-pending', 'yy-ink-lite', 'yy-tr-ink');
+    if (keepFocusFade) {
+      el.classList.add('yy-ink-prev');
+      prevInkEls.push(el);
+    }
+  }
+  if (prevInkEls.length) {
+    prevInkTimer = window.setTimeout(clearPrevInk, 220);
+  }
   activeEls = [];
   for (const bq of activeBubbles) bq.classList.remove('yy-bq-active');
   activeBubbles = [];

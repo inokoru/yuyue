@@ -446,7 +446,7 @@ struct SegmentedBookProgressBar: View {
                         .frame(width: 8, height: 8)
                         .position(x: min(width - 4, max(4, width * origin)), y: geo.size.height / 2)
                         .allowsHitTesting(false)
-                        .transition(.scale(scale: 0.5).combined(with: .opacity))
+                        .transition(YYMotion.reduce ? .opacity : .scale(scale: 0.90).combined(with: .opacity))
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -473,12 +473,12 @@ struct SegmentedBookProgressBar: View {
                     .overlay(Capsule().strokeBorder(YYColor.line, lineWidth: 0.5))
                     .shadow(color: .black.opacity(0.16), radius: 8, y: 3)
                     .fixedSize()
+                    .transition(YYMotion.popoverTransition(anchor: .bottom))
                     .offset(
                         x: min(max(0, width * d - 88), max(0, width - 176)),
                         y: -30
                     )
                     .allowsHitTesting(false)
-                    .transition(.opacity.combined(with: .scale(scale: 0.92)))
                 }
             }
             .gesture(

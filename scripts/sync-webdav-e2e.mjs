@@ -376,17 +376,27 @@ async function main() {
     assert.ok(android.run('sentences', android.dir, bookId, '0').length > 0);
     console.log('✓ webdav.bidirectional_sync');
 
-    // Scenario 2: webdav.disjoint_settings_merge
+    // Scenario 2: webdav.disjoint_settings_merge (shared settings merge; font_size stays device-local)
     mac.run('settings', mac.dir, 'kami', '-');
-    android.run('settings', android.dir, '-', '22');
+    android.run('settings', android.dir, '-', '22', 'serif');
     await syncDevice(mac, dav, workDir);
     await syncDevice(android, dav, workDir);
     await syncDevice(mac, dav, workDir);
     for (const dev of [mac, android]) {
       const s = JSON.parse(dev.run('settings', dev.dir));
       assert.equal(s.paper, 'kami', `${dev.name} paper should merge to kami`);
-      assert.equal(s.font_size, 22, `${dev.name} font_size should merge to 22`);
+      assert.equal(s.font, 'serif', `${dev.name} font should merge to serif`);
     }
+    assert.equal(
+      JSON.parse(mac.run('settings', mac.dir)).font_size,
+      19,
+      'MacBook font_size must stay device-local (19)'
+    );
+    assert.equal(
+      JSON.parse(android.run('settings', android.dir)).font_size,
+      22,
+      'Pixel font_size must stay device-local (22)'
+    );
     console.log('✓ webdav.disjoint_settings_merge');
 
     // Scenario 3: webdav.offline_conflict_resolution

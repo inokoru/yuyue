@@ -98,14 +98,14 @@ fun UpdateFloatingCapsule(
                     },
                     onDragEnd = {
                         val vy = velocityTracker.calculateVelocity().y
-                        if (dragOffsetY.value < -24.dp.toPx() || vy < -350.dp.toPx()) {
+                        if (dragOffsetY.value + vy * 0.10f < -24.dp.toPx() || vy < -350.dp.toPx()) {
                             scope.launch {
-                                launch { dragOffsetY.animateTo(-72.dp.toPx(), YYMotion.exit()) }
+                                launch { dragOffsetY.animateTo(-72.dp.toPx(), YYMotion.layout(), initialVelocity = vy) }
                                 shown.animateTo(0f, YYMotion.exit())
                                 onDismiss()
                             }
                         } else {
-                            scope.launch { dragOffsetY.animateTo(0f, YYMotion.layout()) }
+                            scope.launch { dragOffsetY.animateTo(0f, YYMotion.tactileSpring(), initialVelocity = vy) }
                         }
                     },
                     onDragCancel = {

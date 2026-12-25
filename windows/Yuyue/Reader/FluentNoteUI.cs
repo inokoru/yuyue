@@ -1687,32 +1687,19 @@ internal static class FluentNoteUI
 
         if (onUndo is not null)
         {
-            var scale = new ScaleTransform { ScaleX = 1.0, ScaleY = 1.0 };
             var progressLine = new Border
             {
                 Height = 2.5,
                 Background = ThemeHelper.Brush(tc.Accent),
                 VerticalAlignment = VerticalAlignment.Bottom,
                 HorizontalAlignment = HorizontalAlignment.Stretch,
-                RenderTransformOrigin = new Point(0, 0.5),
-                RenderTransform = scale,
                 IsHitTestVisible = false,
             };
             progressLine.Loaded += (_, _) =>
             {
-                var anim = new DoubleAnimation
-                {
-                    From = 1.0,
-                    To = 0.0,
-                    Duration = new Duration(System.TimeSpan.FromSeconds(durationSeconds)),
-                    EnableDependentAnimation = true,
-                };
-                Storyboard.SetTarget(anim, scale);
-                Storyboard.SetTargetProperty(anim, "ScaleX");
-                var sb = new Storyboard();
-                sb.Children.Add(anim);
-                sb.Begin();
+                YYMotion.AnimateCountdownScaleX(progressLine, durationSeconds, YYMotion.IsReducedMotion());
             };
+            progressLine.Unloaded += (_, _) => YYMotion.ResetVisual(progressLine);
             host.Children.Add(progressLine);
         }
 

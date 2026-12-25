@@ -799,11 +799,12 @@ internal static class WindowsFontPicker
         });
         tile.Child = stack;
 
+        bool tilePressed = false;
         tile.PointerEntered += (_, _) =>
         {
             tile.Background = ThemeHelper.Brush(hoverBg);
             tile.BorderBrush = ThemeHelper.Brush(hoverBorder);
-            if (!library.Prefs.GlobalEinkMode)
+            if (!YYMotion.IsReducedMotion(library.Prefs.GlobalEinkMode))
             {
                 leftTx.Rotation = -16;
                 leftTx.TranslateX = -9;
@@ -813,6 +814,11 @@ internal static class WindowsFontPicker
         };
         tile.PointerExited += (_, _) =>
         {
+            if (tilePressed)
+            {
+                tilePressed = false;
+                YYMotion.AnimatePressScale(tile, pressed: false, reduced: YYMotion.IsReducedMotion(library.Prefs.GlobalEinkMode));
+            }
             tile.Background = ThemeHelper.Brush(normalBg);
             tile.BorderBrush = ThemeHelper.Brush(p.Line);
             leftTx.Rotation = -10;
@@ -824,9 +830,24 @@ internal static class WindowsFontPicker
         {
             if (e.GetCurrentPoint(tile).Properties.IsLeftButtonPressed)
             {
-                onOpen();
+                tilePressed = true;
+                YYMotion.AnimatePressScale(tile, pressed: true, reduced: YYMotion.IsReducedMotion(library.Prefs.GlobalEinkMode));
                 e.Handled = true;
             }
+        };
+        tile.PointerReleased += (_, e) =>
+        {
+            if (!tilePressed) return;
+            tilePressed = false;
+            YYMotion.AnimatePressScale(tile, pressed: false, reduced: YYMotion.IsReducedMotion(library.Prefs.GlobalEinkMode));
+            onOpen();
+            e.Handled = true;
+        };
+        tile.PointerCaptureLost += (_, _) =>
+        {
+            if (!tilePressed) return;
+            tilePressed = false;
+            YYMotion.AnimatePressScale(tile, pressed: false, reduced: YYMotion.IsReducedMotion(library.Prefs.GlobalEinkMode));
         };
 
         ToolTipService.SetToolTip(tile, L10n.T("更多字体"));

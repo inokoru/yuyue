@@ -3,6 +3,8 @@
 ## Start Here (Map & Lessons)
 
 - **改代码前先读 [LESSONS.md](LESSONS.md)**：记录近期合并代码与测试中真实踩过的坑；同类问题反复出现 3 次以上会晋升为本文件规则或 `scripts/check-*.mjs` 门禁。
+- **改用户可见文案前先读 [docs/copy-style.md](docs/copy-style.md)**：统一语气（平实中性工具腔）、标准术语表与标点规范，并用 `node scripts/check-copy.mjs --diff --list` 自检。
+- **改动画、转场或手势前先读 [docs/motion-spec.md](docs/motion-spec.md)**：按四级频率法选择 `YYMotion` 语义档位，禁止 `ease-in` / `scale(0)` / 布局属性 `@keyframes` / 无缓动裸 `tween()` / WinUI DrillIn 微移，并用 `node scripts/check-motion.mjs --diff` 自检。
 - **按目录读本端指南**（避免把五种语言栈塞进同一份上下文）：
   - [core/AGENTS.md](core/AGENTS.md)（Rust + UniFFI + Conformance）
   - [reader/AGENTS.md](reader/AGENTS.md)（TypeScript WebView + Bridge Schema + Playwright）
@@ -19,6 +21,8 @@
 | UniFFI 类型占用 C# 的 `TimeSpan` | 音频区间用 `AudioSpan`（`core/yuyue-core/src/audiobook/api.rs`）；`node scripts/check-csharp-name-collisions.mjs` |
 | 书页通信结构与三端解析漂移 | `node reader/scripts/generate-schema.mjs --check` + 三端 `ReaderBridgeContractTest*` |
 | 多端 API / 功能静默漏接 | `node scripts/audit-api-parity.mjs`、`node scripts/check-parity.mjs`、`node scripts/check-platform-diff.mjs` |
+| AI 写出怪文案 / 术语漂移 / 弯引号 / 营销词 | [docs/copy-style.md](docs/copy-style.md)；`node scripts/check-copy.mjs`（CI 阻断新增）+ `node scripts/check-copy.mjs --diff --list` |
+| 写出 Win 感微移 / `ease-in` 发黏 / 布局重排动画 / 无视减动效 | [docs/motion-spec.md](docs/motion-spec.md)；`node scripts/check-motion.mjs`（CI 阻断新增）+ `node scripts/check-motion.mjs --diff` |
 
 ## 禁止靠猜文案与堆砌硬编码词表做控制流
 
@@ -41,6 +45,12 @@
 
 6. **修启发式误判先做减法，禁止拿更长词表“打地鼠”**
    - 当某条关键词猜测出现误判时，优先选择**删除猜测、改用结构化字段/状态码，或交给模型/用户处理**，而不是继续往硬编码词表里追加更多同义词或例外列表。
+
+## 界面文案与术语硬规则
+
+1. **先查规范，不凭感觉造词**：新增或修改任何用户可见文案前先读 [docs/copy-style.md](docs/copy-style.md)，严格遵循平实中性工具软件腔、标准术语表（`书架`/`密钥`/`编辑想法`/`更改样式`/`声剧`/`系统字体`等）与直角引号 `「…」`。
+2. **跨端同文，禁止四端各自发挥**：涉及跨端功能的文案先定唯一一份中文清单，四端直接照抄同一份原文并同步 `en` / `zh-Hant` 词表。
+3. **自动门禁 + 交付附文案表**：改完必跑 `node scripts/check-copy.mjs --diff --list`（CI 跑全量基线 `node scripts/check-copy.mjs` 拦截任何新增违规）；凡本次改动新增或修改 **≥ 3 条**用户可见文案，交付回复中必须附一张精简的「新增/改动文案表」供快速审阅。
 
 ## 四端功能对齐硬规则（macOS / iOS / Android / Windows）
 

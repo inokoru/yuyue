@@ -26,6 +26,8 @@ import org.xml.sax.helpers.DefaultHandler
 import uniffi.yuyue_core.ConflictChoice
 import uniffi.yuyue_core.DeviceInfo
 import uniffi.yuyue_core.NoteConflict
+import uniffi.yuyue_core.OneDriveApiError
+import uniffi.yuyue_core.OneDriveErrorKind
 import uniffi.yuyue_core.S3Addressing
 import uniffi.yuyue_core.S3Config
 import uniffi.yuyue_core.SyncPart
@@ -117,12 +119,15 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
     /** Thoughts changed on two devices before either heard from the other. */
     var conflicts by mutableStateOf<List<NoteConflict>>(emptyList())
         private set
-    /** "webdav", "s3", "drive", or "none". */
+    /** "webdav", "s3", "drive", "onedrive", or "none". */
     var method by mutableStateOf(Prefs.string(METHOD, "none"))
         private set
-    val on get() = method == "webdav" || method == "s3" || method == "drive"
+    val on get() = method == "webdav" || method == "s3" || method == "drive" || method == "onedrive"
     /** The Google account's address, to show. */
     var driveEmail by mutableStateOf(Prefs.string(DriveAuth.EMAIL).ifEmpty { null })
+        private set
+    /** The Microsoft account's address, to show. */
+    var oneDriveEmail by mutableStateOf(Prefs.string(OneDriveAuth.EMAIL).ifEmpty { null })
         private set
     /** 书文件: each book's own file goes into the folder too. On the phone only over Wi‑Fi unless allowed. */
     var syncsFiles by mutableStateOf(Prefs.bool(FILES, true))
@@ -366,6 +371,32 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
         }
     }
 
+    /** OneDrive, after OAuth 2.0 PKCE completes: verifies `special/approot`, keeps it, and syncs. */
+    suspend fun connectOneDrive() {
+        val folder = OneDriveFolder()
+        try {
+            folder.prepare()
+            folder.list()
+        } catch (e: Exception) {
+            OneDriveAuth.clearCredentials()
+            throw e
+        }
+        val email = folder.email()
+        Prefs.set(OneDriveAuth.EMAIL, email ?: "")
+        withContext(Dispatchers.Main) {
+            oneDriveEmail = email
+            running?.cancel()
+            running = null
+            cancelBookDownloads()
+            pendingSync = false
+            pendingForce = false
+            resetRemoteCache()
+            Prefs.set(METHOD, "onedrive")
+            method = "onedrive"
+            startSync(force = true)
+        }
+    }
+
     private fun resetRemoteCache() {
         preparedTargetKey = null
         Prefs.set(SEEN, "{}")
@@ -379,6 +410,7 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
         "webdav" -> webdav?.let { "webdav|${it.url}|${it.user}|${it.folder}" } ?: ""
         "s3" -> s3?.let { "s3|${it.endpoint}|${it.bucket}|${it.prefix}|${it.region}|${it.addressing}" } ?: ""
         "drive" -> "drive|${driveEmail.orEmpty()}"
+        "onedrive" -> "onedrive|${oneDriveEmail.orEmpty()}"
         else -> ""
     }
 
@@ -386,6 +418,7 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
         "webdav" -> webdav?.let(::WebDAVFolder)
         "s3" -> s3?.let(::S3Folder)
         "drive" -> DriveFolder(context, accountEmail = driveEmail)
+        "onedrive" -> if (OneDriveAuth.clientId != null && !Keys.read(OneDriveAuth.REFRESH_TOKEN).isNullOrBlank()) OneDriveFolder() else null
         else -> null
     }
 
@@ -401,6 +434,10 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
             DriveAuth.clearBrowserOAuth()
             Prefs.set(DriveAuth.EMAIL, "")
             driveEmail = null
+        } else if (method == "onedrive") {
+            OneDriveAuth.clearCredentials()
+            Prefs.set(OneDriveAuth.EMAIL, "")
+            oneDriveEmail = null
         }
         Prefs.set(METHOD, "none")
         method = "none"
@@ -784,8 +821,16 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
 
     class DriveError(val status: Int, val reason: String?, val serverMessage: String?) : IOException(reason ?: "HTTP $status")
 
+    class OneDriveError(val apiError: OneDriveApiError) : IOException(apiError.code.ifEmpty { "HTTP ${apiError.status}" })
+
     /** The Google account has to allow 语阅 again. */
     class SignedOut : IOException("signed out")
+
+    /** The Microsoft OneDrive account has to allow 语阅 again. */
+    class OneDriveSignedOut : IOException("onedrive signed out")
+
+    /** No OneDrive Entra ID client id baked into this build. */
+    class OneDriveNotRegistered : IOException("onedrive not registered")
 
     companion object {
         private const val SUFFIX = ".yuyue-sync.json"
@@ -893,10 +938,28 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
         }
 
         internal fun isReauthError(e: Throwable): Boolean =
-            e is SignedOut || (e is DriveAuth.AuthError && e.kind == DriveAuth.ErrorKind.SIGN_IN_REQUIRED)
+            e is SignedOut
+                || e is OneDriveSignedOut
+                || (e is OneDriveError && e.apiError.kind == OneDriveErrorKind.SIGNED_OUT)
+                || (e is DriveAuth.AuthError && e.kind == DriveAuth.ErrorKind.SIGN_IN_REQUIRED)
 
         fun message(e: Throwable): String = when {
             e is SignedOut -> t("Google 账号授权已失效，请重新登录")
+            e is OneDriveSignedOut -> t("OneDrive 账号授权已失效，请重新登录")
+            e is OneDriveNotRegistered -> t("当前版本暂未支持 OneDrive 同步")
+            e is OneDriveError -> when (e.apiError.kind) {
+                OneDriveErrorKind.SIGNED_OUT -> t("OneDrive 账号授权已失效，请重新登录")
+                OneDriveErrorKind.QUOTA_EXCEEDED -> t("OneDrive 云端空间不足")
+                OneDriveErrorKind.RATE_LIMITED -> t("OneDrive 请求过于频繁，请稍后重试")
+                OneDriveErrorKind.ACCESS_DENIED -> t("没有 OneDrive 应用目录的访问权限，请重新登录")
+                OneDriveErrorKind.NOT_FOUND -> t("OneDrive 中找不到该同步文件")
+                OneDriveErrorKind.CONFLICT -> t("OneDrive 文件冲突，将在下次同步时重试")
+                OneDriveErrorKind.OTHER -> if (e.apiError.message.isNotBlank()) {
+                    t("OneDrive 返回错误（%lld）：%@", e.apiError.status.toInt(), e.apiError.message.take(140))
+                } else {
+                    t("OneDrive 返回错误（%lld）", e.apiError.status.toInt())
+                }
+            }
             e is DriveAuth.AuthError -> when (e.kind) {
                 DriveAuth.ErrorKind.NOT_REGISTERED -> t("此安装包的 Google Drive 授权尚未配置（状态码 %lld），请改用 WebDAV 或 S3 同步", e.statusCode)
                 DriveAuth.ErrorKind.PLAY_SERVICES_UNAVAILABLE -> t("本机未安装或未启用 Google Play 服务（状态码 %lld），请改用 WebDAV 或 S3 同步", e.statusCode)

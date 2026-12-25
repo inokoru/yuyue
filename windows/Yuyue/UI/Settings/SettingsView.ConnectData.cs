@@ -1545,7 +1545,7 @@ public sealed partial class SettingsView
         PageBodyStack.Children.Add(MakeSectionHeader("同步方式", dark, first: true));
 
         var methodCombo = new ComboBox { Width = 260 };
-        (string Key, string Lbl)[] methods = [("none", "停止同步"), ("webdav", "WebDAV（坚果云、群晖、Nextcloud…）"), ("s3", "S3 对象存储（R2、MinIO、OSS、AWS S3…）"), ("folder", "同步文件夹（OneDrive / 坚果云等）"), ("gdrive", "Google Drive")];
+        (string Key, string Lbl)[] methods = [("none", "停止同步"), ("webdav", "WebDAV（坚果云、群晖、Nextcloud…）"), ("s3", "S3 对象存储（R2、MinIO、OSS、AWS S3…）"), ("folder", "同步文件夹（本地云盘目录）"), ("gdrive", "Google Drive"), ("onedrive", "OneDrive")];
         foreach (var (_, l) in methods) methodCombo.Items.Add(L10n.T(l));
         methodCombo.SelectedIndex = Math.Max(0, Array.FindIndex(methods, x => x.Key == _library.Prefs.SyncMethod));
         methodCombo.SelectionChanged += (_, _) =>
@@ -1979,6 +1979,103 @@ public sealed partial class SettingsView
                 "部分 Google Cloud 桌面端凭据换取令牌时需附带 Client Secret，仅在本机加密保存",
                 gSecretBox);
             PageBodyStack.Children.Add(gAdvancedExp);
+        }
+        else if (_library.Prefs.SyncMethod == "onedrive")
+        {
+            bool hasOneDriveOAuth = _library.Sync.HasOneDriveOAuth;
+            bool odConnected = hasOneDriveOAuth && !string.IsNullOrWhiteSpace(_library.Secrets.Get(SyncService.OneDriveRefreshSecretKey));
+            string odDesc = !hasOneDriveOAuth
+                ? "当前版本尚未开通 OneDrive 同步，敬请期待；也可先使用 WebDAV / S3 或同步文件夹"
+                : odConnected
+                    ? (!string.IsNullOrWhiteSpace(_library.Prefs.OneDriveEmail)
+                        ? $"已连接账号：{_library.Prefs.OneDriveEmail}（应用专属目录）"
+                        : "已授权 OneDrive 应用专属目录（Apps/语阅）")
+                    : "通过系统浏览器完成 Microsoft 账号授权，仅访问语阅应用专属同步目录";
+
+            var odActs = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            var odCancelBtn = new Button
+            {
+                Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+                Content = L10n.T("取消"),
+                Visibility = Visibility.Collapsed,
+            };
+            odCancelBtn.Click += (_, _) =>
+            {
+                try { _oneDriveAuthCts?.Cancel(); } catch { }
+            };
+            var odSignInBtn = new Button
+            {
+                Style = (Style)Application.Current.Resources[odConnected ? "YYFluentButtonStyle" : "YYFluentAccentButtonStyle"],
+                Content = L10n.T(!hasOneDriveOAuth ? "即将支持" : (odConnected ? "重新授权" : "登录 OneDrive")),
+                IsEnabled = hasOneDriveOAuth,
+            };
+            odSignInBtn.Click += async (_, _) =>
+            {
+                try { _oneDriveAuthCts?.Cancel(); _oneDriveAuthCts?.Dispose(); } catch { }
+                var cts = new CancellationTokenSource();
+                _oneDriveAuthCts = cts;
+
+                odSignInBtn.IsEnabled = false;
+                odSignInBtn.Content = L10n.T("等待授权…");
+                odCancelBtn.Visibility = Visibility.Visible;
+                try
+                {
+                    await _library.Sync.ConnectOneDriveAsync(cts.Token);
+                    if (_disposed) return;
+                    App.CurrentApp.NotifyShelfRefresh();
+                    _ownerWindow.ShowToast(string.IsNullOrWhiteSpace(_library.Prefs.OneDriveEmail)
+                        ? "已连接 OneDrive"
+                        : $"已连接 OneDrive（{_library.Prefs.OneDriveEmail}）");
+                }
+                catch (OperationCanceledException)
+                {
+                    if (!_disposed)
+                        _ownerWindow.ShowToast("已取消 OneDrive 授权");
+                }
+                catch (Exception ex)
+                {
+                    if (!_disposed)
+                        _ownerWindow.ShowToast(UserErrorFormatter.Format(ex, "OneDrive 连接失败，请检查网络与授权设置后重试"));
+                }
+                finally
+                {
+                    if (ReferenceEquals(_oneDriveAuthCts, cts))
+                    {
+                        try { cts.Dispose(); } catch { }
+                        _oneDriveAuthCts = null;
+                    }
+                    odSignInBtn.IsEnabled = hasOneDriveOAuth;
+                    odSignInBtn.Content = L10n.T(!hasOneDriveOAuth ? "即将支持" : (odConnected ? "重新授权" : "登录 OneDrive"));
+                    odCancelBtn.Visibility = Visibility.Collapsed;
+                    if (!_disposed && _activePage == "sync") RenderActivePage();
+                }
+            };
+            odActs.Children.Add(odCancelBtn);
+            odActs.Children.Add(odSignInBtn);
+
+            if (odConnected)
+            {
+                var odDisconnectBtn = new Button
+                {
+                    Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+                    Content = L10n.T("断开连接"),
+                    Foreground = ThemeHelper.Brush(ThemeHelper.Palette(dark).Danger),
+                };
+                odDisconnectBtn.Click += (_, _) =>
+                {
+                    _library.Sync.StopSync();
+                    _ownerWindow.ShowToast("已断开 OneDrive 账号连接");
+                    RenderActivePage();
+                };
+                odActs.Children.Add(odDisconnectBtn);
+            }
+
+            PageBodyStack.Children.Add(new FluentSettingsCard(
+                "OneDrive 账号",
+                odDesc,
+                "cloud",
+                odActs,
+                dark: dark));
         }
 
         if (_library.Sync.IsEnabled)

@@ -441,22 +441,8 @@ function renderMetaTrigger(
   mode: 'empty' | 'collapsed' | 'loading' | 'ready' | 'error',
   copy: Copy,
 ): void {
-  removeMetaTrigger(meta.parentElement || contentEl());
-  // Ensure clean re-mount inside the active `.yy-meta`.
-  meta.querySelectorAll('[data-yy-summary-meta="1"]').forEach((n) => n.remove());
-
-  const sep = document.createElement('span');
-  sep.className = 'yy-ch-sum-meta-sep';
-  sep.setAttribute('data-yy-summary-meta', '1');
-  sep.setAttribute('aria-hidden', 'true');
-  sep.textContent = '·';
-
-  const btn = document.createElement('button');
-  btn.type = 'button';
+  const existingBtn = meta.querySelector<HTMLButtonElement>('button.yy-ch-sum-meta-btn[data-yy-summary-meta="1"]');
   const active = mode === 'ready' || mode === 'collapsed' || mode === 'loading';
-  btn.className = active ? 'yy-ch-sum-meta-btn yy-ch-sum-meta-btn-active' : 'yy-ch-sum-meta-btn';
-  btn.setAttribute('data-yy-summary-meta', '1');
-  btn.setAttribute('contenteditable', 'false');
 
   let action: ChapterSummaryAction = 'generate';
   let label = copy.metaGenerate;
@@ -478,6 +464,39 @@ function renderMetaTrigger(
     label = copy.metaSummary;
   }
 
+  // Update the mounted trigger in place so the chevron smoothly rotates instead of snapping on re-mount.
+  if (existingBtn) {
+    existingBtn.className = active ? 'yy-ch-sum-meta-btn yy-ch-sum-meta-btn-active' : 'yy-ch-sum-meta-btn';
+    existingBtn.setAttribute('data-yy-summary-action', action);
+    const icon = existingBtn.querySelector<HTMLElement>('.yy-ch-sum-icon');
+    if (icon) icon.classList.toggle('yy-ch-sum-icon-pulse', mode === 'loading');
+    const lbl = existingBtn.querySelector<HTMLElement>('.yy-ch-sum-meta-lbl');
+    if (lbl) lbl.textContent = label;
+    const chev = existingBtn.querySelector<HTMLElement>('.yy-ch-sum-chev');
+    if (chevron === 'none') {
+      chev?.remove();
+    } else if (chev) {
+      chev.classList.toggle('yy-ch-sum-chev-up', chevron === 'up');
+    } else {
+      existingBtn.appendChild(makeChevron(chevron === 'up'));
+    }
+    return;
+  }
+
+  removeMetaTrigger(meta.parentElement || contentEl());
+  meta.querySelectorAll('[data-yy-summary-meta="1"]').forEach((n) => n.remove());
+
+  const sep = document.createElement('span');
+  sep.className = 'yy-ch-sum-meta-sep';
+  sep.setAttribute('data-yy-summary-meta', '1');
+  sep.setAttribute('aria-hidden', 'true');
+  sep.textContent = '·';
+
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = active ? 'yy-ch-sum-meta-btn yy-ch-sum-meta-btn-active' : 'yy-ch-sum-meta-btn';
+  btn.setAttribute('data-yy-summary-meta', '1');
+  btn.setAttribute('contenteditable', 'false');
   btn.setAttribute('data-yy-summary-action', action);
   btn.appendChild(makeSummaryIcon(mode === 'loading'));
 
@@ -628,8 +647,9 @@ function render(): boolean {
 
   // Expanded card (loading / error / ready): pure paper-and-ink typography, no icon or subtitle.
   const el = ensureCardMounted(content);
+  const wasExpanded = el.classList.contains('yy-ch-summary-card');
   el.setAttribute('aria-label', copy.title);
-  el.className = 'yy-ch-summary yy-ch-summary-card';
+  el.className = wasExpanded ? 'yy-ch-summary yy-ch-summary-card' : 'yy-ch-summary yy-ch-summary-card yy-ch-summary-enter';
   el.setAttribute('data-yy-sum-state', loading ? (text ? 'streaming' : 'skeleton') : error ? 'error' : 'ready');
   el.textContent = '';
 

@@ -579,10 +579,11 @@ fun SegmentedBookProgressBar(
 
         if (showPreviewPill) {
             val d = draggingFraction
+            val reducePill = YYMotion.isReduceMotion() || EInk.on
             AnimatedVisibility(
                 visible = d != null,
-                enter = fadeIn(tween(120)) + scaleIn(tween(140), initialScale = 0.92f),
-                exit = fadeOut(tween(110)) + scaleOut(tween(110), targetScale = 0.92f),
+                enter = YYMotion.popoverIn(TransformOrigin(0.5f, 1f), reducePill),
+                exit = YYMotion.popoverOut(TransformOrigin(0.5f, 1f), reducePill),
                 modifier = Modifier.align(Alignment.TopStart),
             ) {
                 val activeD = d ?: activeFraction
@@ -792,8 +793,8 @@ fun ProgressJumpCard(
                 if (reduce) {
                     fadeIn(snap()) togetherWith fadeOut(snap())
                 } else {
-                    (fadeIn(tween(150)) + scaleIn(tween(150), initialScale = 0.97f)) togetherWith
-                        (fadeOut(tween(120)) + scaleOut(tween(120), targetScale = 0.97f))
+                    (fadeIn(YYMotion.popover()) + scaleIn(YYMotion.popover(), initialScale = 0.97f)) togetherWith
+                        (fadeOut(YYMotion.exit()) + scaleOut(YYMotion.exit(), targetScale = 0.97f))
                 }
             },
             label = "jumpActionRow",
@@ -1022,7 +1023,7 @@ fun ScrolledEdgeScrubber(
     )
     val barAlpha by animateFloatAsState(
         targetValue = if (showBar) 1f else 0f,
-        animationSpec = tween(durationMillis = if (reduce) 0 else 220),
+        animationSpec = if (reduce) snap() else YYMotion.standard(),
         label = "edgeBarAlpha",
     )
     val barColor = if (isDragging) accent else paper.ink.copy(alpha = if (paper.isDark) 0.28f else 0.24f)
@@ -1047,8 +1048,8 @@ fun ScrolledEdgeScrubber(
         // Floating chapter/page pill (visible ONLY while actively dragging)
         AnimatedVisibility(
             visible = isDragging,
-            enter = fadeIn(tween(120)) + scaleIn(tween(150), initialScale = 0.94f, transformOrigin = TransformOrigin(1f, 0.5f)),
-            exit = fadeOut(tween(110)) + scaleOut(tween(110), targetScale = 0.94f, transformOrigin = TransformOrigin(1f, 0.5f)),
+            enter = YYMotion.popoverIn(TransformOrigin(1f, 0.5f), reduce),
+            exit = YYMotion.popoverOut(TransformOrigin(1f, 0.5f), reduce),
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(end = 20.dp)

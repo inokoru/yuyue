@@ -144,64 +144,83 @@ body {
 }
 
 .line-in {
-  animation: capLineIn 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: capLineIn var(--yy-motion-standard, 220ms) var(--yy-ease-out, cubic-bezier(0.23, 1, 0.32, 1)) both;
 }
 
-/* Per-token kinetic transitions */
+#caption-host.cap-host-smooth {
+  transition: transform var(--yy-motion-standard, 220ms) var(--yy-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
+/* Per-token kinetic transitions (split by actual animated properties; no font-weight reflow) */
 .glow-ch,
 .dep-ch,
 .stag-ch,
-.q-ch,
-.fog-ch,
-.sw-ch,
-.po-ch {
+.sw-ch {
   display: inline-block;
   transition:
-    color 220ms ease,
-    transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 240ms ease,
-    text-shadow 220ms ease,
-    filter 280ms ease,
-    font-weight 180ms ease;
+    color var(--yy-motion-standard, 220ms) ease-out,
+    transform var(--yy-motion-standard, 220ms) var(--yy-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    opacity var(--yy-motion-standard, 220ms) ease-out;
   transform-origin: center 75%;
 }
 
+.q-ch {
+  display: inline-block;
+  transition:
+    color var(--yy-motion-standard, 220ms) ease-out,
+    opacity var(--yy-motion-standard, 220ms) ease-out,
+    filter var(--yy-motion-standard, 220ms) ease-out;
+}
+
+.fog-ch {
+  display: inline-block;
+  transition:
+    color var(--yy-motion-quick, 140ms) ease-out,
+    opacity var(--yy-motion-quick, 140ms) ease-out;
+}
+
+.po-ch {
+  display: inline-block;
+  transition:
+    color var(--yy-motion-standard, 220ms) ease-out,
+    opacity var(--yy-motion-standard, 220ms) ease-out;
+}
+
 .cin-ch {
-  transition: opacity 240ms ease, color 240ms ease;
+  transition: opacity var(--yy-motion-standard, 220ms) ease-out, color var(--yy-motion-standard, 220ms) ease-out;
 }
 
 .mx-ch {
-  transition: color 140ms ease, opacity 140ms ease;
+  transition: color var(--yy-motion-quick, 140ms) ease-out, opacity var(--yy-motion-quick, 140ms) ease-out;
 }
 
 .mx-dot {
   flex: 1 1 0%;
   height: 3px;
   border-radius: 1px;
-  transition: background-color 140ms ease, box-shadow 140ms ease;
+  transition: background-color var(--yy-motion-quick, 140ms) ease-out, box-shadow var(--yy-motion-quick, 140ms) ease-out;
 }
 
 .dep-row {
   transition:
-    opacity 320ms ease,
-    filter 320ms ease,
-    transform 340ms cubic-bezier(0.22, 1, 0.36, 1);
+    opacity var(--yy-motion-standard, 220ms) ease-out,
+    filter var(--yy-motion-standard, 220ms) ease-out,
+    transform var(--yy-motion-standard, 220ms) var(--yy-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 
 .mk-ch {
   display: inline;
   padding: 1px 0;
   border-radius: 3px;
-  transition: background-color 220ms ease, color 200ms ease, opacity 200ms ease;
+  transition: background-color var(--yy-motion-standard, 220ms) ease-out, color 180ms ease-out, opacity 180ms ease-out;
 }
 
 .ink-ch {
   display: inline-block;
   transition:
-    color 190ms ease,
-    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 190ms ease,
-    text-shadow 210ms ease;
+    color 180ms ease-out,
+    transform var(--yy-motion-standard, 220ms) var(--yy-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    opacity 180ms ease-out;
   transform-origin: center 70%;
 }
 
@@ -237,7 +256,7 @@ body {
 }
 
 .prism-peek {
-  transition: filter 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 240ms ease;
+  transition: filter var(--yy-motion-standard, 220ms) var(--yy-ease-out, cubic-bezier(0.23, 1, 0.32, 1)), opacity var(--yy-motion-standard, 220ms) ease-out;
 }
 
 /* Typewriter caret */
@@ -253,6 +272,10 @@ body {
   vertical-align: -0.14em;
   margin-left: 2px;
   border-radius: 1px;
+  opacity: 0.72;
+}
+
+.tw-caret.playing {
   animation: caretBlink 820ms ease-in-out infinite;
 }
 
@@ -266,7 +289,7 @@ body {
   width: 2px;
   border-radius: 99px;
   transform-origin: center;
-  transition: background-color 180ms ease, opacity 180ms ease, box-shadow 180ms ease;
+  transition: background-color 180ms ease-out, opacity 180ms ease-out, box-shadow 180ms ease-out;
 }
 
 .wave-bar.playing {
@@ -274,11 +297,11 @@ body {
   animation-delay: var(--wdel, 0ms);
 }
 
-/* Stage equalizer & sheen */
-@keyframes eq1 { 0%, 100% { height: 4px; } 50% { height: 13px; } }
-@keyframes eq2 { 0%, 100% { height: 12px; } 50% { height: 4px; } }
-@keyframes eq3 { 0%, 100% { height: 6px; } 50% { height: 14px; } }
-@keyframes eq4 { 0%, 100% { height: 10px; } 50% { height: 5px; } }
+/* Stage equalizer (GPU scaleY) & playing-only sheen */
+@keyframes eq1 { 0%, 100% { transform: scaleY(0.29); } 50% { transform: scaleY(0.93); } }
+@keyframes eq2 { 0%, 100% { transform: scaleY(0.86); } 50% { transform: scaleY(0.29); } }
+@keyframes eq3 { 0%, 100% { transform: scaleY(0.43); } 50% { transform: scaleY(1); } }
+@keyframes eq4 { 0%, 100% { transform: scaleY(0.71); } 50% { transform: scaleY(0.36); } }
 
 .eq-bars {
   display: inline-flex;
@@ -290,19 +313,22 @@ body {
 .eq-bars i {
   display: block;
   width: 2.2px;
+  height: 14px;
   border-radius: 99px;
   background: currentColor;
+  transform-origin: center;
+  transform: scaleY(0.25);
 }
 
 .eq-bars.playing i:nth-child(1) { animation: eq1 600ms ease-in-out infinite; }
 .eq-bars.playing i:nth-child(2) { animation: eq2 480ms ease-in-out infinite; }
 .eq-bars.playing i:nth-child(3) { animation: eq3 680ms ease-in-out infinite; }
 .eq-bars.playing i:nth-child(4) { animation: eq4 540ms ease-in-out infinite; }
-.eq-bars:not(.playing) i { height: 3.5px !important; opacity: 0.42; }
+.eq-bars:not(.playing) i { transform: scaleY(0.25); opacity: 0.42; }
 
 @keyframes stageSheen {
-  0% { transform: translateX(-120%); }
-  100% { transform: translateX(140%); }
+  0% { transform: translateX(-120%); opacity: 0.85; }
+  100% { transform: translateX(140%); opacity: 0; }
 }
 
 .stage-sheen {
@@ -310,7 +336,11 @@ body {
   inset: 0;
   width: 75%;
   pointer-events: none;
-  animation: stageSheen 4.4s linear infinite;
+  opacity: 0;
+}
+
+.stage-sheen.playing {
+  animation: stageSheen 1.6s var(--yy-ease-out, cubic-bezier(0.23, 1, 0.32, 1)) 1 both;
 }
 
 /* Vertical margin writing mode */
@@ -328,13 +358,13 @@ body {
   opacity: 0.62;
 }
 
-/* Reduced motion support (Apple HIG & WCAG) */
+/* Reduced motion & e-ink support (Apple HIG, WCAG & Yuyue motion-spec) */
 @media (prefers-reduced-motion: reduce) {
   .line-in,
-  .tw-caret,
+  .tw-caret.playing,
   .wave-bar.playing,
   .eq-bars.playing i,
-  .stage-sheen {
+  .stage-sheen.playing {
     animation: none !important;
   }
   .glow-ch,
@@ -345,10 +375,50 @@ body {
   .sw-ch,
   .po-ch,
   .ink-ch {
-    transition: color 120ms ease, opacity 120ms ease !important;
+    transition: color 120ms ease-out, opacity 120ms ease-out !important;
     transform: none !important;
+    filter: none !important;
   }
-  #caption-host {
-    transition: none !important;
+  .dep-row,
+  .prism-peek {
+    transition: opacity 120ms ease-out !important;
+    transform: none !important;
+    filter: none !important;
   }
+  #caption-host.cap-host-smooth {
+    transition: none;
+  }
+}
+
+html[data-yy-motion="reduced"] .line-in,
+html[data-yy-motion="reduced"] .tw-caret.playing,
+html[data-yy-motion="reduced"] .wave-bar.playing,
+html[data-yy-motion="reduced"] .eq-bars.playing i,
+html[data-yy-motion="reduced"] .stage-sheen.playing,
+html[data-yy-eink="1"] .line-in,
+html[data-yy-eink="1"] .tw-caret.playing,
+html[data-yy-eink="1"] .wave-bar.playing,
+html[data-yy-eink="1"] .eq-bars.playing i,
+html[data-yy-eink="1"] .stage-sheen.playing {
+  animation: none !important;
+}
+
+html[data-yy-motion="reduced"] .glow-ch,
+html[data-yy-motion="reduced"] .dep-ch,
+html[data-yy-motion="reduced"] .stag-ch,
+html[data-yy-motion="reduced"] .q-ch,
+html[data-yy-motion="reduced"] .fog-ch,
+html[data-yy-motion="reduced"] .sw-ch,
+html[data-yy-motion="reduced"] .po-ch,
+html[data-yy-motion="reduced"] .ink-ch,
+html[data-yy-motion="reduced"] .dep-row,
+html[data-yy-motion="reduced"] .prism-peek {
+  transition: color 120ms ease-out, opacity 120ms ease-out !important;
+  transform: none !important;
+  filter: none !important;
+}
+
+html[data-yy-motion="reduced"] #caption-host.cap-host-smooth,
+html[data-yy-eink="1"] #caption-host.cap-host-smooth {
+  transition: none;
 }

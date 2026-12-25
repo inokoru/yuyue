@@ -1,0 +1,1102 @@
+{
+  "schema_version": 1,
+  "note": "Legacy UI copy baseline tracked by scripts/check-copy.mjs. Fix entries over time; NEVER add new bad copy here without user approval.",
+  "count": 219,
+  "entries": [
+    {
+      "rule": "marketing",
+      "file": "android/app/src/main/java/app/yuyue/companion/BookCompanion.kt",
+      "text": "一键：/%@ · %@"
+    },
+    {
+      "rule": "marketing",
+      "file": "android/app/src/main/java/app/yuyue/companion/BookCompanion.kt",
+      "text": "一键：结合前文解读"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "android/app/src/main/java/app/yuyue/companion/CompanionSettings.kt",
+      "text": "使用 “%@”"
+    },
+    {
+      "rule": "marketing",
+      "file": "android/app/src/main/java/app/yuyue/companion/CompanionSettings.kt",
+      "text": "一键：/%@ · %@"
+    },
+    {
+      "rule": "marketing",
+      "file": "android/app/src/main/java/app/yuyue/companion/CompanionSettings.kt",
+      "text": "一键：结合前文解读"
+    },
+    {
+      "rule": "marketing",
+      "file": "android/app/src/main/java/app/yuyue/companion/CompanionSheet.kt",
+      "text": "添加 OpenAI、Claude、DeepSeek、Kimi、通义或本机 Ollama 后即可在这里一键切换模型。"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "android/app/src/main/java/app/yuyue/library/Library.kt",
+      "text": "已删除“%@”"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "android/app/src/main/java/app/yuyue/library/Library.kt",
+      "text": "来自“%@”文件夹"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "android/app/src/main/java/app/yuyue/me/ListeningPage.kt",
+      "text": "“这是谁？”我问。“这是闰土呀，你忘了么？”"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "android/app/src/main/java/app/yuyue/me/ListeningPage.kt",
+      "text": "关闭后按逐字原声保留“嗯、啊”与口吃重复；声音克隆与开口跟读始终逐字原样"
+    },
+    {
+      "rule": "marketing",
+      "file": "android/app/src/main/java/app/yuyue/me/ListeningPage.kt",
+      "text": "Aura-2 英文自然极速语音，注册含体验金"
+    },
+    {
+      "rule": "marketing",
+      "file": "android/app/src/main/java/app/yuyue/me/ListeningPage.kt",
+      "text": "一键下载（125 MB）· 跨端离线自然语音"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "android/app/src/main/java/app/yuyue/me/MorePages.kt",
+      "text": "移除“%@”？"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "android/app/src/main/java/app/yuyue/me/SettingsPages.kt",
+      "text": "删除“%@”？"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "android/app/src/main/java/app/yuyue/notes/NotesScreen.kt",
+      "text": "划线后点“写想法”，想到的就记在这里"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "android/app/src/main/java/app/yuyue/notes/NotesScreen.kt",
+      "text": "读书时选中文字点“划线”；所有书的划线和想法都会在这里"
+    },
+    {
+      "rule": "deprecated-term",
+      "file": "android/app/src/main/java/app/yuyue/notes/NotesScreen.kt",
+      "text": "改想法"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "android/app/src/main/java/app/yuyue/notes/Words.kt",
+      "text": "读外文书时点一个词，在释义卡片里点“加入生词本”，就记在这里，带着原句"
+    },
+    {
+      "rule": "deprecated-term",
+      "file": "android/app/src/main/java/app/yuyue/pdf/PdfSheets.kt",
+      "text": "改想法"
+    },
+    {
+      "rule": "marketing",
+      "file": "android/app/src/main/java/app/yuyue/podcast/PodcastReaderScreen.kt",
+      "text": "同句无缝切换：%@"
+    },
+    {
+      "rule": "marketing",
+      "file": "android/app/src/main/java/app/yuyue/podcast/PodcastViews.kt",
+      "text": "一键迁入现有订阅或本地 .mp3 / .m4a 音频，支持导入或本机生成逐字字幕。"
+    },
+    {
+      "rule": "marketing",
+      "file": "android/app/src/main/java/app/yuyue/podcast/PodcastViews.kt",
+      "text": "直连公开播客目录查找 RSS，搜索后即可一键订阅。"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "android/app/src/main/java/app/yuyue/reader/ClonedCardDetailSheet.kt",
+      "text": "删除“%@”？"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "android/app/src/main/java/app/yuyue/reader/ColorRulesSheet.kt",
+      "text": "“%@”全书已实时着色"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "android/app/src/main/java/app/yuyue/reader/ColorRulesSheet.kt",
+      "text": "“%@”已恢复默认墨色"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "android/app/src/main/java/app/yuyue/reader/ColorRulesSheet.kt",
+      "text": "“我买几个橘子去。”"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "android/app/src/main/java/app/yuyue/reader/ColorRulesSheet.kt",
+      "text": "例如：第[一二三四五六七八九十百]+回 或 “([^”]*)”"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "android/app/src/main/java/app/yuyue/reader/ColorRulesSheet.kt",
+      "text": "已从“%@”移出"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "android/app/src/main/java/app/yuyue/reader/ColorRulesSheet.kt",
+      "text": "已删除“%@”"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "android/app/src/main/java/app/yuyue/reader/ColorRulesSheet.kt",
+      "text": "已加入“%@”"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "android/app/src/main/java/app/yuyue/reader/ColorRulesSheet.kt",
+      "text": "已给“%@”全书着色"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "android/app/src/main/java/app/yuyue/reader/CustomPapers.kt",
+      "text": "删除“%@”？"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "android/app/src/main/java/app/yuyue/reader/CustomPapers.kt",
+      "text": "调整“%@”"
+    },
+    {
+      "rule": "exclamation",
+      "file": "android/app/src/main/java/app/yuyue/reader/Immersive.kt",
+      "text": "好在天无绝人之路！”"
+    },
+    {
+      "rule": "jargon",
+      "file": "android/app/src/main/java/app/yuyue/reader/MultiTranslate.kt",
+      "text": "只需填写名称与接口地址即可测试连接；如服务端开启了鉴权再填访问密钥，无需手写 JSON 模板。"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "android/app/src/main/java/app/yuyue/reader/ReaderModel.kt",
+      "text": "已删除“%@”"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "android/app/src/main/java/app/yuyue/reader/ReaderMoreSheet.kt",
+      "text": "选中文字点“划线”，就会出现在这里"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "android/app/src/main/java/app/yuyue/reader/ReaderScreen.kt",
+      "text": "没找到“%@”"
+    },
+    {
+      "rule": "deprecated-term",
+      "file": "android/app/src/main/java/app/yuyue/reader/ReaderScreen.kt",
+      "text": "改想法"
+    },
+    {
+      "rule": "marketing",
+      "file": "android/app/src/main/java/app/yuyue/reader/ReaderToolbar.kt",
+      "text": "一键切换日间 / 夜间"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "android/app/src/main/java/app/yuyue/reader/ReadHighlightPicker.kt",
+      "text": "“我买几个橘子去。你就在此地，不要走动。”"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "android/app/src/main/java/app/yuyue/reader/ReplaceRulesSheet.kt",
+      "text": "已删除“%@”"
+    },
+    {
+      "rule": "deprecated-term",
+      "file": "android/app/src/main/java/app/yuyue/reader/ThoughtSheet.kt",
+      "text": "改想法"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "android/app/src/main/java/app/yuyue/reader/Toc.kt",
+      "text": "划线后点“写想法”，想到的就记在这里"
+    },
+    {
+      "rule": "deprecated-term",
+      "file": "android/app/src/main/java/app/yuyue/reader/Toc.kt",
+      "text": "改想法"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "android/app/src/main/java/app/yuyue/search/SearchScreen.kt",
+      "text": "书名、原文、笔记里都没有“%@”。可以问问书伴"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "android/app/src/main/java/app/yuyue/search/SearchScreen.kt",
+      "text": "书里的原文没有“%@”"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "android/app/src/main/java/app/yuyue/search/SearchScreen.kt",
+      "text": "划线和想法里没有“%@”"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "android/app/src/main/java/app/yuyue/search/SearchScreen.kt",
+      "text": "没有书名里带“%@”的书"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "android/app/src/main/java/app/yuyue/search/SearchScreen.kt",
+      "text": "生词本里没有“%@”"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "android/app/src/main/java/app/yuyue/search/SearchScreen.kt",
+      "text": "问书伴“%@”"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "android/app/src/main/java/app/yuyue/shelf/AudiobookImportSheet.kt",
+      "text": "“第 2 集”已排在“第 10 集”前面；若顺序不对，可点击箭头调整。"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "android/app/src/main/java/app/yuyue/shelf/RemotePages.kt",
+      "text": "删除“%@”？"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "android/app/src/main/java/app/yuyue/shelf/RemotePages.kt",
+      "text": "填到放书的那个文件夹（OpenList / AList 如 http://地址:5244/dav/百度网盘/）。坚果云密码要在网页版“安全选项”里生成应用密码。"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "android/app/src/main/java/app/yuyue/shelf/ShelfPlaces.kt",
+      "text": "管理合集“%@”"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "android/app/src/main/java/app/yuyue/shelf/ShelfScreen.kt",
+      "text": "删除合集“%@”？"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "android/app/src/main/java/app/yuyue/shelf/ShelfSheets.kt",
+      "text": "新建合集“%@”"
+    },
+    {
+      "rule": "marketing",
+      "file": "android/app/src/main/java/app/yuyue/speech/CloudVoice.kt",
+      "text": "aistudio.google.com 获取 Gemini API 密钥（可一键复用书伴密钥），支持自然语言导演控情与精准中英多音字。"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/App/DebugSeed.swift",
+      "text": "在深入聊推理评测之前，为什么“跑分饱和”会成为模型研究里反复出现的陷阱？"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/App/Library.swift",
+      "text": "已删除“\\(word)”"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/App/Library.swift",
+      "text": "来自“\\($0)”文件夹"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/App/MacCompanionConnect.swift",
+      "text": "服务商返回了空的模型列表，可点上方“模型”手动输入 ID"
+    },
+    {
+      "rule": "marketing",
+      "file": "apple/Yuyue/App/MacCompanionSettings.swift",
+      "text": "一键：/\\(item.command) · \\(item.displayTitle)"
+    },
+    {
+      "rule": "marketing",
+      "file": "apple/Yuyue/App/MacCompanionSettings.swift",
+      "text": "一键：结合前文解读"
+    },
+    {
+      "rule": "marketing",
+      "file": "apple/Yuyue/App/MacCompanionSettings.swift",
+      "text": "极速响应，性价比高"
+    },
+    {
+      "rule": "marketing",
+      "file": "apple/Yuyue/App/MacCompanionSettings.swift",
+      "text": "极速轻量"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/App/MacForeignSettings.swift",
+      "text": "移除“\\(d.title)”？"
+    },
+    {
+      "rule": "key-term",
+      "file": "apple/Yuyue/App/MacListeningSettings.swift",
+      "text": "studio.mosi.cn 控制台新建 API Key，支持 MOSS-TTS-2.0-Pro 48 kHz 导演级语音"
+    },
+    {
+      "rule": "marketing",
+      "file": "apple/Yuyue/App/MacListeningSettings.swift",
+      "text": "Aura-2 英文自然极速语音，注册含体验金"
+    },
+    {
+      "rule": "marketing",
+      "file": "apple/Yuyue/App/MacListeningSettings.swift",
+      "text": "一键下载 Kokoro 离线语音（\\(KokoroModel.totalMegabytes) MB）"
+    },
+    {
+      "rule": "marketing",
+      "file": "apple/Yuyue/App/MacListeningSettings.swift",
+      "text": "一键下载 NeuTTS 离线语音（\\(NeuTtsModel.totalMegabytes) MB）"
+    },
+    {
+      "rule": "marketing",
+      "file": "apple/Yuyue/App/MacMenuBar.swift",
+      "text": "一键金句划线 (⌥⇧M)"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/App/MacNoteExportSettings.swift",
+      "text": "notion.so/my-integrations › 新建，名字叫“语阅”"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/App/MacNoteExportSettings.swift",
+      "text": "令牌有效 · 集成“\\(found.bot)”"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/App/MacNoteExportSettings.swift",
+      "text": "发到“\\(name)”"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/App/MacNoteExportSettings.swift",
+      "text": "放在“\\(title)”下面，每本书一页"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/App/MacSettings.swift",
+      "text": "删除“\\(mine.name)”？"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/App/MacSettings.swift",
+      "text": "删除“\\(source.name)”？"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/App/MacSettingsHistory.swift",
+      "text": "去“\\($0.title)”页"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/App/MacSettingsSearch.swift",
+      "text": "没有找到与“\\(trimmedQuery)”相关的设置"
+    },
+    {
+      "rule": "marketing",
+      "file": "apple/Yuyue/App/MacSettingsSearch.swift",
+      "text": "17 款悬浮书词样式、字样册、锁定鼠标穿透、光标避让与一键金句划线"
+    },
+    {
+      "rule": "marketing",
+      "file": "apple/Yuyue/App/MacSettingsSearch.swift",
+      "text": "一键触发"
+    },
+    {
+      "rule": "marketing",
+      "file": "apple/Yuyue/App/MacSettingsSearch.swift",
+      "text": "选择先放入输入框或绑定一条常用提问一键发送"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/App/MacSyncSettings.swift",
+      "text": "在 iCloud 云盘里选一个文件夹（比如新建一个“语阅”），每台 Apple 设备选同一个即可自动同步。"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/App/MacSyncSettings.swift",
+      "text": "在 iCloud 云盘里选一个文件夹（比如新建一个“语阅”），每台设备选同一个"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/App/MacVoicePicker.swift",
+      "text": "“这是谁？”我问。“这是闰土呀，你忘了么？”"
+    },
+    {
+      "rule": "marketing",
+      "file": "apple/Yuyue/App/MacVoicePicker.swift",
+      "text": "一键下载（约 \\(KokoroModel.totalMegabytes) MB）· \\(source.voiceCount) 个中英自然音色"
+    },
+    {
+      "rule": "marketing",
+      "file": "apple/Yuyue/App/MacVoicePicker.swift",
+      "text": "一键下载（约 \\(NeuTtsModel.totalMegabytes) MB）· 9 语 22 音色 · 支持本地 8 秒克隆"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/App/WebDAVCheck.swift",
+      "text": "先在网盘里建好上级目录，或者把“文件夹”改成单层名字（如 yuyue）。"
+    },
+    {
+      "rule": "colloquial",
+      "file": "apple/Yuyue/Caption/CaptionEngine.swift",
+      "text": "上句柔焦退隐、当前句锐利逐字点亮、下句轻雾预告，走神一眼接上。"
+    },
+    {
+      "rule": "marketing",
+      "file": "apple/Yuyue/Caption/CaptionEngine.swift",
+      "text": "一键金句划线"
+    },
+    {
+      "rule": "marketing",
+      "file": "apple/Yuyue/Caption/CaptionEngine.swift",
+      "text": "听到心仪的句子时，不必切回书页也能一键收进笔记。"
+    },
+    {
+      "rule": "marketing",
+      "file": "apple/Yuyue/Caption/CaptionEngine.swift",
+      "text": "开始朗读后可一键金句划线"
+    },
+    {
+      "rule": "metaphor",
+      "file": "apple/Yuyue/Caption/CaptionEngine.swift",
+      "text": "上句柔焦退隐、当前句锐利逐字点亮、下句轻雾预告，走神一眼接上。"
+    },
+    {
+      "rule": "marketing",
+      "file": "apple/Yuyue/Caption/CaptionSettingsView.swift",
+      "text": "一键套用样式、行数与显示方式"
+    },
+    {
+      "rule": "marketing",
+      "file": "apple/Yuyue/Caption/CaptionSettingsView.swift",
+      "text": "贴顶融入 MacBook 刘海凹槽，悬停即可展开逐词书词与逐句刻度条；点左下角倍速条可一键切速，滚轮滑动也能直接调速。"
+    },
+    {
+      "rule": "metaphor",
+      "file": "apple/Yuyue/Caption/CaptionSettingsView.swift",
+      "text": "贴顶融入 MacBook 刘海凹槽，悬停即可展开逐词书词与逐句刻度条；点左下角倍速条可一键切速，滚轮滑动也能直接调速。"
+    },
+    {
+      "rule": "marketing",
+      "file": "apple/Yuyue/Caption/MacCaptionPanel.swift",
+      "text": "一键金句划线 (⌥⇧M)"
+    },
+    {
+      "rule": "marketing",
+      "file": "apple/Yuyue/Caption/MacCaptionPanel.swift",
+      "text": "开始朗读后可一键金句划线"
+    },
+    {
+      "rule": "marketing",
+      "file": "apple/Yuyue/Design/Parts.swift",
+      "text": "极速"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/Library/CollectionPicker.swift",
+      "text": "新建合集“\\(name)”"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/Library/MacCollections.swift",
+      "text": "删除合集“\\(c.name)”？"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/Library/MacCollections.swift",
+      "text": "管理合集“\\(c.name)”"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/Library/MacImport.swift",
+      "text": "放进“\\(place)”。书名、作者和封面从文件里读出来，之后都能改"
+    },
+    {
+      "rule": "marketing",
+      "file": "apple/Yuyue/Library/MacPodcastView.swift",
+      "text": "从其他播客应用一键迁入"
+    },
+    {
+      "rule": "marketing",
+      "file": "apple/Yuyue/Library/MacPodcastView.swift",
+      "text": "公开目录 · 一键订阅"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/Library/MacRemote.swift",
+      "text": "“\\(query)”找到 \\(feed.entries.count) 本"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/Library/MacRemote.swift",
+      "text": "管理书库“\\(source.name)”"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/Library/MacShelfView.swift",
+      "text": "删除“\\(source.name)”？"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/Library/MacShelfView.swift",
+      "text": "删除合集“\\(c.name)”？"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/Library/MacShelfView.swift",
+      "text": "管理合集“\\(c.name)”"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/Library/MacShelfView.swift",
+      "text": "还没有书。把文件拖进窗口，或在书架上右键一本书“加入合集…”"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/Library/MacWordsView.swift",
+      "text": "\\(words.count) 个词。在 Anki 里选“文件 › 导入”打开它"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/Library/MacWordsView.swift",
+      "text": "读外文书时点一个词，在释义卡片里点“加入生词本”，就记在这里，带着原句"
+    },
+    {
+      "rule": "marketing",
+      "file": "apple/Yuyue/Library/PodcastAddSheet.swift",
+      "text": "一键迁入现有订阅或本地 .mp3 / .m4a 音频，支持自动关联同名字幕或本机生成逐字字幕。"
+    },
+    {
+      "rule": "marketing",
+      "file": "apple/Yuyue/Library/PodcastAddSheet.swift",
+      "text": "直连公开播客目录找到 RSS，回车即可搜索并一键订阅。"
+    },
+    {
+      "rule": "marketing",
+      "file": "apple/Yuyue/Library/PodcastAddSheet.swift",
+      "text": "直连公开播客目录找到 RSS，搜索后即可一键订阅。"
+    },
+    {
+      "rule": "marketing",
+      "file": "apple/Yuyue/Library/PodcastReaderView.swift",
+      "text": "同句无缝切换：\\(readerTrackLabel(newTrack, for: issue))"
+    },
+    {
+      "rule": "marketing",
+      "file": "apple/Yuyue/Library/PodcastReaderView.swift",
+      "text": "同句无缝切轨"
+    },
+    {
+      "rule": "marketing",
+      "file": "apple/Yuyue/Library/PodcastReaderView.swift",
+      "text": "已压低声 · 语音或一键追问"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/Library/QuickSearch.swift",
+      "text": "问书伴：“\\(search.query)”"
+    },
+    {
+      "rule": "exclamation",
+      "file": "apple/Yuyue/Phone/PhoneImmersive.swift",
+      "text": "好在天无绝人之路！”"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/Phone/PhoneNotes.swift",
+      "text": "划线后点“写想法”，想到的就记在这里"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/Phone/PhoneNotes.swift",
+      "text": "读书时选中文字点“划线”；所有书的划线和想法都会在这里"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/Phone/PhoneNotes.swift",
+      "text": "读外文书时点一个词，在释义卡片里点“加入生词本”，就记在这里，带着原句"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/Phone/PhoneReaderChrome.swift",
+      "text": "问书伴“\\(q)”"
+    },
+    {
+      "rule": "marketing",
+      "file": "apple/Yuyue/Phone/PhoneReaderToolbar.swift",
+      "text": "一键切换日间 / 夜间"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/Phone/PhoneRemote.swift",
+      "text": "书库在“我的 › 通用 › 书库来源”里添加，一次填好，以后在这里直接翻。"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/Phone/PhoneRemote.swift",
+      "text": "删除“\\(source.name)”？"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/Phone/PhoneRemote.swift",
+      "text": "填到放书的那个文件夹（OpenList / AList 如 http://地址:5244/dav/百度网盘/）。坚果云的密码要在网页版“安全选项”里生成应用密码。"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/Phone/PhoneSearch.swift",
+      "text": "书名、原文、笔记里都没有“\\(q)”。可以问问书伴"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/Phone/PhoneSearch.swift",
+      "text": "书里的原文没有“\\(q)”"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/Phone/PhoneSearch.swift",
+      "text": "划线和想法里没有“\\(q)”"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/Phone/PhoneSearch.swift",
+      "text": "没有书名里带“\\(q)”的书"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/Phone/PhoneSearch.swift",
+      "text": "没有标题里带“\\(q)”的章节"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/Phone/PhoneSearch.swift",
+      "text": "生词本里没有“\\(q)”"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/Phone/PhoneSearch.swift",
+      "text": "问书伴“\\(q)”"
+    },
+    {
+      "rule": "marketing",
+      "file": "apple/Yuyue/Phone/PhoneSettingsListening.swift",
+      "text": "一键下载（\\(KokoroModel.totalMegabytes) MB）· 跨端离线自然语音"
+    },
+    {
+      "rule": "marketing",
+      "file": "apple/Yuyue/Phone/PhoneSettingsListening.swift",
+      "text": "一键下载（约 \\(NeuTtsModel.totalMegabytes) MB）· 9 语自然语音与本地克隆"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/Phone/PhoneSettingsReading.swift",
+      "text": "删除“\\(mine.name)”？"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/Phone/PhoneShelfPlaces.swift",
+      "text": "删除合集“\\(c.name)”？"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/Phone/PhoneShelfPlaces.swift",
+      "text": "管理合集“\\(c.name)”"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/Phone/PhoneWifi.swift",
+      "text": "放进这个文件夹的书，下次打开语阅时自动导入。可以是“文件”App 里的任何文件夹，iCloud 云盘、网盘的也行。"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/Phone/PhoneWordCard.swift",
+      "text": "移除“\\(d.title)”？"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/Phone/PhoneWordCard.swift",
+      "text": "管理“\\(d.title)”"
+    },
+    {
+      "rule": "marketing",
+      "file": "apple/Yuyue/Reader/BookCompanion.swift",
+      "text": "一键：/\\(hit.command) · \\(hit.displayTitle)"
+    },
+    {
+      "rule": "marketing",
+      "file": "apple/Yuyue/Reader/BookCompanion.swift",
+      "text": "一键：结合前文解读"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/Reader/CloneVoiceView.swift",
+      "text": "删除“\\(entry.name)”？"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/Reader/ColorRules.swift",
+      "text": "“\\(displayWord)”全书已实时着色"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/Reader/ColorRules.swift",
+      "text": "“\\(displayWord)”已恢复默认墨色"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/Reader/ColorRules.swift",
+      "text": "“我买几个橘子去。”"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/Reader/ColorRules.swift",
+      "text": "例如：第[一二三四五六七八九十百]+回 或 “([^”]*)”"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/Reader/ColorRules.swift",
+      "text": "已从“\\(saved.displayTitle)”移出"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/Reader/ColorRules.swift",
+      "text": "已删除“\\(gone[0].displayTitle)”"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/Reader/ColorRules.swift",
+      "text": "已加入“\\(saved.displayTitle)”"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/Reader/ColorRules.swift",
+      "text": "已给“\\(displayWord)”全书着色"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/Reader/CustomPapers.swift",
+      "text": "调整“\\(draft.name)”"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/Reader/MacForeignCards.swift",
+      "text": "系统词典里没有这个词。可以在“词典”App 的设置里打开英汉词典。"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/Reader/MacReaderCards.swift",
+      "text": "删除“\\(mine.name)”？"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/Reader/MacReaderCards.swift",
+      "text": "已删除“\\(mine.name)”"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/Reader/MacReaderView.swift",
+      "text": "“\\(model.query)” · \\(model.hits.count) 处"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/Reader/MacReaderView.swift",
+      "text": "“\\(model.query)” · \\(model.hits.count)+ 处"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/Reader/MacReaderView.swift",
+      "text": "查词典 “\\(w.text)”"
+    },
+    {
+      "rule": "jargon",
+      "file": "apple/Yuyue/Reader/MultiTranslate.swift",
+      "text": "只需填写名称与接口地址即可测试连接；如服务端开启了鉴权再填访问密钥，无需手写 JSON 模板。"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/Reader/ReaderScreen.swift",
+      "text": "划线后点“写想法”，想到的就记在这里"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/Reader/ReadHighlightPicker.swift",
+      "text": "“我买几个橘子去。你就在此地，不要走动。”"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "apple/Yuyue/Reader/ReplaceRules.swift",
+      "text": "已删除“\\(gone[0].friendlyTitle(in: presets))”"
+    },
+    {
+      "rule": "marketing",
+      "file": "apple/Yuyue/Reader/WebSearch.swift",
+      "text": "应用内轻量浮窗可一键切引擎、摘录到想法"
+    },
+    {
+      "rule": "marketing",
+      "file": "apple/Yuyue/Speech/CloudVoice.swift",
+      "text": "在 aistudio.google.com 获取 Gemini API 密钥（可一键复用书伴密钥），支持自然语言导演控情与精准中英多音字。"
+    },
+    {
+      "rule": "marketing",
+      "file": "apple/Yuyue/Speech/KokoroVoice.swift",
+      "text": "一键下载"
+    },
+    {
+      "rule": "marketing",
+      "file": "apple/Yuyue/Speech/NeuTtsModel.swift",
+      "text": "一键下载"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "core/yuyue-core/src/audiobook/textbook.rs",
+      "text": "下面是一本有声书用语音识别转出来的文字，每行前面是句子的编号。识别会把同音字写错（比如“梨香院”写成“离乡院”），同一个人名前后写法不一。\\n只改这两种错：同音或近音的错字、前后不一致的人名地名。不改标点、不增删字、不改说法、不润色。拿不准的不改。\\n只回 JSON：{\\\"fixes\\\":[{\\\"section\\\":章号,\\\"sentence\\\":句号,\\\"from\\\":\\\"原文里错的那几个字\\\",\\\"to\\\":\\\"改成的字\\\"}]}，from 和 to 字数相同。没有要改的回 {\\\"fixes\\\":[]}。"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "core/yuyue-core/src/color_rules.rs",
+      "text": "他说：“我买几个橘子去。”"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "core/yuyue-core/src/color_rules.rs",
+      "text": "他说：“我买几个橘子去。你就在此地，不要走动。”（摘自《背影》）【批注：父爱如山】「你好」\\\"Hello\\\""
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "core/yuyue-core/src/color_rules.rs",
+      "text": "让“……”内的人物对白与旁白自然区分"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "core/yuyue-core/src/companion/research.rs",
+      "text": "你是语阅书伴（多书对照阅读模式）。\\n本次参与对照的书籍与各自授权范围：\\n{}\\n硬规则：\\n1. 每条结论必须按书分开标注对应命名空间的证据编号（如 [b1:e1]、[b2:e1]）。\\n2. 相同人名或术语跨书时绝不自动合并为同一实体。\\n3. 并列说明各书共识、分歧，以及某本书在所查范围内未展开的部分（如“该书在所查范围没有展开定义”）。\\n4. 严禁引用未选书籍或超出各书当前授权范围的后文。"
+    },
+    {
+      "rule": "exclamation",
+      "file": "core/yuyue-core/src/drama/card.rs",
+      "text": "别出声，外头好像有人踩着碎石走过来了，快把灯吹灭，先躲到屏风后面去！"
+    },
+    {
+      "rule": "exclamation",
+      "file": "core/yuyue-core/src/drama/card.rs",
+      "text": "快停下！前头的木桥已经断了，再往前走一步就要掉下去了，快退回来！"
+    },
+    {
+      "rule": "exclamation",
+      "file": "core/yuyue-core/src/drama/card.rs",
+      "text": "真是没想到能在这儿遇上你！快进屋坐下喝杯热茶，好好跟我说说最近的新鲜事！"
+    },
+    {
+      "rule": "exclamation",
+      "file": "core/yuyue-core/src/drama/card.rs",
+      "text": "这件事你明明从头到尾都清楚，为什么偏偏瞒着所有人，到现在还不肯说实话！"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "core/yuyue-core/src/podcast_hub/studio.rs",
+      "text": "任务：为所选书目制作一期“读前热身 / 难书导读”，只讲时代背景、核心问题框架与阅读抓手，绝不剧透未读部分。\\n"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "core/yuyue-core/src/rules.rs",
+      "text": "“本章完”"
+    },
+    {
+      "rule": "exclamation",
+      "file": "core/yuyue-core/src/txt.rs",
+      "text": "^第{CJK_NUMBER}[章回节節卷部篇集幕话話](?:[\\s　：:．.、，,·\\-—–_~～!！?？(（\\[【『「《\\x22“'‘/|]|$)"
+    },
+    {
+      "rule": "marketing",
+      "file": "windows/Yuyue/Core/L10n.cs",
+      "text": "^一键下载\\s*\\((.+?)\\)$"
+    },
+    {
+      "rule": "marketing",
+      "file": "windows/Yuyue/Core/L10n.cs",
+      "text": "^同句无缝切换：(.+)$"
+    },
+    {
+      "rule": "marketing",
+      "file": "windows/Yuyue/Core/LibraryService.cs",
+      "text": "一键：/{hit.Command} · {hit.DisplayTitle}"
+    },
+    {
+      "rule": "marketing",
+      "file": "windows/Yuyue/Core/LibraryService.cs",
+      "text": "一键：结合前文解读"
+    },
+    {
+      "rule": "deprecated-term",
+      "file": "windows/Yuyue/Core/UpdateAndFeedbackService.cs",
+      "text": "本地资料库与全文索引存储"
+    },
+    {
+      "rule": "marketing",
+      "file": "windows/Yuyue/Podcast/PodcastWorkspaceBuilder.cs",
+      "text": "一键迁入现有订阅或本地 .mp3 / .m4a 讲座录音，零未读红点焦虑。"
+    },
+    {
+      "rule": "marketing",
+      "file": "windows/Yuyue/Podcast/PodcastWorkspaceBuilder.cs",
+      "text": "从其他播客应用一键迁入"
+    },
+    {
+      "rule": "marketing",
+      "file": "windows/Yuyue/Podcast/PodcastWorkspaceBuilder.cs",
+      "text": "公开目录 · 一键订阅"
+    },
+    {
+      "rule": "marketing",
+      "file": "windows/Yuyue/Podcast/PodcastWorkspaceBuilder.cs",
+      "text": "同句无缝切换：{TrackLabel(nextTr, issue)}"
+    },
+    {
+      "rule": "marketing",
+      "file": "windows/Yuyue/Podcast/PodcastWorkspaceBuilder.cs",
+      "text": "已压低声 · 语音或一键追问"
+    },
+    {
+      "rule": "marketing",
+      "file": "windows/Yuyue/Podcast/PodcastWorkspaceBuilder.cs",
+      "text": "点击展开访谈书页，查看文稿、章节或一键本机转文字。"
+    },
+    {
+      "rule": "marketing",
+      "file": "windows/Yuyue/Podcast/PodcastWorkspaceBuilder.cs",
+      "text": "直连公开播客目录找到 RSS，回车即可搜索并一键订阅。"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "windows/Yuyue/Reader/ColorRulesDialog.cs",
+      "text": "他说：“夜色温柔，正好翻开下一章。”"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "windows/Yuyue/Reader/ColorRulesDialog.cs",
+      "text": "例如：第[一二三四五六七八九十百]+回 或 “([^”]*)”"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "windows/Yuyue/Reader/ColorRulesDialog.cs",
+      "text": "含符号 (“字”)"
+    },
+    {
+      "rule": "key-term",
+      "file": "windows/Yuyue/Reader/MediaReaderUiHelper.cs",
+      "text": "尚未配置书伴服务，请在「设置 › 书伴」中配置 API Key 或本机模型。"
+    },
+    {
+      "rule": "jargon",
+      "file": "windows/Yuyue/Speech/AudioPlayer.cs",
+      "text": "Fish Audio 零样本克隆暂不可用（{UserErrorFormatter.Format(ex, "
+    },
+    {
+      "rule": "marketing",
+      "file": "windows/Yuyue/Speech/CloudVoiceService.cs",
+      "text": "在 aistudio.google.com 获取 Gemini API 密钥（可一键复用书伴密钥），支持自然语言导演控情与精准中英多音字。"
+    },
+    {
+      "rule": "marketing",
+      "file": "windows/Yuyue/Speech/CloudVoiceService.cs",
+      "text": "在 console.deepgram.com 新建 API 密钥，Aura-2 英文极速低延迟，注册含免费体验金。"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "windows/Yuyue/UI/Reader/ReaderPaneView.Audio.cs",
+      "text": "“这是谁？”我轻声问。“是我呀，你忘了么？”"
+    },
+    {
+      "rule": "marketing",
+      "file": "windows/Yuyue/UI/Reader/ReaderPaneView.Audio.cs",
+      "text": "当前仅启用系统自带合成音，可一键恢复免密钥在线语音"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "windows/Yuyue/UI/Reader/ReaderPaneView.xaml.cs",
+      "text": "贾母点头笑道：“难为他想着。若是还有生的，再炸上两块，咸浸浸的，吃粥有味儿。”"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "windows/Yuyue/UI/Reader/ReaderPaneView.xaml.cs",
+      "text": "贾母道：“今日可大好了。方才你们送来野鸡崽子汤，我尝了一尝，倒有味儿。”"
+    },
+    {
+      "rule": "marketing",
+      "file": "windows/Yuyue/UI/Settings/SettingsSearchIndex.cs",
+      "text": "17 款悬浮书词样式、自定义背景图片与颜色、锁定鼠标穿透与一键金句划线"
+    },
+    {
+      "rule": "marketing",
+      "file": "windows/Yuyue/UI/Settings/SettingsSearchIndex.cs",
+      "text": "selection ask companion default prompt 划词 选区 问书伴 默认提问 一键"
+    },
+    {
+      "rule": "marketing",
+      "file": "windows/Yuyue/UI/Settings/SettingsSearchIndex.cs",
+      "text": "查看最近的设置修改，支持一键撤销或还原"
+    },
+    {
+      "rule": "marketing",
+      "file": "windows/Yuyue/UI/Settings/SettingsSearchIndex.cs",
+      "text": "选择先放入输入框或绑定一条常用提问一键发送"
+    },
+    {
+      "rule": "marketing",
+      "file": "windows/Yuyue/UI/Settings/SettingsView.ConnectData.cs",
+      "text": "一键：/{qp.Command} · {qp.DisplayTitle}"
+    },
+    {
+      "rule": "marketing",
+      "file": "windows/Yuyue/UI/Settings/SettingsView.ConnectData.cs",
+      "text": "一键：结合前文解读"
+    },
+    {
+      "rule": "marketing",
+      "file": "windows/Yuyue/UI/Settings/SettingsView.ConnectData.cs",
+      "text": "一键登录"
+    },
+    {
+      "rule": "marketing",
+      "file": "windows/Yuyue/UI/Settings/SettingsView.ConnectData.cs",
+      "text": "选中正文点击「问书伴」时，选择先放入输入框或绑定一条提问一键触发"
+    },
+    {
+      "rule": "marketing",
+      "file": "windows/Yuyue/UI/Settings/SettingsView.GeneralAppearance.cs",
+      "text": "一键注册文件关联"
+    },
+    {
+      "rule": "curved-quotes",
+      "file": "windows/Yuyue/UI/Settings/SettingsView.ReadingVoice.cs",
+      "text": "关闭后按逐字原声保留“嗯、啊”与口吃重复；声音克隆与开口跟读始终逐字原样"
+    },
+    {
+      "rule": "marketing",
+      "file": "windows/Yuyue/UI/Settings/SettingsView.ReadingVoice.cs",
+      "text": "一键复用「书伴」的同厂 API 密钥"
+    },
+    {
+      "rule": "marketing",
+      "file": "windows/Yuyue/UI/Settings/SettingsView.ReadingVoice.cs",
+      "text": "应用内浮窗支持顶部品牌圆点一键切换搜索引擎并摘录链接"
+    },
+    {
+      "rule": "marketing",
+      "file": "windows/Yuyue/UI/Shell/DesktopCaptionWindow.cs",
+      "text": "开始朗读后可一键金句划线"
+    }
+  ]
+}

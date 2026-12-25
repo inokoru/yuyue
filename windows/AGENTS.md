@@ -10,7 +10,7 @@
 - **WebView2 virtual desktop guard**: never disable DWM cloaking visibility handling on WebView2 hosts (`d1c6b474`, `WebView2VirtualDesktopGuardTests.cs`).
 - **Release vs Debug CLI flags**: `--library`, `--tab`, `--view`, `--settings`, and positional book paths work in Release; `--seed-demo`, `--open`, `--panel`, `--left-panel`, `--listen-bar`, `--settings-dialog`, `--dark`, `--light` are `#if DEBUG` only (`App.xaml.cs`). Theme/prefs in Release must be seeded via `windows-prefs.json`.
 - **Stable test IDs**: set `AutomationProperties.AutomationId="yy.*"` on primary shelf, reader, and settings controls (see `e2e/AGENTS.md`).
-- **Localization audit**: whenever changing XAML or C# UI strings, run `node windows/build-l10n.mjs --audit` (works on macOS too!).
+- **Localization & copy audit**: follow `docs/copy-style.md` (run `node scripts/check-copy.mjs --diff --list`) and run `node windows/build-l10n.mjs --audit` whenever changing XAML or C# UI strings (works on macOS too!).
 
 ## Verification Commands
 On macOS (pre-push static checks):

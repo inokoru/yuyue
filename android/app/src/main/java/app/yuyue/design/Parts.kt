@@ -207,7 +207,7 @@ fun YYRow(
     val pressed by press.collectIsPressedAsState()
     val pressBg by androidx.compose.animation.animateColorAsState(
         targetValue = if (onClick != null && pressed) YY.c.inset else Color.Transparent,
-        animationSpec = YYMotion.quick(),
+        animationSpec = if (pressed) androidx.compose.animation.core.snap() else YYMotion.quick(),
         label = "yyRowPress",
     )
     val bleed = YY.s(12)
@@ -305,9 +305,10 @@ fun YYField(label: String, labelWidth: Float = 58f, field: @Composable () -> Uni
 fun <T> YYSegments(items: List<Pair<T, String>>, selection: T, onSelect: (T) -> Unit, small: Boolean = false, modifier: Modifier = Modifier) {
     if (items.isEmpty()) return
     val selectedIndex = items.indexOfFirst { it.first == selection }
+    val reduceSeg = YYMotion.isReduceMotion() || LocalEInkOn.current
     val thumbPos by androidx.compose.animation.core.animateFloatAsState(
         targetValue = selectedIndex.coerceAtLeast(0).toFloat(),
-        animationSpec = YYMotion.quick(),
+        animationSpec = if (reduceSeg) androidx.compose.animation.core.snap() else YYMotion.tactileSpring(),
         label = "segmentThumb",
     )
     val pad = 2.dp
@@ -783,11 +784,10 @@ private fun StageLayerBox(
     content: @Composable () -> Unit,
 ) {
     val visible = layerIdx == activeIdx
-    val spec = tween<Float>(if (instant) 0 else 190, easing = YYMotion.EaseOut)
+    val spec = tween<Float>(if (instant) 0 else YYDuration.Popover, easing = YYMotion.EaseOut)
     val alpha by animateFloatAsState(if (visible) 1f else 0f, spec, label = "stageAlpha")
     val dyDp by animateFloatAsState(if (instant || visible) 0f else if (layerIdx < activeIdx) -5f else 5f, spec, label = "stageDy")
     val scale by animateFloatAsState(if (instant || visible) 1f else 0.96f, spec, label = "stageScale")
-    val blurDp by animateFloatAsState(if (instant || visible) 0f else 2f, spec, label = "stageBlur")
     val density = LocalDensity.current
     Box(
         Modifier
@@ -796,8 +796,7 @@ private fun StageLayerBox(
                 this.translationY = with(density) { dyDp.dp.toPx() }
                 this.scaleX = scale
                 this.scaleY = scale
-            }
-            .then(if (blurDp > 0.05f) Modifier.blur(blurDp.dp) else Modifier),
+            },
         contentAlignment = Alignment.Center,
     ) {
         content()
@@ -839,7 +838,7 @@ private fun YYButtonSpinnerCanvas(color: Color, active: Boolean) {
 private fun YYButtonCheckmarkCanvas(color: Color, drawn: Boolean, instant: Boolean) {
     val progress by animateFloatAsState(
         targetValue = if (drawn) 1f else 0f,
-        animationSpec = if (instant) tween(0) else if (drawn) tween(260, easing = YYMotion.EaseOut) else tween(10),
+        animationSpec = if (instant) tween(0) else if (drawn) tween(YYDuration.Standard, easing = YYMotion.EaseOut) else YYMotion.press(),
         label = "yyCheckTrim",
     )
     Canvas(Modifier.size(14.dp)) {

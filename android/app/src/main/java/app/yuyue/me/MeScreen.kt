@@ -105,7 +105,7 @@ enum class MePage {
     General, Appearance, BottomNav, Reading, ReaderToolbar, Foreign, Listening, VoiceSource, VoiceSourceSettings, Companion, CompanionService, CompanionModels,
     Tools, ToolsTranslate, ToolsSearch, ToolsCaption,
     Sync, NoteExport, NoteTarget, Storage, Snapshot, History,
-    Feedback, Update, EInk, Sources, Stats, About, Privacy, Licences, Wifi,
+    Feedback, Update, Changelog, EInk, Sources, Stats, About, Privacy, Licences, Wifi,
 }
 
 /** A page and what it is about (a voice source, a service). */
@@ -124,7 +124,7 @@ fun MeScreen(library: Library, pop: Int = 0, isForeground: Boolean = true, onOpe
     LaunchedEffect(pop) { if (pop > 0) stack.clear() }
     val meScreenName = when (stack.lastOrNull()?.page) {
         null -> "Me"
-        MePage.About, MePage.Privacy, MePage.Licences -> "About"
+        MePage.About, MePage.Changelog, MePage.Privacy, MePage.Licences -> "About"
         MePage.Feedback -> "Feedback"
         else -> "Settings"
     }
@@ -136,10 +136,13 @@ fun MeScreen(library: Library, pop: Int = 0, isForeground: Boolean = true, onOpe
         else stack += MeRoute(page)
     }
     val open: (MePage, String) -> Unit = { page, arg -> stack += MeRoute(page, arg) }
-    val back: () -> Unit = { stack.removeAt(stack.lastIndex) }
-    BackHandler(enabled = isForeground && stack.isNotEmpty()) { back() }
-    // Deeper slides in a short way from the right, back from the left.
+    val back: () -> Unit = { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) }
     val reduce = app.yuyue.design.YYMotion.isReduceMotion()
+    app.yuyue.design.PredictiveBackSurface(
+        enabled = isForeground && stack.isNotEmpty(),
+        reduce = reduce,
+        onBack = back,
+    ) {
     androidx.compose.animation.AnimatedContent(
         stack.lastOrNull() to stack.size,
         transitionSpec = { app.yuyue.design.YYMotion.push(targetState.second > initialState.second, reduce) },
@@ -181,8 +184,10 @@ fun MeScreen(library: Library, pop: Int = 0, isForeground: Boolean = true, onOpe
                 MePage.EInk -> app.yuyue.reader.EInkPage(library.core)
                 MePage.Sources -> {}
                 MePage.Update -> app.yuyue.update.UpdateScreen()
+                MePage.Changelog -> app.yuyue.update.ChangelogScreen()
             }
         }
+    }
     }
     }
 }
@@ -288,6 +293,7 @@ internal val MePage.title: String
         MePage.EInk -> t("墨水屏")
         MePage.Wifi -> t("Wi‑Fi 传书")
         MePage.Update -> t("检查更新")
+        MePage.Changelog -> t("更新日志")
     }
 
 /** Each page's icon, as the Mac's sidebar has it. */
@@ -315,6 +321,7 @@ internal val MePage.icon: ImageVector
         MePage.Wifi -> Icons.wifi
         MePage.Feedback -> Icons.feedback
         MePage.Update -> Icons.arrowDownCircle
+        MePage.Changelog -> Icons.docText
         else -> Icons.info
     }
 
@@ -390,6 +397,7 @@ private fun Main(library: Library, push: (MePage) -> Unit) {
                 val sync = library.sync
                 val place = when (sync.method) {
                     "drive" -> "Google Drive"
+                    "onedrive" -> "OneDrive"
                     "s3" -> "S3"
                     else -> "WebDAV"
                 }
@@ -914,6 +922,7 @@ private fun About(push: (MePage) -> Unit) {
                     if (update.showsBadge) Box(Modifier.size(8.dp).clip(CircleShape).background(YY.c.danger))
                 }) { push(MePage.Update) }
             }
+            row { YYRow(t("更新日志"), Icons.docText, BuildConfig.VERSION_NAME, chevron = true) { push(MePage.Changelog) } }
             row { YYRow(t("开源许可"), Icons.code, chevron = true) { push(MePage.Licences) } }
             row { YYRow(t("隐私说明"), Icons.shieldCheck, t("书库仅存本机 · 可关匿名统计"), chevron = true) { push(MePage.Privacy) } }
         }

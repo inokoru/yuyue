@@ -143,7 +143,9 @@ $requiredFiles = @(
     "Assets\Dict\ecdict.tsv",
     "Assets\Shared\wifi-page.html",
     "Assets\Shared\book-opening.png",
-    "Assets\Shared\CHANGELOG.md"
+    "Assets\Shared\changelog\zh-Hans.md",
+    "Assets\Shared\changelog\zh-Hant.md",
+    "Assets\Shared\changelog\en.md"
 )
 if ($Arch -eq "x64") {
     $requiredFiles += @(

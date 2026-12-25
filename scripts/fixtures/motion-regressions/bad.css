@@ -1,0 +1,9 @@
+/* Regression fixture: must trigger no-transition-all, no-ease-in, no-zero-scale, no-layout-keyframes */
+.bad-btn {
+  transition: all 200ms ease-in;
+  transform: scale(0);
+}
+@keyframes badEq {
+  0% { height: 4px; }
+  100% { height: 14px; }
+}

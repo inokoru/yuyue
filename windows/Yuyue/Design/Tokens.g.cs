@@ -408,9 +408,11 @@ public static class YYRadius
 
 public static class YYDuration
 {
+    public const int PressMs = 80;
     public const int QuickMs = 140;
-    public const int StandardMs = 240;
-    public const int LayoutMs = 350;
+    public const int PopoverMs = 160;
+    public const int StandardMs = 220;
+    public const int LayoutMs = 280;
     public const int ExitMs = 120;
 }
 

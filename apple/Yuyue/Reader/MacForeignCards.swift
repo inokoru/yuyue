@@ -220,7 +220,8 @@ private struct CardButtonBody: View {
             .padding(.horizontal, 9).frame(height: 24)
             .background { YYShapeLift(shape: shape, lift: lift) }
             .contentShape(shape)
-            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .scaleEffect(configuration.isPressed && !YYMotion.reduce ? 0.97 : 1)
+            .animation(configuration.isPressed ? YYMotion.press : YYMotion.quick, value: configuration.isPressed)
     }
 }
 

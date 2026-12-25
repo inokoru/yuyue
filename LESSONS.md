@@ -101,4 +101,5 @@ Lessons that already graduated into permanent rules and CI blockers:
 | UniFFI type named `TimeSpan` colliding with `System.TimeSpan` in C# (`ad95f95d`, #186) | Use `AudioSpan` + `node scripts/check-csharp-name-collisions.mjs` |
 | Shared Core/Reader API added without wiring all 4 native shells (`be29d80c`) | `node scripts/audit-api-parity.mjs` + `node scripts/check-platform-diff.mjs` |
 | Bridge message schema drifting from TypeScript definitions (`c2d93922`) | `node reader/scripts/generate-schema.mjs --check` + 3-platform `ReaderBridgeContractTest*` |
+| AI-written UI copy drifting into colloquialisms, forced metaphors, marketing hype, jargon, or curved quotes (`451cf3db`, `718ad7a2`, `d6e0ec53`, `8e167019`, `5e416249`, `aa7c631e`) | [docs/copy-style.md](docs/copy-style.md) + `node scripts/check-copy.mjs` (baseline-locked in CI) + `--diff --list` copy review table |
 | Missing English localization keys on Apple / Android / Windows | `scripts/l10n-apple.py`, `scripts/l10n-android-missing.py`, `windows/build-l10n.mjs --audit` |

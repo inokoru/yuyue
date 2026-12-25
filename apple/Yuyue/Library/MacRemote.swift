@@ -476,8 +476,8 @@ struct MacRemoteCanvasView: View {
             Image(systemName: symbol)
                 .font(.yy(size: 11, weight: .semibold))
                 .foregroundStyle(YYColor.t1)
-                .rotationEffect(.degrees(spinning ? 360 : 0))
-                .animation(spinning ? .linear(duration: 0.9).repeatForever(autoreverses: false) : .default, value: spinning)
+                .rotationEffect(.degrees(spinning && !YYMotion.reduce ? 360 : 0))
+                .animation(spinning && !YYMotion.reduce ? .linear(duration: 0.9).repeatForever(autoreverses: false) : nil, value: spinning)
                 .frame(width: 28, height: 28)
                 .background {
                     Circle().fill(YYColor.pill)

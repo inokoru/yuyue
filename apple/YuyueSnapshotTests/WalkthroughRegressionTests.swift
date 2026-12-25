@@ -407,7 +407,11 @@ struct WalkthroughRegressionTests {
             .init(turnID: t1.id, role: .answer),
             .init(turnID: t2.id, role: .question),
         ])
-        #expect(qaMixed == "问：这一章讲了什么？\n答：• 核心观点：性格冲突。\n\n问：那弗洛伊德怎么看？")
+        let expectedQA = [
+            String(localized: "问：\("这一章讲了什么？")"),
+            String(localized: "答：\("• 核心观点：性格冲突。")"),
+        ].joined(separator: "\n") + "\n\n" + String(localized: "问：\("那弗洛伊德怎么看？")")
+        #expect(qaMixed == expectedQA)
     }
 
     @Test func `note markdown parses bare CR and full CommonMark + GFM + highlight syntax`() {

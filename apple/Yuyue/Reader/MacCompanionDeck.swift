@@ -546,7 +546,7 @@ final class CompanionPanelLayout {
                     y = r.y + 12
                     scale = 0.94
                     opacity = 0
-                    animateTo(rect: r, scale: 1, opacity: 1, stiffness: 420, dampingRatio: 0.82)
+                    animateTo(rect: r, scale: 1, opacity: 1, stiffness: 460, dampingRatio: 1.0)
                 }
             }
             return
@@ -581,7 +581,7 @@ final class CompanionPanelLayout {
                     opacity = 0
                 }
             }
-            animateTo(rect: r, scale: 1, opacity: 1, stiffness: 420, dampingRatio: 0.82)
+            animateTo(rect: r, scale: 1, opacity: 1, stiffness: 460, dampingRatio: 1.0)
         } else {
             dockArmed = false
             isDragging = false

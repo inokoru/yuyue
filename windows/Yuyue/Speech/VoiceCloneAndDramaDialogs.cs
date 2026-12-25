@@ -168,13 +168,14 @@ public static class VoiceCloneAndDramaDialogs
         speakingAnimTimer.Tick += (_, _) =>
         {
             speakingTick++;
-            double[] heights = previewSounding
-                ? [5 + (speakingTick % 3) * 3, 12 - (speakingTick % 2) * 5, 6 + ((speakingTick + 1) % 3) * 2.5]
-                : [4.0, 4.0, 4.0];
+            bool reduced = YYMotion.IsReducedMotion();
+            float[] scales = (previewSounding && !reduced)
+                ? [(5f + (speakingTick % 3) * 3f) / 12f, (12f - (speakingTick % 2) * 5f) / 12f, (6f + ((speakingTick + 1) % 3) * 2.5f) / 12f]
+                : [0.34f, 0.34f, 0.34f];
             for (int i = 0; i < 3; i++)
             {
                 if (speakingBarBorders[i] is not null)
-                    speakingBarBorders[i].Height = heights[i];
+                    YYMotion.AnimateScaleY(speakingBarBorders[i], scales[i], YYDuration.QuickMs, reduced, anchorY: 0.5f);
             }
         };
 
@@ -992,11 +993,13 @@ public static class VoiceCloneAndDramaDialogs
                         var sb = new Border
                         {
                             Width = 2.5,
-                            Height = previewSounding ? (i == 1 ? 11 : 6) : 4,
+                            Height = 12,
                             CornerRadius = new CornerRadius(1.25),
                             VerticalAlignment = VerticalAlignment.Center,
                             Background = ThemeHelper.Brush(previewSounding ? tint.Accent : p.T3),
                         };
+                        float initScale = previewSounding ? (i == 1 ? 0.92f : 0.50f) : 0.34f;
+                        YYMotion.AnimateScaleY(sb, initScale, durationMs: 0, reduced: true, anchorY: 0.5f);
                         speakingBarBorders[i] = sb;
                         bars.Children.Add(sb);
                     }
@@ -1132,7 +1135,7 @@ public static class VoiceCloneAndDramaDialogs
                     {
                         try
                         {
-                            var ch = library.Core.CastCharacters(forBookId, null).FirstOrDefault(c => c.Name == forRoleName);
+                            var ch = library.Core.CastCharacters(forBookId, uint.MaxValue).FirstOrDefault(c => c.Name == forRoleName);
                             if (ch is not null)
                                 library.Core.CastEditCharacter(forBookId, new CastEditOp.SetVoice(ch.Id, savedCard.Id));
                             CastScriptWorker.NotifyUpdated(forBookId);
@@ -1200,7 +1203,6 @@ public static class VoiceCloneAndDramaDialogs
             }
 
             L10n.ApplyTree(outerRoot);
-            YYChrome.AnimateEntrance(outerRoot, fromY: 5f, durationMs: 140);
         }
 
         RebuildSheet();
@@ -2150,7 +2152,7 @@ public static class VoiceCloneAndDramaDialogs
         root.Children.Add(createRow);
         root.Children.Add(scroller);
 
-        dlg = YYChrome.CreateFluentDialog(xamlRoot, dark, root, maxWidth: 380, tint: library.Prefs.Tint);
+        dlg = YYChrome.CreateFluentDialog(xamlRoot, dark, 380, root, tint: library.Prefs.Tint);
         await dlg.ShowAsync();
         return result;
     }
@@ -2186,7 +2188,7 @@ public static class VoiceCloneAndDramaDialogs
         root.Children.Add(YYChrome.MakeDialogHeader($"将「{source.Name}」合并到…", null, () => dlg?.Hide(), dark));
         root.Children.Add(new ScrollViewer { MaxHeight = 280, Content = listHost });
 
-        dlg = YYChrome.CreateFluentDialog(xamlRoot, dark, root, maxWidth: 360, tint: library.Prefs.Tint);
+        dlg = YYChrome.CreateFluentDialog(xamlRoot, dark, 360, root, tint: library.Prefs.Tint);
         await dlg.ShowAsync();
         return targetId;
     }

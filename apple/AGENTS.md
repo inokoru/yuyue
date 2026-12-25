@@ -12,7 +12,7 @@
   - `-debugLibrary <dir>` is `#if DEBUG` only (`App/Library.swift`). Use container-relative `~/...` paths or an unsandboxed scratch copy (`scripts/window-catalog.sh`), never external `/var/folders/...` on a sandboxed build.
   - Always pass `-debugNoKeychain 1` in automated/scratch runs so Settings → Companion/Listening does not hang on Keychain ACL modals.
 - **Stable test IDs**: preserve and expand `.accessibilityIdentifier("yy.*")` on primary shelf, reader, and settings controls (see `e2e/AGENTS.md`).
-- **Localization**: every new Chinese UI string must have an English entry in `apple/Yuyue/Localizable.xcstrings`.
+- **Localization & copy**: follow `docs/copy-style.md` (run `node scripts/check-copy.mjs --diff --list`) and ensure every new Chinese UI string has an English entry in `apple/Yuyue/Localizable.xcstrings`.
 
 ## Verification Commands
 ```sh

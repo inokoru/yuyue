@@ -62,6 +62,14 @@ android {
         ).trim().replace("\\", "\\\\").replace("\"", "\\\"")
         buildConfigField("String", "GOOGLE_OAUTH_CLIENT_ID", "\"$googleOAuthClientId\"")
         buildConfigField("String", "GOOGLE_OAUTH_CLIENT_SECRET", "\"$googleOAuthClientSecret\"")
+        val oneDriveClientId = (
+            (project.findProperty("onedriveClientId") as String?)?.takeIf { it.isNotBlank() }
+                ?: localProps.getProperty("onedriveClientId")?.takeIf { it.isNotBlank() }
+                ?: System.getenv("YUYUE_ONEDRIVE_CLIENT_ID")?.takeIf { it.isNotBlank() }
+                ?: System.getenv("YY_ONEDRIVE_CLIENT_ID")?.takeIf { it.isNotBlank() }
+                ?: "77196afa-1b5d-42db-aea4-fa564c8161c7"
+        ).trim().replace("\\", "\\\\").replace("\"", "\\\"")
+        buildConfigField("String", "ONEDRIVE_CLIENT_ID", "\"$oneDriveClientId\"")
     }
 
     if (splitApks) {
@@ -113,6 +121,8 @@ android {
     sourceSets["main"].assets.directories.add("../../reader/dist")
     // Wi‑Fi 传书's page for the computer, shared with Apple (provider-icons/*.svg excluded below).
     sourceSets["main"].assets.directories.add("../../shared")
+    // Structured tri-lingual changelogs (zh-Hans.md / zh-Hant.md / en.md) for 关于 › 更新日志.
+    sourceSets["main"].assets.directories.add("../../changelog")
     androidResources {
         ignoreAssetsPatterns += "provider-icons"
     }

@@ -1119,8 +1119,8 @@ final class ReaderPager: PlatformView {
     #if os(macOS)
     private func applyMacCoverTransition(forward: Bool) {
         let tr = CATransition()
-        tr.duration = 0.24
-        tr.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        tr.duration = YYDuration.standard
+        tr.timingFunction = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
         tr.type = forward ? .reveal : .moveIn
         if isVertical {
             tr.subtype = forward ? .fromLeft : .fromRight
@@ -1132,8 +1132,8 @@ final class ReaderPager: PlatformView {
 
     private func applyMacVerticalSlideTransition(forward: Bool) {
         let tr = CATransition()
-        tr.duration = 0.22
-        tr.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        tr.duration = YYDuration.standard
+        tr.timingFunction = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
         tr.type = .push
         tr.subtype = forward ? .fromLeft : .fromRight
         layer?.add(tr, forKey: "yyVerticalSlideTurn")
@@ -2453,8 +2453,8 @@ final class ReaderPager: PlatformView {
         target.webView.frame = bounds.offsetBy(dx: 0, dy: forward ? -h : h)
         target.webView.isHidden = false
         NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = 0.24
-            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            ctx.duration = YYDuration.standard
+            ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
             old.webView.animator().frame = self.bounds.offsetBy(dx: 0, dy: forward ? h : -h)
             target.webView.animator().frame = self.bounds
         }, completionHandler: { [weak self] in
@@ -2711,7 +2711,7 @@ extension ReaderPager: UIScrollViewDelegate {
         }
     }
 
-    private func crossVertically(toSlot j: Int, forward: Bool, pullOffset: CGFloat, animated: Bool, snapEdge: Bool) {
+    private func crossVertically(toSlot j: Int, forward: Bool, pullOffset: CGFloat, animated: Bool, snapEdge: Bool, releaseVelocity: CGFloat = 0) {
         guard !verticalTransitioning, let current, let i = slots.firstIndex(where: { $0 === current }),
               slots.indices.contains(j), slots[j].isReady
         else { return }
@@ -2745,9 +2745,10 @@ extension ReaderPager: UIScrollViewDelegate {
         current.webView.transform = CGAffineTransform(translationX: 0, y: forward ? -shift : shift)
         target.webView.transform = CGAffineTransform(translationX: 0, y: forward ? (h - shift) : -(h - shift))
         UIView.animate(
-            withDuration: 0.28, delay: 0,
-            usingSpringWithDamping: 1.0, initialSpringVelocity: 0,
-            options: [.curveEaseOut]
+            withDuration: 0.26, delay: 0,
+            usingSpringWithDamping: 1.0,
+            initialSpringVelocity: min(10, max(0, releaseVelocity)),
+            options: [.curveEaseOut, .beginFromCurrentState]
         ) {
             current.webView.transform = CGAffineTransform(translationX: 0, y: forward ? -h : h)
             target.webView.transform = .identity
@@ -2808,7 +2809,10 @@ extension ReaderPager: UIScrollViewDelegate {
                 hidePullCue(animated: false)
                 if let neighbour = neighbourSlot(for: over.edge), neighbour.page.isReady {
                     targetContentOffset.pointee = CGPoint(x: 0, y: over.edge == .next ? maxY : 0)
-                    crossVertically(toSlot: neighbour.index, forward: over.edge == .next, pullOffset: over.amount, animated: !reduceMotion, snapEdge: true)
+                    let remaining = max(24, bounds.height - min(max(0, over.amount), bounds.height * 0.4))
+                    let signedPointsPerSec = over.edge == .next ? velocity.y * 1000 : -velocity.y * 1000
+                    let springVel = max(0, signedPointsPerSec / remaining)
+                    crossVertically(toSlot: neighbour.index, forward: over.edge == .next, pullOffset: over.amount, animated: !reduceMotion, snapEdge: true, releaseVelocity: springVel)
                     return
                 } else if over.edge == .next && neighbourSlot(for: .next) == nil {
                     delegate?.pagerReachedBookEnd(self)
@@ -2880,12 +2884,13 @@ extension ReaderPager: UIScrollViewDelegate {
     }
 
     @objc private func handleCoverPan(_ pan: UIPanGestureRecognizer) {
-        guard useCustomHorizontalPan, !holding, !coverAnimating, bounds.width > 0 else { return }
+        guard useCustomHorizontalPan, !holding, bounds.width > 0 else { return }
         let tx = pan.translation(in: self).x
         let vx = pan.velocity(in: self).x
         let forwardSign: CGFloat = isVertical ? 1 : -1
 
         if isVertical && reduceMotion {
+            guard !coverAnimating else { return }
             switch pan.state {
             case .began:
                 pendingTurn = 0
@@ -2905,6 +2910,32 @@ extension ReaderPager: UIScrollViewDelegate {
         case .began:
             pendingTurn = 0
             delegate?.pagerTurnedByHand(self)
+            // Interruptibility: catch an in-flight turn mid-air instead of dropping touches.
+            if coverAnimating, coverActive {
+                coverAnimationID &+= 1
+                coverAnimating = false
+                let liveX: CGFloat
+                if coverUsesSlide || coverForward {
+                    liveX = coverSnapshot?.layer.presentation()?.affineTransform().tx ?? coverSnapshot?.transform.tx ?? 0
+                } else {
+                    let outerTx = outer.layer.presentation()?.affineTransform().tx ?? outer.transform.tx
+                    liveX = isVertical ? (bounds.width - outerTx) : (outerTx + bounds.width)
+                }
+                let liveProgress: CGFloat
+                if coverUsesSlide {
+                    liveProgress = max(0, min(1, (coverForward ? liveX : -liveX) / bounds.width))
+                } else if coverForward {
+                    liveProgress = max(0, min(1, (isVertical ? liveX : -liveX) / bounds.width))
+                } else {
+                    liveProgress = max(0, min(1, liveX / bounds.width))
+                }
+                coverSnapshot?.layer.removeAllAnimations()
+                outer.layer.removeAllAnimations()
+                coverShadow.layer.removeAllAnimations()
+                renderCover(progress: liveProgress)
+                let offsetTx = liveProgress * bounds.width * (coverForward ? 1 : -1) * forwardSign
+                pan.setTranslation(CGPoint(x: offsetTx, y: 0), in: self)
+            }
         case .changed:
             if !coverActive, abs(tx) > 4 {
                 _ = beginCover(forward: tx * forwardSign > 0)
@@ -2916,17 +2947,17 @@ extension ReaderPager: UIScrollViewDelegate {
         case .ended, .cancelled, .failed:
             guard coverActive else { return }
             let signedV = (coverForward ? 1 : -1) * forwardSign * vx
-            let flingCommit = signedV > 420
-            let flingCancel = signedV < -420
+            // Momentum projection: predict landing progress ~140ms ahead with release velocity.
+            let projected = coverProgress + (signedV * 0.14) / bounds.width
             let commit: Bool
             if pan.state != .ended {
                 commit = false
-            } else if flingCommit {
+            } else if signedV > 380 {
                 commit = true
-            } else if flingCancel {
+            } else if signedV < -380 {
                 commit = false
             } else {
-                commit = coverProgress >= 0.35
+                commit = projected >= 0.38 || coverProgress >= 0.35
             }
             settleCover(commit: commit, velocity: vx)
         default:
@@ -3057,12 +3088,17 @@ extension ReaderPager: UIScrollViewDelegate {
         let targetProgress: CGFloat = commit ? 1 : 0
         let remaining = abs(targetProgress - coverProgress)
         let duration = max(0.14, min(0.28, Double(remaining) * 0.28))
+        let forwardSign: CGFloat = isVertical ? 1 : -1
+        let signedV = (coverForward ? 1 : -1) * forwardSign * velocity
+        let towardTargetV = commit ? signedV : -signedV
+        let remainingPx = max(24, remaining * bounds.width)
+        let springV = max(-4, min(12, towardTargetV / remainingPx))
         UIView.animate(
             withDuration: duration,
             delay: 0,
             usingSpringWithDamping: 1.0,
-            initialSpringVelocity: min(12, abs(velocity) / max(1, bounds.width)),
-            options: [.curveEaseOut, .beginFromCurrentState]
+            initialSpringVelocity: springV,
+            options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]
         ) {
             self.renderCover(progress: targetProgress)
         } completion: { [weak self] _ in

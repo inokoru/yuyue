@@ -212,7 +212,7 @@ function applyOverflowShift(root: HTMLElement, host: HTMLElement, rawShift: numb
     return;
   }
   lastAppliedShift = shift;
-  host.style.transition = instant ? 'none' : 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)';
+  host.classList.toggle('cap-host-smooth', !instant);
   host.style.transform = `translate3d(0, ${-shift.toFixed(1)}px, 0)`;
 }
 
@@ -233,7 +233,7 @@ function syncOverflowScroll(root: HTMLElement, host: HTMLElement, progress: numb
         lastAppliedShift = -1;
         root.dataset.overflow = 'false';
         root.dataset.overflowEdge = 'none';
-        host.style.transition = '';
+        host.classList.remove('cap-host-smooth');
         host.style.transform = '';
         return;
       }
@@ -454,7 +454,7 @@ const api: CaptionBridgeApi = {
   setPlaying(playing: boolean): void {
     currentState.playing = playing;
     const { root, host } = ensureDom();
-    host.querySelectorAll('.wave-bar, .eq-bars').forEach((el) => {
+    host.querySelectorAll('.wave-bar, .eq-bars, .stage-sheen, .tw-caret').forEach((el) => {
       el.classList.toggle('playing', playing);
     });
     const mxState = host.querySelector<HTMLElement>('[data-role="mx-state"]');

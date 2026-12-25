@@ -1963,7 +1963,7 @@ private fun CustomPageTurnDraftContent(
     val currentQuote = previewQuotes[flipQuoteIndex % previewQuotes.size]
     val lift by animateFloatAsState(
         targetValue = if (pageFlipping && !reduceMotion) 1f else 0f,
-        animationSpec = if (reduceMotion) snap() else tween(360, easing = previewPaperEasing),
+        animationSpec = if (reduceMotion) snap() else tween(app.yuyue.design.YYDuration.Layout, easing = app.yuyue.design.YYMotion.EaseOut),
         label = "previewPaperLift",
     )
     val activate by rememberUpdatedState {

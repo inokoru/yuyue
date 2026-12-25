@@ -2096,7 +2096,6 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
                 if (verticalAnimator != null) {
                     verticalAnimator?.cancel()
                     verticalAnimator = null
-                    current?.webView?.translationY = 0f
                 }
                 val view = current?.webView
                 downAtTop = view != null && !view.canScrollVertically(-1)
@@ -2294,7 +2293,8 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
                         val n = cur?.layout?.pageCount ?: 1
                         val dx = upX - downX
                         if (isVertical && cur != null && abs(cur.webView.translationX) > 0.5f) {
-                            cur.webView.animate().translationX(0f).setDuration(180).start()
+                            cur.webView.animate().translationX(0f).setDuration(160)
+                                .setInterpolator(android.view.animation.DecelerateInterpolator(2.2f)).start()
                         } else {
                             val step = InstantTurnPolicy.resolveInstantSwipeStep(
                                 dx = dx,
@@ -2320,7 +2320,8 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
                     if (isVertical) {
                         val cur = current
                         if (cur != null && abs(cur.webView.translationX) > 0.5f) {
-                            cur.webView.animate().translationX(0f).setDuration(180).start()
+                            cur.webView.animate().translationX(0f).setDuration(160)
+                                .setInterpolator(android.view.animation.DecelerateInterpolator(2.2f)).start()
                         }
                         return true
                     }
