@@ -274,11 +274,12 @@ export function classify(content: HTMLElement): void {
       continue;
     }
     if (tag === 'YY-PAGES' || el.classList.contains('yy-meta') || el.classList.contains('yy-ch-summary')) continue;
-    if (el.closest('.yy-meta, .yy-ch-summary, .yy-footnote, .yy-md-img-fallback, .yy-md-net-img, .yy-md-task')) continue;
+    if (el.closest('.yy-meta, .yy-ch-summary, .yy-footnote, .yy-md-img-fallback, .yy-md-net-img, .yy-md-task, .yy-media-head, .yy-pod-speaker-row, .yy-pod-section, .yy-pod-bookref-row, .yy-pod-coach-card, .yy-pod-ad, .yy-ab-breath')) continue;
     if (PARA.test(tag) && isStandalonePictureContainer(el)) {
       picContainers.push(el);
     }
-    const isWrapperCandidate = WRAPPER.test(tag);
+    const isMediaContainer = el.classList.contains('yy-ab-prose') || el.classList.contains('yy-pod-turn') || el.classList.contains('yy-pod-solo');
+    const isWrapperCandidate = WRAPPER.test(tag) && !isMediaContainer;
     const len = hasDirectText(el);
     if (!len && !isWrapperCandidate) continue;
     const cs = getComputedStyle(el);
@@ -339,7 +340,7 @@ export function classify(content: HTMLElement): void {
   for (const b of blocks) blockOf.set(b.el, b);
   const inlineRuns: { el: HTMLElement; b: Block; family: string; weight: number; color: string }[] = [];
   for (const el of styled) {
-    if (el.closest('pre, code, kbd, samp, tt, rt, rp, .yy-meta, .yy-ch-summary, .yy-footnote, a.yy-noteref')) continue;
+    if (el.closest('pre, code, kbd, samp, tt, rt, rp, .yy-meta, .yy-ch-summary, .yy-footnote, a.yy-noteref, .yy-media-head, .yy-pod-speaker-row, .yy-pod-section, .yy-pod-bookref-row, .yy-pod-coach-card, .yy-pod-ad, .yy-ab-breath')) continue;
     let p = el.parentElement;
     while (p && p !== content && !blockOf.has(p)) p = p.parentElement;
     const b = p && blockOf.get(p);

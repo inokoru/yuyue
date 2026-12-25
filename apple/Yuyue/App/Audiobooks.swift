@@ -7,6 +7,16 @@ import YuyueCore
 import UIKit
 #endif
 
+/// A single timestamped sentence shown in the live Audiobook transcript panel (either synced from
+/// a paired e-book or progressively transcribed on-device like Podcast).
+struct AudiobookTranscriptLine: Codable, Identifiable, Equatable, Sendable {
+    let id: String
+    /// Book-global start and end timestamps in seconds (matches `AudiobookPlayer.time`).
+    let startSec: Double
+    let endSec: Double
+    let text: String
+}
+
 /// 有声书: a recording of a book laid against the e-book on the shelf, so it
 /// can be listened to in the narrator's voice with the ink line following along.
 ///
@@ -440,11 +450,315 @@ final class Audiobooks {
     private(set) var textJobs: [String: TextJob] = [:]
     private var textTasks: [String: Task<Void, Never>] = [:]
 
+    // MARK: 边听边转（章节实时逐字稿，首屏片刻即出）
+
+    /// Live progressive chapter transcript lines keyed by `"\(bookID)#\(chapterIndex)"`.
+    private(set) var liveTranscriptLines: [String: [AudiobookTranscriptLine]] = [:]
+    /// Live progressive status text while transcribing a chapter (`"正在识别首屏文字…"` / `"边听边转 · 24%"`).
+    private(set) var liveTranscriptStatus: [String: String] = [:]
+    /// Live progressive completion fraction (`0...1`) while transcribing a chapter.
+    private(set) var liveTranscriptFraction: [String: Double] = [:]
+    /// Last error notice for a chapter's live transcription, if any.
+    private(set) var liveTranscriptError: [String: String] = [:]
+    /// Per-book transcription language override (`"auto"` = acoustic auto-detection).
+    private(set) var liveTranscriptLangOverrides: [String: String] = [:]
+    private var liveTranscriptTasks: [String: Task<Void, Never>] = [:]
+
+    static var transcriptLanguageOptions: [(code: String, label: String)] {
+        [
+            ("auto", String(localized: "自动识别")),
+            ("zh", String(localized: "中文")),
+            ("en", "English"),
+            ("ja", "日本語"),
+            ("ko", "한국어"),
+            ("yue", String(localized: "粤语")),
+            ("fr", "Français"),
+            ("de", "Deutsch"),
+            ("es", "Español"),
+        ]
+    }
+
+    func transcriptLanguage(for bookID: String) -> String {
+        if let cached = liveTranscriptLangOverrides[bookID] { return cached }
+        let stored = UserDefaults.standard.string(forKey: "audiobook.transcriptLang.\(bookID)")
+        let normalized = CohereListener.normalizeRequestLanguage(stored ?? "auto")
+        return normalized
+    }
+
+    func transcriptLanguageLabel(for bookID: String) -> String {
+        let code = transcriptLanguage(for: bookID)
+        return Self.transcriptLanguageOptions.first(where: { $0.code == code })?.label ?? code
+    }
+
+    func setTranscriptLanguage(_ code: String, for bookID: String) {
+        let normalized = CohereListener.normalizeRequestLanguage(code)
+        liveTranscriptLangOverrides[bookID] = normalized
+        UserDefaults.standard.set(normalized, forKey: "audiobook.transcriptLang.\(bookID)")
+    }
+
+    static func liveTranscriptKey(bookID: String, chapter: Int) -> String {
+        "\(bookID)#\(chapter)"
+    }
+
+    private func liveTranscriptCacheURL(bookID: String, chapter: Int) -> URL {
+        folder(bookID).appending(path: "live_transcript_v2_ch\(chapter).json")
+    }
+
+    func isLiveTranscribing(bookID: String, chapter: Int) -> Bool {
+        liveTranscriptTasks[Self.liveTranscriptKey(bookID: bookID, chapter: chapter)] != nil
+    }
+
+    /// Loads cached live transcript lines for a chapter from disk into memory if available.
+    func loadLiveTranscriptIfCached(bookID: String, chapter: Int) {
+        let key = Self.liveTranscriptKey(bookID: bookID, chapter: chapter)
+        guard liveTranscriptLines[key] == nil else { return }
+        let url = liveTranscriptCacheURL(bookID: bookID, chapter: chapter)
+        guard let data = try? Data(contentsOf: url),
+              let decoded = try? JSONDecoder().decode([AudiobookTranscriptLine].self, from: data),
+              !decoded.isEmpty else { return }
+        liveTranscriptLines[key] = decoded
+    }
+
+    func cancelLiveChapterTranscript(bookID: String, chapter: Int) {
+        let key = Self.liveTranscriptKey(bookID: bookID, chapter: chapter)
+        liveTranscriptTasks[key]?.cancel()
+        liveTranscriptTasks[key] = nil
+        liveTranscriptStatus[key] = nil
+        liveTranscriptFraction[key] = nil
+    }
+
+    /// Focus-first progressive chapter transcription (modeled after `PodcastHub.startTranscription`):
+    /// transcribes a fast 25s window right around `anchorInChapter` first so live text appears within
+    /// seconds, then streams forward in 45s chunks and wraps around to earlier audio in the chapter.
+    func startLiveChapterTranscript(
+        audio: BookSummary,
+        chapter: Int,
+        anchorInChapter: Double,
+        forceRestart: Bool = false
+    ) {
+        let key = Self.liveTranscriptKey(bookID: audio.id, chapter: chapter)
+        if liveTranscriptTasks[key] != nil { return }
+        guard let rec = try? core.audioRecording(bookId: audio.id),
+              rec.chapters.indices.contains(chapter) else { return }
+
+        if forceRestart {
+            liveTranscriptLines[key] = []
+            try? FileManager.default.removeItem(at: liveTranscriptCacheURL(bookID: audio.id, chapter: chapter))
+        } else {
+            loadLiveTranscriptIfCached(bookID: audio.id, chapter: chapter)
+        }
+
+        let ch = rec.chapters[chapter]
+        let chStart = ch.start
+        let chDuration = max(0.1, ch.seconds)
+        let chEnd = chStart + chDuration
+        let files = rec.files
+        let dataDir = self.dataDir
+        // Never trust filename-guessed `audio.language` (e.g. `[Chinese]Call to Arms` → `"en"`);
+        // default to `"auto"` acoustic detection unless the user explicitly selected a language.
+        let initialLang = transcriptLanguage(for: audio.id)
+        let cacheURL = liveTranscriptCacheURL(bookID: audio.id, chapter: chapter)
+        // Remove any legacy pre-v2 cache that may have used filename-guessed English.
+        try? FileManager.default.removeItem(at: folder(audio.id).appending(path: "live_transcript_ch\(chapter).json"))
+
+        // Focus-first slices in book-global seconds.
+        let clampedAnchor = max(0.0, min(max(0.0, chDuration - 12.0), floor(max(0.0, anchorInChapter) / 10.0) * 10.0))
+        let focus = chStart + clampedAnchor
+        let firstSpan = 25.0
+        let laterSpan = 45.0
+        var slices: [(Double, Double)] = []
+        let firstEnd = min(chEnd, focus + firstSpan)
+        if firstEnd > focus + 0.05 {
+            slices.append((focus, firstEnd))
+        }
+        var cursor = firstEnd
+        while cursor < chEnd - 0.05 {
+            let end = min(chEnd, cursor + laterSpan)
+            slices.append((cursor, end))
+            cursor = end
+        }
+        cursor = chStart
+        while cursor < focus - 0.05 {
+            let end = min(focus, cursor + laterSpan)
+            slices.append((cursor, end))
+            cursor = end
+        }
+        guard !slices.isEmpty else { return }
+
+        liveTranscriptError[key] = nil
+        liveTranscriptStatus[key] = String(localized: "正在识别首屏文字…")
+        liveTranscriptFraction[key] = 0.02
+
+        liveTranscriptTasks[key] = Task { [weak self] in
+            defer {
+                self?.liveTranscriptTasks[key] = nil
+                self?.liveTranscriptStatus[key] = nil
+                self?.liveTranscriptFraction[key] = nil
+                CohereListener.releaseIdleSessions()
+            }
+
+            if CohereListener.enginePref == .cohere,
+               CohereListener.runtimeAvailable(),
+               CohereListener.supportsLanguage(initialLang),
+               !CohereListener.installed(dataDir) {
+                self?.liveTranscriptStatus[key] = String(localized: "正在准备离线识别模型…")
+                try? await CohereListener.ensure(dataDir) { [weak self] frac in
+                    let pct = Int((frac * 100.0).rounded())
+                    Task { @MainActor [weak self] in
+                        guard let self, self.liveTranscriptTasks[key] != nil else { return }
+                        self.liveTranscriptStatus[key] = String(localized: "正在下载离线模型 · \(pct)%…")
+                    }
+                }
+                guard !Task.isCancelled else { return }
+                self?.liveTranscriptStatus[key] = String(localized: "正在识别首屏文字…")
+            }
+
+            // Precompute book-global [start, end) ranges for every audio file.
+            var fileRanges: [(file: AudioFile, start: Double, end: Double)] = []
+            var fileOffset = 0.0
+            for f in files {
+                fileRanges.append((f, fileOffset, fileOffset + f.seconds))
+                fileOffset += f.seconds
+            }
+
+            var activeLang = initialLang
+            var doneSec = 0.0
+            for (idx, (s0, s1)) in slices.enumerated() {
+                guard !Task.isCancelled else { return }
+                if idx > 0 {
+                    let pct = min(99, max(1, Int(((doneSec / chDuration) * 100.0).rounded())))
+                    self?.liveTranscriptStatus[key] = String(localized: "边听边转 · \(pct)%")
+                    self?.liveTranscriptFraction[key] = min(0.99, doneSec / chDuration)
+                }
+
+                var sliceWords: [HeardWord] = []
+                for entry in fileRanges {
+                    let ov0 = max(s0, entry.start)
+                    let ov1 = min(s1, entry.end)
+                    guard ov1 > ov0 + 0.05 else { continue }
+                    let url = URL(filePath: entry.file.path)
+                    let spans = [AudioSpan(t0: ov0, t1: ov1)]
+                    var handledByCohere = false
+
+                    if CohereListener.shouldUse(dataDir: dataDir, lang: activeLang) {
+                        do {
+                            let detailed = try await CohereListener.transcribeFileDetailed(
+                                dataDir,
+                                url: url,
+                                spans: spans,
+                                lang: activeLang,
+                                punctuated: true,
+                                offset: entry.start,
+                                vadSplit: true
+                            )
+                            guard !Task.isCancelled else { return }
+                            if activeLang == "auto",
+                               let det = detailed.detectedLanguage?.trimmingCharacters(in: .whitespacesAndNewlines),
+                               !det.isEmpty,
+                               det.caseInsensitiveCompare("auto") != .orderedSame {
+                                activeLang = CohereListener.normalizeRequestLanguage(det)
+                            }
+                            sliceWords.append(contentsOf: detailed.words)
+                            handledByCohere = true
+                        } catch is CancellationError {
+                            return
+                        } catch let asrError as AsrError {
+                            if case let .Failed(kind, _) = asrError, kind == .aborted { return }
+                        } catch {
+                            NSLog("CohereListener live chapter fallback: \(error.localizedDescription)")
+                        }
+                    }
+
+                    if !handledByCohere {
+                        let res = await Transcriber.words(
+                            url: url,
+                            spans: spans,
+                            lang: activeLang,
+                            offset: entry.start,
+                            punctuated: true,
+                            dataDir: dataDir,
+                            vadSplit: true,
+                            allowCohere: false
+                        )
+                        guard !Task.isCancelled else { return }
+                        switch res {
+                        case .transcribe(let w):
+                            sliceWords.append(contentsOf: w)
+                        case .failed(let reason):
+                            if (self?.liveTranscriptLines[key]?.isEmpty ?? true) {
+                                self?.liveTranscriptError[key] = reason
+                                return
+                            }
+                        default:
+                            return
+                        }
+                    }
+                }
+
+                doneSec += max(0.0, s1 - s0)
+                if !sliceWords.isEmpty {
+                    let sentenceLang = activeLang == "auto"
+                        ? (Locale.current.language.languageCode?.identifier ?? "zh")
+                        : activeLang
+                    let sentences = podcastSentencesFromWords(
+                        words: sliceWords,
+                        defaultSpeaker: nil,
+                        language: sentenceLang
+                    )
+                    let newLines: [AudiobookTranscriptLine] = sentences.enumerated().compactMap { offsetIdx, s in
+                        let trimmed = s.textOrig.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !trimmed.isEmpty else { return nil }
+                        let t0 = max(chStart, s.t0)
+                        let t1 = max(t0 + 0.1, min(chEnd, s.t1))
+                        return AudiobookTranscriptLine(
+                            id: String(format: "live-%d-%.2f-%d", chapter, t0, offsetIdx),
+                            startSec: t0,
+                            endSec: t1,
+                            text: trimmed
+                        )
+                    }
+
+                    if let self, !newLines.isEmpty {
+                        var merged = (self.liveTranscriptLines[key] ?? []).filter { line in
+                            let mid = (line.startSec + line.endSec) / 2.0
+                            return mid < s0 - 0.1 || mid > s1 + 0.1
+                        }
+                        merged.append(contentsOf: newLines)
+                        merged.sort { $0.startSec < $1.startSec }
+                        self.liveTranscriptLines[key] = merged
+                        if let encoded = try? JSONEncoder().encode(merged) {
+                            try? FileManager.default.createDirectory(at: cacheURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                            try? encoded.write(to: cacheURL, options: .atomic)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Cancel all live chapter transcripts for a given audiobook (e.g. before starting e-book alignment
+    /// so ASR never contends with itself on CPU/GPU).
+    func cancelLiveTranscripts(forBookID bookID: String) {
+        let prefix = "\(bookID)#"
+        for key in liveTranscriptTasks.keys where key.hasPrefix(prefix) {
+            liveTranscriptTasks[key]?.cancel()
+            liveTranscriptTasks[key] = nil
+            liveTranscriptStatus[key] = nil
+            liveTranscriptFraction[key] = nil
+        }
+    }
+
     func cancelBackgroundTranscription() {
         for task in textTasks.values {
             task.cancel()
         }
         textTasks.removeAll()
+        for task in liveTranscriptTasks.values {
+            task.cancel()
+        }
+        liveTranscriptTasks.removeAll()
+        liveTranscriptStatus.removeAll()
+        liveTranscriptFraction.removeAll()
         work.suspendForBackground()
     }
 
@@ -456,7 +770,7 @@ final class Audiobooks {
         textJobs[audio.id] = job
         let core = core
         let dataDir = library.dataDir
-        let lang = CohereListener.normalizeRequestLanguage(audio.language)
+        let lang = transcriptLanguage(for: audio.id)
         textTasks[audio.id] = Task { [weak self] in
             defer {
                 self?.textTasks[audio.id] = nil
@@ -772,27 +1086,36 @@ final class Audiobooks {
     /// Lays the recording against `book` on this device (强制对齐): a file at a time through the
     /// alignment model, the sentences laid out again after each, so chapters can be listened to
     /// as they come.
-    func make(_ a: Audiobook, with book: BookSummary) {
+    func make(_ a: Audiobook, with book: BookSummary, focusChapter: Int? = nil, showSheet: Bool = true) {
         var a = a
         a.book = book.id
         a.made = nil
         // One job at a time: one already running (合成 again, another recording) stops first, or
         // the two would run the model side by side and write each other's timings.
         job?.cancel()
+        cancelLiveTranscripts(forBookID: a.id)
         // Another recording of the same book gives way.
         for other in all where other.book == book.id && other.id != a.id { remove(other) }
         save(a)
         pairing = nil
-        showing = a.id
-        let job = Job(audiobook: a.id, total: a.total, sections: (try? core.book(id: book.id).sections.filter { $0.sentences > 0 }.count) ?? 0)
+        showing = showSheet ? a.id : nil
+        let chapterCount = (try? core.audioRecording(bookId: a.id))?.chapters.count ?? a.files.count
+        let sectionCount = (try? core.book(id: book.id).sections.filter { $0.sentences > 0 }.count) ?? 0
+        let job = Job(
+            audiobook: a.id,
+            bookTitle: book.title,
+            total: a.total,
+            sections: sectionCount,
+            totalChapters: max(1, chapterCount)
+        )
         self.job = job
         AirTraffic.trackAudioFeatureUsed(kind: "audiobook_align")
         job.task = Task { [weak self] in
-            await self?.run(job, a, book)
+            await self?.run(job, a, book, focusChapter: focusChapter)
         }
     }
 
-    private func run(_ job: Job, _ a: Audiobook, _ book: BookSummary) async {
+    private func run(_ job: Job, _ a: Audiobook, _ book: BookSummary, focusChapter: Int?) async {
         let started = Date()
         #if os(iOS)
         // A little longer when the app is left; past that it waits until it's back.
@@ -801,7 +1124,6 @@ final class Audiobooks {
         UIApplication.shared.isIdleTimerDisabled = true
         defer { UIApplication.shared.isIdleTimerDisabled = false }
         #endif
-        Self.askToNotify()
         var usedCohere = false
         defer {
             if usedCohere {
@@ -821,50 +1143,106 @@ final class Audiobooks {
             }
             try Task.checkCancellation()
             job.step = .transcribing
-            var allWords: [HeardWord] = []
-            var offset = 0.0
+
+            // Build file global ranges and chapter spans so we align the active chapter FIRST
+            // (getting real synced e-book text on screen in seconds instead of waiting hours).
+            var fileRanges: [(url: URL, start: Double, end: Double)] = []
+            var cursor = 0.0
             for (i, name) in a.files.enumerated() {
-                let fileURL = folder(a.id).appending(path: name)
-                let fileSeconds = a.seconds[i]
-                var from = 0.0
-                while from < fileSeconds {
-                    try Task.checkCancellation()
-                    let to = min(fileSeconds, from + 600.0)
-                    if CohereListener.shouldUse(dataDir: dataDir, lang: lang) {
-                        usedCohere = true
-                    }
-                    let res = await Transcriber.words(
-                        url: fileURL,
-                        spans: [AudioSpan(t0: offset + from, t1: offset + to)],
-                        lang: lang,
-                        offset: offset,
-                        punctuated: false,
-                        dataDir: dataDir,
-                        vadSplit: true
-                    )
-                    try Task.checkCancellation()
-                    switch res {
-                    case let .transcribe(got):
-                        allWords.append(contentsOf: got)
-                    case .returned:
-                        throw CancellationError()
-                    case let .failed(reason):
-                        job.problem = reason
-                        return
-                    case .vad:
-                        break
-                    }
-                    from = to
-                    job.heard = offset + from
+                let dur = a.seconds[i]
+                fileRanges.append((folder(a.id).appending(path: name), cursor, cursor + dur))
+                cursor += dur
+            }
+            let rawChapters: [(start: Double, end: Double)] = {
+                if let rec = try? core.audioRecording(bookId: a.id), !rec.chapters.isEmpty {
+                    return rec.chapters.map { ($0.start, $0.start + max(0.1, $0.seconds)) }
                 }
-                offset += fileSeconds
-                job.heard = offset
+                return fileRanges.map { ($0.start, $0.end) }
+            }()
+            job.totalChapters = max(1, rawChapters.count)
+
+            let clampedFocus = focusChapter.map { max(0, min(rawChapters.count - 1, $0)) } ?? 0
+            let chapterOrder = Array(clampedFocus ..< rawChapters.count) + Array(0 ..< clampedFocus)
+
+            var allWords: [HeardWord] = []
+            var heardTotal = 0.0
+
+            for (orderIdx, chIdx) in chapterOrder.enumerated() {
+                try Task.checkCancellation()
+                let ch = rawChapters[chIdx]
+                let isFocusChapter = (orderIdx == 0)
+                // For the active chapter, start with a fast 150s slice so real e-book text appears
+                // within seconds, then finish the chapter in 180s chunks; remaining chapters use 240s chunks.
+                let firstSpan = isFocusChapter ? 150.0 : 240.0
+                let restSpan = isFocusChapter ? 180.0 : 240.0
+                var slices: [(Double, Double)] = []
+                var pos = ch.start
+                while pos < ch.end - 0.05 {
+                    let span = slices.isEmpty ? firstSpan : restSpan
+                    let next = min(ch.end, pos + span)
+                    slices.append((pos, next))
+                    pos = next
+                }
+
+                for (sliceIdx, (s0, s1)) in slices.enumerated() {
+                    try Task.checkCancellation()
+                    job.step = .transcribing
+                    for entry in fileRanges {
+                        let ov0 = max(s0, entry.start)
+                        let ov1 = min(s1, entry.end)
+                        guard ov1 > ov0 + 0.05 else { continue }
+                        if CohereListener.shouldUse(dataDir: dataDir, lang: lang) {
+                            usedCohere = true
+                        }
+                        let res = await Transcriber.words(
+                            url: entry.url,
+                            spans: [AudioSpan(t0: ov0, t1: ov1)],
+                            lang: lang,
+                            offset: entry.start,
+                            punctuated: false,
+                            dataDir: dataDir,
+                            vadSplit: true
+                        )
+                        try Task.checkCancellation()
+                        switch res {
+                        case let .transcribe(got):
+                            allWords.append(contentsOf: got)
+                        case .returned:
+                            throw CancellationError()
+                        case let .failed(reason):
+                            job.problem = reason
+                            return
+                        case .vad:
+                            break
+                        }
+                    }
+                    heardTotal += max(0, s1 - s0)
+                    job.heard = min(a.total, heardTotal)
+
+                    // Align immediately after the very first slice of the focus chapter so the user
+                    // sees synced zero-typo e-book prose right away!
+                    if isFocusChapter && sliceIdx == 0 && slices.count > 1 && !allWords.isEmpty {
+                        let sorted = allWords.sorted { $0.t0 < $1.t0 }
+                        job.step = .aligning
+                        await layOutWords(a, sorted, through: max(s1, job.heard), job: job)
+                        job.focusReady = true
+                    }
+                }
+
+                // Align after every single chapter so progress saves permanently chapter-by-chapter.
+                let sorted = allWords.sorted { $0.t0 < $1.t0 }
                 job.transcribed = Date().timeIntervalSince(started)
                 job.step = .aligning
-                await layOutWords(a, allWords, through: offset, job: job)
+                await layOutWords(a, sorted, through: max(ch.end, job.heard), job: job)
+                job.alignedChapters = orderIdx + 1
+                if isFocusChapter {
+                    job.focusReady = true
+                }
             }
+
             job.step = .checking
-            await layOutWords(a, allWords, through: a.total, job: job)
+            let finalSorted = allWords.sorted { $0.t0 < $1.t0 }
+            await layOutWords(a, finalSorted, through: a.total, job: job)
             var done = a
             done.made = .now
             done.took = Date().timeIntervalSince(started)
@@ -872,9 +1250,11 @@ final class Audiobooks {
             job.step = .done
             if self.job === job { self.job = nil }
             work(on: done.id, at: nil)
-            Self.notify(String(localized: "《\(book.title)》有声书合成完成"), Timings.summary(timings(done)))
+            if showing != nil {
+                Self.notify(String(localized: "《\(book.title)》有声书合成完成"), Timings.summary(timings(done)))
+            }
         } catch is CancellationError {
-            // Cancelled cleanly.
+            // Cancelled cleanly; any chapters already aligned remain saved in timings.json & Listening.
         } catch {
             job.problem = Library.isOutOfSpace(error) ? String(localized: "存储空间不足，下载离线语音识别模型需要约 700 MB 可用空间")
                 : (error as? AudiobookError)?.message ?? (Library.offline(error) != nil ? String(localized: "离线语音识别模型下载失败，请检查网络后重试")
@@ -989,8 +1369,12 @@ final class Job {
     enum Step: Int { case reading, transcribing, aligning, checking, done }
 
     let audiobook: String
+    let bookTitle: String
     let total: Double
     let sections: Int
+    var totalChapters: Int
+    var alignedChapters = 0
+    var focusReady = false
     var step = Step.reading
     /// Seconds of the recording heard so far.
     var heard = 0.0
@@ -1003,10 +1387,12 @@ final class Job {
     let started = Date()
     @ObservationIgnored var task: Task<Void, Never>?
 
-    init(audiobook: String, total: Double, sections: Int) {
+    init(audiobook: String, bookTitle: String = "", total: Double, sections: Int, totalChapters: Int = 1) {
         self.audiobook = audiobook
+        self.bookTitle = bookTitle
         self.total = total
         self.sections = sections
+        self.totalChapters = totalChapters
     }
 
     var fraction: Double { total > 0 ? min(1, heard / total) : 0 }

@@ -1683,7 +1683,7 @@ struct CompanionPanel: View {
 
     private var allReadableBooks: [BookSummary] {
         let base = shelfBooks.isEmpty ? (model.library?.books ?? []) : shelfBooks
-        if let current = model.detail?.summary, !base.contains(where: { $0.id == current.id }) {
+        if let current = model.companionSummary, !base.contains(where: { $0.id == current.id }) {
             return [current] + base
         }
         return base
@@ -1693,13 +1693,13 @@ struct CompanionPanel: View {
         let lookup = Dictionary(uniqueKeysWithValues: allReadableBooks.map { ($0.id, $0) })
         return contextBookIDs.compactMap { id -> BookSummary? in
             if let hit = lookup[id] { return hit }
-            if id == model.bookID { return model.detail?.summary }
+            if id == model.bookID { return model.companionSummary }
             return nil
         }
     }
 
     private var headerSubtitle: String {
-        let bookTitle = model.detail?.summary.title ?? ""
+        let bookTitle = model.companionSummary?.title ?? ""
         if let ch = model.chapterTitle, !ch.isEmpty, ch != bookTitle {
             let short = ChapterTitle(ch).number ?? ch
             return bookTitle.isEmpty ? short : "\(bookTitle) · \(short)"
@@ -1931,7 +1931,7 @@ struct CompanionPanel: View {
         .onChange(of: mentionMatches.map(\.id)) { _, _ in menuIndex = 0 }
         .onDisappear {
             undoDismissTask?.cancel()
-            model.pager.setSource(nil)
+            model.clearCompanionSourceHighlight()
         }
     }
 
@@ -4787,7 +4787,7 @@ private struct CompanionSlashCard: View {
 /// - `Shift+Return` / `Option+Return` / `Control+Return` inserts a newline.
 /// - `↑`/`↓`/`Tab`/`Esc` drive the `@` and `/` palettes without interfering with Chinese IME composition.
 /// - `Backspace` at index 0 pops the active command or last extra book context chip.
-private struct CompanionComposerField: NSViewRepresentable {
+struct CompanionComposerField: NSViewRepresentable {
     @Binding var text: String
     @Binding var height: CGFloat
     @Binding var typing: Bool
@@ -5062,7 +5062,7 @@ private struct CompanionComposerField: NSViewRepresentable {
     }
 }
 
-private final class CompanionComposerScrollView: NSScrollView {
+final class CompanionComposerScrollView: NSScrollView {
     var onLayout: (() -> Void)?
     private var lastWidth: CGFloat = 0
 

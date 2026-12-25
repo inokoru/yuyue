@@ -8,18 +8,10 @@ import AppKit
 import UIKit
 #endif
 
-/// Podcast Episode Listening-Reading View ("访谈书页"):
-/// - Top bar: `返回收听台` back button on the left; right tools with `26pt` recessed
-///   segmented track switch (`英文原声` | `原声线中文` | `双语助教`), `盲听` pill (inline `6pt` blur on non-hovered
-///   turns), and `原声划线` pill with bookmark glyph.
-/// - Right-edge detached floating circular drawer triggers (`原声书摘 · 稍后听` + `声音卡 · 本机整理`,
-///   zero layout jump on hover) and floating stationery side drawer (`PodcastDrawerContentView`).
-/// - Centered `650pt` editorial sheet: show emblem kicker, `25pt` Songti title, meta bar, rounded
-///   inset ad-fold bar (`已静默折叠 1 段赞助口播 · 展开`), and 2-column timestamp + speaker/serif turns with soft sage
-///   active highlight (`PodcastStyle.rowTintWash`) and `1.6pt` dotted vocabulary underlines.
-/// - Floating inline popover (`310pt` wide, `14pt` radius) anchored directly beneath the
-///   clicked dotted word (`word /phonetic/`, Songti contextual definition, `语境释义`, `+ 收进生词本`) or inline book
-///   source pill.
+/// Podcast Episode Listening-Reading View (「清透访谈录 · 柔和声部标」):
+/// Unified `reader/dist/reader.js` WebView transcript with soft mineral pastel speaker pills,
+/// airy 16pt translucent pine-mint active turn halo, subtle 1.6px pine-mint active sentence underline,
+/// quiet hairline folded ad notices, frosted listen-only cover stage, and full Yuyue Reader chrome.
 struct PodcastReaderView: View {
     let library: Library
     let issueID: String
@@ -27,12 +19,27 @@ struct PodcastReaderView: View {
     var onSelectIssue: ((String) -> Void)? = nil
     let onClose: () -> Void
 
-    struct VocabEntry: Equatable, Identifiable {
-        var id: String { word.lowercased() }
-        let word: String
-        let phonetic: String
-        let meaning: String
-        let zhTerm: String?
+    init(
+        library: Library,
+        issueID: String,
+        onOpenBook: ((BookSource) -> Void)? = nil,
+        onSelectIssue: ((String) -> Void)? = nil,
+        onClose: @escaping () -> Void
+    ) {
+        self.library = library
+        self.issueID = issueID
+        self.onOpenBook = onOpenBook
+        self.onSelectIssue = onSelectIssue
+        self.onClose = onClose
+        let app = ReaderMediaAppearance(core: library.core)
+        _appearance = State(initialValue: app)
+        _readerController = State(initialValue: MediaReaderController(
+            core: library.core,
+            appearance: app,
+            topInset: 26,
+            audioFocusKey: "podcast.audioFocus",
+            defaultAudioFocus: false
+        ))
     }
 
     struct BookSource: Equatable {
@@ -46,17 +53,31 @@ struct PodcastReaderView: View {
         }
     }
 
-    enum InlinePopoverKind: Equatable {
-        case vocab(VocabEntry)
-        case source(book: BookSource?, bookTitle: String, lockNote: String, quote: String)
-    }
+    @State private var appearance: ReaderMediaAppearance
+    @State private var readerController: MediaReaderController
+    @State private var podcastMarks: [MediaReaderMark] = []
+    @State private var thoughtMark: Mark?
+    @State private var multiTranslate: MultiTranslateRequest?
+    @State private var translatePinned = false
+    @State private var webSearchSheet: WebSearchRequest?
+    @State private var notesSubMode: PodcastNotesSubMode = .episode
+    #if os(macOS)
+    @State private var sharingQuote: QuoteShare?
+    @State private var fontBookShown = false
+    #else
+    @State private var iosCompanionOpen = false
+    @State private var iosNotesOpen = false
+    #endif
 
-    struct InlinePopoverState: Equatable {
-        let sentenceID: String
-        var anchorRect: CGRect? = nil
-        let kind: InlinePopoverKind
+    private enum PodcastNotesSubMode: String {
+        case episode, shelf
     }
-
+    @State private var stageSize: CGSize = CGSize(width: 780, height: 680)
+    @AppStorage("podcast.audioFocus") private var audioFocus = false
+    @State private var coverMode = false
+    @State private var typesetShown = false
+    @State private var translateShown = false
+    @State private var moreShown = false
     @State private var listenOnly = false
     @State private var importingSubtitle = false
     @State private var subtitleRequest: Task<Void, Never>?
@@ -65,7 +86,24 @@ struct PodcastReaderView: View {
     @AppStorage("podcast.stepGuideSeen") private var stepGuideSeen = false
     @State private var stepGuideOpen = false
     @State private var listenCardOpen = false
-    @State private var expandedSkipIndices: Set<Int> = []
+    #if os(macOS)
+    private enum PodcastSidePanel: String {
+        case chapters, notes, companion
+    }
+    @AppStorage(LiquidGlass.key) private var liquidChosen = false
+    @AppStorage(MacReaderCapsulePrefs.pinnedKey) private var capsulePinned = false
+    @AppStorage("podcast.panelWidth") private var sidePanelWidth = 340.0
+    @State private var sidePanel: PodcastSidePanel? = nil
+    @State private var companionLayout = CompanionPanelLayout()
+    @State private var tocPopoverShown = false
+    @State private var viewWidth: CGFloat = 1040
+    @State private var peek = false
+    @State private var bottomEdgeHovered = false
+    @State private var capsuleHovered = false
+    @State private var enterPeekTask: Task<Void, Never>?
+    @State private var unpeekTask: Task<Void, Never>?
+    @State private var briefPeekTask: Task<Void, Never>?
+    #endif
     @State private var interrupting = false
     @State private var shadowingRequest: ShadowingPracticeRequest?
     @State private var shadowingClipTask: Task<Void, Never>?
@@ -80,26 +118,12 @@ struct PodcastReaderView: View {
     @State private var hoverScrubSec: Double?
     @State private var hoveringScrub = false
     @State private var hoveredControl: String?
-    @State private var hoveredSentenceID: String?
-    @State private var hoveredVocabID: String?
-    @State private var peekedSentenceID: String?
     @State private var clipFlash = false
     @State private var clipFlashTask: Task<Void, Never>?
 
-    // Right-edge floating circular triggers & stationery side drawer
-    @State private var drawerOpen = false
     @State private var drawerTab: PodcastDrawerTab = .clips
     @State private var hasNewClipDot = false
-    @State private var hoveredDrawerTrigger: PodcastDrawerTab?
 
-    // Inline vocabulary / book-source popover & geometry tracking
-    @State private var activePopover: InlinePopoverState?
-    /// Non-observable reference store so per-row `onGeometryChange` during scroll never invalidates `body`.
-    @State private var sentenceFrameBox = PodcastSentenceFrameBox()
-    @State private var lookedUpPhonetics: [String: String] = [:]
-    @State private var wordRectStore = PodcastWordRectStore()
-    @State private var sheetWidth: CGFloat = 650
-    // Saved vocabulary cache & sheet width
     @State private var savedVocabWords: [VocabWord] = []
     @State private var savedWordsSet: Set<String> = []
 
@@ -109,6 +133,7 @@ struct PodcastReaderView: View {
     @Environment(\.colorScheme) private var scheme
     #if os(macOS)
     @Environment(\.shelfHeaderInset) private var headerInset
+    @Environment(\.openSettings) private var openSettings
     #endif
     @AppStorage("appearance.tint") private var tintID = YYTint.byDefault.id
     private var tint: YYTint { YYTint.resolve(tintID) }
@@ -124,13 +149,50 @@ struct PodcastReaderView: View {
     }()
 
     private var hub: PodcastHub { library.podcastHub }
-    private var currentPaper: YYPaper { scheme == .dark ? .kaminight : .kami }
+    private var currentPaper: YYPaper { appearance.paper }
+    private var paperAccent: Color {
+        ReaderMediaPalette.accent(for: currentPaper)
+    }
     private var issue: PodcastIssue? { hub.issue(issueID) }
     private var isActive: Bool { hub.activeIssueID == issueID }
     private var allSentences: [MagazineSentence] { hub.sentences(for: issueID) }
     private var highlightIDs: Set<String> { hub.highlightSet(for: issueID) }
     private var issueInterrupts: [PodcastInterrupt] { hub.interrupts(for: issueID) }
     private var issueClips: [PodcastClip] { hub.clips(for: issueID) }
+
+    #if os(macOS)
+    private var barAway: Bool {
+        MacReaderCapsulePrefs.shouldHide(
+            pinned: capsulePinned,
+            peeking: peek,
+            listenPopoverOpen: listenCardOpen || tocPopoverShown,
+            listenOnly: coverMode,
+            capsuleModeActive: false,
+            hasAlert: false,
+            stepGuideOpen: hub.stepMode && !shownSentences.isEmpty && (!stepGuideSeen || stepGuideOpen)
+        )
+    }
+    #endif
+
+    private func coverLines(for issue: PodcastIssue) -> (prev: String?, current: String?, next: String?) {
+        let spoken = shownSentences.filter { $0.skipReason == nil }
+        guard !spoken.isEmpty else {
+            if hub.isTranscribingIssueID == issue.id {
+                return (nil, hub.transcribeStatus ?? String(localized: "正在本机生成逐字字幕…"), nil)
+            }
+            return (nil, nil, nil)
+        }
+        let idx = spoken.firstIndex(where: { $0.id == currentActiveSentenceID }) ?? 0
+        let prev = idx > 0 ? turnDisplay(for: spoken[idx - 1], issue: issue).main : nil
+        let cur = turnDisplay(for: spoken[idx], issue: issue).main
+        let next = idx + 1 < spoken.count ? turnDisplay(for: spoken[idx + 1], issue: issue).main : nil
+        return (prev, cur, next)
+    }
+
+    private func progressPercent(at sec: Double) -> Int {
+        guard totalDuration > 0 else { return 0 }
+        return Int((min(1, max(0, sec / totalDuration)) * 100).rounded())
+    }
 
     private var shownSentences: [MagazineSentence] {
         if edition == .highlights, !highlightIDs.isEmpty {
@@ -174,34 +236,159 @@ struct PodcastReaderView: View {
         Group {
             if let issue {
                 GeometryReader { geo in
-                    let h = geo.size.height
+                    #if os(macOS)
+                    let maxPanel = max(272.0, min(480.0, Double(max(viewWidth, geo.size.width)) * 0.46))
+                    let panelW = min(max(sidePanelWidth, 272.0), maxPanel)
+                    let companionDockedInset = companionLayout.dockedPageInset
+                    VStack(spacing: 0) {
+                        topBar(issue)
+
+                        ZStack(alignment: .topLeading) {
+                            HStack(spacing: 0) {
+                                ZStack {
+                                    if coverMode {
+                                        podcastCoverStage(issue)
+                                            .transition(.opacity)
+                                    } else {
+                                        magazineColumn(issue)
+                                            .transition(.opacity)
+                                    }
+                                }
+                                .animation(YYMotion.standard, value: coverMode)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .overlay(alignment: .bottom) {
+                                    macBottomOverlay(issue)
+                                }
+                                .overlay(alignment: .bottom) {
+                                    ReaderMediaBottomHoverSensor { inside in
+                                        if bottomEdgeHovered != inside {
+                                            bottomEdgeHovered = inside
+                                            syncCapsuleHoverState()
+                                        }
+                                    }
+                                    .frame(height: 88)
+                                    .onChange(of: isActive && hub.isPlaying) { _, playing in
+                                        if playing { triggerBriefCapsulePeek(seconds: 2.2) }
+                                    }
+                                    .onChange(of: listenCardOpen) { _, shown in
+                                        if !shown { syncCapsuleHoverState() }
+                                    }
+                                    .onChange(of: tocPopoverShown) { _, shown in
+                                        if !shown { syncCapsuleHoverState() }
+                                    }
+                                    .onChange(of: capsulePinned) { _, pinned in
+                                        if pinned { cancelCapsuleHoverTasks() } else { syncCapsuleHoverState() }
+                                    }
+                                }
+                                .overlay(alignment: .bottom) {
+                                    interruptOverlay(issue)
+                                }
+                                .overlay(alignment: .topTrailing) {
+                                    if let req = multiTranslate {
+                                        ZStack(alignment: .topTrailing) {
+                                            if !translatePinned {
+                                                Color.clear.contentShape(.rect).onTapGesture { multiTranslate = nil }
+                                            }
+                                            MultiTranslateView(
+                                                core: library.core,
+                                                initialText: req.text,
+                                                bookLanguage: req.bookLanguage,
+                                                isPhone: false,
+                                                onSaveThought: { translated in
+                                                    TranslatePrefs.copyToClipboard(translated)
+                                                    showToast(String(localized: "已复制译文，可直接粘贴至想法"))
+                                                },
+                                                onSaveVocab: { word, meaning in
+                                                    _ = try? library.core.addWord(
+                                                        word: word,
+                                                        phonetic: nil,
+                                                        meaning: meaning,
+                                                        book: issue.id,
+                                                        section: 0,
+                                                        sentence: 0,
+                                                        context: req.text
+                                                    )
+                                                    NotificationCenter.default.post(name: .vocabChanged, object: nil)
+                                                },
+                                                onOpenSettings: {
+                                                    multiTranslate = nil
+                                                    ToolsFocus.shared.openTools(module: .translate) { openSettings() }
+                                                },
+                                                onClose: { multiTranslate = nil },
+                                                pinned: $translatePinned
+                                            )
+                                            .id(req.id)
+                                            .frame(width: 392)
+                                            .clipShape(.rect(cornerRadius: 14))
+                                            .yyFloatCard(.rect(cornerRadius: 14), shadow: ForeignCardShadow.layers)
+                                            .padding(.top, 14)
+                                            .padding(.trailing, 20)
+                                        }
+                                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                                        .transition(.opacity)
+                                    }
+                                }
+                                .padding(.trailing, companionDockedInset)
+                                .animation(
+                                    companionLayout.isResizing || YYMotion.reduce
+                                        ? nil
+                                        : .spring(duration: 0.36, bounce: 0.04),
+                                    value: companionDockedInset
+                                )
+
+                                if let activePanel = sidePanel, activePanel != .companion {
+                                    YYResizeHandle(width: $sidePanelWidth, minWidth: 272, maxWidth: maxPanel, defaultWidth: 340, chrome: .floatingCard)
+                                        .padding(.top, 6)
+                                        .padding(.bottom, 14)
+                                    macSidePanelView(activePanel, issue: issue)
+                                        .frame(width: panelW)
+                                        .padding(.trailing, 14)
+                                        .padding(.bottom, 14)
+                                        .padding(.top, 6)
+                                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                                }
+                            }
+
+                            MacCompanionDeck(
+                                layout: companionLayout,
+                                paper: currentPaper,
+                                tint: tint,
+                                onClose: { sidePanel = nil }
+                            ) {
+                                CompanionPanel(
+                                    model: readerController,
+                                    layout: companionLayout,
+                                    onOpenSettings: { openSettings() }
+                                ) {
+                                    sidePanel = nil
+                                }
+                            }
+                        }
+                        .animation(YYMotion.standard, value: sidePanel != nil && sidePanel != .companion)
+                        .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+                            if size.width > 0 { viewWidth = size.width }
+                            companionLayout.updateContainerSize(size)
+                        }
+                        .onChange(of: sidePanel == .companion) { _, open in
+                            companionLayout.setOpen(open)
+                        }
+                    }
+                    #else
                     ZStack(alignment: .trailing) {
                         VStack(spacing: 0) {
                             topBar(issue)
 
-                            magazineColumn(issue)
-                                .overlay(alignment: .bottom) {
-                                    LinearGradient(colors: [YYColor.fade0, YYColor.bg], startPoint: .top, endPoint: .bottom)
-                                        .frame(height: 14)
-                                        .allowsHitTesting(false)
+                            ZStack {
+                                if coverMode {
+                                    podcastCoverStage(issue)
+                                        .transition(.opacity)
+                                } else {
+                                    magazineColumn(issue)
+                                        .transition(.opacity)
                                 }
-
-                            #if os(macOS)
-                            if !interrupting && !shadowing && !shownSentences.isEmpty && hub.stepMode && !listenCardOpen && (!stepGuideSeen || stepGuideOpen) {
-                                MacStepGuideRibbon(
-                                    paper: currentPaper,
-                                    tint: tint,
-                                    highlightLabel: String(localized: "原声划线")
-                                ) {
-                                    stepGuideSeen = true
-                                    withAnimation(YYMotion.standard) { stepGuideOpen = false }
-                                }
-                                .padding(.horizontal, 20)
-                                .padding(.bottom, 8)
-                                .transition(.move(edge: .bottom).combined(with: .opacity))
                             }
-                            #endif
-
+                            .animation(YYMotion.standard, value: coverMode)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                             slimPlayerDock(issue)
                         }
                         .overlay(alignment: .bottom) {
@@ -209,8 +396,7 @@ struct PodcastReaderView: View {
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                        #if os(iOS)
-                        if hub.stepMode && !shownSentences.isEmpty && !interrupting && !shadowing {
+                        if hub.stepMode && !shownSentences.isEmpty && !interrupting && !shadowing && !coverMode {
                             PhoneStepCapsule(
                                 paper: currentPaper,
                                 playing: isActive && hub.isPlaying,
@@ -223,65 +409,26 @@ struct PodcastReaderView: View {
                                 onDismissGuide: { stepGuideSeen = true }
                             )
                         }
-                        #endif
-
-                        #if os(macOS)
-                        // Right-Edge Detached Floating Circular Drawer Triggers (`.index-tabs`)
-                        if !drawerOpen {
-                            rightEdgeCircularTriggers
-                                .padding(.trailing, 12)
-                                .offset(y: -h * 0.04)
-                                .transition(.move(edge: .trailing).combined(with: .opacity))
-                        }
-
-                        // Floating Stationery Side Drawer (`.harbor-drawer`)
-                        if drawerOpen {
-                            Color.black.opacity(scheme == .dark ? 0.28 : 0.08)
-                                .ignoresSafeArea()
-                                .onTapGesture { closeDrawer() }
-                                .transition(.opacity)
-
-                            PodcastDrawerContentView(
-                                library: library,
-                                tab: $drawerTab,
-                                onOpenIssue: { targetID in
-                                    closeDrawer()
-                                    if targetID != issue.id {
-                                        onSelectIssue?(targetID)
-                                    }
-                                },
-                                onClose: closeDrawer
-                            )
-                            .frame(width: 386)
-                            .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 15, style: .continuous)
-                                    .strokeBorder(scheme == .dark ? Color.white.opacity(0.12) : YYColor.line, lineWidth: 0.5)
-                            )
-                            .shadow(
-                                color: scheme == .dark ? Color.black.opacity(0.55) : Color(yy: YYRGBA(30, 26, 20, 0.16)),
-                                radius: 26,
-                                y: 10
-                            )
-                            .padding(14)
-                            .transition(.move(edge: .trailing).combined(with: .opacity))
-                        }
-                        #endif
                     }
+                    #endif
                 }
-                .background(YYColor.bg)
+                .background(currentPaper.bg.ignoresSafeArea())
+                .preferredColorScheme(currentPaper.isDark ? .dark : .light)
+                .tint(tint.accent)
                 #if os(macOS)
+                .overlay { MacReaderBrightnessOverlay(paper: currentPaper) }
                 .ignoresSafeArea(.container, edges: .top)
                 #endif
                 .animation(YYMotion.standard, value: interrupting)
-                .animation(YYMotion.standard, value: drawerOpen)
                 .animation(YYMotion.quick, value: clipFlash)
-                .animation(YYMotion.quick, value: activePopover)
                 .onAppear {
                     edition = issue.edition
                     track = issue.track
                     reloadSavedWords()
                     reloadReadHighlight()
+                    wirePodcastReaderCallbacks(issue)
+                    loadPodcastMarks(for: issue.id)
+                    syncPodcastWebDocument(issue)
                     #if DEBUG
                     let dbg = UserDefaults.standard.string(forKey: "debugPodcast")
                     if dbg == "reader-coach" { track = .coach }
@@ -293,17 +440,89 @@ struct PodcastReaderView: View {
                     }
                     #endif
                 }
+                .onChange(of: allSentences) { _, _ in
+                    syncPodcastWebDocument(issue)
+                }
+                .onChange(of: currentActiveSentenceID) { _, _ in
+                    syncPodcastWebPlayback(issue)
+                }
+                .onChange(of: isActive && hub.isPlaying) { _, _ in
+                    syncPodcastWebPlayback(issue)
+                }
+                .onChange(of: track) { _, _ in
+                    syncPodcastWebDocument(issue)
+                }
+                .onChange(of: edition) { _, _ in
+                    syncPodcastWebDocument(issue)
+                }
+                .onChange(of: appearance.settings) { _, _ in
+                    readerController.syncAppearance()
+                }
+                .onChange(of: audioFocus) { _, on in
+                    readerController.audioFocus = on
+                }
+                .onChange(of: listenOnly) { _, on in
+                    readerController.blindBlur = on
+                }
                 .onReceive(NotificationCenter.default.publisher(for: .vocabChanged)) { _ in
                     reloadSavedWords()
+                    readerController.syncVocab()
+                }
+                .onReceive(NotificationCenter.default.publisher(for: .fontsChanged)) { _ in
+                    readerController.syncFontsToWebView()
+                }
+                .sheet(item: $thoughtMark) { mark in
+                    #if os(macOS)
+                    ThoughtSheet(
+                        mark: mark,
+                        subtitle: issue.showTitle,
+                        onCopy: { readerController.copyText($0) },
+                        onStyleChange: { readerController.setStyle($0, of: mark) }
+                    ) { text in
+                        readerController.onUpdateMarkNote?(mark, text)
+                        thoughtMark = nil
+                    } cancel: {
+                        thoughtMark = nil
+                    }
+                    #else
+                    PhoneThoughtSheet(
+                        mark: mark,
+                        subtitle: issue.showTitle,
+                        onCopy: { readerController.copyText($0) },
+                        onStyleChange: { readerController.setStyle($0, of: mark) }
+                    ) { text in
+                        readerController.onUpdateMarkNote?(mark, text)
+                        thoughtMark = nil
+                    } cancel: {
+                        thoughtMark = nil
+                    }
+                    #endif
+                }
+                .sheet(item: $webSearchSheet) { req in
+                    WebSearchSheetView(
+                        core: library.core,
+                        request: req,
+                        onClipToNote: { snippet in
+                            TranslatePrefs.copyToClipboard(snippet)
+                            showToast(String(localized: "已摘录查词记录"))
+                        },
+                        onClose: { webSearchSheet = nil }
+                    )
+                    #if os(macOS)
+                    .frame(width: 820, height: 640)
+                    .background(MacPaperSize(width: 820, height: 640))
+                    .buttonStyle(.automatic)
+                    .paperWindow()
+                    #else
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+                    #endif
                 }
                 .onReceive(NotificationCenter.default.publisher(for: .readerSettingsChanged)) { _ in
                     reloadReadHighlight()
                 }
                 .onReceive(NotificationCenter.default.publisher(for: .readHighlightChanged)) { _ in
                     reloadReadHighlight()
-                }
-                .task(id: "\(issueID):\(allSentences.count)") {
-                    await lookupMissingCoachPhonetics()
                 }
                 .task(id: "\(issueID):\(hub.isTranscribingIssueID == nil ? 1 : 0):\(hub.issue(issueID).map { hub.canAutoTranscribe($0) } == true ? 1 : 0)") {
                     guard allSentences.isEmpty, let cur = hub.issue(issueID) else { return }
@@ -329,10 +548,19 @@ struct PodcastReaderView: View {
                         showToast(Library.message(for: error))
                     }
                 )
-                .onChange(of: issueID) { previous, _ in
+                .onChange(of: issueID) { previous, nextID in
                     stopSubtitleWork(for: previous)
+                    if let nextIssue = hub.issue(nextID) {
+                        wirePodcastReaderCallbacks(nextIssue)
+                        loadPodcastMarks(for: nextID)
+                        syncPodcastWebDocument(nextIssue)
+                    }
                 }
                 .onDisappear {
+                    #if os(macOS)
+                    companionLayout.setOpen(false)
+                    cancelCapsuleHoverTasks()
+                    #endif
                     stopSubtitleWork(for: issueID)
                     stopPodcastShadowingPlayback()
                     hub.stopVoiceInterrupt(cancel: true)
@@ -345,7 +573,97 @@ struct PodcastReaderView: View {
                         shadowingRequest = next
                     }
                 ))
+                #if os(macOS)
+                .sheet(item: $sharingQuote) { quote in
+                    QuoteShareSheet(quote: quote) { sharingQuote = nil }
+                        .paperWindow()
+                }
+                .sheet(isPresented: $fontBookShown) {
+                    FontBook(choose: { id in
+                        FontRow.add(id)
+                        appearance.update { FontShelf.shared.apply(id, to: &$0) }
+                        FontShelf.shared.ensure(id)
+                    }, current: FontShelf.id(of: appearance.settings))
+                    .paperWindow()
+                }
+                #endif
+                .yySystemTranslationRunner(readerController.translator)
                 #if !os(macOS)
+                .sheet(item: $multiTranslate) { req in
+                    MultiTranslateView(
+                        core: library.core,
+                        initialText: req.text,
+                        bookLanguage: req.bookLanguage,
+                        isPhone: true,
+                        onSaveThought: { translated in
+                            TranslatePrefs.copyToClipboard(translated)
+                            showToast(String(localized: "已复制译文，可直接粘贴至想法"))
+                        },
+                        onSaveVocab: { word, meaning in
+                            _ = try? library.core.addWord(
+                                word: word,
+                                phonetic: nil,
+                                meaning: meaning,
+                                book: issue.id,
+                                section: 0,
+                                sentence: 0,
+                                context: req.text
+                            )
+                            NotificationCenter.default.post(name: .vocabChanged, object: nil)
+                        },
+                        onClose: { multiTranslate = nil },
+                        pinned: $translatePinned
+                    )
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+                }
+                .sheet(isPresented: $iosCompanionOpen) {
+                    PhoneCompanion(model: readerController, onClose: { iosCompanionOpen = false })
+                        .presentationDetents([.medium, .large])
+                        .presentationBackgroundInteraction(.enabled(upThrough: .medium))
+                }
+                .sheet(isPresented: $iosNotesOpen) {
+                    MediaNotesPanel(
+                        paper: currentPaper,
+                        tint: tint,
+                        marks: podcastMarks,
+                        vocabWords: savedVocabWords,
+                        onJumpMark: { mark in
+                            iosNotesOpen = false
+                            if let sec = mark.startSec {
+                                if !isActive { hub.start(issue, from: sec) }
+                                else { hub.seek(to: sec) }
+                            }
+                            readerController.scrollToSentence(Int(mark.start.sentence), animated: true, align: "third", markAuto: true)
+                        },
+                        onEditNote: { mark in
+                            iosNotesOpen = false
+                            thoughtMark = mark.coreMark
+                        },
+                        onShareMark: { mark in
+                            iosNotesOpen = false
+                            sharePodcastQuote(issue, text: mark.text, note: mark.note)
+                        },
+                        onExportNotes: { exportPodcastNotes(issue) },
+                        onDeleteMark: { mark in
+                            let next = podcastMarks.filter { $0.id != mark.id }
+                            savePodcastMarks(next, for: issue.id)
+                        },
+                        onClose: { iosNotesOpen = false }
+                    )
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+                }
+                .sheet(isPresented: $typesetShown) {
+                    ReaderMediaTypesetCard(
+                        appearance: appearance,
+                        audioFocusKey: "podcast.audioFocus",
+                        defaultAudioFocus: false
+                    )
+                        .presentationDetents([.medium])
+                        .presentationDragIndicator(.visible)
+                        .presentationBackground(YYColor.card)
+                }
                 .sheet(isPresented: $listenCardOpen) {
                     PodcastListenCard(
                         hub: hub,
@@ -353,6 +671,7 @@ struct PodcastReaderView: View {
                         hasSentences: !shownSentences.isEmpty,
                         remainingMinutes: remainingMinutesAtRate(displayedTime),
                         listenOnly: listenOnly,
+                        coverMode: coverMode,
                         readHighlightStyle: readHighlightStyle,
                         readHighlightColor: readHighlightColor,
                         onUpdateHighlight: { applyReadHighlight($0) },
@@ -363,6 +682,10 @@ struct PodcastReaderView: View {
                             }
                         },
                         onToggleBlind: { toggleBlindListen() },
+                        onToggleCover: {
+                            listenCardOpen = false
+                            withAnimation(YYMotion.standard) { coverMode.toggle() }
+                        },
                         onOpenShadowing: {
                             listenCardOpen = false
                             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
@@ -380,6 +703,44 @@ struct PodcastReaderView: View {
             }
         }
         #if os(macOS)
+        .background {
+            Group {
+                Button("搜索") {
+                    withAnimation(YYMotion.quick) {
+                        if coverMode { coverMode = false }
+                        readerController.searchShown.toggle()
+                    }
+                }.keyboardShortcut("f", modifiers: [.command])
+                Button("下一个搜索结果") {
+                    if readerController.searchShown { readerController.stepSearchHit(forward: true) }
+                }.keyboardShortcut("g", modifiers: [.command])
+                Button("上一个搜索结果") {
+                    if readerController.searchShown { readerController.stepSearchHit(forward: false) }
+                }.keyboardShortcut("g", modifiers: [.command, .shift])
+                Button("书伴") {
+                    withAnimation(YYMotion.standard) {
+                        sidePanel = sidePanel == .companion ? nil : .companion
+                    }
+                }.keyboardShortcut("j", modifiers: [.command])
+                Button("笔记") {
+                    withAnimation(YYMotion.standard) {
+                        sidePanel = sidePanel == .notes ? nil : .notes
+                    }
+                }.keyboardShortcut("n", modifiers: [.command, .option])
+                Button("目录") {
+                    withAnimation(YYMotion.standard) {
+                        sidePanel = sidePanel == .chapters ? nil : .chapters
+                    }
+                }.keyboardShortcut("t", modifiers: [.command, .option])
+                Button("增大字号") {
+                    appearance.update { $0.fontSize = min(34, $0.fontSize + 1) }
+                }.keyboardShortcut("+", modifiers: [.command])
+                Button("减小字号") {
+                    appearance.update { $0.fontSize = max(12, $0.fontSize - 1) }
+                }.keyboardShortcut("-", modifiers: [.command])
+            }
+            .hidden()
+        }
         .background {
             PodcastReaderKeyMonitor { event, inPopover in
                 handleMacKey(event, inPopover: inPopover)
@@ -418,16 +779,44 @@ struct PodcastReaderView: View {
                 return false
             }
         } else if event.keyCode == 53 {
-            if activePopover != nil {
-                withAnimation(YYMotion.quick) { activePopover = nil }
+            if thoughtMark != nil {
+                thoughtMark = nil
+                return true
+            }
+            if multiTranslate != nil {
+                multiTranslate = nil
+                return true
+            }
+            if translateShown {
+                translateShown = false
+                return true
+            }
+            if readerController.searchShown {
+                readerController.closeSearch()
+                return true
+            }
+            if readerController.selection != nil || readerController.openMark != nil || readerController.lookup != nil || readerController.sentenceTranslation != nil {
+                readerController.dismissCards()
+                return true
+            }
+            if typesetShown {
+                typesetShown = false
+                return true
+            }
+            if moreShown {
+                moreShown = false
+                return true
+            }
+            if tocPopoverShown {
+                tocPopoverShown = false
                 return true
             }
             if listenCardOpen {
                 withAnimation(YYMotion.quick) { listenCardOpen = false }
                 return true
             }
-            if drawerOpen {
-                closeDrawer()
+            if sidePanel != nil {
+                withAnimation(YYMotion.standard) { sidePanel = nil }
                 return true
             }
             if interrupting {
@@ -437,10 +826,15 @@ struct PodcastReaderView: View {
             return false
         }
 
-        if drawerOpen { return false }
         guard let issue else { return false }
 
         switch event.keyCode {
+        case 51, 117: // Delete / Forward Delete open mark
+            if !inPopover, let target = readerController.openMark?.mark.coreMark ?? readerController.overlappingSelectionMark {
+                readerController.deleteMark(target)
+                return true
+            }
+            return false
         case 126: // ↑ previous sentence
             if !shownSentences.isEmpty && hub.stepMode {
                 hub.handleStepControl(.previous, for: issue)
@@ -481,7 +875,7 @@ struct PodcastReaderView: View {
         guard let key = event.charactersIgnoringModifiers?.lowercased() else { return false }
         switch key {
         case "h":
-            if hub.stepMode && !shownSentences.isEmpty {
+            if !shownSentences.isEmpty {
                 triggerClipMoment()
                 return true
             }
@@ -505,15 +899,31 @@ struct PodcastReaderView: View {
                 beginInterrupt()
             }
             return true
-        case "1" where !inPopover && supportsDub(issue):
-            switchTrack(.original, for: issue)
-            return true
-        case "2" where !inPopover && supportsDub(issue):
-            switchTrack(.dub, for: issue)
-            return true
-        case "3" where !inPopover && supportsDub(issue):
-            switchTrack(.coach, for: issue)
-            return true
+        case "1", "2", "3", "4":
+            if !inPopover, let n = Int(key), (1 ... MarkStyle.colours.count).contains(n) {
+                let style = MarkStyle.colours[n - 1]
+                if readerController.selection != nil {
+                    _ = readerController.mark(style, note: nil)
+                    return true
+                }
+                if let open = readerController.openMark {
+                    if open.mark.style == style {
+                        readerController.deleteMark(open.mark.coreMark)
+                    } else {
+                        readerController.setStyle(style, of: open.mark.coreMark)
+                    }
+                    return true
+                }
+            }
+            if !inPopover, supportsDub(issue) {
+                switch key {
+                case "1": switchTrack(.original, for: issue); return true
+                case "2": switchTrack(.dub, for: issue); return true
+                case "3": switchTrack(.coach, for: issue); return true
+                default: break
+                }
+            }
+            return false
         default:
             return false
         }
@@ -642,63 +1052,242 @@ struct PodcastReaderView: View {
         }
     }
 
-    // MARK: - Top Bar (`.rd-top` on Mac, `.mob-rd-top` + `.mob-rd-track` on iPhone)
+    // MARK: - Top Bar (Unified with Yuyue Reader Toolbar Chrome)
 
     @ViewBuilder
     private func topBar(_ issue: PodcastIssue) -> some View {
         #if os(macOS)
-        HStack(spacing: 16) {
+        let isPlayingNow = isActive && hub.isPlaying
+        let liquid = liquidChosen && LiquidGlass.supported && !currentPaper.isEink
+        HStack(spacing: 12) {
+            // Left `< 播客` pill matching `ShelfButtonToolbar`
             Button(action: onClose) {
-                HStack(spacing: 5) {
+                HStack(spacing: 4) {
                     Image(systemName: "chevron.left")
-                        .font(.system(size: 11.5, weight: .semibold))
-                    Text("返回收听台")
+                        .font(.yy(size: 11.5, weight: .semibold))
+                    Text("播客")
                         .font(.yy(size: 12.5, weight: .medium))
                 }
-                .foregroundStyle(hoveredControl == "back" ? YYColor.t1 : YYColor.t2)
-                .padding(.leading, 6)
-                .padding(.trailing, 10)
-                .padding(.vertical, 5)
-                .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(hoveredControl == "back" ? YYColor.inset : Color.clear)
+                .foregroundStyle(currentPaper.ink)
+                .padding(.leading, 9)
+                .padding(.trailing, 12)
+                .frame(height: MacToolbar.capsuleHeight)
+                .yyGlass(
+                    Capsule(),
+                    fill: currentPaper.glass,
+                    line: currentPaper.line,
+                    shadow: currentPaper.isDark ? 0.3 : 0.06,
+                    radius: 7,
+                    interactive: true,
+                    liquid: liquid
                 )
-                .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .onHover { over in
-                hoveredControl = over ? "back" : (hoveredControl == "back" ? nil : hoveredControl)
+            .fixedSize()
+
+            // Flexible middle title (truncates cleanly — NEVER collides with right tool capsule)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(issue.title)
+                    .font(.yy(size: 12.5, weight: .semibold))
+                    .foregroundStyle(currentPaper.ink)
+                Text(coverMode
+                    ? "\(issue.showTitle) · \(String(localized: "只听模式"))"
+                    : "\(issue.showTitle) · \(issueSubMeta(issue))")
+                    .font(.yy(size: 10.5))
+                    .foregroundStyle(currentPaper.ink2)
             }
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            .allowsHitTesting(false)
 
-            Spacer(minLength: 12)
+            // Right Yuyue Reader monochrome `GlassTool` capsule (Full Reader Parity!)
+            HStack(spacing: MacToolbar.toolSpacing) {
+                    podcastTool(
+                        isPlayingNow ? String(localized: "暂停") : String(localized: "播放"),
+                        isPlayingNow ? "pause.fill" : "play.fill",
+                        help: isPlayingNow ? String(localized: "暂停 空格") : String(localized: "播放 空格"),
+                        on: isPlayingNow
+                    ) {
+                        hub.selectAndPlay(issue)
+                    }
 
-            // `.rd-tools`: document-level controls only (`track switch` + `字幕`);
-            // playback modes (`逐句模式` / `盲听`) live inside the bottom player bar.
-            HStack(spacing: 8) {
-                if supportsDub(issue) {
-                    readerTrackSwitch(issue)
-                } else {
-                    Text(studioAccentNote(issue))
-                        .font(.yy(size: 11.5))
-                        .foregroundStyle(YYColor.t2)
-                        .padding(.horizontal, 6)
+                    podcastTool(
+                        String(localized: "封面只听"),
+                        "headphones",
+                        help: coverMode ? String(localized: "切回对话文稿") : String(localized: "切换纯听封面模式"),
+                        on: coverMode
+                    ) {
+                        withAnimation(YYMotion.standard) { coverMode.toggle() }
+                    }
+
+                    GlassToolDivider(color: currentPaper.line)
+
+                    podcastTool(
+                        String(localized: "目录"),
+                        "list.bullet",
+                        help: String(localized: "节目分章与目录"),
+                        on: sidePanel == .chapters
+                    ) {
+                        withAnimation(YYMotion.standard) {
+                            sidePanel = sidePanel == .chapters ? nil : .chapters
+                        }
+                    }
+
+                    podcastTool(
+                        String(localized: "搜索"),
+                        "magnifyingglass",
+                        help: String(localized: "全稿搜索 ⌘F"),
+                        on: readerController.searchShown
+                    ) {
+                        withAnimation(YYMotion.quick) {
+                            if coverMode { coverMode = false }
+                            if readerController.searchShown {
+                                readerController.closeSearch()
+                            } else {
+                                readerController.searchShown = true
+                            }
+                        }
+                    }
+
+                    podcastTool(
+                        String(localized: "排版"),
+                        nil,
+                        help: String(localized: "纸色、字体、高亮与排版"),
+                        on: typesetShown
+                    ) {
+                        moreShown = false
+                        translateShown = false
+                        typesetShown.toggle()
+                    }
+                    .popover(isPresented: $typesetShown, arrowEdge: .bottom) {
+                        ReaderMediaTypesetCard(
+                            appearance: appearance,
+                            audioFocusKey: "podcast.audioFocus",
+                            defaultAudioFocus: false,
+                            onOpenFontBook: {
+                                typesetShown = false
+                                fontBookShown = true
+                            }
+                        )
+                            .presentationBackground(YYColor.card)
+                    }
+
+                    let trProg = readerController.translateProgress
+                    let trInline: String? = trProg.map {
+                        $0.total > 0 ? "\($0.completed)/\($0.total)" : String(localized: "翻译中")
+                    }
+                    podcastTool(
+                        String(localized: "译"),
+                        "translate",
+                        help: String(localized: "翻译与双语对照"),
+                        on: translateShown || readerController.translateMode != .off,
+                        loading: readerController.isTranslating,
+                        loadingText: trInline
+                    ) {
+                        typesetShown = false
+                        moreShown = false
+                        translateShown.toggle()
+                    }
+                    .popover(isPresented: $translateShown, arrowEdge: .bottom) {
+                        let targetInfo = readerController.resolvedTranslateTargetLabel()
+                        MacReaderTranslateMenuContent(
+                            header: targetInfo.header,
+                            selectedMode: readerController.translateMode,
+                            selectedTargetLang: readerController.translateTargetLang,
+                            defaultTargetLabel: targetInfo.defaultLabel,
+                            activeTargetLabel: targetInfo.activeLabel,
+                            canUseBaihua: CompanionConfig.current.isReady,
+                            supportedLanguages: translateSupportedLanguages(),
+                            engines: MultiEngineTranslator.bilingualEngineOptions(core: library.core),
+                            selectedEngine: TranslatePrefs.bilingualEngine,
+                            width: 236,
+                            onSelect: { mode in
+                                if coverMode && mode != .off { withAnimation(YYMotion.standard) { coverMode = false } }
+                                readerController.setTranslateMode(mode)
+                                translateShown = false
+                            },
+                            onSelectTargetLang: { code in
+                                if coverMode { withAnimation(YYMotion.standard) { coverMode = false } }
+                                readerController.selectTranslateTargetLang(code)
+                                translateShown = false
+                            },
+                            onSelectEngine: { engineID in
+                                if coverMode { withAnimation(YYMotion.standard) { coverMode = false } }
+                                readerController.selectBilingualEngine(engineID)
+                                translateShown = false
+                            }
+                        )
+                        .presentationBackground(YYColor.card)
+                    }
+
+                    GlassToolDivider(color: currentPaper.line)
+
+                    podcastTool(
+                        String(localized: "书伴"),
+                        "sparkle",
+                        help: String(localized: "书伴 AI（自动同步当前声音） ⌘J"),
+                        on: sidePanel == .companion
+                    ) {
+                        withAnimation(YYMotion.standard) {
+                            sidePanel = sidePanel == .companion ? nil : .companion
+                        }
+                    }
+
+                    podcastTool(
+                        String(localized: "笔记与书摘"),
+                        nil,
+                        asset: "tab-notes",
+                        help: String(localized: "原声书摘、稍后听与声音卡 ⌘⌥N"),
+                        on: sidePanel == .notes
+                    ) {
+                        withAnimation(YYMotion.standard) {
+                            if sidePanel == .notes {
+                                sidePanel = nil
+                            } else {
+                                sidePanel = .notes
+                                hasNewClipDot = false
+                            }
+                        }
+                    }
+
+                    podcastTool(
+                        String(localized: "更多"),
+                        "ellipsis",
+                        help: String(localized: "更多控制"),
+                        on: moreShown
+                    ) {
+                        typesetShown = false
+                        translateShown = false
+                        moreShown.toggle()
+                    }
+                    .popover(isPresented: $moreShown, arrowEdge: .bottom) {
+                        podcastMorePopover(issue)
+                            .presentationBackground(YYColor.card)
+                    }
                 }
-
-                subtitleMenuPill(issue)
-            }
+                .padding(.horizontal, MacToolbar.capsulePadX)
+                .frame(height: MacToolbar.capsuleHeight)
+                .yyGlass(
+                    Capsule(),
+                    fill: currentPaper.glass,
+                    line: currentPaper.line,
+                    shadow: currentPaper.isDark ? 0.3 : 0.06,
+                    radius: 7,
+                    interactive: true,
+                    liquid: !currentPaper.isEink
+                )
+                .fixedSize()
         }
-        .frame(height: 52)
+        .frame(height: 54)
         .padding(.top, 8)
-        .padding(.leading, headerInset > 0 ? 52 : 36)
-        .padding(.trailing, 32)
-        .background(YYColor.bg)
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(YYColor.line).frame(height: 0.5)
-        }
+        .padding(.leading, headerInset > 0 ? 52 : 24)
+        .padding(.trailing, 20)
+        .background(currentPaper.bg)
         #else
         VStack(spacing: 0) {
-            // `.mob-rd-top`
-            HStack(spacing: 12) {
+            // `.mob-rd-top` unified with Reader paper tokens
+            HStack(spacing: 10) {
                 Button(action: onClose) {
                     HStack(spacing: 5) {
                         Image(systemName: "chevron.left")
@@ -706,7 +1295,7 @@ struct PodcastReaderView: View {
                         Text("播客")
                             .font(.yy(size: 13, weight: .medium))
                     }
-                    .foregroundStyle(YYColor.t2)
+                    .foregroundStyle(currentPaper.ink2)
                     .padding(.vertical, 5)
                     .contentShape(.rect)
                 }
@@ -714,52 +1303,699 @@ struct PodcastReaderView: View {
 
                 Spacer(minLength: 8)
 
+                Button {
+                    withAnimation(YYMotion.standard) { coverMode.toggle() }
+                } label: {
+                    Image(systemName: coverMode ? "doc.plaintext" : "headphones")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(coverMode ? paperAccent : currentPaper.ink)
+                        .frame(width: 32, height: 32)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(coverMode ? Text("显示原文") : Text("封面只听"))
+
+                Button {
+                    typesetShown = true
+                } label: {
+                    Text("Aa")
+                        .font(.yy(size: 13.5, weight: .semibold))
+                        .foregroundStyle(currentPaper.ink)
+                        .frame(width: 32, height: 32)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text("排版"))
+
                 subtitleMenuPill(issue)
+
+                Menu {
+                    Button {
+                        withAnimation(YYMotion.quick) {
+                            if coverMode { coverMode = false }
+                            readerController.searchShown.toggle()
+                        }
+                    } label: {
+                        Label(String(localized: "搜索文稿"), systemImage: "magnifyingglass")
+                    }
+
+                    Menu {
+                        Button(String(localized: "原文")) { readerController.setTranslateMode(.off) }
+                        Button(String(localized: "双语对照")) {
+                            if coverMode { withAnimation(YYMotion.standard) { coverMode = false } }
+                            readerController.setTranslateMode(.bilingual)
+                        }
+                        Button(String(localized: "仅译文")) {
+                            if coverMode { withAnimation(YYMotion.standard) { coverMode = false } }
+                            readerController.setTranslateMode(.only)
+                        }
+                    } label: {
+                        Label(String(localized: "翻译与双语对照"), systemImage: "translate")
+                    }
+
+                    Button { iosCompanionOpen = true } label: {
+                        Label(String(localized: "书伴 AI"), systemImage: "sparkle")
+                    }
+
+                    Button { iosNotesOpen = true } label: {
+                        Label(String(localized: "笔记与划线"), systemImage: "note.text")
+                    }
+
+                    Divider()
+
+                    Button {
+                        toggleBlindListen()
+                    } label: {
+                        Label(listenOnly ? String(localized: "关闭擦雾盲听") : String(localized: "开启擦雾盲听"), systemImage: "eye.slash")
+                    }
+                    Button {
+                        let next = !hub.stepMode
+                        hub.setStepMode(next, for: issue.id)
+                        if next && shownSentences.isEmpty {
+                            showToast(String(localized: "已开启逐句模式 · 字幕生成就绪后自动生效"))
+                        }
+                    } label: {
+                        Label(hub.stepMode ? String(localized: "关闭逐句模式") : String(localized: "开启逐句模式"), systemImage: "arrow.down.to.line")
+                    }
+                    if ShadowingFeature.enabled && !shownSentences.isEmpty {
+                        Button {
+                            openPodcastShadowing(issue)
+                        } label: {
+                            Label(String(localized: "跟读练习"), systemImage: "waveform.and.mic")
+                        }
+                    }
+                    Divider()
+                    Button {
+                        stopPodcastShadowingPlayback()
+                        shadowingRequest = nil
+                        if interrupting { closeInterrupt() } else { beginInterrupt() }
+                    } label: {
+                        Label(interrupting ? String(localized: "结束插话追问") : String(localized: "插话追问"), systemImage: "mic")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(currentPaper.ink)
+                        .frame(width: 30, height: 32)
+                }
+                .buttonStyle(.plain)
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(YYColor.bg)
+            .padding(.vertical, 8)
+            .background(currentPaper.bg)
             .overlay(alignment: .bottom) {
-                Rectangle().fill(YYColor.line).frame(height: 0.5)
+                Rectangle().fill(currentPaper.line).frame(height: 0.5)
             }
 
             // `.mob-rd-track`: only shown for bilingual track switch or studio/empty subtitle status
-            if supportsDub(issue) || shownSentences.isEmpty || issue.studioKind != nil {
+            if !coverMode && (supportsDub(issue) || shownSentences.isEmpty || issue.studioKind != nil) {
                 HStack(spacing: 8) {
                     if supportsDub(issue) {
                         readerTrackSwitch(issue)
                     } else {
                         Text(studioAccentNote(issue))
                             .font(.yy(size: 11.5))
-                            .foregroundStyle(YYColor.t2)
+                            .foregroundStyle(currentPaper.ink2)
                     }
                     Spacer(minLength: 6)
                     if supportsDub(issue) {
                         Text("同句无缝切轨")
                             .font(.yy(size: 11))
-                            .foregroundStyle(YYColor.t3)
+                            .foregroundStyle(currentPaper.ink2.opacity(0.75))
                     } else if shownSentences.isEmpty {
                         let subBusy = hub.isTranscribingIssueID == issue.id || hub.fetchingTranscriptIssueID == issue.id
                         Text(subBusy ? String(localized: "正在自动生成字幕…") : String(localized: "无字幕时自动生成"))
                             .font(.yy(size: 11))
-                            .foregroundStyle(subBusy ? tint.accent : YYColor.t3)
+                            .foregroundStyle(subBusy ? paperAccent : currentPaper.ink2.opacity(0.75))
                     }
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
-                .background(YYColor.card)
+                .background(currentPaper.bg)
                 .overlay(alignment: .bottom) {
-                    Rectangle().fill(YYColor.line).frame(height: 0.5)
+                    Rectangle().fill(currentPaper.line).frame(height: 0.5)
                 }
             }
         }
         #endif
     }
 
+    /// Airy Editorial Listen-Only Stage (「清透访谈录」只听模式):
+    /// Frosted show emblem with subtle ambient halo, clean modern title, live current-speaker
+    /// translucent card (respecting blind-blur), and crisp capsule actions.
+    private func podcastCoverStage(_ issue: PodcastIssue) -> some View {
+        let spoken = shownSentences.filter { $0.skipReason == nil }
+        let activeSentence = spoken.first(where: { $0.id == currentActiveSentenceID }) ?? spoken.first
+        let isPlayingNow = isActive && hub.isPlaying
+        let activeLine = activeSentence.map { turnDisplay(for: $0, issue: issue).main }
+        let activeSpeaker = activeSentence.map { speakerMeta(for: $0, issue: issue).name }
+        let activeClock = activeSentence.map { PodcastFormat.clock($0.t0) }
+        let haloColor = currentPaper.isDark ? Color(hex: "#7FD0B5") : Color(hex: "#246858")
+        let cardFill = currentPaper.isDark ? Color.white.opacity(0.05) : Color.white.opacity(0.86)
+        let washFill = haloColor.opacity(currentPaper.isDark ? 0.16 : 0.11)
+        let washEdge = haloColor.opacity(currentPaper.isDark ? 0.32 : 0.26)
+
+        return ZStack {
+            if !currentPaper.isEink {
+                Circle()
+                    .fill(
+                        RadialGradient(
+                            colors: [haloColor.opacity(isPlayingNow ? 0.14 : 0.07), .clear],
+                            center: .center,
+                            startRadius: 12,
+                            endRadius: 150
+                        )
+                    )
+                    .frame(width: 280, height: 280)
+                    .offset(y: -84)
+                    .allowsHitTesting(false)
+                    .animation(YYMotion.standard, value: isPlayingNow)
+            }
+
+            VStack(spacing: 18) {
+                PodcastShowMark(
+                    title: issue.studioKind != nil ? String(localized: "书房电台") : issue.showTitle,
+                    artworkURL: issue.artworkUrl,
+                    isStudio: issue.studioKind != nil,
+                    size: 128
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .strokeBorder(currentPaper.line, lineWidth: 0.75)
+                )
+                .shadow(color: .black.opacity(currentPaper.isDark ? 0.36 : 0.08), radius: 22, y: 10)
+
+                VStack(spacing: 5) {
+                    Text(issue.title)
+                        .font(.yy(size: 19, weight: .semibold))
+                        .foregroundStyle(currentPaper.ink)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                        .frame(maxWidth: 460)
+
+                    Text("\(issue.showTitle) · \(issueSubMeta(issue))")
+                        .font(.yy(size: 12.5))
+                        .foregroundStyle(currentPaper.ink2)
+                        .lineLimit(1)
+                }
+
+                if let activeLine, !activeLine.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 8) {
+                            if let activeSpeaker, !activeSpeaker.isEmpty {
+                                Text(activeSpeaker)
+                                    .font(.yy(size: 11, weight: .semibold))
+                                    .foregroundStyle(currentPaper.isEink ? currentPaper.ink : haloColor)
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 3)
+                                    .background(currentPaper.isEink ? .clear : washFill, in: Capsule())
+                                    .overlay(Capsule().strokeBorder(currentPaper.isEink ? currentPaper.ink : .clear, lineWidth: 0.75))
+                            }
+                            Spacer(minLength: 8)
+                            if let activeClock {
+                                Text(activeClock)
+                                    .font(.yy(size: 11))
+                                    .monospacedDigit()
+                                    .foregroundStyle(currentPaper.ink2)
+                            }
+                            if isPlayingNow && !currentPaper.isEink {
+                                SpeakingBars(paused: false)
+                                    .frame(width: 12, height: 10)
+                            }
+                        }
+
+                        Text(activeLine)
+                            .font(.yy(size: 14.5))
+                            .foregroundStyle(currentPaper.ink)
+                            .lineSpacing(6)
+                            .multilineTextAlignment(.leading)
+                            .lineLimit(4)
+                            .blur(radius: listenOnly ? 6 : 0)
+                            .opacity(listenOnly ? 0.55 : 1)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 13)
+                    .frame(maxWidth: 460, alignment: .leading)
+                    .background(cardFill, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .strokeBorder(currentPaper.line, lineWidth: 0.5)
+                    )
+                    .shadow(color: .black.opacity(currentPaper.isDark ? 0.24 : 0.05), radius: 14, y: 5)
+                    .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .onTapGesture {
+                        if listenOnly { toggleBlindListen() }
+                    }
+                } else {
+                    Text(hub.isTranscribingIssueID == issue.id
+                        ? (hub.transcribeStatus ?? String(localized: "正在本机生成逐字字幕…"))
+                        : String(localized: "轻按下方播放开始收听本期节目"))
+                        .font(.yy(size: 12.5))
+                        .foregroundStyle(currentPaper.ink2)
+                }
+
+                HStack(spacing: 10) {
+                    Button {
+                        triggerClipMoment()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: clipFlash ? "bookmark.fill" : "bookmark")
+                                .font(.yy(size: 11.5, weight: .medium))
+                            Text("原声划线")
+                                .font(.yy(size: 12.5, weight: .semibold))
+                        }
+                        .foregroundStyle(currentPaper.isEink ? currentPaper.ink : haloColor)
+                        .padding(.horizontal, 15)
+                        .frame(height: 32)
+                        .background(currentPaper.isEink ? .clear : washFill, in: Capsule())
+                        .overlay(Capsule().strokeBorder(currentPaper.isEink ? currentPaper.ink : washEdge, lineWidth: 0.75))
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        withAnimation(YYMotion.standard) { coverMode = false }
+                    } label: {
+                        Text("显示原文")
+                            .font(.yy(size: 12.5, weight: .medium))
+                            .foregroundStyle(currentPaper.ink)
+                            .padding(.horizontal, 15)
+                            .frame(height: 32)
+                            .background(cardFill, in: Capsule())
+                            .overlay(Capsule().strokeBorder(currentPaper.line, lineWidth: 0.6))
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.top, 2)
+            }
+            .padding(.horizontal, 28)
+            .padding(.bottom, 52)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    #if os(macOS)
+    private func podcastTool(_ title: String, _ symbol: String?, asset: String? = nil, help: String, on: Bool, loading: Bool = false, loadingText: String? = nil, action: @escaping () -> Void) -> some View {
+        let accent = ReaderMediaPalette.accent(for: currentPaper)
+        return GlassTool(
+            title: title,
+            symbol: symbol,
+            asset: asset,
+            help: help,
+            on: on,
+            loading: loading,
+            loadingText: loadingText,
+            accent: accent,
+            soft: ReaderMediaPalette.accentWash(for: currentPaper),
+            ink: currentPaper.ink,
+            action: action
+        )
+    }
+
+    /// Unified macOS Reader Side Panel (`目录` or `笔记/书摘`) placed in the HStack beside the page,
+    /// matching `MacReaderView` and `AudiobookScreen` without overlapping transcript text.
+    @ViewBuilder
+    private func macSidePanelView(_ kind: PodcastSidePanel, issue: PodcastIssue) -> some View {
+        switch kind {
+        case .chapters:
+            let segs = playerSegments(for: issue)
+            let curSegID = activeSegment(in: segs, at: displayedTime)?.id
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    Text("目录")
+                        .font(.yy(size: 13.5, weight: .semibold))
+                        .foregroundStyle(YYColor.t1)
+                    if segs.count > 1 {
+                        Text("\(segs.count)")
+                            .font(.yy(size: 11))
+                            .monospacedDigit()
+                            .foregroundStyle(YYColor.t3)
+                    }
+                    Spacer()
+                    Button {
+                        withAnimation(YYMotion.standard) { sidePanel = nil }
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.yy(size: 10.5, weight: .semibold))
+                            .foregroundStyle(YYColor.t2)
+                            .frame(width: 24, height: 24)
+                            .background(YYColor.inset, in: .circle)
+                    }
+                    .buttonStyle(.plain)
+                    .help(String(localized: "收起面板 Esc"))
+                }
+                .padding(.horizontal, 14)
+                .padding(.top, 12)
+                .padding(.bottom, 10)
+
+                Rectangle().fill(YYColor.line).frame(height: 0.5)
+
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        if segs.count <= 1 {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("本期节目未提供分章时间戳")
+                                    .font(.yy(size: 12, weight: .medium))
+                                    .foregroundStyle(YYColor.t2)
+                                Text("可直接点击左侧任意句子跳播，或拖动底部胶囊里的进度条定位。")
+                                    .font(.yy(size: 11))
+                                    .foregroundStyle(YYColor.t3)
+                                    .lineSpacing(3)
+                            }
+                            .padding(.vertical, 16)
+                        } else {
+                            ForEach(Array(segs.enumerated()), id: \.element.id) { i, seg in
+                                let isCur = seg.id == curSegID
+                                Button {
+                                    if !isActive { hub.start(issue, from: seg.startSec) }
+                                    else { hub.seek(to: seg.startSec) }
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        if seg.isAd {
+                                            Text("赞助")
+                                                .font(.yy(size: 10, weight: .medium))
+                                                .foregroundStyle(YYColor.t3)
+                                                .frame(width: 24, alignment: .leading)
+                                        } else if let tIdx = seg.topicIndex {
+                                            Text(String(format: "%02d", tIdx))
+                                                .font(.yy(size: 10.5, weight: isCur ? .semibold : .regular))
+                                                .monospacedDigit()
+                                                .foregroundStyle(isCur ? tint.accent : YYColor.t3)
+                                                .frame(width: 24, alignment: .leading)
+                                        }
+                                        Text(seg.title)
+                                            .font(.yy(size: 12, weight: isCur ? .semibold : .regular))
+                                            .foregroundStyle(seg.isAd ? YYColor.t3 : (isCur ? tint.accent : YYColor.t1))
+                                            .lineLimit(2)
+                                            .multilineTextAlignment(.leading)
+                                        Spacer(minLength: 8)
+                                        Text(PodcastFormat.clock(seg.startSec))
+                                            .font(.yy(size: 10.5))
+                                            .monospacedDigit()
+                                            .foregroundStyle(YYColor.t3)
+                                    }
+                                    .padding(.vertical, 9)
+                                    .contentShape(.rect)
+                                    .overlay(alignment: .top) {
+                                        if i > 0 { Rectangle().fill(YYColor.line).frame(height: 0.5) }
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 6)
+                }
+                .scrollIndicators(.never)
+            }
+            .frame(maxHeight: .infinity, alignment: .top)
+            .yyFloatCard(
+                .rect(cornerRadius: YYRadius.card),
+                shadow: currentPaper.isDark ? YYShadow.floatDark : YYShadow.floatLight
+            )
+
+        case .notes:
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    YYSegments(
+                        items: [
+                            (PodcastNotesSubMode.episode, String(localized: "本集划线")),
+                            (PodcastNotesSubMode.shelf, String(localized: "书摘与声卡")),
+                        ],
+                        selection: $notesSubMode,
+                        counts: [.episode: podcastMarks.count, .shelf: issueClips.count],
+                        small: true
+                    )
+                    Button {
+                        withAnimation(YYMotion.standard) { sidePanel = nil }
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.yy(size: 10.5, weight: .semibold))
+                            .foregroundStyle(YYColor.t2)
+                            .frame(width: 24, height: 24)
+                            .background(YYColor.inset, in: .circle)
+                    }
+                    .buttonStyle(YYPressStyle(scale: 0.92))
+                    .help(String(localized: "收起面板 Esc"))
+                }
+                .padding(.horizontal, 12)
+                .padding(.top, 12)
+                .padding(.bottom, 8)
+
+                Rectangle().fill(YYColor.line).frame(height: 0.5)
+
+                if notesSubMode == .episode {
+                    MediaNotesPanel(
+                        paper: currentPaper,
+                        tint: tint,
+                        marks: podcastMarks,
+                        vocabWords: savedVocabWords,
+                        embedded: true,
+                        onJumpMark: { mark in
+                            if let sec = mark.startSec {
+                                if !isActive { hub.start(issue, from: sec) }
+                                else { hub.seek(to: sec) }
+                            }
+                            readerController.scrollToSentence(Int(mark.start.sentence), animated: true, align: "third", markAuto: true)
+                        },
+                        onEditNote: { mark in
+                            thoughtMark = mark.coreMark
+                        },
+                        onShareMark: { mark in
+                            sharePodcastQuote(issue, text: mark.text, note: mark.note)
+                        },
+                        onExportNotes: { exportPodcastNotes(issue) },
+                        onDeleteMark: { mark in
+                            let next = podcastMarks.filter { $0.id != mark.id }
+                            savePodcastMarks(next, for: issue.id)
+                        },
+                        onClose: { withAnimation(YYMotion.standard) { sidePanel = nil } }
+                    )
+                } else {
+                    PodcastDrawerContentView(
+                        library: library,
+                        tab: $drawerTab,
+                        onOpenIssue: { targetID in
+                            withAnimation(YYMotion.standard) { sidePanel = nil }
+                            if targetID != issue.id {
+                                onSelectIssue?(targetID)
+                            }
+                        },
+                        onClose: {
+                            withAnimation(YYMotion.standard) { sidePanel = nil }
+                        }
+                    )
+                }
+            }
+            .frame(maxHeight: .infinity, alignment: .top)
+            .yyFloatCard(
+                .rect(cornerRadius: YYRadius.card),
+                shadow: currentPaper.isDark ? YYShadow.floatDark : YYShadow.floatLight
+            )
+
+        case .companion:
+            EmptyView()
+        }
+    }
+
+    private func podcastMorePopover(_ issue: PodcastIssue) -> some View {
+        let isBusy = hub.isTranscribingIssueID == issue.id || hub.fetchingTranscriptIssueID == issue.id
+        let hasAudio = (issue.localAudioPath?.isEmpty == false) || (issue.audioUrl?.isEmpty == false)
+        return ReaderMediaMorePopover(
+            appearance: appearance,
+            listenOnly: $coverMode,
+            onExportNotes: podcastMarks.isEmpty ? nil : { exportPodcastNotes(issue) },
+            dismiss: { moreShown = false }
+        ) { pal in
+            MacPopoverActionRow(
+                icon: "bookmark",
+                iconColor: pal.ink2,
+                title: String(localized: "记下此刻原声书摘"),
+                ink: pal.ink,
+                hoverBg: pal.rowHover
+            ) {
+                Text("H")
+                    .font(.yy(size: 10.5))
+                    .foregroundStyle(pal.ink3)
+            } action: {
+                moreShown = false
+                triggerClipMoment()
+            }
+
+            MacPopoverToggleRow(
+                icon: "eye.slash",
+                title: String(localized: "擦雾盲听"),
+                shortcut: nil,
+                isOn: listenOnly,
+                ink: pal.ink,
+                ink2: pal.ink2,
+                ink3: pal.ink3,
+                hoverBg: pal.rowHover,
+                onTrack: pal.onTrack,
+                onKnob: pal.onKnob,
+                offTrack: pal.offTrack
+            ) {
+                toggleBlindListen()
+            }
+
+            MacPopoverToggleRow(
+                icon: "arrow.down.to.line",
+                title: String(localized: "逐句模式"),
+                shortcut: nil,
+                isOn: hub.stepMode,
+                ink: pal.ink,
+                ink2: pal.ink2,
+                ink3: pal.ink3,
+                hoverBg: pal.rowHover,
+                onTrack: pal.onTrack,
+                onKnob: pal.onKnob,
+                offTrack: pal.offTrack
+            ) {
+                let next = !hub.stepMode
+                hub.setStepMode(next, for: issue.id)
+                if next && shownSentences.isEmpty {
+                    showToast(String(localized: "已开启逐句模式 · 字幕生成就绪后自动生效"))
+                }
+            }
+
+            if !shownSentences.isEmpty {
+                MacPopoverToggleRow(
+                    icon: "sparkles",
+                    title: String(localized: "去口水顺读"),
+                    shortcut: nil,
+                    isOn: readerController.cleanFillers,
+                    ink: pal.ink,
+                    ink2: pal.ink2,
+                    ink3: pal.ink3,
+                    hoverBg: pal.rowHover,
+                    onTrack: pal.onTrack,
+                    onKnob: pal.onKnob,
+                    offTrack: pal.offTrack
+                ) {
+                    readerController.cleanFillers.toggle()
+                }
+            }
+
+            if !highlightIDs.isEmpty {
+                MacPopoverToggleRow(
+                    icon: "star",
+                    title: String(localized: "只看原声精华"),
+                    shortcut: nil,
+                    isOn: edition == .highlights,
+                    ink: pal.ink,
+                    ink2: pal.ink2,
+                    ink3: pal.ink3,
+                    hoverBg: pal.rowHover,
+                    onTrack: pal.onTrack,
+                    onKnob: pal.onKnob,
+                    offTrack: pal.offTrack
+                ) {
+                    let next: PodcastEdition = (edition == .full) ? .highlights : .full
+                    withAnimation(YYMotion.quick) { edition = next }
+                    hub.setViewMode(issueID: issue.id, edition: next, track: track)
+                }
+            }
+
+            if ShadowingFeature.enabled && !shownSentences.isEmpty {
+                MacPopoverActionRow(
+                    icon: "waveform.and.mic",
+                    iconColor: pal.ink2,
+                    title: String(localized: "跟读练习"),
+                    ink: pal.ink,
+                    hoverBg: pal.rowHover
+                ) {
+                    Image(systemName: "chevron.right")
+                        .font(.yy(size: 9, weight: .semibold))
+                        .foregroundStyle(pal.ink3)
+                } action: {
+                    moreShown = false
+                    openPodcastShadowing(issue)
+                }
+            }
+
+            if hasAudio {
+                MacPopoverActionRow(
+                    icon: isBusy ? "stop.circle" : "waveform",
+                    iconColor: isBusy ? YYColor.danger : pal.ink2,
+                    title: isBusy
+                        ? String(localized: "取消生成字幕")
+                        : (shownSentences.isEmpty ? String(localized: "生成逐字字幕") : String(localized: "重新生成字幕")),
+                    ink: pal.ink,
+                    hoverBg: pal.rowHover
+                ) {
+                    EmptyView()
+                } action: {
+                    moreShown = false
+                    if isBusy {
+                        hub.cancelTranscription()
+                        showToast(String(localized: "已取消生成字幕"))
+                    } else {
+                        generateSubtitles(for: issue.id)
+                    }
+                }
+            }
+
+            if let remoteURL = issue.transcriptUrl, !remoteURL.isEmpty {
+                MacPopoverActionRow(
+                    icon: "arrow.down.circle",
+                    iconColor: pal.ink2,
+                    title: String(localized: "拉取节目官方字幕"),
+                    ink: pal.ink,
+                    hoverBg: pal.rowHover
+                ) {
+                    EmptyView()
+                } action: {
+                    moreShown = false
+                    subtitleRequest?.cancel()
+                    subtitleRequest = Task {
+                        await hub.fetchRemoteTranscript(
+                            for: issue.id,
+                            urlString: remoteURL,
+                            mime: issue.transcriptMime ?? remoteURL
+                        )
+                        guard !Task.isCancelled else { return }
+                        if let note = hub.lastNotice { showToast(note) }
+                    }
+                }
+            }
+
+            MacPopoverActionRow(
+                icon: "doc.text",
+                iconColor: pal.ink2,
+                title: String(localized: "导入本地字幕…"),
+                ink: pal.ink,
+                hoverBg: pal.rowHover
+            ) {
+                Text("SRT / VTT")
+                    .font(.yy(size: 10))
+                    .foregroundStyle(pal.ink3)
+            } action: {
+                moreShown = false
+                importingSubtitle = true
+            }
+
+            MacPopoverActionRow(
+                icon: "mic",
+                iconColor: interrupting ? paperAccent : pal.ink2,
+                title: interrupting ? String(localized: "结束插话追问") : String(localized: "插话追问"),
+                ink: pal.ink,
+                hoverBg: pal.rowHover
+            ) {
+                Text("I")
+                    .font(.yy(size: 10.5))
+                    .foregroundStyle(pal.ink3)
+            } action: {
+                moreShown = false
+                stopPodcastShadowingPlayback()
+                shadowingRequest = nil
+                if interrupting { closeInterrupt() } else { beginInterrupt() }
+            }
+        }
+    }
+    #endif
+
     private func toggleBlindListen() {
         withAnimation(YYMotion.quick) {
             listenOnly.toggle()
-            peekedSentenceID = nil
         }
     }
 
@@ -1024,7 +2260,6 @@ struct PodcastReaderView: View {
     private func switchTrack(_ newTrack: PodcastTrack, for issue: PodcastIssue) {
         withAnimation(YYMotion.quick) {
             track = newTrack
-            activePopover = nil
         }
         hub.setViewMode(issueID: issue.id, edition: edition, track: newTrack)
         if let updated = hub.issue(issue.id) {
@@ -1069,367 +2304,676 @@ struct PodcastReaderView: View {
         if issue.studioKind != nil {
             return String(localized: "\(mins) 分 · 防剧透")
         }
-        let speakers = Set(allSentences.filter { $0.skipReason == nil }.compactMap(\.speaker)).count
-        if speakers > 0 {
-            return String(localized: "\(mins) 分 · 已识 \(max(2, speakers)) 位声纹")
+        let speakers = Set(
+            allSentences
+                .filter { $0.skipReason == nil }
+                .compactMap { $0.speaker?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+        ).count
+        if speakers > 1 {
+            return String(localized: "\(mins) 分 · 已识 \(speakers) 位声纹")
         }
         return shownSentences.isEmpty
             ? String(localized: "\(mins) 分 · 原声播放")
             : String(localized: "\(mins) 分 · 逐字稿就绪")
     }
 
-    // MARK: - Editorial Sheet & Transcript Turns (`.rd-scroll` + `.rd-sheet`)
+    // MARK: - Unified WebView Editorial Sheet, Topic Ribbon & Digest Map
 
-    private func magazineColumn(_ issue: PodcastIssue) -> some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    // 1. `.rd-kicker`: Show emblem + show name + duration/speaker meta
-                    HStack(spacing: 8) {
-                        PodcastShowMark(
-                            title: issue.studioKind != nil ? String(localized: "书房电台") : issue.showTitle,
-                            artworkURL: issue.artworkUrl,
-                            isStudio: issue.studioKind != nil,
-                            size: 19
-                        )
-                        Text(issue.showTitle)
-                        Text("·")
-                        Text(issueSubMeta(issue))
-                    }
-                    .font(.yy(size: 12))
-                    .foregroundStyle(YYColor.t3)
-                    .padding(.bottom, 10)
+    private func podcastMarksFileURL(for id: String) -> URL {
+        let safe = id.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
+        return library.dataDir
+            .appending(path: "podcasts/marks", directoryHint: .isDirectory)
+            .appending(path: "\(safe).json")
+    }
 
-                    // 2. `.rd-title`: 25pt Songti serif title
-                    Text(issue.title)
-                        .font(PodcastStyle.songti(25))
-                        .foregroundStyle(YYColor.t1)
-                        .lineSpacing(6)
+    private func loadPodcastMarks(for id: String) {
+        let url = podcastMarksFileURL(for: id)
+        if let data = try? Data(contentsOf: url),
+           let loaded = try? JSONDecoder().decode([StoredPodcastMark].self, from: data) {
+            podcastMarks = loaded.map(\.asMediaMark)
+        } else {
+            podcastMarks = []
+        }
+        readerController.syncMarks(podcastMarks)
+    }
 
-                    // 3. `.rd-meta-bar`: current track + interaction hint + bottom 0.5pt hairline
-                    HStack(spacing: 6) {
-                        Text(
-                            supportsDub(issue)
-                                ? String(localized: "当前声轨：\(readerTrackLabel(track, for: issue))")
-                                : studioAccentNote(issue)
-                        )
-                        Text("·")
-                        Text(String(localized: "点任意词跳播跟读，点虚线词查词加入生词本"))
-                    }
-                    .font(.yy(size: 12))
-                    .foregroundStyle(YYColor.t3)
-                    .padding(.top, 10)
-                    .padding(.bottom, 18)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .overlay(alignment: .bottom) {
-                        Rectangle().fill(YYColor.line).frame(height: 0.5)
-                    }
-                    .padding(.bottom, 12)
+    private func savePodcastMarks(_ marks: [MediaReaderMark], for id: String) {
+        podcastMarks = marks
+        readerController.syncMarks(marks)
+        let url = podcastMarksFileURL(for: id)
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if let data = try? JSONEncoder().encode(marks.map(StoredPodcastMark.init)) {
+            try? data.write(to: url, options: .atomic)
+        }
+    }
 
-                    if hub.isTranscribingIssueID == issue.id && !shownSentences.isEmpty {
-                        transcribingProgressBanner(issue)
-                            .padding(.bottom, 12)
-                    }
+    private func spokenSentences(for issue: PodcastIssue) -> [MagazineSentence] {
+        shownSentences.filter { $0.skipReason == nil }
+    }
 
-                    if shownSentences.isEmpty {
-                        l0ShownotesFallback(issue)
-                            .padding(.top, 8)
-                    } else {
-                        transcriptList(issue)
-                    }
-                }
-                .frame(maxWidth: 650, alignment: .leading)
-                .coordinateSpace(name: "rdSheetSpace")
-                .onGeometryChange(for: CGFloat.self) { geo in
-                    geo.size.width
-                } action: { newWidth in
-                    if newWidth > 0 { sheetWidth = newWidth }
-                }
-                .overlay(alignment: .topLeading) {
-                    if let pop = activePopover,
-                       let sentRect = sentenceFrameBox.frames[pop.sentenceID],
-                       let sent = shownSentences.first(where: { $0.id == pop.sentenceID }) {
-                        let anchor = pop.anchorRect ?? sentRect
-                        let popW: CGFloat = min(310, max(240, sheetWidth - 16))
-                        let clampedX = max(0, min(sheetWidth - popW, anchor.midX - popW / 2))
-                        inlinePopoverCard(pop, sentence: sent, issue: issue)
-                            .frame(width: popW)
-                            .offset(x: clampedX, y: anchor.maxY + 8)
-                            .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
-                            .zIndex(200)
-                    }
-                }
-                #if os(macOS)
-                .padding(.leading, 36)
-                .padding(.trailing, 58)
-                .padding(.top, 30)
-                .padding(.bottom, 150)
-                #else
-                .padding(.horizontal, 18)
-                .padding(.top, 18)
-                .padding(.bottom, 140)
-                #endif
-                .frame(maxWidth: .infinity)
-                .background(
-                    Color.clear
-                        .contentShape(.rect)
-                        .onTapGesture {
-                            if activePopover != nil {
-                                withAnimation(YYMotion.quick) { activePopover = nil }
-                            }
-                        }
+    private func podcastTranscriptWindow(_ issue: PodcastIssue) -> String {
+        let spoken = spokenSentences(for: issue)
+        guard !spoken.isEmpty else { return issue.summary }
+        let idx = spoken.firstIndex(where: { $0.id == currentActiveSentenceID }) ?? 0
+        let lo = max(0, idx - 4)
+        let hi = min(spoken.count - 1, idx + 4)
+        return spoken[lo...hi].map { turnDisplay(for: $0, issue: issue).main }.joined(separator: "\n")
+    }
+
+    private func wirePodcastReaderCallbacks(_ issue: PodcastIssue) {
+        readerController.onSeekSentence = { idx in
+            let spoken = spokenSentences(for: issue)
+            guard spoken.indices.contains(idx) else { return }
+            hub.jump(to: spoken[idx], in: issue)
+        }
+        readerController.onSaveMark = { sel, style, note in
+            let spoken = spokenSentences(for: issue)
+            let sent = spoken[safe: sel.start.s]
+            let newMark = MediaReaderMark(
+                id: UUID().uuidString,
+                section: 0,
+                start: TextPoint(sentence: UInt32(max(0, sel.start.s)), offset: UInt32(max(0, sel.start.o))),
+                end: TextPoint(sentence: UInt32(max(0, sel.end.s)), offset: UInt32(max(0, sel.end.o))),
+                text: sel.text,
+                style: style,
+                note: note,
+                startSec: sent?.t0,
+                endSec: sent?.t1,
+                createdAt: Int64(Date().timeIntervalSince1970 * 1000)
+            )
+            var next = podcastMarks
+            next.insert(newMark, at: 0)
+            savePodcastMarks(next, for: issue.id)
+            // Mirror into native PodcastHub clips so it also surfaces in 原声书摘 & Today's Review!
+            if let sent {
+                let speaker = sent.speaker?.trimmingCharacters(in: .whitespacesAndNewlines)
+                _ = try? library.core.podcastAddClip(
+                    issueId: issue.id,
+                    t0: sent.t0,
+                    t1: max(sent.t0 + 1, sent.t1),
+                    speaker: (speaker?.isEmpty == false) ? speaker : issue.showTitle,
+                    quoteText: sel.text,
+                    thought: note,
+                    audioRelPath: nil
                 )
+                hub.reload()
+                hasNewClipDot = true
             }
-            .scrollIndicators(.never)
-            .onChange(of: hub.activeSentenceID) { _, newID in
-                if let newID {
-                    withAnimation(YYMotion.standard) { proxy.scrollTo(newID, anchor: .center) }
-                }
+            showToast(String(localized: "已划线并绑定原声片段"))
+            return newMark.coreMark
+        }
+        readerController.onThoughtSelection = { sel in
+            startPodcastThoughtFromSelection(sel)
+        }
+        readerController.onMultiTranslate = { text in
+            let lang = issue.language.isEmpty ? nil : issue.language
+            multiTranslate = MultiTranslateRequest(text: text, bookLanguage: lang)
+        }
+        readerController.onUpdateMarkStyle = { mark, style in
+            var next = podcastMarks
+            if let i = next.firstIndex(where: { $0.id == mark.id }) {
+                let m = next[i]
+                next[i] = MediaReaderMark(id: m.id, section: m.section, start: m.start, end: m.end, text: m.text, style: style, note: m.note, startSec: m.startSec, endSec: m.endSec, createdAt: m.createdAt)
+                savePodcastMarks(next, for: issue.id)
             }
         }
-    }
-
-    private func transcriptList(_ issue: PodcastIssue) -> some View {
-        let activeID = currentActiveSentenceID
-        return LazyVStack(alignment: .leading, spacing: 4) {
-            ForEach(Array(shownSentences.enumerated()), id: \.element.id) { idx, sent in
-                if sent.skipReason != nil {
-                    adFoldRow(sent, index: idx)
-                        .id(sent.id)
-                } else {
-                    turnRow(sent, issue: issue, isAct: activeID == sent.id)
-                        .id(sent.id)
-                }
+        readerController.onUpdateMarkNote = { mark, note in
+            var next = podcastMarks
+            if let i = next.firstIndex(where: { $0.id == mark.id }) {
+                let m = next[i]
+                next[i] = MediaReaderMark(id: m.id, section: m.section, start: m.start, end: m.end, text: m.text, style: m.style, note: note, startSec: m.startSec, endSec: m.endSec, createdAt: m.createdAt)
+                savePodcastMarks(next, for: issue.id)
             }
         }
-    }
-
-    /// `.rd-ad-fold`: Rounded 9pt `YYColor.inset` bar with `已静默折叠 1 段赞助口播（00:48）` on left and `展开` on right.
-    private func adFoldRow(_ sent: MagazineSentence, index idx: Int) -> some View {
-        let isExpanded = expandedSkipIndices.contains(idx)
-        let durText = PodcastFormat.clock(max(1, sent.t1 - sent.t0))
-        let summaryText: String = {
-            if let trans = sent.textTrans, !trans.isEmpty {
-                return trans
-            }
-            return String(localized: "已静默折叠 1 段赞助口播（\(durText)）")
-        }()
-
-        return Button {
-            withAnimation(YYMotion.quick) {
-                if isExpanded {
-                    expandedSkipIndices.remove(idx)
-                } else {
-                    expandedSkipIndices.insert(idx)
-                }
-            }
-        } label: {
-            HStack(alignment: .top, spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(summaryText)
-                        .font(.yy(size: 11.5))
-                        .foregroundStyle(YYColor.t3)
-                    if isExpanded {
-                        Text(sent.textOrig)
-                            .font(.yy(size: 11.5))
-                            .foregroundStyle(YYColor.t3.opacity(0.82))
-                            .padding(.top, 2)
-                    }
-                }
-                Spacer(minLength: 8)
-                Text(isExpanded ? String(localized: "收起") : String(localized: "展开"))
-                    .font(.yy(size: 11.5))
-                    .foregroundStyle(YYColor.t3)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8.5)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(YYColor.inset, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .padding(.vertical, 8)
-    }
-
-    /// `.rd-turn`: 2-column row (`50pt` timestamp on left + speaker & serif text on right),
-    /// active sage background card (`PodcastStyle.rowTintWash`), inline blind-mode blur,
-    /// dotted vocabulary underlines (`.vocab-w`), and inline book source pills (`.src-link`).
-    private func turnRow(_ sent: MagazineSentence, issue: PodcastIssue, isAct: Bool) -> some View {
-        let isHov = hoveredSentenceID == sent.id
-        let isPeeked = isHov || peekedSentenceID == sent.id
-        let shouldBlur = listenOnly && !isPeeked
-        let spk = speakerMeta(for: sent, issue: issue)
-        let disp = turnDisplay(for: sent, issue: issue)
-
-        return HStack(alignment: .top, spacing: 14) {
-            #if os(macOS)
-            Text(PodcastFormat.clock(sent.t0))
-                .font(.yy(size: 11))
-                .monospacedDigit()
-                .foregroundStyle(YYColor.t3)
-                .frame(width: 50, alignment: .leading)
-                .padding(.top, 4)
-            #endif
-
-            VStack(alignment: .leading, spacing: 0) {
-                // `.rd-spk`
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(spk.name)
-                        .font(.yy(size: 11.5, weight: .semibold))
-                        .foregroundStyle(YYColor.t2)
-                    #if os(macOS)
-                    if !spk.tag.isEmpty {
-                        Text(spk.tag)
-                            .font(.yy(size: 11))
-                            .foregroundStyle(YYColor.t3)
-                    }
-                    #else
-                    Text(PodcastFormat.clock(sent.t0))
-                        .font(.yy(size: 11))
-                        .monospacedDigit()
-                        .foregroundStyle(YYColor.t3)
-                    #endif
-                }
-                .padding(.bottom, 5)
-
-                // `.rd-text` + optional `.src-link`
-                VStack(alignment: .leading, spacing: 7) {
-                    if isAct && !shouldBlur {
-                        PodcastActiveWordClock(
-                            hub: hub,
-                            isActiveIssue: isActive,
-                            fallbackTime: issue.positionSec,
-                            scrubbingValue: scrubbingValue,
-                            words: resolvedSubtitleWords(for: disp.main, sentence: sent),
-                            sentenceT0: sent.t0
-                        ) { activeWordIdx in
-                            decoratedSentenceText(
-                                disp.main,
-                                sentence: sent,
-                                issue: issue,
-                                activeWordIndex: activeWordIdx
-                            )
-                        }
-                        .lineSpacing(10)
-                        .multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .onGeometryChange(for: CGRect.self) { geo in
-                            geo.frame(in: .named("rdSheetSpace"))
-                        } action: { rect in
-                            sentenceFrameBox.frames[sent.id] = rect
-                        }
-                    } else {
-                        decoratedSentenceText(
-                            disp.main,
-                            sentence: sent,
-                            issue: issue,
-                            activeWordIndex: nil
-                        )
-                        .lineSpacing(10)
-                        .multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .onGeometryChange(for: CGRect.self) { geo in
-                            geo.frame(in: .named("rdSheetSpace"))
-                        } action: { rect in
-                            sentenceFrameBox.frames[sent.id] = rect
-                        }
-                    }
-
-                    if let bTitle = sent.bookTitle, !bTitle.isEmpty {
-                        sourceLinkPill(sentence: sent, bookTitle: bTitle)
-                    }
-
-                    // `.rd-text-sub` (shown in `双语助教` mode)
-                    if let sub = disp.sub, !sub.isEmpty {
-                        Text(sub)
-                            .font(PodcastStyle.songti(13.5))
-                            .foregroundStyle(YYColor.t2)
-                            .lineSpacing(6)
-                            .multilineTextAlignment(.leading)
-                            .padding(.top, 2)
-                    }
-                }
-                .blur(radius: shouldBlur ? 6 : 0)
-                .opacity(shouldBlur ? 0.4 : (readHighlightStyle == .focus && !isAct ? 0.36 : 1.0))
-                .animation(YYMotion.quick, value: shouldBlur)
-                .animation(YYMotion.quick, value: isAct)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 13)
-        .background(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .fill(
-                    isAct
-                        ? PodcastStyle.rowTintWash(tint, scheme)
-                        : (isHov ? YYColor.inset.opacity(0.55) : Color.clear)
+        readerController.onUpdateMarkRange = { mark, start, end, text in
+            var next = podcastMarks
+            if let i = next.firstIndex(where: { $0.id == mark.id }) {
+                let m = next[i]
+                let spoken = spokenSentences(for: issue)
+                let startSent = spoken[safe: Int(start.sentence)]
+                let endSent = spoken[safe: Int(end.sentence)]
+                next[i] = MediaReaderMark(
+                    id: m.id,
+                    section: m.section,
+                    start: start,
+                    end: end,
+                    text: text,
+                    style: m.style,
+                    note: m.note,
+                    startSec: startSent?.t0 ?? m.startSec,
+                    endSec: endSent?.t1 ?? m.endSec,
+                    createdAt: m.createdAt
                 )
-        )
-        .padding(.horizontal, -12)
-        .contentShape(.rect)
-        .onTapGesture {
-            selectTurn(sent, at: nil, issue: issue)
+                savePodcastMarks(next, for: issue.id)
+            }
         }
+        readerController.onDeleteMark = { mark in
+            let next = podcastMarks.filter { $0.id != mark.id }
+            savePodcastMarks(next, for: issue.id)
+        }
+        readerController.onReloadNotes = {
+            loadPodcastMarks(for: issue.id)
+        }
+        readerController.onOpenCompanion = { quote, anchor in
+            openPodcastCompanion(quote: quote, anchor: anchor)
+        }
+        readerController.onShadowSelection = { rawText, contextSentence, wordInfo, forceWord in
+            openPodcastSelectionShadowing(issue, rawText: rawText, contextSentence: contextSentence, initialWordInfo: wordInfo, forceWord: forceWord)
+        }
+        readerController.onJumpToPosition = { pos in
+            let spoken = spokenSentences(for: issue)
+            if let target = spoken[safe: Int(pos.sentence)] {
+                hub.jump(to: target, in: issue)
+            }
+        }
+        readerController.onPlayFromPosition = { pos in
+            let spoken = spokenSentences(for: issue)
+            if let target = spoken[safe: Int(pos.sentence)] {
+                hub.jump(to: target, in: issue)
+                if !hub.isPlaying { hub.selectAndPlay(issue) }
+            }
+        }
+        readerController.onShowToast = { toast in
+            if !toast.title.isEmpty { showToast(toast.title) }
+        }
+        readerController.onToast = { msg in
+            if !msg.isEmpty { showToast(msg) }
+        }
+        readerController.onErrorToast = { msg in
+            if !msg.isEmpty { showToast(msg) }
+        }
+    }
+
+    private func openPodcastCompanion(quote: String?, anchor: CompanionAnchor?) {
+        readerController.dismissCards()
         #if os(macOS)
-        .onHover { over in
-            withAnimation(YYMotion.quick) {
-                hoveredSentenceID = over ? sent.id : (hoveredSentenceID == sent.id ? nil : hoveredSentenceID)
+        withAnimation(YYMotion.standard) { sidePanel = .companion }
+        companionLayout.setOpen(true)
+        #else
+        iosCompanionOpen = true
+        #endif
+        if let quote, !quote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if let auto = CompanionPrompts.resolvedSelectionPrompt() {
+                readerController.clearCompanionQuote()
+                readerController.companion.ask(
+                    auto.question,
+                    quote: quote,
+                    anchor: anchor,
+                    action: auto.commandAction,
+                    displayQuestion: auto.displayTitle
+                )
+            } else {
+                readerController.companionQuote = quote
+                readerController.companionAnchor = anchor
             }
+        } else {
+            readerController.clearCompanionQuote()
         }
+    }
+
+    private func startPodcastThoughtFromSelection(_ sel: TextSelection) {
+        if let created = readerController.mark(nil, note: nil) {
+            thoughtMark = created
+        }
+    }
+
+    private func openPodcastWebSearch(_ engine: WebSearchEngine, query: String) {
+        readerController.dismissCards()
+        performWebSearch(engine: engine, query: query) { req in
+            webSearchSheet = req
+        }
+    }
+
+    private func openPodcastSelectionShadowing(
+        _ issue: PodcastIssue,
+        rawText: String,
+        contextSentence: String? = nil,
+        initialWordInfo: ShadowingWordInfo? = nil,
+        forceWord: Bool = false
+    ) {
+        readerController.dismissCards()
+        if interrupting { dismissInterruptWithoutResume() }
+        let req = readerController.buildSelectionShadowingRequest(
+            rawText: rawText,
+            contextSentence: contextSentence,
+            initialWordInfo: initialWordInfo,
+            forceWord: forceWord,
+            language: issue.language,
+            onPauseMedia: { hub.pause() }
+        )
+        if let req {
+            shadowingRequest = req
+        } else {
+            openPodcastShadowing(issue)
+        }
+    }
+
+    private func sharePodcastQuote(_ issue: PodcastIssue, text: String, note: String?) {
+        let quote = QuoteShare(
+            text: text,
+            note: note,
+            title: issue.title,
+            author: issue.showTitle,
+            chapter: nil,
+            coverPath: nil
+        )
+        readerController.dismissCards()
+        #if os(macOS)
+        sharingQuote = quote
+        #else
+        readerController.copyText(quote.plain)
+        showToast(String(localized: "已复制书摘文字"))
         #endif
     }
 
-    private func selectTurn(_ sent: MagazineSentence, at time: Double? = nil, issue: PodcastIssue) {
-        if listenOnly && peekedSentenceID != sent.id {
-            withAnimation(YYMotion.quick) { peekedSentenceID = sent.id }
+    private func exportPodcastNotes(_ issue: PodcastIssue) {
+        guard !podcastMarks.isEmpty else {
+            showToast(String(localized: "暂无可导出的划线与笔记"))
+            return
         }
-        if activePopover != nil {
-            withAnimation(YYMotion.quick) { activePopover = nil }
+        let md = readerController.formatNotesMarkdown(
+            title: issue.title,
+            subtitle: issue.showTitle,
+            marks: podcastMarks
+        )
+        #if os(macOS)
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.plainText]
+        panel.nameFieldStringValue = "\(issue.title) 笔记.md"
+        if panel.runModal() == .OK, let url = panel.url {
+            do {
+                try md.write(to: url, atomically: true, encoding: .utf8)
+                showToast(String(localized: "已导出 Markdown 笔记"))
+                return
+            } catch {}
         }
-        hub.jump(to: sent, at: time, in: issue)
+        #endif
+        readerController.copyText(md)
+        showToast(String(localized: "已复制 Markdown 笔记（共 \(podcastMarks.count) 条）"))
     }
 
-    private func resolvedSubtitleWords(for text: String, sentence sent: MagazineSentence) -> [SubtitleWord] {
-        if text == sent.textOrig, !sent.words.isEmpty {
-            return sent.words
-        }
-        if sent.t1 > sent.t0, !text.isEmpty {
-            return estimateSubtitleWords(text: text, t0: sent.t0, t1: sent.t1)
-        }
-        return []
-    }
+    private func buildPodcastMediaDocument(_ issue: PodcastIssue) -> MediaReaderDocument {
+        let all = shownSentences
+        let spoken = all.filter { $0.skipReason == nil }
+        let distinctSpeakers = Set(
+            spoken.compactMap { $0.speaker?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+        )
+        let isSolo = distinctSpeakers.count <= 1
+        var speakerSlots: [String: Int] = [:]
+        var nextSlot = 0
+        var mediaLines: [MediaReaderLine] = []
+        mediaLines.reserveCapacity(spoken.count)
 
-    /// Pre-loads system dictionary phonetics for coachNote words off the main actor.
-    private func lookupMissingCoachPhonetics() async {
-        var missing: [(key: String, word: String)] = []
-        var seen = Set<String>()
-        for sent in allSentences {
-            guard let note = sent.coachNote?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty else { continue }
-            let parts = note.split(maxSplits: 1, whereSeparator: { $0 == "：" || $0 == ":" })
-            guard parts.count == 2 else { continue }
-            let rawWord = String(parts[0]).trimmingCharacters(in: .whitespacesAndNewlines)
-            let key = rawWord.lowercased()
-            guard !key.isEmpty,
-                  lookedUpPhonetics[key] == nil,
-                  seen.insert(key).inserted else { continue }
-            missing.append((key, rawWord))
-        }
-        guard !missing.isEmpty else { return }
-        let found = await Self.resolvePhoneticsOffMain(missing)
-        guard !Task.isCancelled, !found.isEmpty else { return }
-        lookedUpPhonetics.merge(found) { _, new in new }
-    }
+        var pendingAd: String? = nil
+        var prevSpoken: MagazineSentence? = nil
+        var prevSpeakerName: String? = nil
+        var blockSentences = 0
+        var blockChars = 0
+        var sentIdx = 0
+        let sortedChapters = issue.chapters.sorted { $0.startSec < $1.startSec }
+        var usedChapterStarts = Set<Int>()
 
-    @concurrent nonisolated private static func resolvePhoneticsOffMain(_ pairs: [(key: String, word: String)]) async -> [String: String] {
-        var out: [String: String] = [:]
-        for (key, word) in pairs {
-            if Task.isCancelled { break }
-            if let ph = SystemDictionary.define(word)?.phonetic {
-                out[key] = ph
+        for s in all {
+            if s.skipReason != nil {
+                let dur = PodcastFormat.clock(max(1, s.t1 - s.t0))
+                let note = (s.textTrans?.isEmpty == false)
+                    ? s.textTrans!
+                    : String(localized: "已静默折叠赞助口播（\(PodcastFormat.clock(s.t0)) · \(dur)）")
+                pendingAd = note
+                continue
             }
+            let display = turnDisplay(for: s, issue: issue)
+            let name = speakerMeta(for: s, issue: issue).name
+            let slot: Int
+            if let existing = speakerSlots[name] {
+                slot = existing
+            } else {
+                slot = nextSlot
+                speakerSlots[name] = slot
+                nextSlot += 1
+            }
+            var matchedChapterTitle: String? = nil
+            for (ci, ch) in sortedChapters.enumerated() where !usedChapterStarts.contains(ci) {
+                if s.t0 >= ch.startSec - 1.5 && s.t0 <= ch.startSec + 4.0 {
+                    usedChapterStarts.insert(ci)
+                    let t = ch.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !t.isEmpty { matchedChapterTitle = t }
+                    break
+                }
+            }
+            let gap = prevSpoken.map { s.t0 - $0.t1 } ?? 0
+            let speakerChanged = !isSolo && prevSpeakerName != nil && name != prevSpeakerName
+            let breakBefore: Bool = if isSolo {
+                prevSpoken == nil
+                    || pendingAd != nil
+                    || matchedChapterTitle != nil
+                    || (gap >= 2.2 && blockChars >= 28)
+                    || gap >= 6.0
+                    || (blockSentences >= 3 && blockChars >= 76)
+                    || blockChars >= 132
+            } else {
+                prevSpoken == nil
+                    || pendingAd != nil
+                    || matchedChapterTitle != nil
+                    || speakerChanged
+                    || gap >= 1.4
+                    || (blockSentences >= 3 && blockChars >= 72)
+                    || blockChars >= 126
+            }
+            if breakBefore {
+                blockSentences = 0
+                blockChars = 0
+            }
+            let coachSub = (track == .coach) ? display.sub : nil
+            let coachTip = (track == .coach && s.coachNote?.isEmpty == false) ? s.coachNote : nil
+            let bookRef = (s.bookTitle?.isEmpty == false) ? s.bookTitle : nil
+            mediaLines.append(MediaReaderLine(
+                index: sentIdx,
+                id: s.id,
+                startSec: s.t0,
+                endSec: max(s.t0 + 0.5, s.t1),
+                text: display.main,
+                speaker: isSolo ? nil : name,
+                speakerSlot: isSolo ? 0 : slot,
+                speakerRole: nil,
+                sectionTitle: matchedChapterTitle,
+                paragraphBreakBefore: breakBefore,
+                adNoticeBefore: pendingAd,
+                markFillers: true,
+                translationText: coachSub,
+                coachNote: coachTip,
+                bookRefTitle: bookRef
+            ))
+            pendingAd = nil
+            prevSpoken = s
+            prevSpeakerName = name
+            blockSentences += 1
+            blockChars += display.main.count
+            sentIdx += 1
         }
-        return out
+
+        let lang = issue.language.isEmpty ? "zh-CN" : issue.language
+        let sub = supportsDub(issue) ? readerTrackLabel(track, for: issue) : ""
+        return MediaReaderDocument(
+            docKey: "pod-\(issue.id)-\(track)-\(edition)",
+            kind: .podcast,
+            section: 0,
+            lang: lang,
+            kicker: "\(issue.showTitle) · \(issueSubMeta(issue))",
+            title: issue.title,
+            subtitle: sub,
+            isSoloPodcast: isSolo,
+            showMonogram: issue.studioKind != nil ? String(localized: "书房电台") : issue.showTitle,
+            lines: mediaLines
+        )
+    }
+
+    private func syncPodcastWebDocument(_ issue: PodcastIssue) {
+        let doc = buildPodcastMediaDocument(issue)
+        readerController.syncCompanionHost(
+            library: library,
+            bookID: issue.id,
+            summary: nil,
+            detail: nil,
+            chapterTitle: "\(issue.showTitle) · \(issue.title)",
+            mediaContext: { (issue.title, podcastTranscriptWindow(issue)) }
+        )
+        readerController.audioFocus = audioFocus
+        readerController.blindBlur = listenOnly
+        readerController.syncDocument(doc, viewportWidth: stageSize.width)
+        syncPodcastWebPlayback(issue)
+    }
+
+    private func syncPodcastWebPlayback(_ issue: PodcastIssue) {
+        let spoken = spokenSentences(for: issue)
+        guard !spoken.isEmpty else {
+            readerController.syncPlayback(activeIndex: nil, elapsedMs: 0, durationMs: 0, playing: false)
+            return
+        }
+        let idx = spoken.firstIndex(where: { $0.id == currentActiveSentenceID }) ?? 0
+        let s = spoken[idx]
+        let durMs = max(700, (s.t1 - s.t0) * 1000)
+        let elapsedMs = max(0, (displayedTime - s.t0) * 1000)
+        readerController.syncPlayback(activeIndex: idx, elapsedMs: elapsedMs, durationMs: durMs, playing: isActive && hub.isPlaying)
+    }
+
+    private func magazineColumn(_ issue: PodcastIssue) -> some View {
+        let spoken = spokenSentences(for: issue)
+        let activeIdx = spoken.firstIndex(where: { $0.id == currentActiveSentenceID })
+
+        return VStack(spacing: 0) {
+            if hub.isTranscribingIssueID == issue.id {
+                transcribingProgressBanner(issue)
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 6)
+            }
+
+            ZStack(alignment: .topLeading) {
+            if shownSentences.isEmpty {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        HStack(spacing: 8) {
+                            PodcastShowMark(
+                                title: issue.studioKind != nil ? String(localized: "书房电台") : issue.showTitle,
+                                artworkURL: issue.artworkUrl,
+                                isStudio: issue.studioKind != nil,
+                                size: 19
+                            )
+                            Text(issue.showTitle)
+                            Text("·")
+                            Text(issueSubMeta(issue))
+                        }
+                        .font(.yy(size: 12))
+                        .foregroundStyle(currentPaper.ink2)
+
+                        Text(issue.title)
+                            .font(.yy(size: 22, weight: .semibold))
+                            .foregroundStyle(currentPaper.ink)
+                            .lineSpacing(5)
+
+                        l0ShownotesFallback(issue)
+                            .padding(.top, 8)
+                    }
+                    .frame(maxWidth: appearance.maxContentWidth, alignment: .leading)
+                    .padding(.horizontal, 40)
+                    .padding(.top, 28)
+                    .padding(.bottom, 140)
+                    .frame(maxWidth: .infinity)
+                }
+                .scrollIndicators(.never)
+            } else {
+                // Full-powered `reader/dist/reader.js` WebView (Selection, Highlights, Vocab, Translation, Search, 5 Ink Styles!)
+                MediaReaderWebHost(controller: readerController)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+                        stageSize = size
+                        readerController.updateViewportWidth(size.width)
+                    }
+
+                MediaEdgeFeatherMasks(paper: currentPaper)
+
+                // Compact "Return to Voice" pill docked cleanly in the bottom-trailing safe corner (never covers prose)
+                if readerController.isUserDetached, let idx = activeIdx, spoken.indices.contains(idx) {
+                    let cur = spoken[idx]
+                    #if os(macOS)
+                    let bottomPad: CGFloat = barAway ? 24 : 74
+                    #else
+                    let bottomPad: CGFloat = 18
+                    #endif
+                    VStack {
+                        Spacer()
+                        HStack {
+                            Spacer()
+                            MediaVoiceReturnPill(
+                                paper: currentPaper,
+                                tint: tint,
+                                direction: readerController.detachDirection,
+                                timeText: PodcastFormat.clock(cur.t0),
+                                snippet: turnDisplay(for: cur, issue: issue).main,
+                                isPlaying: isActive && hub.isPlaying,
+                                onReturn: { readerController.returnToVoice() }
+                            )
+                        }
+                        .padding(.trailing, 22)
+                        .padding(.bottom, bottomPad)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottomTrailing)))
+                    .animation(YYMotion.quick, value: readerController.isUserDetached)
+                }
+
+                    // Craft Detail ③: Real `Above` / `Beneath` Anchored Cards (matching `MacReaderView` pixel-for-pixel)
+                    #if os(macOS)
+                    let cardInsets = EdgeInsets(top: 10, leading: 0, bottom: barAway ? 12 : 76, trailing: 0)
+                    #else
+                    let cardInsets = EdgeInsets(top: 10, leading: 0, bottom: 20, trailing: 0)
+                    #endif
+
+                    if let sel = readerController.selection {
+                        GeometryReader { g in
+                            SelectionCard(
+                                model: readerController,
+                                current: nil,
+                                thought: { startPodcastThoughtFromSelection(sel) },
+                                shadow: ShadowingFeature.enabled && !sel.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? {
+                                    let ctx = spoken[safe: sel.start.s].map { turnDisplay(for: $0, issue: issue).main }
+                                    openPodcastSelectionShadowing(issue, rawText: sel.text, contextSentence: ctx)
+                                } : nil,
+                                translate: {
+                                    let lang = issue.language.isEmpty ? nil : issue.language
+                                    readerController.dismissCards()
+                                    multiTranslate = MultiTranslateRequest(text: sel.text, bookLanguage: lang)
+                                },
+                                lookUp: WordLookup.query(fromSelection: sel.text) != nil ? {
+                                    let ctx = spoken[safe: sel.start.s].map { turnDisplay(for: $0, issue: issue).main } ?? sel.text
+                                    readerController.lookUpWord(sel.text, context: ctx, rect: sel.rect, start: sel.start, end: sel.end)
+                                } : nil,
+                                ask: {
+                                    let anchor = readerController.captureCompanionAnchor(from: sel)
+                                    openPodcastCompanion(quote: sel.text, anchor: anchor)
+                                },
+                                share: {
+                                    sharePodcastQuote(issue, text: sel.text, note: nil)
+                                },
+                                webSearch: { engine, query in openPodcastWebSearch(engine, query: query) }
+                            )
+                            .fixedSize()
+                            .modifier(Above(rect: sel.rect, in: g.size, insets: cardInsets))
+                        }
+                        .transition(.opacity)
+                    }
+
+                    // Open Mark Card (real SelectionCard)
+                    if let om = readerController.openMark {
+                        GeometryReader { g in
+                            let anchor = om.rect ?? CGRect(x: om.anchor.x - 1, y: om.anchor.y - 12, width: 2, height: 24)
+                            let coreMark = om.mark.coreMark
+                            SelectionCard(
+                                model: readerController,
+                                current: coreMark,
+                                thought: {
+                                    thoughtMark = coreMark
+                                    readerController.dismissCards()
+                                },
+                                shadow: ShadowingFeature.enabled && !coreMark.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? {
+                                    let ctx = spoken[safe: Int(coreMark.start.sentence)].map { turnDisplay(for: $0, issue: issue).main }
+                                    openPodcastSelectionShadowing(issue, rawText: coreMark.text, contextSentence: ctx)
+                                } : nil,
+                                translate: {
+                                    let lang = issue.language.isEmpty ? nil : issue.language
+                                    readerController.dismissCards()
+                                    multiTranslate = MultiTranslateRequest(text: coreMark.text, bookLanguage: lang)
+                                },
+                                lookUp: WordLookup.query(fromSelection: coreMark.text) != nil ? {
+                                    let ctx = spoken[safe: Int(coreMark.start.sentence)].map { turnDisplay(for: $0, issue: issue).main } ?? coreMark.text
+                                    readerController.lookUpWord(
+                                        coreMark.text,
+                                        context: ctx,
+                                        rect: anchor,
+                                        start: .init(s: Int(coreMark.start.sentence), o: Int(coreMark.start.offset)),
+                                        end: .init(s: Int(coreMark.end.sentence), o: Int(coreMark.end.offset))
+                                    )
+                                } : nil,
+                                ask: {
+                                    let cAnchor = readerController.captureCompanionAnchor(from: coreMark)
+                                    openPodcastCompanion(quote: coreMark.text, anchor: cAnchor)
+                                },
+                                share: {
+                                    sharePodcastQuote(issue, text: coreMark.text, note: coreMark.note)
+                                },
+                                webSearch: { engine, query in openPodcastWebSearch(engine, query: query) }
+                            )
+                            .fixedSize()
+                            .modifier(Above(rect: anchor, in: g.size, insets: cardInsets))
+                            .opacity(readerController.markDragging ? 0 : 1)
+                            .allowsHitTesting(!readerController.markDragging)
+                            .animation(YYMotion.quick, value: readerController.markDragging)
+                        }
+                        .transition(.opacity)
+                    }
+
+                    // Real Word Lookup Card (`WordCard` / `PhoneWordCard`)
+                    if let lookup = readerController.lookup {
+                        #if os(macOS)
+                        GeometryReader { g in
+                            WordCard(model: readerController, lookup: lookup, readerHeight: g.size.height - cardInsets.top - cardInsets.bottom)
+                                .fixedSize()
+                                .modifier(Beneath(rect: lookup.rect, in: g.size, insets: cardInsets))
+                        }
+                        .transition(.opacity)
+                        #else
+                        GeometryReader { g in
+                            PhoneWordCard(model: readerController, lookup: lookup, readerHeight: g.size.height)
+                                .padding(.horizontal, 12)
+                                .padding(.bottom, 12)
+                                .frame(maxHeight: .infinity, alignment: .bottom)
+                        }
+                        .transition(YYMotion.reduce ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                        #endif
+                    }
+
+                    // Real Single-Sentence Translation Card (`SentenceCard` / `PhoneSentenceCard`)
+                    if let item = readerController.sentenceTranslation {
+                        #if os(macOS)
+                        GeometryReader { g in
+                            SentenceCard(model: readerController, item: item)
+                                .fixedSize()
+                                .modifier(Beneath(rect: CGRect(x: item.at.x, y: item.at.y - 12, width: 2, height: 24), in: g.size, insets: cardInsets))
+                        }
+                        .transition(.opacity)
+                        #else
+                        VStack {
+                            Spacer()
+                            PhoneSentenceCard(model: readerController, item: item)
+                                .padding(.horizontal, 12)
+                                .padding(.bottom, 12)
+                        }
+                        .transition(YYMotion.reduce ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                        #endif
+                    }
+
+                    // Rex-Style Floating Search Bar (`⌘F`)
+                    if readerController.searchShown {
+                        VStack {
+                            HStack {
+                                Spacer()
+                                MediaFloatingSearchBar(paper: currentPaper, tint: tint, controller: readerController)
+                                    .padding(.top, 10)
+                                    .padding(.trailing, 20)
+                            }
+                            Spacer()
+                        }
+                        .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .topTrailing)))
+                    }
+                }
+            }
+            .animation(YYMotion.quick, value: readerController.selection != nil)
+            .animation(YYMotion.quick, value: readerController.openMark?.mark.id)
+            .animation(YYMotion.quick, value: readerController.lookup?.id)
+            .animation(YYMotion.quick, value: readerController.searchShown)
+        }
     }
 
     private func speakerMeta(for sent: MagazineSentence, issue: PodcastIssue) -> (name: String, tag: String) {
@@ -1451,7 +2995,7 @@ struct PodcastReaderView: View {
                 return (name, String(localized: "原声线 + 双语助教"))
             }
         }
-        return (name, String(localized: "原声"))
+        return (name, "")
     }
 
     private func turnDisplay(for sent: MagazineSentence, issue: PodcastIssue) -> (main: String, sub: String?) {
@@ -1469,518 +3013,6 @@ struct PodcastReaderView: View {
         }
     }
 
-    // MARK: - Dotted Vocabulary Underlines (`.vocab-w`) & Book Source Pills (`.src-link`)
-
-    private static func firstTermRange(of term: String, in text: String) -> Range<String.Index>? {
-        if term.unicodeScalars.allSatisfy(\.isASCII) {
-            let pattern = #"\b"# + NSRegularExpression.escapedPattern(for: term) + #"\b"#
-            return text.range(of: pattern, options: [.regularExpression, .caseInsensitive])
-        }
-        return text.range(of: term, options: [.caseInsensitive])
-    }
-
-    private func vocabEntries(for sent: MagazineSentence) -> [VocabEntry] {
-        var entries: [VocabEntry] = []
-        var seen = Set<String>()
-
-        // 1. Explicit coachNote ("word：meaning")
-        if let note = sent.coachNote?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty {
-            let parts = note.split(maxSplits: 1, whereSeparator: { $0 == "：" || $0 == ":" })
-            if parts.count == 2 {
-                let rawWord = String(parts[0]).trimmingCharacters(in: .whitespacesAndNewlines)
-                let key = rawWord.lowercased()
-                var meaning = String(parts[1]).trimmingCharacters(in: .whitespacesAndNewlines)
-                if meaning.hasSuffix("。") { meaning.removeLast() }
-                if !meaning.contains("："), let commaIdx = meaning.firstIndex(of: "，") {
-                    meaning.replaceSubrange(commaIdx...commaIdx, with: "：")
-                }
-                let ph = lookedUpPhonetics[key] ?? "/\(key)/"
-                let zhPrefix = meaning.split(separator: "：").first.map(String.init)
-                if seen.insert(key).inserted {
-                    entries.append(
-                        VocabEntry(
-                            word: rawWord,
-                            phonetic: ph,
-                            meaning: meaning,
-                            zhTerm: zhPrefix
-                        )
-                    )
-                }
-            }
-        }
-
-        // 2. User's own 生词本 words appearing in this sentence
-        for w in savedVocabWords where !w.known {
-            let key = w.word.lowercased()
-            guard !seen.contains(key), key.count >= 3, Self.firstTermRange(of: w.word, in: sent.textOrig) != nil else { continue }
-            seen.insert(key)
-            entries.append(
-                VocabEntry(
-                    word: w.word,
-                    phonetic: w.phonetic ?? "/\(key)/",
-                    meaning: w.meaning ?? String(localized: "已加入生词本的词条"),
-                    zhTerm: nil
-                )
-            )
-        }
-
-        return entries
-    }
-
-    private func decoratedSentenceText(
-        _ text: String,
-        sentence sent: MagazineSentence,
-        issue: PodcastIssue,
-        activeWordIndex: Int?
-    ) -> some View {
-        let entries = vocabEntries(for: sent)
-        let isLatinText = text.unicodeScalars.filter { $0.isASCII && CharacterSet.letters.contains($0) }.count > text.count / 3
-        let fontSize = 16.5 * TextScale.shared.factor
-        let bodyFont: SwiftUI.Font = isLatinText
-            ? .custom("Georgia", size: fontSize)
-            : PodcastStyle.songti(16.5)
-        let words = resolvedSubtitleWords(for: text, sentence: sent)
-
-        struct SpanMatch {
-            let range: Range<String.Index>
-            let u16Start: Int
-            let u16End: Int
-            let entry: VocabEntry
-        }
-        var matches: [SpanMatch] = []
-        for entry in entries {
-            let candidates = [entry.word, entry.zhTerm].compactMap { $0 }.filter { !$0.isEmpty }
-            for term in candidates {
-                if let r = Self.firstTermRange(of: term, in: text) {
-                    let overlaps = matches.contains { $0.range.overlaps(r) }
-                    if !overlaps {
-                        let s16 = text.utf16.distance(from: text.startIndex, to: r.lowerBound)
-                        let e16 = text.utf16.distance(from: text.startIndex, to: r.upperBound)
-                        matches.append(SpanMatch(range: r, u16Start: s16, u16End: e16, entry: entry))
-                        break
-                    }
-                }
-            }
-        }
-        matches.sort { $0.u16Start < $1.u16Start }
-
-        let totalU16 = text.utf16.count
-        let activeWordSpan: (start: Int, end: Int)? = {
-            guard let idx = activeWordIndex, words.indices.contains(idx) else { return nil }
-            let w = words[idx]
-            let lo = max(0, min(totalU16, Int(w.startU16)))
-            let hi = max(lo, min(totalU16, Int(w.endU16)))
-            return hi > lo ? (lo, hi) : nil
-        }()
-        let spokenBoundaryU16: Int? = {
-            guard let idx = activeWordIndex, !words.isEmpty else { return nil }
-            if idx < 0 { return 0 }
-            if idx >= words.count { return totalU16 }
-            return max(0, min(totalU16, Int(words[idx].startU16)))
-        }()
-
-        let hlColors = YYHexColor.previewColors(
-            spec: readHighlightColor,
-            dark: scheme == .dark,
-            style: readHighlightStyle,
-            paper: currentPaper
-        )
-        let hasCustomHlColor = readHighlightColor?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
-
-        // Build partitioned UTF-16 cut points combining vocab spans + spoken/active word spans,
-        // strictly matching the Reader's 5 `ReadHighlightStyle` modes (`text` / `fill` / `sweep` / `focus` / `line`).
-        let composedText: Text = {
-            guard !matches.isEmpty || activeWordIndex != nil else {
-                return Text(text)
-                    .font(bodyFont)
-                    .foregroundStyle(YYColor.t1)
-            }
-            var cuts = Set<Int>([0, totalU16])
-            for m in matches {
-                cuts.insert(max(0, min(totalU16, m.u16Start)))
-                cuts.insert(max(0, min(totalU16, m.u16End)))
-            }
-            if let sb = spokenBoundaryU16 { cuts.insert(sb) }
-            if let aw = activeWordSpan {
-                cuts.insert(aw.start)
-                cuts.insert(aw.end)
-            }
-            let sorted = cuts.sorted()
-            var result = Text("")
-            for i in 0 ..< max(0, sorted.count - 1) {
-                let lo = sorted[i]
-                let hi = sorted[i + 1]
-                guard hi > lo else { continue }
-                let startIdx = text.utf16.index(text.startIndex, offsetBy: lo)
-                let endIdx = text.utf16.index(text.startIndex, offsetBy: hi)
-                let piece = String(text[startIdx..<endIdx])
-                let vocabMatch = matches.first { lo >= $0.u16Start && hi <= $0.u16End }
-                let isCurrentWord = activeWordSpan.map { lo >= $0.start && hi <= $0.end } ?? false
-                let isSpoken = spokenBoundaryU16.map { hi <= $0 } ?? false
-                let isReached = isCurrentWord || isSpoken
-
-                let fg: Color = if vocabMatch != nil {
-                    tint.accent
-                } else if isReached {
-                    switch readHighlightStyle {
-                    case .text:
-                        hlColors.fg
-                    case .focus:
-                        hasCustomHlColor ? hlColors.fg : YYColor.t1
-                    case .fill, .sweep, .line:
-                        YYColor.t1
-                    }
-                } else {
-                    YYColor.t1
-                }
-
-                var seg = Text(piece)
-                    .font(bodyFont)
-                    .foregroundStyle(fg)
-
-                if let m = vocabMatch {
-                    let vocabKey = "\(sent.id):\(m.entry.word.lowercased())"
-                    let isWordHovered = hoveredVocabID == vocabKey
-                    let isWordActive: Bool = {
-                        guard let pop = activePopover, pop.sentenceID == sent.id else { return false }
-                        if case .vocab(let e) = pop.kind {
-                            return e.word.caseInsensitiveCompare(m.entry.word) == .orderedSame
-                        }
-                        return false
-                    }()
-                    if #available(macOS 15.0, iOS 18.0, *) {
-                        seg = seg.customAttribute(
-                            PodcastDottedWordAttribute(
-                                key: vocabKey,
-                                isHighlighted: isWordHovered || isWordActive,
-                                store: wordRectStore
-                            )
-                        )
-                    } else {
-                        seg = seg.underline(true, pattern: .dot, color: tint.accent)
-                    }
-                }
-
-                if isReached {
-                    if #available(macOS 15.0, iOS 18.0, *) {
-                        switch readHighlightStyle {
-                        case .text:
-                            break
-                        case .fill, .focus:
-                            seg = seg.customAttribute(PodcastReadHighlightAttribute(kind: .fillWash))
-                        case .sweep:
-                            seg = seg.customAttribute(PodcastReadHighlightAttribute(kind: isCurrentWord ? .sweepHead : .sweepTail))
-                        case .line:
-                            seg = seg.customAttribute(PodcastReadHighlightAttribute(kind: .underline))
-                        }
-                    } else {
-                        switch readHighlightStyle {
-                        case .line:
-                            seg = seg.underline(true, color: hlColors.fg)
-                        case .fill, .sweep, .focus:
-                            if isCurrentWord { seg = seg.bold() }
-                        case .text:
-                            break
-                        }
-                    }
-                }
-
-                result = result + seg
-            }
-            return result
-        }()
-
-        let renderedText = Group {
-            if #available(macOS 15.0, iOS 18.0, *) {
-                composedText.textRenderer(
-                    PodcastDottedTextRenderer(
-                        dotColor: tint.accent,
-                        readHighlightInk: hlColors.fg,
-                        readHighlightFill: hlColors.bg
-                    )
-                )
-            } else {
-                composedText
-                    .background {
-                        ZStack(alignment: .topLeading) {
-                            ForEach(matches, id: \.entry.id) { m in
-                                let vocabKey = "\(sent.id):\(m.entry.word.lowercased())"
-                                let isActive: Bool = {
-                                    if hoveredVocabID == vocabKey { return true }
-                                    guard let pop = activePopover, pop.sentenceID == sent.id else { return false }
-                                    if case .vocab(let e) = pop.kind {
-                                        return e.word.caseInsensitiveCompare(m.entry.word) == .orderedSame
-                                    }
-                                    return false
-                                }()
-                                if isActive {
-                                    ForEach(Array(wordRectStore.hitRects(for: vocabKey).enumerated()), id: \.offset) { _, r in
-                                        let bgRect = r.insetBy(dx: -3, dy: -1)
-                                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                            .fill(tint.accent.opacity(0.12))
-                                            .frame(width: bgRect.width, height: bgRect.height)
-                                            .offset(x: bgRect.minX, y: bgRect.minY)
-                                    }
-                                }
-                            }
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                        .allowsHitTesting(false)
-                    }
-                    .modifier(
-                        PodcastLegacyWordLayoutModifier(
-                            text: text,
-                            isLatin: isLatinText,
-                            fontSize: fontSize,
-                            lineSpacing: 10,
-                            spans: matches.map { ("\(sent.id):\($0.entry.word.lowercased())", NSRange($0.range, in: text)) },
-                            store: wordRectStore
-                        )
-                    )
-            }
-        }
-        return renderedText
-            .contentShape(.rect)
-            #if os(macOS)
-            .onContinuousHover(coordinateSpace: .local) { phase in
-                switch phase {
-                case .active(let loc):
-                    let hit = matches.first { m in
-                        let k = "\(sent.id):\(m.entry.word.lowercased())"
-                        return wordRectStore.hitRects(for: k).contains { $0.insetBy(dx: -8, dy: -6).contains(loc) }
-                    }
-                    let nextID = hit.map { "\(sent.id):\($0.entry.word.lowercased())" }
-                    if hoveredVocabID != nextID {
-                        hoveredVocabID = nextID
-                    }
-                case .ended:
-                    if hoveredVocabID?.hasPrefix("\(sent.id):") == true {
-                        hoveredVocabID = nil
-                    }
-                }
-            }
-            #endif
-            .highPriorityGesture(
-                SpatialTapGesture(coordinateSpace: .local).onEnded { value in
-                    let loc = value.location
-                    if let hit = matches.first(where: { m in
-                        let k = "\(sent.id):\(m.entry.word.lowercased())"
-                        return wordRectStore.hitRects(for: k).contains { $0.insetBy(dx: -12, dy: -10).contains(loc) }
-                    }) {
-                        let k = "\(sent.id):\(hit.entry.word.lowercased())"
-                        let localRect = wordRectStore.hitRects(for: k).first(where: { $0.insetBy(dx: -12, dy: -10).contains(loc) })
-                            ?? wordRectStore.rects[k]
-                            ?? CGRect(x: loc.x - 30, y: loc.y - 10, width: 60, height: 20)
-                        let baseRect = sentenceFrameBox.frames[sent.id] ?? .zero
-                        let wordSheetRect = CGRect(
-                            x: baseRect.minX + localRect.minX,
-                            y: baseRect.minY + localRect.minY,
-                            width: localRect.width,
-                            height: localRect.height
-                        )
-                        let next = InlinePopoverState(
-                            sentenceID: sent.id,
-                            anchorRect: wordSheetRect,
-                            kind: .vocab(hit.entry)
-                        )
-                        withAnimation(YYMotion.quick) {
-                            if let cur = activePopover, cur.sentenceID == sent.id, cur.kind == .vocab(hit.entry) {
-                                activePopover = nil
-                            } else {
-                                activePopover = next
-                            }
-                        }
-                    } else {
-                        let width = sentenceFrameBox.frames[sent.id]?.width ?? max(200, sheetWidth - 76)
-                        let tappedTime: Double? = {
-                            guard !words.isEmpty,
-                                  let u16 = PodcastTextHitTest.utf16Offset(
-                                      at: loc,
-                                      in: text,
-                                      width: width,
-                                      isLatin: isLatinText,
-                                      fontSize: fontSize,
-                                      lineSpacing: 10
-                                  )
-                            else { return nil }
-                            if let exact = words.first(where: { u16 >= Int($0.startU16) && u16 < Int($0.endU16) }) {
-                                return exact.t0
-                            }
-                            return words.min(by: { abs(Int($0.startU16) - u16) < abs(Int($1.startU16) - u16) })?.t0
-                        }()
-                        selectTurn(sent, at: tappedTime, issue: issue)
-                    }
-                }
-            )
-    }
-
-    /// `.src-link`: Compact inline porcelain pill for book source verification (`《红楼梦》· 第二回`).
-    private func sourceLinkPill(sentence sent: MagazineSentence, bookTitle: String) -> some View {
-        let formatted = formattedBookTitle(bookTitle)
-        let lockNote = String(localized: "已读进度内 · 防剧透")
-        let quoteText: String = {
-            if let q = sent.bookQuote, !q.isEmpty {
-                return q.hasPrefix("“") || q.hasPrefix("「") ? q : "“\(q)”"
-            }
-            return String(localized: "“所有引用均严格锁定在你已读到的章节进度之内。”")
-        }()
-        let position = sent.bookSection.map { Position(section: $0, sentence: sent.bookSentence ?? 0) }
-        let book = sent.bookId.map { BookSource(bookID: $0, position: position) }
-        let targetKind = InlinePopoverKind.source(
-            book: book,
-            bookTitle: formatted,
-            lockNote: lockNote,
-            quote: quoteText
-        )
-        let isOpen = activePopover?.sentenceID == sent.id && activePopover?.kind == targetKind
-
-        return Button {
-            withAnimation(YYMotion.quick) {
-                if isOpen {
-                    activePopover = nil
-                } else {
-                    activePopover = InlinePopoverState(
-                        sentenceID: sent.id,
-                        anchorRect: sentenceFrameBox.frames[sent.id],
-                        kind: targetKind
-                    )
-                }
-            }
-        } label: {
-            Text(formatted)
-                .font(.yy(size: 11, weight: .medium))
-                .foregroundStyle(isOpen ? tint.accent : YYColor.t2)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 3)
-                .background(
-                    Capsule().fill(isOpen ? PodcastStyle.rowTintWash(tint, scheme) : YYColor.card)
-                )
-                .overlay(
-                    Capsule().strokeBorder(
-                        isOpen ? PodcastStyle.accentRing(tint, scheme) : PodcastStyle.pillBorder(scheme),
-                        lineWidth: 0.5
-                    )
-                )
-                .shadow(color: PodcastStyle.pillShadow(scheme), radius: 1.5, y: 1)
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func formattedBookTitle(_ raw: String) -> String {
-        if raw.contains("《") { return raw }
-        if let dotRange = raw.range(of: " · ") {
-            let book = raw[..<dotRange.lowerBound]
-            let rest = raw[dotRange.upperBound...]
-            return "《\(book)》\(rest)"
-        }
-        return "《\(raw)》"
-    }
-
-    // MARK: - Floating Inline Popover Card
-
-    private func inlinePopoverCard(_ pop: InlinePopoverState, sentence sent: MagazineSentence, issue: PodcastIssue) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            switch pop.kind {
-            case .vocab(let entry):
-                let saved = isWordSaved(entry.word)
-                Text("\(entry.word) \(entry.phonetic)")
-                    .font(.yy(size: 12.5, weight: .semibold))
-                    .foregroundStyle(YYColor.t1)
-                    .padding(.bottom, 6)
-
-                Text(entry.meaning)
-                    .font(PodcastStyle.songti(13.5))
-                    .foregroundStyle(YYColor.t1)
-                    .lineSpacing(5.5)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                Rectangle()
-                    .fill(PodcastStyle.softDivider(scheme))
-                    .frame(height: 0.5)
-                    .padding(.top, 10)
-                    .padding(.bottom, 9)
-
-                HStack {
-                    Text("语境释义")
-                        .font(.yy(size: 11.5))
-                        .foregroundStyle(YYColor.t3)
-                    Spacer()
-                    Button {
-                        toggleVocabSaved(entry, sentence: sent, issue: issue)
-                    } label: {
-                        Text(saved ? String(localized: "已在生词本 ✓") : String(localized: "加入生词本"))
-                            .font(.yy(size: 11.5, weight: .semibold))
-                            .foregroundStyle(tint.accent)
-                            .contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
-                }
-
-            case .source(let source, let bookTitle, let lockNote, let quote):
-                Text("原书出处 · \(bookTitle)")
-                    .font(.yy(size: 12, weight: .semibold))
-                    .foregroundStyle(YYColor.t2)
-                    .padding(.bottom, 6)
-
-                Text(quote)
-                    .font(PodcastStyle.songti(13.5))
-                    .foregroundStyle(YYColor.t1)
-                    .lineSpacing(5.5)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                Rectangle()
-                    .fill(PodcastStyle.softDivider(scheme))
-                    .frame(height: 0.5)
-                    .padding(.top, 10)
-                    .padding(.bottom, 9)
-
-                HStack {
-                    Text(lockNote)
-                        .font(.yy(size: 11.5))
-                        .foregroundStyle(YYColor.t3)
-                    Spacer()
-                    if let source, let onOpenBook, library.book(source.bookID)?.available == true {
-                        Button {
-                            withAnimation(YYMotion.quick) { activePopover = nil }
-                            onOpenBook(source)
-                        } label: {
-                            Text(source.position == nil ? String(localized: "打开原书 →") : String(localized: "查看原文 →"))
-                                .font(.yy(size: 11.5, weight: .semibold))
-                                .foregroundStyle(tint.accent)
-                                .contentShape(.rect)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                if let source {
-                    if library.book(source.bookID)?.available != true {
-                        Text("原书尚未导入这台设备。")
-                            .font(.yy(size: 11.5)).foregroundStyle(YYColor.t3)
-                    } else if source.position == nil {
-                        Text("这个引用没有精确位置。")
-                            .font(.yy(size: 11.5)).foregroundStyle(YYColor.t3)
-                    }
-                } else {
-                    Text("这个引用没有可打开的原书链接。")
-                        .font(.yy(size: 11.5)).foregroundStyle(YYColor.t3)
-                }
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 14)
-        .background(YYColor.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(PodcastStyle.hairline(scheme), lineWidth: 0.5)
-        )
-        .shadow(
-            color: scheme == .dark ? Color.black.opacity(0.55) : Color(yy: YYRGBA(25, 22, 18, 0.14)),
-            radius: 20,
-            y: 8
-        )
-    }
-
     private func reloadSavedWords() {
         let words = (try? library.core.words()) ?? []
         savedVocabWords = words
@@ -1991,48 +3023,37 @@ struct PodcastReaderView: View {
         savedWordsSet.contains(word.lowercased())
     }
 
-    private func toggleVocabSaved(_ entry: VocabEntry, sentence sent: MagazineSentence, issue: PodcastIssue) {
-        let key = entry.word.lowercased()
-        if savedWordsSet.contains(key) {
-            try? library.core.deleteWord(word: entry.word)
-            savedWordsSet.remove(key)
-            NotificationCenter.default.post(name: .vocabChanged, object: nil)
-            showToast(String(localized: "已从生词本移出"))
-        } else {
-            let targetBookID = sent.bookId
-                ?? library.books.first(where: { $0.language.lowercased().hasPrefix("en") })?.id
-                ?? library.books.first?.id
-                ?? issue.id
-            _ = try? library.core.addWord(
-                word: entry.word,
-                phonetic: entry.phonetic,
-                meaning: entry.meaning,
-                book: targetBookID,
-                section: sent.bookSection ?? 0,
-                sentence: sent.bookSentence ?? 0,
-                context: sent.textOrig
-            )
-            savedWordsSet.insert(key)
-            NotificationCenter.default.post(name: .vocabChanged, object: nil)
-            showToast(String(localized: "已加入生词本 · 下期生词伴听自动融入"))
-        }
-    }
-
     private func transcribingProgressBanner(_ issue: PodcastIssue) -> some View {
-        HStack(spacing: 10) {
-            ProgressView().controlSize(.small)
+        HStack(spacing: 8) {
+            ProgressView().controlSize(.mini)
             Text(hub.transcribeStatus ?? String(localized: "正在本机识别逐字字幕…"))
-                .font(.yy(size: 12))
-                .foregroundStyle(YYColor.t2)
-            Spacer()
-            PodcastPaperPill(title: String(localized: "取消"), height: 24, horizontalPadding: 9) {
+                .font(.yy(size: 11.5))
+                .foregroundStyle(currentPaper.ink2)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            Button {
                 hub.cancelTranscription()
+            } label: {
+                Text("取消")
+                    .font(.yy(size: 11, weight: .medium))
+                    .foregroundStyle(paperAccent)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(ReaderMediaPalette.accentWash(for: currentPaper), in: Capsule())
             }
+            .buttonStyle(.plain)
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(PodcastStyle.leafSurface(scheme), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(PodcastStyle.hairline(scheme), lineWidth: 0.5))
+        .padding(.vertical, 6)
+        .frame(maxWidth: 596)
+        .background(
+            currentPaper.isDark ? Color.white.opacity(0.05) : Color(hex: "#F6F5F3"),
+            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(currentPaper.line, lineWidth: 0.5)
+        )
     }
 
     private func l0ShownotesFallback(_ issue: PodcastIssue) -> some View {
@@ -2147,80 +3168,6 @@ struct PodcastReaderView: View {
         }
     }
 
-    // MARK: - Right-Edge Detached Floating Circular Drawer Buttons (`.index-tabs`)
-
-    #if os(macOS)
-    private var rightEdgeCircularTriggers: some View {
-        VStack(spacing: 10) {
-            edgeTriggerButton(
-                tab: .clips,
-                glyph: .bookmark,
-                tooltip: String(localized: "原声书摘 · 稍后听"),
-                showDot: hasNewClipDot
-            )
-            edgeTriggerButton(
-                tab: .voices,
-                glyph: .waveform,
-                tooltip: String(localized: "声音卡 · 本机整理"),
-                showDot: false
-            )
-        }
-    }
-
-    private func edgeTriggerButton(
-        tab target: PodcastDrawerTab,
-        glyph: PodcastGlyph,
-        tooltip: String,
-        showDot: Bool
-    ) -> some View {
-        PodcastCircleIconButton(
-            glyph: glyph,
-            size: 36,
-            iconSize: 15.5,
-            showDot: showDot,
-            accessibilityLabel: tooltip
-        ) {
-            openDrawer(target)
-        }
-        .onHover { over in
-            withAnimation(YYMotion.quick) {
-                hoveredDrawerTrigger = over ? target : (hoveredDrawerTrigger == target ? nil : hoveredDrawerTrigger)
-            }
-        }
-        .overlay(alignment: .trailing) {
-            if hoveredDrawerTrigger == target {
-                Text(tooltip)
-                    .font(.yy(size: 11, weight: .medium))
-                    .foregroundStyle(YYColor.t1)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(YYColor.card, in: Capsule())
-                    .overlay(Capsule().strokeBorder(YYColor.line, lineWidth: 0.5))
-                    .shadow(color: PodcastStyle.pillShadow(scheme), radius: 8, y: 2)
-                    .padding(.trailing, 44)
-                    .allowsHitTesting(false)
-                    .transition(.opacity.combined(with: .offset(x: 4)))
-            }
-        }
-    }
-
-    private func openDrawer(_ tab: PodcastDrawerTab) {
-        withAnimation(YYMotion.standard) {
-            drawerTab = tab
-            drawerOpen = true
-            if tab == .clips || tab == .later { hasNewClipDot = false }
-        }
-    }
-
-    private func closeDrawer() {
-        withAnimation(YYMotion.standard) {
-            drawerOpen = false
-        }
-    }
-    #endif
-
     // MARK: - Bottom Footer Player Bar (`.rd-foot`) & Voice+Text Cut-In Interject
 
     private struct PlayerSegment: Identifiable {
@@ -2301,7 +3248,323 @@ struct PodcastReaderView: View {
         segments.last { sec >= $0.startSec } ?? segments.first
     }
 
-    /// Sits cleanly BELOW the transcript scroll view so zero lines of reading text are ever blocked.
+    #if os(macOS)
+    /// Unified macOS Reader Bottom Overlay:
+    /// - When tucked away on the dialogue page (`barAway && !coverMode`), displays the quiet
+    ///   single-line reading footer so zero transcript lines are blocked.
+    /// - On bottom-edge hover, pin, popover open, or Cover Mode, reveals the exact `392pt`
+    ///   `ReaderMediaBottomCapsule` whose popover hosts the segmented topic scrubber + `PodcastListenCard`.
+    private func macBottomOverlay(_ issue: PodcastIssue) -> some View {
+        let segs = playerSegments(for: issue)
+        return PodcastLiveTimeScope(
+            hub: hub,
+            isActive: isActive,
+            fallbackTime: issue.positionSec,
+            scrubbingValue: scrubbingValue
+        ) { liveTime in
+            let curSeg = activeSegment(in: segs, at: liveTime)
+            let isPlayingNow = isActive && hub.isPlaying
+            let prog = totalDuration > 0 ? min(1, max(0, liveTime / totalDuration)) : 0
+            let rateStr = hub.rate.formatted(.number.precision(.fractionLength(1))) + "×"
+            let capsuleTitle = (curSeg?.title.isEmpty == false && segs.count > 1) ? (curSeg?.title ?? issue.title) : issue.title
+            let capsuleSub = "\(PodcastFormat.clock(liveTime)) / \(PodcastFormat.clock(totalDuration)) · \(rateStr)"
+
+            ZStack(alignment: .bottom) {
+                if barAway && !coverMode && !interrupting {
+                    HStack(spacing: 12) {
+                        Text(curSeg?.title ?? issue.showTitle)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        Spacer(minLength: 12)
+                        Text("\(PodcastFormat.clock(liveTime)) / \(PodcastFormat.clock(totalDuration))")
+                            .monospacedDigit()
+                            .lineLimit(1)
+                    }
+                    .font(.yy(size: 11))
+                    .foregroundStyle(currentPaper.ink2.opacity(0.8))
+                    .padding(.horizontal, 28)
+                    .padding(.bottom, 10)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+                }
+
+                VStack(spacing: 10) {
+                    if !interrupting && !shadowing && !shownSentences.isEmpty && hub.stepMode && !listenCardOpen && (!stepGuideSeen || stepGuideOpen) {
+                        MacStepGuideRibbon(
+                            paper: currentPaper,
+                            tint: tint,
+                            highlightLabel: String(localized: "原声划线")
+                        ) {
+                            stepGuideSeen = true
+                            withAnimation(YYMotion.standard) { stepGuideOpen = false }
+                        }
+                        .onHover { over in
+                            capsuleHovered = over
+                            syncCapsuleHoverState()
+                        }
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+
+                    if !barAway && !interrupting {
+                        HStack(spacing: 10) {
+                            ReaderMediaBottomCapsule(
+                                paper: currentPaper,
+                                tint: tint,
+                                isPlaying: isPlayingNow,
+                                title: capsuleTitle,
+                                subtitle: capsuleSub,
+                                progress: prog,
+                                tocHelp: String(localized: "快捷目录"),
+                                prevHelp: hub.stepMode && !shownSentences.isEmpty ? String(localized: "上一句 ↑") : String(localized: "后退 15 秒"),
+                                nextHelp: hub.stepMode && !shownSentences.isEmpty ? String(localized: "下一句 ↓") : String(localized: "前进 15 秒"),
+                                tocPopoverShown: $tocPopoverShown,
+                                popoverShown: $listenCardOpen,
+                                capsulePinned: $capsulePinned,
+                                onPrev: {
+                                    if hub.stepMode && !shownSentences.isEmpty {
+                                        hub.handleStepControl(.previous, for: issue)
+                                    } else {
+                                        hub.skip(by: -15)
+                                    }
+                                },
+                                onTogglePlay: {
+                                    if hub.stepMode && !shownSentences.isEmpty {
+                                        hub.handleStepControl(.playPause, for: issue)
+                                    } else {
+                                        hub.selectAndPlay(issue)
+                                    }
+                                },
+                                onNext: {
+                                    if hub.stepMode && !shownSentences.isEmpty {
+                                        hub.handleStepControl(.next, for: issue)
+                                    } else {
+                                        hub.skip(by: 15)
+                                    }
+                                },
+                                tocPopoverContent: {
+                                    macQuickTopicsPopover(issue, segments: segs, liveTime: liveTime)
+                                }
+                            ) {
+                                PodcastListenCard(
+                                    hub: hub,
+                                    issue: issue,
+                                    hasSentences: !shownSentences.isEmpty,
+                                    remainingMinutes: remainingMinutesAtRate(liveTime),
+                                    listenOnly: listenOnly,
+                                    coverMode: coverMode,
+                                    readHighlightStyle: readHighlightStyle,
+                                    readHighlightColor: readHighlightColor,
+                                    scrubberHeader: AnyView(macPopoverScrubberStrip(issue, segments: segs, liveTime: liveTime)),
+                                    onUpdateHighlight: { applyReadHighlight($0) },
+                                    onToggleStepMode: { on in
+                                        hub.setStepMode(on, for: issue.id)
+                                        if on && shownSentences.isEmpty {
+                                            showToast(String(localized: "已开启逐句模式 · 字幕生成就绪后自动生效"))
+                                        }
+                                    },
+                                    onToggleBlind: { toggleBlindListen() },
+                                    onToggleCover: {
+                                        withAnimation(YYMotion.standard) { coverMode.toggle() }
+                                    },
+                                    onOpenShadowing: {
+                                        listenCardOpen = false
+                                        openPodcastShadowing(issue)
+                                    }
+                                )
+                            }
+                            .onHover { over in
+                                capsuleHovered = over
+                                syncCapsuleHoverState()
+                            }
+
+                            if hub.stepMode && !shownSentences.isEmpty {
+                                podcastStepGuideOrb
+                                    .onHover { over in
+                                        capsuleHovered = over
+                                        syncCapsuleHoverState()
+                                    }
+                                    .transition(.scale(scale: 0.90).combined(with: .opacity))
+                            }
+                        }
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                }
+                .padding(.bottom, 18)
+            }
+            .animation(YYMotion.layout, value: barAway)
+            .animation(YYMotion.standard, value: hub.stepMode && !shownSentences.isEmpty)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func macPopoverScrubberStrip(_ issue: PodcastIssue, segments: [PlayerSegment], liveTime: Double) -> some View {
+        let curSeg = activeSegment(in: segments, at: liveTime)
+        let topicCount = segments.filter { !$0.isAd }.count
+        return VStack(spacing: 6) {
+            HStack(spacing: 8) {
+                if segments.count > 1, let curSeg {
+                    Menu {
+                        ForEach(segments) { seg in
+                            Button {
+                                if !isActive { hub.start(issue, from: seg.startSec) }
+                                else { hub.seek(to: seg.startSec) }
+                            } label: {
+                                let prefix = seg.isAd
+                                    ? String(localized: "[赞助]")
+                                    : (seg.topicIndex.map { String(format: "%02d", $0) } ?? "")
+                                let bookMark = seg.hasBookMention ? " · 📖" : ""
+                                let curMark = seg.id == curSeg.id ? " ✓" : ""
+                                Text("\(PodcastFormat.clock(seg.startSec))  \(prefix) \(seg.title)\(bookMark)\(curMark)")
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            if curSeg.isAd {
+                                Text("赞助")
+                                    .font(.yy(size: 10.5, weight: .medium))
+                                    .foregroundStyle(YYColor.t3)
+                            } else if let tIdx = curSeg.topicIndex, topicCount > 0 {
+                                Text(String(format: "%02d/%02d", tIdx, topicCount))
+                                    .font(.yy(size: 10.5, weight: .semibold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(YYColor.t2)
+                            }
+                            Text(curSeg.title)
+                                .font(.yy(size: 11, weight: .medium))
+                                .foregroundStyle(YYColor.t1)
+                                .lineLimit(1)
+                            Image(systemName: "chevron.down")
+                                .font(.yy(size: 8.5, weight: .semibold))
+                                .foregroundStyle(YYColor.t3)
+                        }
+                        .contentShape(.rect)
+                    }
+                    .menuStyle(.button)
+                    .buttonStyle(.plain)
+                } else {
+                    Text(issue.showTitle)
+                        .font(.yy(size: 11, weight: .medium))
+                        .foregroundStyle(YYColor.t2)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 6)
+                Text("\(PodcastFormat.clock(liveTime)) / \(PodcastFormat.clock(totalDuration))")
+                    .font(.yy(size: 10.5))
+                    .monospacedDigit()
+                    .foregroundStyle(YYColor.t3)
+            }
+
+            HStack(spacing: 8) {
+                readerTextControl("-15s", id: "pop-back") { hub.skip(by: -15) }
+                segmentedScrubber(issue, segments: segments, liveTime: liveTime)
+                readerTextControl("+15s", id: "pop-fwd") { hub.skip(by: 15) }
+            }
+        }
+        .padding(.bottom, 4)
+    }
+
+    private func macQuickTopicsPopover(_ issue: PodcastIssue, segments: [PlayerSegment], liveTime: Double) -> some View {
+        let curSegID = activeSegment(in: segments, at: liveTime)?.id
+        let rows: [QuickTocRow] = segments.enumerated().map { i, seg in
+            let isCur = seg.id == curSegID
+            let isPast = liveTime >= seg.endSec
+            let prog: Double = isCur
+                ? min(1, max(0, (liveTime - seg.startSec) / max(1, seg.endSec - seg.startSec)))
+                : (isPast ? 1.0 : 0.0)
+            let dur = max(1, seg.endSec - seg.startSec)
+            let remStr = isCur
+                ? String(localized: "剩余 \(PodcastFormat.clock(max(0, seg.endSec - liveTime)))")
+                : PodcastFormat.clock(dur)
+            let badge = seg.isAd ? String(localized: "赞助") : PodcastFormat.clock(seg.startSec)
+            let tag: String? = isCur ? String(localized: "正在听") : (isPast ? String(localized: "已听") : nil)
+            return QuickTocRow(
+                id: i,
+                number: i + 1,
+                badge: badge,
+                title: seg.title,
+                subtitle: remStr,
+                statusTag: tag,
+                progress: prog,
+                depth: 0,
+                isCurrent: isCur,
+                isPast: isPast
+            )
+        }
+        let heardCount = rows.filter { $0.isPast || $0.isCurrent }.count
+        return ReaderQuickTocPopover(
+            title: issue.showTitle,
+            unitLabel: String(localized: "节"),
+            progressSummary: String(localized: "听过 \(heardCount) / \(max(1, rows.count)) 节"),
+            locateLabel: String(localized: "听到的地方"),
+            rows: rows,
+            tint: tint,
+            onPinRight: {
+                tocPopoverShown = false
+                withAnimation(YYMotion.standard) { sidePanel = .chapters }
+            }
+        ) { row in
+            guard segments.indices.contains(row.id) else { return }
+            let seg = segments[row.id]
+            if !isActive { hub.start(issue, from: seg.startSec) }
+            else { hub.seek(to: seg.startSec) }
+            tocPopoverShown = false
+        }
+    }
+
+    private func syncCapsuleHoverState() {
+        let wantsOpen = bottomEdgeHovered || capsuleHovered || listenCardOpen || tocPopoverShown
+        if wantsOpen {
+            unpeekTask?.cancel()
+            unpeekTask = nil
+            guard !peek, enterPeekTask == nil else { return }
+            enterPeekTask = Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(90))
+                guard !Task.isCancelled else { return }
+                enterPeekTask = nil
+                if bottomEdgeHovered || capsuleHovered || listenCardOpen || tocPopoverShown {
+                    withAnimation(YYMotion.layout) { peek = true }
+                }
+            }
+        } else {
+            enterPeekTask?.cancel()
+            enterPeekTask = nil
+            guard peek, unpeekTask == nil else { return }
+            unpeekTask = Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(420))
+                guard !Task.isCancelled else { return }
+                unpeekTask = nil
+                if !bottomEdgeHovered && !capsuleHovered && !listenCardOpen && !tocPopoverShown {
+                    withAnimation(YYMotion.layout) { peek = false }
+                }
+            }
+        }
+    }
+
+    private func triggerBriefCapsulePeek(seconds: Double) {
+        guard !capsulePinned, !coverMode else { return }
+        briefPeekTask?.cancel()
+        withAnimation(YYMotion.layout) { peek = true }
+        briefPeekTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled else { return }
+            briefPeekTask = nil
+            if !bottomEdgeHovered && !capsuleHovered && !listenCardOpen && !tocPopoverShown {
+                withAnimation(YYMotion.layout) { peek = false }
+            }
+        }
+    }
+
+    private func cancelCapsuleHoverTasks() {
+        enterPeekTask?.cancel()
+        enterPeekTask = nil
+        unpeekTask?.cancel()
+        unpeekTask = nil
+        briefPeekTask?.cancel()
+        briefPeekTask = nil
+    }
+    #endif
+
+    /// Sits cleanly BELOW the transcript scroll view on iOS so zero lines of reading text are ever blocked.
     private func slimPlayerDock(_ issue: PodcastIssue) -> some View {
         let segs = playerSegments(for: issue)
         return PodcastLiveTimeScope(
@@ -2311,17 +3574,7 @@ struct PodcastReaderView: View {
             scrubbingValue: scrubbingValue
         ) { liveTime in
             #if os(macOS)
-            HStack(spacing: 10) {
-                macSlimPlayerBar(issue, segments: segs, liveTime: liveTime)
-                if hub.stepMode && !shownSentences.isEmpty {
-                    podcastStepGuideOrb
-                        .transition(.scale(scale: 0.90).combined(with: .opacity))
-                }
-            }
-            .animation(YYMotion.standard, value: hub.stepMode && !shownSentences.isEmpty)
-            .padding(.horizontal, 20)
-            .padding(.top, 4)
-            .padding(.bottom, 16)
+            EmptyView()
             #else
             phoneFloatingCard(issue, segments: segs, liveTime: liveTime)
                 .padding(.horizontal, 14)
@@ -2339,7 +3592,7 @@ struct PodcastReaderView: View {
             floatingInterruptCard(issue)
                 #if os(macOS)
                 .padding(.horizontal, 20)
-                .padding(.bottom, 68)
+                .padding(.bottom, 18)
                 #else
                 .padding(.horizontal, 14)
                 .padding(.bottom, 96)
@@ -2541,163 +3794,6 @@ struct PodcastReaderView: View {
         }
     }
 
-    /// macOS Ultra-Slim `44pt` Single-Row Stationery Player Bar:
-    /// - Shares the Podcast Homepage's exact typography & controls (`-15s · ▶ · +15s`, `1.0×`, `划线 [H]`,
-    ///   pure white porcelain `PodcastPaperPill`「插话」) inside a crisp `12pt` stationery card.
-    /// - Sits cleanly below the scroll viewport (never covers a single line of text) while keeping the full
-    ///   segmented information-density scrubber + clickable chapter index menu + hover chapter preview pill.
-    private func macSlimPlayerBar(_ issue: PodcastIssue, segments: [PlayerSegment], liveTime: Double) -> some View {
-        let isPlayingNow = isActive && hub.isPlaying
-        let curSeg = activeSegment(in: segments, at: liveTime)
-        let topicCount = segments.filter { !$0.isAd }.count
-
-        return HStack(spacing: 8) {
-            // 1. Homepage-matched typographic transport (`-15s · 28pt ▶ · +15s`)
-            HStack(spacing: 2) {
-                readerTextControl("-15s", id: "back") { hub.skip(by: -15) }
-
-                Button { hub.selectAndPlay(issue) } label: {
-                    Image(systemName: isPlayingNow ? "pause.fill" : "play.fill")
-                        .contentTransition(.symbolEffect(.replace))
-                        .animation(YYMotion.quick, value: isPlayingNow)
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(YYColor.card)
-                        .offset(x: isPlayingNow ? 0 : 1)
-                        .frame(width: 28, height: 28)
-                        .background(YYColor.t1, in: Circle())
-                        .contentShape(Circle())
-                }
-                .buttonStyle(YYPressStyle(scale: 0.94))
-                .padding(.horizontal, 2)
-                #if os(macOS)
-                .help(isPlayingNow ? String(localized: "暂停 (空格)") : String(localized: "播放 (空格)"))
-                #else
-                .help(isPlayingNow ? String(localized: "暂停") : String(localized: "播放"))
-                #endif
-
-                readerTextControl("+15s", id: "fwd") { hub.skip(by: 15) }
-            }
-            .fixedSize()
-
-            // 2. Compact Chapter Menu + Segmented Information-Density Scrubber + Time
-            HStack(spacing: 7) {
-                if segments.count > 1, let curSeg {
-                    Menu {
-                        ForEach(segments) { seg in
-                            Button {
-                                if !isActive { hub.start(issue, from: seg.startSec) }
-                                else { hub.seek(to: seg.startSec) }
-                            } label: {
-                                let prefix = seg.isAd
-                                    ? String(localized: "[赞助]")
-                                    : (seg.topicIndex.map { String(format: "%02d", $0) } ?? "")
-                                let bookMark = seg.hasBookMention ? " · 📖" : ""
-                                let curMark = seg.id == curSeg.id ? " ✓" : ""
-                                Text("\(PodcastFormat.clock(seg.startSec))  \(prefix) \(seg.title)\(bookMark)\(curMark)")
-                            }
-                        }
-                    } label: {
-                        HStack(spacing: 3) {
-                            if curSeg.isAd {
-                                Text("赞助")
-                                    .font(.yy(size: 10, weight: .medium))
-                                    .foregroundStyle(YYColor.t3)
-                            } else if let tIdx = curSeg.topicIndex, topicCount > 0 {
-                                Text(String(format: "%02d/%02d", tIdx, topicCount))
-                                    .font(.yy(size: 10.5, weight: .medium))
-                                    .monospacedDigit()
-                                    .foregroundStyle(YYColor.t2)
-                            }
-                            PodcastGlyphView(glyph: .chevronDown, size: 9, lineWidth: 1.5)
-                                .foregroundStyle(YYColor.t3)
-                        }
-                        .padding(.horizontal, 5)
-                        .frame(height: 24)
-                        .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(hoveredControl == "chapter" ? YYColor.inset.opacity(0.65) : Color.clear)
-                        )
-                        .contentShape(.rect)
-                    }
-                    .menuStyle(.button)
-                    .buttonStyle(.plain)
-                    .onHover { over in hoveredControl = over ? "chapter" : (hoveredControl == "chapter" ? nil : hoveredControl) }
-                    .help(curSeg.title)
-                    .fixedSize()
-                }
-
-                segmentedScrubber(issue, segments: segments, liveTime: liveTime)
-
-                Text(PodcastFormat.clock(liveTime))
-                    .font(.yy(size: 10.5, weight: .medium))
-                    .monospacedDigit()
-                    .foregroundStyle(YYColor.t3)
-                    .fixedSize()
-            }
-            .frame(maxWidth: .infinity)
-            .opacity(interrupting ? 0.45 : 1)
-
-            // 3. Book-Reader-matched quiet mode/listen popover trigger + `跟读` + `插话`
-            //    (`?` step guide orb is detached outside to the right, matching Book Reader 1:1.)
-            HStack(spacing: 6) {
-                listenCardTriggerButton(issue, liveTime: liveTime)
-
-                if ShadowingFeature.enabled && !shownSentences.isEmpty {
-                    PodcastPaperPill(
-                        title: shadowing ? String(localized: "跟读中") : String(localized: "跟读"),
-                        symbol: "waveform.and.mic",
-                        accent: shadowing,
-                        selected: shadowing,
-                        height: 26,
-                        horizontalPadding: 9
-                    ) {
-                        withAnimation(YYMotion.quick) {
-                            if shadowing {
-                                stopPodcastShadowingPlayback()
-                                shadowingRequest = nil
-                            } else {
-                                openPodcastShadowing(issue)
-                            }
-                        }
-                    }
-                    .help(String(localized: "跟读当前句，离线评估准确度与语速"))
-                }
-
-                PodcastPaperPill(
-                    title: interrupting ? String(localized: "插话中") : String(localized: "插话"),
-                    symbol: interrupting ? "mic.fill" : "mic",
-                    accent: true,
-                    selected: interrupting,
-                    height: 26,
-                    horizontalPadding: 10
-                ) {
-                    stopPodcastShadowingPlayback()
-                    shadowingRequest = nil
-                    if interrupting { closeInterrupt() } else { beginInterrupt() }
-                }
-                #if os(macOS)
-                .help(String(localized: "压低节目声，语音或打字插话提问 (I)"))
-                #else
-                .help(String(localized: "压低节目声，语音或打字插话提问"))
-                #endif
-            }
-            .fixedSize()
-        }
-        .padding(.horizontal, 10)
-        .frame(height: 44)
-        .frame(maxWidth: 660)
-        .background(YYColor.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(PodcastStyle.hairline(scheme), lineWidth: 0.5)
-        )
-        .shadow(
-            color: scheme == .dark ? Color.black.opacity(0.32) : Color(yy: YYRGBA(36, 32, 26, 0.06)),
-            radius: 8,
-            y: 2
-        )
-    }
-
     #if os(macOS)
     /// Detached floating `?` orb matching Book Reader's `MacReaderView.stepGuideToggleOrb` 1:1.
     private var podcastStepGuideOrb: some View {
@@ -2713,6 +3809,7 @@ struct PodcastReaderView: View {
             .clear
         }
         return Button {
+            if tocPopoverShown { tocPopoverShown = false }
             if listenCardOpen { listenCardOpen = false }
             if active {
                 stepGuideSeen = true
@@ -2876,18 +3973,15 @@ struct PodcastReaderView: View {
                         }
                     }
 
-                    PodcastPaperPill(
-                        title: interrupting ? String(localized: "插话中") : String(localized: "插话"),
-                        symbol: interrupting ? "mic.fill" : "mic",
-                        accent: true,
-                        selected: interrupting,
-                        height: 26,
-                        horizontalPadding: 9
-                    ) {
-                        stopPodcastShadowingPlayback()
-                        shadowingRequest = nil
-                        if interrupting { closeInterrupt() } else { beginInterrupt() }
+                    Button {
+                        triggerClipMoment()
+                    } label: {
+                        PodcastGlyphView(glyph: clipFlash ? .bookmarkFilled : .bookmark, size: 13.5, lineWidth: 1.45)
+                            .foregroundStyle(clipFlash ? tint.accent : YYColor.t2)
+                            .frame(width: 28, height: 28)
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text("原声划线"))
                 }
             }
             .padding(.horizontal, 12)
@@ -3113,7 +4207,7 @@ struct PodcastReaderView: View {
                 hub.pause()
             }
             if await hub.markCurrentMoment() != nil {
-                if !drawerOpen { hasNewClipDot = true }
+                hasNewClipDot = true
                 clipFlashTask?.cancel()
                 clipFlash = true
                 #if os(macOS)
@@ -3197,391 +4291,6 @@ struct PodcastReaderView: View {
     }
 }
 
-/// Shared mutable cache of rendered vocabulary run bounding boxes inside each sentence's `Text` view.
-private final class PodcastWordRectStore: @unchecked Sendable {
-    var rects: [String: CGRect] = [:]
-    /// Per-line bounding boxes for wrapped multi-word phrases (populated on macOS 14 / iOS 17 via CoreText).
-    var segments: [String: [CGRect]] = [:]
-
-    func hitRects(for key: String) -> [CGRect] {
-        if let segs = segments[key], !segs.isEmpty {
-            return segs
-        }
-        if let rect = rects[key] {
-            return [rect]
-        }
-        return []
-    }
-}
-
-/// Computes local SwiftUI bounding boxes for matched vocabulary spans via CoreText on macOS 14 / iOS 17
-/// where `TextRenderer` is unavailable, so both tap lookup and hover highlighting stay functional.
-private struct PodcastLegacyWordLayoutModifier: ViewModifier {
-    let text: String
-    let isLatin: Bool
-    let fontSize: CGFloat
-    let lineSpacing: CGFloat
-    let spans: [(key: String, range: NSRange)]
-    let store: PodcastWordRectStore
-    @State private var measuredSize: CGSize = .zero
-
-    private var layoutKey: String {
-        "\(text)|\(isLatin)|\(fontSize)|\(spans.map { "\($0.key):\($0.range.location),\($0.range.length)" }.joined(separator: ";"))"
-    }
-
-    func body(content: Content) -> some View {
-        content
-            .onGeometryChange(for: CGSize.self) { $0.size } action: { newSize in
-                measuredSize = newSize
-                recompute(for: newSize)
-            }
-            .onChange(of: layoutKey) { _, _ in
-                if measuredSize.width > 1 {
-                    recompute(for: measuredSize)
-                }
-            }
-    }
-
-    private func recompute(for size: CGSize) {
-        guard !spans.isEmpty, size.width > 1 else { return }
-        let font = Self.makeCTFont(isLatin: isLatin, size: fontSize)
-        var spacing = lineSpacing
-        var alignment: CTTextAlignment = .left
-        var lineBreak: CTLineBreakMode = .byWordWrapping
-        let paraStyle: CTParagraphStyle = withUnsafePointer(to: &spacing) { spPtr in
-            withUnsafePointer(to: &alignment) { alignPtr in
-                withUnsafePointer(to: &lineBreak) { breakPtr in
-                    let settings = [
-                        CTParagraphStyleSetting(spec: .lineSpacingAdjustment, valueSize: MemoryLayout<CGFloat>.size, value: spPtr),
-                        CTParagraphStyleSetting(spec: .alignment, valueSize: MemoryLayout<CTTextAlignment>.size, value: alignPtr),
-                        CTParagraphStyleSetting(spec: .lineBreakMode, valueSize: MemoryLayout<CTLineBreakMode>.size, value: breakPtr),
-                    ]
-                    return CTParagraphStyleCreate(settings, settings.count)
-                }
-            }
-        }
-        let attrString = NSAttributedString(
-            string: text,
-            attributes: [
-                NSAttributedString.Key(kCTFontAttributeName as String): font,
-                NSAttributedString.Key(kCTParagraphStyleAttributeName as String): paraStyle,
-            ]
-        )
-        let framesetter = CTFramesetterCreateWithAttributedString(attrString as CFAttributedString)
-        let fullRange = CFRange(location: 0, length: attrString.length)
-        let suggested = CTFramesetterSuggestFrameSizeWithConstraints(
-            framesetter,
-            fullRange,
-            nil,
-            CGSize(width: size.width, height: .greatestFiniteMagnitude),
-            nil
-        )
-        let frameHeight = max(suggested.height, size.height, 1)
-        let path = CGPath(rect: CGRect(x: 0, y: 0, width: size.width, height: frameHeight), transform: nil)
-        let frame = CTFramesetterCreateFrame(framesetter, fullRange, path, nil)
-        guard let lines = CTFrameGetLines(frame) as? [CTLine], !lines.isEmpty else { return }
-        var origins = [CGPoint](repeating: .zero, count: lines.count)
-        CTFrameGetLineOrigins(frame, CFRange(location: 0, length: 0), &origins)
-
-        for span in spans {
-            let matchStart = span.range.location
-            let matchEnd = span.range.location + span.range.length
-            var rects: [CGRect] = []
-            for (i, line) in lines.enumerated() {
-                let lineRange = CTLineGetStringRange(line)
-                let lineStart = lineRange.location
-                let lineEnd = lineRange.location + lineRange.length
-                let segStart = max(matchStart, lineStart)
-                let segEnd = min(matchEnd, lineEnd)
-                guard segStart < segEnd else { continue }
-                var ascent: CGFloat = 0
-                var descent: CGFloat = 0
-                var leading: CGFloat = 0
-                CTLineGetTypographicBounds(line, &ascent, &descent, &leading)
-                let x1 = CTLineGetOffsetForStringIndex(line, segStart, nil)
-                let x2 = CTLineGetOffsetForStringIndex(line, segEnd, nil)
-                let minX = origins[i].x + min(x1, x2)
-                let maxX = origins[i].x + max(x1, x2)
-                let topY = frameHeight - origins[i].y - ascent
-                let height = max(1, ascent + descent)
-                rects.append(CGRect(x: minX, y: topY, width: max(1, maxX - minX), height: height))
-            }
-            if let first = rects.first {
-                store.segments[span.key] = rects
-                store.rects[span.key] = first
-            }
-        }
-    }
-
-    private static func makeCTFont(isLatin: Bool, size: CGFloat) -> CTFont {
-        if isLatin {
-            #if os(macOS)
-            if let f = NSFont(name: "Georgia", size: size) { return f as CTFont }
-            #else
-            if let f = UIFont(name: "Georgia", size: size) { return f as CTFont }
-            #endif
-        } else {
-            #if os(macOS)
-            if let f = NSFont(name: "STSongti-SC-Regular", size: size) ?? NSFont(name: "Songti SC", size: size) {
-                return f as CTFont
-            }
-            #else
-            if let f = UIFont(name: "STSongti-SC-Regular", size: size) ?? UIFont(name: "Songti SC", size: size) {
-                return f as CTFont
-            }
-            #endif
-        }
-        let desc = CTFontDescriptorCreateWithAttributes([kCTFontSizeAttribute: size] as CFDictionary)
-        return CTFontCreateWithFontDescriptor(desc, size, nil)
-    }
-}
-
-/// Custom `TextAttribute` marking inline vocabulary words for `1.6pt` dotted accent underlining (`.vocab-w`).
-@available(macOS 15.0, iOS 18.0, *)
-private struct PodcastDottedWordAttribute: TextAttribute, Hashable {
-    let key: String
-    let isHighlighted: Bool
-    let store: PodcastWordRectStore
-
-    static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.key == rhs.key && lhs.isHighlighted == rhs.isHighlighted && lhs.store === rhs.store
-    }
-
-    func hash(into hasher: inout Hasher) {
-        hasher.combine(key)
-        hasher.combine(isHighlighted)
-        hasher.combine(ObjectIdentifier(store))
-    }
-}
-
-/// Marker `TextAttribute` rendering the Reader's 5 unified `ReadHighlightStyle` visuals
-/// (`fill` / `sweep` / `focus` / `line`; `text` is pure foreground color) per spoken word.
-@available(macOS 15.0, iOS 18.0, *)
-private struct PodcastReadHighlightAttribute: TextAttribute, Hashable {
-    enum Kind: Hashable {
-        case fillWash
-        case sweepTail
-        case sweepHead
-        case underline
-    }
-    let kind: Kind
-}
-
-/// Custom `TextRenderer` that records the exact typographic bounding box of each vocabulary word,
-/// draws the Reader-unified read-aloud highlight (`fill` / `sweep` / `focus` / `line`) on spoken words,
-/// and strokes a `1.6pt` dotted accent line directly beneath vocabulary words.
-@available(macOS 15.0, iOS 18.0, *)
-private struct PodcastDottedTextRenderer: TextRenderer {
-    let dotColor: Color
-    var readHighlightInk: Color = .clear
-    var readHighlightFill: Color = .clear
-
-    func draw(layout: Text.Layout, in context: inout GraphicsContext) {
-        for line in layout {
-            for run in line {
-                let rect = run.typographicBounds.rect
-                if let hl = run[PodcastReadHighlightAttribute.self] {
-                    switch hl.kind {
-                    case .fillWash:
-                        let bgRect = rect.insetBy(dx: -1.5, dy: -1)
-                        context.fill(
-                            RoundedRectangle(cornerRadius: 4, style: .continuous).path(in: bgRect),
-                            with: .color(readHighlightFill)
-                        )
-                    case .sweepTail:
-                        let bgRect = rect.insetBy(dx: -1.5, dy: -1)
-                        context.fill(
-                            RoundedRectangle(cornerRadius: 4, style: .continuous).path(in: bgRect),
-                            with: .color(readHighlightFill.opacity(0.65))
-                        )
-                    case .sweepHead:
-                        let bgRect = rect.insetBy(dx: -2, dy: -1.5)
-                        context.fill(
-                            RoundedRectangle(cornerRadius: 4, style: .continuous).path(in: bgRect),
-                            with: .color(readHighlightFill)
-                        )
-                    case .underline:
-                        var path = Path()
-                        let y = rect.maxY + 1.5
-                        path.move(to: CGPoint(x: rect.minX, y: y))
-                        path.addLine(to: CGPoint(x: rect.maxX, y: y))
-                        context.stroke(
-                            path,
-                            with: .color(readHighlightInk),
-                            style: StrokeStyle(lineWidth: 2.0, lineCap: .round)
-                        )
-                    }
-                }
-                if let attr = run[PodcastDottedWordAttribute.self] {
-                    attr.store.rects[attr.key] = rect
-                    if attr.isHighlighted {
-                        let bgRect = rect.insetBy(dx: -3, dy: -1)
-                        context.fill(
-                            RoundedRectangle(cornerRadius: 4, style: .continuous).path(in: bgRect),
-                            with: .color(dotColor.opacity(0.12))
-                        )
-                    }
-                    context.draw(run)
-                    var path = Path()
-                    let y = rect.maxY + 1.5
-                    path.move(to: CGPoint(x: rect.minX, y: y))
-                    path.addLine(to: CGPoint(x: rect.maxX, y: y))
-                    context.stroke(
-                        path,
-                        with: .color(dotColor),
-                        style: StrokeStyle(lineWidth: 1.6, lineCap: .round, dash: [0.5, 3.6])
-                    )
-                } else {
-                    context.draw(run)
-                }
-            }
-        }
-    }
-}
-
-/// Maps a local tap point inside a transcript `Text` view to its UTF-16 code-unit offset via CoreText,
-/// computed lazily only on tap so scrolling incurs zero overhead.
-private enum PodcastTextHitTest {
-    static func utf16Offset(
-        at point: CGPoint,
-        in text: String,
-        width: CGFloat,
-        isLatin: Bool,
-        fontSize: CGFloat,
-        lineSpacing: CGFloat
-    ) -> Int? {
-        guard !text.isEmpty, width > 1 else { return nil }
-        let font = makeCTFont(isLatin: isLatin, size: fontSize)
-        var spacing = lineSpacing
-        var alignment: CTTextAlignment = .left
-        var lineBreak: CTLineBreakMode = .byWordWrapping
-        let paraStyle: CTParagraphStyle = withUnsafePointer(to: &spacing) { spPtr in
-            withUnsafePointer(to: &alignment) { alignPtr in
-                withUnsafePointer(to: &lineBreak) { breakPtr in
-                    let settings = [
-                        CTParagraphStyleSetting(spec: .lineSpacingAdjustment, valueSize: MemoryLayout<CGFloat>.size, value: spPtr),
-                        CTParagraphStyleSetting(spec: .alignment, valueSize: MemoryLayout<CTTextAlignment>.size, value: alignPtr),
-                        CTParagraphStyleSetting(spec: .lineBreakMode, valueSize: MemoryLayout<CTLineBreakMode>.size, value: breakPtr),
-                    ]
-                    return CTParagraphStyleCreate(settings, settings.count)
-                }
-            }
-        }
-        let attr = NSAttributedString(
-            string: text,
-            attributes: [
-                NSAttributedString.Key(kCTFontAttributeName as String): font,
-                NSAttributedString.Key(kCTParagraphStyleAttributeName as String): paraStyle,
-            ]
-        )
-        let framesetter = CTFramesetterCreateWithAttributedString(attr as CFAttributedString)
-        let fullRange = CFRange(location: 0, length: attr.length)
-        let suggested = CTFramesetterSuggestFrameSizeWithConstraints(
-            framesetter,
-            fullRange,
-            nil,
-            CGSize(width: width, height: .greatestFiniteMagnitude),
-            nil
-        )
-        let frameHeight = max(suggested.height, 1)
-        let path = CGPath(rect: CGRect(x: 0, y: 0, width: width, height: frameHeight), transform: nil)
-        let frame = CTFramesetterCreateFrame(framesetter, fullRange, path, nil)
-        guard let lines = CTFrameGetLines(frame) as? [CTLine], !lines.isEmpty else { return nil }
-        var origins = [CGPoint](repeating: .zero, count: lines.count)
-        CTFrameGetLineOrigins(frame, CFRange(location: 0, length: 0), &origins)
-
-        // Pick the line closest vertically to `point.y` (top-down SwiftUI coordinates).
-        var bestLineIdx = 0
-        var bestDist = CGFloat.greatestFiniteMagnitude
-        for (i, line) in lines.enumerated() {
-            var ascent: CGFloat = 0
-            var descent: CGFloat = 0
-            var leading: CGFloat = 0
-            CTLineGetTypographicBounds(line, &ascent, &descent, &leading)
-            let topY = frameHeight - origins[i].y - ascent
-            let bottomY = frameHeight - origins[i].y + descent
-            let dist: CGFloat = if point.y < topY {
-                topY - point.y
-            } else if point.y > bottomY {
-                point.y - bottomY
-            } else {
-                0
-            }
-            if dist < bestDist {
-                bestDist = dist
-                bestLineIdx = i
-            }
-        }
-        let line = lines[bestLineIdx]
-        let localX = point.x - origins[bestLineIdx].x
-        let idx = CTLineGetStringIndexForPosition(line, CGPoint(x: max(0, localX), y: 0))
-        guard idx != kCFNotFound else { return nil }
-        return max(0, min(attr.length - 1, idx))
-    }
-
-    private static func makeCTFont(isLatin: Bool, size: CGFloat) -> CTFont {
-        if isLatin {
-            #if os(macOS)
-            if let f = NSFont(name: "Georgia", size: size) { return f as CTFont }
-            #else
-            if let f = UIFont(name: "Georgia", size: size) { return f as CTFont }
-            #endif
-        } else {
-            #if os(macOS)
-            if let f = NSFont(name: "STSongti-SC-Regular", size: size) ?? NSFont(name: "Songti SC", size: size) {
-                return f as CTFont
-            }
-            #else
-            if let f = UIFont(name: "STSongti-SC-Regular", size: size) ?? UIFont(name: "Songti SC", size: size) {
-                return f as CTFont
-            }
-            #endif
-        }
-        let desc = CTFontDescriptorCreateWithAttributes([kCTFontSizeAttribute: size] as CFDictionary)
-        return CTFontCreateWithFontDescriptor(desc, size, nil)
-    }
-}
-
-/// Isolates 16Hz `hub.currentTime` observation exclusively to the ONE currently active sentence so
-/// word-by-word highlight glides smoothly while hundreds of inactive rows perform zero work.
-private struct PodcastActiveWordClock<Content: View>: View {
-    let hub: PodcastHub
-    let isActiveIssue: Bool
-    let fallbackTime: Double
-    let scrubbingValue: Double?
-    let words: [SubtitleWord]
-    let sentenceT0: Double
-    @ViewBuilder let content: (Int?) -> Content
-
-    var body: some View {
-        let t = scrubbingValue ?? (isActiveIssue ? hub.currentTime : fallbackTime)
-        let idx = Self.activeWordIndex(in: words, at: t, sentenceT0: sentenceT0)
-        content(idx)
-    }
-
-    static func activeWordIndex(in words: [SubtitleWord], at time: Double, sentenceT0: Double) -> Int? {
-        guard !words.isEmpty else { return nil }
-        if time < max(0, sentenceT0 - 0.05) { return -1 }
-        var chosen = 0
-        for (i, w) in words.enumerated() {
-            if time >= w.t0 - 0.02 {
-                chosen = i
-            } else {
-                break
-            }
-        }
-        if let last = words.last, time > last.t1 + 0.08 {
-            return words.count
-        }
-        return chosen
-    }
-}
-
-/// Non-observable storage for per-sentence frames so scroll geometry updates never re-render `PodcastReaderView.body`.
-private final class PodcastSentenceFrameBox {
-    var frames: [String: CGRect] = [:]
-}
-
 /// Isolates 4Hz `hub.currentTime` observation exclusively to the bottom player dock so the
 /// multi-hundred-sentence transcript view is never invalidated on sub-second audio progress ticks.
 private struct PodcastLiveTimeScope<Content: View>: View {
@@ -3626,11 +4335,14 @@ private struct PodcastListenCard: View {
     let hasSentences: Bool
     let remainingMinutes: Int
     let listenOnly: Bool
+    var coverMode: Bool = false
     let readHighlightStyle: ReadHighlightStyle
     let readHighlightColor: String?
+    var scrubberHeader: AnyView? = nil
     let onUpdateHighlight: ((inout ReaderSettings) -> Void) -> Void
     let onToggleStepMode: (Bool) -> Void
     let onToggleBlind: () -> Void
+    var onToggleCover: (() -> Void)? = nil
     let onOpenShadowing: () -> Void
 
     @Environment(\.colorScheme) private var scheme
@@ -3730,6 +4442,11 @@ private struct PodcastListenCard: View {
             }
             .padding(.horizontal, 2)
             #endif
+
+            if let scrubberHeader {
+                scrubberHeader
+                Rectangle().fill(YYColor.line).frame(height: 0.5)
+            }
 
             speedSection
 
@@ -3877,6 +4594,39 @@ private struct PodcastListenCard: View {
             .help(String(localized: "隐藏正文，悬停或点击句子可查看原文"))
             #else
             .help(String(localized: "隐藏正文，轻点句子可查看原文"))
+            #endif
+
+            if let onToggleCover {
+                modeTile(
+                    icon: "headphones",
+                    title: String(localized: "纯听封面"),
+                    detail: coverMode ? String(localized: "已开启") : String(localized: "只听封面"),
+                    on: coverMode
+                ) {
+                    onToggleCover()
+                }
+                .help(String(localized: "切换至纯听封面模式"))
+            }
+
+            #if os(macOS)
+            modeTile(
+                icon: "captions.bubble",
+                title: String(localized: "桌面书词"),
+                detail: CaptionEngine.shared.shouldDisplayOverlay ? CaptionEngine.shared.settings.style.displayName : String(localized: "关"),
+                on: CaptionEngine.shared.shouldDisplayOverlay
+            ) {
+                CaptionEngine.shared.toggleEnabledFromUI()
+            }
+            .help(String(localized: "开启或关闭桌面悬浮书词 (⌥⇧D)"))
+            #elseif os(iOS)
+            modeTile(
+                icon: "pip",
+                title: String(localized: "悬浮书词"),
+                detail: IOSCaptionPiPController.shared.isPiPActive ? String(localized: "画中画开") : CaptionEngine.shared.settings.style.displayName,
+                on: IOSCaptionPiPController.shared.isPiPActive
+            ) {
+                IOSCaptionPiPController.shared.togglePiP()
+            }
             #endif
 
             if ShadowingFeature.enabled {
@@ -4062,3 +4812,46 @@ private struct PodcastReaderKeyMonitor: NSViewRepresentable {
     }
 }
 #endif
+
+private struct StoredPodcastMark: Codable {
+    let id: String
+    let startSentence: UInt32
+    let startOffset: UInt32
+    let endSentence: UInt32
+    let endOffset: UInt32
+    let text: String
+    let styleCSS: String
+    let note: String?
+    let startSec: Double?
+    let endSec: Double?
+    let createdAt: Int64
+
+    init(_ m: MediaReaderMark) {
+        id = m.id
+        startSentence = m.start.sentence
+        startOffset = m.start.offset
+        endSentence = m.end.sentence
+        endOffset = m.end.offset
+        text = m.text
+        styleCSS = m.style.css
+        note = m.note
+        startSec = m.startSec
+        endSec = m.endSec
+        createdAt = m.createdAt
+    }
+
+    var asMediaMark: MediaReaderMark {
+        MediaReaderMark(
+            id: id,
+            section: 0,
+            start: TextPoint(sentence: startSentence, offset: startOffset),
+            end: TextPoint(sentence: endSentence, offset: endOffset),
+            text: text,
+            style: MarkStyle(css: styleCSS) ?? .yellow,
+            note: note,
+            startSec: startSec,
+            endSec: endSec,
+            createdAt: createdAt
+        )
+    }
+}

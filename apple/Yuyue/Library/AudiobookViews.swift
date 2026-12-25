@@ -331,20 +331,135 @@ private struct AudiobookPair: View {
 }
 
 /// 换一本电子书: the shelf's books, the chosen one ticked.
+/// On macOS, renders as a compact desktop popover (auto-sized to the actual book count) instead of a tall phone modal.
 struct AudiobookBookPicker: View {
     let library: Library
     let chosen: String?
+    var popover: Bool = false
     let pick: (BookSummary) -> Void
     @State private var query = ""
+    @State private var hoveredID: String?
     @Environment(\.dismiss) private var dismiss
 
+    private var allEbooks: [BookSummary] {
+        library.books.filter { $0.available && $0.format != .pdf && $0.format != .audio && $0.format != .podcast }
+    }
+
     private var books: [BookSummary] {
-        let all = library.books.filter { $0.available && $0.format != .pdf && $0.format != .audio && $0.format != .podcast }
         let q = query.trimmingCharacters(in: .whitespaces)
-        return q.isEmpty ? all : all.filter { $0.title.localizedCaseInsensitiveContains(q) || $0.authors.contains { $0.localizedCaseInsensitiveContains(q) } }
+        return q.isEmpty ? allEbooks : allEbooks.filter { $0.title.localizedCaseInsensitiveContains(q) || $0.authors.contains { $0.localizedCaseInsensitiveContains(q) } }
     }
 
     var body: some View {
+        #if os(macOS)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("换用电子书原文")
+                        .font(.yy(size: 13, weight: .semibold))
+                        .foregroundStyle(YYColor.t1)
+                    Text("对齐当前集后即切换无错字原书正文")
+                        .font(.yy(size: 10.5))
+                        .foregroundStyle(YYColor.t3)
+                }
+                Spacer()
+                if !popover {
+                    Button { dismiss() } label: {
+                        Image(systemName: "xmark")
+                            .font(.yy(size: 10.5, weight: .semibold))
+                            .foregroundStyle(YYColor.t2)
+                            .frame(width: 24, height: 24)
+                            .background(YYColor.inset, in: .circle)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 12)
+            .padding(.bottom, 10)
+
+            if allEbooks.count > 4 {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.yy(size: 11.5))
+                        .foregroundStyle(YYColor.t3)
+                    TextField("搜索书名或作者", text: $query)
+                        .textFieldStyle(.plain)
+                        .font(.yy(size: 12))
+                }
+                .padding(.horizontal, 9)
+                .frame(height: 30)
+                .background(YYColor.inset, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .padding(.horizontal, 12)
+                .padding(.bottom, 8)
+            }
+
+            Rectangle().fill(YYColor.line).frame(height: 0.5)
+
+            if books.isEmpty {
+                Text(allEbooks.isEmpty ? String(localized: "书架上还没有可配对的电子书") : String(localized: "没有找到匹配的电子书"))
+                    .font(.yy(size: 12))
+                    .foregroundStyle(YYColor.t3)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 24)
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        ForEach(books, id: \.id) { book in
+                            let isHov = hoveredID == book.id
+                            Button {
+                                pick(book)
+                                dismiss()
+                            } label: {
+                                HStack(spacing: 10) {
+                                    BookCover(book: book)
+                                        .frame(width: 26, height: 36)
+                                        .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(book.title)
+                                            .font(.yy(size: 12.5, weight: .medium))
+                                            .foregroundStyle(YYColor.t1)
+                                        if !book.authors.isEmpty {
+                                            Text(book.authors.joined(separator: String(localized: "、")))
+                                                .font(.yy(size: 10.5))
+                                                .foregroundStyle(YYColor.t3)
+                                        }
+                                    }
+                                    .lineLimit(1)
+                                    Spacer(minLength: 8)
+                                    if book.id == chosen {
+                                        Image(systemName: "checkmark")
+                                            .font(.yy(size: 11.5, weight: .semibold))
+                                            .foregroundStyle(YYTint.standard.accent)
+                                    } else if isHov {
+                                        Text("选择")
+                                            .font(.yy(size: 11, weight: .medium))
+                                            .foregroundStyle(YYTint.standard.accent)
+                                    }
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .background(
+                                    isHov ? YYColor.inset.opacity(0.75) : .clear,
+                                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                )
+                                .contentShape(.rect)
+                            }
+                            .buttonStyle(.plain)
+                            .onHover { over in
+                                hoveredID = over ? book.id : (hoveredID == book.id ? nil : hoveredID)
+                            }
+                        }
+                    }
+                    .padding(6)
+                }
+                .scrollIndicators(.never)
+                .frame(maxHeight: min(290, CGFloat(books.count) * 54 + 14))
+            }
+        }
+        .frame(width: 300)
+        .background(popover ? Color.clear : YYColor.card)
+        #else
         VStack(alignment: .leading, spacing: YYUI.s(12)) {
             YYSheetHeader(title: String(localized: "选一本电子书"), subtitle: String(localized: "听的时候书页跟着走")) { dismiss() }
             HStack(spacing: YYUI.s(6)) {
@@ -388,9 +503,6 @@ struct AudiobookBookPicker: View {
         .padding(.horizontal, YYUI.s(14))
         .padding(.top, YYUI.sheetGrabberTop)
         .background(YYColor.bg)
-        #if os(macOS)
-        .frame(width: 360, height: 460)
-        #else
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
         .presentationBackground(YYColor.bg)

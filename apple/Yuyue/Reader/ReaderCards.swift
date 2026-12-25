@@ -134,12 +134,38 @@ struct Above: ViewModifier {
 
 // MARK: - The card over selected text
 
+/// Shared host contract so E-book (`ReaderModel`), Audiobook, and Podcast (`MediaReaderController`)
+/// all render the exact same `SelectionCard` with zero UI duplication.
+@MainActor
+protocol SelectionCardHost: AnyObject {
+    var core: YuyueCore { get }
+    var selection: TextSelection? { get set }
+    var lastStyle: MarkStyle { get }
+    var overlappingSelectionMark: Mark? { get }
+    var hasSpeakerContext: Bool { get }
+    var canPin: Bool { get }
+    @discardableResult func mark(_ style: MarkStyle?, note: String?) -> Mark?
+    func setStyle(_ style: MarkStyle, of mark: Mark)
+    func deleteMark(_ mark: Mark)
+    func dismissCards()
+    func copySelection()
+    func copyText(_ text: String)
+    func copyQuoteAndNote(_ mark: Mark)
+    func readFromSelection()
+    func pickSpeakerFromMenu()
+    func pinHere(section: UInt32, sentence: Int)
+}
+
+extension ReaderModel: SelectionCardHost {
+    var hasSpeakerContext: Bool { contextLine != nil }
+}
+
 /// 选中文字: the highlight colours (1–3) with the last one used ringed, the line styles, then
 /// a compact 5-action primary row + spring-expanding `⌄` drawer for secondary actions (including
 /// 着色 / 复制 / 分享 / 谁说的 / 对准). Over a highlight already made, it changes its colour or
 /// takes it off.
 struct SelectionCard: View {
-    let model: ReaderModel
+    let model: any SelectionCardHost
     /// The highlight clicked, or nil for a fresh selection.
     let current: Mark?
     let thought: () -> Void
@@ -231,7 +257,7 @@ struct SelectionCard: View {
         if let shadow {
             items.append(.standard(id: "shadow", title: String(localized: "跟读"), symbol: "waveform.and.mic", accent: false, run: shadow))
         }
-        if Self.touch, current == nil, model.contextLine != nil {
+        if Self.touch, current == nil, model.hasSpeakerContext {
             items.append(.standard(id: "who", title: String(localized: "说话人"), symbol: "person.crop.circle", accent: false, run: { model.pickSpeakerFromMenu() }))
         }
         if current == nil, let sel = model.selection, model.canPin {
@@ -521,7 +547,7 @@ struct SelectionCard: View {
                 model.dismissCards()
             }
         } else {
-            model.mark(style)
+            _ = model.mark(style, note: nil)
         }
     }
 

@@ -33,6 +33,7 @@ interface TextRun {
 let active: number | null = null;
 let activeEls: HTMLElement[] = [];
 let activeBubbles: Element[] = [];
+let activeMediaBlocks: Element[] = [];
 let bars: Bar[] = [];
 let inkLayer: HTMLElement | null = null;
 let total = 0;
@@ -279,6 +280,8 @@ function teardown(keepReading = false): void {
   activeEls = [];
   for (const bq of activeBubbles) bq.classList.remove('yy-bq-active');
   activeBubbles = [];
+  for (const mb of activeMediaBlocks) mb.classList.remove('yy-media-active-block');
+  activeMediaBlocks = [];
   events = [];
   pending = false;
 }
@@ -564,6 +567,11 @@ function build(s: number, dur: number, e: number, play: boolean, list: number[] 
     if (bq && activeBubbles.indexOf(bq) < 0) {
       bq.classList.add('yy-bq-active');
       activeBubbles.push(bq);
+    }
+    const mb = el.closest('.yy-media-block');
+    if (mb && activeMediaBlocks.indexOf(mb) < 0) {
+      mb.classList.add('yy-media-active-block');
+      activeMediaBlocks.push(mb);
     }
     if (pend && !full) el.classList.add('yy-ink-pending');
     if ((full || !hasHighlightApi) && (currentStyle === 'line' || currentStyle === 'text')) {

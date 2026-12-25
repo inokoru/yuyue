@@ -5,7 +5,8 @@ import YuyueCore
 /// 书伴 on the phone: the same talk as the Mac's panel, in a sheet over the
 /// page. Half height to keep the page in sight; a 出处 tag turns the page underneath.
 struct PhoneCompanion: View {
-    @Bindable var model: ReaderModel
+    let model: any CompanionHost
+    var onClose: (() -> Void)? = nil
     @State private var draft = ""
     @State private var contextBookIDs: [String] = []
     @State private var shelfBooks: [BookSummary] = []
@@ -57,7 +58,7 @@ struct PhoneCompanion: View {
 
     private var allReadableBooks: [BookSummary] {
         let base = shelfBooks.isEmpty ? (model.library?.books ?? []) : shelfBooks
-        if let current = model.detail?.summary, !base.contains(where: { $0.id == current.id }) {
+        if let current = model.companionSummary, !base.contains(where: { $0.id == current.id }) {
             return [current] + base
         }
         return base
@@ -67,7 +68,7 @@ struct PhoneCompanion: View {
         let lookup = Dictionary(uniqueKeysWithValues: allReadableBooks.map { ($0.id, $0) })
         return contextBookIDs.compactMap { id -> BookSummary? in
             if let hit = lookup[id] { return hit }
-            if id == model.bookID { return model.detail?.summary }
+            if id == model.bookID { return model.companionSummary }
             return nil
         }
     }
@@ -200,7 +201,10 @@ struct PhoneCompanion: View {
                     if pickingThought {
                         Button("取消") { exitPicking() }
                     } else {
-                        Button("完成") { model.panel = nil }
+                        Button("完成") {
+                            if let onClose { onClose() }
+                            else if let rm = model as? ReaderModel { rm.panel = nil }
+                        }
                     }
                 }
             }
@@ -262,7 +266,7 @@ struct PhoneCompanion: View {
         }
         .onDisappear {
             undoDismissTask?.cancel()
-            model.pager.setSource(nil)
+            model.clearCompanionSourceHighlight()
         }
     }
 

@@ -5,7 +5,7 @@ import SwiftUI
 /// 点词: under the word, its headword and sound, the short meaning, the
 /// phrase it was met in, then 系统词典 · 本书出现 N 次, 更多释义 and 加入生词本.
 struct WordCard: View {
-    let model: ReaderModel
+    let model: any WordCardHost
     let lookup: WordLookup
     let readerHeight: CGFloat
     /// 完整释义 of an MDict entry, open under the short meaning.
@@ -145,7 +145,7 @@ struct WordCard: View {
 
 /// 双击一句: the sentence and its translation, under where it was clicked.
 struct SentenceCard: View {
-    let model: ReaderModel
+    var model: (any WordCardHost)? = nil
     let item: SentenceTranslation
 
     var body: some View {

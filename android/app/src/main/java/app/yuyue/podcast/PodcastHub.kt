@@ -383,7 +383,7 @@ class PodcastHub(
         private set
     var duration by mutableDoubleStateOf(0.0)
         private set
-    var rate by mutableFloatStateOf(Prefs.float(PREF_RATE, 1f).coerceIn(0.75f, 3.0f))
+    var rate by mutableFloatStateOf(Prefs.float(PREF_RATE, 1f).coerceIn(0.8f, 3.0f))
         private set
 
     /// Unified sentence-step mode matching Book Reader (`逐句模式 · 每句停下`), persisted across launches.
@@ -1191,7 +1191,7 @@ class PodcastHub(
     }
 
     fun setPlaybackRate(newRate: Float) {
-        val r = newRate.coerceIn(0.75f, 3.0f)
+        val r = newRate.coerceIn(0.8f, 3.0f)
         rate = r
         Prefs.set(PREF_RATE, r)
         exo?.playbackParameters = PlaybackParameters(r)
@@ -1651,6 +1651,16 @@ class PodcastHub(
         val window = resolveClipWindow(list, pos, dur)
         val quote = window.quoteText.ifBlank {
             cur.summary.takeIf { it.isNotBlank() }?.take(90) ?: cur.title
+        }
+
+        // Deduplicate: pressing clip repeatedly at the same moment/sentence returns the existing clip
+        // instead of creating identical duplicate entries.
+        val existing = clips.firstOrNull {
+            it.issueId == cur.id && kotlin.math.abs(it.t0 - window.t0) < 1.5 && it.quoteText == quote
+        }
+        if (existing != null) {
+            lastNotice = t("这段原声已在书摘中")
+            return existing
         }
 
         val relPath = cur.localAudioPath?.takeIf { File(it).isFile }?.let { localPath ->

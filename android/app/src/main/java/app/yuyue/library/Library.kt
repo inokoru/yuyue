@@ -735,14 +735,13 @@ class Library(private val context: Context) {
                 importing--
             }
             if (pending != null) {
-                // Several brought in at once: one sheet after another.
-                while (pendingRecording != null) delay(200)
-                pendingRecording = pending
+                // Import straight onto the shelf just like EPUB/PDF/TXT — no blocking confirmation modal.
+                // Title, author, cover, chapter names, and e-book pairing remain editable anytime after import.
+                finishRecording(pending)
             }
         }
         for (pending in zippedRecordings) {
-            while (pendingRecording != null) delay(200)
-            pendingRecording = pending
+            finishRecording(pending)
         }
         if (recordingFailures.isNotEmpty()) {
             val messages = (listOfNotNull(alert) + recordingFailures).joinToString("\n")

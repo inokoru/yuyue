@@ -720,6 +720,13 @@ const api = {
       bootRetry?.();
       return;
     }
+    if (content.getAttribute('data-yy-dirty') === '1') {
+      content.removeAttribute('data-yy-dirty');
+      classify(content);
+      L.reindex();
+      lastAnchor = null;
+      redrawHighlights();
+    }
     relayout(anchorNow(), true);
   },
 };

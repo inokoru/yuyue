@@ -2506,6 +2506,10 @@ html[data-yy-writing="vertical"] #yy-content .yy-t {
 html[data-yy-writing="vertical"] #yy-content .yy-t.yy-t-m {
   margin-left: 0 !important;
 }
+html[data-yy-writing="vertical"][data-yy-hide-meta="1"] #yy-content .yy-t.yy-t-m {
+  margin-left: calc(var(--yy-fs) * 1.4286) !important;
+  margin-bottom: 0 !important;
+}
 html[data-yy-writing="vertical"] #yy-content .yy-t::after {
   width: 0;
   height: calc(var(--yy-fs) * 3.1429);
@@ -2647,4 +2651,737 @@ html[data-yy-writing="vertical"] yy-ink.yy-ink-sweep > u.yy-ink-clip > i.yy-ink-
 }
 html[data-yy-writing="vertical"] yy-from {
   transform: translate(-50%, -100%);
+}
+
+/* ============================================================================
+   UNIFIED MEDIA READER LAYOUTS (Audiobook "纸边声丝" & Podcast "清透访谈录")
+   Shared across WebKit (macOS / iOS) and Chromium (Android / Windows).
+   All standard Reader powers (selection, marks, handles, vocab, bilingual <yy-tr>,
+   search hits, 5 read-aloud ink styles) run unmodified on these documents.
+   ============================================================================ */
+
+html[data-yy-kind="audiobook"] #yy-content,
+html[data-yy-kind="podcast"] #yy-content {
+  padding-bottom: 136px;
+}
+
+.yy-media-head {
+  margin: 0 0 1.45em;
+  padding: 0 0 1.05em;
+  border-bottom: 0.5px solid color-mix(in srgb, var(--yy-p-ink) 9%, transparent);
+}
+.yy-media-kicker {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+  font-size: 12px;
+  line-height: 1.4;
+  letter-spacing: 0.01em;
+  color: color-mix(in srgb, var(--yy-p-ink) 54%, transparent);
+  margin: 0 0 6px;
+  text-indent: 0 !important;
+}
+.yy-media-title {
+  font-size: clamp(22px, 1.42em, 28px);
+  line-height: 1.34;
+  font-weight: 600;
+  letter-spacing: 0.015em;
+  color: var(--yy-p-ink);
+  margin: 0 0 6px;
+  text-indent: 0 !important;
+}
+.yy-media-sub {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+  font-size: 12px;
+  line-height: 1.45;
+  color: color-mix(in srgb, var(--yy-p-ink) 46%, transparent);
+  margin: 0;
+  text-indent: 0 !important;
+}
+
+/* Audiobook: Margin Resonance Thread (纸边声丝 · 留白丝线)
+   100% full-contrast pure book typography; all auditory presence rests quietly
+   in a 1px left-margin silk thread, glowing 2px active filament, and 3 micro breath-hairs. */
+html[data-yy-kind="audiobook"] {
+  --yy-read-fg: var(--yy-read-l, var(--yy-p-ink));
+  --yy-ink-fg: var(--yy-read-l, #246858);
+}
+html[data-yy-paper="dark"][data-yy-kind="audiobook"],
+html[data-yy-paper="kaminight"][data-yy-kind="audiobook"] {
+  --yy-read-fg: var(--yy-read-d, var(--yy-p-ink));
+  --yy-ink-fg: var(--yy-read-d, #7fd0b5);
+}
+html[data-yy-kind="audiobook"] #yy-content .yy-ab-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin: 0.35em 0 2.15em;
+  padding: 0;
+  border-bottom: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+html[data-yy-kind="audiobook"] #yy-content .yy-ab-num {
+  font-size: clamp(26px, 1.75em, 34px);
+  font-weight: 300;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: color-mix(in srgb, var(--yy-p-ink) 38%, transparent);
+  letter-spacing: 0.02em;
+}
+html[data-yy-kind="audiobook"] #yy-content .yy-ab-head .yy-media-title {
+  font-size: clamp(21px, 1.38em, 26px);
+  font-weight: 500;
+  line-height: 1.35;
+  letter-spacing: 0.03em;
+  color: var(--yy-p-ink);
+  margin: 0;
+}
+html[data-yy-kind="audiobook"] #yy-content .yy-ab-credit {
+  margin-left: auto;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+  font-size: 12px;
+  line-height: 1.4;
+  color: color-mix(in srgb, var(--yy-p-ink) 44%, transparent);
+}
+html[data-yy-kind="audiobook"] .yy-ab-prose {
+  position: relative;
+  --yy-ab-hue: #246858;
+}
+html[data-yy-paper="dark"][data-yy-kind="audiobook"] .yy-ab-prose,
+html[data-yy-paper="kaminight"][data-yy-kind="audiobook"] .yy-ab-prose {
+  --yy-ab-hue: #7fd0b5;
+}
+/* Continuous 1px vertical silk thread in the quiet left margin */
+html[data-yy-kind="audiobook"] .yy-ab-prose::before {
+  content: "";
+  position: absolute;
+  left: -26px;
+  top: 0.35em;
+  bottom: 0.35em;
+  width: 1px;
+  background: color-mix(in srgb, var(--yy-p-ink) 11%, transparent);
+  pointer-events: none;
+}
+html[data-yy-kind="audiobook"] #yy-content .yy-media-block {
+  position: relative;
+  text-indent: 2em !important;
+  margin: 0 0 1.22em !important;
+  transition: opacity 240ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+/* Luminous 2px resonance filament gliding along the exact same margin thread */
+html[data-yy-kind="audiobook"] .yy-media-block::before {
+  content: "";
+  position: absolute;
+  left: -26.5px;
+  top: 0.28em;
+  bottom: 0.26em;
+  width: 2px;
+  border-radius: 999px;
+  background: var(--yy-ab-hue);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--yy-ab-hue) 34%, transparent);
+  opacity: 0;
+  transform: scaleY(0.45);
+  transition: opacity 240ms ease, transform 320ms cubic-bezier(0.23, 1, 0.32, 1);
+  pointer-events: none;
+}
+html[data-yy-kind="audiobook"] .yy-media-block.yy-media-active-block::before {
+  opacity: 0.92;
+  transform: scaleY(1);
+}
+/* 3 microscopic horizontal breath-hairs tucked quietly outside the active silk filament */
+html[data-yy-kind="audiobook"] .yy-ab-breath {
+  position: absolute;
+  left: -38px;
+  top: 0.62em;
+  width: 9px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+  opacity: 0;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  text-indent: 0;
+  transition: opacity 220ms ease;
+}
+html[data-yy-kind="audiobook"] .yy-media-block.yy-media-active-block .yy-ab-breath {
+  opacity: 1;
+}
+html[data-yy-kind="audiobook"] .yy-ab-breath i {
+  display: block;
+  height: 1px;
+  width: 4px;
+  border-radius: 2px;
+  background: var(--yy-ab-hue);
+  opacity: 0.58;
+}
+@keyframes yyAbBreath {
+  0%, 100% { width: 3px; opacity: 0.32; }
+  50% { width: 9px; opacity: 0.88; }
+}
+html[data-yy-kind="audiobook"][data-yy-reading="1"]:not([data-yy-eink="1"]) .yy-media-block.yy-media-active-block .yy-ab-breath i:nth-child(1) {
+  animation: yyAbBreath 1.12s ease-in-out infinite;
+}
+html[data-yy-kind="audiobook"][data-yy-reading="1"]:not([data-yy-eink="1"]) .yy-media-block.yy-media-active-block .yy-ab-breath i:nth-child(2) {
+  animation: yyAbBreath 0.86s ease-in-out 0.2s infinite;
+}
+html[data-yy-kind="audiobook"][data-yy-reading="1"]:not([data-yy-eink="1"]) .yy-media-block.yy-media-active-block .yy-ab-breath i:nth-child(3) {
+  animation: yyAbBreath 1.24s ease-in-out 0.38s infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-yy-kind="audiobook"] .yy-ab-breath i {
+    animation: none !important;
+  }
+}
+/* Whisper-soft active sentence paper sheen (zero border, zero box) */
+html[data-yy-kind="audiobook"]:not([data-yy-eink="1"]):not([data-yy-ink-style="fill"]):not([data-yy-ink-style="sweep"]) #yy-content .s.yy-ink {
+  background-color: color-mix(in srgb, var(--yy-ab-hue) 4.8%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--yy-ab-hue) 4.8%, transparent);
+  border-radius: 3px;
+}
+@media (max-width: 520px) {
+  html[data-yy-kind="audiobook"] .yy-ab-prose::before { left: -14px; }
+  html[data-yy-kind="audiobook"] .yy-media-block::before { left: -14.5px; }
+  html[data-yy-kind="audiobook"] .yy-ab-breath { display: none; }
+}
+/* Dark papers (dark, kaminight): restore audiobook silk thread & sheen above global `#yy-content *` reset */
+html[data-yy-paper="dark"][data-yy-kind="audiobook"]:not([data-yy-eink="1"]) #yy-content .yy-ab-num,
+html[data-yy-paper="kaminight"][data-yy-kind="audiobook"]:not([data-yy-eink="1"]) #yy-content .yy-ab-num {
+  color: color-mix(in srgb, var(--yy-p-ink) 40%, transparent) !important;
+}
+html[data-yy-paper="dark"][data-yy-kind="audiobook"]:not([data-yy-eink="1"]) #yy-content .yy-ab-credit,
+html[data-yy-paper="kaminight"][data-yy-kind="audiobook"]:not([data-yy-eink="1"]) #yy-content .yy-ab-credit {
+  color: color-mix(in srgb, var(--yy-p-ink) 48%, transparent) !important;
+}
+html[data-yy-paper="dark"][data-yy-kind="audiobook"]:not([data-yy-eink="1"]) #yy-content .yy-ab-prose::before,
+html[data-yy-paper="kaminight"][data-yy-kind="audiobook"]:not([data-yy-eink="1"]) #yy-content .yy-ab-prose::before {
+  background-color: rgba(255, 255, 255, 0.11) !important;
+}
+html[data-yy-paper="dark"][data-yy-kind="audiobook"]:not([data-yy-eink="1"]) #yy-content .yy-media-block.yy-media-active-block::before,
+html[data-yy-paper="kaminight"][data-yy-kind="audiobook"]:not([data-yy-eink="1"]) #yy-content .yy-media-block.yy-media-active-block::before,
+html[data-yy-paper="dark"][data-yy-kind="audiobook"]:not([data-yy-eink="1"]) #yy-content .yy-ab-breath i,
+html[data-yy-paper="kaminight"][data-yy-kind="audiobook"]:not([data-yy-eink="1"]) #yy-content .yy-ab-breath i {
+  background-color: var(--yy-ab-hue) !important;
+}
+html[data-yy-paper="dark"][data-yy-kind="audiobook"]:not([data-yy-eink="1"]):not([data-yy-ink-style="fill"]):not([data-yy-ink-style="sweep"]) #yy-content .s.yy-ink,
+html[data-yy-paper="kaminight"][data-yy-kind="audiobook"]:not([data-yy-eink="1"]):not([data-yy-ink-style="fill"]):not([data-yy-ink-style="sweep"]) #yy-content .s.yy-ink {
+  background-color: color-mix(in srgb, var(--yy-ab-hue) 8%, transparent) !important;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--yy-ab-hue) 8%, transparent);
+}
+/* E-Ink crisp monochrome fallback */
+html[data-yy-eink="1"][data-yy-kind="audiobook"] .yy-ab-prose::before {
+  background: color-mix(in srgb, var(--yy-p-ink) 32%, transparent);
+}
+html[data-yy-eink="1"][data-yy-kind="audiobook"] .yy-media-block::before {
+  background: var(--yy-p-ink);
+  box-shadow: none;
+}
+html[data-yy-eink="1"][data-yy-kind="audiobook"] .yy-ab-breath i {
+  background: var(--yy-p-ink);
+}
+
+/* Smart Breathing Focus: softens surrounding blocks ONLY when enabled & playing,
+   and wakes immediately to 100% crisp ink on hover or pause. */
+html[data-yy-audio-focus="1"][data-yy-reading="1"] #yy-content .yy-media-block:not(.yy-media-active-block) {
+  opacity: 0.48;
+}
+@media (hover: hover) and (pointer: fine) {
+  html[data-yy-audio-focus="1"][data-yy-reading="1"] #yy-content .yy-media-block:hover {
+    opacity: 1;
+  }
+}
+
+/* Podcast: Airy Editorial Transcript (清透访谈录 · 柔和声部标)
+   Clean modern header + soft mineral pastel speaker pills + airy rounded active halo,
+   crisp ink with delicate 1.6px pine-mint underline on the active sentence (no vivid blue ink,
+   no heavy solid avatars or chat-bubble chrome). Respects all paper themes & E-Ink. */
+html[data-yy-kind="podcast"] {
+  --yy-read-fg: var(--yy-read-l, var(--yy-p-ink));
+  --yy-ink-fg: var(--yy-read-l, #246858);
+}
+html[data-yy-paper="dark"][data-yy-kind="podcast"],
+html[data-yy-paper="kaminight"][data-yy-kind="podcast"] {
+  --yy-read-fg: var(--yy-read-d, var(--yy-p-ink));
+  --yy-ink-fg: var(--yy-read-d, #7fd0b5);
+}
+html[data-yy-kind="podcast"] #yy-content .yy-media-head {
+  margin: 0 0 1.65em;
+  padding: 0 0 1.25em;
+  border-bottom: 0.5px solid color-mix(in srgb, var(--yy-p-ink) 9%, transparent);
+}
+html[data-yy-kind="podcast"] .yy-pod-head-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+html[data-yy-kind="podcast"] .yy-pod-emblem {
+  width: 52px;
+  height: 52px;
+  border-radius: 12px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 7px 8px;
+  background: linear-gradient(145deg, #edf4f6 0%, #e6f2ee 56%, #f0eef7 100%);
+  border: 0.5px solid rgba(36, 104, 88, 0.16);
+  box-shadow: 0 1px 2px rgba(32, 34, 38, 0.04);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+  color: #24574c;
+  user-select: none;
+  -webkit-user-select: none;
+}
+html[data-yy-paper="dark"][data-yy-kind="podcast"] .yy-pod-emblem,
+html[data-yy-paper="kaminight"][data-yy-kind="podcast"] .yy-pod-emblem {
+  background: linear-gradient(145deg, #1d282b 0%, #222330 100%);
+  border-color: rgba(127, 208, 181, 0.22);
+  color: #9dd5c4;
+}
+html[data-yy-eink="1"][data-yy-kind="podcast"] .yy-pod-emblem {
+  background: transparent;
+  border: 1px solid var(--yy-p-ink);
+  color: var(--yy-p-ink);
+  box-shadow: none;
+}
+html[data-yy-kind="podcast"] .yy-pod-emblem-k {
+  font-size: 8px;
+  font-weight: 600;
+  letter-spacing: 0.10em;
+  opacity: 0.58;
+  line-height: 1;
+}
+html[data-yy-kind="podcast"] .yy-pod-emblem-t {
+  font-size: 10.5px;
+  font-weight: 650;
+  line-height: 1.15;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+html[data-yy-kind="podcast"] .yy-pod-emblem-t.is-cjk {
+  font-size: 14px;
+  letter-spacing: 0.04em;
+  line-height: 1.1;
+  -webkit-line-clamp: 1;
+}
+html[data-yy-kind="podcast"] .yy-pod-head-meta {
+  min-width: 0;
+  flex: 1;
+}
+html[data-yy-kind="podcast"] #yy-content .yy-media-title {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", sans-serif;
+  font-size: clamp(19px, 1.22em, 22px);
+  line-height: 1.32;
+  font-weight: 600;
+  letter-spacing: -0.014em;
+  color: var(--yy-p-ink);
+  margin: 0 0 4px;
+}
+html[data-yy-kind="podcast"] #yy-content .yy-media-kicker {
+  margin: 0;
+  font-size: 12px;
+  color: color-mix(in srgb, var(--yy-p-ink) 52%, transparent);
+}
+html[data-yy-kind="podcast"] #yy-content .yy-media-sub {
+  margin: 4px 0 0;
+  font-size: 11.5px;
+  color: color-mix(in srgb, var(--yy-p-ink) 46%, transparent);
+}
+
+html[data-yy-kind="podcast"] #yy-content .yy-media-block {
+  position: relative;
+  text-indent: 0 !important;
+  margin: 0 -18px 12px !important;
+  padding: 15px 18px !important;
+  border-radius: 16px;
+  border: 0.5px solid transparent;
+  --yy-pod-active-hue: #246858;
+  transition:
+    background-color 220ms cubic-bezier(0.23, 1, 0.32, 1),
+    border-color 220ms cubic-bezier(0.23, 1, 0.32, 1),
+    box-shadow 220ms cubic-bezier(0.23, 1, 0.32, 1),
+    opacity 240ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+html[data-yy-paper="dark"][data-yy-kind="podcast"] #yy-content .yy-media-block,
+html[data-yy-paper="kaminight"][data-yy-kind="podcast"] #yy-content .yy-media-block {
+  --yy-pod-active-hue: #7fd0b5;
+}
+html[data-yy-kind="podcast"] #yy-content .yy-media-block.yy-media-active-block {
+  background: color-mix(in srgb, var(--yy-pod-active-hue) 8.5%, transparent);
+  border-color: color-mix(in srgb, var(--yy-pod-active-hue) 28%, transparent);
+}
+html[data-yy-paper="dark"][data-yy-kind="podcast"] #yy-content .yy-media-block.yy-media-active-block,
+html[data-yy-paper="kaminight"][data-yy-kind="podcast"] #yy-content .yy-media-block.yy-media-active-block {
+  background: color-mix(in srgb, var(--yy-pod-active-hue) 12%, transparent);
+  border-color: color-mix(in srgb, var(--yy-pod-active-hue) 32%, transparent);
+}
+/* Exact prototype active sentence cue: clean floating 1.5px pine-mint underline, zero muddy fill */
+html[data-yy-kind="podcast"]:not([data-yy-ink-style]) #yy-content .s.yy-ink,
+html[data-yy-kind="podcast"][data-yy-ink-style="text"] #yy-content .s.yy-ink {
+  -webkit-text-decoration: underline solid var(--yy-pod-active-hue);
+  text-decoration: underline solid var(--yy-pod-active-hue);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 6px;
+  text-decoration-skip-ink: auto;
+}
+html[data-yy-eink="1"][data-yy-kind="podcast"] #yy-content .yy-media-block.yy-media-active-block {
+  background: transparent;
+  border-color: var(--yy-p-ink);
+}
+
+/* Subtle mineral beat dot for solo episodes (keeps clean full-width prose alignment without repeated show pills) */
+html[data-yy-kind="podcast"] .yy-pod-solo-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: color-mix(in srgb, var(--yy-p-ink) 22%, transparent);
+  transition: background-color 200ms ease, transform 200ms ease;
+}
+html[data-yy-kind="podcast"] .yy-media-active-block .yy-pod-solo-dot {
+  background: var(--yy-pod-active-hue);
+  transform: scale(1.15);
+}
+html[data-yy-kind="podcast"] .yy-pod-solo .yy-pod-time {
+  margin-left: 0;
+}
+html[data-yy-kind="podcast"] .yy-pod-solo .yy-pod-eq {
+  margin-left: auto;
+}
+
+html[data-yy-kind="podcast"] .yy-pod-section {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: color-mix(in srgb, var(--yy-p-ink) 48%, transparent);
+  margin: 0 0 6px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+html[data-yy-kind="podcast"] .yy-pod-time {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: color-mix(in srgb, var(--yy-p-ink) 42%, transparent);
+  margin-left: auto;
+}
+html[data-yy-kind="podcast"] .yy-media-active-block .yy-pod-time {
+  color: var(--yy-pod-active-hue);
+  font-weight: 600;
+}
+html[data-yy-kind="podcast"] .yy-pod-speaker-row > .yy-pod-time:first-child {
+  margin-left: 0;
+}
+
+/* Soft Mineral Pastel Speaker Pills (inspired by 分角色 prototype, zero heavy avatars) */
+html[data-yy-kind="podcast"] .yy-pod-turn,
+html[data-yy-kind="podcast"] .yy-pod-solo {
+  --yy-pill-bg: rgba(62, 110, 128, 0.11);
+  --yy-pill-fg: #3b6b7d;
+}
+html[data-yy-paper="dark"][data-yy-kind="podcast"] .yy-pod-solo,
+html[data-yy-paper="kaminight"][data-yy-kind="podcast"] .yy-pod-solo {
+  --yy-pill-bg: rgba(136, 198, 220, 0.15);
+  --yy-pill-fg: #93c9dc;
+}
+html[data-yy-kind="podcast"] .yy-pod-turn[data-speaker-slot="0"] {
+  --yy-pill-bg: rgba(62, 110, 128, 0.11);
+  --yy-pill-fg: #3b6b7d;
+}
+html[data-yy-kind="podcast"] .yy-pod-turn[data-speaker-slot="1"] {
+  --yy-pill-bg: rgba(36, 104, 88, 0.11);
+  --yy-pill-fg: #246858;
+}
+html[data-yy-kind="podcast"] .yy-pod-turn[data-speaker-slot="2"] {
+  --yy-pill-bg: rgba(102, 91, 150, 0.11);
+  --yy-pill-fg: #665b96;
+}
+html[data-yy-kind="podcast"] .yy-pod-turn[data-speaker-slot="3"] {
+  --yy-pill-bg: rgba(157, 90, 95, 0.11);
+  --yy-pill-fg: #9d5a5f;
+}
+html[data-yy-paper="dark"][data-yy-kind="podcast"] .yy-pod-turn[data-speaker-slot="0"],
+html[data-yy-paper="kaminight"][data-yy-kind="podcast"] .yy-pod-turn[data-speaker-slot="0"] {
+  --yy-pill-bg: rgba(136, 198, 220, 0.15);
+  --yy-pill-fg: #93c9dc;
+}
+html[data-yy-paper="dark"][data-yy-kind="podcast"] .yy-pod-turn[data-speaker-slot="1"],
+html[data-yy-paper="kaminight"][data-yy-kind="podcast"] .yy-pod-turn[data-speaker-slot="1"] {
+  --yy-pill-bg: rgba(127, 208, 181, 0.15);
+  --yy-pill-fg: #82ceb5;
+}
+html[data-yy-paper="dark"][data-yy-kind="podcast"] .yy-pod-turn[data-speaker-slot="2"],
+html[data-yy-paper="kaminight"][data-yy-kind="podcast"] .yy-pod-turn[data-speaker-slot="2"] {
+  --yy-pill-bg: rgba(184, 172, 232, 0.15);
+  --yy-pill-fg: #b8ace8;
+}
+html[data-yy-paper="dark"][data-yy-kind="podcast"] .yy-pod-turn[data-speaker-slot="3"],
+html[data-yy-paper="kaminight"][data-yy-kind="podcast"] .yy-pod-turn[data-speaker-slot="3"] {
+  --yy-pill-bg: rgba(226, 146, 152, 0.15);
+  --yy-pill-fg: #e6a3a8;
+}
+html[data-yy-eink="1"][data-yy-kind="podcast"] .yy-pod-turn {
+  --yy-pill-bg: transparent;
+  --yy-pill-fg: var(--yy-p-ink);
+}
+
+html[data-yy-kind="podcast"] .yy-pod-speaker-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 7px;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+  user-select: none;
+  -webkit-user-select: none;
+}
+html[data-yy-kind="podcast"] .yy-pod-speaker-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 21px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: var(--yy-pill-bg);
+  color: var(--yy-pill-fg);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  line-height: 1;
+}
+html[data-yy-eink="1"][data-yy-kind="podcast"] .yy-pod-speaker-pill {
+  border: 0.75px solid var(--yy-p-ink);
+}
+html[data-yy-kind="podcast"] .yy-pod-speaker-role {
+  font-size: 11px;
+  color: color-mix(in srgb, var(--yy-p-ink) 44%, transparent);
+}
+
+/* Subtle 3-bar live equalizer shown only on the currently playing turn */
+html[data-yy-kind="podcast"] .yy-pod-eq {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 11px;
+  opacity: 0;
+  transition: opacity 180ms ease;
+  margin-left: 4px;
+}
+html[data-yy-kind="podcast"] .yy-media-active-block .yy-pod-eq {
+  opacity: 1;
+}
+html[data-yy-kind="podcast"] .yy-pod-eq i {
+  display: block;
+  width: 2px;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--yy-pod-active-hue);
+  transform: scaleY(0.45);
+}
+@keyframes yyPodEq {
+  0%, 100% { transform: scaleY(0.32); }
+  50% { transform: scaleY(1); }
+}
+html[data-yy-kind="podcast"][data-yy-reading="1"]:not([data-yy-eink="1"]) .yy-media-active-block .yy-pod-eq i:nth-child(1) {
+  animation: yyPodEq 0.96s ease-in-out infinite;
+}
+html[data-yy-kind="podcast"][data-yy-reading="1"]:not([data-yy-eink="1"]) .yy-media-active-block .yy-pod-eq i:nth-child(2) {
+  animation: yyPodEq 0.74s ease-in-out 0.16s infinite;
+}
+html[data-yy-kind="podcast"][data-yy-reading="1"]:not([data-yy-eink="1"]) .yy-media-active-block .yy-pod-eq i:nth-child(3) {
+  animation: yyPodEq 0.88s ease-in-out 0.30s infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-yy-kind="podcast"] .yy-pod-eq i {
+    animation: none !important;
+  }
+}
+
+html[data-yy-kind="podcast"] #yy-content .yy-pod-body {
+  margin: 0 !important;
+  text-indent: 0 !important;
+  font-size: max(14.5px, calc(var(--yy-base) * 0.89)) !important;
+  line-height: 1.98 !important;
+  color: color-mix(in srgb, var(--yy-p-ink) 74%, transparent) !important;
+  transition: color 180ms ease;
+}
+html[data-yy-kind="podcast"] #yy-content .yy-media-active-block .yy-pod-body {
+  color: var(--yy-p-ink) !important;
+}
+@media (hover: hover) and (pointer: fine) {
+  html[data-yy-kind="podcast"] #yy-content .yy-media-block:hover .yy-pod-body {
+    color: var(--yy-p-ink) !important;
+  }
+}
+
+/* Inline book reference pill & airy bilingual coach card */
+html[data-yy-kind="podcast"] .yy-pod-bookref-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+html[data-yy-kind="podcast"] .yy-pod-bookref {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+  font-size: 11px;
+  font-weight: 500;
+  background: color-mix(in srgb, var(--yy-pod-active-hue) 11%, transparent);
+  color: var(--yy-pod-active-hue);
+}
+html[data-yy-kind="podcast"] .yy-pod-coach-card {
+  margin-top: 9px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--yy-p-ink) 3.2%, transparent);
+  border: 0.5px solid color-mix(in srgb, var(--yy-p-ink) 8%, transparent);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: color-mix(in srgb, var(--yy-p-ink) 72%, transparent);
+  user-select: none;
+  -webkit-user-select: none;
+}
+html[data-yy-kind="podcast"] .yy-pod-coach-note {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--yy-pod-active-hue);
+}
+
+/* Folded ad / sponsor notice: quiet hairline + centered pill */
+.yy-pod-ad {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 0 16px;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: color-mix(in srgb, var(--yy-p-ink) 48%, transparent);
+  text-indent: 0 !important;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.yy-pod-ad::before,
+.yy-pod-ad::after {
+  content: "";
+  flex: 1;
+  height: 0.5px;
+  background: color-mix(in srgb, var(--yy-p-ink) 10%, transparent);
+}
+.yy-pod-ad-pill {
+  padding: 3px 11px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--yy-p-ink) 4%, transparent);
+  border: 0.5px solid color-mix(in srgb, var(--yy-p-ink) 8%, transparent);
+}
+
+/* Dark papers (dark, kaminight): restore podcast reader-owned chrome above the
+   global `#yy-content *` publisher-color reset (line ~617). */
+html[data-yy-paper="dark"][data-yy-kind="podcast"]:not([data-yy-eink="1"]) #yy-content .yy-media-head,
+html[data-yy-paper="kaminight"][data-yy-kind="podcast"]:not([data-yy-eink="1"]) #yy-content .yy-media-head {
+  border-bottom-color: color-mix(in srgb, var(--yy-p-ink) 10%, transparent) !important;
+}
+html[data-yy-paper="dark"][data-yy-kind="podcast"]:not([data-yy-eink="1"]) #yy-content .yy-pod-emblem,
+html[data-yy-paper="kaminight"][data-yy-kind="podcast"]:not([data-yy-eink="1"]) #yy-content .yy-pod-emblem {
+  background: linear-gradient(145deg, #1d282b 0%, #222330 100%) !important;
+  border-color: rgba(127, 208, 181, 0.22) !important;
+  color: #9dd5c4 !important;
+}
+html[data-yy-paper="dark"][data-yy-kind="podcast"]:not([data-yy-eink="1"]) #yy-content .yy-pod-solo-dot,
+html[data-yy-paper="kaminight"][data-yy-kind="podcast"]:not([data-yy-eink="1"]) #yy-content .yy-pod-solo-dot {
+  background-color: rgba(255, 255, 255, 0.24) !important;
+}
+html[data-yy-paper="dark"][data-yy-kind="podcast"]:not([data-yy-eink="1"]) #yy-content .yy-media-active-block .yy-pod-solo-dot,
+html[data-yy-paper="kaminight"][data-yy-kind="podcast"]:not([data-yy-eink="1"]) #yy-content .yy-media-active-block .yy-pod-solo-dot {
+  background-color: var(--yy-pod-active-hue) !important;
+}
+html[data-yy-paper="dark"][data-yy-kind="podcast"]:not([data-yy-eink="1"]) #yy-content .yy-media-kicker,
+html[data-yy-paper="kaminight"][data-yy-kind="podcast"]:not([data-yy-eink="1"]) #yy-content .yy-media-kicker {
+  color: color-mix(in srgb, var(--yy-p-ink) 56%, transparent) !important;
+}
+html[data-yy-paper="dark"][data-yy-kind="podcast"]:not([data-yy-eink="1"]) #yy-content .yy-media-sub,
+html[data-yy-paper="kaminight"][data-yy-kind="podcast"]:not([data-yy-eink="1"]) #yy-content .yy-media-sub,
+html[data-yy-paper="dark"][data-yy-kind="podcast"]:not([data-yy-eink="1"]) #yy-content .yy-pod-speaker-role,
+html[data-yy-paper="kaminight"][data-yy-kind="podcast"]:not([data-yy-eink="1"]) #yy-content .yy-pod-speaker-role,
+html[data-yy-paper="dark"][data-yy-kind="podcast"]:not([data-yy-eink="1"]) #yy-content .yy-pod-time,
+html[data-yy-paper="kaminight"][data-yy-kind="podcast"]:not([data-yy-eink="1"]) #yy-content .yy-pod-time {
+  color: color-mix(in srgb, var(--yy-p-ink) 48%, transparent) !important;
+}
+html[data-yy-paper="dark"][data-yy-kind="podcast"]:not([data-yy-eink="1"]) #yy-content .yy-media-block,
+html[data-yy-paper="kaminight"][data-yy-kind="podcast"]:not([data-yy-eink="1"]) #yy-content .yy-media-block {
+  border-color: transparent !important;
+}
+html[data-yy-paper="dark"][data-yy-kind="podcast"]:not([data-yy-eink="1"]) #yy-content .yy-media-block.yy-media-active-block,
+html[data-yy-paper="kaminight"][data-yy-kind="podcast"]:not([data-yy-eink="1"]) #yy-content .yy-media-block.yy-media-active-block {
+  background-color: color-mix(in srgb, var(--yy-pod-active-hue) 11%, transparent) !important;
+  border-color: color-mix(in srgb, var(--yy-pod-active-hue) 30%, transparent) !important;
+}
+html[data-yy-paper="dark"][data-yy-kind="podcast"]:not([data-yy-eink="1"]) #yy-content .yy-media-block.yy-media-active-block .yy-pod-time,
+html[data-yy-paper="kaminight"][data-yy-kind="podcast"]:not([data-yy-eink="1"]) #yy-content .yy-media-block.yy-media-active-block .yy-pod-time {
+  color: var(--yy-pod-active-hue) !important;
+}
+html[data-yy-paper="dark"][data-yy-kind="podcast"]:not([data-yy-eink="1"]) #yy-content .yy-pod-speaker-pill,
+html[data-yy-paper="kaminight"][data-yy-kind="podcast"]:not([data-yy-eink="1"]) #yy-content .yy-pod-speaker-pill {
+  background-color: var(--yy-pill-bg) !important;
+  color: var(--yy-pill-fg) !important;
+}
+html[data-yy-paper="dark"][data-yy-kind="podcast"]:not([data-yy-eink="1"]) #yy-content .yy-pod-eq i,
+html[data-yy-paper="kaminight"][data-yy-kind="podcast"]:not([data-yy-eink="1"]) #yy-content .yy-pod-eq i {
+  background-color: var(--yy-pod-active-hue) !important;
+}
+html[data-yy-paper="dark"][data-yy-kind="podcast"]:not([data-yy-eink="1"]) #yy-content .yy-pod-bookref,
+html[data-yy-paper="kaminight"][data-yy-kind="podcast"]:not([data-yy-eink="1"]) #yy-content .yy-pod-bookref {
+  background-color: color-mix(in srgb, var(--yy-pod-active-hue) 15%, transparent) !important;
+  color: var(--yy-pod-active-hue) !important;
+}
+html[data-yy-paper="dark"][data-yy-kind="podcast"]:not([data-yy-eink="1"]) #yy-content .yy-pod-coach-card,
+html[data-yy-paper="kaminight"][data-yy-kind="podcast"]:not([data-yy-eink="1"]) #yy-content .yy-pod-coach-card {
+  background-color: rgba(255, 255, 255, 0.045) !important;
+  border-color: rgba(255, 255, 255, 0.09) !important;
+  color: color-mix(in srgb, var(--yy-p-ink) 76%, transparent) !important;
+}
+html[data-yy-paper="dark"][data-yy-kind="podcast"]:not([data-yy-eink="1"]) #yy-content .yy-pod-coach-note,
+html[data-yy-paper="kaminight"][data-yy-kind="podcast"]:not([data-yy-eink="1"]) #yy-content .yy-pod-coach-note {
+  color: var(--yy-pod-active-hue) !important;
+}
+html[data-yy-paper="dark"][data-yy-kind="podcast"]:not([data-yy-eink="1"]) #yy-content .yy-pod-ad-pill,
+html[data-yy-paper="kaminight"][data-yy-kind="podcast"]:not([data-yy-eink="1"]) #yy-content .yy-pod-ad-pill {
+  background-color: rgba(255, 255, 255, 0.05) !important;
+  border-color: rgba(255, 255, 255, 0.10) !important;
+  color: color-mix(in srgb, var(--yy-p-ink) 54%, transparent) !important;
+}
+
+/* Filler-word cleanup toggle (去口水顺读) */
+html[data-yy-clean-fillers="1"] .yy-filler {
+  display: none;
+}
+
+/* Blind-listening mode (盲听: soft blur on non-hovered blocks) */
+html[data-yy-blind="1"] #yy-content .yy-media-block {
+  filter: blur(5.5px);
+  opacity: 0.65;
+  transition: filter 180ms ease, opacity 180ms ease;
+}
+@media (hover: hover) and (pointer: fine) {
+  html[data-yy-blind="1"] #yy-content .yy-media-block:hover {
+    filter: none;
+    opacity: 1;
+  }
+}
+
+/* Subtle hover hint on sentences for tap-to-seek */
+@media (hover: hover) and (pointer: fine) {
+  html[data-yy-kind="audiobook"] #yy-content .s:hover,
+  html[data-yy-kind="podcast"] #yy-content .s:hover {
+    background: color-mix(in srgb, var(--yy-p-ink) 4.2%, transparent);
+    border-radius: 3px;
+  }
 }

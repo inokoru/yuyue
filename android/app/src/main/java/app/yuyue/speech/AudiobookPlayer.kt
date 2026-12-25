@@ -222,7 +222,10 @@ class AudiobookPlayer(private val context: Context, private val library: Library
     private var boost: android.media.audiofx.LoudnessEnhancer? = null
     private var dynamics: android.media.audiofx.DynamicsProcessing? = null
     private var heardCoverage = AlignedPlaybackCoverage(emptyList())
-    private var heardBookID: String? = null
+    var heardBookID by mutableStateOf<String?>(null)
+        private set
+    private var captionSyncRows: List<SyncRow> = emptyList()
+    private var chapterBookSections: Map<Int, UInt> = emptyMap()
     private var lastCaptionKey: String? = null
 
     private val audioAttributes: AudioAttributes = AudioAttributes.Builder()
@@ -485,22 +488,25 @@ class AudiobookPlayer(private val context: Context, private val library: Library
                 val sv = runCatching { core.audiobookSaved(bookID) }.getOrDefault(0.0)
                 val map = runCatching { core.audiobookMap(bookID) }.getOrNull()?.takeIf { m -> m.rows.any { it.by != SyncBy.UNREAD } }
                 if (map == null) {
-                    return@withContext LoadedMap(s, sv, false, null, AlignedPlaybackCoverage(emptyList()), 0, emptyMap(), "zh", emptyList())
+                    return@withContext LoadedMap(s, sv, false, null, AlignedPlaybackCoverage(emptyList()), 0, emptyMap(), "zh", emptyList(), emptyList(), emptyMap())
                 }
                 val cov = AlignedPlaybackCoverage(map.rows)
                 val unread = map.rows.count { it.by == SyncBy.UNREAD }
                 val titles = HashMap<Int, String>()
+                val chSections = HashMap<Int, UInt>()
                 var lang = "zh"
                 runCatching { core.book(map.bookId) }.getOrNull()?.let { detail ->
                     lang = detail.summary.language
                     var last: UInt? = null
                     map.chapters.forEachIndexed { i, c ->
                         val sec = c.bookSection ?: return@forEachIndexed
+                        chSections[i] = sec
                         val name = app.yuyue.reader.ReaderModel.chapterTitle(detail, sec.toInt()) ?: return@forEachIndexed
                         titles[i] = if (sec == last) t("%@（续）", name) else name
                         last = sec
                     }
                 }
+                val syncRows = map.rows.filter { it.by != SyncBy.UNREAD && it.t1Ms > it.t0Ms }
                 val texts = HashMap<UInt, List<String>>()
                 val out = ArrayList<UnreadRun>()
                 var lastEnd: Double? = null
@@ -515,7 +521,7 @@ class AudiobookPlayer(private val context: Context, private val library: Library
                     pending.clear()
                     lastEnd = r.t1Ms.toDouble() / 1000
                 }
-                LoadedMap(s, sv, true, map.bookId, cov, unread, titles, lang, out)
+                LoadedMap(s, sv, true, map.bookId, cov, unread, titles, lang, out, syncRows, chSections)
             }
             if (closed || gen != mapLoadGeneration) return@launch
             loaded.settings?.let { settings = it }
@@ -528,6 +534,8 @@ class AudiobookPlayer(private val context: Context, private val library: Library
             bookTitles = loaded.titles
             language = loaded.language
             runs = loaded.runs
+            captionSyncRows = loaded.syncRows
+            chapterBookSections = loaded.chapterSections
         }
     }
 
@@ -541,7 +549,95 @@ class AudiobookPlayer(private val context: Context, private val library: Library
         val titles: Map<Int, String>,
         val language: String,
         val runs: List<UnreadRun>,
+        val syncRows: List<SyncRow>,
+        val chapterSections: Map<Int, UInt>,
     )
+
+    /**
+     * Returns timestamped sentences from the paired e-book (or generated text book) that belong to
+     * [chapterIndex], strictly scoped to that chapter's e-book section(s).
+     */
+    fun syncedLines(chapterIndex: Int): List<AudiobookTranscriptLine> {
+        val bid = heardBookID ?: return emptyList()
+        if (!hasMap || chapterIndex !in chapters.indices) return emptyList()
+        val c = chapters[chapterIndex]
+        val chStart = c.start
+        val chEnd = c.start + c.seconds
+        val timeRows = captionSyncRows.filter { r ->
+            val t0 = r.t0Ms.toDouble() / 1000.0
+            t0 >= chStart - 0.15 && t0 < chEnd + 0.05
+        }
+        if (timeRows.isEmpty()) return emptyList()
+
+        val scopedRows: List<SyncRow> = run {
+            val targetSec = chapterBookSections[chapterIndex]
+            if (targetSec != null) {
+                val nextSec = ((chapterIndex + 1) until chapters.size)
+                    .firstNotNullOfOrNull { chapterBookSections[it] }
+                val endSec = when {
+                    nextSec != null && nextSec > targetSec -> nextSec - 1u
+                    chapterIndex == chapters.lastIndex -> UInt.MAX_VALUE
+                    else -> targetSec
+                }
+                val matched = timeRows.filter { it.section in targetSec..endSec }
+                matched.ifEmpty { timeRows.filter { it.section == targetSec } }
+            } else {
+                val confident = timeRows.filter { it.by == SyncBy.AUTO || it.by == SyncBy.USER }
+                val pool = confident.ifEmpty { timeRows }
+                val counts = HashMap<UInt, Int>()
+                for (r in pool) counts[r.section] = (counts[r.section] ?: 0) + 1
+                val dominant = counts.maxByOrNull { it.value }?.key
+                if (dominant != null) timeRows.filter { it.section == dominant } else timeRows
+            }
+        }
+
+        val ordered = scopedRows.sortedWith(compareBy({ it.section }, { it.sentence }, { it.t0Ms }))
+        if (ordered.isEmpty()) return emptyList()
+
+        val chTitleNorm = title(chapterIndex).trim().lowercase()
+        val rawTitleNorm = c.title?.trim()?.lowercase().orEmpty()
+        val seen = HashSet<Long>()
+        val sectionCache = HashMap<UInt, List<String>>()
+        val out = ArrayList<AudiobookTranscriptLine>(ordered.size)
+        for (r in ordered) {
+            val key = (r.section.toLong() shl 32) or (r.sentence.toLong() and 0xFFFFFFFFL)
+            if (!seen.add(key)) continue
+            val sents = sectionCache.getOrPut(r.section) {
+                runCatching { core.sentences(bid, r.section) }.getOrDefault(emptyList())
+            }
+            val text = sents.getOrNull(r.sentence.toInt())?.trim().orEmpty()
+            if (text.isEmpty()) continue
+            if (out.isEmpty()) {
+                val norm = text.lowercase()
+                if ((chTitleNorm.isNotEmpty() && norm == chTitleNorm) ||
+                    (rawTitleNorm.isNotEmpty() && norm == rawTitleNorm)
+                ) {
+                    continue
+                }
+            }
+            val t0 = r.t0Ms.toDouble() / 1000.0
+            val t1 = maxOf(t0 + 0.1, r.t1Ms.toDouble() / 1000.0)
+            out.add(
+                AudiobookTranscriptLine(
+                    id = "sync-${r.section}-${r.sentence}",
+                    startSec = t0,
+                    endSec = t1,
+                    text = text,
+                ),
+            )
+        }
+        return out
+    }
+
+    /** Resolves an aligned e-book [Position] to its audiobook playback timestamp in seconds. */
+    fun secondsForBookPosition(pos: Position): Double? {
+        captionSyncRows.firstOrNull { it.section == pos.section && it.sentence == pos.sentence }
+            ?.let { return it.t0Ms.toDouble() / 1000.0 }
+        return captionSyncRows
+            .filter { it.section == pos.section }
+            .minByOrNull { kotlin.math.abs(it.sentence.toInt() - pos.sentence.toInt()) }
+            ?.let { it.t0Ms.toDouble() / 1000.0 }
+    }
 
     fun set(s: SkipSettings) {
         settings = s

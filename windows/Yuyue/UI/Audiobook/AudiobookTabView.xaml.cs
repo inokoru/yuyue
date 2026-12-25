@@ -73,7 +73,7 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
     public string TabIconName => "headphones";
     public bool IsPinned => false;
     public bool IsAudioPlaying => !_disposed && _playing;
-    public PaperChromeTheme? ActivePaperChrome => null;
+    public PaperChromeTheme? ActivePaperChrome => !_listenOnly ? _paperChrome : null;
     public UIElement ViewElement => this;
     public event Action? TabMetaChanged;
 
@@ -136,6 +136,7 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
         _posTimer.Tick += (_, _) => OnPositionTick();
 
         BuildSleepMenu();
+        InitializeMediaReader();
         LoadBookMetadata();
         InitBookVolume();
         BuildVolumeFlyout();
@@ -151,6 +152,7 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
             StatusLeftText.Text = L10n.T("未找到该有声书音频文件，请重新导入。");
         else
             SeekGlobalSeconds(startSec, autoPlay);
+        RefreshChapterTranscriptAndDocument(allowInitialModeChoice: true);
     }
 
     private void InitLoudnessGain()
@@ -439,6 +441,8 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
                 PushAudiobookCaption(GetGlobalPositionSeconds(), _currentChapterIdx);
             SyncPosTimer();
             UpdatePlayVisuals();
+            UpdatePaperChromeAndToolbar();
+            SyncMediaReaderPlayback(GetGlobalPositionSeconds());
             TabMetaChanged?.Invoke();
             StateChanged?.Invoke();
         });
@@ -773,6 +777,7 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
             if (!_disposed)
             {
                 LoadHeardMap();
+                RefreshChapterTranscriptAndDocument(allowInitialModeChoice: true);
                 RenderRightPane();
             }
         });
@@ -786,6 +791,7 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
             if (!_disposed)
             {
                 LoadHeardMap();
+                RefreshChapterTranscriptAndDocument(allowInitialModeChoice: true);
                 RenderRightPane();
             }
         });
@@ -799,6 +805,7 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
             if (_disposed) return;
             try { _skipSettings = _library.Core.AudiobookSkipSettings(_bookId); } catch { }
             LoadHeardMap();
+            RefreshChapterTranscriptAndDocument();
             RenderRightPane();
         });
     }
@@ -915,6 +922,7 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
                 catch { }
                 bool dark = ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
                 SleepBtn.Content = YYIcons.Make("moon", 16, ThemeHelper.Brush(ThemeHelper.Palette(dark).T2));
+                UpdatePaperChromeAndToolbar();
                 SyncPosTimer();
                 _ownerWindow.ShowToast("定时到了 · 已暂停并加书签");
             }
@@ -1003,6 +1011,11 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
         string nextStatus = L10n.T($"第 {chapIdx + 1} / {Math.Max(1, _recording.Chapters.Length)} 集 · {_rate:0.##}×");
         if (StatusLeftText.Text != nextStatus) StatusLeftText.Text = nextStatus;
 
+        if (chapChanged || _lastSyncedChapter != chapIdx)
+            RefreshChapterTranscriptAndDocument();
+        UpdatePaperTransportUI(chapElapsed, chapDur);
+        SyncMediaReaderPlayback(globalSec);
+
         if (chapChanged && _rightTab == "chapters") RenderRightPane();
         if (_playing)
             PushAudiobookCaption(globalSec, chapIdx);
@@ -1057,6 +1070,9 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
         UpdateVolumeButton(dark);
 
         UpdatePlayVisuals();
+        UpdatePaperChromeAndToolbar();
+        SyncStageVisibilityAndBanners();
+        _ = _mediaHost?.SyncAppearanceAsync();
         RenderRightPane();
         if (_recording is not null) OnPositionTick();
     }
@@ -1068,6 +1084,11 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
         PlayPauseBtn.Background = ThemeHelper.Brush(tc.Fill);
         PlayPauseBtn.BorderThickness = new Thickness(0);
         PlayPauseBtn.Content = YYIcons.Make(_playing ? "pause" : "play", 20, ThemeHelper.Brush(Colors.White), filled: true);
+        if (PaperPlayPauseBtn is not null)
+        {
+            PaperPlayPauseBtn.Background = ThemeHelper.Brush(tc.Fill);
+            PaperPlayPauseBtn.Content = YYIcons.Make(_playing ? "pause" : "play", 14, ThemeHelper.Brush(Colors.White), filled: true);
+        }
     }
 
     private void RenderRightPane()
@@ -1077,7 +1098,7 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
         var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
 
         RightTabsBar.Children.Clear();
-        foreach (var (id, lbl) in new[] { ("chapters", "章节"), ("bookmarks", "书签"), ("pair", "配对电子书") })
+        foreach (var (id, lbl) in new[] { ("chapters", "章节"), ("bookmarks", "书摘与书签"), ("pair", "配对电子书") })
         {
             bool on = _rightTab == id;
             string cap = id;
@@ -1146,6 +1167,7 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
         }
         else if (_rightTab == "bookmarks")
         {
+            RenderAudioMarksInRightPane(dark, p, tc);
             var bms = _library.GetBookmarks(_bookId);
             if (bms.Count == 0)
             {
@@ -1532,7 +1554,9 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
         }
     }
 
-    private void BuildSleepMenu()
+    private void BuildSleepMenu() => BuildSleepMenuFor(SleepBtn);
+
+    private void BuildSleepMenuFor(Button targetBtn)
     {
         var menu = new MenuFlyout();
         void Add(string lbl, int minutes)
@@ -1556,7 +1580,7 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
         Add("90 分钟", 90);
         menu.Items.Add(new MenuFlyoutSeparator());
         Add("关闭", 0);
-        SleepBtn.Flyout = menu;
+        targetBtn.Flyout = menu;
     }
 
     private static string FormatClock(double seconds)
@@ -1586,6 +1610,7 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
         _library.Prefs.AudiobookRate = _rate;
         _library.SavePrefs();
         RateBtn.Content = $"{_rate:0.##}×";
+        if (PaperRateBtn is not null) PaperRateBtn.Content = $"{_rate:0.##}×";
         StateChanged?.Invoke();
     }
 
@@ -1666,11 +1691,24 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
     }
     public void OnTabDeactivated() { }
     public void OnAppearanceChanged() => ApplyAppearance();
-    public void OnReaderSettingsChanged() { }
+    public void OnReaderSettingsChanged()
+    {
+        if (_disposed) return;
+        _ = _mediaHost?.SyncAppearanceAsync();
+        ApplyAppearance();
+    }
     public void OnVoiceChanged() { }
-    public void OnForeignPrefsChanged() { }
+    public void OnForeignPrefsChanged()
+    {
+        if (!_disposed) _ = _mediaHost?.SyncVocabAsync();
+    }
     public void OnSnapshotRestored() => ApplyAppearance();
-    public void SetOwnerWindow(MainWindow owner) => _ownerWindow = owner;
+    public void SetHostWindowHidden(bool hidden) => _mediaHost?.SetHostWindowHidden(hidden);
+    public void SetOwnerWindow(MainWindow owner)
+    {
+        _ownerWindow = owner;
+        _mediaHost?.SetHostWindowHidden(owner.IsHostOccluded);
+    }
     public Func<MainWindow, ITabContent>? PrepareWindowTransfer()
     {
         if (_disposed) return null;
@@ -1689,8 +1727,26 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
 
     public bool HandleWindowKeyDown(VirtualKey key, bool ctrl, bool shift, bool alt)
     {
+        if (ctrl && !alt && key == VirtualKey.F && !_listenOnly)
+        {
+            OpenMediaSearch();
+            return true;
+        }
         if (!ctrl && !alt)
         {
+            if (key == VirtualKey.Escape)
+            {
+                if (SelectionBarHost.Visibility == Visibility.Visible || WordCardHost.Visibility == Visibility.Visible)
+                {
+                    DismissMediaCards();
+                    return true;
+                }
+                if (_searchShown)
+                {
+                    CloseMediaSearch();
+                    return true;
+                }
+            }
             if (key == VirtualKey.Space) { TogglePlayPause(); return true; }
             if (key == VirtualKey.Left) { Rewind15_Click(this, new RoutedEventArgs()); return true; }
             if (key == VirtualKey.Right) { Forward30_Click(this, new RoutedEventArgs()); return true; }
@@ -1731,6 +1787,7 @@ public sealed partial class AudiobookTabView : UserControl, ITabContent, IMiniPl
         catch { }
         _disposed = true;
         _posTimer.Stop();
+        DisposeMediaReader();
         FlushListeningTime();
         SaveProgress();
         try

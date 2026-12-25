@@ -41,6 +41,11 @@ final class AudiobookPlayer {
     var failure: String?
     var rate: Float = 1 {
         didSet {
+            let clamped = min(3.0, max(0.8, rate))
+            if clamped != rate {
+                rate = clamped
+                return
+            }
             UserDefaults.standard.set(rate, forKey: Self.rateKey)
             if isPlaying { queue.rate = rate }
             updateNowPlaying()
@@ -303,6 +308,7 @@ final class AudiobookPlayer {
         heardCoverage = AlignedPlaybackCoverage(rows: [])
         heardBookID = nil
         captionSyncRows = []
+        chapterBookSections = [:]
         cachedCaptionSection = nil
         lastCaptionSentence = nil
         settings = (try? core.audiobookSkipSettings(bookId: bookID)) ?? settings
@@ -321,6 +327,13 @@ final class AudiobookPlayer {
         captionSyncRows = map.rows
             .filter { $0.by != .unread && $0.t0Ms < $0.t1Ms }
             .sorted { $0.t0Ms < $1.t0Ms }
+        var secMap: [Int: UInt32] = [:]
+        for (i, c) in map.chapters.enumerated() {
+            if let s = c.bookSection {
+                secMap[i] = s
+            }
+        }
+        chapterBookSections = secMap
         unreadCount = map.rows.count { $0.by == .unread }
         if let detail = try? core.book(id: map.bookId) {
             var titles: [Int: String] = [:]
@@ -407,9 +420,111 @@ final class AudiobookPlayer {
         return (time - c.start, c.seconds)
     }
 
+    /// Returns timestamped sentences from the paired e-book (or generated text book) that belong to
+    /// `chapterIndex`, strictly scoped to that chapter's e-book section(s) so unaligned/placeholder
+    /// rows from other chapters with overlapping `t0Ms` never bleed into the reading view.
+    func syncedLines(forChapter chapterIndex: Int) -> [AudiobookTranscriptLine] {
+        guard hasMap, let bookID = heardBookID, chapters.indices.contains(chapterIndex) else { return [] }
+        let c = chapters[chapterIndex]
+        let chStart = c.start
+        let chEnd = c.start + c.seconds
+        let timeRows = captionSyncRows.filter { r in
+            let t0 = Double(r.t0Ms) / 1000.0
+            return t0 >= chStart - 0.15 && t0 < chEnd + 0.05
+        }
+        guard !timeRows.isEmpty else { return [] }
+
+        let scopedRows: [SyncRow]
+        if let targetSec = chapterBookSections[chapterIndex] {
+            let nextSec = ((chapterIndex + 1) ..< chapters.count).compactMap { chapterBookSections[$0] }.first
+            let validRange: ClosedRange<UInt32>
+            if let nextSec, nextSec > targetSec {
+                validRange = targetSec ... (nextSec - 1)
+            } else if chapterIndex == chapters.count - 1 {
+                validRange = targetSec ... UInt32.max
+            } else {
+                validRange = targetSec ... targetSec
+            }
+            let matched = timeRows.filter { validRange.contains($0.section) }
+            scopedRows = matched.isEmpty ? timeRows.filter { $0.section == targetSec } : matched
+        } else {
+            // Fallback when chapterBookSections has no entry for this chapter: pick the dominant
+            // section in this chapter's time span (preferring auto/user rows over spread rows).
+            let confident = timeRows.filter { $0.by == .auto || $0.by == .user }
+            let pool = confident.isEmpty ? timeRows : confident
+            var counts: [UInt32: Int] = [:]
+            for r in pool { counts[r.section, default: 0] += 1 }
+            if let dominant = counts.max(by: { $0.value < $1.value })?.key {
+                scopedRows = timeRows.filter { $0.section == dominant }
+            } else {
+                scopedRows = timeRows
+            }
+        }
+
+        // Order strictly in natural book reading order and deduplicate by (section, sentence).
+        let ordered = scopedRows.sorted {
+            if $0.section != $1.section { return $0.section < $1.section }
+            if $0.sentence != $1.sentence { return $0.sentence < $1.sentence }
+            return $0.t0Ms < $1.t0Ms
+        }
+        guard !ordered.isEmpty else { return [] }
+
+        let chTitleNorm = title(chapterIndex).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let rawTitleNorm = (c.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        var seen = Set<UInt64>()
+        var sectionCache: [UInt32: [String]] = [:]
+        var out: [AudiobookTranscriptLine] = []
+        out.reserveCapacity(ordered.count)
+        for r in ordered {
+            let key = (UInt64(r.section) << 32) | UInt64(r.sentence)
+            guard seen.insert(key).inserted else { continue }
+            let sents: [String]
+            if let cached = sectionCache[r.section] {
+                sents = cached
+            } else {
+                let loaded = (try? core.sentences(bookId: bookID, section: r.section)) ?? []
+                sectionCache[r.section] = loaded
+                sents = loaded
+            }
+            let idx = Int(r.sentence)
+            guard sents.indices.contains(idx) else { continue }
+            let text = sents[idx].trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { continue }
+            // Skip duplicate bare chapter-heading sentence at index 0 because the reader header renders `<h1>`.
+            if out.isEmpty {
+                let norm = text.lowercased()
+                if (!chTitleNorm.isEmpty && norm == chTitleNorm) || (!rawTitleNorm.isEmpty && norm == rawTitleNorm) {
+                    continue
+                }
+            }
+            let t0 = Double(r.t0Ms) / 1000.0
+            let t1 = max(t0 + 0.1, Double(r.t1Ms) / 1000.0)
+            out.append(AudiobookTranscriptLine(
+                id: "sync-\(r.section)-\(r.sentence)",
+                startSec: t0,
+                endSec: t1,
+                text: text
+            ))
+        }
+        return out
+    }
+
     private func seconds(at p: Position) -> Double {
         guard chapters.indices.contains(Int(p.section)) else { return 0 }
         return min(total, chapters[Int(p.section)].start + Double(p.sentence) / 1000)
+    }
+
+    /// Resolves an aligned e-book `Position` to its audiobook playback timestamp in seconds.
+    func seconds(forBookPosition pos: Position) -> Double? {
+        if let exact = captionSyncRows.first(where: { $0.section == pos.section && $0.sentence == pos.sentence }) {
+            return Double(exact.t0Ms) / 1000.0
+        }
+        if let nearest = captionSyncRows
+            .filter({ $0.section == pos.section })
+            .min(by: { abs(Int($0.sentence) - Int(pos.sentence)) < abs(Int($1.sentence) - Int(pos.sentence)) }) {
+            return Double(nearest.t0Ms) / 1000.0
+        }
+        return nil
     }
 
     private func position(at t: Double) -> Position {
@@ -840,9 +955,12 @@ final class AudiobookPlayer {
     /// Tracks the aligned sentence currently being listened to continuously (cleared on seek/jump
     /// so scrubbing never backfills skipped sentences into read coverage).
     @ObservationIgnored private var heardCoverage = AlignedPlaybackCoverage(rows: [])
-    @ObservationIgnored private var heardBookID: String?
+    /// The e-book (or transcribed text version) this recording is currently aligned with, when `hasMap == true`.
+    private(set) var heardBookID: String?
     /// Sorted synced rows used to resolve live caption timings without main-thread FFI on every 0.15s tick.
     @ObservationIgnored private var captionSyncRows: [SyncRow] = []
+    /// Mapping from audiobook chapter index to the aligned e-book section index (`map.chapters[i].bookSection`).
+    @ObservationIgnored private var chapterBookSections: [Int: UInt32] = [:]
     /// Cached sentences for the active `(book, section)` so `publishCaption()` never re-fetches a chapter every tick.
     @ObservationIgnored private var cachedCaptionSection: (book: String, section: UInt32, sentences: [String])?
     @ObservationIgnored private var lastCaptionSentence: (book: String, section: UInt32, sentence: UInt32, startedAt: Double)?
@@ -901,6 +1019,7 @@ final class AudiobookPlayer {
     private func captionSyncRow(at seconds: Double) -> SyncRow? {
         guard !captionSyncRows.isEmpty else { return nil }
         let ms = seconds * 1000.0
+        let targetSec = chapterBookSections[chapter]
         var lo = 0
         var hi = captionSyncRows.count - 1
         var best = -1
@@ -914,6 +1033,17 @@ final class AudiobookPlayer {
             }
         }
         if best >= 0 {
+            if let targetSec {
+                // Walk back across tied/overlapping rows to prefer the active chapter's own section.
+                var k = best
+                while k >= 0 && ms <= Double(captionSyncRows[k].t1Ms) + 350.0 {
+                    if captionSyncRows[k].section == targetSec {
+                        return captionSyncRows[k]
+                    }
+                    if Double(captionSyncRows[best].t0Ms - captionSyncRows[k].t0Ms) > 15000 { break }
+                    k -= 1
+                }
+            }
             let candidate = captionSyncRows[best]
             if ms <= Double(candidate.t1Ms) + 350.0 {
                 return candidate
@@ -1394,7 +1524,7 @@ final class AudiobookPlayer {
         })))
         let speeds = center.changePlaybackRateCommand
         speeds.isEnabled = true
-        speeds.supportedPlaybackRates = [0.75, 1, 1.25, 1.5, 2, 3]
+        speeds.supportedPlaybackRates = [0.8, 1, 1.2, 1.5, 2, 3]
         remoteTargets.append((speeds, speeds.addTarget(handler: Self.rateCommand { [weak self] in self?.rate = $0 })))
     }
 

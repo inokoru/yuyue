@@ -516,6 +516,27 @@ enum ReadingGlosses {
 }
 #endif
 
+/// Shared host contract so E-book (`ReaderModel`), Audiobook, and Podcast (`MediaReaderController`)
+/// all render the exact same `WordCard` / `SentenceCard` / `PhoneWordCard` / `PhoneSentenceCard`.
+@MainActor
+protocol WordCardHost: AnyObject {
+    var fullDefinitionShown: Bool { get set }
+    var sentenceTranslation: SentenceTranslation? { get set }
+    func say(_ text: String, language: String?)
+    func openSelectionShadowing(
+        _ rawText: String,
+        contextSentence: String?,
+        initialWordInfo: ShadowingWordInfo?,
+        forceWord: Bool,
+        section: UInt32?,
+        language: String?
+    )
+    func keep(_ on: Bool)
+    func closeLookup()
+}
+
+extension ReaderModel: WordCardHost {}
+
 /// The word clicked, and what its card shows.
 struct WordLookup: Equatable {
     let id = UUID()
@@ -1726,14 +1747,6 @@ extension ReaderModel {
     // MARK: 双击一句
 
     func pager(_ pager: ReaderPager, doubleTapped m: ReaderMessage) {
-        #if os(iOS)
-        // 双击屏幕边缘进出沉浸: the outer eighth on either side, where no words are.
-        if let x = m.x.map({ CGFloat($0) }), pager.bounds.width > 0, x < pager.bounds.width * 0.12 || x > pager.bounds.width * 0.88 {
-            chromeShown = false
-            immersive.toggle()
-            return
-        }
-        #endif
         guard isForeign, let s = m.sentence, let section = pager.current?.section else { return }
         dismissCards()
         closeLookup()

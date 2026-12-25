@@ -181,6 +181,10 @@ public sealed class DevicePrefs
     public string CollectionSort { get; set; } = "custom";
     public string NotesViewMode { get; set; } = "book"; // book | timeline
     public double AudiobookRate { get; set; } = 1.0;
+    public bool AudiobookAudioFocus { get; set; } = false;
+    public Dictionary<string, string> AudiobookTranscriptLangOverrides { get; set; } = new();
+    public bool PodcastAudioFocus { get; set; } = false;
+    public bool PodcastCleanFillers { get; set; } = false;
     public string QuoteShareLook { get; set; } = "cover";
     public string QuoteShareShape { get; set; } = "tall";
     public bool QuoteShareIncludeThought { get; set; } = true;
@@ -614,6 +618,7 @@ public sealed class LibraryService : IDisposable
     public KokoroVoiceModel Kokoro { get; }
     public LiveVoiceModel LiveVoice { get; }
     public AudiobookWork AudiobookWork { get; }
+    public AudiobookLiveTranscriptService AudiobookLiveTranscript => AudiobookWork.LiveTranscript;
     public CloudVoiceService CloudVoices { get; }
     public FontShelfService Fonts { get; }
     public PodcastService Podcasts { get; }

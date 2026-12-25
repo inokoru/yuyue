@@ -57,8 +57,8 @@ final class PodcastHub {
     private(set) var isPlaying = false
     private(set) var currentTime: Double = 0
     private(set) var duration: Double = 0
-    /// Unified audio speed presets matching Audiobook (`AudiobookScreen`) and Reader (`3×` ceiling).
-    static let supportedRates: [Float] = [0.75, 1.0, 1.1, 1.2, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0]
+    /// Unified audio speed presets matching Ebook (`ListenCard`), Audiobook, and `YYPlaybackRate.presets` (`0.8×–3.0×`).
+    static let supportedRates: [Float] = YYPlaybackRate.presets.map(Float.init)
     nonisolated private static let rateKey = "podcast.rate"
     nonisolated static let stepModeKey = "podcast.stepBySentence"
 
@@ -68,7 +68,7 @@ final class PodcastHub {
 
     var rate: Float = 1.0 {
         didSet {
-            let clamped = min(3.0, max(0.75, rate))
+            let clamped = min(3.0, max(0.8, rate))
             if clamped != rate {
                 rate = clamped
                 return
@@ -174,7 +174,7 @@ final class PodcastHub {
         self.core = core
         self.dataDir = dataDir
         let savedRate = UserDefaults.standard.float(forKey: Self.rateKey)
-        self.rate = savedRate >= 0.75 ? min(3.0, savedRate) : 1.0
+        self.rate = savedRate >= 0.8 ? min(3.0, savedRate) : 1.0
         self.stepMode = UserDefaults.standard.bool(forKey: Self.stepModeKey)
         self.studioVoiceStyle = UserDefaults.standard.string(forKey: "podcast.studioVoiceStyle") ?? "studio-duo-zh"
         self.rememberedVoices = (UserDefaults.standard.dictionary(forKey: "podcast.rememberedVoices") as? [String: Bool]) ?? [:]
@@ -1756,6 +1756,15 @@ final class PodcastHub {
         let quote = win.quoteText.isEmpty
             ? String(localized: "原声片段 \(PodcastFormat.clock(win.t0)) – \(PodcastFormat.clock(win.t1))")
             : win.quoteText
+
+        // Deduplicate: pressing clip repeatedly at the same moment/sentence returns the existing clip
+        // instead of creating identical duplicate entries.
+        if let existing = clips(for: issue.id).first(where: {
+            abs($0.t0 - win.t0) < 1.5 && $0.quoteText == quote
+        }) {
+            lastNotice = String(localized: "这段原声已在书摘中")
+            return existing
+        }
 
         var relPath: String?
         if let url = resolvedAudioURL(for: issue), url.isFileURL {
