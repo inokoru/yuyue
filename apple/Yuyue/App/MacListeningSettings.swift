@@ -1188,18 +1188,25 @@ struct MacVoicePanel: View {
                     }
                     if !NeuTtsModel.isInstalled {
                         PanelCard {
-                            PanelButton(systemImage: "arrow.down.circle", tint: YYColor.ok) {
+                            let isDownloading = neuDl.phase.kind == .downloading
+                            PanelButton(systemImage: isDownloading ? "pause.circle" : "arrow.down.circle", tint: YYColor.ok) {
                                 switch neuDl.phase {
                                 case .downloading(let frac):
                                     Text("正在下载 NeuTTS 离线语音 \(Int((frac * 100).rounded()))%").foregroundStyle(YYColor.ok)
                                     Spacer(minLength: 8)
                                     ProgressView().controlSize(.mini)
+                                    Button("暂停") { neuDl.pause() }.controlSize(.small)
+                                case .paused(let frac):
+                                    Text("已暂停 \(Int((frac * 100).rounded()))% · 点击继续下载").foregroundStyle(YYColor.t1)
+                                    Spacer(minLength: 8)
                                     Button("取消") { neuDl.cancel() }.controlSize(.small)
                                 default:
                                     Text("一键下载 NeuTTS 离线语音（\(NeuTtsModel.totalMegabytes) MB）").foregroundStyle(YYColor.ok)
                                     Spacer(minLength: 0)
                                 }
-                            } action: { neuDl.start() }
+                            } action: {
+                                if isDownloading { neuDl.pause() } else { neuDl.start() }
+                            }
                         }
                     }
                 } else {
@@ -1243,17 +1250,26 @@ struct MacVoicePanel: View {
                 }
                 if !KokoroModel.isInstalled {
                     PanelCard {
-                        PanelButton(systemImage: "arrow.down.circle", tint: YYColor.ok) {
-                            switch KokoroDownload.shared.phase {
+                        let kokoroDl = KokoroDownload.shared
+                        let isDownloading = kokoroDl.phase.kind == .downloading
+                        PanelButton(systemImage: isDownloading ? "pause.circle" : "arrow.down.circle", tint: YYColor.ok) {
+                            switch kokoroDl.phase {
                             case .downloading(let frac):
                                 Text("正在下载离线语音 \(Int((frac * 100).rounded()))%").foregroundStyle(YYColor.ok)
                                 Spacer(minLength: 8)
                                 ProgressView().controlSize(.mini)
+                                Button("暂停") { kokoroDl.pause() }.controlSize(.small)
+                            case .paused(let frac):
+                                Text("已暂停 \(Int((frac * 100).rounded()))% · 点击继续下载").foregroundStyle(YYColor.t1)
+                                Spacer(minLength: 8)
+                                Button("取消") { kokoroDl.cancel() }.controlSize(.small)
                             default:
                                 Text("一键下载 Kokoro 离线语音（\(KokoroModel.totalMegabytes) MB）").foregroundStyle(YYColor.ok)
                                 Spacer(minLength: 0)
                             }
-                        } action: { KokoroDownload.shared.start() }
+                        } action: {
+                            if isDownloading { kokoroDl.pause() } else { kokoroDl.start() }
+                        }
                     }
                 }
                 PanelHint(String(localized: "轻量级离线朗读语音，无需联网即可自然朗读中英文书籍。"))

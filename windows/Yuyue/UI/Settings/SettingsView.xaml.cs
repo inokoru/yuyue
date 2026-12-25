@@ -933,9 +933,9 @@ public sealed partial class SettingsView : UserControl, ITabContent
         [nameof(DevicePrefs.SyncRecordings)] = "同步朗读录音",
         [nameof(DevicePrefs.ObsidianFolder)] = "Obsidian 目录",
         [nameof(DevicePrefs.AnalyticsEnabled)] = "匿名使用统计",
-        [nameof(DevicePrefs.HideReaderFooter)] = "隐藏底部进度",
-        [nameof(DevicePrefs.KeepProgressHairline)] = "底部保留进度细线",
-        [nameof(DevicePrefs.HideChapterMeta)] = "隐藏每章读/听时间",
+        [nameof(DevicePrefs.HideReaderFooter)] = "显示底部章节与页码",
+        [nameof(DevicePrefs.ShowProgressHairline)] = "显示底部进度细线",
+        [nameof(DevicePrefs.HideChapterMeta)] = "显示章首读/听时长",
     };
 
     private static readonly (string Name, string Label, PropertyInfo Prop)[] TrackedPrefProps =

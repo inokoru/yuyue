@@ -830,13 +830,16 @@ struct VoiceSourcePage: View {
                 Spacer(minLength: 8)
                 #if os(macOS)
                 if let current {
-                    CompactPinnedVoiceChip(
+                    PinnedVoiceMini(
                         voice: current,
                         book: book,
                         elsewhere: VoiceSource.of(current) != source
                     )
                 } else {
-                    Text("点击试听，悬停后点击「选择」").font(.yy(size: 11)).foregroundStyle(YYColor.t3).lineLimit(1)
+                    Text("点击试听，悬停后点击「选择」")
+                        .font(.yy(size: 11))
+                        .foregroundStyle(YYColor.t3)
+                        .lineLimit(1)
                 }
                 #else
                 if source == .neutts {
@@ -846,16 +849,22 @@ struct VoiceSourcePage: View {
                 }
                 #endif
             }
-            .padding(.top, 12).padding(.bottom, 8)
+            .padding(.top, 10).padding(.bottom, 8)
             #if os(iOS)
-            if let current { PinnedVoice(voice: current, book: book, elsewhere: VoiceSource.of(current) != source).padding(.bottom, 6) }
+            if let current {
+                PinnedVoice(voice: current, book: book, elsewhere: VoiceSource.of(current) != source)
+                    .padding(.bottom, 6)
+            }
             #endif
             if source == .mac {
                 offlineStatusStrip(String(localized: "直接调用系统自带语音，免下载离线可用"))
             }
             // What they're all saying stays in sight; only the voices under it scroll.
             if let custom = focus.customLine(book) {
-                YourLine(text: custom).padding(.top, 4).padding(.bottom, 4)
+                YourLine(text: custom) {
+                    focus.clearCustomLine(book)
+                }
+                .padding(.top, 4).padding(.bottom, 4)
             } else {
                 DailyQuoteCard(
                     quote: DailyQuote.shared.current(book.rawValue),
@@ -1078,10 +1087,17 @@ struct VoiceSourcePage: View {
                 if case .downloading(let frac) = neuDl.phase { return frac }
                 return nil
             }()
+            let pausedFrac: Double? = {
+                if case .paused(let frac) = neuDl.phase { return frac }
+                return nil
+            }()
             let failed = neuDl.phase == .failed
             let tip: String = {
                 if let frac = downloadingFrac {
-                    return String(localized: "正在下载 NeuTTS 离线语音 \(Int((frac * 100).rounded()))% · 点击取消")
+                    return String(localized: "正在下载 NeuTTS 离线语音 \(Int((frac * 100).rounded()))% · 点击暂停")
+                }
+                if let frac = pausedFrac {
+                    return String(localized: "已暂停下载 \(Int((frac * 100).rounded()))% · 点击继续")
                 }
                 if !runtimeReady {
                     return String(localized: "NeuTTS 离线语音（约 \(NeuTtsModel.totalMegabytes) MB）· 待内置原生引擎")
@@ -1093,56 +1109,19 @@ struct VoiceSourcePage: View {
             }()
             Button {
                 if downloadingFrac != nil {
-                    neuDl.cancel()
+                    neuDl.pause()
                 } else if !runtimeReady {
                     withAnimation(YYMotion.quick) { focus.toggleConfig(for: .neutts) }
                 } else {
                     neuDl.start()
                 }
             } label: {
-                Group {
-                    if let frac = downloadingFrac {
-                        HStack(spacing: 5) {
-                            ZStack {
-                                Circle().stroke(YYColor.line, lineWidth: 1.5)
-                                Circle()
-                                    .trim(from: 0, to: max(0.08, min(1, frac)))
-                                    .stroke(YYTint.standard.accent, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
-                                    .rotationEffect(.degrees(-90))
-                                RoundedRectangle(cornerRadius: 1)
-                                    .fill(YYColor.t2)
-                                    .frame(width: 4.5, height: 4.5)
-                            }
-                            .frame(width: 13, height: 13)
-                            Text("\(Int((frac * 100).rounded()))%")
-                                .font(.yy(size: 11, weight: .semibold))
-                                .monospacedDigit()
-                                .foregroundStyle(YYTint.standard.accent)
-                        }
-                        .fixedSize()
-                        .padding(.horizontal, 8)
-                        .frame(height: 28)
-                    } else {
-                        ViewThatFits(in: .horizontal) {
-                            HStack(spacing: 4.5) {
-                                Image(systemName: "arrow.down.circle")
-                                    .font(.yy(size: 12, weight: .medium))
-                                Text("下载")
-                                    .font(.yy(size: 11.5, weight: .medium))
-                            }
-                            .fixedSize()
-                            .padding(.horizontal, 8)
-                            .frame(height: 28)
-
-                            Image(systemName: "arrow.down.circle")
-                                .font(.yy(size: 13, weight: .medium))
-                                .frame(width: 28, height: 28)
-                                .fixedSize()
-                        }
-                        .foregroundStyle(failed ? YYColor.danger : (runtimeReady ? YYColor.t2 : YYColor.t3))
-                    }
-                }
-                .contentShape(.rect(cornerRadius: 8))
+                offlineDownloadButtonLabel(
+                    downloadingFrac: downloadingFrac,
+                    pausedFrac: pausedFrac,
+                    failed: failed,
+                    runtimeReady: runtimeReady
+                )
             }
             .buttonStyle(HoverSquareStyle(on: false))
             .help(tip)
@@ -1152,10 +1131,17 @@ struct VoiceSourcePage: View {
                 if case .downloading(let frac) = kokoroDl.phase { return frac }
                 return nil
             }()
+            let pausedFrac: Double? = {
+                if case .paused(let frac) = kokoroDl.phase { return frac }
+                return nil
+            }()
             let failed = kokoroDl.phase == .failed
             let tip: String = {
                 if let frac = downloadingFrac {
-                    return String(localized: "正在下载 Kokoro 离线语音 \(Int((frac * 100).rounded()))%")
+                    return String(localized: "正在下载 Kokoro 离线语音 \(Int((frac * 100).rounded()))% · 点击暂停")
+                }
+                if let frac = pausedFrac {
+                    return String(localized: "已暂停下载 \(Int((frac * 100).rounded()))% · 点击继续")
                 }
                 if failed {
                     return String(localized: "继续下载 Kokoro 离线语音（约 \(KokoroModel.totalMegabytes) MB）")
@@ -1163,55 +1149,119 @@ struct VoiceSourcePage: View {
                 return String(localized: "下载 Kokoro 离线语音（约 \(KokoroModel.totalMegabytes) MB）")
             }()
             Button {
-                if downloadingFrac == nil {
+                if downloadingFrac != nil {
+                    kokoroDl.pause()
+                } else {
                     kokoroDl.start()
                 }
             } label: {
-                Group {
-                    if let frac = downloadingFrac {
-                        HStack(spacing: 5) {
-                            ZStack {
-                                Circle().stroke(YYColor.line, lineWidth: 1.5)
-                                Circle()
-                                    .trim(from: 0, to: max(0.08, min(1, frac)))
-                                    .stroke(YYTint.standard.accent, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
-                                    .rotationEffect(.degrees(-90))
-                            }
-                            .frame(width: 13, height: 13)
-                            Text("\(Int((frac * 100).rounded()))%")
-                                .font(.yy(size: 11, weight: .semibold))
-                                .monospacedDigit()
-                                .foregroundStyle(YYTint.standard.accent)
-                        }
-                        .fixedSize()
-                        .padding(.horizontal, 8)
-                        .frame(height: 28)
-                    } else {
-                        ViewThatFits(in: .horizontal) {
-                            HStack(spacing: 4.5) {
-                                Image(systemName: "arrow.down.circle")
-                                    .font(.yy(size: 12, weight: .medium))
-                                Text("下载")
-                                    .font(.yy(size: 11.5, weight: .medium))
-                            }
-                            .fixedSize()
-                            .padding(.horizontal, 8)
-                            .frame(height: 28)
-
-                            Image(systemName: "arrow.down.circle")
-                                .font(.yy(size: 13, weight: .medium))
-                                .frame(width: 28, height: 28)
-                                .fixedSize()
-                        }
-                        .foregroundStyle(failed ? YYColor.danger : YYColor.t2)
-                    }
-                }
-                .contentShape(.rect(cornerRadius: 8))
+                offlineDownloadButtonLabel(
+                    downloadingFrac: downloadingFrac,
+                    pausedFrac: pausedFrac,
+                    failed: failed,
+                    runtimeReady: true
+                )
             }
             .buttonStyle(HoverSquareStyle(on: false))
             .help(tip)
             .accessibilityLabel(Text(tip))
         }
+    }
+
+    @ViewBuilder private func offlineDownloadButtonLabel(
+        downloadingFrac: Double?,
+        pausedFrac: Double?,
+        failed: Bool,
+        runtimeReady: Bool
+    ) -> some View {
+        Group {
+            if let frac = downloadingFrac {
+                HStack(spacing: 5) {
+                    ZStack {
+                        Circle().stroke(YYColor.line, lineWidth: 1.5)
+                        Circle()
+                            .trim(from: 0, to: max(0.08, min(1, frac)))
+                            .stroke(YYTint.standard.accent, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                        HStack(spacing: 1.5) {
+                            RoundedRectangle(cornerRadius: 0.6).fill(YYColor.t2).frame(width: 1.5, height: 5)
+                            RoundedRectangle(cornerRadius: 0.6).fill(YYColor.t2).frame(width: 1.5, height: 5)
+                        }
+                    }
+                    .frame(width: 14, height: 14)
+                    Text("\(Int((frac * 100).rounded()))%")
+                        .font(.yy(size: 11, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(YYTint.standard.accent)
+                }
+                .fixedSize()
+                .padding(.horizontal, 8)
+                .frame(height: 28)
+            } else if let frac = pausedFrac {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 5) {
+                        ZStack {
+                            Circle().stroke(YYColor.line, lineWidth: 1.5)
+                            Circle()
+                                .trim(from: 0, to: max(0.08, min(1, frac)))
+                                .stroke(YYColor.t2, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                                .rotationEffect(.degrees(-90))
+                            PlayGlyph(playing: false, size: 5)
+                                .foregroundStyle(YYColor.t1)
+                                .offset(x: 0.5)
+                        }
+                        .frame(width: 14, height: 14)
+                        Text("已暂停 \(Int((frac * 100).rounded()))%")
+                            .font(.yy(size: 11, weight: .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(YYColor.t2)
+                    }
+                    .fixedSize()
+                    .padding(.horizontal, 8)
+                    .frame(height: 28)
+
+                    HStack(spacing: 4) {
+                        ZStack {
+                            Circle().stroke(YYColor.line, lineWidth: 1.5)
+                            Circle()
+                                .trim(from: 0, to: max(0.08, min(1, frac)))
+                                .stroke(YYColor.t2, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                                .rotationEffect(.degrees(-90))
+                            PlayGlyph(playing: false, size: 5)
+                                .foregroundStyle(YYColor.t1)
+                                .offset(x: 0.5)
+                        }
+                        .frame(width: 14, height: 14)
+                        Text("\(Int((frac * 100).rounded()))%")
+                            .font(.yy(size: 11, weight: .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(YYColor.t2)
+                    }
+                    .fixedSize()
+                    .padding(.horizontal, 7)
+                    .frame(height: 28)
+                }
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 4.5) {
+                        Image(systemName: "arrow.down.circle")
+                            .font(.yy(size: 12, weight: .medium))
+                        Text("下载")
+                            .font(.yy(size: 11.5, weight: .medium))
+                    }
+                    .fixedSize()
+                    .padding(.horizontal, 8)
+                    .frame(height: 28)
+
+                    Image(systemName: "arrow.down.circle")
+                        .font(.yy(size: 13, weight: .medium))
+                        .frame(width: 28, height: 28)
+                        .fixedSize()
+                }
+                .foregroundStyle(failed ? YYColor.danger : (runtimeReady ? YYColor.t2 : YYColor.t3))
+            }
+        }
+        .contentShape(.rect(cornerRadius: 8))
     }
     #endif
 
@@ -2215,30 +2265,67 @@ private struct DailyQuotePressStyle: ButtonStyle {
     }
 }
 
-/// What every voice says back: your line, as your own dark bubble on the right.
+/// What every voice says back: your line as a light ice-blue chat bubble (`#F4F8FE` / `#DEE3F4`)
+/// on the right with `我`, hugging short text tightly and showing a quiet always-visible
+/// `回到每日一言` link directly underneath.
 private struct YourLine: View {
     let text: String
+    let onReset: () -> Void
+    @State private var hoveringReset = false
+    @Environment(\.colorScheme) private var scheme
+
     var body: some View {
         #if os(macOS)
-        let widest: CGFloat = 272, room: CGFloat = 24
+        let widest: CGFloat = 290, room: CGFloat = 24
         #else
-        // A phone's column: the bubble may take what's left beside 我.
         let widest: CGFloat = 230, room: CGFloat = 20
         #endif
-        HStack(alignment: .top, spacing: 10) {
-            Spacer(minLength: room)
-            ViewThatFits(in: .horizontal) {
-                Text(text).fixedSize()
-                Text(text).fixedSize(horizontal: false, vertical: true)
+        let bubbleFill = scheme == .dark
+            ? Color(yy: YYRGBA(38, 49, 68))
+            : Color(yy: YYRGBA(244, 248, 254))
+        let bubbleRing = scheme == .dark
+            ? Color(yy: YYRGBA(66, 84, 116, 0.7))
+            : Color(yy: YYRGBA(222, 227, 244))
+
+        VStack(alignment: .trailing, spacing: 4) {
+            HStack(alignment: .top, spacing: 10) {
+                Spacer(minLength: room)
+                Text(text)
+                    .font(.custom("Songti SC", size: 13))
+                    .lineSpacing(3.7)
+                    .foregroundStyle(YYColor.t1)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .background(bubbleFill, in: .rect(cornerRadius: 14))
+                    .ring(bubbleRing, radius: 14)
+                    .frame(maxWidth: widest, alignment: .trailing)
+
+                // As big as the voices' own heads down the list.
+                Text("我")
+                    .font(.yy(size: 13, weight: .semibold))
+                    .foregroundStyle(YYColor.t2)
+                    .frame(width: 34, height: 34)
+                    .background(YYColor.inset, in: .circle)
             }
-            .frame(maxWidth: widest, alignment: .trailing)
-            .font(.custom("Songti SC", size: 13)).lineSpacing(3.7)
-            .foregroundStyle(YYColor.card)
-            .padding(.horizontal, 14).padding(.vertical, 9.85)
-            .background(YYColor.t1, in: .rect(cornerRadius: 14))
-            // As big as the voices' own heads down the list.
-            Text("我").font(.yy(size: 13, weight: .semibold)).foregroundStyle(YYColor.t2)
-                .frame(width: 34, height: 34).background(YYColor.inset, in: .circle)
+            Button(action: onReset) {
+                HStack(spacing: 3.5) {
+                    Image(systemName: "arrow.uturn.backward")
+                        .font(.system(size: 9.5, weight: .semibold))
+                    Text("回到每日一言")
+                        .font(.yy(size: 10.5, weight: .medium))
+                }
+                .foregroundStyle(hoveringReset ? YYColor.t1 : YYColor.t3)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .onHover { hoveringReset = $0 }
+            .padding(.trailing, 42)
+            .help(Text("切换回每日一言"))
+            .accessibilityLabel(Text("回到每日一言"))
         }
         .padding(.horizontal, 10)
     }
@@ -2281,12 +2368,13 @@ struct VoiceAvatar: View {
             .background { if pinned { Circle().fill(YYColor.card).padding(-2) } }
             .overlay(alignment: .bottomTrailing) {
                 if pinned {
-                    PinGlyph(size: 8, badge: true).foregroundStyle(YYColor.t1)
-                        .frame(width: 15, height: 15)
+                    let compact = size <= 24
+                    PinGlyph(size: compact ? 6.5 : 8, badge: true).foregroundStyle(YYColor.t1)
+                        .frame(width: compact ? 12 : 15, height: compact ? 12 : 15)
                         .background(YYColor.card, in: .circle)
                         .overlay(Circle().strokeBorder(YYColor.line, lineWidth: 0.5))
                         .shadow(color: .black.opacity(0.1), radius: 1, y: 1)
-                        .offset(x: 4, y: 4)
+                        .offset(x: compact ? 2.5 : 4, y: compact ? 2.5 : 4)
                 }
             }
     }
@@ -2315,36 +2403,54 @@ struct VoiceBubble: View {
     var body: some View {
         let playing = state.voiceID == voice.id
         let secs = Self.seconds(text, rate: rate)
-        let bars = min(24, 8 + secs * 2, max(4, (widest - 94) / 4))
+        let mini = height <= 26
+        let bars = mini
+            ? min(8, max(5, (widest - 64) / 4))
+            : min(24, 8 + secs * 2, max(4, (widest - 94) / 4))
+        let bubbleWidth = mini
+            ? CGFloat(min(widest, 56 + bars * 4 + 22))
+            : CGFloat(min(widest, 66 + bars * 4 + 28))
+        let corner = min(14, height / 2)
         Button {
             ListeningFocus.shared.listen(voice, text: text)
         } label: {
             TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !playing)) { t in
                 let p = playing ? state.progress(at: t.date) : nil
-                HStack(spacing: 8) {
-                    PlayGlyph(playing: playing, size: 8)
+                HStack(spacing: mini ? 5.5 : 8) {
+                    PlayGlyph(playing: playing, size: mini ? 6.5 : 8)
                         .foregroundStyle(dark ? YYColor.card : YYColor.t1)
-                        .frame(width: 22, height: 22)
+                        .frame(width: mini ? 18 : 22, height: mini ? 18 : 22)
                         .background(dark ? Color.white.opacity(0.16) : YYColor.inset, in: .circle)
                     // Played so far: its bars darken, as a voice message's do; the bubble stays as it is.
-                    Wave(seed: voice.id, bars: bars, ink: dark ? YYColor.card.opacity(0.5) : YYColor.t3.opacity(0.6),
-                         played: p, playedInk: dark ? YYColor.card : YYColor.t1)
+                    Wave(
+                        seed: voice.id,
+                        bars: bars,
+                        ink: dark ? YYColor.card.opacity(0.5) : YYColor.t3.opacity(0.6),
+                        played: p,
+                        playedInk: dark ? YYColor.card : YYColor.t1,
+                        tallest: mini ? 11 : 14,
+                        barWidth: mini ? 1.8 : 2,
+                        barSpacing: mini ? 1.8 : 2
+                    )
                     Spacer(minLength: 0)
-                    Text("\(secs)″").font(.yy(size: 11).monospacedDigit()).foregroundStyle(dark ? YYColor.card.opacity(0.6) : YYColor.t3)
+                    Text("\(secs)″")
+                        .font(.yy(size: mini ? 10.5 : 11).monospacedDigit())
+                        .foregroundStyle(dark ? YYColor.card.opacity(0.6) : YYColor.t3)
                 }
-                .padding(.leading, height < 28 ? 3 : 5).padding(.trailing, height < 28 ? 9 : 12)
-                .frame(width: CGFloat(min(widest, 66 + bars * 4 + 28)), height: height)
+                .padding(.leading, mini ? 3 : (height < 28 ? 3 : 5))
+                .padding(.trailing, mini ? 8 : (height < 28 ? 9 : 12))
+                .frame(width: bubbleWidth, height: height)
                 .background(dark ? YYColor.t1 : YYColor.card)
-                .clipShape(.rect(cornerRadius: min(14, height / 2)))
+                .clipShape(.rect(cornerRadius: corner))
                 // The one listened to: its hairline a shade darker, not lifted on a shadow.
-                .ring(dark ? .clear : (lifted ? YYColor.t3.opacity(0.7) : YYColor.line), radius: min(14, height / 2))
+                .ring(dark ? .clear : (lifted ? YYColor.t3.opacity(0.7) : YYColor.line), radius: corner)
                 .shadow(color: dark ? .clear : Color(yy: YYRGBA(51, 46, 41, 0.05)), radius: 1, y: 1)
                 .animation(.easeOut(duration: 0.15), value: lifted)
                 .overlay {
-                    if playing && p == nil { Shimmer().clipShape(.rect(cornerRadius: 14)) }
+                    if playing && p == nil { Shimmer().clipShape(.rect(cornerRadius: corner)) }
                 }
             }
-            .contentShape(.rect(cornerRadius: 14))
+            .contentShape(.rect(cornerRadius: corner))
         }
         .buttonStyle(.plain)
         .help(Text(playing ? "停止" : "听\(voice.name)念"))
@@ -2377,16 +2483,21 @@ private struct Wave: View {
     /// How much has been heard, 0…1; nil when it isn't playing.
     var played: Double?
     var playedInk: Color = YYColor.t1
+    var tallest: Double = 14
+    var barWidth: CGFloat = 2
+    var barSpacing: CGFloat = 2
 
     var body: some View {
-        let heights = waveHeights(seed: seed, bars: bars, tallest: 14, taper: 0.5)
+        let heights = waveHeights(seed: seed, bars: bars, tallest: tallest, taper: 0.5)
         let heard = Int(((played ?? 0) * Double(bars)).rounded(.down))
-        return HStack(spacing: 2) {
+        return HStack(spacing: barSpacing) {
             ForEach(Array(heights.enumerated()), id: \.offset) { i, h in
-                RoundedRectangle(cornerRadius: 1).fill(i < heard ? playedInk : ink).frame(width: 2, height: h)
+                RoundedRectangle(cornerRadius: barWidth / 2)
+                    .fill(i < heard ? playedInk : ink)
+                    .frame(width: barWidth, height: h)
             }
         }
-        .frame(height: 14)
+        .frame(height: tallest)
     }
 }
 
@@ -2512,6 +2623,11 @@ private struct VoiceMessage: View {
                             if kokoroUninstalled, case .downloading(let f) = phase { return f }
                             return nil
                         }()
+                        let pausedFraction: Double? = {
+                            if neuTtsUninstalled, case .paused(let f) = neuPhase { return f }
+                            if kokoroUninstalled, case .paused(let f) = phase { return f }
+                            return nil
+                        }()
                         let dlFailed = (neuTtsUninstalled && neuPhase == .failed) || (kokoroUninstalled && phase == .failed)
                         Button {
                             guard !neuRuntimeMissing else { return }
@@ -2542,6 +2658,14 @@ private struct VoiceMessage: View {
                                         .font(.yy(size: 11.5, weight: isQueued ? .semibold : .medium))
                                         .monospacedDigit()
                                         .foregroundStyle(isQueued ? YYTint.standard.accent : YYColor.t2)
+                                } else if let frac = pausedFraction {
+                                    Image(systemName: "play.circle")
+                                        .font(.yy(size: 12, weight: .semibold))
+                                        .foregroundStyle(YYTint.standard.accent)
+                                    Text("已暂停 \(Int((frac * 100).rounded()))% · 点此继续下载")
+                                        .font(.yy(size: 11.5, weight: .medium))
+                                        .monospacedDigit()
+                                        .foregroundStyle(YYColor.t2)
                                 } else if dlFailed {
                                     Image(systemName: "arrow.clockwise.circle")
                                         .font(.yy(size: 12, weight: .semibold))
@@ -2639,68 +2763,41 @@ private struct VoiceRowAccessibilityActions: ViewModifier {
 }
 
 #if os(macOS)
-/// Miniature version of `PinnedVoice` tucked beside 中文书/英文书 on macOS: keeps the original
-/// tinted rounded card, pinned mini avatar, and pin glyph, replacing the heavy dark bubble with
-/// a quiet grey play toggle and duration seconds.
-private struct CompactPinnedVoiceChip: View {
+/// Compact mini edition of `PinnedVoice` tucked on the right of 中文书/英文书 on macOS:
+/// exact same warm signature card + pinned mini avatar + crisp light mini `VoiceBubble` + pin,
+/// without taking a full extra row above the quote card.
+private struct PinnedVoiceMini: View {
     let voice: any Voice
     let book: VoiceBook
     let elsewhere: Bool
-    @AppStorage("player.rate") private var rate = 1.0
-    @State private var hovering = false
     @Environment(\.colorScheme) private var scheme
     private var focus: ListeningFocus { .shared }
 
     var body: some View {
         let c = VoiceColors.of(voice.id)
-        let playing = PreviewState.shared.voiceID == voice.id
-        let secs = VoiceBubble.seconds(focus.line(book), rate: rate)
-        Button {
-            focus.listen(voice, text: focus.line(book))
-        } label: {
-            HStack(spacing: 6) {
-                VoiceAvatar(voice: voice, size: 22, pinned: true)
-                Text(voice.name)
-                    .font(.yy(size: 11.5, weight: .semibold))
-                    .foregroundStyle(YYColor.t1)
-                    .lineLimit(1)
-                    .layoutPriority(1)
-                HStack(spacing: 4.5) {
-                    PlayGlyph(playing: playing, size: 7)
-                        .foregroundStyle(scheme == .dark ? YYColor.t1 : YYColor.card)
-                        .frame(width: 20, height: 20)
-                        .background(
-                            scheme == .dark
-                                ? Color.white.opacity(playing ? 0.24 : (hovering ? 0.20 : 0.16))
-                                : YYColor.t1.opacity(playing ? 0.84 : (hovering ? 0.78 : 0.70)),
-                            in: .circle
-                        )
-                    Text("\(secs)″")
-                        .font(.yy(size: 11).monospacedDigit())
-                        .foregroundStyle(YYColor.t3)
-                }
-                .padding(.leading, 2)
-                PinGlyph(size: 10.5)
-                    .foregroundStyle(scheme == .dark ? YYColor.t2 : c.ink.yyMix(with: YYColor.t2, by: 0.2))
-                    .padding(.leading, 2)
-            }
-            .padding(.leading, 6)
-            .padding(.trailing, 9)
-            .frame(height: 30)
-            .background(
-                scheme == .dark
-                    ? c.ground.opacity(hovering ? 0.16 : 0.12)
-                    : c.ground.opacity(hovering ? 0.40 : 0.32),
-                in: .rect(cornerRadius: 11)
-            )
-            .background(YYColor.card, in: .rect(cornerRadius: 11))
-            .ring(scheme == .dark ? YYColor.line : c.ink.opacity(0.16), radius: 11)
-            .spreadShadow(scheme == .dark ? .clear : Color(yy: YYRGBA(51, 46, 41, 0.14)), y: 3, blur: 10, spread: 5, radius: 11)
-            .contentShape(.rect(cornerRadius: 11))
+        HStack(spacing: 6) {
+            VoiceAvatar(voice: voice, size: 22, pinned: true)
+            Text(voice.name)
+                .font(.yy(size: 12, weight: .semibold))
+                .foregroundStyle(YYColor.t1)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(minWidth: 24)
+            VoiceBubble(voice: voice, text: focus.line(book), dark: false, height: 24, widest: 104)
+                .fixedSize()
+            PinGlyph(size: 10.5)
+                .foregroundStyle(scheme == .dark ? YYColor.t2 : c.ink.yyMix(with: YYColor.t2, by: 0.2))
+                .padding(.leading, 1)
         }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .animation(YYMotion.quick, value: hovering)
+        .padding(.leading, 6)
+        .padding(.trailing, 9)
+        .frame(height: 34)
+        .background(scheme == .dark ? c.ground.opacity(0.12) : c.ground.opacity(0.28), in: .rect(cornerRadius: 12))
+        .background(YYColor.card, in: .rect(cornerRadius: 12))
+        .ring(scheme == .dark ? YYColor.line : c.ink.opacity(0.14), radius: 12)
+        .spreadShadow(scheme == .dark ? .clear : Color(yy: YYRGBA(51, 46, 41, 0.14)), y: 3, blur: 10, spread: 4, radius: 12)
+        .contentShape(.rect(cornerRadius: 12))
+        .onTapGesture { focus.listen(voice, text: focus.line(book)) }
         .id(voice.id)
         .transition(.opacity)
         .help(Text(elsewhere
@@ -2711,7 +2808,8 @@ private struct CompactPinnedVoiceChip: View {
 }
 #endif
 
-/// The one reading this kind of book, pinned at the top: one line in a card of its own colour.
+/// The one reading this kind of book, pinned at the top: a refined warm card of its own colour,
+/// paired with a light compact mini `VoiceBubble` matching the voice messages below.
 private struct PinnedVoice: View {
     let voice: any Voice
     let book: VoiceBook
@@ -2729,42 +2827,45 @@ private struct PinnedVoice: View {
         let failedHere = PreviewState.shared.failedID == voice.id
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
-                VoiceAvatar(voice: voice, size: 28, pinned: true)
-                Text(voice.name).font(.yy(size: 12.5, weight: .semibold)).foregroundStyle(YYColor.t1).lineLimit(1)
+                VoiceAvatar(voice: voice, size: 26, pinned: true)
+                Text(voice.name)
+                    .font(.yy(size: 12.5, weight: .semibold))
+                    .foregroundStyle(YYColor.t1)
+                    .lineLimit(1)
                     .padding(.trailing, 2)
                     .layoutPriority(1)
                 #if os(macOS)
-                VoiceBubble(voice: voice, text: focus.line(book), dark: true, height: 30)
+                VoiceBubble(voice: voice, text: focus.line(book), dark: false, height: 28, widest: 132)
                 #else
                 // Shorter on a phone, so 念你的中文书 fits beside it.
-                VoiceBubble(voice: voice, text: focus.line(book), dark: true, height: 30, widest: 118)
+                VoiceBubble(voice: voice, text: focus.line(book), dark: false, height: 28, widest: 112)
                 #endif
                 Spacer(minLength: 8)
-                // 念你的中文书 with a pin big enough to read as one; on a narrow phone, the pin alone.
+                // 念你的中文书 with a pin big enough to read as one; on a narrow width, the pin alone.
                 ViewThatFits(in: .horizontal) {
-                    Label(pinWords, systemImage: "pin.fill").labelStyle(PinLabelStyle(size: 13)).fixedSize()
-                    PinGlyph(size: 15)
+                    Label(pinWords, systemImage: "pin.fill").labelStyle(PinLabelStyle(size: 11.5)).fixedSize()
+                    PinGlyph(size: 13)
                 }
                 .accessibilityLabel(Text("念你的\(book.title)"))
-                    .font(.yy(size: 11, weight: .medium))
-                    .foregroundStyle(scheme == .dark ? YYColor.t2 : c.ink.yyMix(with: YYColor.t2, by: 0.2))
-                    .lineLimit(1)
+                .font(.yy(size: 11, weight: .medium))
+                .foregroundStyle(scheme == .dark ? YYColor.t2 : c.ink.yyMix(with: YYColor.t2, by: 0.2))
+                .lineLimit(1)
             }
-            .frame(minHeight: 44)
+            .frame(minHeight: 40)
             if failedHere {
                 Text(PreviewState.shared.failedMessage ?? String(localized: "试听暂不可用，请检查网络或稍后再试"))
                     .font(.yy(size: 10.5))
                     .foregroundStyle(YYColor.danger)
                     .lineLimit(2)
-                    .padding(.leading, 36)
+                    .padding(.leading, 34)
                     .padding(.bottom, 6)
             }
         }
-        .padding(.leading, 8).padding(.trailing, 10)
-        .background(scheme == .dark ? c.ground.opacity(0.12) : c.ground.opacity(0.34), in: .rect(cornerRadius: 14))
-        .background(YYColor.card, in: .rect(cornerRadius: 14))
-        .ring(scheme == .dark ? YYColor.line : c.ink.opacity(0.16), radius: 14)
-        .spreadShadow(scheme == .dark ? .clear : Color(yy: YYRGBA(51, 46, 41, 0.3)), y: 6, blur: 18, spread: 10, radius: 14)
+        .padding(.leading, 9).padding(.trailing, 11)
+        .background(scheme == .dark ? c.ground.opacity(0.12) : c.ground.opacity(0.28), in: .rect(cornerRadius: 12))
+        .background(YYColor.card, in: .rect(cornerRadius: 12))
+        .ring(scheme == .dark ? YYColor.line : c.ink.opacity(0.14), radius: 12)
+        .spreadShadow(scheme == .dark ? .clear : Color(yy: YYRGBA(51, 46, 41, 0.16)), y: 4, blur: 12, spread: 5, radius: 12)
         .id(voice.id)
         .transition(.move(edge: .bottom).combined(with: .opacity))
     }
@@ -2909,9 +3010,27 @@ private struct OfflineSectionHeader: View {
                             .font(.yy(size: 10.5))
                             .monospacedDigit()
                             .foregroundStyle(YYColor.t3)
-                        Button("取消") { neuDl.cancel() }
+                        Button("暂停") { neuDl.pause() }
                             .font(.yy(size: 10.5, weight: .medium))
                             .foregroundStyle(YYColor.t2)
+                            .buttonStyle(.plain)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 10)
+                    .padding(.bottom, 6)
+                } else if case .paused(let frac) = neuDl.phase {
+                    HStack(spacing: 8) {
+                        Text("已暂停下载 NeuTTS 离线语音 \(Int((frac * 100).rounded()))%")
+                            .font(.yy(size: 10.5))
+                            .monospacedDigit()
+                            .foregroundStyle(YYColor.t3)
+                        Button("继续") { neuDl.start() }
+                            .font(.yy(size: 10.5, weight: .semibold))
+                            .foregroundStyle(YYTint.standard.accent)
+                            .buttonStyle(.plain)
+                        Button("取消") { neuDl.cancel() }
+                            .font(.yy(size: 10.5, weight: .medium))
+                            .foregroundStyle(YYColor.t3)
                             .buttonStyle(.plain)
                     }
                     .frame(maxWidth: .infinity)
@@ -2922,7 +3041,37 @@ private struct OfflineSectionHeader: View {
                 }
             } else if source == .kokoro, !KokoroModel.isInstalled {
                 if case .downloading(let frac) = kokoroDl.phase {
-                    DayLine(title: String(localized: "正在下载 Kokoro 离线语音 \(Int((frac * 100).rounded()))%"))
+                    HStack(spacing: 8) {
+                        Text("正在下载 Kokoro 离线语音 \(Int((frac * 100).rounded()))%")
+                            .font(.yy(size: 10.5))
+                            .monospacedDigit()
+                            .foregroundStyle(YYColor.t3)
+                        Button("暂停") { kokoroDl.pause() }
+                            .font(.yy(size: 10.5, weight: .medium))
+                            .foregroundStyle(YYColor.t2)
+                            .buttonStyle(.plain)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 10)
+                    .padding(.bottom, 6)
+                } else if case .paused(let frac) = kokoroDl.phase {
+                    HStack(spacing: 8) {
+                        Text("已暂停下载 Kokoro 离线语音 \(Int((frac * 100).rounded()))%")
+                            .font(.yy(size: 10.5))
+                            .monospacedDigit()
+                            .foregroundStyle(YYColor.t3)
+                        Button("继续") { kokoroDl.start() }
+                            .font(.yy(size: 10.5, weight: .semibold))
+                            .foregroundStyle(YYTint.standard.accent)
+                            .buttonStyle(.plain)
+                        Button("取消") { kokoroDl.cancel() }
+                            .font(.yy(size: 10.5, weight: .medium))
+                            .foregroundStyle(YYColor.t3)
+                            .buttonStyle(.plain)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 10)
+                    .padding(.bottom, 6)
                 } else {
                     DayLine(title: String(localized: "Kokoro 本机离线 · 约 \(KokoroModel.totalMegabytes) MB"))
                 }

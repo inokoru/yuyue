@@ -560,10 +560,10 @@ enum SettingsSearchIndex {
             ),
             SettingsSearchItem(
                 anchor: .readingImmersiveLine,
-                title: String(localized: "底部保留进度细线"),
-                detail: String(localized: "沉浸阅读时在页面底部显示极细进度条"),
+                title: String(localized: "沉浸时保留底部细线"),
+                detail: String(localized: "沉浸阅读隐藏底部进度后保留极细进度线"),
                 section: String(localized: "沉浸阅读"),
-                keywords: ["progress line", "immersive", "进度细线", "进度条", "沉浸"],
+                keywords: ["progress line", "immersive", "进度细线", "进度条", "沉浸", "底部细线", "书页显示"],
                 isPopular: false
             ),
             SettingsSearchItem(

@@ -468,8 +468,7 @@ public sealed partial class ReaderPaneView
 
     private void UpdateBottomHairlineVisual()
     {
-        bool show = _library.Prefs.HideReaderFooter
-            && _library.Prefs.KeepProgressHairline
+        bool show = _library.Prefs.ShowProgressHairline
             && (!IsFloatingBottomBar || !_floatingBarVisible);
         ReaderBottomHairlineHost.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         if (show) UpdateBottomHairlineWidth();

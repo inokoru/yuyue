@@ -525,6 +525,7 @@ struct PhoneReading: View {
     @AppStorage(ImmersivePrefs.hintsKey) private var immersiveHints = true
     @AppStorage(ImmersivePrefs.chapterMetaKey) private var hideChapterMeta = false
     @AppStorage(ImmersivePrefs.footerKey) private var hideFooter = false
+    @AppStorage(ImmersivePrefs.normalHairlineKey) private var showNormalHairline = false
     @AppStorage(ChapterSummaryPrefs.showAtTopKey) private var showChapterSummaryAtTop = true
     @AppStorage(ImmersivePrefs.stillKey) private var immersiveStill = true
     @AppStorage(ImmersivePrefs.statusKey) private var immersiveStatus = true
@@ -838,14 +839,47 @@ struct PhoneReading: View {
                 .buttonStyle(.plain)
             }
             .padding(.top, YYUI.s(12))
+            PhoneSettingsHeading(String(localized: "书页显示"))
+            YYGroup {
+                detailRow(String(localized: "显示顶部状态栏"), String(localized: "常规阅读时显示时间与电量")) {
+                    YYSwitch(
+                        isOn: Binding(get: { !immersiveStatus }, set: { immersiveStatus = !$0 }),
+                        label: String(localized: "显示顶部状态栏")
+                    )
+                }
+                detailRow(String(localized: "显示章首读/听时长"), String(localized: "在章节标题下方显示预计读、听分钟数")) {
+                    YYSwitch(
+                        isOn: Binding(
+                            get: { !hideChapterMeta },
+                            set: {
+                                hideChapterMeta = !$0
+                                NotificationCenter.default.post(name: .readerSettingsChanged, object: nil)
+                            }
+                        ),
+                        label: String(localized: "显示章首读/听时长")
+                    )
+                }
+                detailRow(String(localized: "显示底部章节与页码"), String(localized: "在页面底部显示章节标题与阅读进度")) {
+                    YYSwitch(
+                        isOn: Binding(get: { !hideFooter }, set: { hideFooter = !$0 }),
+                        label: String(localized: "显示底部章节与页码")
+                    )
+                }
+                detailRow(String(localized: "显示底部进度细线"), String(localized: "在页面底边显示一条极细进度线")) {
+                    YYSwitch(isOn: $showNormalHairline, label: String(localized: "显示底部进度细线"))
+                }
+            }
             PhoneSettingsHeading(String(localized: "沉浸阅读"))
             YYGroup {
-                detailRow(String(localized: "进入与退出"), String(localized: "双击屏幕边缘进出，轻点中央临时唤出控制栏")) { EmptyView() }
+                detailRow(String(localized: "进入与退出"), String(localized: "轻点屏幕中央唤出控制栏，在顶部阅读栏或「⋯」中进出沉浸")) { EmptyView() }
                 detailRow(String(localized: "打开书籍时自动进入"), nil) {
                     YYSwitch(isOn: $immersiveAlways, label: String(localized: "打开书籍时自动进入"))
                 }
-                detailRow(String(localized: "底部保留进度细线"), nil) {
-                    YYSwitch(isOn: $immersiveLine, label: String(localized: "底部保留进度细线"))
+                detailRow(String(localized: "沉浸时隐藏底部进度"), String(localized: "沉浸阅读时隐藏底部页码与剩余时间")) {
+                    YYSwitch(isOn: $immersiveProgress, label: String(localized: "沉浸时隐藏底部进度"))
+                }
+                detailRow(String(localized: "沉浸时保留底部细线"), String(localized: "沉浸阅读隐藏底部进度后保留极细进度线")) {
+                    YYSwitch(isOn: $immersiveLine, label: String(localized: "沉浸时保留底部细线"))
                 }
                 detailRow(String(localized: "隐藏划线与想法"), String(localized: "退出沉浸后恢复显示")) {
                     YYSwitch(isOn: $immersiveMarks, label: String(localized: "隐藏划线与想法"))
@@ -855,28 +889,6 @@ struct PhoneReading: View {
                 }
                 detailRow(String(localized: "关闭翻页动画"), String(localized: "直接切换整页，无滑动过渡")) {
                     YYSwitch(isOn: $immersiveStill, label: String(localized: "关闭翻页动画"))
-                }
-                // The phone's own: its status bar and the line of where you are.
-                detailRow(String(localized: "隐藏状态栏、时间和电量"), nil) {
-                    YYSwitch(isOn: $immersiveStatus, label: String(localized: "隐藏状态栏、时间和电量"))
-                }
-                detailRow(String(localized: "隐藏每章读/听时间"), String(localized: "隐藏章节标题下方的阅读与听书时长")) {
-                    YYSwitch(
-                        isOn: Binding(
-                            get: { hideChapterMeta },
-                            set: {
-                                hideChapterMeta = $0
-                                NotificationCenter.default.post(name: .readerSettingsChanged, object: nil)
-                            }
-                        ),
-                        label: String(localized: "隐藏每章读/听时间")
-                    )
-                }
-                detailRow(String(localized: "隐藏底部进度"), String(localized: "常规阅读时也隐藏底部的章节与页码栏")) {
-                    YYSwitch(isOn: $hideFooter, label: String(localized: "隐藏底部进度"))
-                }
-                detailRow(String(localized: "隐藏进度、页码和剩余时间"), String(localized: "沉浸阅读时隐藏")) {
-                    YYSwitch(isOn: $immersiveProgress, label: String(localized: "隐藏进度、页码和剩余时间"))
                 }
                 detailRow(String(localized: "专注模式联动"), String(localized: "iOS 暂不支持自动开启，请在系统「设置 › 专注模式」中添加「阅读」后从控制中心开启")) { EmptyView() }
             }

@@ -166,4 +166,125 @@ test.describe('Desktop Book-Lyrics renderer (17 styles)', () => {
     });
     expect(leftAlign).toBe('left');
   });
+
+  test('overflowing long caption tracks active token vertically with dynamic edge fades and wheel lookback', async ({
+    page,
+  }) => {
+    // Compact floating caption viewport matching a mobile floating card (320×96)
+    await page.setViewportSize({ width: 320, height: 96 });
+    await page.goto(CAPTION_HTML);
+
+    const longSentence =
+      '"Even after everything that happened, I could still tell he was still a good person and that he cared about all of us," she looks to the window, pausing quietly before whispering, "and I never stopped believing he would come home before winter ended."';
+
+    await page.evaluate((text) => {
+      window.yyCaption!.updateState({
+        style: 'classic',
+        lightBg: true,
+        playing: true,
+        progress: 0.0,
+        config: { fontId: 'system', fontSize: 20, rows: 1 },
+        line: { text },
+      });
+    }, longSentence);
+
+    const atStart = await page.evaluate(() => {
+      const root = document.getElementById('caption-root')!;
+      const host = document.getElementById('caption-host')!;
+      const m = new DOMMatrix(getComputedStyle(host).transform);
+      return {
+        overflow: root.dataset.overflow,
+        edge: root.dataset.overflowEdge,
+        ty: m.m42,
+      };
+    });
+    expect(atStart.overflow).toBe('true');
+    // At line 1, top edge must remain crisp (only bottom fades)
+    expect(atStart.edge).toBe('bottom');
+    expect(Math.abs(atStart.ty)).toBeLessThan(1);
+
+    // Mid-sentence: active spoken token should be brought into the viewport center band
+    await page.evaluate(() => window.yyCaption!.setProgress(0.55));
+    await page.waitForTimeout(260);
+    const atMid = await page.evaluate(() => {
+      const root = document.getElementById('caption-root')!;
+      const host = document.getElementById('caption-host')!;
+      const rootRect = root.getBoundingClientRect();
+      const words = Array.from(host.querySelectorAll<HTMLElement>('.k-word'));
+      const active = words.find((el) => {
+        const s = parseFloat(el.dataset.s || '0');
+        const e = parseFloat(el.dataset.e || '1');
+        return 0.55 >= s && 0.55 <= e;
+      });
+      const r = active!.getBoundingClientRect();
+      const midY = r.top + r.height / 2;
+      return {
+        edge: root.dataset.overflowEdge,
+        midY,
+        rootH: rootRect.height,
+        inView: r.top >= rootRect.top - 2 && r.bottom <= rootRect.bottom + 2,
+      };
+    });
+    expect(atMid.inView).toBe(true);
+    expect(Math.abs(atMid.midY - atMid.rootH / 2)).toBeLessThan(26);
+    expect(atMid.edge).toBe('both');
+
+    // End of sentence: pinned at bottom, bottom edge must stay crisp (only top fades)
+    await page.evaluate(() => window.yyCaption!.setProgress(0.98));
+    await page.waitForTimeout(260);
+    const atEnd = await page.evaluate(() => {
+      const root = document.getElementById('caption-root')!;
+      const host = document.getElementById('caption-host')!;
+      const words = Array.from(host.querySelectorAll<HTMLElement>('.k-word'));
+      const last = words[words.length - 1]!;
+      const rootRect = root.getBoundingClientRect();
+      const lastRect = last.getBoundingClientRect();
+      return {
+        edge: root.dataset.overflowEdge,
+        lastVisible: lastRect.bottom <= rootRect.bottom + 4 && lastRect.top >= rootRect.top - 2,
+      };
+    });
+    expect(atEnd.edge).toBe('top');
+    expect(atEnd.lastVisible).toBe(true);
+
+    // Wheel lookback scrolls back up while paused and stays until resumed
+    await page.evaluate(() => window.yyCaption!.setPlaying(false));
+    await page.mouse.move(160, 48);
+    await page.mouse.wheel(0, -600);
+    await page.waitForTimeout(40);
+    const afterWheel = await page.evaluate(() => {
+      const root = document.getElementById('caption-root')!;
+      const host = document.getElementById('caption-host')!;
+      return {
+        edge: root.dataset.overflowEdge,
+        ty: new DOMMatrix(getComputedStyle(host).transform).m42,
+      };
+    });
+    expect(afterWheel.edge).toBe('bottom');
+    expect(Math.abs(afterWheel.ty)).toBeLessThan(1);
+
+    // Resuming playback snaps back to active token
+    await page.evaluate(() => window.yyCaption!.setPlaying(true));
+    await page.waitForTimeout(260);
+    const afterResume = await page.evaluate(() => document.getElementById('caption-root')!.dataset.overflowEdge);
+    expect(afterResume).toBe('top');
+
+    // Non-overflowing short text clears overflow & edge mask
+    await page.evaluate(() => {
+      window.yyCaption!.updateState({
+        style: 'classic',
+        lightBg: true,
+        playing: true,
+        progress: 0.5,
+        config: { fontId: 'system', fontSize: 20, rows: 1 },
+        line: { text: '短句测试' },
+      });
+    });
+    const shortState = await page.evaluate(() => {
+      const root = document.getElementById('caption-root')!;
+      return { overflow: root.dataset.overflow, edge: root.dataset.overflowEdge };
+    });
+    expect(shortState.overflow).toBe('false');
+    expect(shortState.edge).toBe('none');
+  });
 });

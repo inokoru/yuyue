@@ -48,6 +48,7 @@ struct PhoneReaderChrome: View {
     @AppStorage(ImmersivePrefs.progressKey) private var hidesProgress = true
     @AppStorage(ImmersivePrefs.lineKey) private var keepsLine = true
     @AppStorage(ImmersivePrefs.footerKey) private var hidesFooter = false
+    @AppStorage(ImmersivePrefs.normalHairlineKey) private var showsNormalHairline = false
     @AppStorage(ReaderFooterMode.storageKey) private var footerModeRaw = ReaderFooterMode.bookPage.rawValue
     @State private var exported: URL?
     @FocusState private var typing: Bool
@@ -666,7 +667,11 @@ struct PhoneReaderChrome: View {
         // The pages' rectangle; the keyboard still pushes the search capsule up.
         .ignoresSafeArea(.container)
         .overlay(alignment: .bottom) {
-            let showHairline = spacingOriginal == nil && bottomMode == .none && keepsLine && ((model.immersive && hidesProgress) || (!model.immersive && hidesFooter && !model.barsAway))
+            let showHairline = spacingOriginal == nil
+                && !model.chromeShown
+                && !model.searchShown
+                && ((model.immersive && bottomMode == .none && hidesProgress && keepsLine)
+                    || (!model.immersive && showsNormalHairline && !model.barsAway))
             if showHairline { hairline }
         }
     }
@@ -848,17 +853,21 @@ struct PhoneReaderChrome: View {
         .animation(CapsuleMorph.animation(expanding: model.capsuleMode != .idle), value: model.capsuleMode)
     }
 
-    /// 沉浸 or footer-hidden mode, with the capsule away: the progress line, or the hairline.
+    /// Immersive progress readout/hairline, or independent normal-mode bottom progress hairline.
     @ViewBuilder private var immersiveNote: some View {
-        if spacingOriginal == nil, bottomMode == .none {
-            if model.immersive, !hidesProgress {
-                Text(model.footerProgressText(mode: ReaderFooterMode.of(footerModeRaw)))
-                    .font(.yy(size: 10).monospacedDigit())
-                    .foregroundStyle(paper.ink2)
-                    .padding(.bottom, 2)
-                    .allowsHitTesting(false)
-            } else if keepsLine, !InnerDisplay.isOn(sizeClass),
-                      (model.immersive && hidesProgress) || (!model.immersive && hidesFooter && !model.barsAway) {
+        if spacingOriginal == nil, !model.chromeShown, !model.searchShown {
+            if model.immersive, bottomMode == .none {
+                if !hidesProgress {
+                    Text(model.footerProgressText(mode: ReaderFooterMode.of(footerModeRaw)))
+                        .font(.yy(size: 10).monospacedDigit())
+                        .foregroundStyle(paper.ink2)
+                        .padding(.bottom, 2)
+                        .allowsHitTesting(false)
+                } else if keepsLine, !InnerDisplay.isOn(sizeClass) {
+                    hairline
+                }
+            } else if !model.immersive, showsNormalHairline, !model.barsAway, !InnerDisplay.isOn(sizeClass),
+                      bottomMode == .footer || bottomMode == .none {
                 hairline
             }
         }

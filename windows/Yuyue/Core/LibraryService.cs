@@ -314,6 +314,7 @@ public sealed class DevicePrefs
     public string ReaderFooterMode { get; set; } = "bookPage"; // bookPage | chapterRemain | bookRemain
     public bool HideReaderFooter { get; set; } = false;
     public bool KeepProgressHairline { get; set; } = true;
+    public bool ShowProgressHairline { get; set; } = false;
     public bool HideChapterMeta { get; set; } = false;
     public bool ReaderChapterSummaryAtTop { get; set; } = true;
     public bool UseWarmMica { get; set; } = true;

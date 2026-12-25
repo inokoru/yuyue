@@ -325,7 +325,7 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
         controller.isAppearanceLightStatusBars = !paper.isDark
         controller.isAppearanceLightNavigationBars = !paper.isDark
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        val show = model.chromeShown || model.searchShown || !hidesStatusBar
+        val show = model.chromeShown || model.searchShown || (!model.immersive && !hidesStatusBar)
         if (show) controller.show(WindowInsetsCompat.Type.statusBars()) else controller.hide(WindowInsetsCompat.Type.statusBars())
         if (!model.searchShown) controller.hide(WindowInsetsCompat.Type.ime())
         // 沉浸: the navigation bar goes too, until a swipe from the edge.
@@ -722,6 +722,7 @@ private fun Chrome(
     val hidesProgress by rememberPref(ImmersivePrefs.PROGRESS, true)
     val keepsLine by rememberPref(ImmersivePrefs.LINE, true)
     val hidesFooter by rememberPref(ImmersivePrefs.FOOTER, false)
+    val showsNormalHairline by rememberPref(ImmersivePrefs.NORMAL_HAIRLINE, false)
     val format = model.detail?.summary?.format
     val isPdf = format == BookFormat.PDF
     val isPodcast = format == BookFormat.PODCAST
@@ -1119,24 +1120,16 @@ private fun Chrome(
                     MiniListenOrb(model, paper, haze)
                 }
             }
-            val showBottomNote = bottomMode == BottomBarMode.None && !popupOpen && (model.immersive || (hidesFooter && !model.barsAway))
-            AnimatedVisibility(showBottomNote, enter = fadeIn(YYMotion.standard()), exit = fadeOut(YYMotion.exit())) {
-                if (model.immersive && !hidesProgress) {
-                    val footerModeRaw by rememberPref(ReaderFooterMode.STORAGE_KEY, ReaderFooterMode.BookPage.raw)
-                    Text(
-                        model.footerProgressText(ReaderFooterMode.of(footerModeRaw)),
-                        fontSize = 12.sp,
-                        color = paper.ink2,
-                        style = YY.tnum,
-                        modifier = Modifier.padding(bottom = 2.dp),
-                    )
-                } else if (keepsLine && ((model.immersive && hidesProgress) || (!model.immersive && hidesFooter))) {
-                    val frac = model.bookFraction.toFloat().coerceIn(0f, 1f)
-                    val lineColor = paper.ink.copy(alpha = 0.25f)
-                    Box(Modifier.fillMaxWidth().height(1.dp).drawBehind {
-                        if (frac > 0f) drawRect(lineColor, size = Size(size.width * frac, size.height))
-                    })
-                }
+            val showImmersiveText = bottomMode == BottomBarMode.None && !popupOpen && model.immersive && !hidesProgress
+            AnimatedVisibility(showImmersiveText, enter = fadeIn(YYMotion.standard()), exit = fadeOut(YYMotion.exit())) {
+                val footerModeRaw by rememberPref(ReaderFooterMode.STORAGE_KEY, ReaderFooterMode.BookPage.raw)
+                Text(
+                    model.footerProgressText(ReaderFooterMode.of(footerModeRaw)),
+                    fontSize = 12.sp,
+                    color = paper.ink2,
+                    style = YY.tnum,
+                    modifier = Modifier.padding(bottom = 2.dp),
+                )
             }
         }
         }
@@ -1147,6 +1140,21 @@ private fun Chrome(
         ) {
             val footerModifier = Modifier.fillMaxWidth().padding(horizontal = maxOf(12, model.activeSideMargin.roundToInt()).dp)
             ReadingFooter(model, paper, footerModifier)
+        }
+        val showHairline = !popupOpen && !model.chromeShown && !model.searchShown && (
+            (model.immersive && bottomMode == BottomBarMode.None && hidesProgress && keepsLine) ||
+            (!model.immersive && showsNormalHairline && !model.barsAway && (bottomMode == BottomBarMode.Footer || bottomMode == BottomBarMode.None))
+        )
+        AnimatedVisibility(
+            showHairline,
+            enter = fadeIn(YYMotion.standard()),
+            exit = fadeOut(YYMotion.exit()),
+        ) {
+            val frac = model.bookFraction.toFloat().coerceIn(0f, 1f)
+            val lineColor = paper.ink.copy(alpha = 0.25f)
+            Box(Modifier.fillMaxWidth().height(1.5.dp).drawBehind {
+                if (frac > 0f) drawRect(lineColor, size = Size(size.width * frac, size.height))
+            })
         }
         }
     }

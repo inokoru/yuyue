@@ -16,25 +16,25 @@ nonisolated enum NeuTtsModel {
     static let folderName = "neutts-mini-1"
 
     static let baseBundleURL = URL(string: "https://github.com/inokoru/yuyue/releases/download/models-1/neutts-mini-1-base.zip")!
-    static let baseBundleDigest = ""
-    static let baseBundleBytes: Int64 = 79_000_000
-    static let totalMegabytes = 75
+    static let baseBundleDigest = "sha256:a10d917bb28273dec430da2dbf6ba651587f6ef7d1a1f8b67e22781dd43911f7"
+    static let baseBundleBytes: Int64 = 69_814_342
+    static let totalMegabytes = 67
 
     static let encoderFileName = "neutts-voice-encoder-q8_0.gguf"
     static let encoderURL = URL(string: "https://github.com/inokoru/yuyue/releases/download/models-1/neutts-voice-encoder-q8_0.gguf")!
-    static let encoderDigest = ""
-    static let encoderBytes: Int64 = 49_210_000
+    static let encoderDigest = "sha256:716fae94ff76eabd4dca162e6b07f37f4c8b020478bf67ee84dc0b7f9a7a4f08"
+    static let encoderBytes: Int64 = 49_207_712
     static let encoderMegabytes = 47
 
     static let aneBundleURL = URL(string: "https://github.com/inokoru/yuyue/releases/download/models-1/neutts-mini-1-ane.zip")!
-    static let aneBundleDigest = ""
-    static let aneBundleBytes: Int64 = 126_000_000
-    static let aneMegabytes = 120
+    static let aneBundleDigest = "sha256:b9a7cbdcdc063249a658da5bca8edae6035ba343707c78c081738e073ca57649"
+    static let aneBundleBytes: Int64 = 111_235_255
+    static let aneMegabytes = 106
 
     static let jaBundleURL = URL(string: "https://github.com/inokoru/yuyue/releases/download/models-1/neutts-mini-1-ja.zip")!
-    static let jaBundleDigest = ""
-    static let jaBundleBytes: Int64 = 112_000_000
-    static let jaMegabytes = 107
+    static let jaBundleDigest = "sha256:1a76d899cb1ca2f05ff5c418f5f06e0317a435df3db4bbf335596448ead92564"
+    static let jaBundleBytes: Int64 = 23_643_018
+    static let jaMegabytes = 23
 
     static let backboneFileName = "neutts-backbone-q8_0.gguf"
     static let decoderFileName = "neutts-decoder-q8_0.gguf"
@@ -447,16 +447,18 @@ final class NeuTtsDownload {
         case unsupported
         case idle
         case downloading(Double)
+        case paused(Double)
         case ready
         case failed
 
-        enum Kind: Equatable { case unsupported, idle, downloading, ready, failed }
+        enum Kind: Equatable { case unsupported, idle, downloading, paused, ready, failed }
 
         var kind: Kind {
             switch self {
             case .unsupported: .unsupported
             case .idle: .idle
             case .downloading: .downloading
+            case .paused: .paused
             case .ready: .ready
             case .failed: .failed
             }
@@ -491,7 +493,7 @@ final class NeuTtsDownload {
         UserDefaults.standard.set(pendingVoice, forKey: Self.pendingVoiceKey)
         if phase == .ready {
             applyPendingVoices()
-        } else if phase == .idle || phase == .failed {
+        } else if phase == .idle || phase == .failed || phase.kind == .paused {
             start()
         }
     }
@@ -533,7 +535,12 @@ final class NeuTtsDownload {
             guard !Task.isCancelled, let self else { return }
             self.runtimeAvailable = ok
             guard let dataDir else { return }
-            if case .downloading = self.phase { } else {
+            if case .downloading = self.phase { } else if case .paused = self.phase {
+                if NeuTtsModel.installed(dataDir) {
+                    self.phase = .ready
+                    if ok { self.applyPendingVoices() }
+                }
+            } else {
                 let installed = NeuTtsModel.installed(dataDir)
                 self.phase = installed ? .ready : .idle
                 if installed && ok {
@@ -562,7 +569,8 @@ final class NeuTtsDownload {
         }
         runID &+= 1
         let currentRun = runID
-        phase = .downloading(0)
+        let initialFrac: Double = if case .paused(let f) = phase { f } else { 0 }
+        phase = .downloading(initialFrac)
         let relay = ModelDownload.ProgressRelay { [weak self] frac in
             guard let self, self.runID == currentRun, case .downloading = self.phase else { return }
             self.phase = .downloading(frac)
@@ -582,11 +590,21 @@ final class NeuTtsDownload {
                     NotificationCenter.default.post(name: NeuTtsModel.ready, object: nil)
                 }
             } catch is CancellationError {
-                if let self, self.runID == currentRun, self.phase != .ready { self.phase = .idle }
+                if let self, self.runID == currentRun, self.phase != .ready, self.phase.kind != .paused {
+                    self.phase = .idle
+                }
             } catch {
                 if let self, self.runID == currentRun { self.phase = .failed }
             }
         }
+    }
+
+    func pause() {
+        guard case .downloading(let frac) = phase else { return }
+        runID &+= 1
+        baseTask?.cancel()
+        baseTask = nil
+        phase = .paused(frac)
     }
 
     func cancel() {
@@ -836,7 +854,22 @@ struct NeuTtsPrepBanner: View {
                                 .animation(YYMotion.reduce ? nil : .linear(duration: 0.12), value: frac)
                         }
                         .frame(width: 72, height: 4)
-                        action(String(localized: "取消"), color: YYColor.t2) { download.cancel() }
+                        action(String(localized: "暂停"), color: YYColor.t2) { download.pause() }
+                    }
+
+                case .paused(let frac):
+                    line {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("已暂停下载 NeuTTS 离线语音 \(Int((frac * 100).rounded()))%")
+                                .monospacedDigit()
+                                .font(.yy(size: 12, weight: .medium))
+                                .foregroundStyle(YYColor.t1)
+                            Text("支持断点续传，随时点击继续")
+                                .font(.yy(size: 10.5))
+                                .foregroundStyle(YYColor.t3)
+                        }
+                        Spacer(minLength: 8)
+                        action(String(localized: "继续下载"), color: YYTint.standard.accent) { download.start() }
                     }
 
                 case .idle where alwaysShowIdle || !NeuTtsModel.isInstalled:

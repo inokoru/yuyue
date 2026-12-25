@@ -342,51 +342,46 @@ public sealed partial class SettingsView
             dark: dark));
         PageBodyStack.Children.Add(pinBarCard);
 
-        var keepHairlineSw = new ToggleSwitch { IsOn = _library.Prefs.KeepProgressHairline, MinWidth = 0 };
-        keepHairlineSw.Toggled += (_, _) =>
+        var showChapterMetaSw = new ToggleSwitch { IsOn = !_library.Prefs.HideChapterMeta, MinWidth = 0 };
+        showChapterMetaSw.Toggled += (_, _) =>
         {
-            _library.Prefs.KeepProgressHairline = keepHairlineSw.IsOn;
-            _library.SavePrefs();
-            BroadcastReaderSettingsWithoutSelfRefresh();
-        };
-        var keepHairlineCard = new FluentSettingsCard(
-            "底部保留进度细线",
-            "隐藏底部进度后，在页面底边保留一条极细的进度线",
-            "minus",
-            keepHairlineSw,
-            dark: dark)
-        {
-            Visibility = _library.Prefs.HideReaderFooter ? Visibility.Visible : Visibility.Collapsed,
-        };
-
-        var hideFooterSw = new ToggleSwitch { IsOn = _library.Prefs.HideReaderFooter, MinWidth = 0 };
-        hideFooterSw.Toggled += (_, _) =>
-        {
-            _library.Prefs.HideReaderFooter = hideFooterSw.IsOn;
-            _library.SavePrefs();
-            keepHairlineCard.Visibility = hideFooterSw.IsOn ? Visibility.Visible : Visibility.Collapsed;
-            BroadcastReaderSettingsWithoutSelfRefresh();
-        };
-        PageBodyStack.Children.Add(new FluentSettingsCard(
-            "隐藏底部进度",
-            "隐藏底栏与右下角进度角标，只保留纯粹书页",
-            "eye-slash",
-            hideFooterSw,
-            dark: dark));
-        PageBodyStack.Children.Add(keepHairlineCard);
-
-        var hideChapterMetaSw = new ToggleSwitch { IsOn = _library.Prefs.HideChapterMeta, MinWidth = 0 };
-        hideChapterMetaSw.Toggled += (_, _) =>
-        {
-            _library.Prefs.HideChapterMeta = hideChapterMetaSw.IsOn;
+            _library.Prefs.HideChapterMeta = !showChapterMetaSw.IsOn;
             _library.SavePrefs();
             BroadcastReaderSettingsWithoutSelfRefresh();
         };
         PageBodyStack.Children.Add(new FluentSettingsCard(
-            "隐藏每章读/听时间",
-            "隐藏章节标题下方的“约 X 分钟读完 / 听完”估算",
+            "显示章首读/听时长",
+            "在章节标题下方显示预计读、听分钟数",
             "doc-lines",
-            hideChapterMetaSw,
+            showChapterMetaSw,
+            dark: dark));
+
+        var showFooterSw = new ToggleSwitch { IsOn = !_library.Prefs.HideReaderFooter, MinWidth = 0 };
+        showFooterSw.Toggled += (_, _) =>
+        {
+            _library.Prefs.HideReaderFooter = !showFooterSw.IsOn;
+            _library.SavePrefs();
+            BroadcastReaderSettingsWithoutSelfRefresh();
+        };
+        PageBodyStack.Children.Add(new FluentSettingsCard(
+            "显示底部章节与页码",
+            "在页面底部显示章节标题与阅读进度",
+            "eye-slash",
+            showFooterSw,
+            dark: dark));
+
+        var showHairlineSw = new ToggleSwitch { IsOn = _library.Prefs.ShowProgressHairline, MinWidth = 0 };
+        showHairlineSw.Toggled += (_, _) =>
+        {
+            _library.Prefs.ShowProgressHairline = showHairlineSw.IsOn;
+            _library.SavePrefs();
+            BroadcastReaderSettingsWithoutSelfRefresh();
+        };
+        PageBodyStack.Children.Add(new FluentSettingsCard(
+            "显示底部进度细线",
+            "在页面底边显示一条极细进度线",
+            "minus",
+            showHairlineSw,
             dark: dark));
 
         var footerModeSeg = YYChrome.MakeSegmentedBar(

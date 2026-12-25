@@ -1685,6 +1685,7 @@ private struct ReadingSettings: View {
     @AppStorage(ImmersivePrefs.progressKey) private var immersiveProgress = true
     @AppStorage(ImmersivePrefs.chapterMetaKey) private var hideChapterMeta = false
     @AppStorage(ImmersivePrefs.footerKey) private var hideFooter = false
+    @AppStorage(ImmersivePrefs.normalHairlineKey) private var showNormalHairline = false
     @AppStorage(MacReaderCapsulePrefs.pinnedKey) private var capsulePinned = false
     @AppStorage(ReaderFooterMode.storageKey) private var footerModeRaw = ReaderFooterMode.bookPage.rawValue
     @AppStorage(ChapterSummaryPrefs.showAtTopKey) private var showChapterSummaryAtTop = true
@@ -1961,6 +1962,24 @@ private struct ReadingSettings: View {
                 }
                 .settingsAnchor(.readingColorRules)
             }
+            SettingsHeading(String(localized: "书页显示"))
+            SettingsCard {
+                SettingsRow(String(localized: "显示章首读/听时长"), detail: String(localized: "在章节标题下方显示预计读、听分钟数")) {
+                    SettingsSwitch(isOn: Binding(
+                        get: { !hideChapterMeta },
+                        set: {
+                            hideChapterMeta = !$0
+                            NotificationCenter.default.post(name: .readerSettingsChanged, object: nil)
+                        }
+                    ))
+                }
+                SettingsRow(String(localized: "显示底部章节与页码"), detail: String(localized: "在页面底部显示章节标题与阅读进度")) {
+                    SettingsSwitch(isOn: Binding(get: { !hideFooter }, set: { hideFooter = !$0 }))
+                }
+                SettingsRow(String(localized: "显示底部进度细线"), detail: String(localized: "在页面底边显示一条极细进度线")) {
+                    SettingsSwitch(isOn: $showNormalHairline)
+                }
+            }
             SettingsHeading(String(localized: "沉浸阅读"))
             SettingsCard {
                 SettingsRow(String(localized: "进入与退出"), detail: String(localized: "全屏隐藏界面，指针移至底部唤出控制栏")) {
@@ -1970,23 +1989,11 @@ private struct ReadingSettings: View {
                 .settingsAnchor(.readingImmersiveShortcut)
                 SettingsRow(String(localized: "打开书籍时自动进入")) { SettingsSwitch(isOn: $immersiveAlways) }
                     .settingsAnchor(.readingImmersiveAlways)
-                SettingsRow(String(localized: "底部保留进度细线")) { SettingsSwitch(isOn: $immersiveLine) }
-                    .settingsAnchor(.readingImmersiveLine)
-                SettingsRow(String(localized: "隐藏每章读/听时间"), detail: String(localized: "隐藏章节标题下方的阅读与听书时长")) {
-                    SettingsSwitch(isOn: Binding(
-                        get: { hideChapterMeta },
-                        set: {
-                            hideChapterMeta = $0
-                            NotificationCenter.default.post(name: .readerSettingsChanged, object: nil)
-                        }
-                    ))
-                }
-                SettingsRow(String(localized: "隐藏底部进度"), detail: String(localized: "常规阅读时也隐藏底部的章节与页码栏")) {
-                    SettingsSwitch(isOn: $hideFooter)
-                }
-                SettingsRow(String(localized: "隐藏进度、页码和剩余时间"), detail: String(localized: "沉浸阅读时隐藏")) {
+                SettingsRow(String(localized: "沉浸时隐藏底部进度"), detail: String(localized: "沉浸阅读时隐藏底部页码与剩余时间")) {
                     SettingsSwitch(isOn: $immersiveProgress)
                 }
+                SettingsRow(String(localized: "沉浸时保留底部细线"), detail: String(localized: "沉浸阅读隐藏底部进度后保留极细进度线")) { SettingsSwitch(isOn: $immersiveLine) }
+                    .settingsAnchor(.readingImmersiveLine)
                 SettingsRow(String(localized: "隐藏划线与想法"), detail: String(localized: "退出沉浸后恢复显示")) { SettingsSwitch(isOn: $immersiveMarks) }
                     .settingsAnchor(.readingImmersiveMarks)
                 SettingsRow(String(localized: "隐藏书伴提示与难词注释")) { SettingsSwitch(isOn: $immersiveHints) }
