@@ -218,8 +218,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: app.yuyue.Yuyue
         # Google Cloud project (367980287878) iOS OAuth client; shared by macOS and iOS for 同步 · Google Drive.
         GOOGLE_CLIENT_ID: 367980287878-5abherasaeg3qcnduju3lsqrsjdinpl3.apps.googleusercontent.com
-        # Microsoft Entra ID Application (client) ID for 同步 · OneDrive (empty disables sign-in cleanly).
-        ONEDRIVE_CLIENT_ID: ""
+        # Microsoft Entra ID Application (client) ID for 同步 · OneDrive; shared by macOS and iOS.
+        ONEDRIVE_CLIENT_ID: 77196afa-1b5d-42db-aea4-fa564c8161c7
         # AirFeedback / AirTraffic app key: injected at release build time (empty disables telemetry & direct ingest).
         YUYUE_AIR_APP_KEY: ""
         # 检查更新: the public half of the key releases are signed with (scripts/publish-release.sh).

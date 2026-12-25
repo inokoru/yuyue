@@ -63,11 +63,11 @@ android {
         buildConfigField("String", "GOOGLE_OAUTH_CLIENT_ID", "\"$googleOAuthClientId\"")
         buildConfigField("String", "GOOGLE_OAUTH_CLIENT_SECRET", "\"$googleOAuthClientSecret\"")
         val oneDriveClientId = (
-            (project.findProperty("onedriveClientId") as String?)
-                ?: localProps.getProperty("onedriveClientId")
-                ?: System.getenv("YUYUE_ONEDRIVE_CLIENT_ID")
-                ?: System.getenv("YY_ONEDRIVE_CLIENT_ID")
-                ?: ""
+            (project.findProperty("onedriveClientId") as String?)?.takeIf { it.isNotBlank() }
+                ?: localProps.getProperty("onedriveClientId")?.takeIf { it.isNotBlank() }
+                ?: System.getenv("YUYUE_ONEDRIVE_CLIENT_ID")?.takeIf { it.isNotBlank() }
+                ?: System.getenv("YY_ONEDRIVE_CLIENT_ID")?.takeIf { it.isNotBlank() }
+                ?: "77196afa-1b5d-42db-aea4-fa564c8161c7"
         ).trim().replace("\\", "\\\\").replace("\"", "\\\"")
         buildConfigField("String", "ONEDRIVE_CLIENT_ID", "\"$oneDriveClientId\"")
     }

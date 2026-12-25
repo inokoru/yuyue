@@ -181,6 +181,7 @@ class OneDriveFolderTest {
             onedriveNormalizeClientId("A1B2C3D4-E5F6-4789-ABCD-0123456789EF"),
         )
         assertNull(onedriveNormalizeClientId("not-a-uuid"))
+        assertEquals("77196afa-1b5d-42db-aea4-fa564c8161c7", OneDriveAuth.clientId)
 
         val authUrl = onedriveAuthorizeUrl(
             "11111111-2222-3333-4444-555555555555",

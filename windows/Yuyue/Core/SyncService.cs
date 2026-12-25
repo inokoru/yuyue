@@ -77,15 +77,24 @@ public sealed class SyncService
         || !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("YY_GOOGLE_CLIENT_ID"))
         || !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("YUYUE_GOOGLE_DESKTOP_CLIENT_ID"));
 
+    internal static string BuiltInOneDriveClientId => s_buildOneDriveClientId;
+
     public string EffectiveOneDriveClientId
     {
         get
         {
-            string? candidate =
-                Environment.GetEnvironmentVariable("YY_ONEDRIVE_CLIENT_ID")
-                ?? Environment.GetEnvironmentVariable("YUYUE_ONEDRIVE_CLIENT_ID")
-                ?? s_buildOneDriveClientId;
-            return YuyueCoreMethods.OnedriveNormalizeClientId(candidate ?? "") ?? "";
+            foreach (string? raw in new[]
+            {
+                Environment.GetEnvironmentVariable("YY_ONEDRIVE_CLIENT_ID"),
+                Environment.GetEnvironmentVariable("YUYUE_ONEDRIVE_CLIENT_ID"),
+                s_buildOneDriveClientId,
+            })
+            {
+                if (string.IsNullOrWhiteSpace(raw)) continue;
+                string? normalized = YuyueCoreMethods.OnedriveNormalizeClientId(raw);
+                if (!string.IsNullOrEmpty(normalized)) return normalized;
+            }
+            return "";
         }
     }
 

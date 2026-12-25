@@ -13,6 +13,7 @@ struct OneDriveSyncTests {
         )
         #expect(onedriveNormalizeClientId(raw: "$(ONEDRIVE_CLIENT_ID)") == nil)
         #expect(onedriveNormalizeClientId(raw: "") == nil)
+        #expect(OneDriveAuth.clientID == "77196afa-1b5d-42db-aea4-fa564c8161c7")
 
         let authURL = try onedriveAuthorizeUrl(
             clientId: "11111111-2222-3333-4444-555555555555",

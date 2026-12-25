@@ -272,6 +272,9 @@ public sealed class SyncAndPodcastTests
             "a1b2c3d4-e5f6-4789-abcd-0123456789ef",
             YuyueCoreMethods.OnedriveNormalizeClientId("  A1B2C3D4-E5F6-4789-ABCD-0123456789EF "));
         Assert.Null(YuyueCoreMethods.OnedriveNormalizeClientId("$(ONEDRIVE_CLIENT_ID)"));
+        Assert.Equal(
+            "77196afa-1b5d-42db-aea4-fa564c8161c7",
+            YuyueCoreMethods.OnedriveNormalizeClientId(SyncService.BuiltInOneDriveClientId));
 
         string authUrl = YuyueCoreMethods.OnedriveAuthorizeUrl(
             "11111111-2222-3333-4444-555555555555",
