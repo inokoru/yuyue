@@ -3386,18 +3386,6 @@ public sealed class CloudVoiceService
         return ("FunAudioLLM/CosyVoice2-0.5B", id);
     }
 
-    internal static string? MapMiniMaxEmotion(ActEmotion emotion, int level) => level <= 0 ? null : emotion switch
-    {
-        ActEmotion.Joy => "happy",
-        ActEmotion.Anger => "angry",
-        ActEmotion.Sadness or ActEmotion.Weary => "sad",
-        ActEmotion.Fear or ActEmotion.Anxious => "fearful",
-        ActEmotion.Disgust => "disgusted",
-        ActEmotion.Surprise => "surprised",
-        ActEmotion.Tender => "calm",
-        _ => null,
-    };
-
     internal static string? MiniMaxEmotion(CloudVoiceActing? act) =>
         string.IsNullOrEmpty(act?.Emotion) ? null : act.Emotion;
 

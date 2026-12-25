@@ -334,12 +334,15 @@ fn run(args: &[String]) -> Result<(), String> {
             );
             Ok(())
         }
-        ["settings", library, paper, font_size] => {
-            use yuyue_core::document::Paper;
+        ["settings", library, rest @ ..] if rest.len() == 2 || rest.len() == 3 => {
+            use yuyue_core::document::{Font, Paper};
             let core = open(library)?;
             let mut s = core.reader_settings().map_err(err)?;
-            if *paper != "-" {
-                s.paper = match *paper {
+            let paper = rest[0];
+            let font_size = rest[1];
+            let font = rest.get(2).copied().unwrap_or("-");
+            if paper != "-" {
+                s.paper = match paper {
                     "plain" => Paper::Plain,
                     "dark" => Paper::Dark,
                     "kami" => Paper::Kami,
@@ -349,8 +352,19 @@ fn run(args: &[String]) -> Result<(), String> {
                     _ => return Err(format!("unknown paper: {paper}")),
                 };
             }
-            if *font_size != "-" {
+            if font_size != "-" {
                 s.font_size = font_size.parse().map_err(|_| format!("bad font_size: {font_size}"))?;
+            }
+            if font != "-" {
+                s.font = match font {
+                    "none" => None,
+                    "sans" => Some(Font::Sans),
+                    "serif" => Some(Font::Serif),
+                    "kai" => Some(Font::Kai),
+                    "wenkai" => Some(Font::WenKai),
+                    "publisher" => Some(Font::Publisher),
+                    _ => return Err(format!("unknown font: {font}")),
+                };
             }
             core.set_reader_settings(s).map_err(err)
         }
