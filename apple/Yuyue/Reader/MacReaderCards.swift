@@ -851,56 +851,32 @@ struct ListenCard: View {
     var listenOnly: Binding<Bool>?
     /// What a section is here: 章, or 页 in a PDF.
     var unit = String(localized: "章")
-    /// 人物声音: the book and the chapter, for the cast page (a PDF has none).
+    /// 本书上下文：用于试听下一句原文与加载本书声音（PDF 为空）。
     var castBook: (core: YuyueCore, bookID: String, section: UInt32)?
     /// The open book, when this card is the reader's (used for the highlight-style subpage).
     private let reader: ReaderModel?
-    /// When `ListenCard` lives inside a macOS `.popover`, callers hoist sheets onto the parent
-    /// window so AppKit doesn't attach them to the popover window.
-    private let openCast: (() -> Void)?
-    #if os(macOS)
-    private let openTheatre: (() -> Void)?
-    #endif
     private let openVoicePicker: (() -> Void)?
     private let openShadowing: (() -> Void)?
-    @State private var castShown = false
     @State private var voicePickerShown = false
     @State private var sleepOpen = false
     @State private var highlightOpen = false
     @State private var mainHeight: CGFloat = 0
-    @State private var ownVoices = 0
-    @State private var dramaOn = false
-    #if os(macOS)
-    @State private var theatreSceneCount = 0
-    #endif
     private let tint = YYTint.standard
 
-    #if os(macOS)
-    init(model: ReaderModel, openCast: (() -> Void)? = nil, openTheatre: (() -> Void)? = nil, openVoicePicker: (() -> Void)? = nil, openShadowing: (() -> Void)? = nil) {
+    init(
+        model: ReaderModel,
+        openVoicePicker: (() -> Void)? = nil,
+        openShadowing: (() -> Void)? = nil
+    ) {
         reader = model
         player = model.player
         _rate = Binding(get: { model.rate }, set: { model.rate = $0 })
         minutesLeft = Self.minutesLeft(model)
         listenOnly = Binding(get: { model.listenOnly }, set: { model.listenOnly = $0 })
         if let section = model.player?.spot?.section ?? model.section { castBook = (model.core, model.bookID, section) }
-        self.openCast = openCast
-        self.openTheatre = openTheatre
         self.openVoicePicker = openVoicePicker
         self.openShadowing = openShadowing
     }
-    #else
-    init(model: ReaderModel, openCast: (() -> Void)? = nil, openVoicePicker: (() -> Void)? = nil, openShadowing: (() -> Void)? = nil) {
-        reader = model
-        player = model.player
-        _rate = Binding(get: { model.rate }, set: { model.rate = $0 })
-        minutesLeft = Self.minutesLeft(model)
-        listenOnly = Binding(get: { model.listenOnly }, set: { model.listenOnly = $0 })
-        if let section = model.player?.spot?.section ?? model.section { castBook = (model.core, model.bookID, section) }
-        self.openCast = openCast
-        self.openVoicePicker = openVoicePicker
-        self.openShadowing = openShadowing
-    }
-    #endif
 
     init(player: Player?, rate: Binding<Float>, minutesLeft: Int, unit: String, openVoicePicker: (() -> Void)? = nil, openShadowing: (() -> Void)? = nil) {
         reader = nil
@@ -908,10 +884,6 @@ struct ListenCard: View {
         _rate = rate
         self.minutesLeft = minutesLeft
         self.unit = unit
-        openCast = nil
-        #if os(macOS)
-        openTheatre = nil
-        #endif
         self.openVoicePicker = openVoicePicker
         self.openShadowing = openShadowing
     }
@@ -983,16 +955,8 @@ struct ListenCard: View {
         .fixedSize(horizontal: false, vertical: true)
         #endif
         .onDisappear { Voices.stopPreview() }
-        .task(id: castShown) { countOwnVoices() }
-        #if os(macOS)
-        .onReceive(NotificationCenter.default.publisher(for: TheatreWorker.updated)) { _ in
-            countOwnVoices()
-        }
-        #endif
         .task {
             #if DEBUG
-            // `-debugCast 1`: the cast page straight away (with `-debugListen 1`).
-            if UserDefaults.standard.bool(forKey: "debugCast") { try? await Task.sleep(for: .seconds(0.8)); presentCast() }
             if UserDefaults.standard.bool(forKey: "debugVoicePicker") { try? await Task.sleep(for: .seconds(0.8)); presentVoicePicker() }
             if UserDefaults.standard.bool(forKey: "debugListenHighlight") {
                 try? await Task.sleep(for: .seconds(0.8))
@@ -1000,37 +964,12 @@ struct ListenCard: View {
             }
             #endif
         }
-        .sheet(isPresented: $castShown) {
-            if let castBook {
-                CastSheet(
-                    core: castBook.core,
-                    bookID: castBook.bookID,
-                    section: castBook.section,
-                    player: player,
-                    language: player?.language ?? "zh",
-                    bubbles: reader.map { r in
-                        Binding(get: { r.bubbles }, set: { r.bubbles = $0 })
-                    },
-                    isReadingAloud: player?.state == .playing,
-                    onTogglePlay: reader.map { r in { r.togglePlay() } }
-                ) { castShown = false }
-                    .presentationBackground(YYColor.bg)
-            }
-        }
         .sheet(isPresented: $voicePickerShown) {
             if let player {
                 Self.voicePickerSheet(player: player, castBook: castBook) {
                     voicePickerShown = false
                 }
             }
-        }
-    }
-
-    private func presentCast() {
-        if let openCast {
-            openCast()
-        } else {
-            castShown = true
         }
     }
 
@@ -1153,44 +1092,16 @@ struct ListenCard: View {
 
     @ViewBuilder private func tiles(_ player: Player) -> some View {
         let items = Group {
-            if castBook != nil {
-                // 分角色朗读 / 人物音色
-                let detailText: String = if dramaOn {
-                    String(localized: "分角色开")
-                } else if ownVoices > 0 {
-                    String(localized: "\(ownVoices) 人已设")
-                } else {
-                    String(localized: "关闭")
+            if let reader, reader.hasDialogue {
+                Tile(
+                    icon: "bubble.left.and.bubble.right",
+                    title: String(localized: "对话气泡"),
+                    detail: reader.bubbles ? String(localized: "开") : String(localized: "关"),
+                    on: reader.bubbles
+                ) {
+                    reader.bubbles.toggle()
                 }
-                Tile(icon: "person.2", title: String(localized: "分角色朗读"),
-                     detail: detailText, on: dramaOn || ownVoices > 0) {
-                    presentCast()
-                }
-                .help(String(localized: "开启分角色朗读、选择旁白与对白声音、管理角色配音"))
-                #if os(macOS)
-                if let openTheatre, let cb = castBook {
-                    let bgStatus = TheatreWorker.shared.backgroundStatusText(bookID: cb.bookID, section: cb.section)
-                    let playingDrama = TheatreWorker.shared.isPlayingEpisode(bookID: cb.bookID, section: cb.section)
-                    let theatreDetail: String = if let bgStatus {
-                        bgStatus
-                    } else if playingDrama {
-                        String(localized: "播放中")
-                    } else if theatreSceneCount > 0 {
-                        String(localized: "\(theatreSceneCount) 场就绪")
-                    } else {
-                        String(localized: "生成本章")
-                    }
-                    Tile(
-                        icon: "waveform",
-                        title: String(localized: "本章有声剧"),
-                        detail: theatreDetail,
-                        on: playingDrama || bgStatus != nil || theatreSceneCount > 0
-                    ) {
-                        openTheatre()
-                    }
-                    .help(String(localized: "声音导演分场编排本章有声剧，支持单场重演与导出 M4B"))
-                }
-                #endif
+                .help(String(localized: "书页对话排成气泡，点头像可原地改说话人"))
             }
             Tile(
                 icon: "arrow.down.to.line",
@@ -1266,19 +1177,13 @@ struct ListenCard: View {
         #endif
     }
 
-    private func countOwnVoices() {
-        guard let castBook else { return }
-        let chars = (try? castBook.core.castCharacters(bookId: castBook.bookID, uptoSection: castBook.section)) ?? []
-        ownVoices = chars.filter { $0.voiceOverride != nil }.count
-        let cfg = try? castBook.core.castConfig(bookId: castBook.bookID)
-        dramaOn = (cfg?.enabled == true && cfg?.mode != .off)
-        #if os(macOS)
-        let ep = try? castBook.core.theatreEpisode(bookId: castBook.bookID, section: castBook.section)
-        theatreSceneCount = ep?.scenes.count ?? 0
-        #endif
+    private func voice(_ player: Player) -> some View {
+        voiceRowInner(player)
+            .padding(.leading, 9).padding(.trailing, 8).padding(.vertical, 9)
+            .background(YYColor.inset, in: .rect(cornerRadius: 14))
     }
 
-    private func voice(_ player: Player) -> some View {
+    private func voiceRowInner(_ player: Player) -> some View {
         let language = player.language
         let current = player.currentVoice(for: language)
         let preview = PreviewState.shared
@@ -1383,8 +1288,6 @@ struct ListenCard: View {
                     .transition(.opacity)
             }
         }
-        .padding(.leading, 9).padding(.trailing, 8).padding(.vertical, 9)
-        .background(YYColor.inset, in: .rect(cornerRadius: 14))
         .animation(YYMotion.quick, value: previewFailed)
     }
 
@@ -1591,7 +1494,7 @@ private struct Tile: View {
 /// ✦ 书伴: ask about the book without leaving the page. Answers point back at the
 /// sentences they lean on; a click on one turns the page there and marks it 出处.
 struct CompanionPanel: View {
-    @Bindable var model: ReaderModel
+    let model: any CompanionHost
     var layout: CompanionPanelLayout? = nil
     var onOpenSettings: (() -> Void)? = nil
     var onClose: (() -> Void)? = nil

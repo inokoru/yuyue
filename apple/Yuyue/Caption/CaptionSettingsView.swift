@@ -1769,8 +1769,8 @@ struct CaptionSettingsSections: View {
             sectionHeader(String(localized: "适用内容"), note: nil)
             dividedCard {
                 captionRow(
-                    String(localized: "电子书与分角色声剧"),
-                    detail: String(localized: "支持句长推进、角色头像与逐句模式")
+                    String(localized: "电子书朗读"),
+                    detail: String(localized: "支持句长推进与逐句模式")
                 ) {
                     captionSwitch(Binding(
                         get: { engine.settings.sourceBook },

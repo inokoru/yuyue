@@ -365,12 +365,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         try { _appliedScript = _library.Core.BookScript(_bookId); } catch { _appliedScript = null; }
         try { _hasDialogue = _library.Core.BookHasDialogue(_bookId); } catch { _hasDialogue = false; }
         try { _bubblesOn = _hasDialogue && _library.Core.BookBubbles(_bookId); } catch { _bubblesOn = false; }
-        try
-        {
-            var castCfg = _library.Core.CastConfig(_bookId);
-            _dramaModeOn = castCfg.Enabled && castCfg.Mode != CastMode.Off;
-        }
-        catch { _dramaModeOn = false; }
+        _dramaModeOn = false;
         CastScriptWorker.Updated += OnCastScriptUpdated;
         try { _isTextVersion = _library.Core.AudiobookIsTextVersion(_bookId); } catch { _isTextVersion = false; }
         LoadCompanionBookState();
@@ -882,8 +877,6 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         LabelTopNotes.Foreground = (_rightPaneOpen && _rightPaneTab == "notes") ? accent : fg2;
         IconTopCompanion.Content = YYIcons.Make("sparkle", 14, (_rightPaneOpen && _rightPaneTab == "companion") ? accent : fg2);
         LabelTopCompanion.Foreground = (_rightPaneOpen && _rightPaneTab == "companion") ? accent : fg2;
-        IconTopCast.Content = YYIcons.Make("cast", 15, (_rightPaneOpen && _rightPaneTab == "cast") ? accent : fg2);
-        LabelTopCast.Foreground = (_rightPaneOpen && _rightPaneTab == "cast") ? accent : fg2;
 
         LeftPaneCloseBtn.Content = YYIcons.Make("xmark", 11.5, fg2);
         RefreshDeleteMarkButtonVisual(pDark, overlappingOnly: _editingMark is null && _overlappingSelectionMark is not null);
@@ -923,10 +916,8 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         var vis = compact ? Visibility.Collapsed : Visibility.Visible;
         LabelTopNotes.Visibility = vis;
         LabelTopCompanion.Visibility = vis;
-        LabelTopCast.Visibility = vis;
         NotesPaneBtn.Padding = compact ? new Thickness(6, 0, 6, 0) : new Thickness(8, 0, 8, 0);
         CompanionPaneBtn.Padding = compact ? new Thickness(6, 0, 6, 0) : new Thickness(8, 0, 8, 0);
-        CastPaneBtn.Padding = compact ? new Thickness(6, 0, 6, 0) : new Thickness(8, 0, 8, 0);
         bool narrow = e.NewSize.Width < 560;
         TopBookTitleText.MaxWidth = narrow ? 72 : compact ? 150 : 210;
         ExtraReaderTools.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
@@ -1512,15 +1503,9 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         DispatcherQueue.TryEnqueue(() =>
         {
             if (_disposed) return;
-            try
-            {
-                var cfg = _library.Core.CastConfig(_bookId);
-                _dramaModeOn = cfg.Enabled && cfg.Mode != CastMode.Off;
-            }
-            catch { }
+            _dramaModeOn = false;
             _audio.InvalidateRolesAndSpeakers();
             _ = ApplySectionBubblesAsync();
-            if (_rightPaneOpen && _rightPaneTab == "cast") RenderRightPane();
         });
     }
 
@@ -1537,7 +1522,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         if (!string.IsNullOrWhiteSpace(panel))
         {
             if (panel is "toc" or "bookmarks" or "search") OpenLeftPane(panel);
-            else if (panel is "notes" or "companion" or "cast") OpenRightPane(panel);
+            else if (panel is "notes" or "companion") OpenRightPane(panel);
 #if DEBUG
             else if (panel == "companion-demo")
             {

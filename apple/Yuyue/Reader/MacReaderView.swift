@@ -39,7 +39,7 @@ struct MacReaderView: View {
     @AppStorage(MacReaderBrightness.valueKey) private var readerBrightness = 0.72
     @AppStorage(MacReaderBrightness.eyeCareKey) private var eyeCare = false
     private enum ListenSheet: String, Identifiable {
-        case voicePicker, cast
+        case voicePicker
         var id: String { rawValue }
     }
 
@@ -456,26 +456,6 @@ struct MacReaderView: View {
                 ListenCard.voicePickerSheet(player: player, castBook: castBook) {
                     listenSheet = nil
                 }
-            }
-        case .cast:
-            if let section = model.player?.spot?.section ?? model.section {
-                CastSheet(
-                    core: model.core,
-                    bookID: model.bookID,
-                    section: section,
-                    player: model.player,
-                    language: model.player?.language ?? "zh",
-                    bubbles: model.hasDialogue ? Binding(get: { model.bubbles }, set: { model.bubbles = $0 }) : nil,
-                    isReadingAloud: model.player?.state == .playing,
-                    onTogglePlay: { model.togglePlay() },
-                    onOpenTheatre: {
-                        listenSheet = nil
-                        model.panel = .theatre
-                    }
-                ) {
-                    listenSheet = nil
-                }
-                .presentationBackground(YYColor.bg)
             }
         }
     }
@@ -1481,14 +1461,6 @@ struct MacReaderView: View {
             .popover(isPresented: $listenShown, arrowEdge: .top) {
                 ListenCard(
                     model: model,
-                    openCast: {
-                        listenShown = false
-                        panel = .cast
-                    },
-                    openTheatre: {
-                        listenShown = false
-                        panel = .theatre
-                    },
                     openVoicePicker: {
                         listenShown = false
                         listenSheet = .voicePicker
@@ -1743,11 +1715,7 @@ struct MacReaderView: View {
                 ZStack(alignment: .topLeading) {
                     Color.clear.contentShape(.rect).onTapGesture { model.speakerPick = nil }
                     SpeakerCard(pick: pick, choose: { model.setSpeaker($0, section: pick.section, line: pick.line) },
-                                others: { model.speakerOthers = pick; model.speakerPick = nil },
-                                openCast: {
-                                    model.speakerPick = nil
-                                    panel = .cast
-                                })
+                                others: { model.speakerOthers = pick; model.speakerPick = nil })
                         .modifier(AtPoint(point: pick.at, size: g.size))
                 }
             }
@@ -1993,8 +1961,6 @@ struct MacReaderView: View {
                 NotesPanel(model: model, edit: { openThought($0) }, share: { share($0.text, note: $0.note, section: $0.section) })
             case .search: SearchPanel(model: model)
             case .companion: CompanionPanel(model: model)
-            case .cast: CastPanel(model: model)
-            case .theatre: MacTheatrePanel(model: model)
             }
         }
         .frame(maxHeight: .infinity, alignment: .top)
@@ -2032,10 +1998,6 @@ struct MacReaderView: View {
         }
         if event.keyCode == 53, model.immersive {
             model.immersive = false
-            return true
-        }
-        if event.keyCode == 53, model.panel == .cast || model.panel == .theatre {
-            model.panel = nil
             return true
         }
         if (event.keyCode == 51 || event.keyCode == 117), let target = model.openMark?.mark ?? model.overlappingSelectionMark {

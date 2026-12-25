@@ -46,6 +46,12 @@ impl YuyueCore {
 
 #[uniffi::export]
 impl YuyueCore {
+    /// Lists all audio-drama episodes created for `book_id`, sorted by section index.
+    pub fn theatre_list_episodes(&self, book_id: String) -> Result<Vec<TheatreEpisode>> {
+        self.book_dir(&book_id)?;
+        Ok(self.load_all_theatre_episodes(&book_id))
+    }
+
     /// Loads a chapter's audio-drama episode metadata if one has been created.
     pub fn theatre_episode(&self, book_id: String, section: u32) -> Result<Option<TheatreEpisode>> {
         self.book_dir(&book_id)?;
@@ -80,14 +86,16 @@ impl YuyueCore {
         Ok(())
     }
 
-    /// Builds the Sound Director LLM prompt for scripting `section` into audio-drama scenes.
-    pub fn theatre_script_prompt(
+    /// Builds the Sound Director LLM prompt for one window (`part_index`) of `section`.
+    /// Returns `None` once `part_index` reaches the end of the chapter (typical chapters have 1 part).
+    pub fn theatre_script_part_prompt(
         &self,
         book_id: String,
         section: u32,
+        part_index: u32,
         engine: TheatreEngine,
         director_note: Option<String>,
-    ) -> Result<TheatreScriptPrompt> {
+    ) -> Result<Option<TheatreScriptPrompt>> {
         let detail = self.book(book_id.clone())?;
         let title = detail
             .sections
@@ -99,21 +107,32 @@ impl YuyueCore {
             return Err(CoreError::Empty);
         }
         let cast = self.load_book_cast(&book_id);
-        Ok(director::build_episode_prompt(
+        let prior_scenes = if part_index > 0 {
+            self.theatre_episode(book_id, section)?
+                .map(|ep| ep.scenes)
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        Ok(director::build_episode_part_prompt(
             section,
             &title,
             &sentences,
             &cast,
+            &prior_scenes,
+            part_index,
             engine,
             director_note.as_deref(),
         ))
     }
 
-    /// Parses Sound Director LLM output, resolves cast voices, persists `TheatreEpisode`, and returns it.
-    pub fn theatre_apply_script(
+    /// Parses one window (`part_index`) of Sound Director LLM output and persists `TheatreEpisode`.
+    /// Part 0 starts fresh; subsequent parts inherit speaker voices and append scenes monotonically.
+    pub fn theatre_apply_script_part(
         &self,
         book_id: String,
         section: u32,
+        part_index: u32,
         engine: TheatreEngine,
         llm_output: String,
         voices: Vec<CastVoiceSlot>,
@@ -127,13 +146,25 @@ impl YuyueCore {
             .unwrap_or_else(|| format!("第 {} 章", section + 1));
         let sentences = self.sentences(book_id.clone(), section)?;
         let cast = self.load_book_cast(&book_id);
-        let scenes = director::parse_director_scenes(
+
+        let mut prior_scenes = if part_index > 0 {
+            self.theatre_episode(book_id.clone(), section)?
+                .map(|ep| ep.scenes)
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let scene_offset = prior_scenes.len() as u32;
+        let new_scenes = director::parse_director_scenes_with_context(
             &llm_output,
             &sentences,
             &cast,
+            &prior_scenes,
+            scene_offset,
             &voices,
             &default_narrator_voice,
         )?;
+        prior_scenes.extend(new_scenes);
 
         let episode = TheatreEpisode {
             book_id: book_id.clone(),
@@ -142,10 +173,167 @@ impl YuyueCore {
             status: TheatreStatus::Rendering,
             engine,
             error_message: None,
-            scenes,
+            scenes: prior_scenes,
             total_duration_ms: 0,
             updated_at: now_ms(),
         };
+        self.theatre_save_episode(book_id, episode.clone())?;
+        Ok(episode)
+    }
+
+    /// Builds the Sound Director LLM prompt for scripting `section` (part 0 convenience wrapper).
+    pub fn theatre_script_prompt(
+        &self,
+        book_id: String,
+        section: u32,
+        engine: TheatreEngine,
+        director_note: Option<String>,
+    ) -> Result<TheatreScriptPrompt> {
+        self.theatre_script_part_prompt(book_id, section, 0, engine, director_note)?
+            .ok_or(CoreError::Empty)
+    }
+
+    /// Parses Sound Director LLM output (part 0 convenience wrapper), resolves cast voices, and persists `TheatreEpisode`.
+    pub fn theatre_apply_script(
+        &self,
+        book_id: String,
+        section: u32,
+        engine: TheatreEngine,
+        llm_output: String,
+        voices: Vec<CastVoiceSlot>,
+        default_narrator_voice: String,
+    ) -> Result<TheatreEpisode> {
+        self.theatre_apply_script_part(
+            book_id,
+            section,
+            0,
+            engine,
+            llm_output,
+            voices,
+            default_narrator_voice,
+        )
+    }
+
+    /// Resolves missing speaker voice IDs and `voice_card_id`s across all scenes in an episode
+    /// (e.g. after importing a text-free `.yyscript` storyboard) without overwriting existing choices.
+    pub fn theatre_resolve_voices(
+        &self,
+        book_id: String,
+        section: u32,
+        voices: Vec<CastVoiceSlot>,
+        default_narrator_voice: String,
+    ) -> Result<TheatreEpisode> {
+        let mut episode = self
+            .theatre_episode(book_id.clone(), section)?
+            .ok_or_else(|| CoreError::Invalid {
+                detail: "尚未生成本章有声剧分镜".into(),
+            })?;
+        let cast = self.load_book_cast(&book_id);
+        let mut prior: Vec<super::TheatreSpeaker> = Vec::new();
+        for sc in &mut episode.scenes {
+            director::assign_speaker_voices(
+                &mut sc.speakers,
+                &cast,
+                &prior,
+                &voices,
+                &default_narrator_voice,
+            );
+            prior.extend(sc.speakers.iter().cloned());
+        }
+        episode.updated_at = now_ms();
+        self.theatre_save_episode(book_id, episode.clone())?;
+        Ok(episode)
+    }
+
+    /// Updates one speaker's assigned voice (and optional `VoiceCard` ID) inside a scene and clears
+    /// that scene's stale audio path so it can be re-rendered without re-running the LLM.
+    pub fn theatre_update_scene_speaker(
+        &self,
+        book_id: String,
+        section: u32,
+        scene_index: u32,
+        speaker_id: String,
+        voice_id: Option<String>,
+        voice_card_id: Option<String>,
+    ) -> Result<TheatreEpisode> {
+        let mut episode = self
+            .theatre_episode(book_id.clone(), section)?
+            .ok_or_else(|| CoreError::Invalid {
+                detail: "尚未生成本章有声剧分镜".into(),
+            })?;
+        let scene = episode
+            .scenes
+            .get_mut(scene_index as usize)
+            .ok_or_else(|| CoreError::Invalid {
+                detail: "找不到指定场次".into(),
+            })?;
+        let sp = scene
+            .speakers
+            .iter_mut()
+            .find(|s| s.id == speaker_id)
+            .ok_or_else(|| CoreError::Invalid {
+                detail: "找不到指定角色".into(),
+            })?;
+        let clean_voice = voice_id.filter(|s| !s.trim().is_empty());
+        let clean_card = voice_card_id
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| clean_voice.as_ref().filter(|v| director::is_voice_card_id(v)).cloned());
+        sp.voice_id = clean_voice;
+        sp.voice_card_id = clean_card;
+
+        scene.audio_rel_path = None;
+        scene.duration_ms = 0;
+        scene.engine_used = None;
+        episode.status = TheatreStatus::Draft;
+        episode.updated_at = now_ms();
+        self.theatre_save_episode(book_id, episode.clone())?;
+        Ok(episode)
+    }
+
+    /// Updates a scene's acoustic space, ambience, or BGM cue and marks that scene ready for audio re-render.
+    pub fn theatre_update_scene_cues(
+        &self,
+        book_id: String,
+        section: u32,
+        scene_index: u32,
+        acoustic_space: String,
+        ambience_cue: String,
+        bgm_cue: Option<String>,
+    ) -> Result<TheatreEpisode> {
+        let mut episode = self
+            .theatre_episode(book_id.clone(), section)?
+            .ok_or_else(|| CoreError::Invalid {
+                detail: "尚未生成本章有声剧分镜".into(),
+            })?;
+        let scene = episode
+            .scenes
+            .get_mut(scene_index as usize)
+            .ok_or_else(|| CoreError::Invalid {
+                detail: "找不到指定场次".into(),
+            })?;
+        let space = acoustic_space.trim();
+        if !space.is_empty() {
+            scene.acoustic_space = space.to_string();
+        }
+        let amb = ambience_cue.trim();
+        if !amb.is_empty() {
+            scene.ambience_cue = amb.to_string();
+        }
+        scene.bgm_cue = bgm_cue
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .map(|s| {
+                if s.to_ascii_lowercase().contains("low volume") {
+                    s
+                } else {
+                    format!("{s} (low volume under voice)")
+                }
+            });
+        scene.audio_rel_path = None;
+        scene.duration_ms = 0;
+        scene.engine_used = None;
+        episode.status = TheatreStatus::Draft;
+        episode.updated_at = now_ms();
         self.theatre_save_episode(book_id, episode.clone())?;
         Ok(episode)
     }
@@ -315,6 +503,9 @@ impl YuyueCore {
         let mut marks = Vec::with_capacity(episode.scenes.len());
         let mut cursor_ms: u64 = 0;
         for sc in &episode.scenes {
+            if sc.duration_ms == 0 {
+                continue;
+            }
             marks.push(AudioMark {
                 title: Some(sc.title.clone()),
                 start: cursor_ms as f64 / 1000.0,
@@ -332,6 +523,59 @@ impl YuyueCore {
         };
         let meta = Meta {
             title: Some(format!("{} · {}", detail.summary.title, episode.chapter_title)),
+            author,
+            cover,
+        };
+        m4b::add_chapters_and_meta(Path::new(&m4b_path), &marks, Some(&meta))
+    }
+
+    /// Stamps combined chapter & scene marks plus book metadata into a multi-chapter `.m4b`.
+    pub fn theatre_stamp_book_m4b(
+        &self,
+        book_id: String,
+        sections: Vec<u32>,
+        m4b_path: String,
+    ) -> Result<()> {
+        let detail = self.book(book_id.clone())?;
+        let dir = self.book_dir(&book_id)?;
+
+        let mut marks: Vec<AudioMark> = Vec::new();
+        let mut cursor_ms: u64 = 0;
+        for sec in sections {
+            let Some(ep) = self.theatre_episode(book_id.clone(), sec)? else {
+                continue;
+            };
+            let multi_scene = ep.scenes.iter().filter(|s| s.duration_ms > 0).count() > 1;
+            for sc in &ep.scenes {
+                if sc.duration_ms == 0 {
+                    continue;
+                }
+                let title = if multi_scene {
+                    format!("{} · {}", ep.chapter_title, sc.title)
+                } else {
+                    ep.chapter_title.clone()
+                };
+                marks.push(AudioMark {
+                    title: Some(title),
+                    start: cursor_ms as f64 / 1000.0,
+                });
+                cursor_ms += sc.duration_ms as u64;
+            }
+        }
+        if marks.is_empty() {
+            return Err(CoreError::Empty);
+        }
+
+        let cover = ["cover.jpg", "cover.png"]
+            .into_iter()
+            .find_map(|name| std::fs::read(dir.join(name)).ok());
+        let author = if detail.summary.authors.is_empty() {
+            None
+        } else {
+            Some(detail.summary.authors.join(" / "))
+        };
+        let meta = Meta {
+            title: Some(format!("{}（有声剧）", detail.summary.title)),
             author,
             cover,
         };
@@ -462,12 +706,48 @@ mod tests {
                 sec,
                 0,
                 llm_json.into(),
-                slots,
+                slots.clone(),
                 "cloud.gemini.Charon".into(),
             )
             .unwrap();
         assert_eq!(retaken.status, TheatreStatus::Rendering);
         assert!(retaken.scenes[0].audio_rel_path.is_none());
+
+        // Speaker & cue in-place edits + voice resolution + episode listing.
+        let edited_sp = core
+            .theatre_update_scene_speaker(
+                book.id.clone(),
+                sec,
+                0,
+                "s1".into(),
+                Some("cloned.custom1".into()),
+                None,
+            )
+            .unwrap();
+        assert_eq!(edited_sp.scenes[0].speakers[1].voice_id.as_deref(), Some("cloned.custom1"));
+        assert_eq!(edited_sp.scenes[0].speakers[1].voice_card_id.as_deref(), Some("cloned.custom1"));
+
+        let edited_cues = core
+            .theatre_update_scene_cues(
+                book.id.clone(),
+                sec,
+                0,
+                "古老木楼，暴雨初歇".into(),
+                "屋檐滴水声".into(),
+                Some("轻缓古琴".into()),
+            )
+            .unwrap();
+        assert_eq!(edited_cues.scenes[0].acoustic_space, "古老木楼，暴雨初歇");
+        assert!(edited_cues.scenes[0].bgm_cue.as_deref().unwrap().contains("low volume under voice"));
+
+        let resolved = core
+            .theatre_resolve_voices(book.id.clone(), sec, slots, "cloud.gemini.Charon".into())
+            .unwrap();
+        assert_eq!(resolved.scenes[0].speakers[1].voice_id.as_deref(), Some("cloned.custom1"));
+
+        let all_eps = core.theatre_list_episodes(book.id.clone()).unwrap();
+        assert_eq!(all_eps.len(), 1);
+        assert_eq!(all_eps[0].section, sec);
 
         core.theatre_delete_episode(book.id.clone(), sec).unwrap();
         assert!(core.theatre_episode(book.id, sec).unwrap().is_none());

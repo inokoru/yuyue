@@ -200,8 +200,6 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
     }
     var listenShown by mutableStateOf(false)
     var shadowingRequest by mutableStateOf<ShadowingPracticeRequest?>(null)
-    /** 人物: the cast page. */
-    var castShown by mutableStateOf(false)
     private var bubblesState = mutableStateOf(
         runCatching { core.bookBubbles(bookID) }.getOrDefault(false),
     )
@@ -2184,6 +2182,11 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         if (section != cur.section) {
             flushReadCoverage()
             tick()
+            if (bubbles) {
+                cur.section?.let { sec ->
+                    app.yuyue.speech.CastScriptWorker.ensureAttributed(core, bookID, sec, prefetchNext = false)
+                }
+            }
             // Only force bars back when the new chapter cannot scroll continuously.
             if (effectiveMode != LayoutMode.SCROLLED || !pager.hasAnyContinuousNeighbor) {
                 barsAway(false)
@@ -2503,15 +2506,6 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
     }
 
     override fun doubleTapped(m: ReaderMessage) {
-        // 双击屏幕边缘进出沉浸, as on iPhone: the outer eighth on either side, where no words are.
-        val view = pager.current?.webView ?: return
-        val width = view.width / view.resources.displayMetrics.density
-        val x = m.x
-        if (x != null && width > 0 && (x < width * 0.12 || x > width * 0.88)) {
-            chromeShown = false
-            immersive = !immersive
-            return
-        }
         val sentence = m.sentence ?: return
         val section = pager.current?.section ?: return
         if (!isForeignSection(section)) return

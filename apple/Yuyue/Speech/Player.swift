@@ -1171,58 +1171,7 @@ final class Player {
                     self.startWord = nil
                     speech = await Self.narrate(recording, spot, from: word)
                 }
-                // Multi-voice & real-time same-gender VC pipeline (works with ANY Yuyue voice).
-                var castHandled = false
-                if speech == nil, !self.narrated,
-                   self.script.voice == nil,
-                   let dataDir = LiveVoiceModel.context?.dataDir ?? Audiobooks.shared?.dataDir {
-                    let defaultNarrator = (try? self.resolveVoiceForPlayback(for: language))?.id
-                        ?? Self.savedVoiceID(for: language)
-                        ?? ""
-                    do {
-                        if let castResult = try await CastScriptWorker.renderSentence(
-                            core: self.core,
-                            dataDir: dataDir,
-                            bookID: self.detail.summary.id,
-                            section: spot.section,
-                            sentence: spot.sentence,
-                            language: language,
-                            defaultNarratorID: defaultNarrator
-                        ) {
-                            castHandled = true
-                            self.buffering = .standard
-                            speech = castResult.speech
-                            if let rn = castResult.roleName {
-                                self.speakerNames[spot] = rn
-                            } else {
-                                self.speakerNames.removeValue(forKey: spot)
-                            }
-                            if !self.stepMode {
-                                CastScriptWorker.shared.prefetchAhead(
-                                    core: self.core,
-                                    dataDir: dataDir,
-                                    bookID: self.detail.summary.id,
-                                    section: spot.section,
-                                    fromSentence: spot.sentence,
-                                    language: language,
-                                    defaultNarratorID: defaultNarrator
-                                )
-                            }
-                            if speech != nil, !self.ttsTrackedForRun {
-                                self.ttsTrackedForRun = true
-                                AirTraffic.trackTtsStarted(
-                                    engine: AirTraffic.ttsEngine(forVoiceID: defaultNarrator),
-                                    surface: "reader"
-                                )
-                            }
-                        }
-                    } catch {
-                        if error is CancellationError || Task.isCancelled || self.renderToken != token { return }
-                        self.failed(Self.failureMessage(for: error))
-                        return
-                    }
-                }
-                if speech == nil, !castHandled {
+                if speech == nil {
                     let customScriptVoice = self.script.voice?(spot.section, spot.sentence, language)
                     let chosenVoice: (any Voice)?
                     do {

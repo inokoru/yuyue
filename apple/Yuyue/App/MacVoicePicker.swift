@@ -2163,7 +2163,7 @@ private struct VoiceGroup {
             }
             let recommended = voices.filter { $0.id.hasPrefix("card.b.") }
             if !recommended.isEmpty {
-                out.append(VoiceGroup(title: String(localized: "声剧角色声音"), voices: recommended))
+                out.append(VoiceGroup(title: String(localized: "内置角色声音"), voices: recommended))
             }
             let mine = voices.filter { $0.id.hasPrefix("cloned.") || $0.id.hasPrefix("card.d.") }
             if !mine.isEmpty {

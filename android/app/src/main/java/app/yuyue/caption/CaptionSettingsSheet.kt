@@ -1227,8 +1227,8 @@ private fun CaptionSettingsBody(
                         YYGroup {
                         row {
                             DetailSwitch(
-                                title = t("电子书与分角色声剧"),
-                                detail = t("支持句长推进、角色头像与逐句模式"),
+                                title = t("电子书朗读"),
+                                detail = t("支持句长推进与逐句模式"),
                                 on = s.sourceBook,
                             ) { on -> CaptionManager.updateSettings { it.copy(sourceBook = on) } }
                         }

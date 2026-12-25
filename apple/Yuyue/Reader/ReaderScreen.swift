@@ -597,7 +597,7 @@ private struct ReaderContent: View {
             }
             .yySystemTranslationRunner(model.translator)
             .shadowingPracticeHost(request: Binding(get: { model.shadowingRequest }, set: { model.shadowingRequest = $0 }))
-            .statusBarHidden(model.chromeShown ? false : hidesStatusBar)
+            .statusBarHidden(model.chromeShown ? false : (model.immersive || hidesStatusBar))
             .persistentSystemOverlays(model.immersive && !model.chromeShown ? .hidden : .automatic)
             .modifier(SpeakerOthersSheet(model: model))
             .sheet(isPresented: $model.tocShown) {
@@ -727,7 +727,7 @@ private struct ReaderContent: View {
                 ZStack(alignment: .topLeading) {
                     Color.black.opacity(0.001).contentShape(.rect).onTapGesture { model.speakerPick = nil }
                     SpeakerCard(pick: pick, choose: { model.setSpeaker($0, section: pick.section, line: pick.line) },
-                                others: { model.speakerOthers = pick; model.speakerPick = nil }, openCast: nil)
+                                others: { model.speakerOthers = pick; model.speakerPick = nil })
                         .modifier(AtPoint(point: pick.at, size: g.size))
                 }
             }

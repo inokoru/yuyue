@@ -139186,6 +139186,4102 @@
           }
         }
       }
+    },
+    "轻点屏幕中央唤出控制栏，在顶部阅读栏或「⋯」中进出沉浸" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tap the center to show controls, then toggle Immersive from the top bar or \"···\""
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "輕點螢幕中央叫出控制列，在頂部閱讀列或「⋯」中進出沉浸"
+          }
+        }
+      }
+    },
+    "%@ · 内心" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · Inner"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · 內心"
+          }
+        }
+      }
+    },
+    "%@ · 查看说明" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · Release notes"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · 查看說明"
+          }
+        }
+      }
+    },
+    "%@ · 点此安装" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · Install"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · 點此安裝"
+          }
+        }
+      }
+    },
+    "%@ · 退出时更新" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · On quit"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ · 退出時更新"
+          }
+        }
+      }
+    },
+    "%lld 场待录制" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld scenes to record"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 場待錄製"
+          }
+        }
+      }
+    },
+    "%lld/%lld 场就绪" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld/%lld scenes ready"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld/%lld 場就緒"
+          }
+        }
+      }
+    },
+    "ElevenLabs 对话返回 HTTP %lld，已自动改用多音色精编完成" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ElevenLabs Dialogue returned HTTP %lld; rendered with Multi-Voice fallback instead."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ElevenLabs 對話傳回 HTTP %lld，已自動改用多音色精編完成"
+          }
+        }
+      }
+    },
+    "ElevenLabs 未返回有效音频，已改用多音色精编完成" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ElevenLabs returned no usable audio; rendered with Multi-Voice fallback instead."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ElevenLabs 未傳回有效音訊，已改用多音色精編完成"
+          }
+        }
+      }
+    },
+    "ElevenLabs 请求异常，已自动改用多音色精编完成" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ElevenLabs request failed; rendered with Multi-Voice fallback instead."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ElevenLabs 請求異常，已自動改用多音色精編完成"
+          }
+        }
+      }
+    },
+    "Fish 剧场未返回 WAV 音频，已改用多音色精编完成" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fish Drama did not return WAV audio; rendered with Multi-Voice fallback instead."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fish 劇場未傳回 WAV 音訊，已改用多音色精編完成"
+          }
+        }
+      }
+    },
+    "Fish 剧场请求异常，已自动改用多音色精编完成" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fish Drama request failed; rendered with Multi-Voice fallback instead."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fish 劇場請求異常，已自動改用多音色精編完成"
+          }
+        }
+      }
+    },
+    "Fish 剧场返回 HTTP %lld，已自动改用多音色精编完成" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fish Drama returned HTTP %lld; rendered with Multi-Voice fallback instead."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fish 劇場傳回 HTTP %lld，已自動改用多音色精編完成"
+          }
+        }
+      }
+    },
+    "Gemini 多角色请求异常，已自动改用多音色精编完成" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gemini Multi-Speaker request failed; rendered with Multi-Voice fallback instead."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gemini 多角色請求異常，已自動改用多音色精編完成"
+          }
+        }
+      }
+    },
+    "Gemini 多角色返回 HTTP %lld，已自动改用多音色精编完成" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gemini Multi-Speaker returned HTTP %lld; rendered with Multi-Voice fallback instead."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gemini 多角色傳回 HTTP %lld，已自動改用多音色精編完成"
+          }
+        }
+      }
+    },
+    "Gemini 未返回音频数据，已改用多音色精编完成" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gemini returned no audio data; rendered with Multi-Voice fallback instead."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gemini 未傳回音訊資料，已改用多音色精編完成"
+          }
+        }
+      }
+    },
+    "Seed Audio 返回 HTTP %lld，已自动改用多音色精编完成" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seed Audio returned HTTP %lld; rendered with Multi-Voice fallback instead."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seed Audio 傳回 HTTP %lld，已自動改用多音色精編完成"
+          }
+        }
+      }
+    },
+    "Seed Audio 返回格式不完整，已改用多音色精编完成" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seed Audio returned an incomplete response; rendered with Multi-Voice fallback instead."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seed Audio 傳回格式不完整，已改用多音色精編完成"
+          }
+        }
+      }
+    },
+    "Seed Audio 连接异常，已自动改用多音色精编完成" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seed Audio connection failed; rendered with Multi-Voice fallback instead."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seed Audio 連線異常，已自動改用多音色精編完成"
+          }
+        }
+      }
+    },
+    "Seed Audio 音频拉取失败（HTTP %lld），已改用多音色精编完成" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seed Audio download failed (HTTP %lld); rendered with Multi-Voice fallback instead."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seed Audio 音訊下載失敗（HTTP %lld），已改用多音色精編完成"
+          }
+        }
+      }
+    },
+    "Seed Audio 音频格式暂不支持解码，已改用多音色精编完成" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seed Audio format couldn't be decoded; rendered with Multi-Voice fallback instead."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seed Audio 音訊格式暫不支援解碼，已改用多音色精編完成"
+          }
+        }
+      }
+    },
+    "Seed Audio 音频解码为空，已改用多音色精编完成" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seed Audio decoded empty; rendered with Multi-Voice fallback instead."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seed Audio 音訊解碼為空，已改用多音色精編完成"
+          }
+        }
+      }
+    },
+    "drama-3 多角色演绎，支持音色卡零样本克隆" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "drama-3 multi-cast acting with zero-shot VoiceCard cloning"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "drama-3 多角色演繹，支援音色卡零樣本克隆"
+          }
+        }
+      }
+    },
+    "fal.ai 原生多角色声场剧场，支持音色卡克隆" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Native fal.ai multi-character soundstage with VoiceCard cloning"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "fal.ai 原生多角色聲場劇場，支援音色卡克隆"
+          }
+        }
+      }
+    },
+    "↩ 原文" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "↩ Book"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "↩ 原文"
+          }
+        }
+      }
+    },
+    "为「%@」选择剧场音色" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose Drama Voice for \"%@\""
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "為「%@」選擇劇場音色"
+          }
+        }
+      }
+    },
+    "书和笔记不受影响" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Books and notes are unaffected"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "書和筆記不受影響"
+          }
+        }
+      }
+    },
+    "书里怎么叫他" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Names in Book"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "書裡怎麼叫他"
+          }
+        }
+      }
+    },
+    "书里怎么叫她" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Names in Book"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "書裡怎麼叫她"
+          }
+        }
+      }
+    },
+    "书页对话排成气泡，点头像原地改人" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Format dialogue as bubbles on the page; tap an avatar to reassign"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "書頁對話排成氣泡，點頭像原地改人"
+          }
+        }
+      }
+    },
+    "书页对话排成气泡，点头像可原地改说话人" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Format dialogue as bubbles on the page; tap an avatar to change speaker"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "書頁對話排成氣泡，點頭像可原地改說話人"
+          }
+        }
+      }
+    },
+    "书页显示" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Page Display"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "書頁顯示"
+          }
+        }
+      }
+    },
+    "书页显示（常规阅读）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Page Display (Normal Reading)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "書頁顯示（常規閱讀）"
+          }
+        }
+      }
+    },
+    "人" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "C"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "人"
+          }
+        }
+      }
+    },
+    "仅发给开发者，不会公开 · 匿名提交不提供回复" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sent privately to the developer · Anonymous, no reply"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "僅發給開發者，不會公開 · 匿名提交不提供回覆"
+          }
+        }
+      }
+    },
+    "任意朗读声音 + -18 LUFS 混音，通用稳定" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Any reading voice with -18 LUFS mix — universal and reliable"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "任意朗讀聲音 + -18 LUFS 混音，通用穩定"
+          }
+        }
+      }
+    },
+    "优先选用已配置的原生剧场引擎，否则回退多音色精编" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prefer configured native theatre engine; falls back to multi-voice mix"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "優先選用已配置的原生劇場引擎，否則回退多音色精編"
+          }
+        }
+      }
+    },
+    "停顿" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pause"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停頓"
+          }
+        }
+      }
+    },
+    "先回书页听双声" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Back to Book (Dual Voice)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "先回書頁聽雙聲"
+          }
+        }
+      }
+    },
+    "全书已制 %lld 章" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld chapters produced"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全書已製 %lld 章"
+          }
+        }
+      }
+    },
+    "全书已制作剧集（%lld）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Produced Chapters (%lld)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全書已製作劇集（%lld）"
+          }
+        }
+      }
+    },
+    "全角色" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Full Cast"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "全角色"
+          }
+        }
+      }
+    },
+    "内心" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inner"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "內心"
+          }
+        }
+      }
+    },
+    "内置角色声音" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Built-in Character Voices"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "內建角色聲音"
+          }
+        }
+      }
+    },
+    "写一句修改意见…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Leave a direction note…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "寫一句修改意見…"
+          }
+        }
+      }
+    },
+    "减小字号" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Decrease Font Size"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "減小字號"
+          }
+        }
+      }
+    },
+    "分享金句卡片" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Share Quote Card"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "分享金句卡片"
+          }
+        }
+      }
+    },
+    "分镜" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Script"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "分鏡"
+          }
+        }
+      }
+    },
+    "分镜中（第 %lld/%lld 段）…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scripting (part %lld/%lld)…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "分鏡中（第 %lld/%lld 段）…"
+          }
+        }
+      }
+    },
+    "分镜已就绪，点击下方按钮开始录制本机音频，无需重新调用大模型。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Storyboard is ready. Click below to render audio locally without re-running the LLM."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "分鏡已就緒，點擊下方按鈕開始錄製本機音訊，無需重新呼叫大模型。"
+          }
+        }
+      }
+    },
+    "分镜已就绪，点击录制本机音频（免重调大模型）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Storyboard ready — tap to render local audio (no LLM call)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "分鏡已就緒，點擊錄製本機音訊（免重調大模型）"
+          }
+        }
+      }
+    },
+    "切到双声" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Switch to Dual Voice"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "切到雙聲"
+          }
+        }
+      }
+    },
+    "切换回每日一言" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Switch back to daily quote"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "切換回每日一言"
+          }
+        }
+      }
+    },
+    "删除这一章有声剧" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Delete Chapter Audio Drama"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "刪除這一章有聲劇"
+          }
+        }
+      }
+    },
+    "剧场引擎与密钥设置…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Theatre Engine & API Keys…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "劇場引擎與金鑰設定…"
+          }
+        }
+      }
+    },
+    "剧本与更多" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Script & More"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "劇本與更多"
+          }
+        }
+      }
+    },
+    "匿名反馈无法在应用内回复。如需跟进处理结果，请联系：" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In-app feedback is anonymous and cannot receive replies. For a reply or follow-up, email:"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "匿名意見回饋無法在應用內回覆。如需跟進處理結果，請聯繫："
+          }
+        }
+      }
+    },
+    "单人播客" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Solo Show"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "單人播客"
+          }
+        }
+      }
+    },
+    "原地替换" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In-place"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "原地替換"
+          }
+        }
+      }
+    },
+    "原生多角色同场演绎（复用书伴或朗读密钥）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Native multi-voice acting (reuses Companion or Speech key)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "原生多角色同場演繹（複用書伴或朗讀金鑰）"
+          }
+        }
+      }
+    },
+    "去掉配乐" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remove BGM"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "去掉配樂"
+          }
+        }
+      }
+    },
+    "去接一个" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Configure AI"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "去接一個"
+          }
+        }
+      }
+    },
+    "去接一个书伴模型" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Configure Companion Model"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "去接一個書伴模型"
+          }
+        }
+      }
+    },
+    "双击屏幕边缘进出沉浸，轻点中央临时唤出控制栏" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Double-tap a screen edge for Immersive Mode; tap the center to show controls"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "雙擊螢幕邊緣進出沉浸，輕點中央臨時喚出控制欄"
+          }
+        }
+      }
+    },
+    "发现新版本" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Update Available"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "發現新版本"
+          }
+        }
+      }
+    },
+    "发邮件 ↗" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Email ↗"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "發郵件 ↗"
+          }
+        }
+      }
+    },
+    "叙述部分" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Narration"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "敘述部分"
+          }
+        }
+      }
+    },
+    "只听模式" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Listen Only"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只聽模式"
+          }
+        }
+      }
+    },
+    "只看原声精华" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Highlights Only"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只看原聲精華"
+          }
+        }
+      }
+    },
+    "可选 ›" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Optional ›"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可選 ›"
+          }
+        }
+      }
+    },
+    "合并到别的人物…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Merge into Another Character…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "合併到別的人物…"
+          }
+        }
+      }
+    },
+    "后台备好新版本后，退出语阅时自动切换，下次打开已是新版" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatically switch to the downloaded update when quitting Yuyue"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "後台備好新版本後，退出語閱時自動切換，下次打開已是新版"
+          }
+        }
+      }
+    },
+    "向声音导演提修改意见并重排本场分镜" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Give direction notes to revise this scene's storyboard"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "向聲音導演提修改意見並重排本場分鏡"
+          }
+        }
+      }
+    },
+    "回到书页" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Back to Book"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "回到書頁"
+          }
+        }
+      }
+    },
+    "回到书页也能在后台接着做" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continues in the background while you read"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "回到書頁也能在後台接著做"
+          }
+        }
+      }
+    },
+    "回到书页继续看书" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keep Reading in Book"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "回到書頁繼續看書"
+          }
+        }
+      }
+    },
+    "回到每日一言" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Back to daily quote"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "回到每日一言"
+          }
+        }
+      }
+    },
+    "在章节标题下方显示预计读、听分钟数" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show estimated read and listen times below chapter titles"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在章節標題下方顯示預計讀、聽分鐘數"
+          }
+        }
+      }
+    },
+    "在页面底边显示一条极细进度线" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show an ultra-thin progress line along the bottom edge"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在頁面底邊顯示一條極細進度線"
+          }
+        }
+      }
+    },
+    "在页面底部显示章节标题与阅读进度" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show the chapter title and reading progress at the bottom"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在頁面底部顯示章節標題與閱讀進度"
+          }
+        }
+      }
+    },
+    "增大字号" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Increase Font Size"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "增大字號"
+          }
+        }
+      }
+    },
+    "声场与配乐" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Soundstage & Music"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "聲場與配樂"
+          }
+        }
+      }
+    },
+    "声音导演分场编排本章有声剧，支持全幅听剧、单场重演与导出 M4B" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI sound director stages this chapter as an audio drama with single-scene retake and M4B export"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "聲音導演分場編排本章有聲劇，支援全幅聽劇、單場重演與匯出 M4B"
+          }
+        }
+      }
+    },
+    "声音特点（有声剧共用）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Voice Persona (Shared with Audio Drama)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "聲音特點（有聲劇共用）"
+          }
+        }
+      }
+    },
+    "复制邮箱" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copy Email"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "複製郵箱"
+          }
+        }
+      }
+    },
+    "复制邮箱和正文" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copy Email & Text"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "複製郵箱和正文"
+          }
+        }
+      }
+    },
+    "多语种自然对话，附带精准句级时间戳" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Natural multilingual dialogue with precise timestamps"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "多語種自然對話，附帶精準句級時間戳"
+          }
+        }
+      }
+    },
+    "如果希望收到回复" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Want a reply?"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如果希望收到回覆"
+          }
+        }
+      }
+    },
+    "如需回复或跟进，请直接发邮件联系开发者：" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "For a reply or follow-up, email the developer directly:"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如需回覆或跟進，請直接發郵件聯繫開發者："
+          }
+        }
+      }
+    },
+    "如需回复，请发邮件至 " : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "For a reply, email "
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如需回覆，請發郵件至 "
+          }
+        }
+      }
+    },
+    "如：节奏再慢一点、不要配乐" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "e.g., Slower pace, no background music"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如：節奏再慢一點、不要配樂"
+          }
+        }
+      }
+    },
+    "始终 100% 照原文高亮直读" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Always 100% verbatim with synced text highlight"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "始終 100% 照原文高亮直讀"
+          }
+        }
+      }
+    },
+    "安装包已在后台备好，重启即可应用；不立即重启也会在退出语阅时自动更新。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The update is ready in the background. Restart now to apply, or it will install automatically when you quit Yuyue."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安裝包已在後台備好，重啟即可應用；不立即重啟也會在退出語閱時自動更新。"
+          }
+        }
+      }
+    },
+    "安装包已校验备好，现在重启即可切换新版本，或退出语阅时自动更新。阅读进度不会丢失。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Update verified and ready. Restart now to switch, or quit Yuyue to install automatically. Your reading progress stays safe."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安裝包已校驗備好，現在重啟即可切換新版本，或退出語閱時自動更新。閱讀進度不會丟失。"
+          }
+        }
+      }
+    },
+    "完整更新日志" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Full Changelog"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "完整更新日誌"
+          }
+        }
+      }
+    },
+    "完整更新日志 ›" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Full Changelog ›"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "完整更新日誌 ›"
+          }
+        }
+      }
+    },
+    "完整版" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Full Episode"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "完整版"
+          }
+        }
+      }
+    },
+    "对话角色识别" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dialogue Speaker Attribution"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "對話角色辨識"
+          }
+        }
+      }
+    },
+    "导出 Markdown 笔记" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Export Markdown Notes"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "匯出 Markdown 筆記"
+          }
+        }
+      }
+    },
+    "导出与更多" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Export & More"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "匯出與更多"
+          }
+        }
+      }
+    },
+    "导出全书已制作章节（%lld 章 M4B）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Export Produced Chapters (%lld ch. M4B)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "匯出全書已製作章節（%lld 章 M4B）"
+          }
+        }
+      }
+    },
+    "导出这一章" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Export Chapter"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "匯出這一章"
+          }
+        }
+      }
+    },
+    "导出这一章 (.m4b)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Export Chapter (.m4b)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "匯出這一章 (.m4b)"
+          }
+        }
+      }
+    },
+    "已下载完成" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ready to install"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已下載完成"
+          }
+        }
+      }
+    },
+    "已为「%@」更换音色，点「录制」更新本场音频" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Updated voice for \"%@\". Click Record to re-render this scene."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已為「%@」更換音色，點「錄製」更新本場音訊"
+          }
+        }
+      }
+    },
+    "已关" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Off"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已關"
+          }
+        }
+      }
+    },
+    "已去掉本场配乐，点「录制」更新音频" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Removed BGM for this scene. Click Record to update audio."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已去掉本場配樂，點「錄製」更新音訊"
+          }
+        }
+      }
+    },
+    "已去掉本场配乐，点「重录音频」生效" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Music removed — tap Re-record Audio to apply"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已去掉本場配樂，點「重錄音訊」生效"
+          }
+        }
+      }
+    },
+    "已备好" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ready"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已備好"
+          }
+        }
+      }
+    },
+    "已复制书摘文字" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quote Copied"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已複製書摘文字"
+          }
+        }
+      }
+    },
+    "已复制邮箱" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Email Copied"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已複製郵箱"
+          }
+        }
+      }
+    },
+    "已导出 M4B 有声书（含分场目录与封面）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Exported M4B audiobook with scene chapters and cover"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已匯出 M4B 有聲書（含分場目錄與封面）"
+          }
+        }
+      }
+    },
+    "已导出 Markdown 笔记" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Markdown Notes Exported"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已匯出 Markdown 筆記"
+          }
+        }
+      }
+    },
+    "已导出全书 %lld 章 M4B 有声剧（含章节目录与封面）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Exported %lld-chapter M4B audio drama with chapters & cover"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已匯出全書 %lld 章 M4B 有聲劇（含章節目錄與封面）"
+          }
+        }
+      }
+    },
+    "已延后提醒 %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reminder snoozed for %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已延後提醒 %@"
+          }
+        }
+      }
+    },
+    "已延后提醒 %@（%@ 后）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reminder snoozed for %@ (until %@)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已延後提醒 %@（%@ 後）"
+          }
+        }
+      }
+    },
+    "已换声，点「重录音频」更新本场" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Voice updated — tap Re-record Audio to apply"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已換聲，點「重錄音訊」更新本場"
+          }
+        }
+      }
+    },
+    "已暂停 %lld%%" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Paused %lld%%"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已暫停 %lld%%"
+          }
+        }
+      }
+    },
+    "已暂停 %lld%% · 点击继续下载" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Paused %lld%% · Click to resume"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已暫停 %lld%% · 點擊繼續下載"
+          }
+        }
+      }
+    },
+    "已暂停 %lld%% · 点此继续下载" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Paused %lld%% · Click to resume"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已暫停 %lld%% · 點此繼續下載"
+          }
+        }
+      }
+    },
+    "已暂停下载 %lld%% · 点击继续" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Download paused at %lld%% · Click to resume"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已暫停下載 %lld%% · 點擊繼續"
+          }
+        }
+      }
+    },
+    "已暂停下载 Kokoro 离线语音 %lld%%" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kokoro offline voice paused at %lld%%"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已暫停下載 Kokoro 離線語音 %lld%%"
+          }
+        }
+      }
+    },
+    "已暂停下载 NeuTTS 离线语音 %lld%%" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "NeuTTS offline voice paused at %lld%%"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已暫停下載 NeuTTS 離線語音 %lld%%"
+          }
+        }
+      }
+    },
+    "已更新" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Updated"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已更新"
+          }
+        }
+      }
+    },
+    "带内容发邮件 ↗" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Email with Draft ↗"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "帶內容發郵件 ↗"
+          }
+        }
+      }
+    },
+    "带刚才内容发邮件 ↗" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Email with Message ↗"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "帶剛才內容發郵件 ↗"
+          }
+        }
+      }
+    },
+    "常规阅读时显示时间与电量" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show time and battery during normal reading"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "常規閱讀時顯示時間與電量"
+          }
+        }
+      }
+    },
+    "年纪" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Age"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "年紀"
+          }
+        }
+      }
+    },
+    "应用内提交不收集邮箱，无法直接回复" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In-app submissions don't collect your email and can't receive replies"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "應用內提交不收集郵箱，無法直接回復"
+          }
+        }
+      }
+    },
+    "开启后全屏隐藏顶部状态栏与界面元素，可按需调整以下沉浸项。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hides the status bar and page chrome in full screen. Customize immersive options below."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開啟後全螢幕隱藏頂部狀態欄與界面元素，可按需調整以下沉浸項。"
+          }
+        }
+      }
+    },
+    "开始录制音频（共 %lld 场）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Record Audio (%lld scenes)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開始錄製音訊（共 %lld 場）"
+          }
+        }
+      }
+    },
+    "引号里的句子 · 免配 AI" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quoted dialogue · no AI required"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "引號裡的句子 · 免配 AI"
+          }
+        }
+      }
+    },
+    "当前选段暂无可跟读的句子" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No sentences to shadow in this selection"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "當前選段暫無可跟讀的句子"
+          }
+        }
+      }
+    },
+    "录 10 秒参考音频 · 供云端克隆朗读" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Record 10s reference audio · for cloud voice cloning"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "錄 10 秒參考音訊 · 供雲端複製朗讀"
+          }
+        }
+      }
+    },
+    "录制" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Record"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "錄製"
+          }
+        }
+      }
+    },
+    "待分配" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "待分配"
+          }
+        }
+      }
+    },
+    "待录" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pending"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "待錄"
+          }
+        }
+      }
+    },
+    "待录制" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not Recorded"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "待錄製"
+          }
+        }
+      }
+    },
+    "微调本场" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tune Scene"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "微調本場"
+          }
+        }
+      }
+    },
+    "打开书籍时自动进入沉浸阅读，自动隐藏顶部状态栏与底部栏。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatically enter Immersive Mode when opening a book, hiding the status bar and bottom bar."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打開書籍時自動進入沉浸閱讀，自動隱藏頂部狀態欄與底部欄。"
+          }
+        }
+      }
+    },
+    "把这一章编成带声场与自然停顿的广播剧（自动共用本书人物声线与音色卡）；每句都锚定原书位置，随时跳回原文、单场重演或导出 M4B。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Direct this chapter into a multi-cast audio drama with natural pauses and shared character voices. Every line stays anchored to the book for jump-back, single-scene retake, and M4B export."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "把這一章編成帶聲場與自然停頓的廣播劇（自動共用本書人物聲線與音色卡）；每句都錨定原書位置，隨時跳回原文、單場重演或匯出 M4B。"
+          }
+        }
+      }
+    },
+    "按人物性格配音 · 仍 100% 照原文" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cast by character persona · 100% verbatim"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按人物性格配音 · 仍 100% 照原文"
+          }
+        }
+      }
+    },
+    "按场制作" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scene by Scene"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按場製作"
+          }
+        }
+      }
+    },
+    "按当前分镜与配音直接重录音频（不重新调用大模型）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Re-render audio with current script and voices (no LLM call)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按目前分鏡與配音直接重錄音訊（不重新呼叫大模型）"
+          }
+        }
+      }
+    },
+    "换用《%@》原文" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Switch to “%@” e-book"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "換用《%@》原文"
+          }
+        }
+      }
+    },
+    "接上书伴模型后就能认出书里每个人、按性格自动配音；也可以导入别人分享的剧本。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connect a Companion model to identify characters and cast voices automatically, or import a shared script."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接上書伴模型後就能認出書裡每個人、按性格自動配音；也可以匯入別人分享的劇本。"
+          }
+        }
+      }
+    },
+    "接上书伴模型后，由声音导演按场景编排统一声场、自然气口与克制配乐（自动略去「某某道」这类说话词），做好保存在本地，可离线听或导出 M4B。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connect a Companion model so the sound director can stage unified acoustics, pauses, and subtle music (omitting speech tags). Saved locally for offline listening and M4B export."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接上書伴模型後，由聲音導演按場景編排統一聲場、自然氣口與剋制配樂（自動略去「某某道」這類說話詞），做好保存在本地，可離線聽或匯出 M4B。"
+          }
+        }
+      }
+    },
+    "支持句长推进与逐句模式" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sentence-paced progress and step-by-sentence mode"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "支援句長推進與逐句模式"
+          }
+        }
+      }
+    },
+    "支持断点续传，随时点击继续" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Resumable — tap to continue anytime"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "支援斷點續傳，隨時點擊繼續"
+          }
+        }
+      }
+    },
+    "收件人：" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "To: "
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "收件人："
+          }
+        }
+      }
+    },
+    "改写" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Edit"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "改寫"
+          }
+        }
+      }
+    },
+    "放慢节奏" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Slower pace"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "放慢節奏"
+          }
+        }
+      }
+    },
+    "整回一次认完" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Whole chapter at once"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "整回一次認完"
+          }
+        }
+      }
+    },
+    "整回一次读完，正在归属说话人…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reading full chapter to attribute speakers…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "整回一次讀完，正在歸屬說話人…"
+          }
+        }
+      }
+    },
+    "新版本 %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Update %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新版本 %@"
+          }
+        }
+      }
+    },
+    "新版本已备好" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Update Ready"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新版本已備好"
+          }
+        }
+      }
+    },
+    "无配乐（纯人声与环境声）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No music (voices & ambience only)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無配樂（純人聲與環境聲）"
+          }
+        }
+      }
+    },
+    "是女的" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Female"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "是女的"
+          }
+        }
+      }
+    },
+    "是男的" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Male"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "是男的"
+          }
+        }
+      }
+    },
+    "显示底部章节与页码" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show Bottom Chapter & Page"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "顯示底部章節與頁碼"
+          }
+        }
+      }
+    },
+    "显示底部进度细线" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show Bottom Progress Line"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "顯示底部進度細線"
+          }
+        }
+      }
+    },
+    "显示章首读/听时长" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show Chapter Read/Listen Time"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "顯示章首讀/聽時長"
+          }
+        }
+      }
+    },
+    "显示顶部状态栏" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show Top Status Bar"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "顯示頂部狀態欄"
+          }
+        }
+      }
+    },
+    "暂无可导出的划线与笔记" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No highlights or notes to export"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暫無可匯出的劃線與筆記"
+          }
+        }
+      }
+    },
+    "更新日志 ›" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Changelog ›"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新日誌 ›"
+          }
+        }
+      }
+    },
+    "有声剧 · 本地已保存" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Audio Drama · Saved Locally"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有聲劇 · 本地已保存"
+          }
+        }
+      }
+    },
+    "有声剧分镜 %lld/%lld" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Drama script %lld/%lld"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有聲劇分鏡 %lld/%lld"
+          }
+        }
+      }
+    },
+    "有新版本可用" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "New version available"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有新版本可用"
+          }
+        }
+      }
+    },
+    "朗读方式" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reading Mode"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "朗讀方式"
+          }
+        }
+      }
+    },
+    "未配置 ElevenLabs 密钥，已改用多音色精编完成" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ElevenLabs API key not configured; rendered with Multi-Voice fallback instead."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未設定 ElevenLabs 金鑰，已改用多音色精編完成"
+          }
+        }
+      }
+    },
+    "未配置 Fish Audio 密钥，已改用多音色精编完成" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fish Audio API key not configured; rendered with Multi-Voice fallback instead."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未設定 Fish Audio 金鑰，已改用多音色精編完成"
+          }
+        }
+      }
+    },
+    "未配置 Gemini 密钥，已改用多音色精编完成" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gemini API key not configured; rendered with Multi-Voice fallback instead."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未設定 Gemini 金鑰，已改用多音色精編完成"
+          }
+        }
+      }
+    },
+    "未配置 Seed Audio 1.5（fal.ai）密钥，已改用多音色精编完成" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seed Audio 1.5 (fal.ai) API key not configured; rendered with Multi-Voice fallback instead."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未設定 Seed Audio 1.5（fal.ai）金鑰，已改用多音色精編完成"
+          }
+        }
+      }
+    },
+    "本场人物声音（换声后重录免调大模型）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scene Cast Voices (Re-record needs no LLM)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本場人物聲音（換聲後重錄免調大模型）"
+          }
+        }
+      }
+    },
+    "本场配音（点角色可换声）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scene voices (click speaker to change)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本場配音（點角色可換聲）"
+          }
+        }
+      }
+    },
+    "本次收起" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dismiss for Now"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本次收起"
+          }
+        }
+      }
+    },
+    "本章暂无可编排的正文内容" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This chapter has no text available for scripting"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本章暫無可編排的正文內容"
+          }
+        }
+      }
+    },
+    "查看更新内容" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "View Release Notes"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "查看更新內容"
+          }
+        }
+      }
+    },
+    "查看本章有声剧制作进度" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "View Audio Drama production progress"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "查看本章有聲劇製作進度"
+          }
+        }
+      }
+    },
+    "查看说明" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "View notes"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "查看說明"
+          }
+        }
+      }
+    },
+    "标准 M4B 有声书，带分场目录与封面" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Standard M4B audiobook with scene markers & cover"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "標準 M4B 有聲書，帶分場目錄與封面"
+          }
+        }
+      }
+    },
+    "正在下载 Kokoro 离线语音 %lld%% · 点击暂停" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Downloading Kokoro offline voice %lld%% · Click to pause"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在下載 Kokoro 離線語音 %lld%% · 點擊暫停"
+          }
+        }
+      }
+    },
+    "正在下载 NeuTTS 离线语音 %lld%% · 点击暂停" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Downloading NeuTTS offline voice %lld%% · Click to pause"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在下載 NeuTTS 離線語音 %lld%% · 點擊暫停"
+          }
+        }
+      }
+    },
+    "正在下载更新… %lld%%" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Downloading update… %lld%%"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在下載更新… %lld%%"
+          }
+        }
+      }
+    },
+    "正在准备更新" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preparing update"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在準備更新"
+          }
+        }
+      }
+    },
+    "正在准备更新…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preparing update…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在準備更新…"
+          }
+        }
+      }
+    },
+    "正在导出全书 M4B…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Exporting Book M4B…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在匯出全書 M4B…"
+          }
+        }
+      }
+    },
+    "正在校验并解压安装包…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verifying and extracting update…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在校驗並解壓安裝包…"
+          }
+        }
+      }
+    },
+    "正在认人" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Identifying Characters"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在認人"
+          }
+        }
+      }
+    },
+    "正在重启安装…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restarting to install…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在重啟安裝…"
+          }
+        }
+      }
+    },
+    "此版本通过自签名安装，系统不支持应用内自动更新，请在电脑上签名后安装新版本。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This build was sideloaded and cannot self-update. Re-sign and install the new version from your computer."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此版本通過自簽名安裝，系統不支援應用內自動更新，請在電腦上簽名後安裝新版本。"
+          }
+        }
+      }
+    },
+    "段距、对齐与标点" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spacing, alignment & punctuation"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "段距、對齊與標點"
+          }
+        }
+      }
+    },
+    "每天检查并在后台静默准备新版本，仅读取版本号，不上传本地数据" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Checks daily and quietly prepares updates in the background. Only fetches version info—never uploads local data."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "每天檢查並在後台靜默準備新版本，僅讀取版本號，不上傳本地資料"
+          }
+        }
+      }
+    },
+    "沉浸时保留底部细线" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keep Bottom Line in Immersive"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "沉浸時保留底部細線"
+          }
+        }
+      }
+    },
+    "沉浸时隐藏底部进度" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hide Bottom Progress in Immersive"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "沉浸時隱藏底部進度"
+          }
+        }
+      }
+    },
+    "沉浸阅读时隐藏底部页码与剩余时间" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hide page numbers and remaining time during Immersive Mode"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "沉浸閱讀時隱藏底部頁碼與剩餘時間"
+          }
+        }
+      }
+    },
+    "沉浸阅读隐藏底部进度后保留极细进度线" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keep an ultra-thin progress line when bottom progress is hidden in Immersive Mode"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "沉浸閱讀隱藏底部進度後保留極細進度線"
+          }
+        }
+      }
+    },
+    "没有可导出的章节音频" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No rendered chapter audio available to export"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "沒有可匯出的章節音訊"
+          }
+        }
+      }
+    },
+    "没有找到邮件应用，已复制邮箱和正文，可直接粘贴到网页邮箱发送。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No mail app found. Email address and message copied so you can paste them into webmail."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "沒有找到郵件應用，已複製郵箱和正文，可直接貼上到網頁郵箱發送。"
+          }
+        }
+      }
+    },
+    "点「回到书页继续看书」，工具栏会保留轻量进度，做好即可来听。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Return to the book anytime — a subtle progress pill stays in the toolbar until ready."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "點「回到書頁繼續看書」，工具欄會保留輕量進度，做好即可來聽。"
+          }
+        }
+      }
+    },
+    "点击查看更新" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Click to view update"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "點擊查看更新"
+          }
+        }
+      }
+    },
+    "点击重命名角色" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Click to rename character"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "點擊重命名角色"
+          }
+        }
+      }
+    },
+    "点按查看更新" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tap to view update"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "點按查看更新"
+          }
+        }
+      }
+    },
+    "点此安装" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Click to install"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "點此安裝"
+          }
+        }
+      }
+    },
+    "点此管理角色声音、画像与气泡" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Manage character voices, personas, and bubbles"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "點此管理角色聲音、畫像與氣泡"
+          }
+        }
+      }
+    },
+    "点此补充年龄感、音域、声线质感与语速…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add age, timbre, register, and pacing notes…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "點此補充年齡感、音域、聲線質感與語速…"
+          }
+        }
+      }
+    },
+    "环境：%@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ambience: %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "環境：%@"
+          }
+        }
+      }
+    },
+    "现在重启" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restart Now"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "現在重啟"
+          }
+        }
+      }
+    },
+    "生成这一章有声剧" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Generate Chapter Audio Drama"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "生成這一章有聲劇"
+          }
+        }
+      }
+    },
+    "电子书朗读" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ebook Read-Aloud"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "電子書朗讀"
+          }
+        }
+      }
+    },
+    "留白停顿 %@ 秒" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pause %@ s"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "留白停頓 %@ 秒"
+          }
+        }
+      }
+    },
+    "白" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "D"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "白"
+          }
+        }
+      }
+    },
+    "稍后提醒（3 天）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Remind in 3 Days"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "稍後提醒（3 天）"
+          }
+        }
+      }
+    },
+    "第 %lld 场 · 待录制" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scene %lld · Pending"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "第 %lld 場 · 待錄製"
+          }
+        }
+      }
+    },
+    "纯人声与环境声" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Voices & ambience only"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "純人聲與環境聲"
+          }
+        }
+      }
+    },
+    "继续录制" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continue Recording"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "繼續錄製"
+          }
+        }
+      }
+    },
+    "继续录制未完成场次（剩余 %lld 场）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Resume Recording (%lld remaining)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "繼續錄製未完成場次（剩餘 %lld 場）"
+          }
+        }
+      }
+    },
+    "补一个书里的叫法" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add an alias used in the book"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "補一個書裡的叫法"
+          }
+        }
+      }
+    },
+    "补一个书里的叫法，如：宝二爷" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add an alias used in the book"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "補一個書裡的叫法，如：寶二爺"
+          }
+        }
+      }
+    },
+    "认出说话人与声线特点，之后翻到下一回自动续认，不剧透后面的章节。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Identifies speakers and personas for this chapter, continuing automatically on later chapters without spoilers."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "認出說話人與聲線特點，之後翻到下一回自動續認，不劇透後面的章節。"
+          }
+        }
+      }
+    },
+    "认出这一回人物" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Identify Chapter Cast"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "認出這一回人物"
+          }
+        }
+      }
+    },
+    "让导演重演这一场" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Retake This Scene"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "讓導演重演這一場"
+          }
+        }
+      }
+    },
+    "设置 ›" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Settings ›"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "設定 ›"
+          }
+        }
+      }
+    },
+    "识别这一回人物" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Identify Chapter Cast"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "識別這一回人物"
+          }
+        }
+      }
+    },
+    "试听一句" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Audition"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "試聽一句"
+          }
+        }
+      }
+    },
+    "语气再冷一点" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cooler tone"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "語氣再冷一點"
+          }
+        }
+      }
+    },
+    "语阅 %@ 已备好" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yuyue %@ Ready"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "語閱 %@ 已備好"
+          }
+        }
+      }
+    },
+    "语阅反馈（需要回复）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yuyue Feedback (Reply Requested)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "語閱意見回饋（需要回復）"
+          }
+        }
+      }
+    },
+    "语阅没有账号，这里提交后无法直接回复。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yuyue has no accounts, so in-app submissions cannot receive replies."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "語閱沒有帳號，這裡提交後無法直接回復。"
+          }
+        }
+      }
+    },
+    "跟导演说一句" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Note for Director"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跟導演說一句"
+          }
+        }
+      }
+    },
+    "跳到这句原文" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jump to this line in text"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跳到這句原文"
+          }
+        }
+      }
+    },
+    "跳回原书对应句子" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jump to sentence in book"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跳回原書對應句子"
+          }
+        }
+      }
+    },
+    "跳回原书这一句" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Jump to this sentence in book"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跳回原書這一句"
+          }
+        }
+      }
+    },
+    "跳过这一版" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Skip This Version"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跳過這一版"
+          }
+        }
+      }
+    },
+    "转写或对齐正文就绪后即可跟读" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shadowing is available once transcript or synced text is ready"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "轉寫或對齊正文就緒後即可跟讀"
+          }
+        }
+      }
+    },
+    "返回人物表" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Back to Cast"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "返回人物表"
+          }
+        }
+      }
+    },
+    "还没接大模型" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No AI Model Connected"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "還沒接大模型"
+          }
+        }
+      }
+    },
+    "这一回台词都认好了 · 翻章自动续认" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chapter cast ready · auto-continues on next chapter"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這一回台詞都認好了 · 翻章自動續認"
+          }
+        }
+      }
+    },
+    "退出时更新" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Install on Quit"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "退出時更新"
+          }
+        }
+      }
+    },
+    "退出时自动更新" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Install on quit"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "退出時自動更新"
+          }
+        }
+      }
+    },
+    "部分角色未指定 ElevenLabs 音色，已改用多音色精编完成" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Some speakers lack ElevenLabs voices; rendered with Multi-Voice fallback instead."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "部分角色未指定 ElevenLabs 音色，已改用多音色精編完成"
+          }
+        }
+      }
+    },
+    "配乐" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Music"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配樂"
+          }
+        }
+      }
+    },
+    "配乐：%@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "BGM: %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配樂：%@"
+          }
+        }
+      }
+    },
+    "配乐：无（纯人声与环境氛围）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "BGM: None (voices and ambience only)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配樂：無（純人聲與環境氛圍）"
+          }
+        }
+      }
+    },
+    "配置模型以按人配音" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Set up AI for full-cast voices"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "配置模型以按人配音"
+          }
+        }
+      }
+    },
+    "重做" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rebuild"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重做"
+          }
+        }
+      }
+    },
+    "重启" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restart"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重啟"
+          }
+        }
+      }
+    },
+    "重录音频" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Re-record Audio"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重錄音訊"
+          }
+        }
+      }
+    },
+    "重新分镜并录制全部场次" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Re-direct and re-record all scenes"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新分鏡並錄製全部場次"
+          }
+        }
+      }
+    },
+    "重新制作这一章" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Regenerate Chapter"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新制作這一章"
+          }
+        }
+      }
+    },
+    "重新认" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Re-identify"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新認"
+          }
+        }
+      }
+    },
+    "重演这一场" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Retake Scene"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重演這一場"
+          }
+        }
+      }
+    },
+    "重置本章人物识别" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reset Chapter Cast"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重置本章人物識別"
+          }
+        }
+      }
+    },
+    "默认自然室内声场" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Natural room ambience"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "預設自然室內聲場"
+          }
+        }
+      }
+    },
+    "查看更新" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "View Update"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "查看更新"
+          }
+        }
+      }
+    },
+    "立即更新" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Update Now"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "立即更新"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

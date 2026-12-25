@@ -2477,7 +2477,7 @@ public sealed partial class SettingsView
                     string cacheMb = $"{cacheBytes / (1024.0 * 1024.0):0.0} MB";
                     cleanBtn.IsEnabled = cacheBytes > 0;
                     cacheCard.Description = cacheBytes > 0
-                        ? L10n.T($"当前占用 {cacheMb}（云端朗读缓存与声剧临时片段，不影响书架里的书和笔记）")
+                        ? L10n.T($"当前占用 {cacheMb}（云端朗读缓存，不影响书架里的书和笔记）")
                         : L10n.T("当前没有可清理的朗读缓存");
                 });
             }

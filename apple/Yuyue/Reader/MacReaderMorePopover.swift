@@ -28,10 +28,6 @@ struct MacReaderMorePopover: View {
     @AppStorage(EInk.key) private var einkOn = false
     @State private var activeRuleCount = 0
     @State private var activeColorRuleCount = 0
-    @State private var castEnabled = false
-    @State private var castMode: CastMode = .off
-    @State private var castCharCount = 0
-    @State private var theatreSceneCount = 0
     @State private var timerOpen = false
 
     private var dark: Bool { scheme == .dark }
@@ -80,16 +76,6 @@ struct MacReaderMorePopover: View {
             let colorMine = (try? model.core.colorRules(book: model.bookID)) ?? []
             let colorShared = (try? model.core.colorRules(book: nil)) ?? []
             activeColorRuleCount = colorMine.filter(\.enabled).count + colorShared.filter(\.enabled).count
-            if model.hasDialogue {
-                let sec = model.section ?? 0
-                let cfg = try? model.core.castConfig(bookId: model.bookID)
-                castEnabled = (cfg?.enabled == true && cfg?.mode != .off)
-                castMode = (cfg?.enabled == true) ? (cfg?.mode ?? .off) : .off
-                let chars = (try? model.core.castCharacters(bookId: model.bookID, uptoSection: sec)) ?? []
-                castCharCount = chars.count
-                let ep = try? model.core.theatreEpisode(bookId: model.bookID, section: sec)
-                theatreSceneCount = ep?.scenes.count ?? 0
-            }
         }
     }
 
@@ -346,66 +332,6 @@ struct MacReaderMorePopover: View {
         default: "BOOK"
         }
         return VStack(spacing: 2) {
-            if model.hasDialogue {
-                let sec = model.section ?? 0
-                let castDetail: String = switch castMode {
-                case .dualVoice: String(localized: "双声")
-                case .troupe: castCharCount > 0 ? String(localized: "多角色 · \(castCharCount) 人") : String(localized: "多角色")
-                case .off: castCharCount > 0 ? String(localized: "\(castCharCount) 位人物") : String(localized: "关闭")
-                }
-                MacPopoverActionRow(
-                    asset: "cast",
-                    iconColor: castEnabled ? YYTint.standard.accent : ink2,
-                    title: String(localized: "分角色朗读"),
-                    ink: ink,
-                    hoverBg: rowHover
-                ) {
-                    HStack(spacing: 4) {
-                        Text(castDetail)
-                            .font(.yy(size: 11, weight: castEnabled ? .semibold : .regular))
-                            .foregroundStyle(castEnabled ? YYTint.standard.accent : ink3)
-                        Image(systemName: "chevron.right")
-                            .font(.yy(size: 9.5, weight: .semibold))
-                            .foregroundStyle(ink3)
-                    }
-                } action: {
-                    dismiss()
-                    model.panel = model.panel == .cast ? nil : .cast
-                }
-
-                let theatreBg = TheatreWorker.shared.backgroundStatusText(bookID: model.bookID, section: sec)
-                let theatrePlaying = TheatreWorker.shared.isPlayingEpisode(bookID: model.bookID, section: sec)
-                let theatreHighlighted = theatrePlaying || theatreBg != nil || theatreSceneCount > 0
-                let theatreDetail: String = if let theatreBg {
-                    theatreBg
-                } else if theatrePlaying {
-                    String(localized: "播放中")
-                } else if theatreSceneCount > 0 {
-                    String(localized: "\(theatreSceneCount) 场就绪")
-                } else {
-                    String(localized: "生成本章")
-                }
-                MacPopoverActionRow(
-                    icon: "waveform",
-                    iconColor: theatreHighlighted ? YYTint.standard.accent : ink2,
-                    title: String(localized: "本章有声剧"),
-                    ink: ink,
-                    hoverBg: rowHover
-                ) {
-                    HStack(spacing: 4) {
-                        Text(theatreDetail)
-                            .font(.yy(size: 11, weight: theatreHighlighted ? .semibold : .regular))
-                            .foregroundStyle(theatreHighlighted ? YYTint.standard.accent : ink3)
-                        Image(systemName: "chevron.right")
-                            .font(.yy(size: 9.5, weight: .semibold))
-                            .foregroundStyle(ink3)
-                    }
-                } action: {
-                    dismiss()
-                    model.panel = model.panel == .theatre ? nil : .theatre
-                }
-            }
-
             if !isPdf {
                 MacPopoverActionRow(
                     icon: "paintbrush",
@@ -537,7 +463,7 @@ struct MacReaderMorePopover: View {
     }
 }
 
-private struct MacMoreMiniSwitch: View {
+struct MacMoreMiniSwitch: View {
     let isOn: Bool
     let onTrack: Color
     let onKnob: Color
@@ -558,7 +484,7 @@ private struct MacMoreMiniSwitch: View {
     }
 }
 
-private struct MacPopoverToggleRow: View {
+struct MacPopoverToggleRow: View {
     let icon: String
     let title: String
     let shortcut: String?
@@ -604,7 +530,7 @@ private struct MacPopoverToggleRow: View {
     }
 }
 
-private struct MacPopoverActionRow<Trailing: View>: View {
+struct MacPopoverActionRow<Trailing: View>: View {
     var icon: String? = nil
     var asset: String? = nil
     let iconColor: Color

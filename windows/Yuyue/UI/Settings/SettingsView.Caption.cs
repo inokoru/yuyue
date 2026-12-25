@@ -1464,7 +1464,7 @@ public sealed partial class SettingsView
 
         var srcBookSw = new ToggleSwitch { IsOn = cur.SourceBook, MinWidth = 0, OnContent = null, OffContent = null };
         srcBookSw.Toggled += (_, _) => service.UpdateSettings(s => s with { SourceBook = srcBookSw.IsOn });
-        host.Children.Add(new FluentSettingsCard("电子书与分角色声剧", "支持句长推进、角色头像与逐句模式", "book", srcBookSw, dark: dark));
+        host.Children.Add(new FluentSettingsCard("电子书朗读", "支持句长推进与逐句模式", "book", srcBookSw, dark: dark));
 
         var srcAudioSw = new ToggleSwitch { IsOn = cur.SourceAudiobook, MinWidth = 0, OnContent = null, OffContent = null };
         srcAudioSw.Toggled += (_, _) => service.UpdateSettings(s => s with { SourceAudiobook = srcAudioSw.IsOn });

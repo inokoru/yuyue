@@ -99,7 +99,7 @@ struct VoiceCatalogSections: View {
                             Text("克隆一个声音")
                                 .font(YYUI.font(12.5, .semibold))
                                 .foregroundStyle(tint.accent)
-                            Text("录 10 秒参考音频 · 供云端克隆与有声剧复用")
+                            Text("录 10 秒参考音频 · 供云端克隆朗读")
                                 .font(YYUI.font(10.5))
                                 .foregroundStyle(YYColor.t3)
                         }

@@ -2643,27 +2643,12 @@ public sealed class AudioPlayer : IDisposable
     internal Task<byte[]?> SynthesizeVoiceWavAsync(string text, string? overrideVoiceId, CancellationToken ct) =>
         SynthesizeSingleWavBytesAsync(text, overrideVoiceId, ct, acting: null, reportErrors: false);
 
-    private async Task<(bool Handled, byte[]? Wav)> TrySynthesizeCastSentenceWavAsync(int sentenceIdx, bool isLookahead, CancellationToken ct)
+    private Task<(bool Handled, byte[]? Wav)> TrySynthesizeCastSentenceWavAsync(int sentenceIdx, bool isLookahead, CancellationToken ct)
     {
-        if (_library is null || string.IsNullOrEmpty(_bookId) || _sectionIndex is not uint sec)
-            return (false, null);
-
-        string defaultNarrator = _selectedCloudId ?? _selectedKokoroId ?? _selectedCardId
-            ?? (_selectedSystemVoice is not null ? $"sys:{_selectedSystemVoice.Id}" : null)
-            ?? _library.Prefs.GetVoiceForLanguage(_language)
-            ?? "";
-
-        var (handled, wav, roleName) = await CastScriptWorker.RenderSentenceWavAsync(
-            this, _library, _bookId, sec, sentenceIdx, _language, defaultNarrator, ct);
-        if (!handled) return (false, null);
-
-        if (!string.IsNullOrEmpty(roleName)) _speakerNames[sentenceIdx] = roleName;
-        else _speakerNames.Remove(sentenceIdx);
-
-        if (!isLookahead && !_stepBySentence && !_singleSentenceMode && _playing)
-            CastScriptWorker.PrefetchAhead(this, _library, _bookId, sec, sentenceIdx, _language, defaultNarrator);
-
-        return (true, wav);
+        _ = sentenceIdx;
+        _ = isLookahead;
+        _ = ct;
+        return Task.FromResult<(bool, byte[]?)>((false, null));
     }
 
     internal static short[] ResampleMono16(short[] input, uint fromRate, uint toRate)

@@ -466,7 +466,7 @@ struct MacVoicePickerPanel: View {
                 Text("克隆一个声音")
                     .font(.yy(size: 14, weight: .semibold))
                     .foregroundStyle(tint.accent)
-                Text("录 10 秒参考音频 · 供云端克隆与有声剧复用")
+                Text("录 10 秒参考音频 · 供云端克隆朗读")
                     .font(.yy(size: 12.5))
                     .foregroundStyle(YYColor.t2.opacity(0.85))
             }

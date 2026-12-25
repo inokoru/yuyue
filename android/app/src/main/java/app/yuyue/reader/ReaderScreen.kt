@@ -370,7 +370,7 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
 
     val chromeBusy = moreShown || timerDirectShown || RestReminderManager.bannerVisible || toolbarSettingsShown || model.listenShown || model.settingsShown || model.tocShown
         || model.progressJumpShown || model.openImage != null
-        || model.castShown || model.immersiveShown || model.rulesShown || model.colorRulesShown || model.quickColorText != null || model.txtShown
+        || model.immersiveShown || model.rulesShown || model.colorRulesShown || model.quickColorText != null || model.txtShown
         || model.infoShown || model.companionShown || readyVoicePickerShown
         || model.searchShown || thought != null || translating != null || webSearchRequest != null || model.translatingSentence != null
 
@@ -542,7 +542,6 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
         model.shadowingRequest?.let { req ->
             ShadowingPracticeSheet(req) { model.shadowingRequest = null }
         }
-        if (model.castShown) CastSheet(model) { model.castShown = false }
         if (model.immersiveShown) ImmersiveSheet(model) { model.immersiveShown = false }
         if (model.rulesShown) ReplaceRulesSheet(library.core, bookID, changed = model::reloadBookText) { model.rulesShown = false }
         model.quickColorText?.let { pickedText ->

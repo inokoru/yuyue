@@ -3,7 +3,7 @@ import YuyueCore
 
 /// What the floating panel on the right of the Mac window shows.
 enum ReaderPanel: String {
-    case toc, notes, search, companion, cast, theatre
+    case toc, notes, search, companion
 }
 
 /// Text selected on the page: where, and the lines it covers (in the pager's coordinates).

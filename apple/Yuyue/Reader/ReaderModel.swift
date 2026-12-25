@@ -1746,6 +1746,9 @@ extension ReaderModel: ReaderPagerDelegate {
         if section != current.section {
             flushReadCoverage()
             tick()
+            if bubbles, let sec = current.section {
+                CastScriptWorker.shared.ensureAttributed(core: core, bookID: bookID, section: sec, prefetchNext: false)
+            }
             // Only force bars back when the new chapter cannot scroll continuously.
             #if os(iOS)
             if effectiveMode != .scrolled || !pager.hasAnyContinuousNeighbor {

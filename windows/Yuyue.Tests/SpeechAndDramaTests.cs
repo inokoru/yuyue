@@ -125,6 +125,14 @@ public sealed class SpeechAndDramaTests : IDisposable
         Assert.Contains(CloudTtsProvider.Moss, CloudVoiceService.AllProviders);
         Assert.Contains(CloudTtsProvider.Gemini, CloudVoiceService.AllProviders);
         Assert.Equal("gemini", CloudVoiceService.CompanionSharedProviderId(CloudTtsProvider.Gemini));
+
+        Assert.True(CastScriptWorker.ShouldAutoAttribute(hasDialogue: true, doneChunks: 0, totalChunks: 2, alreadyFailed: false, authBlocked: false));
+        Assert.True(CastScriptWorker.ShouldAutoAttribute(hasDialogue: true, doneChunks: 1, totalChunks: 2, alreadyFailed: false, authBlocked: false));
+        Assert.False(CastScriptWorker.ShouldAutoAttribute(hasDialogue: false, doneChunks: 0, totalChunks: 1, alreadyFailed: false, authBlocked: false));
+        Assert.False(CastScriptWorker.ShouldAutoAttribute(hasDialogue: true, doneChunks: 2, totalChunks: 2, alreadyFailed: false, authBlocked: false));
+        Assert.False(CastScriptWorker.ShouldAutoAttribute(hasDialogue: true, doneChunks: 0, totalChunks: 0, alreadyFailed: false, authBlocked: false));
+        Assert.False(CastScriptWorker.ShouldAutoAttribute(hasDialogue: true, doneChunks: 0, totalChunks: 2, alreadyFailed: true, authBlocked: false));
+        Assert.False(CastScriptWorker.ShouldAutoAttribute(hasDialogue: true, doneChunks: 0, totalChunks: 2, alreadyFailed: false, authBlocked: true));
     }
 
     [Fact]
@@ -163,12 +171,13 @@ public sealed class SpeechAndDramaTests : IDisposable
             TroupePreset: "cloud_director",
             NarratorVoice: "cloud.edge.zh-CN-YunxiNeural",
             DialogueVoice: null,
-            SkipSpeechTags: false);
+            SkipSpeechTags: true);
         core.CastSetConfig(book.Id, cfg);
         var loaded = core.CastConfig(book.Id);
         Assert.True(loaded.Enabled);
         Assert.Equal(CastMode.Troupe, loaded.Mode);
         Assert.Equal("cloud.edge.zh-CN-YunxiNeural", loaded.NarratorVoice);
+        Assert.True(loaded.SkipSpeechTags);
 
         var plan = core.CastSectionPlan(book.Id, 0, CastScriptWorker.DefaultEdgeZhSlots, "cloud.edge.zh-CN-YunxiNeural");
         Assert.NotNull(plan);

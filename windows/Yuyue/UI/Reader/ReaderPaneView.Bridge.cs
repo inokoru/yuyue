@@ -485,6 +485,8 @@ public sealed partial class ReaderPaneView
                 if (_disposed || _currentSection != targetSection) return;
                 _sectionBubbles = lines;
                 if (_pager.IsInitialized) await _pager.Current.SetBubblesAsync(lines);
+                if (lines.Length > 0 && _library.Companion.IsConfigured)
+                    CastScriptWorker.EnsureAttributed(_library, _bookId, targetSection, prefetchNext: false);
             }
             else
             {
@@ -4228,7 +4230,6 @@ public sealed partial class ReaderPaneView
             _audio.InvalidateRolesAndSpeakers();
             CastScriptWorker.NotifyUpdated(_bookId);
             _ = ApplySectionBubblesAsync();
-            if (_rightPaneOpen && _rightPaneTab == "cast") RenderRightPane();
         }
 
         if (!string.IsNullOrEmpty(quickChoice))
@@ -4308,11 +4309,6 @@ public sealed partial class ReaderPaneView
             catch { }
         };
         menu.Items.Add(narrItem);
-
-        menu.Items.Add(new MenuFlyoutSeparator());
-        var openCastItem = new MenuFlyoutItem { Text = L10n.T("管理全部角色…") };
-        openCastItem.Click += (_, _) => OpenRightPane("cast");
-        menu.Items.Add(openCastItem);
 
         UiTypography.ApplyFlyout(menu);
         menu.ShowAt(BookStage, new FlyoutShowOptions { Position = pos });

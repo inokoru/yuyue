@@ -720,9 +720,9 @@ features:
         tests:
           - manual:testing.md#二.4
 
-  # ==================== 三、分角色与声剧 ====================
+  # ==================== 三、对话气泡与分角色后端 ====================
   - id: drama.bubbles_and_cast
-    title: 分角色认人、气泡模式与原生多音色/导演控情朗读
+    title: 对话气泡模式、说话人归属与分角色/有声剧后端管线（分角色与有声剧界面暂隐待重设计）
     owner_layer: core+reader+native
     testing_ref: 三.1-3
     platforms:
@@ -746,7 +746,7 @@ features:
           - android:app/src/test/java/app/yuyue/speech/CastScriptWorkerTest.kt::defaultEdgeSlotsHaveBalancedGenderAndUniqueIds
       windows:
         status: partial
-        note: 新一代整章分角色认人、气泡、原生多音色与 L2 导演控情管道（含 MOSS/Gemini/MiniMax 2.8）及单测已同步落地，待 Windows 实机 dotnet 编译验收
+        note: 对话气泡模式、说话人归属及 Core/CastScriptWorker 后端管线与单测已对齐，分角色与有声剧界面已按发版要求统一隐藏待重设计，待 Windows 实机 dotnet 编译验收
         tests:
           - reader:bubbles.spec.ts
           - rust:yuyue-core/src/cast/api.rs::end_to_end_streaming_attribution_bubbles_edit_yyscript_and_plan
@@ -770,15 +770,17 @@ features:
           - reader:flag.spec.ts
       android:
         status: partial
-        note: 主干已实现（含 Cohere 2.0 转写与对齐），仍在真机验收打磨中
+        note: 主干已实现（含 Cohere 2.0 边听边转、强制对齐与统一 WebView 纸页跟读），仍在真机验收打磨中
         tests:
           - reader:flag.spec.ts
+          - android:app/src/test/java/app/yuyue/reader/MediaReaderHTMLBuilderTest.kt::MediaReaderHTMLBuilderTest
       windows:
         status: partial
-        note: 对齐服务已接入，长书真机回归进行中
+        note: 强制对齐、边听边转与统一 WebView2 纸页跟读已接入，长书真机回归进行中
         tests:
           - reader:flag.spec.ts
           - windows:Yuyue.Tests/AlignerTests.cs::AlignerTests
+          - windows:Yuyue.Tests/MediaReaderEngineTests.cs::BuildBodyInnerHtml_AudiobookRendersSilkThreadAndSentenceSpans
 
   # ==================== 五、外文阅读与书伴 ====================
   - id: foreign.lookup_and_vocab
@@ -1238,10 +1240,12 @@ features:
           - rust:yuyue-core/src/podcast_hub/store.rs::parses_podcasting_2_rss_and_shownote_chapters
           - rust:yuyue-core/src/podcast_hub/store.rs::imports_subtitle_bytes_and_backfills_legacy_word_timings_and_rss_transcript_url
           - rust:yuyue-core/src/podcast_hub/parse.rs::groups_heard_words_with_exact_spans_and_cjk_char_split
+          - android:app/src/test/java/app/yuyue/reader/MediaReaderHTMLBuilderTest.kt::MediaReaderHTMLBuilderTest
       windows:
         status: done
         tests:
           - windows:Yuyue.Tests/SyncAndPodcastTests.cs::GroupWordsIntoMagazineSentences_SplitsByPunctuationAndPause
+          - windows:Yuyue.Tests/MediaReaderEngineTests.cs::BuildBodyInnerHtml_MultiSpeakerPodcastRendersPillsAdsFillersBookRefsAndCoach
           - rust:yuyue-core/src/podcast_hub/store.rs::imports_subtitle_bytes_and_backfills_legacy_word_timings_and_rss_transcript_url
 
   - id: podcast.cohere_offline_asr

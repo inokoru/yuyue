@@ -21,17 +21,63 @@ use super::{
 
 const MAX_SPEAKERS_PER_SCENE: usize = 6;
 const MAX_SCENE_SECS: u32 = 270; // 4.5 minutes safety cap under Seed Audio 1.5's 6-min ceiling.
-const MAX_PROMPT_CHARS: usize = 7_500;
+const MAX_WINDOW_CHARS: usize = 6_500;
+const OVERLAP_PREV_SENTENCES: usize = 3;
 
-/// Builds the Sound Director prompt for scripting an entire chapter into dramatic scenes.
-pub fn build_episode_prompt(
+/// Whether `voice_id` points to a local/cloned `VoiceCard` (`cloned.*` or `card.*`).
+pub fn is_voice_card_id(voice_id: &str) -> bool {
+    voice_id.starts_with("cloned.") || voice_id.starts_with("card.")
+}
+
+/// Deterministically partitions `sentences` into contiguous inclusive ranges `(first, last)` so
+/// chapters of any length are scripted completely without truncation. Typical chapters (<= 6500
+/// chars) stay in a single window (`len == 1`).
+pub fn plan_chapter_windows(sentences: &[String]) -> Vec<(usize, usize)> {
+    if sentences.is_empty() {
+        return Vec::new();
+    }
+    let mut windows: Vec<(usize, usize)> = Vec::new();
+    let mut start = 0usize;
+    let mut chars = 0usize;
+    let mut has_non_empty = false;
+
+    for (idx, sent) in sentences.iter().enumerate() {
+        let len = sent.trim().chars().count();
+        if len == 0 {
+            continue;
+        }
+        let line_cost = len + 10;
+        if has_non_empty && chars + line_cost > MAX_WINDOW_CHARS {
+            windows.push((start, idx - 1));
+            start = idx;
+            chars = 0;
+        }
+        chars += line_cost;
+        has_non_empty = true;
+    }
+
+    if has_non_empty {
+        windows.push((start, sentences.len() - 1));
+    }
+    windows
+}
+
+/// Builds the Sound Director prompt for one window (`part_index`) of a chapter, inheriting
+/// speakers and acoustic space from `prior_scenes` when scripting multi-window chapters.
+pub fn build_episode_part_prompt(
     section: u32,
     chapter_title: &str,
     sentences: &[String],
     cast: &StoredBookCast,
+    prior_scenes: &[TheatreScene],
+    part_index: u32,
     engine: TheatreEngine,
     director_note: Option<&str>,
-) -> TheatreScriptPrompt {
+) -> Option<TheatreScriptPrompt> {
+    let windows = plan_chapter_windows(sentences);
+    let total_parts = windows.len() as u32;
+    let &(first_s, last_s) = windows.get(part_index as usize)?;
+
     let engine_hint = match engine {
         TheatreEngine::SeedAudio15 => "Seed Audio 1.5（单场≤4.5分钟、≤6说话人、支持原生声学空间与分轨）",
         TheatreEngine::ElevenDialogue => "ElevenLabs v3 Text-to-Dialogue（多角色连续演播+毫秒对齐）",
@@ -74,51 +120,137 @@ pub fn build_episode_prompt(
 
     let mut user = String::with_capacity(4096);
     if !chapter_title.trim().is_empty() {
-        user.push_str(&format!("【章节】{}\n", chapter_title.trim()));
+        if total_parts > 1 {
+            user.push_str(&format!(
+                "【章节】{}（长章第 {}/{} 段，仅编排本段 [S{first_s}]–[S{last_s}]）\n",
+                chapter_title.trim(),
+                part_index + 1,
+                total_parts
+            ));
+        } else {
+            user.push_str(&format!("【章节】{}\n", chapter_title.trim()));
+        }
     }
-    if !cast.characters.is_empty() {
-        user.push_str("【已登记人物声线档案（请优先复用 char_id 与 voice_persona）】\n");
-        for ch in cast.characters.iter().take(25) {
-            let g = match ch.gender {
+
+    // Merge BookCast + speakers discovered in earlier parts of the same chapter for strict continuity.
+    let mut listed_names: Vec<String> = Vec::new();
+    let mut cast_lines: Vec<String> = Vec::new();
+    for ch in cast.characters.iter().take(25) {
+        let g = match ch.gender {
+            CharacterGender::M => "M",
+            CharacterGender::F => "F",
+            CharacterGender::Unknown => "U",
+        };
+        let persona = if ch.voice_persona.is_empty() {
+            "待补全五维声线画像"
+        } else {
+            ch.voice_persona.as_str()
+        };
+        listed_names.push(ch.name.clone());
+        cast_lines.push(format!("- {} | {} | {} | {}\n", ch.id, ch.name, g, persona));
+    }
+    for sc in prior_scenes {
+        for sp in &sc.speakers {
+            if sp.id == "narrator" || sp.name == "旁白" {
+                continue;
+            }
+            if listed_names.iter().any(|n| n == &sp.name) {
+                continue;
+            }
+            let g = match sp.gender {
                 CharacterGender::M => "M",
                 CharacterGender::F => "F",
                 CharacterGender::Unknown => "U",
             };
-            let persona = if ch.voice_persona.is_empty() {
-                "待补全五维声线画像"
+            let persona = if sp.voice_persona.is_empty() {
+                "自然清晰"
             } else {
-                ch.voice_persona.as_str()
+                sp.voice_persona.as_str()
             };
-            user.push_str(&format!("- {} | {} | {} | {}\n", ch.id, ch.name, g, persona));
+            let tag = sp.char_id.as_deref().unwrap_or(&sp.id);
+            listed_names.push(sp.name.clone());
+            cast_lines.push(format!("- {} | {} | {} | {}\n", tag, sp.name, g, persona));
+        }
+    }
+    if !cast_lines.is_empty() {
+        user.push_str("【已登记人物声线档案（请优先复用 char_id、姓名与 voice_persona）】\n");
+        for l in cast_lines.into_iter().take(35) {
+            user.push_str(&l);
         }
         user.push('\n');
     }
+
+    if let Some(last_sc) = prior_scenes.last() {
+        user.push_str(&format!(
+            "【前段衔接】上一场「{}」声学空间：{}；环境底噪：{}\n",
+            last_sc.title, last_sc.acoustic_space, last_sc.ambience_cue
+        ));
+        let prev_lo = first_s.saturating_sub(OVERLAP_PREV_SENTENCES);
+        if prev_lo < first_s {
+            user.push_str("【前文衔接句（仅供参考，不要重复编排）】\n");
+            for (offset, sent) in sentences[prev_lo..first_s].iter().enumerate() {
+                let t = sent.trim();
+                if !t.is_empty() {
+                    user.push_str(&format!("[S{}] {t}\n", prev_lo + offset));
+                }
+            }
+        }
+        user.push('\n');
+    }
+
     if let Some(note) = director_note.map(str::trim).filter(|s| !s.is_empty()) {
         user.push_str(&format!("【听众导演要求】{note}\n\n"));
     }
 
-    user.push_str("【原文带句号索引】\n");
-    let mut chars_used = 0usize;
-    for (idx, sent) in sentences.iter().enumerate() {
+    user.push_str("【本段原文带句号索引】\n");
+    for (offset, sent) in sentences[first_s..=last_s].iter().enumerate() {
         let t = sent.trim();
-        if t.is_empty() {
-            continue;
+        if !t.is_empty() {
+            user.push_str(&format!("[S{}] {t}\n", first_s + offset));
         }
-        let line = format!("[S{idx}] {t}\n");
-        if chars_used + line.chars().count() > MAX_PROMPT_CHARS && idx > 0 {
-            user.push_str(&format!("…（其余共 {} 句已截断）\n", sentences.len().saturating_sub(idx)));
-            break;
-        }
-        chars_used += line.chars().count();
-        user.push_str(&line);
     }
 
-    TheatreScriptPrompt {
+    Some(TheatreScriptPrompt {
         section,
+        part_index,
+        total_parts,
+        first_sentence: first_s as u32,
+        last_sentence: last_s as u32,
         system_prompt,
         user_prompt: user,
         max_output_tokens: 4_096,
-    }
+    })
+}
+
+/// Builds the Sound Director prompt for the first window of a chapter (convenience wrapper).
+pub fn build_episode_prompt(
+    section: u32,
+    chapter_title: &str,
+    sentences: &[String],
+    cast: &StoredBookCast,
+    engine: TheatreEngine,
+    director_note: Option<&str>,
+) -> TheatreScriptPrompt {
+    build_episode_part_prompt(
+        section,
+        chapter_title,
+        sentences,
+        cast,
+        &[],
+        0,
+        engine,
+        director_note,
+    )
+    .unwrap_or(TheatreScriptPrompt {
+        section,
+        part_index: 0,
+        total_parts: 1,
+        first_sentence: 0,
+        last_sentence: 0,
+        system_prompt: String::new(),
+        user_prompt: String::new(),
+        max_output_tokens: 4_096,
+    })
 }
 
 /// Builds a targeted single-scene Retake prompt with the user's revision note.
@@ -172,6 +304,10 @@ pub fn build_retake_prompt(
 
     TheatreScriptPrompt {
         section,
+        part_index: 0,
+        total_parts: 1,
+        first_sentence: scene.first_sentence,
+        last_sentence: scene.last_sentence,
         system_prompt,
         user_prompt: user,
         max_output_tokens: 2_400,
@@ -289,15 +425,30 @@ fn deterministic_hash_index(seed: &str, len: usize) -> usize {
     (v as usize) % len
 }
 
-fn assign_speaker_voices(
+fn bind_voice_to_speaker(sp: &mut TheatreSpeaker, voice_id: String) {
+    if is_voice_card_id(&voice_id) {
+        sp.voice_card_id = Some(voice_id.clone());
+    }
+    sp.voice_id = Some(voice_id);
+}
+
+/// Resolves missing speaker voice IDs and `voice_card_id`s deterministically, preserving any
+/// existing bindings (including voices inherited from prior scenes in the same chapter).
+pub fn assign_speaker_voices(
     speakers: &mut [TheatreSpeaker],
     cast: &StoredBookCast,
+    prior_speakers: &[TheatreSpeaker],
     voices: &[CastVoiceSlot],
     default_narrator_voice: &str,
 ) {
     let cast_by_id: HashMap<&str, _> = cast.characters.iter().map(|c| (c.id.as_str(), c)).collect();
     let cast_by_name: HashMap<&str, _> =
         cast.characters.iter().map(|c| (c.name.as_str(), c)).collect();
+    let prior_by_name: HashMap<&str, &TheatreSpeaker> = prior_speakers
+        .iter()
+        .filter(|s| s.voice_id.as_deref().is_some_and(|v| !v.is_empty()))
+        .map(|s| (s.name.as_str(), s))
+        .collect();
 
     let mut used: Vec<String> = Vec::new();
     if !default_narrator_voice.is_empty() {
@@ -306,8 +457,13 @@ fn assign_speaker_voices(
 
     for sp in speakers.iter_mut() {
         if sp.id == "narrator" || sp.name == "旁白" {
-            if sp.voice_id.is_none() && !default_narrator_voice.is_empty() {
-                sp.voice_id = Some(default_narrator_voice.to_string());
+            if sp.voice_id.as_deref().is_none_or(str::is_empty) && !default_narrator_voice.is_empty() {
+                bind_voice_to_speaker(sp, default_narrator_voice.to_string());
+            } else if let Some(vid) = sp.voice_id.clone()
+                && sp.voice_card_id.is_none()
+                && is_voice_card_id(&vid)
+            {
+                sp.voice_card_id = Some(vid);
             }
             continue;
         }
@@ -327,14 +483,33 @@ fn assign_speaker_voices(
             if sp.gender == CharacterGender::Unknown {
                 sp.gender = ch.gender;
             }
-            if let Some(ov) = ch.voice_override.as_ref().filter(|s| !s.is_empty()) {
-                sp.voice_id = Some(ov.clone());
+            if sp.voice_id.as_deref().is_none_or(str::is_empty)
+                && let Some(ov) = ch.voice_override.as_ref().filter(|s| !s.is_empty())
+            {
+                bind_voice_to_speaker(sp, ov.clone());
                 used.push(ov.clone());
                 continue;
             }
         }
 
-        if sp.voice_id.is_some() {
+        // Reuse voice assigned in an earlier scene of the same chapter for cross-scene consistency.
+        if sp.voice_id.as_deref().is_none_or(str::is_empty)
+            && let Some(prev) = prior_by_name.get(sp.name.as_str())
+            && let Some(prev_vid) = prev.voice_id.as_ref().filter(|s| !s.is_empty())
+        {
+            bind_voice_to_speaker(sp, prev_vid.clone());
+            if sp.voice_card_id.is_none() {
+                sp.voice_card_id = prev.voice_card_id.clone();
+            }
+            used.push(prev_vid.clone());
+            continue;
+        }
+
+        if let Some(existing) = sp.voice_id.clone().filter(|s| !s.is_empty()) {
+            if sp.voice_card_id.is_none() && is_voice_card_id(&existing) {
+                sp.voice_card_id = Some(existing.clone());
+            }
+            used.push(existing);
             continue;
         }
 
@@ -363,9 +538,9 @@ fn assign_speaker_voices(
             let idx = deterministic_hash_index(key, pick_from.len());
             let vid = pick_from[idx].id.clone();
             used.push(vid.clone());
-            sp.voice_id = Some(vid);
+            bind_voice_to_speaker(sp, vid);
         } else if !default_narrator_voice.is_empty() {
-            sp.voice_id = Some(default_narrator_voice.to_string());
+            bind_voice_to_speaker(sp, default_narrator_voice.to_string());
         }
     }
 }
@@ -375,6 +550,7 @@ fn convert_raw_scene(
     scene_index: u32,
     max_sentence: u32,
     cast: &StoredBookCast,
+    prior_speakers: &[TheatreSpeaker],
     voices: &[CastVoiceSlot],
     default_narrator_voice: &str,
 ) -> TheatreScene {
@@ -404,6 +580,11 @@ fn convert_raw_scene(
         if speakers.len() >= MAX_SPEAKERS_PER_SCENE {
             speakers.truncate(MAX_SPEAKERS_PER_SCENE - 1);
         }
+        let narrator_card = if is_voice_card_id(default_narrator_voice) {
+            Some(default_narrator_voice.to_string())
+        } else {
+            None
+        };
         speakers.insert(
             0,
             TheatreSpeaker {
@@ -418,12 +599,12 @@ fn convert_raw_scene(
                 } else {
                     Some(default_narrator_voice.to_string())
                 },
-                voice_card_id: None,
+                voice_card_id: narrator_card,
             },
         );
     }
 
-    assign_speaker_voices(&mut speakers, cast, voices, default_narrator_voice);
+    assign_speaker_voices(&mut speakers, cast, prior_speakers, voices, default_narrator_voice);
 
     let mut events = Vec::new();
     let mut first_s = u32::MAX;
@@ -523,11 +704,14 @@ fn convert_raw_scene(
     }
 }
 
-/// Parses a full-chapter Sound Director JSON response into validated `TheatreScene`s.
-pub fn parse_director_scenes(
+/// Parses a full-chapter or single-part Sound Director JSON response into validated `TheatreScene`s,
+/// numbering scenes starting at `scene_offset` and inheriting voice bindings from `prior_scenes`.
+pub fn parse_director_scenes_with_context(
     llm_output: &str,
     sentences: &[String],
     cast: &StoredBookCast,
+    prior_scenes: &[TheatreScene],
+    scene_offset: u32,
     voices: &[CastVoiceSlot],
     default_narrator_voice: &str,
 ) -> Result<Vec<TheatreScene>> {
@@ -548,17 +732,23 @@ pub fn parse_director_scenes(
         });
     };
 
+    let mut inherited: Vec<TheatreSpeaker> = prior_scenes
+        .iter()
+        .flat_map(|sc| sc.speakers.iter().cloned())
+        .collect();
     let mut out = Vec::new();
     for raw in raw_scenes {
         let sc = convert_raw_scene(
             raw,
-            out.len() as u32,
+            scene_offset + out.len() as u32,
             max_s,
             cast,
+            &inherited,
             voices,
             default_narrator_voice,
         );
         if !sc.events.is_empty() {
+            inherited.extend(sc.speakers.iter().cloned());
             out.push(sc);
         }
     }
@@ -569,7 +759,26 @@ pub fn parse_director_scenes(
     Ok(out)
 }
 
-/// Parses a single-scene Retake JSON response while keeping its `scene_index` anchor.
+/// Parses a full-chapter Sound Director JSON response into validated `TheatreScene`s.
+pub fn parse_director_scenes(
+    llm_output: &str,
+    sentences: &[String],
+    cast: &StoredBookCast,
+    voices: &[CastVoiceSlot],
+    default_narrator_voice: &str,
+) -> Result<Vec<TheatreScene>> {
+    parse_director_scenes_with_context(
+        llm_output,
+        sentences,
+        cast,
+        &[],
+        0,
+        voices,
+        default_narrator_voice,
+    )
+}
+
+/// Parses a single-scene Retake JSON response while keeping its `scene_index` anchor and prior voices.
 pub fn parse_retake_scene(
     llm_output: &str,
     prev: &TheatreScene,
@@ -599,6 +808,7 @@ pub fn parse_retake_scene(
         prev.scene_index,
         max_s,
         cast,
+        &prev.speakers,
         voices,
         default_narrator_voice,
     );
@@ -671,5 +881,51 @@ mod tests {
         assert_eq!(sc.events[3].kind, TheatreEventKind::InnerOs);
         assert_eq!(sc.speakers[0].voice_id.as_deref(), Some("cloud.mimo.narr"));
         assert_eq!(sc.speakers[1].voice_id.as_deref(), Some("cloud.mimo.m1"));
+    }
+
+    #[test]
+    fn long_chapter_splits_into_multiple_windows_and_binds_voice_cards() {
+        let mut sents = Vec::new();
+        for i in 0..90 {
+            sents.push(format!("第{i}句：{}", "夜雨敲打着古旧客栈的窗棂，少年静静听着楼下传来的脚步声，心中暗暗盘算退路。".repeat(3)));
+        }
+        let windows = plan_chapter_windows(&sents);
+        assert!(windows.len() >= 2, "expected multi-window split, got {:?}", windows);
+        assert_eq!(windows.first().unwrap().0, 0);
+        assert_eq!(windows.last().unwrap().1, sents.len() - 1);
+        for pair in windows.windows(2) {
+            assert_eq!(pair[0].1 + 1, pair[1].0, "windows must be contiguous without gaps");
+        }
+
+        let cast = StoredBookCast {
+            next_id: 2,
+            characters: vec![crate::cast::StoredCharacter {
+                id: "c1".into(),
+                name: "少年".into(),
+                aliases: vec![],
+                gender: CharacterGender::M,
+                age: CharacterAge::Teen,
+                voice_persona: "清亮少年".into(),
+                first_section: 0,
+                last_seen_section: 0,
+                total_lines: 5,
+                voice_override: Some("cloned.hero01".into()),
+                bubble_right: false,
+            }],
+            last_scene_chars: vec![],
+        };
+        let p0 = build_episode_part_prompt(0, "长章", &sents, &cast, &[], 0, TheatreEngine::SeedAudio15, None).unwrap();
+        assert_eq!(p0.part_index, 0);
+        assert_eq!(p0.total_parts, windows.len() as u32);
+        let reply0 = r#"{"scenes":[{"title":"初遇","acoustic_space":"客栈二楼走廊","ambience_cue":"雨声","bgm_cue":null,"speakers":[{"id":"narrator","name":"旁白","gender":"M","age":"middle","voice_persona":"沉稳"},{"id":"s1","char_id":"c1","name":"少年","gender":"M","age":"teen","voice_persona":"清亮"}],"events":[{"kind":"dialogue","speaker_id":"s1","text":"别动。","direction":"低声","mood":"tense","source_sentence":0}]}]}"#;
+        let sc0 = parse_director_scenes_with_context(reply0, &sents, &cast, &[], 0, &[], "card.narr01").unwrap();
+        assert_eq!(sc0[0].speakers[0].voice_card_id.as_deref(), Some("card.narr01"));
+        assert_eq!(sc0[0].speakers[1].voice_id.as_deref(), Some("cloned.hero01"));
+        assert_eq!(sc0[0].speakers[1].voice_card_id.as_deref(), Some("cloned.hero01"));
+
+        let p1 = build_episode_part_prompt(0, "长章", &sents, &cast, &sc0, 1, TheatreEngine::SeedAudio15, None).unwrap();
+        assert_eq!(p1.part_index, 1);
+        assert!(p1.user_prompt.contains("客栈二楼走廊"));
+        assert!(p1.user_prompt.contains("前文衔接句"));
     }
 }
