@@ -143282,6 +143282,374 @@
           }
         }
       }
+    },
+    "OneDrive 中找不到该同步文件" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sync file not found in OneDrive"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OneDrive 中找不到該同步檔案"
+          }
+        }
+      }
+    },
+    "OneDrive 云端空间不足" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not enough OneDrive cloud storage"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OneDrive 雲端空間不足"
+          }
+        }
+      }
+    },
+    "OneDrive 同步" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OneDrive Sync"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OneDrive 同步"
+          }
+        }
+      }
+    },
+    "OneDrive 文件冲突，将在下次同步时重试" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OneDrive file conflict; will retry on next sync"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OneDrive 檔案衝突，將在下次同步時重試"
+          }
+        }
+      }
+    },
+    "OneDrive 登录未通过，请重试" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OneDrive sign-in failed. Please try again."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OneDrive 登入未通過，請重試"
+          }
+        }
+      }
+    },
+    "OneDrive 请求过于频繁，请稍后重试" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Too many OneDrive requests. Please try again later."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OneDrive 請求過於頻繁，請稍後重試"
+          }
+        }
+      }
+    },
+    "OneDrive 账号授权已失效，请重新登录" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OneDrive authorization expired. Please sign in again."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OneDrive 帳號授權已失效，請重新登入"
+          }
+        }
+      }
+    },
+    "OneDrive 返回错误（%lld）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OneDrive returned an error (%lld)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OneDrive 返回錯誤（%lld）"
+          }
+        }
+      }
+    },
+    "OneDrive 返回错误（%lld）：%@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OneDrive returned an error (%lld): %@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OneDrive 返回錯誤（%lld）：%@"
+          }
+        }
+      }
+    },
+    "个人云盘 · 即将支持" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Personal cloud · Coming soon"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "個人雲端 · 即將支援"
+          }
+        }
+      }
+    },
+    "在弹出的窗口里登录 OneDrive…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign in to OneDrive in the popup window…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在彈出的視窗裡登入 OneDrive…"
+          }
+        }
+      }
+    },
+    "在弹出的页面里登录 OneDrive…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign in to OneDrive in the popup page…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在彈出的頁面裡登入 OneDrive…"
+          }
+        }
+      }
+    },
+    "当前版本暂未支持 OneDrive 同步" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OneDrive sync is not enabled in this build yet"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "目前版本暫未支援 OneDrive 同步"
+          }
+        }
+      }
+    },
+    "数据存放在你自己的 OneDrive 应用专属目录（Apps/语阅），语阅看不到其他文件。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Data is stored in your own OneDrive app folder (Apps/Yuyue). Yuyue cannot access other files."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "資料存放在你自己的 OneDrive 應用專屬目錄（Apps/語閱），語閱看不到其他檔案。"
+          }
+        }
+      }
+    },
+    "数据存放在你自己的个人 OneDrive 应用专属目录，方便在 Mac、iPhone、Android 与 Windows 间同步。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Data is stored in your personal OneDrive app folder for syncing across Mac, iPhone, Android, and Windows."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "資料存放在你自己的個人 OneDrive 應用專屬目錄，方便在 Mac、iPhone、Android 與 Windows 間同步。"
+          }
+        }
+      }
+    },
+    "没有 OneDrive 应用目录的访问权限，请重新登录" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No permission to access OneDrive app folder. Please sign in again."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "沒有 OneDrive 應用目錄的存取權限，請重新登入"
+          }
+        }
+      }
+    },
+    "用你自己的 Microsoft 账号" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use your own Microsoft account"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用你自己的 Microsoft 帳號"
+          }
+        }
+      }
+    },
+    "用你自己的 Microsoft 账号跨平台同步" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sync across platforms with your own Microsoft account"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用你自己的 Microsoft 帳號跨平台同步"
+          }
+        }
+      }
+    },
+    "登录 OneDrive 账号" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign in to OneDrive"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "登入 OneDrive 帳號"
+          }
+        }
+      }
+    },
+    "跨平台个人云盘 · 即将支持" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cross-platform cloud · Coming soon"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跨平台個人雲端 · 即將支援"
+          }
+        }
+      }
+    },
+    "跨平台个人云盘同步" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cross-platform personal cloud sync"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跨平台個人雲端同步"
+          }
+        }
+      }
+    },
+    "这个版本还没开通 OneDrive，敬请期待。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OneDrive is not enabled in this build yet. Stay tuned."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這個版本還沒開通 OneDrive，敬請期待。"
+          }
+        }
+      }
+    },
+    "重新登录 OneDrive 账号" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign in to OneDrive again"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新登入 OneDrive 帳號"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

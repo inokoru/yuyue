@@ -729,6 +729,7 @@ struct MacShelfView: View {
         case .webdav: "WebDAV"
         case .s3: "S3"
         case .googleDrive: "Google Drive"
+        case .oneDrive: "OneDrive"
         case .none: String(localized: "同步")
         }
     }

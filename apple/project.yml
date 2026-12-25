@@ -97,6 +97,8 @@ targets:
         LSApplicationCategoryType: public.app-category.books
         # 同步 · Google Drive: the iOS OAuth client of 语阅's Google Cloud project, once registered.
         YYGoogleClientID: $(GOOGLE_CLIENT_ID)
+        # 同步 · OneDrive: Microsoft Entra ID Application (client) ID, once registered.
+        YYOneDriveClientID: $(ONEDRIVE_CLIENT_ID)
         # AirFeedback / AirTraffic: build-time public app key (empty in source builds; injected at release time).
         YYAirAppKey: $(YUYUE_AIR_APP_KEY)
         # AirFeedback App Attest (iOS): 10-char Apple Team ID from DEVELOPMENT_TEAM when signed.
@@ -216,6 +218,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: app.yuyue.Yuyue
         # Google Cloud project (367980287878) iOS OAuth client; shared by macOS and iOS for 同步 · Google Drive.
         GOOGLE_CLIENT_ID: 367980287878-5abherasaeg3qcnduju3lsqrsjdinpl3.apps.googleusercontent.com
+        # Microsoft Entra ID Application (client) ID for 同步 · OneDrive (empty disables sign-in cleanly).
+        ONEDRIVE_CLIENT_ID: ""
         # AirFeedback / AirTraffic app key: injected at release build time (empty disables telemetry & direct ingest).
         YUYUE_AIR_APP_KEY: ""
         # 检查更新: the public half of the key releases are signed with (scripts/publish-release.sh).

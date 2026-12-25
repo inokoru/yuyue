@@ -141,6 +141,8 @@ public sealed partial class SettingsView : UserControl, ITabContent
         _library.Fonts.Changed -= OnFontShelfChanged;
         try { _gdriveAuthCts?.Cancel(); _gdriveAuthCts?.Dispose(); } catch { }
         _gdriveAuthCts = null;
+        try { _oneDriveAuthCts?.Cancel(); _oneDriveAuthCts?.Dispose(); } catch { }
+        _oneDriveAuthCts = null;
         try { _openRouterAuthCts?.Cancel(); _openRouterAuthCts?.Dispose(); } catch { }
         _openRouterAuthCts = null;
         DisposeCaptionPreview();
@@ -170,6 +172,7 @@ public sealed partial class SettingsView : UserControl, ITabContent
     private ReaderSettings? _readerSettingsSnapshot;
     private string _readerSettingsJsonSnapshot = "";
     private CancellationTokenSource? _gdriveAuthCts;
+    private CancellationTokenSource? _oneDriveAuthCts;
     private CancellationTokenSource? _openRouterAuthCts;
 
     private FluentSettingsCard? _kokoroCard;
@@ -1007,7 +1010,7 @@ public sealed partial class SettingsView : UserControl, ITabContent
             nameof(DevicePrefs.ReaderSpaceAction) => s == "listen" ? L10n.T("朗读/暂停") : L10n.T("智能空格"),
             nameof(DevicePrefs.ReaderBottomBarMode) => string.Equals(s, "docked", StringComparison.OrdinalIgnoreCase) ? L10n.T("经典固定") : L10n.T("悬浮胶囊"),
             nameof(DevicePrefs.PageTurnAnimation) => L10n.T(PageTurnStyleHelper.Parse(s).DisplayLabel()),
-            nameof(DevicePrefs.SyncMethod) => s switch { "webdav" => "WebDAV", "folder" => L10n.T("同步文件夹"), "gdrive" => "Google Drive", _ => L10n.T("关闭") },
+            nameof(DevicePrefs.SyncMethod) => s switch { "webdav" => "WebDAV", "s3" => "S3", "folder" => L10n.T("同步文件夹"), "gdrive" => "Google Drive", "onedrive" => "OneDrive", _ => L10n.T("关闭") },
             nameof(DevicePrefs.AiDailyLlmTokenCap) => s == "0" ? L10n.T("不限") : s,
             _ => string.IsNullOrWhiteSpace(s) ? L10n.T("空") : (s.Length > 24 ? s[..24] + "…" : s),
         };

@@ -16,7 +16,7 @@ import YuyueCore
 @Observable
 final class Sync {
     enum Method: String, CaseIterable {
-        case none, icloud, webdav, s3, googleDrive
+        case none, icloud, webdav, s3, googleDrive, oneDrive
     }
 
     static func ago(_ date: Date) -> String {
@@ -285,6 +285,8 @@ final class Sync {
             return "icloud|\(Self.chosenFolder?.standardizedFileURL.path(percentEncoded: false) ?? "")"
         case .googleDrive:
             return "gdrive|\(googleEmail ?? "")"
+        case .oneDrive:
+            return "onedrive|\(oneDriveEmail ?? "")"
         case .none:
             return ""
         }
@@ -417,8 +419,13 @@ final class Sync {
                     state = .idle
                 } catch {
                     self.preparedTargetKey = nil
-                    if case .signedOut = error as? SyncError {
-                        needsReauth = true
+                    if let syncError = error as? SyncError {
+                        switch syncError {
+                        case .signedOut, .oneDriveSignedOut:
+                            needsReauth = true
+                        default:
+                            break
+                        }
                     }
                     state = .failed(Self.message(for: error))
                 }
@@ -519,6 +526,7 @@ final class Sync {
         case .s3: s3.map(S3Folder.init)
         case .icloud: Self.chosenFolder.map(LocalFolder.init)
         case .googleDrive: Keychain.read(Self.googleRefreshKey) != nil && GoogleAuth.clientID != nil ? GoogleDriveFolder() : nil
+        case .oneDrive: Keychain.read(Self.oneDriveRefreshKey) != nil && OneDriveAuth.clientID != nil ? OneDriveFolder() : nil
         case .none: nil
         }
     }
@@ -551,6 +559,34 @@ final class Sync {
     }
 
     nonisolated static let googleRefreshKey = "sync.google.refresh"
+    nonisolated static let oneDriveRefreshKey = "sync.onedrive.refresh"
+
+    /// The Microsoft account signed in for OneDrive 同步, to show.
+    var oneDriveEmail: String? { UserDefaults.standard.string(forKey: Keys.oneDriveEmail) }
+
+    /// Signs in to OneDrive in the system's sheet, verifies the app folder (`special/approot`), then syncs.
+    func connectOneDrive(authenticate: (URL, String) async throws -> URL) async throws {
+        let refresh = try await OneDriveAuth.signIn(authenticate: authenticate)
+        Keychain.write(Self.oneDriveRefreshKey, refresh)
+        let folder = OneDriveFolder()
+        do {
+            try await folder.prepare()
+            _ = try await folder.list()
+        } catch {
+            Keychain.delete(Self.oneDriveRefreshKey)
+            OneDriveSession.shared.forget()
+            throw error
+        }
+        UserDefaults.standard.set(await folder.email(), forKey: Keys.oneDriveEmail)
+        running?.cancel()
+        running = nil
+        cancelBookDownloads()
+        resetRemoteCache()
+        method = .oneDrive
+        needsReauth = false
+        targetRevision &+= 1
+        now()
+    }
 
     nonisolated struct WebDAVAccount: Equatable, Sendable {
         var url: URL
@@ -798,6 +834,10 @@ final class Sync {
             Keychain.delete(Self.googleRefreshKey)
             UserDefaults.standard.removeObject(forKey: Keys.googleEmail)
             DriveSession.shared.forget()
+        } else if method == .oneDrive {
+            Keychain.delete(Self.oneDriveRefreshKey)
+            UserDefaults.standard.removeObject(forKey: Keys.oneDriveEmail)
+            OneDriveSession.shared.forget()
         }
         method = .none
         state = .idle
@@ -835,6 +875,7 @@ final class Sync {
         static let s3UserAgent = "sync.s3.userAgent"
         static let folder = "sync.folder"
         static let googleEmail = "sync.google.email"
+        static let oneDriveEmail = "sync.onedrive.email"
         static let leftOut = "sync.leftOut"
         static let files = "sync.files"
         static let filesCellular = "sync.files.cellular"
@@ -1220,10 +1261,28 @@ final class Sync {
                     String(localized: "Google Drive 返回错误（\(status)）")
                 }
             }
+        case SyncError.oneDrive(let apiError):
+            switch apiError.kind {
+            case .signedOut: String(localized: "OneDrive 账号授权已失效，请重新登录")
+            case .quotaExceeded: String(localized: "OneDrive 云端空间不足")
+            case .rateLimited: String(localized: "OneDrive 请求过于频繁，请稍后重试")
+            case .accessDenied: String(localized: "没有 OneDrive 应用目录的访问权限，请重新登录")
+            case .notFound: String(localized: "OneDrive 中找不到该同步文件")
+            case .conflict: String(localized: "OneDrive 文件冲突，将在下次同步时重试")
+            case .other:
+                if !apiError.message.isEmpty {
+                    String(localized: "OneDrive 返回错误（\(apiError.status)）：\(String(apiError.message.prefix(140)))")
+                } else {
+                    String(localized: "OneDrive 返回错误（\(apiError.status)）")
+                }
+            }
         case SyncError.noFolder: String(localized: "未找到同步文件夹，请重新选择")
         case SyncError.signedOut: String(localized: "Google 账号授权已失效，请重新登录")
         case SyncError.signInFailed: String(localized: "Google 登录未通过，请重试")
         case SyncError.notRegistered: String(localized: "当前版本暂未支持 Google Drive 同步")
+        case SyncError.oneDriveSignedOut: String(localized: "OneDrive 账号授权已失效，请重新登录")
+        case SyncError.oneDriveSignInFailed: String(localized: "OneDrive 登录未通过，请重试")
+        case SyncError.oneDriveNotRegistered: String(localized: "当前版本暂未支持 OneDrive 同步")
         case let e as ASWebAuthenticationSessionError where e.code == .canceledLogin: String(localized: "已取消登录")
         case is CancellationError: String(localized: "已取消登录")
         case let e as URLError where e.code == .appTransportSecurityRequiresSecureConnection:
@@ -1243,12 +1302,18 @@ nonisolated enum SyncError: Error {
     case webdavStatus(Int, method: WebDAVMethod, detail: String?)
     case s3(status: Int, code: String?, message: String?)
     case drive(status: Int, reason: String?, message: String?)
+    case oneDrive(OneDriveApiError)
     case noFolder
     /// Google took the sign-in back, or it ran out.
     case signedOut
     case signInFailed
     /// No Google client id in this build.
     case notRegistered
+    /// OneDrive token revoked or expired.
+    case oneDriveSignedOut
+    case oneDriveSignInFailed
+    /// No OneDrive Entra client id in this build.
+    case oneDriveNotRegistered
 }
 
 /// A folder the devices meet in: file name → a tag that changes when the file does.

@@ -62,6 +62,14 @@ android {
         ).trim().replace("\\", "\\\\").replace("\"", "\\\"")
         buildConfigField("String", "GOOGLE_OAUTH_CLIENT_ID", "\"$googleOAuthClientId\"")
         buildConfigField("String", "GOOGLE_OAUTH_CLIENT_SECRET", "\"$googleOAuthClientSecret\"")
+        val oneDriveClientId = (
+            (project.findProperty("onedriveClientId") as String?)
+                ?: localProps.getProperty("onedriveClientId")
+                ?: System.getenv("YUYUE_ONEDRIVE_CLIENT_ID")
+                ?: System.getenv("YY_ONEDRIVE_CLIENT_ID")
+                ?: ""
+        ).trim().replace("\\", "\\\\").replace("\"", "\\\"")
+        buildConfigField("String", "ONEDRIVE_CLIENT_ID", "\"$oneDriveClientId\"")
     }
 
     if (splitApks) {
