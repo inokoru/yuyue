@@ -334,6 +334,7 @@ struct PhoneMe: View {
         case .webdav: "WebDAV"
         case .s3: "S3"
         case .googleDrive: "Google Drive"
+        case .oneDrive: "OneDrive"
         default: "iCloud"
         }
         if case .failed = sync.state { return String(localized: "\(place) · 同步未成功") }

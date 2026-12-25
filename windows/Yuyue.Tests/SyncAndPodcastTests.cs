@@ -264,4 +264,71 @@ public sealed class SyncAndPodcastTests
         Assert.False(PodcastWorkspaceBuilder.ShouldHoldExternalSeekGuard(
             mediaOpened: true, seekPending: true, guardTargetSec: 16.0, currentPosSec: 14.0, nowUtc: until.AddMilliseconds(1), guardUntilUtc: until));
     }
+
+    [Fact]
+    public void OneDriveCoreProtocolAndUploadRanges_ValidateUrlsErrorsAndChunking()
+    {
+        Assert.Equal(
+            "a1b2c3d4-e5f6-4789-abcd-0123456789ef",
+            YuyueCoreMethods.OnedriveNormalizeClientId("  A1B2C3D4-E5F6-4789-ABCD-0123456789EF "));
+        Assert.Null(YuyueCoreMethods.OnedriveNormalizeClientId("$(ONEDRIVE_CLIENT_ID)"));
+        Assert.Equal(
+            "77196afa-1b5d-42db-aea4-fa564c8161c7",
+            YuyueCoreMethods.OnedriveNormalizeClientId(SyncService.BuiltInOneDriveClientId));
+
+        string authUrl = YuyueCoreMethods.OnedriveAuthorizeUrl(
+            "11111111-2222-3333-4444-555555555555",
+            "http://localhost:54321",
+            "pkce-challenge",
+            "state-xyz");
+        Assert.Contains("Files.ReadWrite.AppFolder", authUrl);
+        Assert.Contains("offline_access", authUrl);
+        Assert.Contains("code_challenge_method=S256", authUrl);
+
+        string itemUrl = YuyueCoreMethods.OnedriveItemUrl("dev:1.yuyue-sync.json", "/content");
+        Assert.EndsWith("/me/drive/special/approot:/dev%3A1.yuyue-sync.json:/content", itemUrl);
+        Assert.Contains("/me/drive/special/approot/children?", YuyueCoreMethods.OnedriveChildrenUrl(null));
+
+        string listJson = """
+            {
+              "value": [
+                { "id": "d1", "name": "Nested", "folder": { "childCount": 1 } },
+                {
+                  "id": "f1",
+                  "name": "devA.yuyue-sync.json",
+                  "eTag": "\"etagA\"",
+                  "size": 88,
+                  "lastModifiedDateTime": "2026-12-25T02:00:00Z",
+                  "file": { "hashes": { "quickXorHash": "hashA" } }
+                }
+              ],
+              "@odata.nextLink": "https://graph.microsoft.com/v1.0/me/drive/special/approot/children?$skiptoken=p2"
+            }
+            """;
+        var page = YuyueCoreMethods.OnedriveParseList(listJson);
+        Assert.Single(page.Items);
+        Assert.Equal("devA.yuyue-sync.json", page.Items[0].Name);
+        Assert.Equal("hashA|2026-12-25T02:00:00Z|88", page.Items[0].Tag);
+        Assert.Contains("$skiptoken=p2", page.NextLink);
+
+        var ranges = YuyueCoreMethods.OnedriveUploadRanges(5_000_000UL, 3_276_800UL);
+        Assert.Equal(2, ranges.Count());
+        Assert.Equal("bytes 0-3276799/5000000", ranges[0].ContentRange);
+        Assert.Equal("bytes 3276800-4999999/5000000", ranges[1].ContentRange);
+
+        Assert.Equal(
+            "https://api.onedrive.com/rup/u1",
+            YuyueCoreMethods.OnedriveParseUploadSession("{\"uploadUrl\":\"https://api.onedrive.com/rup/u1\"}"));
+        Assert.Equal(
+            "reader@outlook.com",
+            YuyueCoreMethods.OnedriveParseUserEmail("{\"mail\":\"reader@outlook.com\",\"userPrincipalName\":\"u@live.com\"}"));
+
+        var quotaErr = YuyueCoreMethods.OnedriveParseError(507, "{\"error\":{\"code\":\"quotaLimitExceeded\",\"message\":\"full\"}}");
+        Assert.Equal(OneDriveErrorKind.QuotaExceeded, quotaErr.Kind);
+        Assert.Contains("空间不足", SyncService.FormatOneDriveError(quotaErr));
+
+        var revokedErr = YuyueCoreMethods.OnedriveParseError(400, "{\"error\":\"invalid_grant\",\"error_description\":\"expired\"}");
+        Assert.Equal(OneDriveErrorKind.SignedOut, revokedErr.Kind);
+        Assert.Contains("重新登录", SyncService.FormatOneDriveError(revokedErr));
+    }
 }

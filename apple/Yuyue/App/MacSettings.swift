@@ -330,6 +330,8 @@ struct MacSettings: View {
             SyncFocus.shared.selected = .s3
         case .syncGoogleDrive:
             if GoogleAuth.clientID != nil { SyncFocus.shared.selected = .googleDrive }
+        case .syncOneDrive:
+            if OneDriveAuth.clientID != nil { SyncFocus.shared.selected = .oneDrive }
         case .notesObsidian:
             NotesFocus.shared.target = .obsidian
         case .notesNotion:

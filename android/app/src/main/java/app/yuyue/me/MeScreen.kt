@@ -397,6 +397,7 @@ private fun Main(library: Library, push: (MePage) -> Unit) {
                 val sync = library.sync
                 val place = when (sync.method) {
                     "drive" -> "Google Drive"
+                    "onedrive" -> "OneDrive"
                     "s3" -> "S3"
                     else -> "WebDAV"
                 }

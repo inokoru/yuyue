@@ -96,6 +96,7 @@ enum SettingsAnchor: String, CaseIterable, Hashable, Identifiable, Sendable {
     case syncWebDAV
     case syncS3
     case syncGoogleDrive
+    case syncOneDrive
     case syncContent
 
     // 笔记导出
@@ -149,7 +150,7 @@ enum SettingsAnchor: String, CaseIterable, Hashable, Identifiable, Sendable {
         case .companionProviders, .companionAddProvider, .companionGlobalPrompt, .companionSelectionAction,
              .companionIncludeNotes, .companionQuickPrompts, .companionUsage, .companionTierRouting, .companionDailyLimit:
             .companion
-        case .syncStatus, .syncICloud, .syncWebDAV, .syncS3, .syncGoogleDrive, .syncContent:
+        case .syncStatus, .syncICloud, .syncWebDAV, .syncS3, .syncGoogleDrive, .syncOneDrive, .syncContent:
             .sync
         case .notesObsidian, .notesNotion, .notesFlomo, .notesXinzhi:
             .notes
@@ -885,6 +886,14 @@ enum SettingsSearchIndex {
                 detail: String(localized: "用你自己的 Google 账号跨平台同步"),
                 section: String(localized: "同步方式"),
                 keywords: ["google drive", "gdrive", "google", "谷歌网盘", "同步"],
+                isPopular: false
+            ),
+            SettingsSearchItem(
+                anchor: .syncOneDrive,
+                title: String(localized: "OneDrive 同步"),
+                detail: String(localized: "用你自己的 Microsoft 账号跨平台同步"),
+                section: String(localized: "同步方式"),
+                keywords: ["onedrive", "microsoft", "ms", "微软网盘", "微软云盘", "同步"],
                 isPopular: false
             ),
             SettingsSearchItem(

@@ -1145,6 +1145,35 @@ features:
           - sync-e2e:s3.idempotent_reconvergence
           - sync-e2e:s3.custom_user_agent
 
+  - id: sync.onedrive
+    title: OneDrive 个人云盘同步（Microsoft Graph 应用专属目录 Files.ReadWrite.AppFolder 与大文件分片上传）
+    owner_layer: core+native
+    testing_ref: 五.1-5
+    platforms:
+      mac:
+        status: done
+        tests:
+          - rust:yuyue-core/src/onedrive.rs::builds_authorize_url_with_pkce_and_appfolder_scope
+          - rust:yuyue-core/src/onedrive.rs::plans_320kib_aligned_upload_ranges
+          - apple:YuyueSnapshotTests/OneDriveSyncTests.swift::OneDriveSyncTests
+      ios:
+        status: done
+        tests:
+          - rust:yuyue-core/src/onedrive.rs::builds_authorize_url_with_pkce_and_appfolder_scope
+          - rust:yuyue-core/src/onedrive.rs::plans_320kib_aligned_upload_ranges
+          - apple:YuyueSnapshotTests/OneDriveSyncTests.swift::OneDriveSyncTests
+      android:
+        status: done
+        tests:
+          - rust:yuyue-core/src/onedrive.rs::builds_authorize_url_with_pkce_and_appfolder_scope
+          - android:app/src/test/java/app/yuyue/sync/OneDriveFolderTest.kt::listPaginatesSkipsFoldersAndRetriesOnceOn401
+          - android:app/src/test/java/app/yuyue/sync/OneDriveFolderTest.kt::chunkedUploadSessionSplitsLargeFileWithoutAuthOnUploadUrl
+      windows:
+        status: done
+        tests:
+          - rust:yuyue-core/src/onedrive.rs::builds_authorize_url_with_pkce_and_appfolder_scope
+          - windows:Yuyue.Tests/SyncAndPodcastTests.cs::OneDriveCoreProtocolAndUploadRanges_ValidateUrlsErrorsAndChunking
+
   - id: sync.icloud
     title: iCloud Drive 同步
     owner_layer: native

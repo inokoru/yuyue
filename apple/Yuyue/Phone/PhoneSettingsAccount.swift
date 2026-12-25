@@ -12,6 +12,7 @@ struct PhoneSync: View {
     let library: Library
     @State private var picking = false
     @State private var signingIn = false
+    @State private var signingInMethod: Sync.Method?
     @State private var problem: String?
     @Environment(\.webAuthenticationSession) private var webAuthenticationSession
     private let tint = YYTint.standard
@@ -39,10 +40,14 @@ struct PhoneSync: View {
                 method(.googleDrive, "globe", "Google Drive",
                        GoogleAuth.clientID == nil ? String(localized: "适合跨 Android 同步 · 即将支持") : sync.method == .googleDrive ? (sync.googleEmail ?? String(localized: "已登录")) : String(localized: "用你自己的 Google 账号"))
                     .disabled(GoogleAuth.clientID == nil || signingIn)
+                method(.oneDrive, "icloud.and.arrow.up", "OneDrive",
+                       OneDriveAuth.clientID == nil ? String(localized: "跨平台个人云盘 · 即将支持") : sync.method == .oneDrive ? (sync.oneDriveEmail ?? String(localized: "已登录")) : String(localized: "用你自己的 Microsoft 账号"))
+                    .disabled(OneDriveAuth.clientID == nil || signingIn)
                 if signingIn {
                     HStack(spacing: YYUI.s(8)) {
                         ProgressView().controlSize(.small)
-                        Text("在弹出的页面里登录 Google…").font(YYUI.font(11)).foregroundStyle(YYColor.t2)
+                        Text(signingInMethod == .oneDrive ? String(localized: "在弹出的页面里登录 OneDrive…") : String(localized: "在弹出的页面里登录 Google…"))
+                            .font(YYUI.font(11)).foregroundStyle(YYColor.t2)
                     }
                     .frame(minHeight: YYUI.s(38))
                 }
@@ -140,6 +145,10 @@ struct PhoneSync: View {
                         Button("重新登录") { pick(.googleDrive) }
                             .buttonStyle(YYButtonStyle(kind: .plain, size: .small))
                             .disabled(signingIn)
+                    } else if failed, sync.method == .oneDrive, sync.needsReauth {
+                        Button("重新登录") { pick(.oneDrive) }
+                            .buttonStyle(YYButtonStyle(kind: .plain, size: .small))
+                            .disabled(signingIn)
                     } else {
                         Button("立即同步") { sync.now(force: true) }
                             .buttonStyle(YYButtonStyle(kind: .plain, size: .small))
@@ -235,6 +244,7 @@ struct PhoneSync: View {
         case .googleDrive:
             guard !signingIn else { return }
             signingIn = true
+            signingInMethod = .googleDrive
             problem = nil
             Task {
                 do {
@@ -245,6 +255,23 @@ struct PhoneSync: View {
                     problem = Sync.message(for: error)
                 }
                 signingIn = false
+                signingInMethod = nil
+            }
+        case .oneDrive:
+            guard !signingIn else { return }
+            signingIn = true
+            signingInMethod = .oneDrive
+            problem = nil
+            Task {
+                do {
+                    try await sync.connectOneDrive { url, scheme in
+                        try await webAuthenticationSession.authenticate(using: url, callbackURLScheme: scheme)
+                    }
+                } catch {
+                    problem = Sync.message(for: error)
+                }
+                signingIn = false
+                signingInMethod = nil
             }
         default:
             break
@@ -285,6 +312,7 @@ struct PhoneSync: View {
         case .webdav: "WebDAV"
         case .s3: "S3"
         case .googleDrive: "Google Drive"
+        case .oneDrive: "OneDrive"
         default: "iCloud"
         }
         return [sync.lastSynced.map(Sync.ago), place].compactMap { $0 }.joined(separator: " · ")

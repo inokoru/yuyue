@@ -237,7 +237,7 @@ public sealed class DevicePrefs
     public bool PodcastStepGuideSeen { get; set; } = false;
 
     // 同步配置
-    public string SyncMethod { get; set; } = "none"; // none | webdav | s3 | folder | gdrive
+    public string SyncMethod { get; set; } = "none"; // none | webdav | s3 | folder | gdrive | onedrive
     public string WebDavUrl { get; set; } = "https://dav.jianguoyun.com/dav/";
     public string WebDavUser { get; set; } = "";
     public string WebDavFolder { get; set; } = "yuyue";
@@ -253,6 +253,7 @@ public sealed class DevicePrefs
     public string SyncLocalFolder { get; set; } = "";
     public string GoogleClientId { get; set; } = "";
     public string GoogleEmail { get; set; } = "";
+    public string OneDriveEmail { get; set; } = "";
     public bool SyncReading { get; set; } = true;
     public bool SyncNotes { get; set; } = true;
     public bool SyncSettings { get; set; } = true;
