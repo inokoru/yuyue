@@ -347,6 +347,7 @@ class PdfModel(private val library: Library, val bookID: String, private val con
         page = (position?.sentence?.toInt() ?: 0).coerceIn(0, maxOf(0, pageCount - 1))
         marks = runCatching { core.marks(bookID) }.getOrDefault(emptyList())
         if (intent == null && pageCount > 0) checkElsewhere()
+        library.kosync.pullBook(bookID)
 
         // Open PDFBox text/outline index first so long-press selection & copy work immediately,
         // then refine per-page aspect ratios in the background without blocking text indexing.
@@ -945,6 +946,7 @@ class PdfModel(private val library: Library, val bookID: String, private val con
         toastJob?.cancel()
         flush()
         library.sync.pushIfDirty()
+        library.kosync.pushBook(bookID)
         player?.close()
         if (library.listening == bookID) library.listening = null
         docIndexDeferred.cancel()
@@ -1069,6 +1071,7 @@ fun PdfScreen(library: Library, bookID: String, close: () -> Unit) {
             if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
                 model.flush()
                 library.sync.pushIfDirty()
+                library.kosync.pushBook(bookID)
             }
         }
         lifecycle.addObserver(observer)

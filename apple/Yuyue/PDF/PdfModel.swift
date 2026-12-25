@@ -232,6 +232,7 @@ final class PdfModel {
             MainActor.assumeIsolated { self?.flushOnTerminate() }
         }
         if cropMargins, opened { applyCropPreference() }
+        library.kosync.pullBook(bookID)
     }
 
     /// A PDF already opened while checking, handed to the window so it is not read twice.

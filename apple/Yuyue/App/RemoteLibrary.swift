@@ -168,6 +168,9 @@ final class RemoteSources {
         let imported = try await library.importReceived(file, title: entry.title, author: entry.author, cover: cover, source: importSource, into: collection)
         got[key] = imported.id
         UserDefaults.standard.set(got, forKey: Self.gotBooksKey)
+        if source.kind == .opds {
+            library.kosync.pullBook(imported.id)
+        }
     }
 }
 

@@ -132,6 +132,10 @@ class Library(private val context: Context) {
     }
     private val intents = mutableMapOf<String, OpenIntent>()
     val sync = app.yuyue.sync.Sync(context, core, this)
+    val kosync = app.yuyue.sync.KosyncSync(core, this) {
+        reload()
+        sync.notifyExternalProgressChanged()
+    }
     /** 远程书库 filled in under 书库来源. */
     val sources = RemoteSources()
     /** 听读书: 有声书 laid against their e-books. */

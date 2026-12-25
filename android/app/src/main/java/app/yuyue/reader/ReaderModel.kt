@@ -452,6 +452,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
             if (intent is Library.OpenIntent.Ask) ask(intent.question)
             if (intent == null && elsewhere == null) offerSleepReturn()
             lookForRecording()
+            library.kosync.pullBook(bookID)
             val formatRaw = if (d.summary.format == uniffi.yuyue_core.BookFormat.MOBI) {
                 runCatching { library.originalFile(d.summary)?.extension }.getOrNull() ?: d.summary.format.name
             } else {

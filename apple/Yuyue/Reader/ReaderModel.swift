@@ -624,6 +624,11 @@ final class ReaderModel {
                     self?.chapterSummaries.load()
                 }
             },
+            Task { [weak self] in
+                for await _ in NotificationCenter.default.notifications(named: .syncProgressChanged) {
+                    self?.refreshElsewhere()
+                }
+            },
         ]
         if let detail {
             // Pick up where this book was left, on whichever device that was; or from the
@@ -661,7 +666,34 @@ final class ReaderModel {
             if intent == .listen || intent == .listenFromStart, let player {
                 player.play(from: position)
             }
+            library.kosync.pullBook(bookID)
         }
+    }
+
+    func refreshElsewhere() {
+        guard let detail else { return }
+        let latest = try? core.latestProgress(bookId: bookID)
+        let currentPos = pager.position ?? (try? core.progress(bookId: bookID))?.position
+        guard let latest, !latest.thisDevice else {
+            elsewhere = nil
+            return
+        }
+        if let currentPos, latest.position == currentPos {
+            elsewhere = nil
+            return
+        }
+        let mine = try? core.progress(bookId: bookID)
+        if let mine, latest.at <= mine.at {
+            return
+        }
+        let sentences = (try? core.sentences(bookId: bookID, section: latest.position.section)) ?? []
+        let i = Int(latest.position.sentence)
+        elsewhere = Elsewhere(
+            progress: latest,
+            here: mine?.fraction ?? 0,
+            text: sentences.indices.contains(i) ? sentences[i] : nil,
+            chapter: detail.chapterTitle(for: latest.position.section)
+        )
     }
 
     /// Consumes a pending intent when reusing an already-open reader model.
@@ -2140,6 +2172,8 @@ extension Notification.Name {
     static let readerJump = Notification.Name("yuyue.readerJump")
     /// A highlight or thought was added, changed or removed in a book window: the book's id.
     static let notesChanged = Notification.Name("yuyue.notesChanged")
+    /// Remote reading progress arrived from cloud sync or KOReader (KOSync).
+    static let syncProgressChanged = Notification.Name("yuyue.syncProgressChanged")
     /// 替换规则 changed: the book's id, or nil for the rules for every book.
     static let replaceRulesChanged = Notification.Name("yuyue.replaceRulesChanged")
     static let colorRulesChanged = Notification.Name("yuyue.colorRulesChanged")

@@ -225,7 +225,11 @@ function verifyTestRef(ref) {
       return fs.existsSync(abs) ? null : `missing e2e test ${path.relative(ROOT, abs)}`;
     }
     case 'sync-e2e': {
-      const file = target.startsWith('s3.') ? 'sync-s3-e2e.mjs' : 'sync-webdav-e2e.mjs';
+      const file = target.startsWith('s3.')
+        ? 'sync-s3-e2e.mjs'
+        : target.startsWith('kosync.')
+          ? 'sync-kosync-e2e.mjs'
+          : 'sync-webdav-e2e.mjs';
       const abs = path.join(ROOT, 'scripts', file);
       const content = readCached(abs);
       if (content === null) return `missing ${path.relative(ROOT, abs)}`;

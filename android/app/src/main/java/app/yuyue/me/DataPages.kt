@@ -89,10 +89,12 @@ import java.util.Locale
 /** 同步, as on iPhone: how it went, every device, where to meet (a WebDAV share
  *  on Android; iCloud is Apple's), and what goes. */
 @Composable
-fun SyncPage(sync: Sync) {
+fun SyncPage(library: Library) {
+    val sync = library.sync
     var editing by remember { mutableStateOf(false) }
     var checkNow by remember { mutableStateOf(false) }
     var editingS3 by remember { mutableStateOf(false) }
+    var editingKosync by remember { mutableStateOf(false) }
     var driving by remember { mutableStateOf(false) }
     var oneDriving by remember { mutableStateOf(false) }
     var driveProblem by remember { mutableStateOf<String?>(null) }
@@ -273,6 +275,7 @@ fun SyncPage(sync: Sync) {
         var stopping by remember { mutableStateOf(false) }
         if (sync.on) DestructiveCard(t("停止同步")) { stopping = true }
         if (stopping) ConfirmDialog(t("停止同步？"), t("网盘中已同步的数据会保留，此后本机的更改将不再同步。"), t("停止同步"), { sync.stop() }) { stopping = false }
+        KosyncSyncSection(library.kosync) { editingKosync = true }
         Row(Modifier.padding(start = YY.s(4), top = YY.s(10)), horizontalArrangement = Arrangement.spacedBy(YY.s(5)), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.lock, null, tint = YY.c.t3, modifier = Modifier.size(YY.s(11)))
             Text(t("无需注册账号，数据仅在你的设备与个人网盘之间传输。"), style = YY.font(10f), color = YY.c.t3)
@@ -280,6 +283,7 @@ fun SyncPage(sync: Sync) {
     }
     if (editing) WebDAVSheet(sync, checkNow = checkNow) { editing = false; checkNow = false }
     if (editingS3) S3Sheet(sync) { editingS3 = false }
+    if (editingKosync) KosyncSheet(library.kosync, library.sources.all.toList()) { editingKosync = false }
 }
 
 @Composable

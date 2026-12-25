@@ -1,5 +1,6 @@
 using System.Linq;
 using System.Net;
+using System.Net.Http;
 using System.Text;
 using System.Text.Json;
 using Xunit;
@@ -133,6 +134,76 @@ public sealed class SyncAndPodcastTests
         Assert.Equal("yuyue", defaultPrefs.WebDavFolder);
         Assert.Equal("yuyue", defaultPrefs.S3Prefix);
         Assert.Equal("", defaultPrefs.S3UserAgent);
+        Assert.False(defaultPrefs.KosyncEnabled);
+        Assert.Equal("binary", defaultPrefs.KosyncMatchMode);
+    }
+
+    [Fact]
+    public void KosyncCoreRequestsAndOpdsInference_MatchSpecAndRoundtrip()
+    {
+        Assert.Equal(
+            "https://orbit.example.com/api/v1/koreader",
+            YuyueCoreMethods.KosyncInferServerFromOpds("https://orbit.example.com/api/v1/opds"));
+        Assert.Equal(
+            "http://192.168.1.8:25600/koreader",
+            YuyueCoreMethods.KosyncInferServerFromOpds("http://192.168.1.8:25600/opds/v1.2/catalog"));
+        Assert.Equal(
+            "https://orbit.example.com/api/v1/koreader",
+            YuyueCoreMethods.KosyncNormalizeServerUrl("https://orbit.example.com/api/v1/koreader/syncs/progress/"));
+
+        var cfg = new KosyncConfig(
+            "https://orbit.example.com/api/v1/koreader",
+            "alice",
+            "secret",
+            "Windows PC",
+            KosyncMatchMode.Binary);
+        var authSpec = YuyueCoreMethods.KosyncBuildAuthRequest(cfg);
+        using var authReq = KosyncService.BuildRequest(authSpec);
+        Assert.Equal(HttpMethod.Get, authReq.Method);
+        Assert.Equal("https://orbit.example.com/api/v1/koreader/users/auth", authReq.RequestUri!.ToString());
+        Assert.Equal("application/vnd.koreader.v1+json", authReq.Headers.GetValues("Accept").Single());
+        Assert.Equal("alice", authReq.Headers.GetValues("x-auth-user").Single());
+        Assert.Equal("5ebe2294ecd0e0f08eab7690d2a6ee69", authReq.Headers.GetValues("x-auth-key").Single());
+
+        Assert.Equal(KosyncErrorKind.Unauthorized, YuyueCoreMethods.KosyncClassifyHttpError(401, ""));
+        Assert.Equal(KosyncErrorKind.PreconditionFailed, YuyueCoreMethods.KosyncClassifyHttpError(412, ""));
+        Assert.Equal(KosyncErrorKind.RateLimited, YuyueCoreMethods.KosyncClassifyHttpError(429, ""));
+
+        string tmpDir = Path.Combine(Path.GetTempPath(), $"yuyue-kosync-win-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmpDir);
+        try
+        {
+            string txtPath = Path.Combine(tmpDir, "orbit.txt");
+            File.WriteAllText(txtPath, string.Join("\n\n", Enumerable.Range(1, 30).Select(i => $"第{i}段测试内容，用于验证 Windows KOReader 进度同步。")));
+            using var coreA = YuyueCore.Open(Path.Combine(tmpDir, "libA"), "Windows PC", "windows");
+            using var coreB = YuyueCore.Open(Path.Combine(tmpDir, "libB"), "Kobo", "windows");
+            var bookA = coreA.ImportBook(txtPath);
+            var bookB = coreB.ImportBook(txtPath);
+            coreA.SaveProgress(bookA.Id, new Position(0u, 18u));
+
+            var payload = coreA.KosyncPreparePush(bookA.Id, KosyncMatchMode.Binary, "Windows PC", false);
+            Assert.NotNull(payload);
+            var putSpec = YuyueCoreMethods.KosyncBuildPutRequest(cfg, payload!);
+            using var putReq = KosyncService.BuildRequest(putSpec);
+            Assert.Equal(HttpMethod.Put, putReq.Method);
+            Assert.NotNull(putReq.Content);
+            Assert.Equal("application/json", putReq.Content!.Headers.ContentType?.MediaType);
+
+            long futureSec = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + 120;
+            string remoteJson = $"{{\"document\":\"{payload!.Document}\",\"percentage\":{payload.Percentage.ToString(System.Globalization.CultureInfo.InvariantCulture)},\"progress\":\"{payload.Progress}\",\"device\":\"BookOrbit\",\"device_id\":\"bookorbit-web\",\"timestamp\":{futureSec}}}";
+            var parsed = YuyueCoreMethods.KosyncParseProgressResponse(remoteJson);
+            Assert.NotNull(parsed);
+            var outcome = coreB.KosyncApplyPull(bookB.Id, parsed!);
+            Assert.Equal(KosyncPullStatus.Applied, outcome.Status);
+            var latestB = coreB.LatestProgress(bookB.Id);
+            Assert.NotNull(latestB);
+            Assert.False(latestB!.ThisDevice);
+            Assert.Equal("BookOrbit", latestB.DeviceName);
+        }
+        finally
+        {
+            try { Directory.Delete(tmpDir, recursive: true); } catch { }
+        }
     }
 
     [Fact]

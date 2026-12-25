@@ -8669,6 +8669,48 @@
         }
       }
     },
+    "BookOrbit KOReader 密码" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "BookOrbit KOReader password"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "BookOrbit KOReader 密碼"
+          }
+        }
+      }
+    },
+    "BookOrbit KOReader 用户名" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "BookOrbit KOReader username"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "BookOrbit KOReader 用戶名"
+          }
+        }
+      }
+    },
+    "BookOrbit、KOReader、Komga…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "BookOrbit, KOReader, Komga…"
+          }
+        }
+      }
+    },
     "B站开源 Index-Translate 免费公网接口，免 Key 开箱即用；默认 Index-Translate-35B-A3B，也可改填 Index-Translate-9B / Index-Translate-2B。" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -9774,6 +9816,54 @@
         }
       }
     },
+    "KOReader 进度同步" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "KOReader Progress Sync"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "KOReader 進度同步"
+          }
+        }
+      }
+    },
+    "KOReader 进度同步（KOSync）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "KOReader Progress Sync (KOSync)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "KOReader 進度同步（KOSync）"
+          }
+        }
+      }
+    },
+    "KOSync v1 · 已启用" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "KOSync v1 · Enabled"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "KOSync v1 · 已啟用"
+          }
+        }
+      }
+    },
     "Key 不对，去设置 · 书伴里重新填" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -10092,6 +10182,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Kokoro-82M v1.1 跨平台統一離線合成，下載一次即可在離線環境下自然朗讀中英文書籍。"
+          }
+        }
+      }
+    },
+    "Komga API 密钥" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Komga API Key"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Komga API 金鑰"
           }
         }
       }
@@ -17210,6 +17316,54 @@
         }
       }
     },
+    "与 BookOrbit、KOReader、Komga 双向同步阅读进度，可与上方网盘同步同时开启" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Two-way reading progress sync with BookOrbit, KOReader, and Komga; works alongside cloud sync above"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "與 BookOrbit、KOReader、Komga 雙向同步閱讀進度，可與上方雲端硬碟同步同時開啟"
+          }
+        }
+      }
+    },
+    "与 BookOrbit、KOReader、Komga 等双向同步阅读进度，可与网盘同步同时使用" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Two-way reading progress sync with BookOrbit, KOReader, and Komga; works alongside cloud sync"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "與 BookOrbit、KOReader、Komga 等雙向同步閱讀進度，可與雲端硬碟同步同時使用"
+          }
+        }
+      }
+    },
+    "与 BookOrbit、KOReader、Komga、BookLore 双向同步阅读进度" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Two-way reading progress sync with BookOrbit, KOReader, Komga, and BookLore"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "與 BookOrbit、KOReader、Komga、BookLore 雙向同步閱讀進度"
+          }
+        }
+      }
+    },
     "与书架上的同名电子书对齐，替换为出版级无错字正文并同步进度" : {
       "localizations" : {
         "en" : {
@@ -20503,6 +20657,22 @@
         }
       }
     },
+    "书籍匹配" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Book Matching"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "書籍匹配"
+          }
+        }
+      }
+    },
     "书籍和笔记中未找到相关内容，按 Ctrl+↵ 可向书伴提问" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -22035,6 +22205,22 @@
         }
       }
     },
+    "仅当 KOReader 按文件名匹配时" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only if KOReader matches by filename"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "僅當 KOReader 按文件名匹配時"
+          }
+        }
+      }
+    },
     "仅手动" : {
       "localizations" : {
         "en" : {
@@ -22825,6 +23011,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "從 Mac 拿做好的片段 %1$lld / %2$lld"
+          }
+        }
+      }
+    },
+    "从 OPDS 书库「%@」填入" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fill from OPDS library \"%@\""
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "從 OPDS 書庫「%@」填入"
+          }
+        }
+      }
+    },
+    "从 OPDS「%@」填入" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fill from OPDS \"%@\""
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "從 OPDS「%@」填入"
           }
         }
       }
@@ -24783,6 +25001,22 @@
         }
       }
     },
+    "使用 KOReader 进度同步账号（官方 sync.koreader.rocks 或自建服务），与 Kindle / Kobo / 墨水屏互通进度。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign in with a KOReader sync account (sync.koreader.rocks or self-hosted) to sync progress with Kindle, Kobo, and e-ink devices."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用 KOReader 進度同步帳號（官方 sync.koreader.rocks 或自建服務），與 Kindle / Kobo / 墨水屏互通進度。"
+          }
+        }
+      }
+    },
     "使用 iCloud 云盘中的文件夹" : {
       "localizations" : {
         "en" : {
@@ -25297,6 +25531,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "儲存並重唸"
+          }
+        }
+      }
+    },
+    "保存并重新验证" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Save & Re-verify"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存並重新驗證"
           }
         }
       }
@@ -26453,6 +26703,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "停止轉寫本章"
+          }
+        }
+      }
+    },
+    "停用进度同步" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Disable Progress Sync"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停用進度同步"
           }
         }
       }
@@ -35692,6 +35958,22 @@
         }
       }
     },
+    "匹配方式" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Matching Method"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "匹配方式"
+          }
+        }
+      }
+    },
     "区分播客主持人与嘉宾" : {
       "localizations" : {
         "en" : {
@@ -40301,6 +40583,22 @@
         }
       }
     },
+    "可留空（Komga 仅校验 API 密钥）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Optional (Komga checks API key only)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "可留空（Komga 僅校驗 API 金鑰）"
+          }
+        }
+      }
+    },
     "可直接点击左侧任意句子跳播，或拖动底部胶囊里的进度条定位。" : {
       "localizations" : {
         "en" : {
@@ -41422,6 +41720,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "同步方式"
+          }
+        }
+      }
+    },
+    "同步服务器内部错误（HTTP %lld），请稍后重试" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sync server internal error (HTTP %lld); try again later"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同步伺服器內部錯誤（HTTP %lld），請稍後重試"
+          }
+        }
+      }
+    },
+    "同步服务器返回错误（HTTP %lld）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sync server returned an error (HTTP %lld)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同步伺服器返回錯誤（HTTP %lld）"
           }
         }
       }
@@ -44004,6 +44334,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在 Azure 入口網站建立「語音」資源，複製金鑰和區域（如 eastasia），含免費額度。"
+          }
+        }
+      }
+    },
+    "在 BookOrbit 设置 → KOReader 创建同步凭据，地址填到 /api/v1/koreader；已用 OPDS 导入的书会自动按文件内容匹配。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Create KOReader sync credentials in BookOrbit Settings → KOReader and enter the /api/v1/koreader URL; books imported via OPDS match automatically by file hash."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 BookOrbit 設定 → KOReader 創建同步憑據，地址填到 /api/v1/koreader；已用 OPDS 匯入的書會自動按文件內容匹配。"
           }
         }
       }
@@ -48444,6 +48790,22 @@
         }
       }
     },
+    "外部进度同步" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "External Progress Sync"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "外部進度同步"
+          }
+        }
+      }
+    },
     "多" : {
       "localizations" : {
         "en" : {
@@ -51030,6 +51392,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "密碼"
+          }
+        }
+      }
+    },
+    "密码仅保存在本机钥匙串中。仅同步阅读进度，打开书籍或经 OPDS 导入后自动拉取最新进度；远端较新时会先弹出「跳转/留在这里」确认，不会静默覆盖。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Password is stored only in this device's Keychain. Syncs reading progress only and pulls on book open or OPDS import; newer remote progress prompts before jumping rather than silently overwriting."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "密碼僅保存在本機鑰匙串中。僅同步閱讀進度，打開書籍或經 OPDS 匯入後自動拉取最新進度；遠端較新時會先彈出「跳轉/留在這裡」確認，不會靜默覆蓋。"
           }
         }
       }
@@ -56618,6 +56996,22 @@
         }
       }
     },
+    "已启用" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enabled"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已啟用"
+          }
+        }
+      }
+    },
     "已在书库中" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -60681,6 +61075,22 @@
         }
       }
     },
+    "已连接并开始同步阅读进度" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connected and syncing reading progress"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已連接並開始同步閱讀進度"
+          }
+        }
+      }
+    },
     "已连接服务器，但未找到该文件夹" : {
       "localizations" : {
         "en" : {
@@ -61389,6 +61799,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "常見 WebDAV 位址範例"
+          }
+        }
+      }
+    },
+    "常见服务" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Common Services"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "常見服務"
           }
         }
       }
@@ -72818,6 +73244,22 @@
         }
       }
     },
+    "推荐 · 兼容 BookOrbit / Komga" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recommended · BookOrbit / Komga compatible"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "推薦 · 兼容 BookOrbit / Komga"
+          }
+        }
+      }
+    },
     "推荐下载「语阅离线语音（Kokoro）」断网畅听，或直接使用免 Key 的「在线自然语音」。系统自带语音机械感较重（不推荐），仅作断网兜底。" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -75118,6 +75560,22 @@
         }
       }
     },
+    "支持任意兼容 KOReader Sync API v1 的服务端（BookLore、Calibre-Web、自建 kosync 等，支持局域网 http://）。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Works with any KOReader Sync API v1 server (BookLore, Calibre-Web, self-hosted kosync, including LAN http://)."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "支援任意兼容 KOReader Sync API v1 的服務端（BookLore、Calibre-Web、自建 kosync 等，支援區域網路 http://）。"
+          }
+        }
+      }
+    },
     "支持任意标准 WebDAV 服务（Alist、InfiniCLOUD 等）。" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -77303,6 +77761,38 @@
         }
       }
     },
+    "文件内容" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "File Hash"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "文件內容"
+          }
+        }
+      }
+    },
+    "文件内容指纹" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "File Hash (Partial MD5)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "文件內容指紋"
+          }
+        }
+      }
+    },
     "文件可能坏了，或者是不支持的格式。" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -77332,6 +77822,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "檔案可能已被移動或刪除，請從書架移除後重新匯入。"
+          }
+        }
+      }
+    },
+    "文件名" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Filename"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "文件名"
           }
         }
       }
@@ -79303,6 +79809,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "無法連線 %@，請確認語音服務已啟動"
+          }
+        }
+      }
+    },
+    "无法连接同步服务器，请检查地址与网络" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unable to reach sync server; check the URL and network"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法連接同步伺服器，請檢查地址與網路"
           }
         }
       }
@@ -83860,6 +84382,22 @@
         }
       }
     },
+    "服务器地址格式有误" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invalid server URL"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "伺服器地址格式有誤"
+          }
+        }
+      }
+    },
     "服务器拒绝写入（HTTP 405），检查目录路径与 WebDAV 写入权限" : {
       "localizations" : {
         "en" : {
@@ -84114,6 +84652,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "服務未啟動"
+          }
+        }
+      }
+    },
+    "服务端拒绝了同步协议版本（HTTP 412）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Server rejected sync protocol version (HTTP 412)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "服務端拒絕了同步協議版本（HTTP 412）"
           }
         }
       }
@@ -85416,6 +85970,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "未找到可用聲音"
+          }
+        }
+      }
+    },
+    "未找到同步接口，请检查地址路径（如 /api/v1/koreader 或 /koreader）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sync endpoint not found; check the URL path (e.g. /api/v1/koreader or /koreader)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未找到同步接口，請檢查地址路徑（如 /api/v1/koreader 或 /koreader）"
           }
         }
       }
@@ -92241,6 +92811,38 @@
         }
       }
     },
+    "正在同步进度…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Syncing progress…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在同步進度…"
+          }
+        }
+      }
+    },
+    "正在同步阅读进度…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Syncing reading progress…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在同步閱讀進度…"
+          }
+        }
+      }
+    },
     "正在后台伴听" : {
       "localizations" : {
         "en" : {
@@ -94293,6 +94895,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在重新連線 %@…"
+          }
+        }
+      }
+    },
+    "正在验证…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verifying…"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在驗證…"
           }
         }
       }
@@ -102300,6 +102918,22 @@
         }
       }
     },
+    "独立同步阅读进度 · 不影响上方网盘同步" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Independent reading progress sync · Does not affect cloud sync above"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "獨立同步閱讀進度 · 不影響上方雲端硬碟同步"
+          }
+        }
+      }
+    },
     "独立圆钮停靠底栏侧边，单手直达" : {
       "localizations" : {
         "en" : {
@@ -103862,6 +104496,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "使用者名稱"
+          }
+        }
+      }
+    },
+    "用户名或密码（API 密钥）有误（HTTP 401）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Incorrect username or password / API key (HTTP 401)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用戶名或密碼（API 金鑰）有誤（HTTP 401）"
           }
         }
       }
@@ -108203,6 +108853,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "立即同步"
+          }
+        }
+      }
+    },
+    "立即同步进度" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sync Progress Now"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "立即同步進度"
           }
         }
       }
@@ -120396,6 +121062,22 @@
         }
       }
     },
+    "设备名" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Device Name"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "裝置名"
+          }
+        }
+      }
+    },
     "设备存储空间不足" : {
       "localizations" : {
         "en" : {
@@ -122064,6 +122746,22 @@
         }
       }
     },
+    "该账号未开启 KOReader 进度同步权限（HTTP 403）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "KOReader progress sync is not enabled for this account (HTTP 403)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "該帳號未開啟 KOReader 進度同步權限（HTTP 403）"
+          }
+        }
+      }
+    },
     "详情" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -123156,6 +123854,22 @@
         }
       }
     },
+    "请为 Komga 账号开启 KOREADER_SYNC 权限并生成 API 密钥，填入「用户名」，密码可留空。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enable KOREADER_SYNC for your Komga user, generate an API key, enter it as Username, and leave Password blank."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請為 Komga 帳號開啟 KOREADER_SYNC 權限並生成 API 金鑰，填入「用戶名」，密碼可留空。"
+          }
+        }
+      }
+    },
     "请为这组 AccessKey 授予目标存储桶的 ListBucket、GetObject、PutObject、DeleteObject 权限。" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -123921,6 +124635,22 @@
         }
       }
     },
+    "请填写地址和用户名" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter URL and username"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請填寫地址和用戶名"
+          }
+        }
+      }
+    },
     "请填写翻译引擎名称" : {
       "localizations" : {
         "en" : {
@@ -124270,6 +125000,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "請求過於頻繁，請稍後再試"
+          }
+        }
+      }
+    },
+    "请求过于频繁，请稍后再试（HTTP 429）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Too many requests; try again later (HTTP 429)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請求過於頻繁，請稍後再試（HTTP 429）"
           }
         }
       }
@@ -134191,6 +134937,22 @@
         }
       }
     },
+    "连接同步服务器超时" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connection to sync server timed out"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "連接同步伺服器超時"
+          }
+        }
+      }
+    },
     "连接失败" : {
       "localizations" : {
         "en" : {
@@ -142774,6 +143536,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "驗證憑證連接中斷"
+          }
+        }
+      }
+    },
+    "验证并启用" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verify & Enable"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "驗證並啟用"
           }
         }
       }

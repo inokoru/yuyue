@@ -158,6 +158,9 @@ class RemoteSources {
             }
             got = got + (k to imported.id)
             Prefs.set(GOT_BOOKS, got.entries.joinToString("\n") { "${it.key}\t${it.value}" })
+            if (s.kind == RemoteSource.Kind.OPDS) {
+                library.kosync.pullBook(imported.id)
+            }
         } finally {
             downloading.remove(k)
         }

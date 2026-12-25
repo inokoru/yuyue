@@ -64,6 +64,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
         // Attach paired human audiobook if configured (locally aligned or synced via Core.Listening)
         RefreshPairedRecording(pushOverlays: false);
         _library.Sync.LibraryChanged += OnSyncLibraryChanged;
+        _library.Kosync.ProgressChanged += OnKosyncProgressChanged;
         _library.AudiobookWork.StatusChanged += OnAudiobookWorkStatusChanged;
         _library.AudiobookWork.TimingsChanged += OnAudiobookTimingsChanged;
     }
@@ -74,6 +75,19 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
         DispatcherQueue.TryEnqueue(() =>
         {
             if (!_disposed) RefreshPairedRecording(pushOverlays: true);
+        });
+    }
+
+    private void OnKosyncProgressChanged()
+    {
+        if (_disposed) return;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_disposed) return;
+            bool dark = CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
+            var p = ThemeHelper.Palette(dark);
+            var tc = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
+            CheckElsewhereProgress(p, tc);
         });
     }
 
@@ -2494,6 +2508,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
         try
         {
             _library.Sync.LibraryChanged -= OnSyncLibraryChanged;
+            _library.Kosync.ProgressChanged -= OnKosyncProgressChanged;
             _library.AudiobookWork.StatusChanged -= OnAudiobookWorkStatusChanged;
             _library.AudiobookWork.TimingsChanged -= OnAudiobookTimingsChanged;
         }

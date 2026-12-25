@@ -78,6 +78,9 @@ fn run(args: &[String]) -> Result<(), String> {
     if args.first().map(String::as_str) == Some("s3-tool") {
         return s3_tool_stdin();
     }
+    if args.first().map(String::as_str) == Some("kosync-tool") {
+        return kosync_tool_stdin();
+    }
     let native = args.iter().any(|a| a == "--native");
     let flag_value = |flag: &str| -> Result<Option<String>, String> {
         args.iter()
@@ -797,6 +800,145 @@ fn s3_tool_stdin() -> Result<(), String> {
             serde_json::json!({ "sha256": yuyue_core::s3_sha256_file_hex(path).map_err(err)? })
         }
         other => return Err(format!("unknown s3-tool op: {other}")),
+    };
+    serde_json::to_writer(std::io::stdout(), &out).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Exposes `yuyue-core::kosync` operations on stdin/stdout JSON for Layer 5 KOSync E2E tests.
+fn kosync_tool_stdin() -> Result<(), String> {
+    let raw = std::io::read_to_string(std::io::stdin()).map_err(|e| e.to_string())?;
+    let v: serde_json::Value = serde_json::from_str(&raw).map_err(|e| format!("kosync-tool expects JSON: {e}"))?;
+    let parse_mode = |s: &str| match s {
+        "filename" => yuyue_core::KosyncMatchMode::Filename,
+        _ => yuyue_core::KosyncMatchMode::Binary,
+    };
+    let parse_cfg = |c: &serde_json::Value| -> yuyue_core::KosyncConfig {
+        yuyue_core::KosyncConfig {
+            server_url: c.get("server_url").and_then(|x| x.as_str()).unwrap_or("").into(),
+            username: c.get("username").and_then(|x| x.as_str()).unwrap_or("").into(),
+            password: c.get("password").and_then(|x| x.as_str()).unwrap_or("").into(),
+            device_name: c.get("device_name").and_then(|x| x.as_str()).unwrap_or("Yuyue CLI").into(),
+            match_mode: parse_mode(c.get("match_mode").and_then(|x| x.as_str()).unwrap_or("binary")),
+        }
+    };
+    let req_json = |r: yuyue_core::KosyncRequest| -> serde_json::Value {
+        let headers: serde_json::Map<String, serde_json::Value> = r
+            .headers
+            .into_iter()
+            .map(|h| (h.name, serde_json::Value::String(h.value)))
+            .collect();
+        serde_json::json!({ "method": r.method, "url": r.url, "headers": headers, "body": r.body })
+    };
+    let open_lib = || -> Result<Arc<YuyueCore>, String> {
+        let lib = v.get("library").and_then(|x| x.as_str()).ok_or("missing library")?;
+        let dev = v.get("device_name").and_then(|x| x.as_str()).unwrap_or("Yuyue CLI");
+        let plat = v.get("platform").and_then(|x| x.as_str()).unwrap_or("cli");
+        YuyueCore::open(lib.into(), dev.into(), plat.into()).map_err(err)
+    };
+    let out = match v.get("op").and_then(|x| x.as_str()).unwrap_or("") {
+        "auth_request" => req_json(yuyue_core::kosync_build_auth_request(parse_cfg(&v["config"])).map_err(err)?),
+        "get_request" => {
+            let doc = v.get("document").and_then(|x| x.as_str()).unwrap_or("").into();
+            req_json(yuyue_core::kosync_build_get_request(parse_cfg(&v["config"]), doc).map_err(err)?)
+        }
+        "put_request" => {
+            let p = &v["payload"];
+            let payload = yuyue_core::KosyncPushPayload {
+                book_id: p.get("book_id").and_then(|x| x.as_str()).unwrap_or("").into(),
+                document: p.get("document").and_then(|x| x.as_str()).unwrap_or("").into(),
+                percentage: p.get("percentage").and_then(|x| x.as_f64()).unwrap_or(0.0),
+                progress: p.get("progress").and_then(|x| x.as_str()).unwrap_or("").into(),
+                device: p.get("device").and_then(|x| x.as_str()).unwrap_or("").into(),
+                device_id: p.get("device_id").and_then(|x| x.as_str()).unwrap_or("").into(),
+                section: p.get("section").and_then(|x| x.as_u64()).unwrap_or(0) as u32,
+                sentence: p.get("sentence").and_then(|x| x.as_u64()).unwrap_or(0) as u32,
+                position_at: p.get("position_at").and_then(|x| x.as_i64()).unwrap_or(0),
+            };
+            req_json(yuyue_core::kosync_build_put_request(parse_cfg(&v["config"]), payload).map_err(err)?)
+        }
+        "book_hash" => {
+            let core = open_lib()?;
+            let book_id = v.get("book_id").and_then(|x| x.as_str()).unwrap_or("").into();
+            let mode = parse_mode(v.get("match_mode").and_then(|x| x.as_str()).unwrap_or("binary"));
+            let hash = core.kosync_book_hash(book_id, mode).map_err(err)?;
+            serde_json::json!({ "document": hash })
+        }
+        "prepare_push" => {
+            let core = open_lib()?;
+            let book_id = v.get("book_id").and_then(|x| x.as_str()).unwrap_or("").into();
+            let mode = parse_mode(v.get("match_mode").and_then(|x| x.as_str()).unwrap_or("binary"));
+            let dev = v.get("device_name").and_then(|x| x.as_str()).unwrap_or("Yuyue CLI").into();
+            let force = v.get("force").and_then(|x| x.as_bool()).unwrap_or(false);
+            let payload = core.kosync_prepare_push(book_id, mode, dev, force).map_err(err)?;
+            serde_json::json!({
+                "payload": payload.map(|p| serde_json::json!({
+                    "book_id": p.book_id,
+                    "document": p.document,
+                    "percentage": p.percentage,
+                    "progress": p.progress,
+                    "device": p.device,
+                    "device_id": p.device_id,
+                    "section": p.section,
+                    "sentence": p.sentence,
+                    "position_at": p.position_at,
+                }))
+            })
+        }
+        "mark_pushed" => {
+            let core = open_lib()?;
+            let book_id = v.get("book_id").and_then(|x| x.as_str()).unwrap_or("").into();
+            let document = v.get("document").and_then(|x| x.as_str()).unwrap_or("").into();
+            let section = v.get("section").and_then(|x| x.as_u64()).unwrap_or(0) as u32;
+            let sentence = v.get("sentence").and_then(|x| x.as_u64()).unwrap_or(0) as u32;
+            let ts = v.get("server_timestamp").and_then(|x| x.as_i64()).unwrap_or(0);
+            core.kosync_mark_pushed(book_id, document, section, sentence, ts).map_err(err)?;
+            serde_json::json!({ "ok": true })
+        }
+        "apply_pull" => {
+            let core = open_lib()?;
+            let book_id = v.get("book_id").and_then(|x| x.as_str()).unwrap_or("").into();
+            let body = v.get("body").and_then(|x| x.as_str()).unwrap_or("").to_string();
+            let Some(remote) = yuyue_core::kosync_parse_progress_response(body).map_err(err)? else {
+                return serde_json::to_writer(std::io::stdout(), &serde_json::json!({ "status": "empty" }))
+                    .map_err(|e| e.to_string());
+            };
+            let outcome = core.kosync_apply_pull(book_id, remote).map_err(err)?;
+            let status = match outcome.status {
+                yuyue_core::KosyncPullStatus::Applied => "applied",
+                yuyue_core::KosyncPullStatus::Unchanged => "unchanged",
+                yuyue_core::KosyncPullStatus::IgnoredSelf => "ignored_self",
+            };
+            serde_json::json!({
+                "status": status,
+                "section": outcome.section,
+                "sentence": outcome.sentence,
+                "fraction": outcome.fraction,
+                "device_name": outcome.device_name,
+                "timestamp": outcome.timestamp,
+            })
+        }
+        "latest_progress" => {
+            let core = open_lib()?;
+            let book_id = v.get("book_id").and_then(|x| x.as_str()).unwrap_or("").into();
+            let p = core.latest_progress(book_id).map_err(err)?;
+            serde_json::json!({
+                "progress": p.map(|p| serde_json::json!({
+                    "section": p.position.section,
+                    "sentence": p.position.sentence,
+                    "fraction": p.fraction,
+                    "device": p.device,
+                    "device_name": p.device_name,
+                    "this_device": p.this_device,
+                    "at": p.at,
+                }))
+            })
+        }
+        "infer_opds" => {
+            let opds_url = v.get("opds_url").and_then(|x| x.as_str()).unwrap_or("").into();
+            serde_json::json!({ "server_url": yuyue_core::kosync_infer_server_from_opds(opds_url) })
+        }
+        other => return Err(format!("unknown kosync-tool op: {other}")),
     };
     serde_json::to_writer(std::io::stdout(), &out).map_err(|e| e.to_string())?;
     Ok(())

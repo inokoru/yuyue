@@ -264,6 +264,14 @@ public sealed class DevicePrefs
     public List<string> SyncPreviousLeftOut { get; set; } = [];
     public Dictionary<string, string> SyncSeenTags { get; set; } = new();
 
+    // 外部进度同步 · KOReader Progress Sync (KOSync API v1)
+    public bool KosyncEnabled { get; set; } = false;
+    public string KosyncServerUrl { get; set; } = "";
+    public string KosyncUsername { get; set; } = "";
+    public string KosyncDeviceName { get; set; } = "";
+    public string KosyncMatchMode { get; set; } = "binary"; // binary | filename
+    public long? KosyncLastSyncedUnixMs { get; set; }
+
     // AI 书伴配置（支持多服务商独立存储 Key / Model / URL）
     public string AiProvider { get; set; } = "deepseek";
     public string AiBaseUrl { get; set; } = "https://api.deepseek.com/v1";
@@ -615,6 +623,7 @@ public sealed class LibraryService : IDisposable
     public DevicePrefs Prefs { get; }
     public SecretStore Secrets { get; }
     public SyncService Sync { get; }
+    public KosyncService Kosync { get; }
     public CompanionUsageLedger Usage { get; }
     public CompanionClient Companion { get; }
     public BuiltInEcdict Ecdict { get; }
@@ -688,6 +697,7 @@ public sealed class LibraryService : IDisposable
         CloudVoices = new CloudVoiceService(this);
         Fonts = new FontShelfService(Core.FontsDir());
         Sync = new SyncService(this);
+        Kosync = new KosyncService(this);
         Companion = new CompanionClient(this);
         Podcasts = new PodcastService(this);
         WatchedFolder = new WatchedFolderService(this);

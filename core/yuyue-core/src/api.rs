@@ -715,7 +715,7 @@ impl YuyueCore {
                 }
             })?;
 
-            // Latest progress per book ordered by HLC stamp (exact match to `all_progress().next()`).
+            // Latest progress per book ordered by effective timestamp/HLC stamp (exact match to `all_progress().next()`).
             let mut latest_progress: HashMap<String, (String, Progress)> = HashMap::new();
             store.visit_prefix_rows("progress/", |entity, field, p, hlc| {
                 if field != "position" {
@@ -724,8 +724,16 @@ impl YuyueCore {
                 let Some((book_id, device)) = entity.strip_prefix("progress/").and_then(|r| r.split_once('/')) else {
                     return;
                 };
-                let replace = latest_progress.get(book_id).is_none_or(|(best_hlc, _)| hlc > best_hlc.as_str());
+                let at = p["at"].as_i64().unwrap_or(0);
+                let sort_key = progress_sort_key(device, hlc, at);
+                let replace = latest_progress
+                    .get(book_id)
+                    .is_none_or(|(best_key, _)| sort_key.as_str() > best_key.as_str());
                 if replace {
+                    let device_name = device_names
+                        .get(device)
+                        .cloned()
+                        .or_else(|| p["deviceName"].as_str().filter(|s| !s.is_empty()).map(str::to_string));
                     let prog = Progress {
                         position: Position {
                             section: p["section"].as_u64().unwrap_or(0) as u32,
@@ -733,11 +741,11 @@ impl YuyueCore {
                         },
                         fraction: p["fraction"].as_f64().unwrap_or(0.0),
                         device: device.to_string(),
-                        device_name: device_names.get(device).cloned(),
+                        device_name,
                         this_device: device == me.as_str(),
-                        at: p["at"].as_i64().unwrap_or(0),
+                        at,
                     };
-                    latest_progress.insert(book_id.to_string(), (hlc.to_string(), prog));
+                    latest_progress.insert(book_id.to_string(), (sort_key, prog));
                 }
             })?;
 
@@ -1833,7 +1841,7 @@ impl YuyueCore {
     }
 
     /// Every device's position in a book, most recent first.
-    fn all_progress(&self, book_id: &str) -> Result<Vec<Progress>> {
+    pub(crate) fn all_progress(&self, book_id: &str) -> Result<Vec<Progress>> {
         let store = self.read_store()?;
         self.all_progress_with(&store, book_id)
     }
@@ -1858,9 +1866,15 @@ impl YuyueCore {
                         .and_then(|v| v.as_str().map(str::to_string))
                         .unwrap_or_default()
                 });
-            let device_name = if device_name.is_empty() { None } else { Some(device_name.clone()) };
+            let device_name = if !device_name.is_empty() {
+                Some(device_name.clone())
+            } else {
+                p["deviceName"].as_str().filter(|s| !s.is_empty()).map(str::to_string)
+            };
+            let at = p["at"].as_i64().unwrap_or(0);
+            let sort_key = progress_sort_key(device, stamp, at);
             out.push((
-                stamp.to_string(),
+                sort_key,
                 Progress {
                     position: Position {
                         section: p["section"].as_u64().unwrap_or(0) as u32,
@@ -1870,7 +1884,7 @@ impl YuyueCore {
                     device: device.to_string(),
                     device_name,
                     this_device: device == me,
-                    at: p["at"].as_i64().unwrap_or(0),
+                    at,
                 },
             ));
         })?;
@@ -2063,6 +2077,18 @@ fn section_kind(kind: Kind) -> SectionKind {
 fn in_order(m: &Manifest, i: usize, speech: bool) -> bool {
     let s = &m.sections[i];
     s.linear && (!speech || (s.kind == Kind::Text && s.spoken_sentence_count() > 0))
+}
+
+/// Orders progress entries across devices. Native Yuyue devices use their HLC stamp directly;
+/// external KOSync progress entries (`kosync:*`) are pulled lazily, so we order them by their
+/// remote reading timestamp formatted in the same fixed-width hex domain as an HLC.
+pub(crate) fn progress_sort_key(device: &str, hlc: &str, at_ms: i64) -> String {
+    if device.starts_with(crate::kosync::KOSYNC_DEVICE_PREFIX) {
+        let clamped = (at_ms.max(0) as u64).min((1u64 << 52) - 1);
+        format!("{clamped:013x}.0000.{device}")
+    } else {
+        hlc.to_string()
+    }
 }
 
 /// How far through the main text a position is: the text sections before it, plus the share

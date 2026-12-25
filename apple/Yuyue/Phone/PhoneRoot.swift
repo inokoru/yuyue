@@ -179,12 +179,14 @@ struct PhoneRoot: View {
                 PaperAppearance.shared.syncFromRoot(scheme: scheme, mode: mode)
                 Task { await library.watched.scan(into: library) }
                 library.sync.onForeground()
+                library.kosync.onForeground()
             } else if now == .background {
                 CohereListener.setBackgroundSuspended(true)
                 library.podcastHub.cancelTranscription()
                 library.audiobooks.cancelBackgroundTranscription()
                 library.flushOpenReadingProgress()
                 library.sync.pushIfDirtyInBackground()
+                library.kosync.pushIfDirty()
             }
         }
         .onChange(of: scheme, initial: true) { _, now in

@@ -438,6 +438,10 @@ public sealed class RemoteLibraryService
                 _library.Analytics.TrackBookImported(imported.Format.ToString(), src.Kind, dest);
                 _library.Prefs.RemoteAcquiredBooks[item.Url] = imported.Id;
                 _library.SavePrefs();
+                if (string.Equals(src.Kind, "opds", StringComparison.OrdinalIgnoreCase))
+                {
+                    _library.Kosync.PullBookAsync(imported.Id);
+                }
                 return imported;
         }
         finally

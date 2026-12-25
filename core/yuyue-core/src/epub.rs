@@ -1241,6 +1241,43 @@ pub fn detect_vertical(path: &Path) -> bool {
     Archive::open(path).map(|mut a| check(&mut a)).unwrap_or(false)
 }
 
+/// Returns the resolved archive paths of all `<spine>` items in exact OPF reading order
+/// (matching KOReader/CREngine's 1-based `DocFragment[N]` indexing where `N = index + 1`).
+pub(crate) fn spine_document_paths(path: &Path) -> Vec<String> {
+    let read_paths = |archive: &mut Archive| -> Vec<String> {
+        let Ok(opf) = find_package(archive) else { return Vec::new() };
+        let Ok(opf_bytes) = archive.read_direct(&opf) else { return Vec::new() };
+        let Ok(package) = parse_package(&decode_markup(&opf_bytes), &opf) else { return Vec::new() };
+        package
+            .spine
+            .iter()
+            .filter_map(|(idref, _)| {
+                let item = package.manifest.get(idref)?;
+                let resolved = archive.name(&item.path).unwrap_or(&item.path);
+                Some(resolved.to_string())
+            })
+            .collect()
+    };
+    if let Some(paths) = with_cached_epub(path, |entry| read_paths(&mut entry.archive)) {
+        return paths;
+    }
+    Archive::open(path).map(|mut a| read_paths(&mut a)).unwrap_or_default()
+}
+
+/// Parses one raw EPUB spine XHTML/HTML document into an owned `dom::Element` tree (`<html>` root)
+/// preserving the original sibling structure for CREngine XPointer generation and resolution.
+pub(crate) fn read_spine_dom(path: &Path, spine_path: &str) -> Option<dom::Element> {
+    let read_dom = |archive: &mut Archive| -> Option<dom::Element> {
+        let bytes = archive.read_direct(spine_path).ok()?;
+        let text = decode_markup(&bytes);
+        Some(dom::parse_markup(&text))
+    };
+    if let Some(res) = with_cached_epub(path, |entry| read_dom(&mut entry.archive)) {
+        return res;
+    }
+    Archive::open(path).ok().and_then(|mut a| read_dom(&mut a))
+}
+
 fn detect_vertical_from_styles(sections: &[Section], inline: &[(String, String)], archive: &mut Archive) -> bool {
     let mut body_classes: HashSet<&str> = HashSet::new();
     let mut style_paths: HashSet<&str> = HashSet::new();
