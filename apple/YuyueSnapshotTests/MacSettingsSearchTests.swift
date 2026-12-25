@@ -347,12 +347,13 @@ struct MacSettingsSearchTests {
         RunLoop.main.run(until: Date().addingTimeInterval(0.02))
         let clickTargets: [(SettingsPage, CGFloat)] = [
             (.appearance, 93),
-            (.reading, 153),
-            (.foreign, 185),
-            (.listening, 217),
-            (.reading, 153),
-            (.data, 460),
-            (.reading, 153),
+            (.shortcuts, 125),
+            (.reading, 185),
+            (.foreign, 217),
+            (.listening, 249),
+            (.reading, 185),
+            (.data, 492),
+            (.reading, 185),
         ]
         for (expected, topY) in clickTargets {
             let winPt = NSPoint(x: 92, y: 640 - topY)
