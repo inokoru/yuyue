@@ -215,9 +215,13 @@ struct ReaderScreen: View {
             // The shelf shows how far each book has been read; this one has just moved on.
             library.reload()
             #if os(macOS)
-            if !AppDelegate.isTerminating { library.sync.pushIfDirty() }
+            if !AppDelegate.isTerminating {
+                library.sync.pushIfDirty()
+                library.kosync.pushBook(bookID)
+            }
             #else
             library.sync.pushIfDirty()
+            library.kosync.pushBook(bookID)
             #endif
         }
     }

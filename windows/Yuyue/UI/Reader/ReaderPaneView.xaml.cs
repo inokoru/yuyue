@@ -361,6 +361,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         UiTypography.PreserveSize(TypographyBtn);
 
         _detail = _library.GetBookDetail(bookId);
+        _library.Kosync.PullBookAsync(bookId);
         _previousOpenedAtMs = _detail.Summary.OpenedAt;
         try { _appliedScript = _library.Core.BookScript(_bookId); } catch { _appliedScript = null; }
         try { _hasDialogue = _library.Core.BookHasDialogue(_bookId); } catch { _hasDialogue = false; }
@@ -3281,7 +3282,11 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         FlushReadCoverage();
         FlushReadingTime(includePartial: true);
         SaveCurrentProgress(synchronous: true);
-        if (!App.CurrentApp.IsExitingApp) _library.Sync.PushIfDirty();
+        if (!App.CurrentApp.IsExitingApp)
+        {
+            _library.Sync.PushIfDirty();
+            _library.Kosync.PushBookAsync(_bookId);
+        }
         _disposed = true;
         ++_pageTurnToken;
         _pageTurnOverlay.Dispose();

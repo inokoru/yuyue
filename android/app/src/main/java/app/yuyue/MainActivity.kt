@@ -432,7 +432,7 @@ fun Root(library: Library) {
                                 Page.Remote -> app.yuyue.shelf.RemotePage(library) { pages.removeAt(pages.lastIndex) }
                                 Page.Watched -> app.yuyue.me.SubPage(t("自动导入文件夹"), { pages.removeAt(pages.lastIndex) }) { app.yuyue.shelf.WatchedPage(library) }
                                 Page.Feedback -> app.yuyue.me.SubPage(t("反馈"), { pages.removeAt(pages.lastIndex) }) { app.yuyue.feedback.FeedbackPage { pages.removeAt(pages.lastIndex) } }
-                                Page.Sync -> app.yuyue.me.SubPage(t("同步"), { pages.removeAt(pages.lastIndex) }) { app.yuyue.me.SyncPage(library.sync) }
+                                Page.Sync -> app.yuyue.me.SubPage(t("同步"), { pages.removeAt(pages.lastIndex) }) { app.yuyue.me.SyncPage(library) }
                                 is Page.Record -> app.yuyue.shelf.BookRecordPage(library, page.book) { pages.removeAt(pages.lastIndex) }
                             }
                         }
@@ -554,11 +554,13 @@ fun Root(library: Library) {
                 isForeground = true
                 library.scope.launch { library.watched.scan(library) }
                 library.sync.onForeground()
+                library.kosync.onForeground()
             }
             if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) app.yuyue.update.Updates.launchPendingConfirmIfAny(context)
             if (e == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
                 isForeground = false
                 library.sync.pushIfDirty()
+                library.kosync.pushIfDirty()
             }
         }
         lifecycle.addObserver(observer)

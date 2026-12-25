@@ -163,11 +163,13 @@ struct MacShelfView: View {
                 isAppActive = true
                 Task { await library.watched.scan(into: library) }
                 library.sync.onForeground()
+                library.kosync.onForeground()
             }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
                 isAppActive = false
                 library.flushOpenReadingProgress()
                 library.sync.pushIfDirty()
+                library.kosync.pushIfDirty()
             }
     }
 

@@ -107,6 +107,7 @@ final class Library {
     /// Where the library lives: the database and the books' files.
     @ObservationIgnored let dataDir: URL
     let sync: Sync
+    let kosync: KosyncSync
     /// 远程书库 filled in under 书库来源.
     let sources = RemoteSources()
     /// 监听一个文件夹.
@@ -169,6 +170,7 @@ final class Library {
         SchemeHandler.preloadAppAssets()
         CaptionEngine.shared.attach(core: core)
         sync = Sync(core: core)
+        kosync = KosyncSync(core: core)
         FontShelf.shared.attach(fontsDir: core.fontsDir())
         audiobooks = Audiobooks(core: core, dataDir: dir)
         Audiobooks.shared = audiobooks
@@ -248,8 +250,14 @@ final class Library {
             NotificationCenter.default.post(name: ClonedVoices.changed, object: nil)
             self?.reload()
             self?.refreshOpenPdfProgress()
+            NotificationCenter.default.post(name: .syncProgressChanged, object: nil)
             self?.audiobooks.reload()
             self?.podcastHub.reload(clearCache: true)
+        }
+        kosync.changed = { [weak self] in
+            self?.reload()
+            self?.refreshOpenPdfProgress()
+            NotificationCenter.default.post(name: .syncProgressChanged, object: nil)
         }
         #if DEBUG
         debugSeed()

@@ -2034,6 +2034,8 @@ public sealed partial class SettingsView
             PageBodyStack.Children.Add(partsExp);
         }
 
+        BuildKosyncSection(dark);
+
         // Connected devices list
         var devices = _library.GetDevices();
         if (devices.Count > 0)

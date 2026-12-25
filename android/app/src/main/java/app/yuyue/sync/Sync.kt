@@ -145,6 +145,11 @@ class Sync(private val context: Context, private val core: YuyueCore, private va
     /** Incremented whenever a sync applies remote changes so open readers can react immediately. */
     val revision: StateFlow<Long> = _revision.asStateFlow()
 
+    /** Notifies open readers when external progress sync (e.g. KOSync) updates a book's remote progress. */
+    fun notifyExternalProgressChanged() {
+        _revision.value += 1
+    }
+
     init {
         loadDevices()
         loadConflicts()

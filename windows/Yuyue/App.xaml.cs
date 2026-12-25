@@ -472,12 +472,17 @@ public partial class App : Application
         }
 
         if (Library.Sync.IsEnabled) _ = Library.Sync.SyncNowAsync();
+        if (Library.Kosync.IsEnabled) _ = Library.Kosync.SyncAllAsync();
+        Library.Kosync.ProgressChanged += () => NotifyShelfRefresh();
         _ = Library.Updates.CheckForUpdatesAsync(manual: false);
         _syncTimer = new DispatcherTimer { Interval = SyncService.KeepUpInterval };
         _syncTimer.Tick += (_, _) =>
         {
-            if (Library.Sync.IsEnabled && HasForegroundShellWindow())
-                Library.Sync.OnForeground();
+            if (HasForegroundShellWindow())
+            {
+                if (Library.Sync.IsEnabled) Library.Sync.OnForeground();
+                if (Library.Kosync.IsEnabled) Library.Kosync.OnForeground();
+            }
         };
         _syncTimer.Start();
 
@@ -925,6 +930,7 @@ public partial class App : Application
             Library.SystemIntegration.RefreshTrayState();
             Library.Analytics.TrackAppBackgrounded();
             Library.Sync.PushIfDirty();
+            Library.Kosync.PushIfDirty();
         };
         HookSyncLifecycle(win);
         win.Closed += (_, _) =>

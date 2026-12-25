@@ -165,7 +165,7 @@ fun MeScreen(library: Library, pop: Int = 0, isForeground: Boolean = true, onOpe
                 MePage.ToolsTranslate -> ToolsTranslatePage(library.core) { push(MePage.Companion) }
                 MePage.ToolsSearch -> ToolsSearchPage(library.core)
                 MePage.ToolsCaption -> app.yuyue.caption.CaptionSettingsPage(library)
-                MePage.Sync -> SyncPage(library.sync)
+                MePage.Sync -> SyncPage(library)
                 MePage.NoteExport -> app.yuyue.notes.NoteExportPage { open(MePage.NoteTarget, it.key) }
                 MePage.NoteTarget -> app.yuyue.notes.NoteExport.Target.entries.firstOrNull { it.key == route.arg }?.let { app.yuyue.notes.NoteTargetPage(it) }
                 MePage.VoiceSourceSettings -> VoiceSourceSettings(route.arg ?: "", back)

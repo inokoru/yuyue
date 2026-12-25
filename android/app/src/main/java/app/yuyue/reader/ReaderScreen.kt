@@ -250,8 +250,12 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
             if (model.isPlaying) {
                 model.flush(refreshShelf = true)
                 library.sync.pushIfDirty()
+                library.kosync.pushBook(bookID)
                 library.nowPlaying = model
-            } else model.close()
+            } else {
+                model.close()
+                library.kosync.pushBook(bookID)
+            }
         }
     }
     // Flush & push reading progress immediately when the screen locks or the user switches apps.
@@ -285,6 +289,7 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
                     model.pager.onHostPause()
                     model.flush(refreshShelf = true)
                     library.sync.pushIfDirty()
+                    library.kosync.pushBook(bookID)
                 }
                 else -> Unit
             }

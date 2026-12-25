@@ -97,6 +97,7 @@ enum SettingsAnchor: String, CaseIterable, Hashable, Identifiable, Sendable {
     case syncS3
     case syncGoogleDrive
     case syncContent
+    case syncKosync
 
     // 笔记导出
     case notesObsidian
@@ -149,7 +150,7 @@ enum SettingsAnchor: String, CaseIterable, Hashable, Identifiable, Sendable {
         case .companionProviders, .companionAddProvider, .companionGlobalPrompt, .companionSelectionAction,
              .companionIncludeNotes, .companionQuickPrompts, .companionUsage, .companionTierRouting, .companionDailyLimit:
             .companion
-        case .syncStatus, .syncICloud, .syncWebDAV, .syncS3, .syncGoogleDrive, .syncContent:
+        case .syncStatus, .syncICloud, .syncWebDAV, .syncS3, .syncGoogleDrive, .syncContent, .syncKosync:
             .sync
         case .notesObsidian, .notesNotion, .notesFlomo, .notesXinzhi:
             .notes
@@ -893,6 +894,14 @@ enum SettingsSearchIndex {
                 detail: String(localized: "进度和书签、笔记和生词、设置和替换规则、书文件、有声书录音"),
                 section: nil,
                 keywords: ["sync content", "bookmarks", "notes", "vocab", "replace rules", "book files", "recordings", "audiobook", "同步内容", "进度", "书签", "笔记", "生词", "替换规则", "书文件", "有声书录音"],
+                isPopular: false
+            ),
+            SettingsSearchItem(
+                anchor: .syncKosync,
+                title: String(localized: "KOReader 进度同步（KOSync）"),
+                detail: String(localized: "与 BookOrbit、KOReader、Komga、BookLore 双向同步阅读进度"),
+                section: String(localized: "外部进度同步"),
+                keywords: ["koreader", "kosync", "bookorbit", "komga", "booklore", "calibre-web", "kobo", "kindle", "progress sync", "进度同步", "外部进度同步", "墨水屏"],
                 isPopular: false
             ),
 

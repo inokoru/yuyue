@@ -8,7 +8,12 @@ import YuyueCore
 @MainActor @Observable
 final class SyncFocus {
     static let shared = SyncFocus()
-    var selected: Sync.Method?
+    var selected: Sync.Method? {
+        didSet {
+            if selected != nil { kosyncFocused = false }
+        }
+    }
+    var kosyncFocused = false
     var signingInGoogle = false
     var googleProblem: String?
 
@@ -175,6 +180,9 @@ struct SyncSettings: View {
             Label("无需注册账号，数据仅在你的设备与个人网盘之间传输", systemImage: "lock")
                 .font(.yy(size: 11)).foregroundStyle(YYColor.t3)
                 .padding(.leading, 16)
+            SettingsHeading(String(localized: "外部进度同步"))
+            kosyncCard
+                .settingsAnchor(.syncKosync, card: true)
             Spacer(minLength: 0)
         }
         .task {
@@ -351,10 +359,11 @@ struct SyncSettings: View {
 
     private func methodCard(_ m: Sync.Method, symbol: String, title: String, detail: String) -> some View {
         let on = sync.method == m
-        let focused = focus.active(for: sync) == m
+        let focused = !focus.kosyncFocused && focus.active(for: sync) == m
         let later = m == .googleDrive && GoogleAuth.clientID == nil
         return Button {
             withAnimation(YYMotion.standard) {
+                focus.kosyncFocused = false
                 focus.selected = m
             }
         } label: {
@@ -398,6 +407,77 @@ struct SyncSettings: View {
             if on { Button("停止同步") { sync.stop() } }
         }
     }
+
+    private var kosyncCard: some View {
+        let kosync = library.kosync
+        let _ = kosync.targetRevision
+        let focused = focus.kosyncFocused
+        let subtitle: String = {
+            if case .failed(let why) = kosync.state { return why }
+            if kosync.state == .syncing { return String(localized: "正在同步阅读进度…") }
+            if kosync.isOn {
+                let host = kosync.hostSummary
+                if let last = kosync.lastSynced {
+                    return "\(host) · " + Sync.ago(last)
+                }
+                return host.isEmpty ? String(localized: "已启用") : "\(host) · " + String(localized: "已启用")
+            }
+            return String(localized: "与 BookOrbit、KOReader、Komga 双向同步阅读进度，可与上方网盘同步同时开启")
+        }()
+        return HStack(spacing: 12) {
+            Button {
+                withAnimation(YYMotion.standard) {
+                    focus.kosyncFocused = true
+                }
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "arrow.left.arrow.right.circle")
+                        .font(.yy(size: 13.5, weight: .medium))
+                        .foregroundStyle(kosync.isOn ? tint.accent : YYColor.t1)
+                        .frame(width: 30, height: 30)
+                        .background(kosync.isOn ? tint.accentSoft : YYColor.inset, in: .rect(cornerRadius: 8))
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text("KOReader 进度同步（KOSync）")
+                                .font(.yy(size: 12.5, weight: .semibold)).foregroundStyle(YYColor.t1)
+                            if kosync.isOn {
+                                Image(systemName: "checkmark.circle")
+                                    .font(.yy(size: 13, weight: .semibold)).foregroundStyle(YYColor.ok)
+                            } else if focused {
+                                Text("配置中")
+                                    .font(.yy(size: 10, weight: .medium))
+                                    .foregroundStyle(YYColor.t2)
+                                    .padding(.horizontal, 6).padding(.vertical, 2)
+                                    .background(YYColor.inset, in: .capsule)
+                            }
+                        }
+                        Text(subtitle)
+                            .font(.yy(size: 10.5))
+                            .foregroundStyle({
+                                if case .failed = kosync.state { return YYColor.danger }
+                                return YYColor.t3
+                            }())
+                            .lineLimit(2)
+                    }
+                    Spacer(minLength: 4)
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            if kosync.isOn {
+                Button { kosync.syncAll(force: true) } label: {
+                    Label("立即同步", systemImage: "arrow.triangle.2.circlepath")
+                        .font(.yy(size: 11.5, weight: .semibold))
+                }
+                .buttonStyle(YYButtonStyle(kind: .raised, size: .small))
+                .disabled(kosync.state == .syncing)
+            }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 11)
+        .background(YYColor.card, in: .rect(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(focused ? tint.accent : YYColor.line, lineWidth: focused ? 1.5 : 0.5))
+        .accessibilityIdentifier("yy.settings.sync.kosync")
+    }
 }
 
 // MARK: - Right Inspector
@@ -408,22 +488,27 @@ struct SyncInspector: View {
     private var focus: SyncFocus { .shared }
 
     var body: some View {
+        let isKosync = focus.kosyncFocused
         let active = focus.active(for: library.sync)
         Group {
-            switch active {
-            case .webdav:
-                WebDAVInspector(sync: library.sync)
-            case .s3:
-                S3Inspector(sync: library.sync)
-            case .googleDrive:
-                GoogleDriveInspector(sync: library.sync)
-            case .icloud, .none:
-                ICloudInspector(library: library)
+            if isKosync {
+                KosyncInspector(library: library)
+            } else {
+                switch active {
+                case .webdav:
+                    WebDAVInspector(sync: library.sync)
+                case .s3:
+                    S3Inspector(sync: library.sync)
+                case .googleDrive:
+                    GoogleDriveInspector(sync: library.sync)
+                case .icloud, .none:
+                    ICloudInspector(library: library)
+                }
             }
         }
-        .id(active)
+        .id(isKosync ? "kosync" : active.rawValue)
         .transition(.opacity.combined(with: .offset(y: 3)))
-        .animation(YYMotion.standard, value: active)
+        .animation(YYMotion.standard, value: isKosync ? "kosync" : active.rawValue)
     }
 }
 
@@ -1312,6 +1397,250 @@ private struct S3Inspector: View {
             if result.passed {
                 sync.keep(account)
             }
+        }
+    }
+}
+
+// MARK: - KOReader Progress Sync (KOSync) Inspector
+
+private struct KosyncInspector: View {
+    let library: Library
+    @State private var preset = KosyncSync.Preset.bookorbit
+    @State private var serverURL = ""
+    @State private var username = ""
+    @State private var password = ""
+    @State private var deviceName = ""
+    @State private var matchMode: KosyncMatchMode = .binary
+    @State private var checking = false
+    @State private var problem: String?
+    @State private var connectedNote: String?
+    @State private var loaded = false
+    @AppStorage("appearance.tint") private var tintID = YYTint.byDefault.id
+
+    private var kosync: KosyncSync { library.kosync }
+    private var tint: YYTint { YYTint.resolve(tintID) }
+
+    private var opdsSuggestion: (sourceName: String, serverURL: String)? {
+        guard let suggested = KosyncSync.suggestServer(from: library.sources.all) else { return nil }
+        let cur = serverURL.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if cur == suggested.serverURL.lowercased() { return nil }
+        return suggested
+    }
+
+    private var draftAccount: KosyncSync.Account? {
+        let cleanURL = serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanURL.isEmpty, !cleanUser.isEmpty,
+              (try? kosyncNormalizeServerUrl(raw: cleanURL)) != nil else { return nil }
+        return KosyncSync.Account(
+            serverURL: cleanURL,
+            username: cleanUser,
+            password: password,
+            deviceName: deviceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? KosyncSync.defaultDeviceName()
+                : deviceName.trimmingCharacters(in: .whitespacesAndNewlines),
+            matchMode: matchMode
+        )
+    }
+
+    var body: some View {
+        let _ = kosync.targetRevision
+        VStack(alignment: .leading, spacing: 10) {
+            PanelHeader(
+                title: kosync.isOn ? "KOSync · \(kosync.hostSummary)" : String(localized: "KOReader 进度同步"),
+                detail: kosync.isOn ? String(localized: "KOSync v1 · 已启用") : String(localized: "独立同步阅读进度 · 不影响上方网盘同步")
+            ) {
+                SyncMethodTile(symbol: "arrow.left.arrow.right.circle", active: kosync.isOn, size: 30)
+            }
+
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
+                ForEach(KosyncSync.Preset.allCases) { pr in
+                    presetTile(pr)
+                }
+            }
+
+            if let suggested = opdsSuggestion {
+                PanelCard {
+                    PanelButton(tint: tint.accent) {
+                        Image(systemName: "wand.and.stars")
+                            .font(.yy(size: PanelScale.k * 12, weight: .medium))
+                            .frame(width: 16)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("从 OPDS 书库「\(suggested.sourceName)」填入")
+                                .font(.yy(size: PanelScale.k * 11.5, weight: .medium))
+                                .foregroundStyle(YYColor.t1)
+                            Text(suggested.serverURL)
+                                .font(.yy(size: PanelScale.k * 10, design: .monospaced))
+                                .foregroundStyle(YYColor.t3)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 4)
+                    } action: {
+                        serverURL = suggested.serverURL
+                        preset = KosyncSync.Preset.detect(url: suggested.serverURL)
+                        problem = nil
+                    }
+                }
+            }
+
+            PanelCard {
+                PanelField(label: String(localized: "服务器地址"), text: $serverURL, prompt: preset.urlPlaceholder, mono: true, bad: problem != nil, submit: run)
+                PanelField(label: String(localized: "用户名"), text: $username, prompt: preset.userPlaceholder, mono: true, bad: problem != nil, submit: run)
+                PanelField(label: String(localized: "密码"), text: $password, prompt: preset.passwordPlaceholder, secure: true, revealable: true, mono: true, submit: run)
+            }
+
+            PanelCard {
+                PanelField(label: String(localized: "设备名"), text: $deviceName, prompt: KosyncSync.defaultDeviceName(), submit: run)
+                PanelRow { Text("书籍匹配") } trailing: {
+                    let currentLabel = matchMode == .filename ? String(localized: "文件名") : String(localized: "文件内容指纹")
+                    YYPaperDropdown(
+                        entries: [
+                            .option(id: "binary", title: String(localized: "文件内容指纹"), detail: String(localized: "推荐 · 兼容 BookOrbit / Komga"), selected: matchMode == .binary) {
+                                matchMode = .binary
+                            },
+                            .option(id: "filename", title: String(localized: "文件名"), detail: String(localized: "仅当 KOReader 按文件名匹配时"), selected: matchMode == .filename) {
+                                matchMode = .filename
+                            },
+                        ],
+                        align: .trailing,
+                        minWidth: 210
+                    ) {
+                        YYPaperPickerLabel(title: currentLabel, compact: true)
+                    }
+                }
+            }
+
+            let canRun = draftAccount != nil && !checking
+            PanelCard {
+                PanelButton(tint: canRun ? tint.accent : YYColor.t3) {
+                    if checking {
+                        ProgressView().controlSize(.mini).frame(width: 16)
+                    } else {
+                        Image(systemName: "checkmark.shield")
+                            .font(.yy(size: PanelScale.k * 12.5, weight: .medium))
+                            .frame(width: 16)
+                    }
+                    Text(checking ? String(localized: "正在验证连接…") : (kosync.isOn ? String(localized: "保存并重新验证") : String(localized: "验证并启用")))
+                        .fontWeight(.medium)
+                    Spacer(minLength: 6)
+                    if !checking && draftAccount == nil {
+                        Text("请填写地址和用户名")
+                            .font(.yy(size: PanelScale.k * 11))
+                            .foregroundStyle(YYColor.t3)
+                    }
+                } action: {
+                    run()
+                }
+                .disabled(!canRun)
+            }
+
+            if let problem {
+                HStack(alignment: .top, spacing: 7) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.yy(size: PanelScale.k * 11))
+                    Text(problem)
+                        .font(.yy(size: PanelScale.k * 11.5))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .foregroundStyle(YYColor.danger)
+                .padding(.horizontal, 10).padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(YYColor.danger.opacity(0.1), in: .rect(cornerRadius: 8))
+            } else if let connectedNote {
+                HStack(spacing: 7) {
+                    Image(systemName: "checkmark")
+                        .font(.yy(size: PanelScale.k * 10.5, weight: .bold))
+                    Text(connectedNote)
+                        .font(.yy(size: PanelScale.k * 12, weight: .medium))
+                }
+                .foregroundStyle(YYColor.ok)
+                .padding(.horizontal, 10).padding(.vertical, 7)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(YYColor.ok.opacity(0.12), in: .rect(cornerRadius: 8))
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                PanelHint(preset.hint)
+                PanelHint(String(localized: "密码仅保存在本机钥匙串中。仅同步阅读进度，打开书籍或经 OPDS 导入后自动拉取最新进度；远端较新时会先弹出「跳转/留在这里」确认，不会静默覆盖。"))
+            }
+
+            if kosync.isOn {
+                PanelDestructive(String(localized: "停用进度同步")) {
+                    kosync.disable()
+                    connectedNote = nil
+                    problem = nil
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 14)
+        .onAppear {
+            guard !loaded else { return }
+            loaded = true
+            if let saved = kosync.account {
+                serverURL = saved.serverURL
+                username = saved.username
+                password = saved.password
+                deviceName = saved.deviceName
+                matchMode = saved.matchMode
+                preset = KosyncSync.Preset.detect(url: saved.serverURL)
+            } else {
+                deviceName = KosyncSync.defaultDeviceName()
+                if let suggested = KosyncSync.suggestServer(from: library.sources.all) {
+                    serverURL = suggested.serverURL
+                    preset = KosyncSync.Preset.detect(url: suggested.serverURL)
+                }
+            }
+        }
+    }
+
+    private func presetTile(_ pr: KosyncSync.Preset) -> some View {
+        let selected = preset == pr
+        return Button {
+            withAnimation(YYMotion.quick) {
+                preset = pr
+                if !pr.defaultURL.isEmpty && serverURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    serverURL = pr.defaultURL
+                } else if pr == .koreader {
+                    serverURL = pr.defaultURL
+                }
+                problem = nil
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(pr.short)
+                    .font(.yy(size: 12, weight: selected ? .semibold : .medium))
+                    .foregroundStyle(YYColor.t1)
+                    .lineLimit(1)
+                Text(pr.subtitle)
+                    .font(.yy(size: 10))
+                    .foregroundStyle(YYColor.t3)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 8)
+            .background(RoundedRectangle(cornerRadius: 10).fill(selected ? YYColor.card : YYColor.card.opacity(0.75)))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(selected ? tint.accent : YYColor.line, lineWidth: selected ? 1.5 : 0.5))
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func run() {
+        guard let draftAccount, !checking else { return }
+        checking = true
+        problem = nil
+        connectedNote = nil
+        Task {
+            do {
+                try await kosync.connect(draftAccount)
+                serverURL = kosync.account?.serverURL ?? draftAccount.serverURL
+                connectedNote = String(localized: "已连接并开始同步阅读进度")
+            } catch {
+                problem = KosyncSync.message(for: error)
+            }
+            checking = false
         }
     }
 }

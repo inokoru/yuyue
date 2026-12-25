@@ -267,6 +267,7 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
             RightSplitCol.Width = new GridLength(6);
         }
         ApplyAppearance();
+        _library.Kosync.PullBookAsync(_bookId);
         _ = LoadPdfAsync(autoListen);
     }
 
@@ -1949,7 +1950,11 @@ public sealed partial class PdfTabView : UserControl, ITabContent, IMiniPlayerSo
         try { _speechOverlayTimer.Stop(); } catch { }
         try { _outlineFilterTimer?.Stop(); } catch { }
         SaveProgress();
-        if (!App.CurrentApp.IsExitingApp) _library.Sync.PushIfDirty();
+        if (!App.CurrentApp.IsExitingApp)
+        {
+            _library.Sync.PushIfDirty();
+            _library.Kosync.PushBookAsync(_bookId);
+        }
         _audio.SentenceStarted -= OnAudioSentenceStarted;
         _audio.SentenceProgressSynced -= OnAudioSentenceProgressSynced;
         _audio.PlayStateChanged -= OnAudioPlayStateChanged;

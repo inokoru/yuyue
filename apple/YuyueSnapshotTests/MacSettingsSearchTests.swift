@@ -55,6 +55,8 @@ struct MacSettingsSearchTests {
         ("webdav", SettingsAnchor.syncWebDAV),
         ("s3", SettingsAnchor.syncS3),
         ("r2", SettingsAnchor.syncS3),
+        ("koreader", SettingsAnchor.syncKosync),
+        ("bookorbit", SettingsAnchor.syncKosync),
         ("obsidian", SettingsAnchor.notesObsidian),
         ("dark", SettingsAnchor.appearanceMode),
         ("snapshot", SettingsAnchor.dataSnapshots),

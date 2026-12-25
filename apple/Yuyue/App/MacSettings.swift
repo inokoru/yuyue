@@ -336,6 +336,8 @@ struct MacSettings: View {
             SyncFocus.shared.selected = .s3
         case .syncGoogleDrive:
             if GoogleAuth.clientID != nil { SyncFocus.shared.selected = .googleDrive }
+        case .syncKosync:
+            SyncFocus.shared.kosyncFocused = true
         case .notesObsidian:
             NotesFocus.shared.target = .obsidian
         case .notesNotion:
