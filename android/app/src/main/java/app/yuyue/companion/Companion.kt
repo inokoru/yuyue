@@ -118,10 +118,10 @@ data class CompanionProvider(
             "zhipu" to R.drawable.provider_zhipu, "volcengine" to R.drawable.provider_volcengine, "siliconflow" to R.drawable.provider_siliconflow,
             "minimax" to R.drawable.provider_minimax, "openrouter" to R.drawable.provider_openrouter, "xai" to R.drawable.provider_xai,
             "mistral" to R.drawable.provider_mistral, "groq" to R.drawable.provider_groq, "aimlapi" to R.drawable.provider_aimlapi,
-            "ollama" to R.drawable.provider_ollama,
+            "trustedrouter" to R.drawable.provider_trustedrouter, "ollama" to R.drawable.provider_ollama,
             "lmstudio" to R.drawable.provider_lmstudio, "magpie" to R.drawable.provider_magpie,
         )
-        private val TINTED = setOf("openai", "moonshot", "openrouter", "xai", "groq", "aimlapi", "ollama", "lmstudio", "magpie")
+        private val TINTED = setOf("openai", "moonshot", "openrouter", "xai", "groq", "aimlapi", "trustedrouter", "ollama", "lmstudio", "magpie")
 
         /** One of the reader's own: any OpenAI-shaped address, under a name they give it. */
         fun custom(title: String, id: String = "custom." + java.util.UUID.randomUUID().toString().take(8)) =
@@ -651,7 +651,7 @@ object Companion {
                     if (maxTokens > 1024 || config.isDirectOpenAI) put(config.completionLimitKey, maxTokens)
                     if (shouldStream) {
                         put("stream", true)
-                        if (config.provider.id in setOf("openai", "deepseek", "openrouter", "dashscope", "moonshot", "aimlapi")) {
+                        if (config.provider.id in setOf("openai", "deepseek", "openrouter", "dashscope", "moonshot", "aimlapi", "trustedrouter")) {
                             put("stream_options", JSONObject().put("include_usage", true))
                         }
                     }
@@ -659,6 +659,7 @@ object Companion {
                 .put("messages", messages)
             val b = Request.Builder().url(base + "chat/completions").post(body.toString().toRequestBody(json))
             if (config.sentKey.isNotEmpty()) b.header("Authorization", "Bearer ${config.sentKey}")
+            if (config.provider.id == "trustedrouter") b.header("X-Title", "Yuyue")
             if (shouldStream) {
                 var inTok = 0
                 var outTok = 0
@@ -714,6 +715,7 @@ object Companion {
         val b = Request.Builder().url(base(config) + "models")
         if (config.provider.anthropic) b.header("x-api-key", config.sentKey).header("anthropic-version", "2023-06-01")
         else if (config.sentKey.isNotEmpty()) b.header("Authorization", "Bearer ${config.sentKey}")
+        if (config.provider.id == "trustedrouter") b.header("X-Title", "Yuyue")
         val raw = sendRaw(b.build(), isModelRequest = false)
         companionParseModelList(config.provider.id, raw)
     }
@@ -940,12 +942,13 @@ object Companion {
             payload.put("tools", tArr)
             payload.put("tool_choice", "auto")
         }
-        if (streaming && config.provider.id in setOf("openai", "deepseek", "openrouter", "dashscope", "moonshot", "aimlapi")) {
+        if (streaming && config.provider.id in setOf("openai", "deepseek", "openrouter", "dashscope", "moonshot", "aimlapi", "trustedrouter")) {
             payload.put("stream_options", JSONObject().put("include_usage", true))
         }
         val req = Request.Builder()
             .url(base(config) + "chat/completions")
             .apply { if (config.sentKey.isNotEmpty()) header("Authorization", "Bearer ${config.sentKey}") }
+            .apply { if (config.provider.id == "trustedrouter") header("X-Title", "Yuyue") }
             .post(payload.toString().toRequestBody(json))
             .build()
         val promptEstText = messages.joinToString("\n") { it.content }
