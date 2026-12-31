@@ -883,4 +883,34 @@ public sealed class Win11RebuildTests : IDisposable
             L10n.IsTraditional = prevHant;
         }
     }
+
+    [Fact]
+    public void FloatingBarBottomClearance_MatchesExpectedRules()
+    {
+        // Docked mode sits above a dedicated 28px StatusBar row.
+        Assert.Equal(28.0, global::Yuyue.UI.Reader.ReaderPaneView.ResolveBaseBottomInset(isFloatingBottomBar: false, isFloatingBarPinned: false));
+        Assert.Equal(12.0, global::Yuyue.UI.Reader.ReaderPaneView.ResolveMinBottomInset(isFloatingBottomBar: false, isFloatingBarPinned: false));
+
+        // Floating mode reserves 80px base / 72px hard floor in both unpinned and pinned states so
+        // the 48px+16px=64px capsule never collides with bottom-line footnotes even if bottom margin is 0.
+        Assert.Equal(80.0, global::Yuyue.UI.Reader.ReaderPaneView.ResolveBaseBottomInset(isFloatingBottomBar: true, isFloatingBarPinned: false));
+        Assert.Equal(80.0, global::Yuyue.UI.Reader.ReaderPaneView.ResolveBaseBottomInset(isFloatingBottomBar: true, isFloatingBarPinned: true));
+        Assert.Equal(72.0, global::Yuyue.UI.Reader.ReaderPaneView.ResolveMinBottomInset(isFloatingBottomBar: true, isFloatingBarPinned: false));
+        Assert.Equal(72.0, global::Yuyue.UI.Reader.ReaderPaneView.ResolveMinBottomInset(isFloatingBottomBar: true, isFloatingBarPinned: true));
+
+        // Even with a user inset of 0 (-22px offset in Core), applying the floor keeps clearance >= 72px (> 64px capsule).
+        var page = new PageGeometry(
+            Paging: Paging.Snap,
+            Margin: 48,
+            Top: 28,
+            Bottom: global::Yuyue.UI.Reader.ReaderPaneView.ResolveBaseBottomInset(isFloatingBottomBar: true, isFloatingBarPinned: false),
+            Columns: (byte)2,
+            ReducedMotion: false);
+        var zeroBottomInsets = new ReaderInsets(Left: null, Right: null, Top: 22, Bottom: 0, SplitSides: false, SplitVertical: true);
+        var resolved = YuyueCoreMethods.ResolveReaderGeometry(page, zeroBottomInsets, 1280, 800, 0);
+        double minBottom = global::Yuyue.UI.Reader.ReaderPaneView.ResolveMinBottomInset(isFloatingBottomBar: true, isFloatingBarPinned: false);
+        double effectiveBottom = Math.Max(minBottom, resolved.Bottom);
+        Assert.Equal(58.0, resolved.Bottom);
+        Assert.Equal(72.0, effectiveBottom);
+    }
 }

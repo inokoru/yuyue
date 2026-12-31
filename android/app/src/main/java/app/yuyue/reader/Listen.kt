@@ -86,7 +86,7 @@ fun ListenSheet(model: ReaderModel, dismiss: () -> Unit) {
                 ListenPage.Main -> Unit
             }
             if (page == ListenPage.Main) {
-            ListenHeader(player) { page = ListenPage.Sleep }
+            ListenHeader(model, player) { page = ListenPage.Sleep }
             VoiceRow(model, player, currentVoice, onCurrentChanged = { currentVoice = it }) { pickingVoice = true }
             PrepareBetterVoiceRow(model.core, model.library.dataDir, player.language)
             player.thermalNotice?.let { notice ->
@@ -334,7 +334,7 @@ private fun minutesLeft(model: ReaderModel, player: Player): Int {
 private enum class ListenPage { Main, Sleep, Highlight }
 
 @Composable
-private fun ListenHeader(player: Player, onSleep: () -> Unit) {
+private fun ListenHeader(model: ReaderModel, player: Player, onSleep: () -> Unit) {
     val sleepOn = player.sleep != Player.Sleep.Off
     val restOn = RestReminderManager.enabled
     val timerOn = sleepOn || restOn
@@ -344,8 +344,36 @@ private fun ListenHeader(player: Player, onSleep: () -> Unit) {
         restOn -> Icons.cup
         else -> Icons.clock
     }
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    val hasSession = player.spot != null
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(t("听书"), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = YY.c.t1)
+        if (hasSession) {
+            Row(
+                Modifier
+                    .clip(CircleShape)
+                    .background(YY.c.danger.copy(alpha = 0.11f))
+                    .clickable(onClickLabel = t("停止朗读")) { model.stopListening() }
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Icon(Icons.stop, null, tint = YY.c.danger, modifier = Modifier.size(10.dp))
+                Text(t("停止朗读"), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = YY.c.danger)
+            }
+        } else {
+            Row(
+                Modifier
+                    .clip(CircleShape)
+                    .background(YY.tint.accentSoft)
+                    .clickable(onClickLabel = t("开始朗读")) { model.togglePlay() }
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Icon(Icons.play, null, tint = YY.tint.accent, modifier = Modifier.size(10.dp))
+                Text(t("开始朗读"), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = YY.tint.accent)
+            }
+        }
         Spacer(Modifier.weight(1f))
         val ink = if (timerOn) YY.tint.accent else YY.c.t2
         Row(

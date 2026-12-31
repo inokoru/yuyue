@@ -608,9 +608,15 @@ public sealed class ReaderWebViewHost : IDisposable
                     bottomHot = next;
                     window.chrome?.webview?.postMessage({ type: 'winEdgeHover', bottom: next });
                 };
+                const isInteractiveEdgeTarget = (target) => {
+                    if (!(target instanceof Element)) return false;
+                    return !!target.closest('a, .yy-noteref, .yy-mark, .yy-gloss, button, [role="button"]');
+                };
                 window.addEventListener('pointermove', (e) => {
                     if (e.pointerType === 'touch') return;
-                    const nearBottom = e.buttons === 0 && (window.innerHeight - e.clientY) <= 84;
+                    const nearBottom = e.buttons === 0
+                        && (window.innerHeight - e.clientY) <= 22
+                        && !isInteractiveEdgeTarget(e.target);
                     setBottomHot(nearBottom);
                 }, { passive: true });
                 document.addEventListener('pointerleave', () => setBottomHot(false), { passive: true });

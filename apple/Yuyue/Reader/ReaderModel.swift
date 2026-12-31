@@ -1345,6 +1345,13 @@ final class ReaderModel {
         }
     }
 
+    /// Stops the active read-aloud session, clearing sentence highlight and exiting listen-only mode.
+    func stopListening() {
+        player?.stop()
+        listenOnly = false
+        playerTucked = false
+    }
+
     /// Steps one sentence forward or backward; when paused after manually moving to another
     /// page or scroll position, steps from what is currently on screen.
     func stepSentence(forward: Bool) {

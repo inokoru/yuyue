@@ -122,11 +122,13 @@ public sealed partial class ReaderPaneView
             Paging: Paging.Snap,
             Margin: margin,
             Top: 28,
-            Bottom: 28,
+            Bottom: ResolveBaseBottomInset(IsFloatingBottomBar, IsFloatingBarPinned),
             Columns: cols,
             ReducedMotion: IsPageTurnReducedMotion);
-        return YuyueCoreMethods.ResolveReaderGeometry(page, settings.Insets, width,
+        var resolved = YuyueCoreMethods.ResolveReaderGeometry(page, settings.Insets, width,
             BookStage.ActualHeight > 0 ? BookStage.ActualHeight : 720, 0);
+        double minBottom = ResolveMinBottomInset(IsFloatingBottomBar, IsFloatingBarPinned);
+        return resolved.Bottom < minBottom ? resolved with { Bottom = minBottom } : resolved;
     }
 
     private void LoadSection(uint section, bool forceReload = false, int? continuousCarry = null, bool syncAudio = false, bool keepPageTurnOverlay = false)
@@ -1089,6 +1091,7 @@ public sealed partial class ReaderPaneView
 
                 case "tap":
                 {
+                    DismissFloatingPeekOnPageInteraction();
                     if (_autoPage.ShouldPauseForTap(msg))
                     {
                         ShowMoreCard(showingAutoPage: true);

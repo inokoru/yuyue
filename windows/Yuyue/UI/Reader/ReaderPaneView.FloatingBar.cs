@@ -19,9 +19,25 @@ namespace Yuyue.UI.Reader;
 
 public sealed partial class ReaderPaneView
 {
-    private const int FloatingEnterDelayMs = 65;
+    private const int FloatingEnterDelayMs = 120;
     private const int FloatingLeaveGraceMs = 480;
     private const int FloatingPeekDefaultMs = 2200;
+
+    /// <summary>
+    /// Base bottom inset for page geometry: floating mode mirrors macOS (ReaderPager.swift)
+    /// by reserving clearance above the 48px+16px floating capsule so bottom-line footnotes
+    /// never physically collide with the bar in hovered, peeking, or pinned states.
+    /// </summary>
+    public static double ResolveBaseBottomInset(bool isFloatingBottomBar, bool isFloatingBarPinned) =>
+        isFloatingBottomBar ? 80.0 : 28.0;
+
+    /// <summary>
+    /// Hard minimum bottom inset after applying user vertical-margin offsets (which can
+    /// subtract up to 22px in Core's resolve_reader_geometry), guaranteeing the 64px
+    /// floating capsule still clears bottom-line text and footnotes.
+    /// </summary>
+    public static double ResolveMinBottomInset(bool isFloatingBottomBar, bool isFloatingBarPinned) =>
+        isFloatingBottomBar ? 72.0 : 12.0;
 
     private bool _ttsSessionActive;
     private bool _floatingBarVisible;
@@ -178,6 +194,15 @@ public sealed partial class ReaderPaneView
 
         UpdateBottomHairlineVisual();
         UpdateBottomOverlayLift();
+    }
+
+    private void DismissFloatingPeekOnPageInteraction()
+    {
+        if (_disposed || !IsFloatingBottomBar || IsFloatingBarPinned) return;
+        if (_floatingPeekTimer?.IsEnabled != true) return;
+        _floatingPeekTimer.Stop();
+        if (!_floatingCapsuleHot && _floatingOpenFlyoutCount == 0 && !_floatingWebEdgeHot && !_floatingEdgeStripHot && !_floatingIdleBadgeHot)
+            SetFloatingBarVisible(false);
     }
 
     private void UpdateBottomOverlayLift()
@@ -708,6 +733,64 @@ public sealed partial class ReaderPaneView
             Margin = new Thickness(0, 1, 0, 1),
         };
 
+        // Top playback header: immediate Start / Stop Read-Aloud without scrolling the menu
+        var headerGrid = new Grid { ColumnSpacing = 8 };
+        headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var headerTitle = new TextBlock
+        {
+            Text = L10n.T("听书"),
+            FontSize = 13.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = fg1,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        Grid.SetColumn(headerTitle, 0);
+        headerGrid.Children.Add(headerTitle);
+
+        var headerActionRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 5,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var headerActionBrush = _ttsSessionActive ? ThemeHelper.Brush(p.Danger) : accent;
+        headerActionRow.Children.Add(YYIcons.Make(_ttsSessionActive ? "stop" : "play", 11, headerActionBrush, filled: true));
+        headerActionRow.Children.Add(new TextBlock
+        {
+            Text = L10n.T(_ttsSessionActive ? "停止朗读" : "开始朗读"),
+            FontSize = 12,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = headerActionBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        var headerActionBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["YYToolbarIconButtonStyle"],
+            Height = 28,
+            MinHeight = 28,
+            Padding = new Thickness(10, 0, 10, 0),
+            CornerRadius = new CornerRadius(14),
+            Background = ThemeHelper.Brush(_ttsSessionActive
+                ? Color.FromArgb(pDark ? (byte)36 : (byte)22, p.Danger.R, p.Danger.G, p.Danger.B)
+                : tc.AccentSoft),
+            Content = headerActionRow,
+        };
+        AutomationProperties.SetAutomationId(headerActionBtn, _ttsSessionActive ? "yy.reader.stopListen" : "yy.reader.startListen");
+        headerActionBtn.Click += (_, _) =>
+        {
+            flyoutRef?.Hide();
+            if (_ttsSessionActive)
+                StopReadAloudFromFloatingMenu();
+            else
+                StartListenFromCurrentPage();
+        };
+        Grid.SetColumn(headerActionBtn, 1);
+        headerGrid.Children.Add(headerActionBtn);
+        stack.Children.Add(headerGrid);
+        stack.Children.Add(MakeHairline());
+
         // 0. Narration voice selector row
         string curVoiceName = _audio?.VoiceName ?? "";
         var voiceRowContent = new Grid { ColumnSpacing = 8 };
@@ -1087,15 +1170,6 @@ public sealed partial class ReaderPaneView
         stack.Children.Add(MakeActionRow("text-quote", "桌面书词", fg1, () => App.CurrentApp?.ToggleDesktopCaption()));
         stack.Children.Add(MakeActionRow("pip", "弹出迷你听书浮窗", fg1, OpenMiniPlayer));
 
-        if (_ttsSessionActive)
-        {
-            stack.Children.Add(MakeActionRow(
-                "xmark",
-                "停止朗读",
-                ThemeHelper.Brush(p.Danger),
-                () => TtsStop_Click(this, new RoutedEventArgs())));
-        }
-
         stack.Children.Add(MakeActionRow(
             "sliders",
             "切回经典固定底栏",
@@ -1271,6 +1345,23 @@ public sealed partial class ReaderPaneView
     }
 
     private void FloatPinBtn_Click(object sender, RoutedEventArgs e) => SetFloatingBarPinned(!IsFloatingBarPinned);
+
+    private void StopReadAloudFromFloatingMenu()
+    {
+        TtsStop_Click(this, new RoutedEventArgs());
+        if (IsFloatingBottomBar && !IsFloatingBarPinned)
+        {
+            _floatingEnterTimer?.Stop();
+            _floatingLeaveTimer?.Stop();
+            _floatingPeekTimer?.Stop();
+            _floatingWebEdgeHot = false;
+            _floatingEdgeStripHot = false;
+            _floatingCapsuleHot = false;
+            _floatingIdleBadgeHot = false;
+            _floatingListenCoverHot = false;
+            SetFloatingBarVisible(false);
+        }
+    }
 
     private void StatusSwitchToFloating_Click(object sender, RoutedEventArgs e) => SetBottomBarMode("floating");
 }

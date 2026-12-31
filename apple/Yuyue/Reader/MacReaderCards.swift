@@ -996,6 +996,43 @@ struct ListenCard: View {
             #if os(macOS)
             HStack(spacing: 6) {
                 Text(String(localized: "听书")).font(.yy(size: 13.5, weight: .bold)).foregroundStyle(YYColor.t1)
+                if let player, let reader {
+                    if player.spot != nil {
+                        Button {
+                            reader.stopListening()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "stop.fill")
+                                    .font(.yy(size: 9, weight: .semibold))
+                                Text("停止朗读")
+                                    .font(.yy(size: 11, weight: .medium))
+                            }
+                            .foregroundStyle(YYColor.danger)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3.5)
+                            .background(YYColor.danger.opacity(0.11), in: .capsule)
+                        }
+                        .buttonStyle(.plain)
+                        .help(String(localized: "停止朗读"))
+                    } else {
+                        Button {
+                            reader.togglePlay()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "play.fill")
+                                    .font(.yy(size: 9, weight: .semibold))
+                                Text("开始朗读")
+                                    .font(.yy(size: 11, weight: .medium))
+                            }
+                            .foregroundStyle(tint.accent)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3.5)
+                            .background(tint.accentSoft, in: .capsule)
+                        }
+                        .buttonStyle(.plain)
+                        .help(String(localized: "开始朗读"))
+                    }
+                }
                 Spacer()
                 if let player, player.stepMode {
                     HStack(spacing: 4) {
@@ -1025,10 +1062,45 @@ struct ListenCard: View {
             }
             #else
             if let player {
-                HStack(alignment: .center) {
+                HStack(alignment: .center, spacing: 8) {
                     Text(String(localized: "听书"))
                         .font(.yy(size: 15, weight: .bold))
                         .foregroundStyle(YYColor.t1)
+                    if let reader {
+                        if player.spot != nil {
+                            Button {
+                                reader.stopListening()
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "stop.fill")
+                                        .font(.yy(size: 9.5, weight: .semibold))
+                                    Text("停止朗读")
+                                        .font(.yy(size: 11.5, weight: .semibold))
+                                }
+                                .foregroundStyle(YYColor.danger)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(YYColor.danger.opacity(0.11), in: .capsule)
+                            }
+                            .buttonStyle(.plain)
+                        } else {
+                            Button {
+                                reader.togglePlay()
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "play.fill")
+                                        .font(.yy(size: 9.5, weight: .semibold))
+                                    Text("开始朗读")
+                                        .font(.yy(size: 11.5, weight: .semibold))
+                                }
+                                .foregroundStyle(tint.accent)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(tint.accentSoft, in: .capsule)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
                     Spacer()
                     sleepToggleButton(player)
                 }

@@ -798,6 +798,12 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
         }
     }
 
+    /** Stops the active read-aloud session, clearing highlight and exiting tucked playback state. */
+    fun stopListening() {
+        player?.stop()
+        playerTucked = false
+    }
+
     /** ‹ › in the capsule: a sentence while reading aloud, a page otherwise. */
     fun step(forward: Boolean) {
         val p = player

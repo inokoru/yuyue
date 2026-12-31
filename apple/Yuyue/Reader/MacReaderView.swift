@@ -866,7 +866,7 @@ struct MacReaderView: View {
                     syncCapsuleHoverState()
                 }
             }
-            .frame(height: 88)
+            .frame(height: 28)
             .onChange(of: model.isPlaying) { _, playing in
                 if playing { triggerBriefCapsulePeek(seconds: 2.2) }
             }
@@ -1590,7 +1590,7 @@ struct MacReaderView: View {
                 if !peek { peek = true }
             } else if enterPeekTask == nil {
                 enterPeekTask = Task {
-                    try? await Task.sleep(for: .milliseconds(65))
+                    try? await Task.sleep(for: .milliseconds(120))
                     guard !Task.isCancelled else { return }
                     enterPeekTask = nil
                     if bottomEdgeHovered || capsuleHovered { peek = true }
