@@ -165,8 +165,16 @@ struct SpeechCancellationTests {
             #expect(AirTraffic.ttsEngine(for: suqing) == "local_mili")
         }
         #expect(VoiceSource.mili != VoiceSource.pokka)
-        #expect(VoiceSource.mili.voices(for: "zh").count == 3)
-        #expect(VoiceSource.mili.voices(for: "en").count == 3)
+        let zhVoices = VoiceSource.mili.voices(for: "zh")
+        let enVoices = VoiceSource.mili.voices(for: "en")
+        #expect(zhVoices.count == 3)
+        #expect(enVoices.count == 3)
+        let zhGroups = VoiceGroup.groups(zhVoices, source: .mili)
+        #expect(zhGroups.count == 1)
+        #expect(zhGroups.first?.voices.count == 3)
+        let enGroups = VoiceGroup.groups(enVoices, source: .mili)
+        #expect(enGroups.count == 1)
+        #expect(enGroups.first?.voices.count == 3)
     }
 
     @Test func playerFailureActionMatchesTypedFailureKind() {

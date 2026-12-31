@@ -701,6 +701,7 @@ struct ForeignSettings: View {
             Spacer(minLength: 0)
         }
         .onReceive(NotificationCenter.default.publisher(for: Player.voicePreferenceChanged)) { _ in voiceTick &+= 1 }
+        .onReceive(NotificationCenter.default.publisher(for: MiliModel.ready)) { _ in voiceTick &+= 1 }
         .onReceive(NotificationCenter.default.publisher(for: PokkaModel.ready)) { _ in voiceTick &+= 1 }
         .onReceive(NotificationCenter.default.publisher(for: NeuTtsModel.ready)) { _ in voiceTick &+= 1 }
         .onReceive(NotificationCenter.default.publisher(for: KokoroModel.ready)) { _ in voiceTick &+= 1 }

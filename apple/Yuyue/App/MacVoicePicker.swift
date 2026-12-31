@@ -2400,17 +2400,23 @@ private struct SourceTabs: View {
 
 /// Voices as the ear hears them: 女声, 男声, then the rest. The system's say which they are; the
 /// clouds' don't, so theirs are one group.
-private struct VoiceGroup {
+struct VoiceGroup {
     let title: String
     let voices: [any Voice]
 
     static func groups(_ voices: [any Voice], source: VoiceSource = .neutts) -> [VoiceGroup] {
         let voices = Voices.unique(voices)
-        if case .cloud = source {
-            return voices.isEmpty ? [] : [VoiceGroup(title: String(localized: "\(voices.count) 位"), voices: voices)]
-        }
         var out: [VoiceGroup] = []
-        if source == .pokka {
+        switch source {
+        case .cloud:
+            return voices.isEmpty ? [] : [VoiceGroup(title: String(localized: "\(voices.count) 位"), voices: voices)]
+        case .mili:
+            let mili = voices.filter { $0.id.hasPrefix("mili.") }
+            if !mili.isEmpty {
+                out.append(VoiceGroup(title: String(localized: "米粒 · 中英双语本机离线"), voices: mili))
+            }
+            return out
+        case .pokka:
             let pokka = voices.filter { $0.id.hasPrefix("pokka.") }
             if !pokka.isEmpty {
                 let heading = PokkaModel.activeTier == .standard
@@ -2423,8 +2429,7 @@ private struct VoiceGroup {
                 out.append(VoiceGroup(title: String(localized: "我的克隆"), voices: mine))
             }
             return out
-        }
-        if source == .neutts {
+        case .neutts:
             let neutts = voices.filter { $0.id.hasPrefix("neutts.") }
             if !neutts.isEmpty {
                 out.append(VoiceGroup(title: String(localized: "NeuTTS Mini 1 · 9 语本机离线"), voices: neutts))
@@ -2434,8 +2439,7 @@ private struct VoiceGroup {
                 out.append(VoiceGroup(title: String(localized: "我的克隆"), voices: mine))
             }
             return out
-        }
-        if source == .kokoro {
+        case .kokoro:
             let kokoro = voices.filter { $0.id.hasPrefix("kokoro.") }
             if !kokoro.isEmpty {
                 out.append(VoiceGroup(title: String(localized: "Kokoro 本机离线"), voices: kokoro))
@@ -2449,15 +2453,16 @@ private struct VoiceGroup {
                 out.append(VoiceGroup(title: String(localized: "我的克隆"), voices: mine))
             }
             return out
+        case .mac:
+            let sys = voices.compactMap { $0 as? SystemVoice }
+            for (g, t) in [(AVSpeechSynthesisVoiceGender.female, String(localized: "系统自带 · 女声")),
+                           (.male, String(localized: "系统自带 · 男声")),
+                           (.unspecified, String(localized: "系统自带"))] {
+                let vs = sys.filter { $0.gender == g }
+                if !vs.isEmpty { out.append(VoiceGroup(title: t, voices: vs)) }
+            }
+            return out
         }
-        let sys = voices.compactMap { $0 as? SystemVoice }
-        for (g, t) in [(AVSpeechSynthesisVoiceGender.female, String(localized: "系统自带 · 女声")),
-                       (.male, String(localized: "系统自带 · 男声")),
-                       (.unspecified, String(localized: "系统自带"))] {
-            let vs = sys.filter { $0.gender == g }
-            if !vs.isEmpty { out.append(VoiceGroup(title: t, voices: vs)) }
-        }
-        return out
     }
 }
 

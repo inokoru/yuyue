@@ -424,10 +424,10 @@ private struct PhoneMiliSourceSettings: View {
         let miliDl = MiliDownload.shared
         PanelHeader(title: source.title, detail: String(localized: "中英双语超轻量离线语音")) { ServiceTile(mark: source.mark, size: 30) }
         PanelCard {
-            PanelRow { Text("米粒 v0.3.1（中英双语）") } trailing: {
+            PanelRow { Text("米粒 v0.3.1") } trailing: {
                 if MiliModel.isInstalled {
                     HStack(spacing: 6) {
-                        SettingsPill(String(localized: "已就绪 · 3 个音色"), tone: .ok)
+                        SettingsPill(String(localized: "已就绪"), tone: .ok)
                         Button("删除") { miliDl.remove() }.controlSize(.small)
                     }
                 } else {
@@ -443,6 +443,9 @@ private struct PhoneMiliSourceSettings: View {
                         Button("下载（约 \(MiliModel.totalMegabytesLabel)）") { miliDl.start() }.controlSize(.small)
                     }
                 }
+            }
+            PanelRow { Text("音色") } trailing: {
+                Text("3 个 · 中英双语").font(.yy(size: PanelScale.k * 12)).foregroundStyle(YYColor.t2)
             }
             PanelRow { Text("费用") } trailing: {
                 Text("免费 · 不联网").font(.yy(size: PanelScale.k * 12)).foregroundStyle(YYColor.t2)
