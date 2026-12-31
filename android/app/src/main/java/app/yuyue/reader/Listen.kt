@@ -187,10 +187,12 @@ private fun VoiceRow(
     val neuTtsState = app.yuyue.speech.NeuTtsModel.state
     val pokkaState = app.yuyue.speech.PokkaModel.state
     val pokkaDownloading = app.yuyue.speech.PokkaModel.isDownloadingAny
+    val miliState = app.yuyue.speech.MiliModel.state
+    val miliDownloading = app.yuyue.speech.MiliModel.isDownloading
     var previewing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     DisposableEffect(Unit) { onDispose { SystemVoice.Engine.stopPreview() } }
-    LaunchedEffect(language, kokoroState, neuTtsState, pokkaState, player.spot?.section, player.voiceVersion, current?.id) {
+    LaunchedEffect(language, kokoroState, neuTtsState, pokkaState, miliState, player.spot?.section, player.voiceVersion, current?.id) {
         onCurrentChanged(player.currentVoice(language))
     }
     Row(
@@ -211,7 +213,7 @@ private fun VoiceRow(
             val subText = when {
                 player.readyOfflineVoice != null -> t("离线声音「%@」已就绪 · 点击右侧切换声音", Voices.title(player.readyOfflineVoice!!))
                 (v is SystemVoice || (v as? app.yuyue.speech.CloudVoice)?.provider == app.yuyue.speech.CloudVoice.Provider.Free) &&
-                    (kokoroState is app.yuyue.speech.KokoroModel.State.Downloading || pokkaDownloading) ->
+                    (kokoroState is app.yuyue.speech.KokoroModel.State.Downloading || pokkaDownloading || miliDownloading) ->
                     t("离线旁白下载中，下载完成后将提示切换")
                 else ->
                     listOf(language, if (v?.isOffline == false) t("云端（已读内容本地缓存）") else t("本地离线")).filter { it.isNotEmpty() }.joinToString(" · ")

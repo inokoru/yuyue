@@ -623,13 +623,14 @@ fun StoragePage(library: Library) {
         if (voiceModel > 0) {
             Spacer(Modifier.height(YY.s(12)))
             YYGroup {
-                row { DetailRow(t("离线朗读模型 · %@", size(voiceModel)), t("Pokka / NeuTTS / Kokoro 离线语音模型；移除后可在听书设置里重新下载")) }
+                row { DetailRow(t("离线朗读模型 · %@", size(voiceModel)), t("米粒 / Pokka / NeuTTS / Kokoro 离线语音模型；移除后可在听书设置里重新下载")) }
                 row {
                     DestructiveRow(
                         t("移除"),
                         enabled = app.yuyue.speech.KokoroModel.state !is app.yuyue.speech.KokoroModel.State.Downloading
                             && app.yuyue.speech.NeuTtsModel.state !is app.yuyue.speech.NeuTtsModel.State.Downloading
-                            && !app.yuyue.speech.PokkaModel.isDownloadingAny,
+                            && !app.yuyue.speech.PokkaModel.isDownloadingAny
+                            && !app.yuyue.speech.MiliModel.isDownloading,
                     ) { asking = "voiceModel" }
                 }
             }
@@ -691,6 +692,7 @@ fun StoragePage(library: Library) {
                         app.yuyue.speech.KokoroVoice.Engine.close()
                         app.yuyue.speech.NeuTtsVoice.Engine.close()
                         app.yuyue.speech.PokkaEngineHost.close()
+                        app.yuyue.speech.MiliEngineHost.close()
                         File(library.dataDir, "cast-vc-cache").deleteRecursively()
                         val modelsDir = File(library.dataDir, "models")
                         val cohereNames = app.yuyue.speech.CohereListener.allManagedModelFiles
@@ -704,6 +706,7 @@ fun StoragePage(library: Library) {
                         app.yuyue.speech.KokoroModel.refresh(library.dataDir)
                         app.yuyue.speech.NeuTtsModel.refresh(library.dataDir)
                         app.yuyue.speech.PokkaModel.refresh(library.dataDir)
+                        app.yuyue.speech.MiliModel.refresh(library.dataDir)
                     }
                     version++
                 }

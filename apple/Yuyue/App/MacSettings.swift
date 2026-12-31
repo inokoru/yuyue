@@ -2407,6 +2407,7 @@ private struct StorageSettings: View {
                                         KokoroDownload.shared.refresh()
                                         NeuTtsDownload.shared.refresh()
                                         PokkaDownload.shared.refresh()
+                                        MiliDownload.shared.refresh()
                                         await measure()
                                     }
                                 }
@@ -2415,6 +2416,7 @@ private struct StorageSettings: View {
                                 if case .downloading = KokoroDownload.shared.phase { return true }
                                 if case .downloading = NeuTtsDownload.shared.phase { return true }
                                 if PokkaDownload.shared.isDownloadingAny { return true }
+                                if MiliDownload.shared.isDownloading { return true }
                                 return false
                             }())
                         }
@@ -2819,15 +2821,18 @@ nonisolated struct StorageUsage: Sendable {
         CohereListener.deleteDiarize(dir)
     }
 
-    /// Removes local TTS models (Pokka + NeuTTS + Kokoro + any legacy model remnants), leaving Cohere ASR untouched.
+    /// Removes local TTS models (Mili + Pokka + NeuTTS + Kokoro + any legacy model remnants), leaving Cohere ASR untouched.
     nonisolated static func removeVoiceModels(in dir: URL) {
         Task {
             await KokoroEngine.shared.close()
             await NeuTtsEngineHost.shared.close()
             await PokkaEngineHost.shared.close()
+            await MiliEngineHost.shared.close()
         }
         let modelsDir = Aligner.folder(dir)
         let targets = [
+            MiliModel.folder(dir),
+            modelsDir.appending(path: ".\(MiliModel.folderName).zip.part"),
             PokkaModel.folder(dir, tier: .mini),
             modelsDir.appending(path: ".\(PokkaModel.miniFolderName).zip.part"),
             PokkaModel.folder(dir, tier: .standard),

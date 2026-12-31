@@ -1486,9 +1486,10 @@ object Voices {
         return emptyList()
     }
 
-    /** Default narrator voice when Pokka, NeuTTS, or Kokoro is ready. */
+    /** Default narrator voice when Pokka, Mili, NeuTTS, or Kokoro is ready. */
     fun defaultNarrator(tag: String): BookVoice? {
         PokkaModel.defaultNarrator(tag)?.let { return it }
+        MiliModel.defaultNarrator(tag)?.let { return it }
         NeuTtsModel.defaultNarrator(tag)?.let { return it }
         if (!CardVoice.speaksLanguage(tag)) return null
         return KokoroModel.defaultNarrator(tag)
@@ -1497,6 +1498,9 @@ object Voices {
     suspend fun all(tag: String, bookID: String? = null): List<BookVoice> {
         val _book = bookID
         val app = runCatching { app.yuyue.YuyueApp.instance }.getOrNull()
+        val mili = if (app != null && MiliModel.canRun(app.library.dataDir)) {
+            MiliModel.voices(app.library.dataDir, tag)
+        } else emptyList()
         val pokka = if (app != null && PokkaModel.canRun(app.library.dataDir)) {
             PokkaModel.voices(app.library.dataDir, tag)
         } else emptyList()
@@ -1515,12 +1519,16 @@ object Voices {
             .filter { it.speaks(tag) }
             .sortedWith(compareByDescending<SystemVoice> { it.isSystemDefault }.thenByDescending { it.isOffline })
         val cloud = CloudVoice.all().filter { it.speaks(tag) }
-        return pokka + pokkaClones + neutts + kokoro + cloud + sys
+        return mili + pokka + pokkaClones + neutts + kokoro + cloud + sys
     }
 
     suspend fun find(id: String, bookID: String? = null): BookVoice? {
         val app = runCatching { app.yuyue.YuyueApp.instance }.getOrNull()
         return when {
+            id.startsWith("mili.") -> {
+                if (app == null) null
+                else MiliModel.find(app.library.dataDir, id)
+            }
             id.startsWith("pokka.") -> {
                 if (app == null) null
                 else PokkaModel.find(app.library.dataDir, id)

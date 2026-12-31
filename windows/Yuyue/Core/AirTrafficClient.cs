@@ -412,6 +412,8 @@ public sealed class AirTrafficClient : IDisposable
         string norm = (raw ?? "").Trim().ToLowerInvariant();
         if (string.IsNullOrEmpty(norm)) return "other";
 
+        if (norm is "local_mili" or "mili" || norm.StartsWith("mili.", StringComparison.Ordinal))
+            return "local_mili";
         if (norm is "local_pokka" or "pokka" || norm.StartsWith("pokka.", StringComparison.Ordinal))
             return "local_pokka";
         if (norm is "local_neutts" or "neutts" || norm.StartsWith("neutts.", StringComparison.Ordinal))

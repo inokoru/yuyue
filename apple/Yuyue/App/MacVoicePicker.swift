@@ -39,6 +39,7 @@ struct ListeningPage: View {
         .onReceive(NotificationCenter.default.publisher(for: KokoroModel.ready)) { _ in focus.tick &+= 1 }
         .onReceive(NotificationCenter.default.publisher(for: NeuTtsModel.ready)) { _ in focus.tick &+= 1 }
         .onReceive(NotificationCenter.default.publisher(for: PokkaModel.ready)) { _ in focus.tick &+= 1 }
+        .onReceive(NotificationCenter.default.publisher(for: MiliModel.ready)) { _ in focus.tick &+= 1 }
         .onReceive(NotificationCenter.default.publisher(for: LiveVoiceModel.ready)) { _ in focus.tick &+= 1 }
         .onReceive(NotificationCenter.default.publisher(for: CohereListener.ready)) { _ in
             CohereDownload.shared.refresh()
@@ -97,7 +98,7 @@ struct ListeningPage: View {
                 .settingsAnchor(.listeningAddSource)
             }
             .settingsAnchor(.listeningSources, card: true)
-            SettingsNote(String(localized: "下载「Pokka」、「NeuTTS」或「Kokoro」离线语音可跨端断网使用，也可直接使用系统自带语音或免密钥的「百度在线语音」。"))
+            SettingsNote(String(localized: "下载「米粒」、「Pokka」、「NeuTTS」或「Kokoro」离线语音可跨端断网使用，也可直接使用系统自带语音或免密钥的「百度在线语音」。"))
             SettingsHeading(String(localized: "语速"), note: String(localized: "读书窗口里调的也是这一个"))
             FlatCard {
                 HStack(spacing: 8) {
@@ -306,6 +307,7 @@ extension View {
 /// This Mac, or one of the clouds.
 
 enum VoiceSource: Hashable {
+    case mili
     case pokka
     case neutts
     case kokoro
@@ -314,13 +316,13 @@ enum VoiceSource: Hashable {
 
     var isLocalEngine: Bool {
         switch self {
-        case .pokka, .neutts, .kokoro, .mac: true
+        case .mili, .pokka, .neutts, .kokoro, .mac: true
         case .cloud: false
         }
     }
 
     static var all: [VoiceSource] {
-        var offline: [VoiceSource] = []
+        var offline: [VoiceSource] = [.mili]
         if !PokkaModel.deviceUnsupported { offline.append(.pokka) }
         if !NeuTtsModel.deviceUnsupported { offline.append(.neutts) }
         offline.append(.kokoro)
@@ -328,7 +330,7 @@ enum VoiceSource: Hashable {
     }
 
     static func active() -> [VoiceSource] {
-        var offline: [VoiceSource] = []
+        var offline: [VoiceSource] = [.mili]
         if !PokkaModel.deviceUnsupported { offline.append(.pokka) }
         if !NeuTtsModel.deviceUnsupported { offline.append(.neutts) }
         offline.append(.kokoro)
@@ -341,6 +343,7 @@ enum VoiceSource: Hashable {
 
     init?(rawValue: String) {
         switch rawValue {
+        case "mili": self = .mili
         case "pokka": self = .pokka
         case "neutts": self = .neutts
         case "neural", "kokoro": self = .kokoro
@@ -352,6 +355,7 @@ enum VoiceSource: Hashable {
 
     var title: String {
         switch self {
+        case .mili: String(localized: "米粒离线语音")
         case .pokka: String(localized: "Pokka 离线语音")
         case .neutts: String(localized: "NeuTTS 离线语音")
         case .kokoro: String(localized: "Kokoro 离线语音")
@@ -363,6 +367,7 @@ enum VoiceSource: Hashable {
     /// 顶部紧凑标签页短名，避免在中间栏挤压截断；悬停 tooltip 仍展示完整 `title`。
     var tabTitle: String {
         switch self {
+        case .mili: String(localized: "米粒离线")
         case .pokka: String(localized: "Pokka 离线")
         case .neutts: String(localized: "NeuTTS 离线")
         case .kokoro: String(localized: "Kokoro 离线")
@@ -373,7 +378,7 @@ enum VoiceSource: Hashable {
 
     var tabHelp: String {
         switch self {
-        case .pokka, .neutts, .kokoro, .mac: String(localized: "\(title) · 本机离线")
+        case .mili, .pokka, .neutts, .kokoro, .mac: String(localized: "\(title) · 本机离线")
         case .cloud(let p):
             if let badge = p.badge { "\(p.title) · \(badge)" } else { p.title }
         }
@@ -381,6 +386,7 @@ enum VoiceSource: Hashable {
 
     var settingsLabel: String {
         switch self {
+        case .mili: String(localized: "米粒离线语音设置与下载")
         case .pokka: String(localized: "Pokka 离线语音设置与下载")
         case .neutts: String(localized: "NeuTTS 离线语音设置与下载")
         case .kokoro: String(localized: "Kokoro 离线语音设置与下载")
@@ -393,6 +399,7 @@ enum VoiceSource: Hashable {
 
     var isSetUp: Bool {
         switch self {
+        case .mili: true
         case .pokka: !PokkaModel.deviceUnsupported
         case .neutts: !NeuTtsModel.deviceUnsupported
         case .kokoro, .mac: true
@@ -402,6 +409,7 @@ enum VoiceSource: Hashable {
 
     var mark: ServiceTile.Mark {
         switch self {
+        case .mili: .mili
         case .pokka: .pokka
         case .neutts: .neutts
         case .kokoro: .kokoro
@@ -417,6 +425,8 @@ enum VoiceSource: Hashable {
     /// Its voices that read `tag`.
     func voices(for tag: String) -> [any Voice] {
         switch self {
+        case .mili:
+            return MiliModel.supportsLanguage(tag) ? MiliModel.builtinVoices(for: tag) : []
         case .pokka:
             var out: [any Voice] = []
             if !PokkaModel.deviceUnsupported, PokkaModel.supportsLanguage(tag) {
@@ -460,6 +470,8 @@ enum VoiceSource: Hashable {
 
     var voiceCount: Int {
         switch self {
+        case .mili:
+            return MiliModel.allSpeakers().count
         case .pokka:
             var ids = Set<String>()
             if !PokkaModel.deviceUnsupported {
@@ -492,6 +504,7 @@ enum VoiceSource: Hashable {
     }
 
     static func of(_ voice: any Voice) -> VoiceSource {
+        if voice is MiliVoice { return .mili }
         if voice is PokkaVoice || voice is PokkaClonedVoice { return .pokka }
         if voice is NeuTtsVoice || voice is NeuTtsClonedVoice { return .neutts }
         if let c = voice as? CloudVoice { return .cloud(c.provider) }
@@ -574,6 +587,7 @@ enum VoiceBook: String, CaseIterable, Identifiable {
     var current: (any Voice)? {
         let id = UserDefaults.standard.string(forKey: key) ?? ""
         if !id.isEmpty, let v = Voices.find(id), v.speaks(rawValue) { return v }
+        if let def = MiliModel.defaultNarrator(for: rawValue) { return def }
         if let def = NeuTtsModel.defaultNarrator(for: rawValue) { return def }
         if KokoroModel.isInstalled, let def = KokoroModel.defaultNarrator(for: rawValue) { return def }
         if CloudVoice.Provider.free.isSetUp,
@@ -652,7 +666,7 @@ private struct SourceRow: View {
                         HStack(spacing: 6) {
                             Text(source.title).font(.yy(size: 13, weight: .medium)).foregroundStyle(YYColor.t1)
                             switch source {
-                            case .pokka, .neutts, .kokoro, .mac:
+                            case .mili, .pokka, .neutts, .kokoro, .mac:
                                 Text("本机离线")
                                     .font(.yy(size: 10, weight: .semibold))
                                     .foregroundStyle(YYColor.t2)
@@ -684,6 +698,14 @@ private struct SourceRow: View {
                         }
                         Group {
                             switch source {
+                            case .mili:
+                                if MiliModel.isInstalled {
+                                    Text("已下载 · 中英双语 \(source.voiceCount) 个音色 · 离线可用")
+                                } else if case .downloading(let frac) = MiliDownload.shared.phase {
+                                    Text("正在下载米粒离线语音 \(Int((frac * 100).rounded()))% · 免费免联网")
+                                } else {
+                                    Text("中英双语 \(source.voiceCount) 个音色（约 \(MiliModel.totalMegabytesLabel)）· 含多音字与停顿模型")
+                                }
                             case .pokka:
                                 if let active = PokkaModel.activeTier {
                                     let clones = ClonedVoices.entries().filter { ClonedVoices.hasLocalPokkaVoice($0.id) }.count
@@ -1001,7 +1023,9 @@ struct VoiceSourcePage: View {
                                 .font(.yy(size: 11)).foregroundStyle(YYColor.t3).frame(maxWidth: .infinity).padding(.top, 8)
                         } else {
                             ForEach(groups, id: \.title) { g in
-                                if source == .pokka && g.voices.first?.id.hasPrefix("pokka.") == true {
+                                if source == .mili && g.voices.first?.id.hasPrefix("mili.") == true {
+                                    OfflineSectionHeader(source: .mili, title: g.title)
+                                } else if source == .pokka && g.voices.first?.id.hasPrefix("pokka.") == true {
                                     OfflineSectionHeader(source: .pokka, title: g.title)
                                 } else if source == .neutts && g.voices.first?.id.hasPrefix("neutts.") == true {
                                     OfflineSectionHeader(source: .neutts, title: g.title)
@@ -1127,6 +1151,7 @@ struct VoiceSourcePage: View {
         .onReceive(NotificationCenter.default.publisher(for: KokoroModel.ready)) { _ in cloneRefresh &+= 1 }
         .onReceive(NotificationCenter.default.publisher(for: NeuTtsModel.ready)) { _ in cloneRefresh &+= 1 }
         .onReceive(NotificationCenter.default.publisher(for: PokkaModel.ready)) { _ in cloneRefresh &+= 1 }
+        .onReceive(NotificationCenter.default.publisher(for: MiliModel.ready)) { _ in cloneRefresh &+= 1 }
         .onReceive(NotificationCenter.default.publisher(for: LiveVoiceModel.ready)) { _ in cloneRefresh &+= 1 }
         .sheet(isPresented: Binding(get: { focus.showingCloneSheet }, set: { focus.showingCloneSheet = $0 })) {
             if let ctx = LiveVoiceModel.context {
@@ -1192,10 +1217,50 @@ struct VoiceSourcePage: View {
 
     #if os(macOS)
     @ViewBuilder private var offlineDownloadButton: some View {
+        let miliDl = MiliDownload.shared
         let pokkaDl = PokkaDownload.shared
         let neuDl = NeuTtsDownload.shared
         let kokoroDl = KokoroDownload.shared
-        if source == .pokka, !PokkaModel.isAnyInstalled, !PokkaModel.deviceUnsupported {
+        if source == .mili, !MiliModel.isInstalled {
+            let downloadingFrac: Double? = {
+                if case .downloading(let frac) = miliDl.phase { return frac }
+                return nil
+            }()
+            let pausedFrac: Double? = {
+                if case .paused(let frac) = miliDl.phase { return frac }
+                return nil
+            }()
+            let failed = miliDl.phase == .failed
+            let tip: String = {
+                if let frac = downloadingFrac {
+                    return String(localized: "正在下载米粒离线语音 \(Int((frac * 100).rounded()))% · 点击暂停")
+                }
+                if let frac = pausedFrac {
+                    return String(localized: "已暂停下载 \(Int((frac * 100).rounded()))% · 点击继续")
+                }
+                if failed {
+                    return String(localized: "继续下载米粒离线语音（约 \(MiliModel.totalMegabytesLabel)）")
+                }
+                return String(localized: "下载米粒离线语音（约 \(MiliModel.totalMegabytesLabel)）")
+            }()
+            Button {
+                if downloadingFrac != nil {
+                    miliDl.pause()
+                } else {
+                    miliDl.start()
+                }
+            } label: {
+                offlineDownloadButtonLabel(
+                    downloadingFrac: downloadingFrac,
+                    pausedFrac: pausedFrac,
+                    failed: failed,
+                    runtimeReady: true
+                )
+            }
+            .buttonStyle(HoverSquareStyle(on: false))
+            .help(tip)
+            .accessibilityLabel(Text(tip))
+        } else if source == .pokka, !PokkaModel.isAnyInstalled, !PokkaModel.deviceUnsupported {
             let tier = pokkaDl.preferredTier
             let mb = PokkaModel.megabytes(for: tier)
             let pPhase = pokkaDl.phase(for: tier)
@@ -1847,6 +1912,7 @@ struct VoiceSourcePage: View {
 
     private func scrollKey(_ book: VoiceBook) -> String {
         let sourceKey = switch source {
+        case .mili: "mili"
         case .pokka: "pokka"
         case .neutts: "neutts"
         case .kokoro: "kokoro"
@@ -2255,7 +2321,7 @@ private struct SourceTabs: View {
     private func sourceDropdownEntries(_ items: [VoiceSource]) -> [YYPaperDropdownEntry] {
         items.map { s in
             let detail: String? = switch s {
-            case .pokka, .neutts, .kokoro, .mac: String(localized: "本机离线")
+            case .mili, .pokka, .neutts, .kokoro, .mac: String(localized: "本机离线")
             case .cloud(let p): p.isFreeOnline ? String(localized: "免密钥") : String(localized: "云端")
             }
             return .option(
@@ -2784,6 +2850,8 @@ private struct VoiceMessage: View {
 
     var body: some View {
         let open = hovering || focus.listening == voice.id
+        let miliVoice = voice as? MiliVoice
+        let miliUninstalled = (miliVoice != nil) && !MiliModel.isInstalled
         let pokkaVoice = voice as? PokkaVoice
         let pokkaTier = pokkaVoice.map { PokkaModel.requiredTier(for: $0.spec) } ?? PokkaModel.preferredTier
         let pokkaUninstalled: Bool = {
@@ -2793,11 +2861,13 @@ private struct VoiceMessage: View {
         }()
         let kokoroUninstalled = (voice is KokoroVoice) && !KokoroModel.isInstalled
         let neuTtsUninstalled = (voice is NeuTtsVoice) && !NeuTtsModel.isInstalled
-        let modelUninstalled = pokkaUninstalled || kokoroUninstalled || neuTtsUninstalled
+        let modelUninstalled = miliUninstalled || pokkaUninstalled || kokoroUninstalled || neuTtsUninstalled
+        let miliPhase = MiliDownload.shared.phase
         let pokkaPhase = PokkaDownload.shared.phase(for: pokkaTier)
         let phase = KokoroDownload.shared.phase
         let neuPhase = NeuTtsDownload.shared.phase
-        let isQueued = (pokkaUninstalled && PokkaDownload.shared.pendingVoice[book.key] == voice.id)
+        let isQueued = (miliUninstalled && MiliDownload.shared.pendingVoice[book.key] == voice.id)
+            || (pokkaUninstalled && PokkaDownload.shared.pendingVoice[book.key] == voice.id)
             || (kokoroUninstalled && KokoroDownload.shared.pendingVoice[book.key] == voice.id)
             || (neuTtsUninstalled && NeuTtsDownload.shared.pendingVoice[book.key] == voice.id)
         let failedHere = PreviewState.shared.failedID == voice.id
@@ -2807,7 +2877,14 @@ private struct VoiceMessage: View {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 6) {
                     Text(voice.name).font(.yy(size: 12.5, weight: .medium)).foregroundStyle(YYColor.t1)
-                    if let pokka = pokkaVoice {
+                    if let mili = miliVoice {
+                        if mili.spec.narrator {
+                            Text("默认旁白").font(.yy(size: 10.5)).foregroundStyle(YYColor.t3)
+                        }
+                        if !mili.summaryLine.isEmpty {
+                            Text("· " + mili.summaryLine).font(.yy(size: 10.5)).foregroundStyle(YYColor.t3)
+                        }
+                    } else if let pokka = pokkaVoice {
                         if pokka.spec.narrator {
                             Text("默认旁白").font(.yy(size: 10.5)).foregroundStyle(YYColor.t3)
                         }
@@ -2848,18 +2925,21 @@ private struct VoiceMessage: View {
                     if modelUninstalled {
                         let neuRuntimeMissing = neuTtsUninstalled && !NeuTtsDownload.shared.runtimeAvailable
                         let dlFraction: Double? = {
+                            if miliUninstalled, case .downloading(let f) = miliPhase { return f }
                             if pokkaUninstalled, case .downloading(let f) = pokkaPhase { return f }
                             if neuTtsUninstalled, case .downloading(let f) = neuPhase { return f }
                             if kokoroUninstalled, case .downloading(let f) = phase { return f }
                             return nil
                         }()
                         let pausedFraction: Double? = {
+                            if miliUninstalled, case .paused(let f) = miliPhase { return f }
                             if pokkaUninstalled, case .paused(let f) = pokkaPhase { return f }
                             if neuTtsUninstalled, case .paused(let f) = neuPhase { return f }
                             if kokoroUninstalled, case .paused(let f) = phase { return f }
                             return nil
                         }()
-                        let dlFailed = (pokkaUninstalled && pokkaPhase == .failed)
+                        let dlFailed = (miliUninstalled && miliPhase == .failed)
+                            || (pokkaUninstalled && pokkaPhase == .failed)
                             || (neuTtsUninstalled && neuPhase == .failed)
                             || (kokoroUninstalled && phase == .failed)
                         Button {
@@ -3181,7 +3261,7 @@ struct ListeningVoiceCard: View {
                 PanelCard { VoicePlayer(voice: voice, text: focus.line(book), whole: chosen || focus.heard.contains(voice.id)) }
                 PanelCard {
                     PanelRow { Text("来自") } trailing: {
-                        let extra: String? = if voice is CloudVoice || voice is KokoroVoice || voice is NeuTtsVoice || voice is PokkaVoice {
+                        let extra: String? = if voice is CloudVoice || voice is KokoroVoice || voice is NeuTtsVoice || voice is PokkaVoice || voice is MiliVoice {
                             nil
                         } else if voice is PokkaClonedVoice || voice is NeuTtsClonedVoice {
                             String(localized: "本地克隆")
@@ -3235,11 +3315,48 @@ private struct OfflineSectionHeader: View {
     let title: String
 
     var body: some View {
+        let miliDl = MiliDownload.shared
         let pokkaDl = PokkaDownload.shared
         let neuDl = NeuTtsDownload.shared
         let kokoroDl = KokoroDownload.shared
         Group {
-            if source == .pokka, !PokkaModel.isAnyInstalled {
+            if source == .mili, !MiliModel.isInstalled {
+                if case .downloading(let frac) = miliDl.phase {
+                    HStack(spacing: 8) {
+                        Text("正在下载米粒离线语音 \(Int((frac * 100).rounded()))%")
+                            .font(.yy(size: 10.5))
+                            .monospacedDigit()
+                            .foregroundStyle(YYColor.t3)
+                        Button("暂停") { miliDl.pause() }
+                            .font(.yy(size: 10.5, weight: .medium))
+                            .foregroundStyle(YYColor.t2)
+                            .buttonStyle(.plain)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 10)
+                    .padding(.bottom, 6)
+                } else if case .paused(let frac) = miliDl.phase {
+                    HStack(spacing: 8) {
+                        Text("已暂停下载米粒离线语音 \(Int((frac * 100).rounded()))%")
+                            .font(.yy(size: 10.5))
+                            .monospacedDigit()
+                            .foregroundStyle(YYColor.t3)
+                        Button("继续") { miliDl.start() }
+                            .font(.yy(size: 10.5, weight: .semibold))
+                            .foregroundStyle(YYTint.standard.accent)
+                            .buttonStyle(.plain)
+                        Button("取消") { miliDl.cancel() }
+                            .font(.yy(size: 10.5, weight: .medium))
+                            .foregroundStyle(YYColor.t3)
+                            .buttonStyle(.plain)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 10)
+                    .padding(.bottom, 6)
+                } else {
+                    DayLine(title: String(localized: "米粒 v0.3.1 · 中英双语离线 · 约 \(MiliModel.totalMegabytesLabel)"))
+                }
+            } else if source == .pokka, !PokkaModel.isAnyInstalled {
                 let tier = pokkaDl.preferredTier
                 let mb = PokkaModel.megabytes(for: tier)
                 let pPhase = pokkaDl.phase(for: tier)
@@ -3354,6 +3471,7 @@ private struct OfflineSectionHeader: View {
                 DayLine(title: title)
             }
         }
+        .animation(YYMotion.standard, value: miliDl.phase.kind)
         .animation(YYMotion.standard, value: neuDl.phase.kind)
         .animation(YYMotion.standard, value: kokoroDl.phase.kind)
     }

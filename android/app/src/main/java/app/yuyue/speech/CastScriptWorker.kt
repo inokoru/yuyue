@@ -344,6 +344,11 @@ object CastScriptWorker {
                 addUnique(CastVoiceSlot(pv.id, pv.spec.gender, CharacterAge.YOUNG))
             }
         }
+        if (MiliModel.canRun(dataDir) && MiliModel.supportsLanguage(language)) {
+            for (mv in MiliModel.voices(dataDir, language)) {
+                addUnique(CastVoiceSlot(mv.id, mv.spec.gender, CharacterAge.YOUNG))
+            }
+        }
         if (KokoroModel.canRun(dataDir)) {
             for (kv in KokoroModel.voices(core, dataDir, language)) {
                 addUnique(CastVoiceSlot(kv.id, kv.speaker.gender, CharacterAge.YOUNG))

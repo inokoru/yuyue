@@ -143,6 +143,32 @@ struct SpeechCancellationTests {
         #expect(VoiceSource.pokka.voices(for: "zh").allSatisfy { !$0.id.hasPrefix("neutts.") && !$0.id.hasPrefix("kokoro.") })
     }
 
+    @MainActor
+    @Test func miliCatalogCoversBilingualVoicesAndRoutesEngineMetrics() {
+        #expect(MiliModel.allSpeakers().count == 3)
+        #expect(MiliModel.supportsLanguage("zh-Hans"))
+        #expect(MiliModel.supportsLanguage("zh-TW"))
+        #expect(MiliModel.supportsLanguage("en-US"))
+        #expect(MiliModel.supportsLanguage("en-GB"))
+        #expect(!MiliModel.supportsLanguage("yue"))
+        #expect(!MiliModel.supportsLanguage("zh-HK"))
+        #expect(!MiliModel.supportsLanguage("ja"))
+
+        let suqing = MiliModel.find("mili.suqing")
+        #expect(suqing != nil)
+        #expect(suqing?.speaks("zh-Hans") == true)
+        #expect(suqing?.speaks("en-US") == true)
+        #expect(suqing?.speaks("ja") == false)
+        #expect(AirTraffic.ttsEngine(forVoiceID: "mili.suqing") == "local_mili")
+        if let suqing {
+            #expect(VoiceSource.of(suqing) == .mili)
+            #expect(AirTraffic.ttsEngine(for: suqing) == "local_mili")
+        }
+        #expect(VoiceSource.mili != VoiceSource.pokka)
+        #expect(VoiceSource.mili.voices(for: "zh").count == 3)
+        #expect(VoiceSource.mili.voices(for: "en").count == 3)
+    }
+
     @Test func playerFailureActionMatchesTypedFailureKind() {
         #expect(Player.resolveFailureAction(kind: .voice, usingSystemVoice: false) == .switchToSystemVoice)
         #expect(Player.resolveFailureAction(kind: .voice, usingSystemVoice: true) == .retry)

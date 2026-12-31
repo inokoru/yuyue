@@ -291,6 +291,9 @@ enum AirTraffic {
             .replacingOccurrences(of: "-", with: "_")
             .replacingOccurrences(of: " ", with: "_")
         switch key {
+        case "local_mili", "mili": return "local_mili"
+        case "local_pokka", "pokka": return "local_pokka"
+        case "local_neutts", "neutts": return "local_neutts"
         case "local_kokoro", "kokoro": return "local_kokoro"
         case "system", "apple", "avspeech", "ios", "macos", "android", "android_tts", "platform": return "system"
         case "elevenlabs", "eleven_labs": return "elevenlabs"
@@ -338,6 +341,8 @@ enum AirTraffic {
 
     nonisolated static func ttsEngine(for voice: (any Voice)?) -> String {
         switch voice {
+        case is MiliVoice:
+            return "local_mili"
         case is PokkaVoice, is PokkaClonedVoice:
             return "local_pokka"
         case is NeuTtsVoice, is NeuTtsClonedVoice:
@@ -359,6 +364,7 @@ enum AirTraffic {
         guard let id = voiceID?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !id.isEmpty else {
             return "other"
         }
+        if id.hasPrefix("mili.") { return "local_mili" }
         if id.hasPrefix("pokka.") { return "local_pokka" }
         if id.hasPrefix("neutts.") { return "local_neutts" }
         if id.hasPrefix("kokoro.") { return "local_kokoro" }

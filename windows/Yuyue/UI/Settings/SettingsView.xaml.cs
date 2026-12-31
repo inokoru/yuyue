@@ -140,6 +140,7 @@ public sealed partial class SettingsView : UserControl, ITabContent
         _library.PrefsSaved -= OnLibraryPrefsSaved;
         _library.ReaderSettingsSaved -= OnLibraryReaderSettingsSaved;
         _library.Sync.StatusChanged -= OnSyncStatusChanged;
+        _library.Mili.StateChanged -= OnVoiceModelStateChanged;
         _library.Pokka.StateChanged -= OnVoiceModelStateChanged;
         _library.NeuTts.StateChanged -= OnVoiceModelStateChanged;
         _library.Kokoro.StateChanged -= OnVoiceModelStateChanged;
@@ -183,6 +184,11 @@ public sealed partial class SettingsView : UserControl, ITabContent
     private CancellationTokenSource? _oneDriveAuthCts;
     private CancellationTokenSource? _openRouterAuthCts;
 
+    private FluentSettingsCard? _miliCard;
+    private Button? _miliBtn;
+    private Button? _miliListenBtn;
+    private Button? _miliCancelBtn;
+    private Button? _miliRemoveBtn;
     private FluentSettingsCard? _pokkaCard;
     private Button? _pokkaBtn;
     private Button? _pokkaListenBtn;
@@ -246,6 +252,7 @@ public sealed partial class SettingsView : UserControl, ITabContent
         _library.PrefsSaved += OnLibraryPrefsSaved;
         _library.ReaderSettingsSaved += OnLibraryReaderSettingsSaved;
         _library.Sync.StatusChanged += OnSyncStatusChanged;
+        _library.Mili.StateChanged += OnVoiceModelStateChanged;
         _library.Pokka.StateChanged += OnVoiceModelStateChanged;
         _library.NeuTts.StateChanged += OnVoiceModelStateChanged;
         _library.Kokoro.StateChanged += OnVoiceModelStateChanged;
@@ -602,6 +609,11 @@ public sealed partial class SettingsView : UserControl, ITabContent
     private void RenderActivePage()
     {
         bool dark = ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
+        _miliCard = null;
+        _miliBtn = null;
+        _miliListenBtn = null;
+        _miliCancelBtn = null;
+        _miliRemoveBtn = null;
         _pokkaCard = null;
         _pokkaBtn = null;
         _pokkaListenBtn = null;

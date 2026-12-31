@@ -496,6 +496,9 @@ final class Player {
         observers.append(center.addObserver(forName: PokkaModel.ready, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.liveVoiceBecameReady() }
         })
+        observers.append(center.addObserver(forName: MiliModel.ready, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.liveVoiceBecameReady() }
+        })
         observers.append(center.addObserver(forName: Player.voicePreferenceChanged, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
@@ -943,7 +946,7 @@ final class Player {
         init(voice: any Voice) {
             switch voice {
             case is CardVoice: self = .voiceCard
-            case is KokoroVoice, is NeuTtsVoice, is NeuTtsClonedVoice, is PokkaVoice, is PokkaClonedVoice: self = .kokoro
+            case is KokoroVoice, is NeuTtsVoice, is NeuTtsClonedVoice, is PokkaVoice, is PokkaClonedVoice, is MiliVoice: self = .kokoro
             case is SystemVoice: self = .system
             default: self = .standard
             }
@@ -1109,9 +1112,10 @@ final class Player {
         guard !hasSavedVoice(for: lang) else { return }
         let key = Self.cacheKey(for: lang)
         let current = voices[key].flatMap { $0 } ?? voices[lang].flatMap { $0 }
-        if current is PokkaVoice || current is PokkaClonedVoice || current is NeuTtsVoice || current is NeuTtsClonedVoice || current is KokoroVoice || current is CardVoice { return }
+        if current is MiliVoice || current is PokkaVoice || current is PokkaClonedVoice || current is NeuTtsVoice || current is NeuTtsClonedVoice || current is KokoroVoice || current is CardVoice { return }
         let candidate: (any Voice)? = NeuTtsModel.defaultNarrator(for: lang)
             ?? PokkaModel.defaultNarrator(for: lang)
+            ?? MiliModel.defaultNarrator(for: lang)
             ?? (KokoroModel.isInstalled ? KokoroModel.defaultNarrator(for: lang) : nil)
         if let candidate {
             readyOfflineVoice = candidate
@@ -1862,6 +1866,10 @@ final class Player {
             return def
         }
         if let def = PokkaModel.defaultNarrator(for: language) {
+            voices[key] = def
+            return def
+        }
+        if let def = MiliModel.defaultNarrator(for: language) {
             voices[key] = def
             return def
         }

@@ -16387,6 +16387,38 @@
         }
       }
     },
+    "下载「米粒」、「Pokka」、「NeuTTS」或「Kokoro」离线语音可断网使用，也可直接使用设备「系统语音」或免密钥的「百度在线语音」。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Download Mili, Pokka, NeuTTS, or Kokoro offline voices for offline reading, or use device System Voices or key-free Baidu Online Voice."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下載「米粒」、「Pokka」、「NeuTTS」或「Kokoro」離線語音可斷網使用，也可直接使用裝置「系統語音」或免金鑰的「百度線上語音」。"
+          }
+        }
+      }
+    },
+    "下载「米粒」、「Pokka」、「NeuTTS」或「Kokoro」离线语音可跨端断网使用，也可直接使用系统自带语音或免密钥的「百度在线语音」。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Download Mili, Pokka, NeuTTS, or Kokoro offline voices for cross-device offline reading, or use system voices or key-free Baidu Online Voice."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下載「米粒」、「Pokka」、「NeuTTS」或「Kokoro」離線語音可跨端斷網使用，也可直接使用系統內建語音或免金鑰的「百度線上語音」。"
+          }
+        }
+      }
+    },
     "下载「语阅离线语音（Kokoro）」可断网畅听，也可直接使用手机「系统语音」或免 Key 的「在线自然语音」。" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -16991,6 +17023,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "下載離線模型（約 %1$lld MB）· 中英 %2$lld 個音色"
+          }
+        }
+      }
+    },
+    "下载米粒离线语音（约 %@）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Download Mili Offline Voices (~%@)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下載米粒離線語音（約 %@）"
           }
         }
       }
@@ -18917,6 +18965,54 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "中英雙語 10 音色"
+          }
+        }
+      }
+    },
+    "中英双语超轻量离线" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Compact Bilingual ZH/EN Offline"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "中英雙語超輕量離線"
+          }
+        }
+      }
+    },
+    "中英双语超轻量离线朗读" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Compact Bilingual ZH/EN Offline Reading"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "中英雙語超輕量離線朗讀"
+          }
+        }
+      }
+    },
+    "中英双语超轻量离线语音" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Compact Bilingual ZH/EN Offline Voices"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "中英雙語超輕量離線語音"
           }
         }
       }
@@ -59288,6 +59384,22 @@
         }
       }
     },
+    "已就绪 · 3 个音色" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ready · 3 voices"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已就緒 · 3 個音色"
+          }
+        }
+      }
+    },
     "已就绪 · 9 语 22 音色" : {
       "localizations" : {
         "en" : {
@@ -60171,6 +60283,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已暫停下載 NeuTTS 離線語音 %lld%%"
+          }
+        }
+      }
+    },
+    "已暂停下载米粒离线语音 %lld%%" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Paused Mili offline voices %lld%%"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已暫停下載米粒離線語音 %lld%%"
           }
         }
       }
@@ -64336,6 +64464,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "開始錄製音訊（共 %lld 場）"
+          }
+        }
+      }
+    },
+    "开始朗读" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Start Reading"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開始朗讀"
           }
         }
       }
@@ -93729,6 +93873,54 @@
         }
       }
     },
+    "正在下载米粒离线语音 %lld%%" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Downloading Mili offline voices %lld%%"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在下載米粒離線語音 %lld%%"
+          }
+        }
+      }
+    },
+    "正在下载米粒离线语音 %lld%% · 免费免联网" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Downloading Mili offline voices %lld%% · Free & offline"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在下載米粒離線語音 %lld%% · 免費免聯網"
+          }
+        }
+      }
+    },
+    "正在下载米粒离线语音 %lld%% · 点击暂停" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Downloading Mili offline voices %lld%% · Click to pause"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在下載米粒離線語音 %lld%% · 點擊暫停"
+          }
+        }
+      }
+    },
     "正在下载轻量离线语音 %lld%% · 免费免联网" : {
       "localizations" : {
         "en" : {
@@ -109385,6 +109577,22 @@
         }
       }
     },
+    "离线米粒 / Pokka / NeuTTS / Kokoro、免密钥在线语音、云端与系统音色" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Offline Mili / Pokka / NeuTTS / Kokoro, key-free online, cloud & system voices"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "離線米粒 / Pokka / NeuTTS / Kokoro、免金鑰線上語音、雲端與系統音色"
+          }
+        }
+      }
+    },
     "离线词典查词在设备本地完成；主动触发在线多引擎翻译时，仅将选中文本发往你所选的翻译引擎；按需从 GitHub Releases、魔搭（ModelScope）或 Hugging Face 下载的对齐模型、声音包、开源字体与本地语音模型都在设备上离线运行（字体预览样字按需从 Google Fonts 加载，试听页每日名句按需拉取一言接口），书库与录音不出本机。" : {
       "localizations" : {
         "en" : {
@@ -112895,6 +113103,118 @@
         }
       }
     },
+    "米粒 v0.3.1 · 中英双语离线 · 约 %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mili v0.3.1 · Bilingual ZH/EN Offline · ~%@"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "米粒 v0.3.1 · 中英雙語離線 · 約 %@"
+          }
+        }
+      }
+    },
+    "米粒 v0.3.1（中英双语）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mili v0.3.1 (Bilingual ZH/EN)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "米粒 v0.3.1（中英雙語）"
+          }
+        }
+      }
+    },
+    "米粒离线" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mili Offline"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "米粒離線"
+          }
+        }
+      }
+    },
+    "米粒离线语音" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mili Offline Voices"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "米粒離線語音"
+          }
+        }
+      }
+    },
+    "米粒离线语音包尚未下载" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mili offline voice pack has not been downloaded"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "米粒離線語音包尚未下載"
+          }
+        }
+      }
+    },
+    "米粒离线语音包校验未通过，请重新下载" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mili offline voice pack verification failed. Please download again."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "米粒離線語音包校驗未通過，請重新下載"
+          }
+        }
+      }
+    },
+    "米粒离线语音设置与下载" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mili Offline Voice Settings & Download"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "米粒離線語音設定與下載"
+          }
+        }
+      }
+    },
     "粉色" : {
       "localizations" : {
         "en" : {
@@ -114712,6 +115032,22 @@
         }
       }
     },
+    "约 8.5 MB 包含中英双语共享主干、3 个音色（苏晴、林溪、陆川）与多音字停顿模型，支持中英混排离线朗读。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "~8.5 MB includes the shared bilingual ZH/EN trunk, 3 voices (Suqing, Linxi, Luchuan), and the polyphone/pause model for offline reading."
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "約 8.5 MB 包含中英雙語共用主幹、3 個音色（蘇晴、林溪、陸川）與多音字停頓模型，支援中英混排離線朗讀。"
+          }
+        }
+      }
+    },
     "约第 %lld 页 · %lld%%" : {
       "localizations" : {
         "en" : {
@@ -115578,6 +115914,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "繼續下載 NeuTTS 離線語音（約 %lld MB）"
+          }
+        }
+      }
+    },
+    "继续下载米粒离线语音（约 %@）" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Resume Mili Offline Voices (~%@)"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "繼續下載米粒離線語音（約 %@）"
           }
         }
       }
@@ -147354,22 +147706,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "；群暉和 Nextcloud 填自己伺服器的位址，出門在外要用外網連得到的那個。"
-          }
-        }
-      }
-    },
-    "开始朗读" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Start Reading"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "開始朗讀"
           }
         }
       }

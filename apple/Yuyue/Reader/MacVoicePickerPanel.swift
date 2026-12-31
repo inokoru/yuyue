@@ -45,6 +45,7 @@ struct MacVoicePickerPanel: View {
     }
 
     enum Section: Hashable, Identifiable {
+        case mili
         case pokka
         case neutts
         case kokoro
@@ -55,6 +56,7 @@ struct MacVoicePickerPanel: View {
 
         var id: String {
             switch self {
+            case .mili: "mili"
             case .pokka: "pokka"
             case .neutts: "neutts"
             case .kokoro: "kokoro"
@@ -167,6 +169,7 @@ struct MacVoicePickerPanel: View {
         .onDisappear { hoverPreview?.cancel() }
         .onReceive(NotificationCenter.default.publisher(for: ClonedVoices.changed)) { _ in refreshTick &+= 1 }
         .onReceive(NotificationCenter.default.publisher(for: PokkaModel.ready)) { _ in refreshTick &+= 1 }
+        .onReceive(NotificationCenter.default.publisher(for: MiliModel.ready)) { _ in refreshTick &+= 1 }
         .onReceive(NotificationCenter.default.publisher(for: NeuTtsModel.ready)) { _ in refreshTick &+= 1 }
         .onReceive(NotificationCenter.default.publisher(for: KokoroModel.ready)) { _ in refreshTick &+= 1 }
         .onReceive(NotificationCenter.default.publisher(for: LiveVoiceModel.ready)) { _ in refreshTick &+= 1 }
@@ -395,6 +398,8 @@ struct MacVoicePickerPanel: View {
     @ViewBuilder
     private func railIcon(_ s: Section) -> some View {
         switch s {
+        case .mili:
+            ServiceTile(mark: .mili, size: 15)
         case .pokka:
             ServiceTile(mark: .pokka, size: 15)
         case .neutts:
@@ -541,6 +546,7 @@ struct MacVoicePickerPanel: View {
 
     private func headerNote(_ s: Section, catalog: Voices.Catalog) -> String? {
         switch s {
+        case .mili: String(localized: "中英双语超轻量离线")
         case .pokka: String(localized: "跨端多语种离线")
         case .neutts: String(localized: "轻量离线旁白")
         case .kokoro: String(localized: "跨端离线好声音")
@@ -905,6 +911,7 @@ struct MacVoicePickerPanel: View {
 
     private func availableSections(_ catalog: Voices.Catalog, _ groups: [Section: [Row]]) -> [Section] {
         var out: [Section] = []
+        if !(groups[.mili] ?? []).isEmpty { out.append(.mili) }
         if !(groups[.pokka] ?? []).isEmpty { out.append(.pokka) }
         if !(groups[.neutts] ?? []).isEmpty { out.append(.neutts) }
         if !(groups[.kokoro] ?? []).isEmpty { out.append(.kokoro) }
@@ -931,6 +938,7 @@ struct MacVoicePickerPanel: View {
 
     private func railTitle(_ s: Section) -> String {
         switch s {
+        case .mili: String(localized: "米粒离线")
         case .pokka: String(localized: "Pokka 离线")
         case .neutts: String(localized: "NeuTTS 离线")
         case .kokoro: String(localized: "Kokoro 离线")
@@ -943,6 +951,7 @@ struct MacVoicePickerPanel: View {
 
     private func sectionTitle(_ s: Section) -> String {
         switch s {
+        case .mili: String(localized: "米粒离线")
         case .pokka: String(localized: "Pokka 离线")
         case .neutts: String(localized: "NeuTTS 离线")
         case .kokoro: String(localized: "Kokoro 离线")
@@ -969,13 +978,29 @@ struct MacVoicePickerPanel: View {
         var out: [Section: [Row]] = [:]
         if case let .ready(voices) = catalog.recommended {
             let defaultID = KokoroModel.defaultNarrator(for: language)?.id
+            var miliRows: [Row] = []
             var pokkaRows: [Row] = []
             var neuttsRows: [Row] = []
             var kokoroRows: [Row] = []
             for v in voices {
                 let isReady = v.id == readyVoiceID
                 let isDefault = v.id == defaultID
-                if let p = v as? PokkaVoice {
+                if let m = v as? MiliVoice {
+                    let badge = isReady ? String(localized: "已就绪") : (m.spec.narrator ? String(localized: "旁白") : nil)
+                    let hay = [m.id, m.name, m.summaryLine, badge ?? "", "mili 米粒 mili-tts 双语 离线 offline", ForeignVoiceCatalog.genderKeywords(for: m.spec.gender)]
+                        .joined(separator: " ").lowercased()
+                    miliRows.append(Row(
+                        id: m.id,
+                        name: m.name,
+                        badge: badge,
+                        narrator: isReady || m.spec.narrator,
+                        detail: m.summaryLine,
+                        female: Self.female(m.spec.gender),
+                        searchText: hay,
+                        voice: m,
+                        clone: nil
+                    ))
+                } else if let p = v as? PokkaVoice {
                     let badge = isReady ? String(localized: "已就绪") : (p.spec.variety.isEmpty ? nil : p.spec.variety)
                     let gender = Self.female(p.spec.gender)
                     let extra = p.spec.variety.isEmpty ? "" : ForeignVoiceCatalog.accentKeywords(for: p.spec.variety)
@@ -1039,6 +1064,7 @@ struct MacVoicePickerPanel: View {
                     ))
                 }
             }
+            if !miliRows.isEmpty { out[.mili] = miliRows }
             if !pokkaRows.isEmpty { out[.pokka] = pokkaRows }
             if !neuttsRows.isEmpty { out[.neutts] = neuttsRows }
             if !kokoroRows.isEmpty { out[.kokoro] = kokoroRows }

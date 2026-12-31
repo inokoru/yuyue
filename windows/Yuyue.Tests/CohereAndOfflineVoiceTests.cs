@@ -329,4 +329,31 @@ public sealed class CohereAndOfflineVoiceTests
             try { Directory.Delete(dir, recursive: true); } catch { }
         }
     }
+
+    [Fact]
+    public void MiliVoiceModelLanguageSupportCatalogAndEngineClassificationWork()
+    {
+        Assert.True(MiliVoiceModel.SupportsLanguage("zh"));
+        Assert.True(MiliVoiceModel.SupportsLanguage("zh-Hans"));
+        Assert.True(MiliVoiceModel.SupportsLanguage("zh-TW"));
+        Assert.True(MiliVoiceModel.SupportsLanguage("en-US"));
+        Assert.True(MiliVoiceModel.SupportsLanguage("en-GB"));
+        Assert.False(MiliVoiceModel.SupportsLanguage("yue"));
+        Assert.False(MiliVoiceModel.SupportsLanguage("zh-HK"));
+        Assert.False(MiliVoiceModel.SupportsLanguage("ja"));
+        Assert.False(MiliVoiceModel.SupportsLanguage(""));
+
+        Assert.Equal("mili-tts-0_3_1", MiliVoiceModel.ModelName);
+        Assert.Equal("mili-tts-0_3_1.zip", MiliVoiceModel.ArchiveName);
+        Assert.Equal(8_458_272L, MiliVoiceModel.ApproxBytes);
+
+        Assert.Equal("local_mili", AudioPlayer.ResolveTtsEngineKey(null, "mili.suqing", "zh"));
+        Assert.Equal("local_mili", AudioPlayer.ResolveTtsEngineKey(null, "mili.luchuan", "en"));
+        Assert.Equal("local_mili", AirTrafficClient.NormalizeTtsEngine("mili.suqing"));
+        Assert.Equal("local_mili", AirTrafficClient.NormalizeTtsEngine("local_mili"));
+        Assert.Equal("local_mili", AirTrafficClient.NormalizeTtsEngine("mili"));
+
+        Assert.Contains(SettingsSearchIndex.Search("mili"), e => e.PageId == "listening");
+        Assert.Contains(SettingsSearchIndex.Search("米粒"), e => e.PageId == "listening");
+    }
 }

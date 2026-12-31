@@ -39,6 +39,7 @@ import app.yuyue.speech.CardVoice
 import app.yuyue.speech.ClonedVoice
 import app.yuyue.speech.CloudVoice
 import app.yuyue.speech.KokoroVoice
+import app.yuyue.speech.MiliVoice
 import app.yuyue.speech.NeuTtsVoice
 import app.yuyue.speech.PokkaClonedVoice
 import app.yuyue.speech.PokkaVoice
@@ -65,6 +66,12 @@ sealed interface VoicePickerCategory {
     val id: String
     val title: String
     val searchAliases: String
+
+    data object Mili : VoicePickerCategory {
+        override val id: String = "mili"
+        override val title: String get() = t("米粒离线")
+        override val searchAliases: String = "mili 米粒 mili-tts 双语 离线 offline"
+    }
 
     data object Pokka : VoicePickerCategory {
         override val id: String = "pokka"
@@ -148,6 +155,7 @@ internal object VoicePickerCatalog {
             byCat.getOrPut(item.category) { mutableListOf() }.add(item)
         }
         val order = buildList<VoicePickerCategory> {
+            add(VoicePickerCategory.Mili)
             add(VoicePickerCategory.Pokka)
             add(VoicePickerCategory.NeuTts)
             add(VoicePickerCategory.Kokoro)
@@ -233,6 +241,12 @@ internal object VoicePickerCatalog {
         val extra = mutableListOf<String>()
 
         when (voice) {
+            is MiliVoice -> {
+                category = VoicePickerCategory.Mili
+                detail = voice.summaryLine
+                badge = null
+                gender = voice.spec.gender
+            }
             is PokkaVoice -> {
                 category = VoicePickerCategory.Pokka
                 detail = voice.summaryLine

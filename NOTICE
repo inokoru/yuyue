@@ -56,6 +56,17 @@ LibriSpeech / Kyutai Enhanced Prompts, NVIDIA Hi-Fi TTS, Google FLEURS-R,
 Lux Japanese Speech Corpus, Czech Speech Combined, SIWIS French, Thorsten-Voice,
 IISc SYSPIN Hindi, and AI4Bharat Rasa (CC-BY-4.0).
 
+The Mili (米粒) v0.3.1 on-device bilingual (ZH/EN) speech synthesis model
+(kevinzhow/mili-tts: frozen Q8_0 bilingual trunk, FiLM voice adapters for
+suqing, linxi, and luchuan, and mili-yomi-zh Q8_0 polyphone/prosody model,
+powered by the pure-Rust zh_frontend, en_frontend, chibi-core, and chibi-tts
+crates) is downloaded separately on demand for ultra-compact offline reading.
+mili-tts code, weights, and voices are licensed under Apache-2.0; chibi-core
+and chibi-tts derive from simulacra-inc/chibi-tts and tiny-voca (MIT /
+Apache-2.0); bundled frontend lexicons include jieba-rs and mozillazg pinyin
+data (MIT), BYVoid/OpenCC (Apache-2.0), and the CMU Pronouncing Dictionary
+(BSD-2-Clause, Copyright 1993-2015 Carnegie Mellon University).
+
 The Kokoro-82M-v1.1-zh lightweight neural speech synthesis model
 (hexgrad/Kokoro-82M-v1.1-zh, exported as csukuangfj/kokoro-int8-multi-lang-v1_1
 with Misaki Mandarin/English pronunciation lexicons) is downloaded separately for

@@ -15,6 +15,10 @@ on:
         description: "拉取 bgub/pokka 1.1（Mini + 标准版）权重并打包上传到 models-1"
         type: boolean
         default: false
+      sync_mili:
+        description: "拉取 kevinzhow/mili-tts v0.3.1 权重并打包上传到 models-1"
+        type: boolean
+        default: false
       sync_cohere_to_modelscope:
         description: "同步 Cohere 2.0 Full / Silero VAD / Sortformer 到魔搭国内镜像"
         type: boolean
@@ -84,6 +88,16 @@ jobs:
           mkdir -p dist/sync-staging
           bash scripts/pack-pokka-models.sh dist/sync-staging
           gh release upload models-1 -R "${{ github.repository }}" --clobber dist/sync-staging/pokka-*.zip
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Download & Pack Mili v0.3.1 (ZH/EN + yomi)
+        if: ${{ inputs.sync_mili }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist/sync-staging
+          bash scripts/pack-mili-models.sh dist/sync-staging
+          gh release upload models-1 -R "${{ github.repository }}" --clobber dist/sync-staging/mili-tts-*.zip
         env:
           GH_TOKEN: ${{ github.token }}
 

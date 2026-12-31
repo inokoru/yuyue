@@ -1688,6 +1688,36 @@ public sealed partial class SettingsView
 
     private void UpdateVoiceModelCards()
     {
+        if (_miliCard is not null && _miliBtn is not null)
+        {
+            bool miliOk = _library.Mili.IsInstalled;
+            bool miliDl = _library.Mili.State == MiliStateKind.Downloading;
+            bool miliFail = _library.Mili.State == MiliStateKind.Failed;
+            var desiredMiliStyle = (Style)Application.Current.Resources[(miliOk || miliDl) ? "YYFluentButtonStyle" : "YYFluentAccentButtonStyle"];
+            if (!ReferenceEquals(_miliBtn.Style, desiredMiliStyle))
+                _miliBtn.Style = desiredMiliStyle;
+
+            _miliBtn.Visibility = miliOk ? Visibility.Collapsed : Visibility.Visible;
+            _miliBtn.Content = miliDl
+                ? $"{L10n.T("下载中")} {(int)Math.Round(_library.Mili.DownloadProgress * 100)}%"
+                : miliFail
+                    ? L10n.Tr("重试下载（8.5 MB）", "Retry (8.5 MB)")
+                    : L10n.Tr("下载离线模型（8.5 MB）", "Download Offline Model (8.5 MB)");
+            _miliBtn.IsEnabled = !miliOk && !miliDl;
+            if (_miliListenBtn is not null)
+                _miliListenBtn.Visibility = miliOk ? Visibility.Visible : Visibility.Collapsed;
+            if (_miliCancelBtn is not null)
+                _miliCancelBtn.Visibility = miliDl ? Visibility.Visible : Visibility.Collapsed;
+            if (_miliRemoveBtn is not null)
+                _miliRemoveBtn.Visibility = miliOk ? Visibility.Visible : Visibility.Collapsed;
+
+            _miliCard.Description = miliOk
+                ? L10n.T("已下载 · 中英双语 3 个音色 · 离线可用")
+                : (miliDl || miliFail) && !string.IsNullOrWhiteSpace(_library.Mili.StatusMessage)
+                    ? _library.Mili.StatusMessage
+                    : L10n.T("中英双语 3 个音色（约 8.5 MB）· 含多音字与停顿模型");
+        }
+
         if (_pokkaCard is not null && _pokkaBtn is not null)
         {
             var selTier = _library.Pokka.PreferredTier;
@@ -1873,6 +1903,11 @@ public sealed partial class SettingsView
 
         if (_storageModelsCard is not null)
         {
+            string miliStatus = _library.Mili.IsInstalled
+                ? "已安装（约 8.5 MB）"
+                : _library.Mili.State == MiliStateKind.Downloading
+                    ? $"下载中 {(int)Math.Round(_library.Mili.DownloadProgress * 100)}%"
+                    : "未下载";
             bool pokkaMini = _library.Pokka.IsInstalled(PokkaTier.Mini);
             bool pokkaStd = _library.Pokka.IsInstalled(PokkaTier.Standard);
             string pokkaStatus = (pokkaMini, pokkaStd) switch
@@ -1903,7 +1938,7 @@ public sealed partial class SettingsView
                 : Speech.CohereListener.State == Speech.CohereStateKind.Downloading
                     ? $"下载中 {(int)Math.Round(Speech.CohereListener.DownloadProgress * 100)}%"
                     : "未下载";
-            _storageModelsCard.Description = $"Pokka 离线语音：{pokkaStatus} · NeuTTS 离线语音：{neuStatus} · Kokoro 离线语音：{kokoroStatus} · Cohere 2.0 识别：{cohereStatus}";
+            _storageModelsCard.Description = $"米粒离线语音：{miliStatus} · Pokka 离线语音：{pokkaStatus} · NeuTTS 离线语音：{neuStatus} · Kokoro 离线语音：{kokoroStatus} · Cohere 2.0 识别：{cohereStatus}";
         }
     }
 
@@ -1926,8 +1961,10 @@ public sealed partial class SettingsView
                 string? brand = hit.Kind == SpeechVoiceKind.Cloud && CloudVoiceService.TryParseFullId(hit.Id, out var cp, out _)
                     ? CloudVoiceEntry.ProviderKey(cp)
                     : null;
-                string srcKey = hit.Kind == SpeechVoiceKind.Pokka
-                    ? "pokka"
+                string srcKey = hit.Kind == SpeechVoiceKind.Mili
+                    ? "mili"
+                    : hit.Kind == SpeechVoiceKind.Pokka
+                        ? "pokka"
                     : hit.Kind == SpeechVoiceKind.NeuTts
                         ? "neutts"
                         : hit.Kind is SpeechVoiceKind.Kokoro or SpeechVoiceKind.BuiltinCard or SpeechVoiceKind.BookCard
@@ -1940,12 +1977,14 @@ public sealed partial class SettingsView
             }
         }
 
-        // Auto fallback resolution matching AudioPlayer.SetVoice("") exact priority: Pokka -> NeuTTS -> Kokoro -> Free -> Edge -> System
+        // Auto fallback resolution matching AudioPlayer.SetVoice("") exact priority: Pokka -> Mili -> NeuTTS -> Kokoro -> Free -> Edge -> System
         string lang = language ?? (isEnglish ? "en" : "zh-Hans");
         string normalizedLang = DevicePrefs.VoiceLanguage(lang);
         bool isEnLang = normalizedLang == "en";
         if (_library.Pokka.IsReadyToSpeak && _library.Pokka.DefaultNarrator(lang) is { } pDef)
             return ($"{L10n.T("自动")} · {pDef.Name}（Pokka 离线）", null, "wave", pDef.Id, "pokka");
+        if (_library.Mili.IsReadyToSpeak && _library.Mili.DefaultNarrator(lang) is { } mDef)
+            return ($"{L10n.T("自动")} · {mDef.Name}（米粒离线）", null, "wave", mDef.Id, "mili");
         if (_library.NeuTts.IsReadyToSpeak && _library.NeuTts.DefaultNarrator(lang) is { } nDef)
             return ($"{L10n.T("自动")} · {nDef.Name}（NeuTTS 离线）", null, "wave", nDef.Id, "neutts");
         if (_library.Kokoro.IsInstalled && _library.Kokoro.DefaultNarrator(lang) is { } kDef)
@@ -2381,6 +2420,75 @@ public sealed partial class SettingsView
                 languageFilter: "all",
                 initialSourceFilter: sourceKey);
         }
+
+        // Mili (米粒) v0.3.1 ultra-compact ZH/EN bilingual offline neural voice source card
+        var miliActs = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+        var miliListenBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
+            Height = 28,
+            MinHeight = 28,
+            Content = L10n.T("试听音色"),
+            Visibility = Visibility.Collapsed,
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(miliListenBtn, "yy.settings.mili.audition");
+        miliListenBtn.Click += async (_, _) => await OpenSourceAuditionAsync("mili", L10n.T("米粒离线语音"));
+        var miliBtn = new Button();
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(miliBtn, "yy.settings.mili.download");
+        miliBtn.Click += (_, _) =>
+        {
+            _ = _library.Mili.DownloadAsync();
+            _ownerWindow.ShowToast("正在后台下载米粒离线语音…");
+            UpdateVoiceModelCards();
+        };
+        var miliCancelBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+            Content = L10n.T("取消"),
+            Visibility = Visibility.Collapsed,
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(miliCancelBtn, "yy.settings.mili.cancel");
+        miliCancelBtn.Click += (_, _) =>
+        {
+            _library.Mili.CancelDownload();
+            UpdateVoiceModelCards();
+        };
+        var miliRemoveBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+            Height = 28,
+            MinHeight = 28,
+            Content = L10n.T("清理"),
+            Foreground = ThemeHelper.Brush(pVoice.Danger),
+            Visibility = Visibility.Collapsed,
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(miliRemoveBtn, "yy.settings.mili.remove");
+        miliRemoveBtn.Click += (_, _) =>
+        {
+            _library.Mili.DeleteInstalledModel();
+            ShowSettingsSavedToast("已移除米粒离线语音模型");
+            RenderActivePage();
+        };
+        miliActs.Children.Add(miliListenBtn);
+        miliActs.Children.Add(miliBtn);
+        miliActs.Children.Add(miliCancelBtn);
+        miliActs.Children.Add(miliRemoveBtn);
+
+        var miliCard = new FluentSettingsCard(
+            "米粒离线语音",
+            "中英双语 3 个音色（约 8.5 MB）· 含多音字与停顿模型",
+            "wave",
+            miliActs,
+            onClick: null,
+            dark: dark);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(miliCard, "yy.settings.mili.card");
+
+        _miliCard = miliCard;
+        _miliBtn = miliBtn;
+        _miliListenBtn = miliListenBtn;
+        _miliCancelBtn = miliCancelBtn;
+        _miliRemoveBtn = miliRemoveBtn;
+        PageBodyStack.Children.Add(miliCard);
 
         // Pokka 1.1 offline multilingual neural voice & local voice cloning source card
         var pokkaActs = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };

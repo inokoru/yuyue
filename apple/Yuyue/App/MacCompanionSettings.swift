@@ -1114,7 +1114,7 @@ enum ModelNames {
 /// A service's logo on a white tile, as System Settings shows apps; this Mac's own is Apple 智能's
 /// many-coloured mark.
 struct ServiceTile: View {
-    enum Mark { case provider(CompanionProvider), cloud(CloudVoice.Provider), pokka, neutts, kokoro, thisMac, laptop, phone, add }
+    enum Mark { case provider(CompanionProvider), cloud(CloudVoice.Provider), mili, pokka, neutts, kokoro, thisMac, laptop, phone, add }
     let mark: Mark
     var size: CGFloat = 30
 
@@ -1122,6 +1122,12 @@ struct ServiceTile: View {
         let r = size * 0.25
         Group {
             switch mark {
+            case .mili:
+                Image(systemName: "waveform.circle")
+                    .font(.system(size: size * 0.46, weight: .semibold))
+                    .foregroundStyle(Color(red: 0.78, green: 0.50, blue: 0.16))
+                    .frame(width: size, height: size)
+                    .background(tile(r))
             case .pokka:
                 Image(systemName: "waveform.and.mic")
                     .font(.system(size: size * 0.44, weight: .semibold))

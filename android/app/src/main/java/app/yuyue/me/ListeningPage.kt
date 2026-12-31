@@ -118,7 +118,8 @@ import kotlin.math.sin
 // and each cloud; one opened, its voices as voice messages that each say the line you sent. Tapping
 // one plays it; 选择 beside it makes it read that kind of book. The one reading is pinned on top.
 
-/** Neural local Pokka/NeuTTS/Kokoro/Cloned voices, system voices, or one of the clouds. */
+/** Neural local Mili/Pokka/NeuTTS/Kokoro/Cloned voices, system voices, or one of the clouds. */
+private const val MILI = "mili"
 private const val POKKA = "pokka"
 private const val NEUTTS = "neutts"
 private const val NEURAL = "neural"
@@ -127,6 +128,7 @@ private const val SYSTEM = "system"
 private fun cloud(id: String) = CloudVoice.Provider.entries.firstOrNull { it.key == id }
 
 internal fun voiceSourceTitle(id: String) = when (id) {
+    MILI -> t("米粒离线语音")
     POKKA -> t("Pokka 离线语音")
     NEUTTS -> t("NeuTTS 离线语音")
     NEURAL -> t("Kokoro 离线语音")
@@ -206,6 +208,7 @@ private val CloudVoice.Provider.keyPage: String
     }
 
 private fun sourceOf(v: BookVoice): String = when (v) {
+    is app.yuyue.speech.MiliVoice -> MILI
     is app.yuyue.speech.PokkaVoice, is app.yuyue.speech.PokkaClonedVoice -> POKKA
     is app.yuyue.speech.NeuTtsVoice -> NEUTTS
     is CloudVoice -> v.provider.key
@@ -397,6 +400,15 @@ private object ListeningFocus {
 @Composable
 private fun SourceTile(id: String, size: Float = 26f) {
     ServiceTile(size) {
+        if (id == MILI) {
+            Box(
+                Modifier.size(YY.s(size * 0.64f)).background(Color(0xFFC77F29), RoundedCornerShape(YY.s(size * 0.16f))),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.waveform, null, tint = Color.White, modifier = Modifier.size(YY.s(size * 0.42f)))
+            }
+            return@ServiceTile
+        }
         if (id == POKKA) {
             Box(
                 Modifier.size(YY.s(size * 0.64f)).background(Color(0xFF4F46E5), RoundedCornerShape(YY.s(size * 0.16f))),
@@ -480,6 +492,7 @@ fun ListeningPage(library: Library, open: (String) -> Unit) {
     val lib = app.yuyue.YuyueApp.instance.library
     val kokoroState = app.yuyue.speech.KokoroModel.state
     val neuTtsState = app.yuyue.speech.NeuTtsModel.state
+    val miliState = app.yuyue.speech.MiliModel.state
     val pokkaStateKey = Triple(
         app.yuyue.speech.PokkaModel.miniState::class,
         app.yuyue.speech.PokkaModel.standardState::class,
@@ -511,15 +524,17 @@ fun ListeningPage(library: Library, open: (String) -> Unit) {
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    LaunchedEffect(zh, en, ja, fr, extraLangs, resumeTick, kokoroState::class, neuTtsState::class, pokkaStateKey) {
+    LaunchedEffect(zh, en, ja, fr, extraLangs, resumeTick, kokoroState::class, neuTtsState::class, miliState::class, pokkaStateKey) {
         val loaded = withContext(Dispatchers.IO) {
             if (resumeTick > 0) SystemVoice.Engine.refresh(context) else SystemVoice.Engine.init(context)
             val system = SystemVoice.Engine.voices()
+            val mili = app.yuyue.speech.MiliModel.voices(lib.dataDir)
             val pokka = app.yuyue.speech.PokkaModel.voices(lib.dataDir)
             val neutts = app.yuyue.speech.NeuTtsModel.voices(lib.dataDir)
             val kokoro = app.yuyue.speech.KokoroModel.voices(lib.core, lib.dataDir)
             val cloned = runCatching { lib.core.cardsCloned() }.getOrDefault(emptyList())
             val names = buildMap {
+                mili.forEach { put(it.id, it.name) }
                 pokka.forEach { put(it.id, it.name) }
                 neutts.forEach { put(it.id, it.name) }
                 kokoro.forEach { put(it.id, it.name) }
@@ -540,8 +555,9 @@ fun ListeningPage(library: Library, open: (String) -> Unit) {
         SettingsLog.voiceNames += loaded.second
         reading = loaded.third
     }
-    val activeIds = remember(resumeTick, zh, en, ja, fr, neuTtsState::class, pokkaStateKey) {
+    val activeIds = remember(resumeTick, zh, en, ja, fr, neuTtsState::class, miliState::class, pokkaStateKey) {
         val offline = buildList {
+            add(MILI)
             if (!app.yuyue.speech.PokkaModel.deviceUnsupported) add(POKKA)
             if (!app.yuyue.speech.NeuTtsModel.deviceUnsupported) add(NEUTTS)
             add(NEURAL)
@@ -568,6 +584,7 @@ fun ListeningPage(library: Library, open: (String) -> Unit) {
                         ) {
                             Text(voiceSourceTitle(id), style = YY.font(11.5f, FontWeight.Medium), color = YY.c.t1, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             when {
+                                id == MILI -> SourceBadgePill(t("本机离线"), 0)
                                 id == POKKA -> SourceBadgePill(pokkaSourceBadge(lib.dataDir), 0)
                                 id == NEUTTS -> SourceBadgePill(t("9 语离线"), 0)
                                 id == NEURAL -> SourceBadgePill(t("本机离线"), 2)
@@ -577,6 +594,7 @@ fun ListeningPage(library: Library, open: (String) -> Unit) {
                         }
                         Text(
                             when {
+                                id == MILI -> miliSourceSubtitle(lib.dataDir)
                                 id == POKKA -> pokkaSourceSubtitle(lib.dataDir, pokkaCount)
                                 id == NEUTTS -> when {
                                     !app.yuyue.speech.NeuTtsModel.runtimeAvailable -> t("当前构建暂未内置 NeuTTS 原生推理库")
@@ -633,7 +651,7 @@ fun ListeningPage(library: Library, open: (String) -> Unit) {
                 }
             }
         }
-        YYNote(t("下载「Pokka」、「NeuTTS」或「Kokoro」离线语音可断网使用，也可直接使用「本机系统语音」或免密钥的「百度在线语音」。"))
+        YYNote(t("下载「米粒」、「Pokka」、「NeuTTS」或「Kokoro」离线语音可断网使用，也可直接使用「本机系统语音」或免密钥的「百度在线语音」。"))
         YYLabel(t("语速"))
         YYGroup {
             row {
@@ -772,6 +790,7 @@ fun VoiceSourcePage(id: String, openSettings: () -> Unit) {
     val lib = app.yuyue.YuyueApp.instance.library
     val kokoroState = app.yuyue.speech.KokoroModel.state
     val neuTtsState = app.yuyue.speech.NeuTtsModel.state
+    val miliState = app.yuyue.speech.MiliModel.state
     val pokkaStateKey = Triple(
         app.yuyue.speech.PokkaModel.miniState::class,
         app.yuyue.speech.PokkaModel.standardState::class,
@@ -881,7 +900,7 @@ fun VoiceSourcePage(id: String, openSettings: () -> Unit) {
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    LaunchedEffect(book, chosenID, version, resumeTick, kokoroState::class, neuTtsState::class, pokkaStateKey) {
+    LaunchedEffect(book, chosenID, version, resumeTick, kokoroState::class, neuTtsState::class, miliState::class, pokkaStateKey) {
         val loaded = withContext(Dispatchers.IO) {
             if (resumeTick > 0) SystemVoice.Engine.refresh(context) else SystemVoice.Engine.init(context)
             val all = Voices.all(book.tag)
@@ -942,7 +961,15 @@ fun VoiceSourcePage(id: String, openSettings: () -> Unit) {
                     )
                 }
             }
-            if (id == POKKA) {
+            if (id == MILI) {
+                MiliVoiceSourceBanner(
+                    dataDir = lib.dataDir,
+                    book = book,
+                    current = current,
+                    voices = voices,
+                    onSwitched = { version++ },
+                )
+            } else if (id == POKKA) {
                 PokkaVoiceSourceBanner(
                     dataDir = lib.dataDir,
                     book = book,
@@ -1825,6 +1852,7 @@ fun VoiceSourceSettings(id: String, back: () -> Unit) {
     val chosenID by rememberPref(book.key, "")
     val kokoroState = app.yuyue.speech.KokoroModel.state
     val neuTtsState = app.yuyue.speech.NeuTtsModel.state
+    val miliState = app.yuyue.speech.MiliModel.state
     val pokkaStateKey = Triple(
         app.yuyue.speech.PokkaModel.miniState::class,
         app.yuyue.speech.PokkaModel.standardState::class,
@@ -1847,7 +1875,7 @@ fun VoiceSourceSettings(id: String, back: () -> Unit) {
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    LaunchedEffect(id, book, chosenID, version, resumeTick, kokoroState::class, neuTtsState::class, pokkaStateKey) {
+    LaunchedEffect(id, book, chosenID, version, resumeTick, kokoroState::class, neuTtsState::class, miliState::class, pokkaStateKey) {
         if (id == SYSTEM) {
             val (c, label) = withContext(Dispatchers.IO) {
                 if (resumeTick > 0) SystemVoice.Engine.refresh(context) else SystemVoice.Engine.init(context)
@@ -1855,6 +1883,17 @@ fun VoiceSourceSettings(id: String, back: () -> Unit) {
             }
             count = c
             engineLabel = label
+        } else if (id == MILI) {
+            val loaded = withContext(Dispatchers.IO) {
+                SystemVoice.Engine.init(context)
+                val mili = app.yuyue.speech.MiliModel.voices(lib.dataDir)
+                val cur = (if (chosenID.isNotEmpty()) Voices.find(chosenID)?.takeIf { it.speaks(book.tag) } else null) ?: Voices.best(book.tag)
+                val def = app.yuyue.speech.MiliModel.defaultNarrator(lib.dataDir, book.tag) ?: mili.firstOrNull { it.speaks(book.tag) } ?: mili.firstOrNull()
+                Triple(mili.size, cur, def)
+            }
+            count = loaded.first
+            current = loaded.second
+            defaultOffline = loaded.third
         } else if (id == POKKA) {
             val loaded = withContext(Dispatchers.IO) {
                 SystemVoice.Engine.init(context)
@@ -1891,7 +1930,14 @@ fun VoiceSourceSettings(id: String, back: () -> Unit) {
         }
     }
     YYPage {
-        if (id == POKKA) {
+        if (id == MILI) {
+            MiliSourceSettingsBody(
+                dataDir = lib.dataDir,
+                current = current,
+                defaultOffline = defaultOffline,
+                onChanged = { version++ },
+            )
+        } else if (id == POKKA) {
             PokkaSourceSettingsBody(
                 dataDir = lib.dataDir,
                 voiceCount = count,
@@ -2957,6 +3003,187 @@ private fun PokkaSourceSettingsBody(
                 onChanged()
             },
         ) { removingTier = null }
+    }
+}
+
+private fun miliSourceSubtitle(dataDir: java.io.File): String {
+    if (app.yuyue.speech.MiliModel.installed(dataDir)) {
+        return t("已下载 · 中英双语 3 个音色 · 离线可用")
+    }
+    return when (val st = app.yuyue.speech.MiliModel.state) {
+        is app.yuyue.speech.MiliModel.State.Downloading ->
+            t("正在下载米粒离线语音 %lld%%", (st.progress * 100).roundToInt().coerceIn(0, 99).toLong())
+        app.yuyue.speech.MiliModel.State.Failed ->
+            t("下载中断 · 点进去继续下载（支持断点续传）")
+        else ->
+            t("中英双语 3 个音色（约 8.5 MB）· 含多音字与停顿模型")
+    }
+}
+
+@Composable
+private fun MiliVoiceSourceBanner(
+    dataDir: java.io.File,
+    book: VoiceBook,
+    current: BookVoice?,
+    voices: List<BookVoice>?,
+    onSwitched: () -> Unit,
+) {
+    val _st = app.yuyue.speech.MiliModel.state
+    if (!app.yuyue.speech.MiliModel.installed(dataDir)) {
+        Box(Modifier.padding(bottom = YY.s(8))) {
+            app.yuyue.reader.PrepareMiliRow(dataDir, book.tag)
+        }
+    } else {
+        val defaultOffline = remember(voices, book) {
+            app.yuyue.speech.MiliModel.defaultNarrator(dataDir, book.tag) ?: voices?.firstOrNull()
+        }
+        if (current != null && sourceOf(current) != MILI && defaultOffline != null) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = YY.s(8))
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(YY.c.card)
+                    .border(0.5.dp, YY.c.line, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 11.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    t("米粒离线语音已就绪，当前仍在使用「%@」", voiceSourceTitle(sourceOf(current))),
+                    style = YY.font(11f),
+                    color = YY.c.t2,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    t("立即切换"),
+                    style = YY.font(11.5f, FontWeight.SemiBold),
+                    color = YY.tint.accent,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable {
+                            ListeningFocus.pick(defaultOffline)
+                            onSwitched()
+                        }
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MiliSourceSettingsBody(
+    dataDir: java.io.File,
+    current: BookVoice?,
+    defaultOffline: BookVoice?,
+    onChanged: () -> Unit,
+) {
+    val st = app.yuyue.speech.MiliModel.state
+    val miliReady = app.yuyue.speech.MiliModel.installed(dataDir)
+    val usingMili = current != null && sourceOf(current) == MILI
+    var askingRemove by remember { mutableStateOf(false) }
+
+    PanelHeader(voiceSourceTitle(MILI), t("中英双语超轻量离线语音"), YY.c.ok) { SourceTile(MILI, 34f) }
+    YYGroup {
+        row {
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = YY.s(8)),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(YY.s(8)),
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(YY.s(1))) {
+                    Text(t("米粒 v0.3.1（中英双语）"), style = YY.font(11.5f, FontWeight.Medium), color = YY.c.t1)
+                    Text(t("约 8.5 MB · 3 个音色与多音字停顿模型"), style = YY.font(10f), color = YY.c.t3)
+                }
+                when {
+                    miliReady -> {
+                        SourceBadgePill(t("已就绪"), 0)
+                        YYButton(t("删除"), ButtonKind.Raised, ButtonSize.Small) {
+                            askingRemove = true
+                        }
+                    }
+                    st is app.yuyue.speech.MiliModel.State.Downloading -> {
+                        Text(
+                            t("下载中 %lld%%", (st.progress * 100).roundToInt().coerceIn(0, 99).toLong()),
+                            style = YY.font(11f, tnum = true),
+                            color = YY.c.ok,
+                        )
+                        YYButton(t("取消"), ButtonKind.Raised, ButtonSize.Small) {
+                            app.yuyue.speech.MiliModel.cancelDownload()
+                        }
+                    }
+                    st is app.yuyue.speech.MiliModel.State.Failed -> {
+                        YYButton(t("再试"), ButtonKind.Main, ButtonSize.Small) {
+                            app.yuyue.speech.MiliModel.startDownload(dataDir)
+                        }
+                    }
+                    else -> {
+                        YYButton(t("下载"), ButtonKind.Main, ButtonSize.Small) {
+                            app.yuyue.speech.MiliModel.startDownload(dataDir)
+                        }
+                    }
+                }
+            }
+        }
+        if (miliReady) {
+            val statusVal = when {
+                usingMili -> t("已启用 · %@", current!!.name)
+                current != null -> t("仍在使用「%@」", voiceSourceTitle(sourceOf(current)))
+                else -> t("未选用")
+            }
+            row { YYRow(t("当前朗读"), value = statusVal) }
+        }
+        row { YYRow(t("费用"), value = t("免费 · 不联网")) }
+    }
+    if (miliReady && current != null && !usingMili && defaultOffline != null) {
+        Spacer(Modifier.height(YY.s(10)))
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(YY.c.card)
+                .border(0.5.dp, YY.c.line, RoundedCornerShape(10.dp))
+                .padding(horizontal = 11.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                t("米粒离线语音已就绪，当前仍在使用「%@」", voiceSourceTitle(sourceOf(current))),
+                style = YY.font(11f),
+                color = YY.c.t2,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                t("立即切换"),
+                style = YY.font(11.5f, FontWeight.SemiBold),
+                color = YY.tint.accent,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable {
+                        ListeningFocus.pick(defaultOffline)
+                        onChanged()
+                    }
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+            )
+        }
+    }
+    YYNote(t("约 8.5 MB 包含中英双语共享主干、3 个音色（苏晴、林溪、陆川）与多音字停顿模型，支持中英混排离线朗读。"))
+
+    if (askingRemove) {
+        ConfirmDialog(
+            t("移除米粒离线语音？"),
+            t("移除后将改用其他离线或系统声音朗读，随时可重新下载。"),
+            t("移除"),
+            {
+                app.yuyue.speech.MiliModel.removeInstalled(dataDir)
+                onChanged()
+            },
+        ) { askingRemove = false }
     }
 }
 

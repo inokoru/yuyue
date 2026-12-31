@@ -36,6 +36,7 @@ nonisolated enum LiveVoiceModel {
             KokoroDownload.shared.refresh()
             NeuTtsDownload.shared.refresh()
             PokkaDownload.shared.refresh()
+            MiliDownload.shared.refresh()
         }
     }
 

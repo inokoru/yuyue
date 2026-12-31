@@ -704,7 +704,7 @@ features:
           - windows:Yuyue.Tests/SpeechAndDramaTests.cs::RestReminderClock_CountsActiveReadingPausesWhenIdleOrSleepingSnoozesAndResets
 
   - id: listening.local_and_cloud_voices
-    title: 本机离线声音（Pokka / NeuTTS / Kokoro）与在线/云端声音（百度在线语音 / EdgeTTS 日法语 / 自定义）
+    title: 本机离线声音（米粒 / Pokka / NeuTTS / Kokoro）与在线/云端声音（百度在线语音 / EdgeTTS 日法语 / 自定义）
     owner_layer: core+native
     testing_ref: 二.5-8
     platforms:
@@ -777,6 +777,40 @@ features:
           - rust:yuyue-core/src/pokka.rs::pkv_roundtrip_and_resampling
           - windows:Yuyue.Tests/CohereAndOfflineVoiceTests.cs::PokkaVoiceModelLanguageNormalizationTierSupportAndEngineClassificationWork
           - windows:Yuyue.Tests/CohereAndOfflineVoiceTests.cs::PokkaClonedVoicePathHelperDetectsValidPkvFile
+
+  - id: listening.offline_mili
+    title: 米粒（mili-tts v0.3.1）超轻量中英双语离线朗读（约 8.5 MB，含多音字与停顿模型及 3 音色 FiLM 热切）
+    owner_layer: core+native
+    testing_ref: 二.5-8
+    platforms:
+      mac:
+        status: done
+        tests:
+          - rust:yuyue-core/src/mili.rs::language_support_covers_mandarin_and_english_only
+          - rust:yuyue-core/src/mili.rs::builtin_voices_and_manifest_match_v031_release
+          - rust:yuyue-core/src/mili.rs::bilingual_frontend_handles_zh_en_and_code_switching
+          - apple:YuyueSnapshotTests/SpeechCancellationTests.swift::miliCatalogCoversBilingualVoicesAndRoutesEngineMetrics
+      ios:
+        status: done
+        tests:
+          - rust:yuyue-core/src/mili.rs::language_support_covers_mandarin_and_english_only
+          - rust:yuyue-core/src/mili.rs::builtin_voices_and_manifest_match_v031_release
+          - rust:yuyue-core/src/mili.rs::bilingual_frontend_handles_zh_en_and_code_switching
+          - apple:YuyueSnapshotTests/SpeechCancellationTests.swift::miliCatalogCoversBilingualVoicesAndRoutesEngineMetrics
+      android:
+        status: done
+        tests:
+          - rust:yuyue-core/src/mili.rs::language_support_covers_mandarin_and_english_only
+          - rust:yuyue-core/src/mili.rs::builtin_voices_and_manifest_match_v031_release
+          - rust:yuyue-core/src/mili.rs::bilingual_frontend_handles_zh_en_and_code_switching
+          - android:app/src/test/java/app/yuyue/speech/MiliVoiceTest.kt::MiliVoiceTest
+      windows:
+        status: done
+        tests:
+          - rust:yuyue-core/src/mili.rs::language_support_covers_mandarin_and_english_only
+          - rust:yuyue-core/src/mili.rs::builtin_voices_and_manifest_match_v031_release
+          - rust:yuyue-core/src/mili.rs::bilingual_frontend_handles_zh_en_and_code_switching
+          - windows:Yuyue.Tests/CohereAndOfflineVoiceTests.cs::MiliVoiceModelLanguageSupportCatalogAndEngineClassificationWork
 
   - id: listening.background_and_media_controls
     title: 后台继续听与锁屏/耳机/任务栏媒体控制

@@ -60,6 +60,9 @@ struct VoiceCatalogSections: View {
         let isFiltering = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || genderFilter != .all
 
         let readyVoices: [any Voice] = if case .ready(let list) = catalog.recommended { list } else { [] }
+        let miliVoices = readyVoices.compactMap { $0 as? MiliVoice }.filter { v in
+            matchesSearch([v.id, v.name, v.summaryLine, "mili 米粒 mili-tts 双语 离线 offline"], gender: v.spec.gender)
+        }
         let pokkaVoices = readyVoices.compactMap { $0 as? PokkaVoice }.filter { v in
             matchesSearch([v.id, v.name, v.summaryLine, v.spec.variety, "pokka 离线 offline", ForeignVoiceCatalog.accentKeywords(for: v.spec.variety)], gender: v.spec.gender)
         }
@@ -115,6 +118,21 @@ struct VoiceCatalogSections: View {
                     YYGroup { downloadRow }
                 case .ready:
                     EmptyView()
+                }
+            }
+
+            if (categoryFilter == nil || categoryFilter == .mili), !miliVoices.isEmpty {
+                YYLabel("\(String(localized: "米粒离线")) (\(miliVoices.count))")
+                YYGroup {
+                    ForEach(miliVoices, id: \.id) { mv in
+                        let isReady = mv.id == readyVoiceID
+                        row(
+                            voice: mv,
+                            badge: isReady ? String(localized: "已就绪") : (mv.spec.narrator ? String(localized: "旁白") : nil),
+                            green: isReady,
+                            detail: usedByLabel?(mv.id) ?? mv.summaryLine
+                        )
+                    }
                 }
             }
 
@@ -261,6 +279,9 @@ struct VoiceCatalogSections: View {
             refreshTick &+= 1
         }
         .onReceive(NotificationCenter.default.publisher(for: PokkaModel.ready)) { _ in
+            refreshTick &+= 1
+        }
+        .onReceive(NotificationCenter.default.publisher(for: MiliModel.ready)) { _ in
             refreshTick &+= 1
         }
         .onReceive(NotificationCenter.default.publisher(for: NeuTtsModel.ready)) { _ in
@@ -998,6 +1019,7 @@ struct VoicePickerSheet: View {
         .toolbar(.hidden)
         .onReceive(NotificationCenter.default.publisher(for: ClonedVoices.changed)) { _ in phoneRefreshTick &+= 1 }
         .onReceive(NotificationCenter.default.publisher(for: PokkaModel.ready)) { _ in phoneRefreshTick &+= 1 }
+        .onReceive(NotificationCenter.default.publisher(for: MiliModel.ready)) { _ in phoneRefreshTick &+= 1 }
         .onReceive(NotificationCenter.default.publisher(for: NeuTtsModel.ready)) { _ in phoneRefreshTick &+= 1 }
         .onReceive(NotificationCenter.default.publisher(for: KokoroModel.ready)) { _ in phoneRefreshTick &+= 1 }
     }

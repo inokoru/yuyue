@@ -386,6 +386,11 @@ import YuyueCore
                 appendUnique(CastVoiceSlot(id: pv.id, gender: pv.spec.gender, age: .young))
             }
         }
+        if MiliModel.isInstalled, MiliModel.supportsLanguage(language) {
+            for mv in MiliModel.builtinVoices(for: language) {
+                appendUnique(CastVoiceSlot(id: mv.id, gender: mv.spec.gender, age: .young))
+            }
+        }
 
         // 3. Offline Kokoro speakers (structured gender directly from Core catalog).
         if KokoroModel.isInstalled {

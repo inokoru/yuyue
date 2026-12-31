@@ -694,6 +694,7 @@ public sealed class LibraryService : IDisposable
     public CompanionUsageLedger Usage { get; }
     public CompanionClient Companion { get; }
     public BuiltInEcdict Ecdict { get; }
+    public MiliVoiceModel Mili { get; }
     public PokkaVoiceModel Pokka { get; }
     public NeuTtsVoiceModel NeuTts { get; }
     public KokoroVoiceModel Kokoro { get; }
@@ -754,6 +755,11 @@ public sealed class LibraryService : IDisposable
         Analytics = new AirTrafficClient(Prefs, SavePrefs);
         Usage = new CompanionUsageLedger(DataDir, () => Prefs.AiDailyLlmTokenCap, () => Prefs.AiDailyTtsCharCap);
         Ecdict = new BuiltInEcdict();
+        Mili = new MiliVoiceModel(DataDir, (langKey, vid) =>
+        {
+            Prefs.SetVoiceForLanguage(langKey, vid);
+            SavePrefs();
+        });
         Pokka = new PokkaVoiceModel(
             DataDir,
             getPreferredTier: () => PokkaVoiceModel.ParseTier(Prefs.PokkaModelTier),
@@ -1309,6 +1315,8 @@ public sealed class LibraryService : IDisposable
             _prefsDebounceTimer = null;
         }
         try { Analytics.Dispose(); } catch { }
+        Mili.CancelDownload();
+        MiliEngineHost.Instance.CloseSession();
         Pokka.CancelDownload();
         PokkaEngineHost.Instance.CloseSession();
         NeuTts.CancelDownload();

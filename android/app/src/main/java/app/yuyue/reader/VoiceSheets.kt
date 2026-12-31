@@ -60,6 +60,8 @@ import app.yuyue.speech.ClonedVoices
 import app.yuyue.speech.CloudVoice
 import app.yuyue.speech.KokoroModel
 import app.yuyue.speech.KokoroVoice
+import app.yuyue.speech.MiliModel
+import app.yuyue.speech.MiliVoice
 import app.yuyue.speech.NeuTtsModel
 import app.yuyue.speech.NeuTtsVoice
 import app.yuyue.speech.Player
@@ -152,6 +154,86 @@ fun PrepareBetterVoiceRow(core: YuyueCore, dataDir: File, language: String) {
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
                         .clickable { KokoroModel.startDownload(core, dataDir) }
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun PrepareMiliRow(dataDir: File, language: String) {
+    if (!MiliModel.supportsLanguage(language)) return
+    val st = MiliModel.state
+    if (st is MiliModel.State.Ready || MiliModel.installed(dataDir)) return
+
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(YY.c.bg)
+            .border(0.5.dp, YY.c.line, RoundedCornerShape(10.dp))
+            .padding(horizontal = 11.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        when (st) {
+            is MiliModel.State.Downloading -> {
+                val pct = (st.progress * 100).roundToInt().coerceIn(0, 99)
+                Text(
+                    t("正在下载米粒离线语音 %lld%%", pct.toLong()),
+                    fontSize = 11.5.sp,
+                    color = YY.c.t2,
+                    style = YY.tnum,
+                    modifier = Modifier.weight(1f),
+                )
+                Box(
+                    Modifier
+                        .width(72.dp)
+                        .height(3.dp)
+                        .clip(CircleShape)
+                        .background(YY.c.inset),
+                ) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth(st.progress.toFloat().coerceIn(0.03f, 1f))
+                            .height(3.dp)
+                            .background(YY.tint.accent),
+                    )
+                }
+                Text(
+                    t("取消"),
+                    fontSize = 11.sp,
+                    color = YY.c.t3,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { MiliModel.cancelDownload() }
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                )
+            }
+            MiliModel.State.Failed -> {
+                Text(t("米粒离线语音下载失败"), fontSize = 11.5.sp, color = YY.c.t2, modifier = Modifier.weight(1f))
+                Text(
+                    t("再试"),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = YY.c.danger,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { MiliModel.startDownload(dataDir) }
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
+            else -> {
+                Text(t("米粒离线语音 · 约 8.5 MB"), fontSize = 11.5.sp, color = YY.c.t2, modifier = Modifier.weight(1f))
+                Text(
+                    t("下载"),
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = YY.tint.accent,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { MiliModel.startDownload(dataDir) }
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                 )
             }
@@ -609,7 +691,9 @@ fun VoiceGroupsContent(
     val scope = rememberCoroutineScope()
     val kokoroState = KokoroModel.state
     val neuTtsState = NeuTtsModel.state
+    val miliState = MiliModel.state
     val pokkaStateKey = Triple(PokkaModel.miniState::class, PokkaModel.standardState::class, PokkaModel.preferredTier)
+    var miliVoices by remember { mutableStateOf<List<MiliVoice>>(emptyList()) }
     var pokkaVoices by remember { mutableStateOf<List<PokkaVoice>>(emptyList()) }
     var neuTtsVoices by remember { mutableStateOf<List<NeuTtsVoice>>(emptyList()) }
     var kokoroVoices by remember { mutableStateOf<List<KokoroVoice>>(emptyList()) }
@@ -649,11 +733,12 @@ fun VoiceGroupsContent(
 
     DisposableEffect(Unit) { onDispose { stopLocalPreview() } }
 
-    LaunchedEffect(language, showAllLanguages, bookID, refreshKey, resumeTick, kokoroState::class, neuTtsState::class, pokkaStateKey) {
+    LaunchedEffect(language, showAllLanguages, bookID, refreshKey, resumeTick, kokoroState::class, neuTtsState::class, miliState::class, pokkaStateKey) {
         if (resumeTick > 0) SystemVoice.Engine.refresh(context) else SystemVoice.Engine.init(context)
         ClonedVoices.init(context)
         withContext(Dispatchers.IO) {
             KokoroModel.register(core, dataDir)
+            val mil = if (showAllLanguages) MiliModel.voices(dataDir) else MiliModel.voices(dataDir, language)
             val pok = if (showAllLanguages) PokkaModel.voices(dataDir) else PokkaModel.voices(dataDir, language)
             val neu = if (showAllLanguages) NeuTtsModel.voices(dataDir) else NeuTtsModel.voices(dataDir, language)
             val kok = if (showAllLanguages) KokoroModel.voices(core, dataDir) else KokoroModel.voices(core, dataDir, language)
@@ -664,6 +749,7 @@ fun VoiceGroupsContent(
             val sys = SystemVoice.Engine.voices()
                 .let { list -> if (showAllLanguages) list else list.filter { it.speaks(language) } }
                 .sortedWith(compareByDescending<SystemVoice> { it.isSystemDefault }.thenByDescending { it.isOffline })
+            miliVoices = mil
             pokkaVoices = pok
             neuTtsVoices = neu
             kokoroVoices = kok
@@ -747,6 +833,11 @@ fun VoiceGroupsContent(
         if (previewFailedKey == key) previewError ?: t("试听暂不可用，请检查网络或稍后再试") else null
 
     val isFiltering = query.trim().isNotEmpty() || genderFilter != VoicePickerGenderFilter.ALL
+    val fMili = remember(miliVoices, query, genderFilter) {
+        miliVoices.filter { v ->
+            VoicePickerCatalog.matchesVoice(listOf(v.id, v.name, v.summaryLine, "mili 米粒 mili-tts 双语 离线 offline"), v.spec.gender, query, genderFilter)
+        }
+    }
     val fPokka = remember(pokkaVoices, query, genderFilter) {
         pokkaVoices.filter { v ->
             VoicePickerCatalog.matchesVoice(
@@ -798,9 +889,10 @@ fun VoiceGroupsContent(
         }
     }
 
-    LaunchedEffect(fPokka, fNeuTts, fKokoro, fCloned, fCloudByProvider, fSystem, showCloneAction) {
+    LaunchedEffect(fMili, fPokka, fNeuTts, fKokoro, fCloned, fCloudByProvider, fSystem, showCloneAction) {
         if (onCategoriesComputed != null) {
             val cats = buildList<Pair<VoicePickerCategory, Int>> {
+                if (fMili.isNotEmpty()) add(VoicePickerCategory.Mili to fMili.size)
                 if (fPokka.isNotEmpty()) add(VoicePickerCategory.Pokka to fPokka.size)
                 if (fNeuTts.isNotEmpty()) add(VoicePickerCategory.NeuTts to fNeuTts.size)
                 if (fKokoro.isNotEmpty()) add(VoicePickerCategory.Kokoro to fKokoro.size)
@@ -813,6 +905,8 @@ fun VoiceGroupsContent(
     }
 
     val hasFollowRow = roleName != null && onPickFollowNarrator != null && categoryFilter == null && !isFiltering
+    val showMili = (categoryFilter == null || categoryFilter == VoicePickerCategory.Mili) &&
+        ((fMili.isNotEmpty()) || (!isFiltering && (showAllLanguages || MiliModel.supportsLanguage(language)) && categoryFilter == null && miliVoices.isEmpty()))
     val showPokka = (categoryFilter == null || categoryFilter == VoicePickerCategory.Pokka) &&
         ((fPokka.isNotEmpty()) || (!isFiltering && (showAllLanguages || PokkaModel.supportsLanguage(language)) && !PokkaModel.deviceUnsupported && categoryFilter == null && pokkaVoices.isEmpty()))
     val showNeuTts = (categoryFilter == null || categoryFilter == VoicePickerCategory.NeuTts) &&
@@ -827,7 +921,7 @@ fun VoiceGroupsContent(
     val showSystem = (categoryFilter == null || categoryFilter == VoicePickerCategory.System) &&
         (fSystem.isNotEmpty() || (!isFiltering && categoryFilter == null))
 
-    val nothingShown = !hasFollowRow && !hasQuickAbove && !showPokka && !showNeuTts && !showRecommended && !showMine && visibleCloud.isEmpty() && !showSystem
+    val nothingShown = !hasFollowRow && !hasQuickAbove && !showMili && !showPokka && !showNeuTts && !showRecommended && !showMine && visibleCloud.isEmpty() && !showSystem
     if (nothingShown && onResetFilters != null) {
         VoicePickerEmptyState(onReset = onResetFilters)
         return
@@ -855,6 +949,22 @@ fun VoiceGroupsContent(
     }
 
     // 1. 本机离线
+    if (showMili) {
+        MiliVoiceGroupSection(
+            dataDir = dataDir,
+            miliVoices = fMili,
+            roleName = roleName,
+            roles = roles,
+            selectedId = selectedId,
+            readyVoiceId = readyVoiceId,
+            hasAboveSection = hasFollowRow || hasQuickAbove,
+            previewStateOf = ::previewStateOf,
+            previewErrorOf = ::previewErrorOf,
+            onPreview = { playPreview(it) },
+            onPickVoice = onPickVoice,
+        )
+    }
+
     if (showPokka) {
         PokkaVoiceGroupSection(
             dataDir = dataDir,
@@ -864,7 +974,7 @@ fun VoiceGroupsContent(
             roles = roles,
             selectedId = selectedId,
             readyVoiceId = readyVoiceId,
-            hasAboveSection = hasFollowRow || hasQuickAbove,
+            hasAboveSection = hasFollowRow || hasQuickAbove || showMili,
             previewStateOf = ::previewStateOf,
             previewErrorOf = ::previewErrorOf,
             onPreview = { playPreview(it) },
@@ -881,7 +991,7 @@ fun VoiceGroupsContent(
             roles = roles,
             selectedId = selectedId,
             readyVoiceId = readyVoiceId,
-            hasAboveSection = hasFollowRow || hasQuickAbove || showPokka,
+            hasAboveSection = hasFollowRow || hasQuickAbove || showMili || showPokka,
             previewStateOf = ::previewStateOf,
             previewErrorOf = ::previewErrorOf,
             onPreview = { playPreview(it) },
@@ -895,7 +1005,7 @@ fun VoiceGroupsContent(
         YYLabel(
             t("本机离线 · Kokoro"),
             if (fKokoro.isNotEmpty() || recommended.isNotEmpty()) t("跨端离线好声音") else null,
-            top = if (!hasFollowRow && !hasQuickAbove && !showPokka && !showNeuTts) 4.dp else YY.s(18),
+            top = if (!hasFollowRow && !hasQuickAbove && !showMili && !showPokka && !showNeuTts) 4.dp else YY.s(18),
         )
         YYGroup {
             when {
@@ -1345,6 +1455,103 @@ internal fun previewSampleLine(raw: String?, language: String): String {
     val cut = cleaned.indexOfAny(breaks, startIndex = minCut)
     if (cut in minCut..maxLen) return cleaned.substring(0, cut + 1)
     return cleaned.take(maxLen)
+}
+
+@Composable
+private fun MiliVoiceGroupSection(
+    dataDir: File,
+    miliVoices: List<MiliVoice>,
+    roleName: String?,
+    roles: List<CastCharacter>,
+    selectedId: String?,
+    readyVoiceId: String?,
+    hasAboveSection: Boolean,
+    previewStateOf: (String) -> PreviewState,
+    previewErrorOf: (String) -> String?,
+    onPreview: (BookVoice) -> Unit,
+    onPickVoice: (BookVoice) -> Unit,
+) {
+    val st = MiliModel.state
+    YYLabel(
+        t("米粒离线语音"),
+        if (miliVoices.isNotEmpty()) t("中英双语超轻量离线") else null,
+        top = if (!hasAboveSection) 4.dp else YY.s(18),
+    )
+    YYGroup {
+        if (miliVoices.isEmpty()) {
+            row {
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    when (st) {
+                        is MiliModel.State.Downloading -> {
+                            val pct = (st.progress * 100).roundToInt().coerceIn(0, 99)
+                            Column(Modifier.weight(1f)) {
+                                Text(t("正在下载米粒离线语音 %lld%%", pct.toLong()), fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = YY.c.t1, style = YY.tnum)
+                                Text(t("中英双语 3 个音色 · 断网可用"), fontSize = 10.5.sp, color = YY.c.t3)
+                            }
+                            YYButton(t("取消"), kind = ButtonKind.Raised, size = ButtonSize.Small) {
+                                MiliModel.cancelDownload()
+                            }
+                        }
+                        MiliModel.State.Failed -> {
+                            Column(Modifier.weight(1f)) {
+                                Text(t("米粒离线语音下载失败"), fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = YY.c.t1)
+                                Text(t("检查网络后重试"), fontSize = 10.5.sp, color = YY.c.t3)
+                            }
+                            YYButton(t("再试"), kind = ButtonKind.Main, size = ButtonSize.Small) {
+                                MiliModel.startDownload(dataDir)
+                            }
+                        }
+                        else -> {
+                            Column(Modifier.weight(1f)) {
+                                Text(t("米粒离线语音 · 约 8.5 MB"), fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = YY.c.t1)
+                                Text(t("中英双语 3 个音色 · 含多音字与停顿模型"), fontSize = 10.5.sp, color = YY.c.t3)
+                            }
+                            YYButton(t("下载"), kind = ButtonKind.Main, size = ButtonSize.Small) {
+                                MiliModel.startDownload(dataDir)
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            val primaryId = miliVoices.firstOrNull { it.spec.narrator }?.id ?: miliVoices.first().id
+            for (mv in miliVoices) {
+                val used = roles.filter { it.voiceOverride == mv.id && it.name != roleName }.map { it.name }
+                val isReady = mv.id == readyVoiceId
+                val isDef = mv.id == primaryId
+                val badge = when {
+                    isReady -> t("刚下好")
+                    isDef -> t("默认旁白")
+                    mv.spec.narrator -> t("旁白")
+                    else -> null
+                }
+                val sub = if (used.isNotEmpty()) {
+                    t("%@在用", used.joinToString(t("、"))) + " · " + mv.summaryLine
+                } else {
+                    mv.summaryLine
+                }
+                row {
+                    VoiceChoiceRow(
+                        avatar = mv.name.take(1).ifEmpty { "米" },
+                        title = mv.name,
+                        badge = badge,
+                        badgeAccent = isReady || isDef,
+                        subtitle = sub,
+                        selected = selectedId == mv.id,
+                        previewState = previewStateOf(mv.id),
+                        error = previewErrorOf(mv.id),
+                        onPreview = { onPreview(mv) },
+                        onMore = null,
+                        onClick = { onPickVoice(mv) },
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable

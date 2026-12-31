@@ -296,6 +296,18 @@ final class ListeningFocus {
     func line(_ book: VoiceBook) -> String { lines[book] ?? book.line }
 
     func listen(_ voice: any Voice, text: String) {
+        if voice is MiliVoice, !MiliModel.isInstalled {
+            Voices.stopPreview()
+            if source == nil {
+                page = nil
+                macPanel = false
+                macPanelSource = nil
+            }
+            listening = voice.id
+            MiliDownload.shared.queueSelection(voice.id, for: book.key)
+            tick &+= 1
+            return
+        }
         if let pv = voice as? PokkaVoice,
            let ctx = LiveVoiceModel.context,
            !PokkaModel.isVoiceInstalled(pv.spec, in: ctx.dataDir) {
@@ -353,6 +365,15 @@ final class ListeningFocus {
     }
 
     func pick(_ voice: any Voice, book: VoiceBook) {
+        if voice is MiliVoice, !MiliModel.isInstalled {
+            Voices.stopPreview()
+            MiliDownload.shared.queueSelection(voice.id, for: book.key)
+            withAnimation(YYMotion.layout) {
+                listening = voice.id
+                tick &+= 1
+            }
+            return
+        }
         if let pv = voice as? PokkaVoice,
            let ctx = LiveVoiceModel.context,
            !PokkaModel.isVoiceInstalled(pv.spec, in: ctx.dataDir) {
@@ -431,7 +452,7 @@ final class ListeningFocus {
         switch target {
         case .cloud(let p):
             return !macPanel && page == p
-        case .pokka, .neutts, .kokoro, .mac:
+        case .mili, .pokka, .neutts, .kokoro, .mac:
             return macPanel && (macPanelSource ?? source ?? .neutts) == target
         }
     }
@@ -448,7 +469,7 @@ final class ListeningFocus {
             macPanel = false
             macPanelSource = nil
             page = p
-        case .pokka, .neutts, .kokoro, .mac:
+        case .mili, .pokka, .neutts, .kokoro, .mac:
             page = nil
             macPanelSource = target
             macPanel = true
@@ -1371,249 +1392,323 @@ struct MacVoicePanel: View {
     }
 
     var body: some View {
-        let _ = KokoroDownload.shared.phase
-        let pokkaDl = PokkaDownload.shared
-        let neuDl = NeuTtsDownload.shared
         VStack(alignment: .leading, spacing: 10) {
             switch source {
+            case .mili:
+                MacMiliVoicePanel(source: source)
             case .pokka:
-                PanelHeader(title: source.title, detail: String(localized: "多语种本机离线朗读与本地克隆")) {
-                    ServiceTile(mark: source.mark, size: 34)
-                }
-                PanelCard {
-                    PanelRow { Text("Pokka Mini（精简版）") } trailing: {
-                        if PokkaModel.isInstalled(.mini) {
-                            HStack(spacing: 6) {
-                                if PokkaModel.activeTier == .mini {
-                                    SettingsPill(String(localized: "当前使用"), tone: .ok)
-                                } else {
-                                    Button("切换使用") { pokkaDl.selectTier(.mini) }.controlSize(.small)
-                                }
-                                Button("删除") { pokkaDl.remove(tier: .mini) }.controlSize(.small)
-                            }
-                        } else {
-                            switch pokkaDl.miniPhase {
-                            case .downloading(let frac):
-                                HStack(spacing: 6) {
-                                    Text("\(Int((frac * 100).rounded()))%").font(.yy(size: 11)).monospacedDigit().foregroundStyle(YYColor.ok)
-                                    Button("暂停") { pokkaDl.pause(tier: .mini) }.controlSize(.small)
-                                }
-                            case .paused(let frac):
-                                HStack(spacing: 6) {
-                                    Text("\(Int((frac * 100).rounded()))%").font(.yy(size: 11)).monospacedDigit().foregroundStyle(YYColor.t2)
-                                    Button("继续") { pokkaDl.start(tier: .mini) }.controlSize(.small)
-                                }
-                            default:
-                                Button("下载（约 \(PokkaModel.miniMegabytes) MB）") { pokkaDl.start(tier: .mini) }.controlSize(.small)
-                            }
-                        }
-                    }
-                    PanelRow { Text("Pokka 标准版（含粤语）") } trailing: {
-                        if PokkaModel.isInstalled(.standard) {
-                            HStack(spacing: 6) {
-                                if PokkaModel.activeTier == .standard {
-                                    SettingsPill(String(localized: "当前使用"), tone: .ok)
-                                } else {
-                                    Button("切换使用") { pokkaDl.selectTier(.standard) }.controlSize(.small)
-                                }
-                                Button("删除") { pokkaDl.remove(tier: .standard) }.controlSize(.small)
-                            }
-                        } else {
-                            switch pokkaDl.standardPhase {
-                            case .downloading(let frac):
-                                HStack(spacing: 6) {
-                                    Text("\(Int((frac * 100).rounded()))%").font(.yy(size: 11)).monospacedDigit().foregroundStyle(YYColor.ok)
-                                    Button("暂停") { pokkaDl.pause(tier: .standard) }.controlSize(.small)
-                                }
-                            case .paused(let frac):
-                                HStack(spacing: 6) {
-                                    Text("\(Int((frac * 100).rounded()))%").font(.yy(size: 11)).monospacedDigit().foregroundStyle(YYColor.t2)
-                                    Button("继续") { pokkaDl.start(tier: .standard) }.controlSize(.small)
-                                }
-                            default:
-                                Button("下载（约 \(PokkaModel.standardMegabytes) MB）") { pokkaDl.start(tier: .standard) }.controlSize(.small)
-                            }
-                        }
-                    }
-                    PanelRow { Text("费用") } trailing: {
-                        Text("免费 · 不联网").font(.yy(size: 12)).foregroundStyle(YYColor.t2)
-                    }
-                }
-                PanelCard {
-                    PanelButton(systemImage: "plus.circle", tint: YYTint.standard.accent) {
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("克隆一个声音")
-                                .font(.yy(size: 12, weight: .medium))
-                                .foregroundStyle(YYColor.t1)
-                            Text("无需参考文本，自动裁剪静音并保留最多 10 秒有效语音")
-                                .font(.yy(size: 10.5))
-                                .foregroundStyle(YYColor.t3)
-                        }
-                        Spacer(minLength: 0)
-                    } action: {
-                        ListeningFocus.shared.showingCloneSheet = true
-                    }
-                }
-                PanelHint(String(localized: "精简版支持 15 语 30 音色（约 162 MB），标准版支持 25 语 40 音色含粤语（约 497 MB），均内置本地离线克隆能力。"))
+                MacPokkaVoicePanel(source: source)
             case .neutts:
-                PanelHeader(title: source.title, detail: String(localized: "9 语超轻量离线朗读与本地克隆")) {
-                    ServiceTile(mark: source.mark, size: 34)
-                }
-                if neuDl.runtimeAvailable || NeuTtsModel.isInstalled {
-                    PanelCard {
-                        PanelRow { Text("NeuTTS Mini 1") } trailing: {
-                            SettingsPill(
-                                NeuTtsModel.isInstalled
-                                    ? String(localized: "已就绪 · 9 语 22 音色")
-                                    : String(localized: "待下载 · \(NeuTtsModel.totalMegabytes) MB"),
-                                tone: NeuTtsModel.isInstalled ? .ok : .warn
-                            )
-                        }
-                        PanelRow { Text("费用") } trailing: {
-                            Text("免费 · 不联网").font(.yy(size: 12)).foregroundStyle(YYColor.t2)
-                        }
-                        if NeuTtsModel.isInstalled {
-                            PanelRow { Text("神经网络引擎加速") } trailing: {
-                                switch neuDl.anePhase {
-                                case .ready:
-                                    SettingsPill(String(localized: "已开启"), tone: .ok)
-                                case .downloading(let frac):
-                                    HStack(spacing: 6) {
-                                        Text("\(Int((frac * 100).rounded()))%").font(.yy(size: 11)).monospacedDigit().foregroundStyle(YYColor.ok)
-                                        Button("取消") { neuDl.cancelAne() }.controlSize(.small)
-                                    }
-                                default:
-                                    Button("下载（\(NeuTtsModel.aneMegabytes) MB）") { neuDl.startAne() }.controlSize(.small)
-                                }
-                            }
-                            PanelRow { Text("本地克隆编码器") } trailing: {
-                                switch neuDl.encoderPhase {
-                                case .ready:
-                                    SettingsPill(String(localized: "已就绪"), tone: .ok)
-                                case .downloading(let frac):
-                                    HStack(spacing: 6) {
-                                        Text("\(Int((frac * 100).rounded()))%").font(.yy(size: 11)).monospacedDigit().foregroundStyle(YYColor.ok)
-                                        Button("取消") { neuDl.cancelEncoder() }.controlSize(.small)
-                                    }
-                                default:
-                                    Button("下载（\(NeuTtsModel.encoderMegabytes) MB）") { neuDl.startEncoder() }.controlSize(.small)
-                                }
-                            }
-                        }
-                    }
-                    if !NeuTtsModel.isInstalled {
-                        PanelCard {
-                            let isDownloading = neuDl.phase.kind == .downloading
-                            PanelButton(systemImage: isDownloading ? "pause.circle" : "arrow.down.circle", tint: YYColor.ok) {
-                                switch neuDl.phase {
-                                case .downloading(let frac):
-                                    Text("正在下载 NeuTTS 离线语音 \(Int((frac * 100).rounded()))%").foregroundStyle(YYColor.ok)
-                                    Spacer(minLength: 8)
-                                    ProgressView().controlSize(.mini)
-                                    Button("暂停") { neuDl.pause() }.controlSize(.small)
-                                case .paused(let frac):
-                                    Text("已暂停 \(Int((frac * 100).rounded()))% · 点击继续下载").foregroundStyle(YYColor.t1)
-                                    Spacer(minLength: 8)
-                                    Button("取消") { neuDl.cancel() }.controlSize(.small)
-                                default:
-                                    Text("下载 NeuTTS 离线语音（\(NeuTtsModel.totalMegabytes) MB）").foregroundStyle(YYColor.ok)
-                                    Spacer(minLength: 0)
-                                }
-                            } action: {
-                                if isDownloading { neuDl.pause() } else { neuDl.start() }
-                            }
-                        }
-                    }
-                } else {
-                    PanelCard {
-                        PanelRow { Text("NeuTTS Mini 1") } trailing: {
-                            SettingsPill(String(localized: "待内置原生引擎"), tone: .quiet)
-                        }
-                        PanelRow { Text("费用") } trailing: {
-                            Text("免费 · 不联网").font(.yy(size: 12)).foregroundStyle(YYColor.t2)
-                        }
-                    }
-                }
-                PanelCard {
-                    PanelButton(systemImage: "plus.circle", tint: YYTint.standard.accent) {
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text("克隆一个声音")
-                                .font(.yy(size: 12, weight: .medium))
-                                .foregroundStyle(YYColor.t1)
-                            Text("录制 8 秒人声，全程本地处理")
-                                .font(.yy(size: 10.5))
-                                .foregroundStyle(YYColor.t3)
-                        }
-                        Spacer(minLength: 0)
-                    } action: {
-                        ListeningFocus.shared.showingCloneSheet = true
-                    }
-                }
-                PanelHint(String(localized: "支持中、英、日、韩、法、德、西、意、葡 9 语超低延迟离线流式朗读，并可在本地 8 秒离线克隆人声。"))
+                MacNeuTtsVoicePanel(source: source)
             case .kokoro:
-                PanelHeader(title: source.title, detail: String(localized: "跨端轻量离线朗读语音")) {
-                    ServiceTile(mark: source.mark, size: 34)
-                }
-                PanelCard {
-                    PanelRow { Text("Kokoro 引擎") } trailing: {
-                        SettingsPill(KokoroModel.isInstalled ? String(localized: "已就绪 · \(KokoroModel.fallbackSpeakers.count) 音色") : String(localized: "待下载 · \(KokoroModel.totalMegabytes) MB"),
-                                     tone: KokoroModel.isInstalled ? .ok : .warn)
-                    }
-                    PanelRow { Text("费用") } trailing: {
-                        Text("免费 · 不联网").font(.yy(size: 12)).foregroundStyle(YYColor.t2)
-                    }
-                }
-                if !KokoroModel.isInstalled {
-                    PanelCard {
-                        let kokoroDl = KokoroDownload.shared
-                        let isDownloading = kokoroDl.phase.kind == .downloading
-                        PanelButton(systemImage: isDownloading ? "pause.circle" : "arrow.down.circle", tint: YYColor.ok) {
-                            switch kokoroDl.phase {
-                            case .downloading(let frac):
-                                Text("正在下载离线语音 \(Int((frac * 100).rounded()))%").foregroundStyle(YYColor.ok)
-                                Spacer(minLength: 8)
-                                ProgressView().controlSize(.mini)
-                                Button("暂停") { kokoroDl.pause() }.controlSize(.small)
-                            case .paused(let frac):
-                                Text("已暂停 \(Int((frac * 100).rounded()))% · 点击继续下载").foregroundStyle(YYColor.t1)
-                                Spacer(minLength: 8)
-                                Button("取消") { kokoroDl.cancel() }.controlSize(.small)
-                            default:
-                                Text("下载 Kokoro 离线语音（\(KokoroModel.totalMegabytes) MB）").foregroundStyle(YYColor.ok)
-                                Spacer(minLength: 0)
-                            }
-                        } action: {
-                            if isDownloading { kokoroDl.pause() } else { kokoroDl.start() }
-                        }
-                    }
-                }
-                PanelHint(String(localized: "轻量级离线朗读语音，无需联网即可自然朗读中英文书籍。"))
+                MacKokoroVoicePanel(source: source)
             case .mac, .cloud:
-                PanelHeader(title: source.title, detail: String(localized: "系统自带 · 免下载离线朗读")) {
-                    ServiceTile(mark: source.mark, size: 34)
-                }
-                PanelCard {
-                    PanelRow { Text("声音") } trailing: {
-                        Text("共 \(source.voiceCount) 个").font(.yy(size: 12)).foregroundStyle(YYColor.t2)
-                    }
-                    PanelRow { Text("费用") } trailing: {
-                        Text("免费 · 不联网").font(.yy(size: 12)).foregroundStyle(YYColor.t2)
-                    }
-                }
-                PanelCard {
-                    PanelButton {
-                        OutLinkGlyph()
-                        Text("下载更多系统声音").foregroundStyle(YYColor.t1)
-                        Spacer(minLength: 0)
-                    } action: {
-                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Accessibility-Settings.extension?SpokenContent")!)
-                    }
-                }
-                PanelHint(String(localized: "直接调用这台 Mac 的系统语音，无需下载额外模型；可在系统设置「辅助功能 › 朗读内容」中下载更多音色。"))
+                MacSystemVoicePanel(source: source)
             }
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 14)
+    }
+}
+
+private struct MacMiliVoicePanel: View {
+    let source: VoiceSource
+
+    var body: some View {
+        let miliDl = MiliDownload.shared
+        PanelHeader(title: source.title, detail: String(localized: "中英双语超轻量离线朗读")) {
+            ServiceTile(mark: source.mark, size: 34)
+        }
+        PanelCard {
+            PanelRow { Text("米粒 v0.3.1（中英双语）") } trailing: {
+                if MiliModel.isInstalled {
+                    HStack(spacing: 6) {
+                        SettingsPill(String(localized: "已就绪 · 3 个音色"), tone: .ok)
+                        Button("删除") { miliDl.remove() }.controlSize(.small)
+                    }
+                } else {
+                    switch miliDl.phase {
+                    case .downloading(let frac):
+                        HStack(spacing: 6) {
+                            Text("\(Int((frac * 100).rounded()))%").font(.yy(size: 11)).monospacedDigit().foregroundStyle(YYColor.ok)
+                            Button("暂停") { miliDl.pause() }.controlSize(.small)
+                        }
+                    case .paused(let frac):
+                        HStack(spacing: 6) {
+                            Text("\(Int((frac * 100).rounded()))%").font(.yy(size: 11)).monospacedDigit().foregroundStyle(YYColor.t2)
+                            Button("继续") { miliDl.start() }.controlSize(.small)
+                        }
+                    default:
+                        Button("下载（约 \(MiliModel.totalMegabytesLabel)）") { miliDl.start() }.controlSize(.small)
+                    }
+                }
+            }
+            PanelRow { Text("费用") } trailing: {
+                Text("免费 · 不联网").font(.yy(size: 12)).foregroundStyle(YYColor.t2)
+            }
+        }
+        PanelHint(String(localized: "约 8.5 MB 包含中英双语共享主干、3 个音色（苏晴、林溪、陆川）与多音字停顿模型，支持中英混排离线朗读。"))
+    }
+}
+
+private struct MacPokkaVoicePanel: View {
+    let source: VoiceSource
+
+    var body: some View {
+        let pokkaDl = PokkaDownload.shared
+        PanelHeader(title: source.title, detail: String(localized: "多语种本机离线朗读与本地克隆")) {
+            ServiceTile(mark: source.mark, size: 34)
+        }
+        PanelCard {
+            PanelRow { Text("Pokka Mini（精简版）") } trailing: {
+                if PokkaModel.isInstalled(.mini) {
+                    HStack(spacing: 6) {
+                        if PokkaModel.activeTier == .mini {
+                            SettingsPill(String(localized: "当前使用"), tone: .ok)
+                        } else {
+                            Button("切换使用") { pokkaDl.selectTier(.mini) }.controlSize(.small)
+                        }
+                        Button("删除") { pokkaDl.remove(tier: .mini) }.controlSize(.small)
+                    }
+                } else {
+                    switch pokkaDl.miniPhase {
+                    case .downloading(let frac):
+                        HStack(spacing: 6) {
+                            Text("\(Int((frac * 100).rounded()))%").font(.yy(size: 11)).monospacedDigit().foregroundStyle(YYColor.ok)
+                            Button("暂停") { pokkaDl.pause(tier: .mini) }.controlSize(.small)
+                        }
+                    case .paused(let frac):
+                        HStack(spacing: 6) {
+                            Text("\(Int((frac * 100).rounded()))%").font(.yy(size: 11)).monospacedDigit().foregroundStyle(YYColor.t2)
+                            Button("继续") { pokkaDl.start(tier: .mini) }.controlSize(.small)
+                        }
+                    default:
+                        Button("下载（约 \(PokkaModel.miniMegabytes) MB）") { pokkaDl.start(tier: .mini) }.controlSize(.small)
+                    }
+                }
+            }
+            PanelRow { Text("Pokka 标准版（含粤语）") } trailing: {
+                if PokkaModel.isInstalled(.standard) {
+                    HStack(spacing: 6) {
+                        if PokkaModel.activeTier == .standard {
+                            SettingsPill(String(localized: "当前使用"), tone: .ok)
+                        } else {
+                            Button("切换使用") { pokkaDl.selectTier(.standard) }.controlSize(.small)
+                        }
+                        Button("删除") { pokkaDl.remove(tier: .standard) }.controlSize(.small)
+                    }
+                } else {
+                    switch pokkaDl.standardPhase {
+                    case .downloading(let frac):
+                        HStack(spacing: 6) {
+                            Text("\(Int((frac * 100).rounded()))%").font(.yy(size: 11)).monospacedDigit().foregroundStyle(YYColor.ok)
+                            Button("暂停") { pokkaDl.pause(tier: .standard) }.controlSize(.small)
+                        }
+                    case .paused(let frac):
+                        HStack(spacing: 6) {
+                            Text("\(Int((frac * 100).rounded()))%").font(.yy(size: 11)).monospacedDigit().foregroundStyle(YYColor.t2)
+                            Button("继续") { pokkaDl.start(tier: .standard) }.controlSize(.small)
+                        }
+                    default:
+                        Button("下载（约 \(PokkaModel.standardMegabytes) MB）") { pokkaDl.start(tier: .standard) }.controlSize(.small)
+                    }
+                }
+            }
+            PanelRow { Text("费用") } trailing: {
+                Text("免费 · 不联网").font(.yy(size: 12)).foregroundStyle(YYColor.t2)
+            }
+        }
+        PanelCard {
+            PanelButton(systemImage: "plus.circle", tint: YYTint.standard.accent) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("克隆一个声音")
+                        .font(.yy(size: 12, weight: .medium))
+                        .foregroundStyle(YYColor.t1)
+                    Text("无需参考文本，自动裁剪静音并保留最多 10 秒有效语音")
+                        .font(.yy(size: 10.5))
+                        .foregroundStyle(YYColor.t3)
+                }
+                Spacer(minLength: 0)
+            } action: {
+                ListeningFocus.shared.showingCloneSheet = true
+            }
+        }
+        PanelHint(String(localized: "精简版支持 15 语 30 音色（约 162 MB），标准版支持 25 语 40 音色含粤语（约 497 MB），均内置本地离线克隆能力。"))
+    }
+}
+
+private struct MacNeuTtsVoicePanel: View {
+    let source: VoiceSource
+
+    var body: some View {
+        let neuDl = NeuTtsDownload.shared
+        PanelHeader(title: source.title, detail: String(localized: "9 语超轻量离线朗读与本地克隆")) {
+            ServiceTile(mark: source.mark, size: 34)
+        }
+        if neuDl.runtimeAvailable || NeuTtsModel.isInstalled {
+            PanelCard {
+                PanelRow { Text("NeuTTS Mini 1") } trailing: {
+                    SettingsPill(
+                        NeuTtsModel.isInstalled
+                            ? String(localized: "已就绪 · 9 语 22 音色")
+                            : String(localized: "待下载 · \(NeuTtsModel.totalMegabytes) MB"),
+                        tone: NeuTtsModel.isInstalled ? .ok : .warn
+                    )
+                }
+                PanelRow { Text("费用") } trailing: {
+                    Text("免费 · 不联网").font(.yy(size: 12)).foregroundStyle(YYColor.t2)
+                }
+                if NeuTtsModel.isInstalled {
+                    PanelRow { Text("神经网络引擎加速") } trailing: {
+                        switch neuDl.anePhase {
+                        case .ready:
+                            SettingsPill(String(localized: "已开启"), tone: .ok)
+                        case .downloading(let frac):
+                            HStack(spacing: 6) {
+                                Text("\(Int((frac * 100).rounded()))%").font(.yy(size: 11)).monospacedDigit().foregroundStyle(YYColor.ok)
+                                Button("取消") { neuDl.cancelAne() }.controlSize(.small)
+                            }
+                        default:
+                            Button("下载（\(NeuTtsModel.aneMegabytes) MB）") { neuDl.startAne() }.controlSize(.small)
+                        }
+                    }
+                    PanelRow { Text("本地克隆编码器") } trailing: {
+                        switch neuDl.encoderPhase {
+                        case .ready:
+                            SettingsPill(String(localized: "已就绪"), tone: .ok)
+                        case .downloading(let frac):
+                            HStack(spacing: 6) {
+                                Text("\(Int((frac * 100).rounded()))%").font(.yy(size: 11)).monospacedDigit().foregroundStyle(YYColor.ok)
+                                Button("取消") { neuDl.cancelEncoder() }.controlSize(.small)
+                            }
+                        default:
+                            Button("下载（\(NeuTtsModel.encoderMegabytes) MB）") { neuDl.startEncoder() }.controlSize(.small)
+                        }
+                    }
+                }
+            }
+            if !NeuTtsModel.isInstalled {
+                PanelCard {
+                    let isDownloading = neuDl.phase.kind == .downloading
+                    PanelButton(systemImage: isDownloading ? "pause.circle" : "arrow.down.circle", tint: YYColor.ok) {
+                        switch neuDl.phase {
+                        case .downloading(let frac):
+                            Text("正在下载 NeuTTS 离线语音 \(Int((frac * 100).rounded()))%").foregroundStyle(YYColor.ok)
+                            Spacer(minLength: 8)
+                            ProgressView().controlSize(.mini)
+                            Button("暂停") { neuDl.pause() }.controlSize(.small)
+                        case .paused(let frac):
+                            Text("已暂停 \(Int((frac * 100).rounded()))% · 点击继续下载").foregroundStyle(YYColor.t1)
+                            Spacer(minLength: 8)
+                            Button("取消") { neuDl.cancel() }.controlSize(.small)
+                        default:
+                            Text("下载 NeuTTS 离线语音（\(NeuTtsModel.totalMegabytes) MB）").foregroundStyle(YYColor.ok)
+                            Spacer(minLength: 0)
+                        }
+                    } action: {
+                        if isDownloading { neuDl.pause() } else { neuDl.start() }
+                    }
+                }
+            }
+        } else {
+            PanelCard {
+                PanelRow { Text("NeuTTS Mini 1") } trailing: {
+                    SettingsPill(String(localized: "待内置原生引擎"), tone: .quiet)
+                }
+                PanelRow { Text("费用") } trailing: {
+                    Text("免费 · 不联网").font(.yy(size: 12)).foregroundStyle(YYColor.t2)
+                }
+            }
+        }
+        PanelCard {
+            PanelButton(systemImage: "plus.circle", tint: YYTint.standard.accent) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("克隆一个声音")
+                        .font(.yy(size: 12, weight: .medium))
+                        .foregroundStyle(YYColor.t1)
+                    Text("录制 8 秒人声，全程本地处理")
+                        .font(.yy(size: 10.5))
+                        .foregroundStyle(YYColor.t3)
+                }
+                Spacer(minLength: 0)
+            } action: {
+                ListeningFocus.shared.showingCloneSheet = true
+            }
+        }
+        PanelHint(String(localized: "支持中、英、日、韩、法、德、西、意、葡 9 语超低延迟离线流式朗读，并可在本地 8 秒离线克隆人声。"))
+    }
+}
+
+private struct MacKokoroVoicePanel: View {
+    let source: VoiceSource
+
+    var body: some View {
+        let kokoroDl = KokoroDownload.shared
+        let _ = kokoroDl.phase
+        PanelHeader(title: source.title, detail: String(localized: "跨端轻量离线朗读语音")) {
+            ServiceTile(mark: source.mark, size: 34)
+        }
+        PanelCard {
+            PanelRow { Text("Kokoro 引擎") } trailing: {
+                SettingsPill(KokoroModel.isInstalled ? String(localized: "已就绪 · \(KokoroModel.fallbackSpeakers.count) 音色") : String(localized: "待下载 · \(KokoroModel.totalMegabytes) MB"),
+                             tone: KokoroModel.isInstalled ? .ok : .warn)
+            }
+            PanelRow { Text("费用") } trailing: {
+                Text("免费 · 不联网").font(.yy(size: 12)).foregroundStyle(YYColor.t2)
+            }
+        }
+        if !KokoroModel.isInstalled {
+            PanelCard {
+                let isDownloading = kokoroDl.phase.kind == .downloading
+                PanelButton(systemImage: isDownloading ? "pause.circle" : "arrow.down.circle", tint: YYColor.ok) {
+                    switch kokoroDl.phase {
+                    case .downloading(let frac):
+                        Text("正在下载离线语音 \(Int((frac * 100).rounded()))%").foregroundStyle(YYColor.ok)
+                        Spacer(minLength: 8)
+                        ProgressView().controlSize(.mini)
+                        Button("暂停") { kokoroDl.pause() }.controlSize(.small)
+                    case .paused(let frac):
+                        Text("已暂停 \(Int((frac * 100).rounded()))% · 点击继续下载").foregroundStyle(YYColor.t1)
+                        Spacer(minLength: 8)
+                        Button("取消") { kokoroDl.cancel() }.controlSize(.small)
+                    default:
+                        Text("下载 Kokoro 离线语音（\(KokoroModel.totalMegabytes) MB）").foregroundStyle(YYColor.ok)
+                        Spacer(minLength: 0)
+                    }
+                } action: {
+                    if isDownloading { kokoroDl.pause() } else { kokoroDl.start() }
+                }
+            }
+        }
+        PanelHint(String(localized: "轻量级离线朗读语音，无需联网即可自然朗读中英文书籍。"))
+    }
+}
+
+private struct MacSystemVoicePanel: View {
+    let source: VoiceSource
+
+    var body: some View {
+        PanelHeader(title: source.title, detail: String(localized: "系统自带 · 免下载离线朗读")) {
+            ServiceTile(mark: source.mark, size: 34)
+        }
+        PanelCard {
+            PanelRow { Text("声音") } trailing: {
+                Text("共 \(source.voiceCount) 个").font(.yy(size: 12)).foregroundStyle(YYColor.t2)
+            }
+            PanelRow { Text("费用") } trailing: {
+                Text("免费 · 不联网").font(.yy(size: 12)).foregroundStyle(YYColor.t2)
+            }
+        }
+        PanelCard {
+            PanelButton {
+                OutLinkGlyph()
+                Text("下载更多系统声音").foregroundStyle(YYColor.t1)
+                Spacer(minLength: 0)
+            } action: {
+                NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Accessibility-Settings.extension?SpokenContent")!)
+            }
+        }
+        PanelHint(String(localized: "直接调用这台 Mac 的系统语音，无需下载额外模型；可在系统设置「辅助功能 › 朗读内容」中下载更多音色。"))
     }
 }
 

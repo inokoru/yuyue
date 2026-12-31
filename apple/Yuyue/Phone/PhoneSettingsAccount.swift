@@ -959,6 +959,7 @@ struct PhoneStorage: View {
                                 KokoroDownload.shared.refresh()
                                 NeuTtsDownload.shared.refresh()
                                 PokkaDownload.shared.refresh()
+                                MiliDownload.shared.refresh()
                                 Task { await measure() }
                             }
                         }
@@ -967,6 +968,7 @@ struct PhoneStorage: View {
                             if case .downloading = KokoroDownload.shared.phase { return true }
                             if case .downloading = NeuTtsDownload.shared.phase { return true }
                             if PokkaDownload.shared.isDownloadingAny { return true }
+                            if MiliDownload.shared.isDownloading { return true }
                             return false
                         }())
                     }

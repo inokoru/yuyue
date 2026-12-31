@@ -152,6 +152,9 @@ enum Voices {
         let recommended: RecommendedState?
         var readyList: [any Voice] = []
         if allLanguages {
+            if MiliModel.isInstalled {
+                readyList += MiliModel.allSpeakers().map { MiliVoice(spec: $0) }
+            }
             if let activeTier = PokkaModel.activeTier {
                 readyList += PokkaModel.allSpeakers(tier: activeTier).map { PokkaVoice(spec: $0) }
             }
@@ -163,6 +166,9 @@ enum Voices {
                 readyList += KokoroModel.builtinVoices(for: "en")
             }
         } else {
+            if MiliModel.isInstalled, MiliModel.supportsLanguage(tag) {
+                readyList += MiliModel.builtinVoices(for: tag)
+            }
             if let activeTier = PokkaModel.activeTier, PokkaModel.supportsLanguage(tag, tier: activeTier) {
                 readyList += PokkaModel.builtinVoices(for: tag, tier: activeTier)
             }
@@ -175,9 +181,9 @@ enum Voices {
         }
         if !readyList.isEmpty {
             recommended = .ready(readyList)
-        } else if !allLanguages && !CardVoice.supportsLanguage(tag) && !NeuTtsModel.supportsLanguage(tag) && !PokkaModel.supportsLanguage(tag) {
+        } else if !allLanguages && !MiliModel.supportsLanguage(tag) && !CardVoice.supportsLanguage(tag) && !NeuTtsModel.supportsLanguage(tag) && !PokkaModel.supportsLanguage(tag) {
             recommended = nil
-        } else if KokoroModel.deviceUnsupported && NeuTtsModel.deviceUnsupported && PokkaModel.deviceUnsupported {
+        } else if MiliModel.deviceUnsupported && KokoroModel.deviceUnsupported && NeuTtsModel.deviceUnsupported && PokkaModel.deviceUnsupported {
             recommended = .unsupported
         } else {
             recommended = .needsDownload
@@ -233,6 +239,9 @@ enum Voices {
     }
 
     static func find(_ id: String, bookID: String?) -> (any Voice)? {
+        if id.hasPrefix("mili.") {
+            return MiliModel.find(id)
+        }
         if id.hasPrefix("pokka.") {
             return PokkaModel.find(id)
         }
@@ -351,6 +360,7 @@ enum Voices {
         PreviewState.shared.began(voice.id, seconds: nil)
         let lang = language
             ?? (voice as? CloudVoice)?.language
+            ?? (voice as? MiliVoice)?.spec.lang
             ?? (voice as? PokkaVoice)?.spec.lang
             ?? (voice as? PokkaClonedVoice)?.voiceLang
             ?? (voice as? NeuTtsVoice)?.spec.lang

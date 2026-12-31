@@ -15,6 +15,7 @@ namespace Yuyue.Speech;
 
 public enum SpeechVoiceKind
 {
+    Mili,
     Pokka,
     NeuTts,
     Kokoro,
@@ -129,6 +130,7 @@ public sealed class AudioPlayer : IDisposable
     private const int MaxMediaRecoveryAttempts = 2;
     internal static readonly int[] TransientSynthesisRetryDelaysMs = [1000, 2500];
     private string _language = "zh-Hans";
+    private string? _selectedMiliId;
     private string? _selectedPokkaId;
     private string? _selectedNeuTtsId;
     private string? _selectedKokoroId;
@@ -206,6 +208,8 @@ public sealed class AudioPlayer : IDisposable
     {
         get
         {
+            if (!string.IsNullOrEmpty(_selectedMiliId))
+                return "local_mili";
             if (!string.IsNullOrEmpty(_selectedPokkaId))
                 return "local_pokka";
             if (!string.IsNullOrEmpty(_selectedNeuTtsId))
@@ -249,6 +253,8 @@ public sealed class AudioPlayer : IDisposable
 
         if (CloudVoiceService.TryParseFullId(raw, out var cp, out _))
             return CloudVoiceEntry.ProviderKey(cp);
+        if (raw.StartsWith("mili.", StringComparison.Ordinal))
+            return "local_mili";
         if (raw.StartsWith("pokka.", StringComparison.Ordinal))
             return "local_pokka";
         if (raw.StartsWith("neutts.", StringComparison.Ordinal))
@@ -280,6 +286,8 @@ public sealed class AudioPlayer : IDisposable
         {
             if (library.Pokka.IsReadyToSpeak && library.Pokka.DefaultNarrator(lang) is not null)
                 return "local_pokka";
+            if (library.Mili.IsReadyToSpeak && library.Mili.DefaultNarrator(lang) is not null)
+                return "local_mili";
             if (library.NeuTts.IsReadyToSpeak && library.NeuTts.DefaultNarrator(lang) is not null)
                 return "local_neutts";
             if (library.Kokoro.IsInstalled && CardVoiceEngine.SpeaksLanguage(lang) && library.Kokoro.DefaultNarrator(lang) is not null)
@@ -538,6 +546,15 @@ public sealed class AudioPlayer : IDisposable
     {
         var list = new List<SpeechVoiceOption>();
 
+        if (library.Mili.IsReadyToSpeak)
+        {
+            foreach (var s in library.Mili.GetAllSpeakers())
+            {
+                string? g = s.Gender == CharacterGender.M ? "male" : (s.Gender == CharacterGender.F ? "female" : null);
+                list.Add(new SpeechVoiceOption(s.Id, $"✦ {s.Name}（米粒离线 · {s.Summary}）", true, SpeechVoiceKind.Mili, g, s.Lang));
+            }
+        }
+
         if (library.Pokka.IsReadyToSpeak)
         {
             foreach (var s in library.Pokka.GetAllSpeakers())
@@ -628,6 +645,7 @@ public sealed class AudioPlayer : IDisposable
 
         if (_library is not null)
         {
+            _library.Mili.Ready += OnOfflineModelReady;
             _library.Pokka.Ready += OnOfflineModelReady;
             _library.NeuTts.Ready += OnOfflineModelReady;
             _library.Kokoro.Ready += OnOfflineModelReady;
@@ -650,17 +668,20 @@ public sealed class AudioPlayer : IDisposable
                 return;
             }
             if (!string.IsNullOrWhiteSpace(_library.Prefs.GetVoiceForLanguage(_language))
+                && _library.Mili.ReadyOfflineVoice is null
                 && _library.Pokka.ReadyOfflineVoice is null
                 && _library.NeuTts.ReadyOfflineVoice is null
                 && _library.Kokoro.ReadyOfflineVoice is null)
                 return;
-            if (_selectedPokkaId is not null || _selectedNeuTtsId is not null || _selectedKokoroId is not null || _selectedCardId is not null)
+            if (_selectedMiliId is not null || _selectedPokkaId is not null || _selectedNeuTtsId is not null || _selectedKokoroId is not null || _selectedCardId is not null)
                 return;
 
-            string? candidate = _library.Pokka.ReadyOfflineVoice
+            string? candidate = _library.Mili.ReadyOfflineVoice
+                ?? _library.Pokka.ReadyOfflineVoice
                 ?? _library.NeuTts.ReadyOfflineVoice
                 ?? _library.Kokoro.ReadyOfflineVoice
                 ?? (_library.Pokka.IsReadyToSpeak ? _library.Pokka.DefaultNarrator(_language)?.Id : null)
+                ?? (_library.Mili.IsReadyToSpeak ? _library.Mili.DefaultNarrator(_language)?.Id : null)
                 ?? (_library.NeuTts.IsReadyToSpeak ? _library.NeuTts.DefaultNarrator(_language)?.Id : null)
                 ?? (_library.Kokoro.IsInstalled ? _library.Kokoro.DefaultNarrator(_language)?.Id : null);
             if (!string.IsNullOrEmpty(candidate) && ReadyOfflineVoice != candidate)
@@ -677,6 +698,7 @@ public sealed class AudioPlayer : IDisposable
     {
         string? next = ReadyOfflineVoice;
         ReadyOfflineVoice = null;
+        _library?.Mili.AcceptReadyOfflineVoice();
         _library?.Pokka.AcceptReadyOfflineVoice();
         _library?.NeuTts.AcceptReadyOfflineVoice();
         _library?.Kokoro.AcceptReadyOfflineVoice();
@@ -691,6 +713,7 @@ public sealed class AudioPlayer : IDisposable
     public void DismissReadyOfflineVoice()
     {
         ReadyOfflineVoice = null;
+        _library?.Mili.DismissReadyOfflineVoice();
         _library?.Pokka.DismissReadyOfflineVoice();
         _library?.NeuTts.DismissReadyOfflineVoice();
         _library?.Kokoro.DismissReadyOfflineVoice();
@@ -1549,7 +1572,7 @@ public sealed class AudioPlayer : IDisposable
         string spec = $"{_language}|{raw}";
         if (_configuredVoiceSpec is not null
             && string.Equals(_configuredVoiceSpec, spec, StringComparison.Ordinal)
-            && (_selectedPokkaId is not null || _selectedNeuTtsId is not null || _selectedKokoroId is not null || _selectedCardId is not null || _selectedCloudId is not null || _selectedSystemVoice is not null))
+            && (_selectedMiliId is not null || _selectedPokkaId is not null || _selectedNeuTtsId is not null || _selectedKokoroId is not null || _selectedCardId is not null || _selectedCloudId is not null || _selectedSystemVoice is not null))
         {
             return;
         }
@@ -1558,6 +1581,7 @@ public sealed class AudioPlayer : IDisposable
         ClearPrefetch();
         _loadedPlayerSentence = -1;
         _loadedPlayerAudioKey = null;
+        _selectedMiliId = null;
         _selectedPokkaId = null;
         _selectedNeuTtsId = null;
         _selectedKokoroId = null;
@@ -1575,6 +1599,12 @@ public sealed class AudioPlayer : IDisposable
             _selectedCloudId = raw;
             var entry = _library?.CloudVoices.GetVoices(cp).FirstOrDefault(x => x.VoiceId == cvId);
             _voiceDisplayName = entry is not null ? $"{entry.DisplayName} · 云端语音" : $"{cvId} · 云端语音";
+        }
+        else if (raw.StartsWith("mili.", StringComparison.Ordinal))
+        {
+            var speaker = _library?.Mili.FindSpeaker(raw);
+            _selectedMiliId = speaker?.Id ?? raw;
+            _voiceDisplayName = speaker is not null ? $"{speaker.Name} · 米粒离线" : "米粒离线";
         }
         else if (raw.StartsWith("pokka.", StringComparison.Ordinal))
         {
@@ -1604,6 +1634,11 @@ public sealed class AudioPlayer : IDisposable
         {
             _selectedPokkaId = pNarrator.Id;
             _voiceDisplayName = $"{pNarrator.Name} · Pokka 离线";
+        }
+        else if (string.IsNullOrWhiteSpace(raw) && _library?.Mili.IsReadyToSpeak == true && _library.Mili.DefaultNarrator(_language) is { } mNarrator)
+        {
+            _selectedMiliId = mNarrator.Id;
+            _voiceDisplayName = $"{mNarrator.Name} · 米粒离线";
         }
         else if (string.IsNullOrWhiteSpace(raw) && _library?.NeuTts.IsReadyToSpeak == true && NeuTtsVoiceModel.SupportsLanguage(_language))
         {
@@ -1641,7 +1676,7 @@ public sealed class AudioPlayer : IDisposable
             KokoroEngine.Instance.Prewarm(_library.Core, _library.Kokoro);
         }
 
-        if (_selectedPokkaId is null && _selectedNeuTtsId is null && _selectedKokoroId is null && _selectedCardId is null && _selectedCloudId is null)
+        if (_selectedMiliId is null && _selectedPokkaId is null && _selectedNeuTtsId is null && _selectedKokoroId is null && _selectedCardId is null && _selectedCloudId is null)
         {
             string sysId = raw.StartsWith("sys:", StringComparison.Ordinal) ? raw[4..] : raw;
             var voices = AvailableVoices;
@@ -1675,6 +1710,7 @@ public sealed class AudioPlayer : IDisposable
         _configuredVoiceSpec = null;
         _loadedPlayerSentence = -1;
         _loadedPlayerAudioKey = null;
+        _selectedMiliId = null;
         _selectedPokkaId = null;
         _selectedNeuTtsId = null;
         _selectedKokoroId = null;
@@ -1778,6 +1814,9 @@ public sealed class AudioPlayer : IDisposable
 
         if (CloudVoiceService.TryParseFullId(norm, out var cp, out _))
             return library.CloudVoices.IsConfigured(cp);
+
+        if (norm.StartsWith("mili.", StringComparison.Ordinal))
+            return library.Mili.IsReadyToSpeak && library.Mili.FindSpeaker(norm) is not null;
 
         if (norm.StartsWith("pokka.", StringComparison.Ordinal))
             return library.Pokka.IsReadyToSpeak && library.Pokka.FindSpeakerInInstalledTiers(norm, out _) is not null;
@@ -2556,6 +2595,7 @@ public sealed class AudioPlayer : IDisposable
         else
         {
             lock (ActivePlayersGate) ActivePlayers.Remove(this);
+            _library?.Mili.FlushDeferredVoiceIfIdle();
             _library?.Pokka.FlushDeferredVoiceIfIdle();
             _library?.NeuTts.FlushDeferredVoiceIfIdle();
             _library?.Kokoro.FlushDeferredVoiceIfIdle();
@@ -2781,7 +2821,7 @@ public sealed class AudioPlayer : IDisposable
         if (_singleSentenceMode || !_playing || IsUsingPairedRecording || _sentences.Count == 0) return;
 
         int delayMs = overrideDelayMs
-            ?? ((_selectedPokkaId is not null || _selectedNeuTtsId is not null || _selectedKokoroId is not null || _selectedCardId is not null) ? 140 : 0);
+            ?? ((_selectedMiliId is not null || _selectedPokkaId is not null || _selectedNeuTtsId is not null || _selectedKokoroId is not null || _selectedCardId is not null) ? 140 : 0);
 
         if (delayMs <= 0)
         {
@@ -2827,7 +2867,7 @@ public sealed class AudioPlayer : IDisposable
         if (_singleSentenceMode || !_playing || IsUsingPairedRecording || _sentences.Count == 0) return;
         // Step mode pre-renders at most the single next sentence (N+1) so pressing Next speaks instantly without queuing ahead.
         // Continuous mode uses a larger lookahead for local neural voices (Kokoro / CardVoice) to keep 15–60s buffered (1:1 Player.swift).
-        int lookaheadCount = _stepBySentence ? 1 : ((_selectedPokkaId is not null || _selectedNeuTtsId is not null || _selectedKokoroId is not null || _selectedCardId is not null) ? 4 : 2);
+        int lookaheadCount = _stepBySentence ? 1 : ((_selectedMiliId is not null || _selectedPokkaId is not null || _selectedNeuTtsId is not null || _selectedKokoroId is not null || _selectedCardId is not null) ? 4 : 2);
 
         lock (_prefetchLock)
         {
@@ -2973,6 +3013,7 @@ public sealed class AudioPlayer : IDisposable
         string text, string? overrideVoiceId, CancellationToken ct, string? plainOverride = null, CloudVoiceActing? acting = null, bool reportErrors = true)
     {
         string? cloudId = _selectedCloudId;
+        string? miliId = _selectedMiliId;
         string? pokkaId = _selectedPokkaId;
         string? neuTtsId = _selectedNeuTtsId;
         string? kokoroId = _selectedKokoroId;
@@ -2985,6 +3026,16 @@ public sealed class AudioPlayer : IDisposable
             if (CloudVoiceService.TryParseFullId(normOverride, out _, out _))
             {
                 cloudId = normOverride;
+                miliId = null;
+                pokkaId = null;
+                neuTtsId = null;
+                kokoroId = null;
+                cardId = null;
+            }
+            else if (normOverride.StartsWith("mili.", StringComparison.Ordinal))
+            {
+                miliId = normOverride;
+                cloudId = null;
                 pokkaId = null;
                 neuTtsId = null;
                 kokoroId = null;
@@ -2993,6 +3044,7 @@ public sealed class AudioPlayer : IDisposable
             else if (normOverride.StartsWith("pokka.", StringComparison.Ordinal))
             {
                 pokkaId = normOverride;
+                miliId = null;
                 cloudId = null;
                 neuTtsId = null;
                 kokoroId = null;
@@ -3001,6 +3053,7 @@ public sealed class AudioPlayer : IDisposable
             else if (normOverride.StartsWith("neutts.", StringComparison.Ordinal))
             {
                 neuTtsId = normOverride;
+                miliId = null;
                 pokkaId = null;
                 cloudId = null;
                 kokoroId = null;
@@ -3009,6 +3062,7 @@ public sealed class AudioPlayer : IDisposable
             else if (normOverride.StartsWith("kokoro.", StringComparison.Ordinal))
             {
                 kokoroId = normOverride;
+                miliId = null;
                 pokkaId = null;
                 neuTtsId = null;
                 cloudId = null;
@@ -3017,6 +3071,7 @@ public sealed class AudioPlayer : IDisposable
             else if (normOverride.StartsWith("card.", StringComparison.Ordinal) || normOverride.StartsWith("cloned.", StringComparison.Ordinal))
             {
                 cardId = normOverride;
+                miliId = null;
                 pokkaId = null;
                 neuTtsId = null;
                 kokoroId = null;
@@ -3026,11 +3081,37 @@ public sealed class AudioPlayer : IDisposable
             {
                 sysVoiceId = normOverride[4..];
                 cloudId = null;
+                miliId = null;
                 pokkaId = null;
                 neuTtsId = null;
                 kokoroId = null;
                 cardId = null;
             }
+        }
+
+        if (!string.IsNullOrEmpty(miliId))
+        {
+            if (_library is null)
+                return null;
+            var speaker = _library.Mili.FindSpeaker(miliId)
+                ?? throw new UserFacingException("找不到所选的米粒离线语音，请重新选择声音");
+            if (!_library.Mili.IsReadyToSpeak)
+                throw new UserFacingException("米粒离线语音包尚未下载，请先在「设置 · 朗读」中下载");
+
+            byte[]? wav;
+            try
+            {
+                wav = await MiliEngineHost.Instance.SynthesizeWavAsync(
+                    _library.Mili, _library.DataDir, speaker, text, ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (UserFacingException) { throw; }
+            catch (Exception ex)
+            {
+                throw new UserFacingException(UserErrorFormatter.Format(ex, "离线语音朗读暂时中断，请重试或切换其他声音"), ex);
+            }
+            if (wav is { Length: > 44 }) return wav;
+            throw new UserFacingException("米粒离线语音合成失败，请重试或切换其他声音");
         }
 
         if (!string.IsNullOrEmpty(pokkaId))
@@ -3965,6 +4046,7 @@ public sealed class AudioPlayer : IDisposable
         _disposed = true;
         if (_library is not null)
         {
+            _library.Mili.Ready -= OnOfflineModelReady;
             _library.Pokka.Ready -= OnOfflineModelReady;
             _library.NeuTts.Ready -= OnOfflineModelReady;
             _library.Kokoro.Ready -= OnOfflineModelReady;

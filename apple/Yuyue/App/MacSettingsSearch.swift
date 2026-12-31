@@ -727,9 +727,9 @@ enum SettingsSearchIndex {
             SettingsSearchItem(
                 anchor: .listeningSources,
                 title: String(localized: "声音来源"),
-                detail: String(localized: "离线 Pokka / NeuTTS / Kokoro、免密钥在线语音、云端与系统音色"),
+                detail: String(localized: "离线米粒 / Pokka / NeuTTS / Kokoro、免密钥在线语音、云端与系统音色"),
                 section: nil,
-                keywords: ["voice", "tts", "narrator", "pokka", "neutts", "kokoro", "edge", "system voice", "speech", "粤语", "声音", "音色", "朗读", "听书", "离线语音", "系统语音", "播客音色"],
+                keywords: ["voice", "tts", "narrator", "mili", "米粒", "mili-tts", "pokka", "neutts", "kokoro", "edge", "system voice", "speech", "粤语", "声音", "音色", "朗读", "听书", "离线语音", "系统语音", "播客音色"],
                 isPopular: true
             ),
             SettingsSearchItem(

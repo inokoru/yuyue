@@ -324,7 +324,12 @@ public static class CastScriptWorker
             }
         }
 
-        // 2. Offline Kokoro speakers (structured gender directly from Core catalog).
+        // 2. Offline Mili & Kokoro speakers (structured gender directly from Core catalog).
+        if (library.Mili.IsReadyToSpeak && MiliVoiceModel.SupportsLanguage(language))
+        {
+            foreach (var sp in library.Mili.GetSpeakers(language))
+                AddUnique(new CastVoiceSlot(sp.Id, sp.Gender, CharacterAge.Young));
+        }
         if (library.Kokoro.IsInstalled && CardVoiceEngine.SpeaksLanguage(language))
         {
             foreach (var sp in library.Kokoro.GetSpeakers(language))

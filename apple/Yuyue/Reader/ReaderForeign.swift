@@ -496,6 +496,7 @@ enum ForeignWordVoice {
 /// Categorized & searchable model for lookup pronunciation voices, shared by macOS and iOS.
 enum ForeignVoiceCatalog {
     enum Category: Hashable, Identifiable, Sendable {
+        case mili
         case pokka
         case neutts
         case kokoro
@@ -505,6 +506,7 @@ enum ForeignVoiceCatalog {
 
         var id: String {
             switch self {
+            case .mili: "mili"
             case .pokka: "pokka"
             case .neutts: "neutts"
             case .kokoro: "kokoro"
@@ -516,6 +518,7 @@ enum ForeignVoiceCatalog {
 
         var title: String {
             switch self {
+            case .mili: String(localized: "米粒离线")
             case .pokka: String(localized: "Pokka 离线")
             case .neutts: String(localized: "NeuTTS 离线")
             case .kokoro: String(localized: "Kokoro 离线")
@@ -527,6 +530,7 @@ enum ForeignVoiceCatalog {
 
         var shortTitle: String {
             switch self {
+            case .mili: String(localized: "米粒离线")
             case .pokka: String(localized: "Pokka 离线")
             case .neutts: String(localized: "NeuTTS 离线")
             case .kokoro: String(localized: "Kokoro 离线")
@@ -538,6 +542,7 @@ enum ForeignVoiceCatalog {
 
         var searchAliases: String {
             switch self {
+            case .mili: "mili 米粒 mili-tts 双语 离线 offline"
             case .pokka: "pokka 离线 offline"
             case .neutts: "neutts 离线 offline"
             case .kokoro: "kokoro 离线 offline"
@@ -549,6 +554,7 @@ enum ForeignVoiceCatalog {
 
         var serviceTileMark: ServiceTile.Mark? {
             switch self {
+            case .mili: .mili
             case .pokka: .pokka
             case .neutts: .neutts
             case .kokoro: .kokoro
@@ -619,7 +625,7 @@ enum ForeignVoiceCatalog {
         for item in items {
             byCategory[item.category, default: []].append(item)
         }
-        var ordered: [Category] = [.pokka, .neutts, .kokoro, .cloned]
+        var ordered: [Category] = [.mili, .pokka, .neutts, .kokoro, .cloned]
         ordered += CloudVoice.Provider.allCases.map { .cloud($0) }
         ordered.append(.system)
 
@@ -707,7 +713,12 @@ enum ForeignVoiceCatalog {
         let gender: CharacterGender
         var extraTokens: [String] = []
 
-        if let p = voice as? PokkaVoice {
+        if let m = voice as? MiliVoice {
+            category = .mili
+            detail = m.summaryLine
+            badge = nil
+            gender = m.spec.gender
+        } else if let p = voice as? PokkaVoice {
             category = .pokka
             detail = p.summaryLine
             badge = p.spec.variety.isEmpty ? nil : p.spec.variety
