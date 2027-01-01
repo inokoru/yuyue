@@ -903,6 +903,7 @@ enum Companion {
         r.httpMethod = "POST"
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if !config.sentKey.isEmpty { r.setValue("Bearer \(config.sentKey)", forHTTPHeaderField: "Authorization") }
+        if config.provider.id == "trustedrouter" { r.setValue("Yuyue", forHTTPHeaderField: "X-Title") }
         let long = maxTokens > 2048 || onStream != nil
         let isOpenRouterClaude = config.provider.id == "openrouter" && config.model.lowercased().hasPrefix("anthropic/")
         let messages: [[String: Any]]
@@ -921,7 +922,7 @@ enum Companion {
             "model": config.model, "temperature": 0.3, config.completionLimitKey: maxTokens, "stream": long,
             "messages": messages,
         ]
-        if long && ["openai", "deepseek", "openrouter", "dashscope", "moonshot", "aimlapi"].contains(config.provider.id) {
+        if long && ["openai", "deepseek", "openrouter", "dashscope", "moonshot", "aimlapi", "trustedrouter"].contains(config.provider.id) {
             payload["stream_options"] = ["include_usage": true]
         }
         r.httpBody = try JSONSerialization.data(withJSONObject: payload)
@@ -976,6 +977,7 @@ enum Companion {
         } else if !config.sentKey.isEmpty {
             r.setValue("Bearer \(config.sentKey)", forHTTPHeaderField: "Authorization")
         }
+        if config.provider.id == "trustedrouter" { r.setValue("Yuyue", forHTTPHeaderField: "X-Title") }
         let data = try await sendData(r, isModelRequest: false)
         let parsed = companionParseModelList(providerId: config.provider.id, rawJson: String(decoding: data, as: UTF8.self))
         if !parsed.models.isEmpty {
@@ -1268,6 +1270,7 @@ enum Companion {
         r.httpMethod = "POST"
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if !config.sentKey.isEmpty { r.setValue("Bearer \(config.sentKey)", forHTTPHeaderField: "Authorization") }
+        if config.provider.id == "trustedrouter" { r.setValue("Yuyue", forHTTPHeaderField: "X-Title") }
 
         let encodedMessages: [[String: Any]] = messages.map { msg in
             switch msg.role {
@@ -1319,7 +1322,7 @@ enum Companion {
             }
             payload["tool_choice"] = "auto"
         }
-        if streaming && ["openai", "deepseek", "openrouter", "dashscope", "moonshot", "aimlapi"].contains(config.provider.id) {
+        if streaming && ["openai", "deepseek", "openrouter", "dashscope", "moonshot", "aimlapi", "trustedrouter"].contains(config.provider.id) {
             payload["stream_options"] = ["include_usage": true]
         }
         r.httpBody = try JSONSerialization.data(withJSONObject: payload)

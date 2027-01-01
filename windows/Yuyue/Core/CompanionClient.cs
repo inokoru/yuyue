@@ -885,12 +885,14 @@ public sealed class CompanionClient
             ["stream"] = stream,
             ["messages"] = messages,
         };
-        if (stream && providerId is "openai" or "deepseek" or "openrouter" or "dashscope" or "moonshot" or "aimlapi")
+        if (stream && providerId is "openai" or "deepseek" or "openrouter" or "dashscope" or "moonshot" or "aimlapi" or "trustedrouter")
             payloadObj["stream_options"] = new { include_usage = true };
 
         using var req = new HttpRequestMessage(HttpMethod.Post, endpoint);
         if (!string.IsNullOrWhiteSpace(apiKey))
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+        if (providerId == "trustedrouter")
+            req.Headers.TryAddWithoutValidation("X-Title", "Yuyue");
         req.Content = new StringContent(JsonSerializer.Serialize(payloadObj), Encoding.UTF8, "application/json");
 
         if (stream)
@@ -1038,6 +1040,8 @@ public sealed class CompanionClient
         {
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
         }
+        if (providerId == "trustedrouter")
+            req.Headers.TryAddWithoutValidation("X-Title", "Yuyue");
 
         using var res = await Http.SendAsync(req, cts.Token);
         if (!res.IsSuccessStatusCode)
@@ -1752,7 +1756,7 @@ public sealed class CompanionClient
             payload["tools"] = toolObjs;
             payload["tool_choice"] = "auto";
         }
-        if (stream && providerId is "openai" or "deepseek" or "openrouter" or "dashscope" or "moonshot" or "aimlapi")
+        if (stream && providerId is "openai" or "deepseek" or "openrouter" or "dashscope" or "moonshot" or "aimlapi" or "trustedrouter")
             payload["stream_options"] = new Dictionary<string, object> { ["include_usage"] = true };
 
         string endpoint = baseUrl.EndsWith("/chat/completions", StringComparison.OrdinalIgnoreCase)
@@ -1761,6 +1765,8 @@ public sealed class CompanionClient
         using var req = new HttpRequestMessage(HttpMethod.Post, endpoint);
         if (!string.IsNullOrWhiteSpace(apiKey))
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+        if (providerId == "trustedrouter")
+            req.Headers.TryAddWithoutValidation("X-Title", "Yuyue");
         req.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
         return await ExecuteTurnHttpAsync(req, expectOpenAi: true, onStream, ct);
     }

@@ -408,6 +408,27 @@ const PROVIDERS: &[StaticProvider] = &[
         default_key: "",
     },
     StaticProvider {
+        id: "trustedrouter",
+        title_zh: "TrustedRouter",
+        title_en: "TrustedRouter",
+        kind: CompanionProviderKind::OpenAi,
+        group: CompanionProviderGroup::Key,
+        account_zh: "TrustedRouter",
+        account_en: "TrustedRouter",
+        default_model: "deepseek/deepseek-v4-flash",
+        default_fast_model: "deepseek/deepseek-v4-flash",
+        retired_defaults: &[],
+        default_url: Some("https://api.trustedrouter.com/v1/"),
+        local_port: None,
+        local_host: None,
+        key_hint_zh: "sk-tr-…",
+        key_hint_en: "sk-tr-…",
+        key_url: "https://trustedrouter.com/console/api-keys?utm_source=yuyue",
+        aliases: "",
+        blurb: None,
+        default_key: "",
+    },
+    StaticProvider {
         id: "magpie",
         title_zh: "magpie",
         title_en: "magpie",
@@ -885,6 +906,13 @@ fn provider_family_tier(provider_id: &str, id: &str) -> u8 {
                 2
             }
         }
+        "trustedrouter" => {
+            if lower.starts_with("deepseek/") && has_tok("flash") {
+                0
+            } else {
+                1
+            }
+        }
         _ => 0,
     }
 }
@@ -925,6 +953,9 @@ pub fn companion_parse_model_list(
     // AI/ML API lists every endpoint of a model (`openai/chat-completions`, `anthropic/messages`,
     // image/video/speech jobs, …) under the same `/models`; keep only the chat-completions rows.
     let chat_type_only = provider_id.trim().eq_ignore_ascii_case("aimlapi");
+    // TrustedRouter lists embedding, rerank, image, video and speech models too, each flagged with
+    // `trustedrouter.supports_chat`; keep only the ones that answer chat requests.
+    let chat_flag_only = provider_id.trim().eq_ignore_ascii_case("trustedrouter");
 
     let mut seen = HashSet::new();
     let mut entries = Vec::with_capacity(items.len());
@@ -937,6 +968,14 @@ pub fn companion_parse_model_list(
                         .get("type")
                         .and_then(Value::as_str)
                         .is_some_and(|t| t != "openai/chat-completions")
+                {
+                    continue;
+                }
+                if chat_flag_only
+                    && item
+                        .pointer("/trustedrouter/supports_chat")
+                        .and_then(Value::as_bool)
+                        == Some(false)
                 {
                     continue;
                 }
@@ -1198,6 +1237,85 @@ mod tests {
         ]}"#;
         let r = companion_parse_model_list("openai".into(), raw.into());
         assert_eq!(r.models, vec!["flux/schnell", "gpt-5.4-mini"]);
+    }
+
+    #[test]
+    fn trustedrouter_is_a_key_provider_on_its_exact_https_host() {
+        let cat = companion_provider_catalog();
+        assert_eq!(cat.first().map(|p| p.id.as_str()), Some("openrouter"));
+
+        let pos = cat.iter().position(|p| p.id == "trustedrouter").unwrap();
+        let aiml = cat.iter().position(|p| p.id == "aimlapi").unwrap();
+        let magpie = cat.iter().position(|p| p.id == "magpie").unwrap();
+        assert!(aiml < pos && pos < magpie);
+
+        let row = &cat[pos];
+        assert_eq!(row.title, "TrustedRouter");
+        assert_eq!(row.kind, CompanionProviderKind::OpenAi);
+        assert_eq!(row.group, CompanionProviderGroup::Key);
+        assert!(row.default_key.is_empty());
+        assert_eq!(
+            row.default_url.as_deref(),
+            Some("https://api.trustedrouter.com/v1/")
+        );
+
+        let spec = find_static("trustedrouter").unwrap();
+        assert!(uses_default_endpoint(
+            spec,
+            "https://api.trustedrouter.com/v1"
+        ));
+        assert!(!uses_default_endpoint(
+            spec,
+            "https://api.trustedrouter.com.example.net/v1/"
+        ));
+
+        let r =
+            companion_resolve_saved_models("trustedrouter".into(), "".into(), "".into(), "".into());
+        assert_eq!(r.model, "deepseek/deepseek-v4-flash");
+        assert_eq!(
+            companion_completion_limit_key("trustedrouter".into(), "".into()),
+            "max_tokens"
+        );
+    }
+
+    #[test]
+    fn parse_model_list_drops_rows_trustedrouter_flags_as_not_chat() {
+        let raw = r#"{"data": [
+            {"id": "openai/text-embedding-3-small", "created": 0, "trustedrouter": {"supports_chat": false}},
+            {"id": "google/veo-3.1", "created": 0, "trustedrouter": {"supports_chat": false}},
+            {"id": "anthropic/claude-sonnet-5.5", "created": 0, "trustedrouter": {"supports_chat": true}},
+            {"id": "deepseek/deepseek-v4-flash", "created": 0, "trustedrouter": {"supports_chat": true}},
+            {"id": "vendor/unflagged"}
+        ]}"#;
+        let r = companion_parse_model_list("trustedrouter".into(), raw.into());
+        assert_eq!(
+            r.models,
+            vec![
+                "anthropic/claude-sonnet-5.5",
+                "deepseek/deepseek-v4-flash",
+                "vendor/unflagged"
+            ]
+        );
+        assert_eq!(
+            r.suggested_model.as_deref(),
+            Some("deepseek/deepseek-v4-flash")
+        );
+
+        // Without the curated default, another DeepSeek Flash is still picked over the rest.
+        let raw = r#"{"data": [
+            {"id": "openai/gpt-6.1-terra", "trustedrouter": {"supports_chat": true}},
+            {"id": "deepseek/deepseek-v4.1-flash", "trustedrouter": {"supports_chat": true}}
+        ]}"#;
+        let r = companion_parse_model_list("trustedrouter".into(), raw.into());
+        assert_eq!(
+            r.suggested_model.as_deref(),
+            Some("deepseek/deepseek-v4.1-flash")
+        );
+
+        // Other providers keep every row, as before.
+        let raw = r#"{"data": [{"id": "m", "trustedrouter": {"supports_chat": false}}]}"#;
+        let r = companion_parse_model_list("openai".into(), raw.into());
+        assert_eq!(r.models, vec!["m"]);
     }
 
     #[test]
