@@ -408,6 +408,27 @@ const PROVIDERS: &[StaticProvider] = &[
         default_key: "",
     },
     StaticProvider {
+        id: "quicksilverpro",
+        title_zh: "QuickSilver Pro",
+        title_en: "QuickSilver Pro",
+        kind: CompanionProviderKind::OpenAi,
+        group: CompanionProviderGroup::Key,
+        account_zh: "QuickSilver Pro",
+        account_en: "QuickSilver Pro",
+        default_model: "qwen3.8-flash-next",
+        default_fast_model: "qwen3.8-flash-next",
+        retired_defaults: &[],
+        default_url: Some("https://api.quicksilverpro.io/v1/"),
+        local_port: None,
+        local_host: None,
+        key_hint_zh: "",
+        key_hint_en: "",
+        key_url: "https://quicksilverpro.io/dashboard/",
+        aliases: "quicksilverpro quicksilver qsp",
+        blurb: None,
+        default_key: "",
+    },
+    StaticProvider {
         id: "magpie",
         title_zh: "magpie",
         title_en: "magpie",
@@ -925,6 +946,8 @@ pub fn companion_parse_model_list(
     // AI/ML API lists every endpoint of a model (`openai/chat-completions`, `anthropic/messages`,
     // image/video/speech jobs, …) under the same `/models`; keep only the chat-completions rows.
     let chat_type_only = provider_id.trim().eq_ignore_ascii_case("aimlapi");
+    // QuickSilver Pro lists image and speech models too; keep only the rows that serve chat.
+    let chat_api_only = provider_id.trim().eq_ignore_ascii_case("quicksilverpro");
 
     let mut seen = HashSet::new();
     let mut entries = Vec::with_capacity(items.len());
@@ -937,6 +960,14 @@ pub fn companion_parse_model_list(
                         .get("type")
                         .and_then(Value::as_str)
                         .is_some_and(|t| t != "openai/chat-completions")
+                {
+                    continue;
+                }
+                if chat_api_only
+                    && obj
+                        .get("supported_apis")
+                        .and_then(Value::as_array)
+                        .is_some_and(|apis| !apis.iter().any(|a| a == "chat.completions"))
                 {
                     continue;
                 }
@@ -1198,6 +1229,69 @@ mod tests {
         ]}"#;
         let r = companion_parse_model_list("openai".into(), raw.into());
         assert_eq!(r.models, vec!["flux/schnell", "gpt-5.4-mini"]);
+    }
+
+    #[test]
+    fn quicksilverpro_is_a_key_provider_on_its_exact_https_host() {
+        let cat = companion_provider_catalog();
+        assert_eq!(cat.first().map(|p| p.id.as_str()), Some("openrouter"));
+
+        let pos = cat.iter().position(|p| p.id == "quicksilverpro").unwrap();
+        let aimlapi = cat.iter().position(|p| p.id == "aimlapi").unwrap();
+        let magpie = cat.iter().position(|p| p.id == "magpie").unwrap();
+        assert!(aimlapi < pos && pos < magpie);
+
+        let qsp = &cat[pos];
+        assert_eq!(qsp.kind, CompanionProviderKind::OpenAi);
+        assert_eq!(qsp.group, CompanionProviderGroup::Key);
+        assert!(qsp.default_key.is_empty());
+
+        let spec = find_static("quicksilverpro").unwrap();
+        assert!(uses_default_endpoint(spec, ""));
+        assert!(uses_default_endpoint(
+            spec,
+            "https://api.quicksilverpro.io/v1"
+        ));
+        assert!(!uses_default_endpoint(
+            spec,
+            "https://api.quicksilverpro.io.example.net/v1/"
+        ));
+        assert!(!uses_default_endpoint(
+            spec,
+            "http://api.quicksilverpro.io/v1/"
+        ));
+
+        let r = companion_resolve_saved_models(
+            "quicksilverpro".into(),
+            "".into(),
+            "".into(),
+            "".into(),
+        );
+        assert_eq!(r.model, "qwen3.8-flash-next");
+        assert_eq!(
+            companion_completion_limit_key("quicksilverpro".into(), "".into()),
+            "max_tokens"
+        );
+    }
+
+    #[test]
+    fn parse_model_list_keeps_only_chat_rows_for_quicksilverpro() {
+        let raw = r#"{"object": "list", "data": [
+            {"id": "flux.2-pro", "supported_apis": ["images.generations"]},
+            {"id": "deepseek-v4.1-flash-1214", "supported_apis": ["chat.completions", "responses"]},
+            {"id": "qwen3-tts", "supported_apis": ["audio.speech"]},
+            {"id": "qwen3.8-flash-next", "supported_apis": ["chat.completions", "responses"]}
+        ]}"#;
+        let r = companion_parse_model_list("quicksilverpro".into(), raw.into());
+        assert_eq!(
+            r.models,
+            vec!["deepseek-v4.1-flash-1214", "qwen3.8-flash-next"]
+        );
+        assert_eq!(r.suggested_model.as_deref(), Some("qwen3.8-flash-next"));
+
+        // Other providers keep every row, as before.
+        let r = companion_parse_model_list("openai".into(), raw.into());
+        assert_eq!(r.models.len(), 4);
     }
 
     #[test]
