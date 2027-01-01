@@ -261,7 +261,11 @@ function onUp(e: PointerEvent): void {
   }
   const hit = bubbleHit(target);
   if (hit) {
-    post({ type: 'bubble', line: hit.line, choice: hit.choice, x: Math.round(e.clientX), y: Math.round(e.clientY) });
+    const bq = target?.closest?.('.yy-bq') as HTMLElement | null;
+    const rect = bq?.getBoundingClientRect();
+    const anchorX = rect ? Math.round(rect.left + 16) : Math.round(e.clientX);
+    const anchorY = rect && rect.height <= 240 ? Math.round(rect.bottom) : Math.round(e.clientY + 24);
+    post({ type: 'bubble', line: hit.line, choice: hit.choice, x: anchorX, y: anchorY });
     return;
   }
   const link = linkOf(target);

@@ -840,17 +840,24 @@ struct ListenCard: View {
     private let reader: ReaderModel?
     private let openVoicePicker: (() -> Void)?
     private let openShadowing: (() -> Void)?
+    private let openCast: (() -> Void)?
+    private let openTheatre: (() -> Void)?
     private let openChapterExport: (() -> Void)?
     @State private var voicePickerShown = false
     @State private var sleepOpen = false
     @State private var highlightOpen = false
     @State private var mainHeight: CGFloat = 0
+    @State private var castConfig = CastConfig(enabled: false, mode: .off, troupePreset: "cloud_director", narratorVoice: nil, dialogueVoice: nil, skipSpeechTags: false)
+    @State private var castCharacters: [CastCharacter] = []
+    @State private var currentTheatreEpisode: TheatreEpisode? = nil
     private let tint = YYTint.standard
 
     init(
         model: ReaderModel,
         openVoicePicker: (() -> Void)? = nil,
         openShadowing: (() -> Void)? = nil,
+        openCast: (() -> Void)? = nil,
+        openTheatre: (() -> Void)? = nil,
         openChapterExport: (() -> Void)? = nil
     ) {
         reader = model
@@ -861,6 +868,8 @@ struct ListenCard: View {
         if let section = model.player?.spot?.section ?? model.section { castBook = (model.core, model.bookID, section) }
         self.openVoicePicker = openVoicePicker
         self.openShadowing = openShadowing
+        self.openCast = openCast
+        self.openTheatre = openTheatre
         self.openChapterExport = openChapterExport
     }
 
@@ -872,6 +881,8 @@ struct ListenCard: View {
         self.unit = unit
         self.openVoicePicker = openVoicePicker
         self.openShadowing = openShadowing
+        self.openCast = nil
+        self.openTheatre = nil
         self.openChapterExport = nil
     }
 
@@ -937,11 +948,14 @@ struct ListenCard: View {
         .padding(.bottom, 18)
         #else
         .padding(.vertical, 14)
-        .frame(width: 460)
+        .frame(width: 454)
         // Let macOS NSPopover grow past `mainHeight` when a taller subpage (e.g. 朗读高亮) opens.
         .fixedSize(horizontal: false, vertical: true)
         #endif
         .onDisappear { Voices.stopPreview() }
+        .onAppear { reloadCastAndTheatre() }
+        .onReceive(NotificationCenter.default.publisher(for: CastScriptWorker.updated)) { _ in reloadCastAndTheatre() }
+        .onReceive(NotificationCenter.default.publisher(for: TheatreWorker.updated)) { _ in reloadCastAndTheatre() }
         .task {
             #if DEBUG
             if UserDefaults.standard.bool(forKey: "debugVoicePicker") { try? await Task.sleep(for: .seconds(0.8)); presentVoicePicker() }
@@ -996,7 +1010,7 @@ struct ListenCard: View {
     }
 
     private var mainContent: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             #if os(macOS)
             HStack(spacing: 6) {
                 Text(String(localized: "听书")).font(.yy(size: 13.5, weight: .bold)).foregroundStyle(YYColor.t1)
@@ -1028,10 +1042,11 @@ struct ListenCard: View {
                                 Text("开始朗读")
                                     .font(.yy(size: 11, weight: .medium))
                             }
-                            .foregroundStyle(tint.accent)
+                            .foregroundStyle(YYColor.t1)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3.5)
-                            .background(tint.accentSoft, in: .capsule)
+                            .background(YYColor.inset, in: .capsule)
+                            .overlay(Capsule().strokeBorder(YYColor.line, lineWidth: 0.5))
                         }
                         .buttonStyle(.plain)
                         .help(String(localized: "开始朗读"))
@@ -1097,10 +1112,11 @@ struct ListenCard: View {
                                     Text("开始朗读")
                                         .font(.yy(size: 11.5, weight: .semibold))
                                 }
-                                .foregroundStyle(tint.accent)
+                                .foregroundStyle(YYColor.t1)
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 5)
-                                .background(tint.accentSoft, in: .capsule)
+                                .background(YYColor.inset, in: .capsule)
+                                .overlay(Capsule().strokeBorder(YYColor.line, lineWidth: 0.5))
                             }
                             .buttonStyle(.plain)
                         }
@@ -1154,6 +1170,9 @@ struct ListenCard: View {
                     ReadHighlightListenRow(model: reader) {
                         withAnimation(YYMotion.standard) { highlightOpen = true }
                     }
+                }
+                if let castBook, let openTheatre {
+                    theatreEntryBar(castBook: castBook, openTheatre: openTheatre)
                 }
                 tiles(player)
             }
@@ -1240,16 +1259,275 @@ struct ListenCard: View {
             items
         }
         #else
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
+        let cols = macTileColumns
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: cols), spacing: 6) {
             items
         }
         #endif
     }
 
+    #if os(macOS)
+    private var macTileColumns: Int {
+        var count = 3
+        if reader?.hasDialogue == true { count += 1 }
+        if listenOnly != nil { count += 1 }
+        if ShadowingFeature.enabled && (openShadowing != nil || reader != nil) { count += 1 }
+        return max(3, min(6, count))
+    }
+    #endif
+
     private func voice(_ player: Player) -> some View {
-        voiceRowInner(player)
-            .padding(.leading, 9).padding(.trailing, 8).padding(.vertical, 9)
-            .background(YYColor.inset, in: .rect(cornerRadius: 14))
+        VStack(alignment: .leading, spacing: 8) {
+            if let castBook, openCast != nil {
+                castModeSegmentBar(player: player, castBook: castBook)
+            }
+            if castBook != nil, let openCast, castConfig.mode == .dualVoice {
+                let narV = castConfig.narratorVoice.flatMap { Voices.find($0, bookID: castBook?.bookID) } ?? player.currentVoice(for: player.language)
+                let dlgV = castConfig.dialogueVoice.flatMap { Voices.find($0, bookID: castBook?.bookID) } ?? player.currentVoice(for: player.language)
+                Button(action: openCast) {
+                    HStack(spacing: 10) {
+                        SpeakingBars(color: YYColor.t1, paused: player.state != .playing)
+                            .frame(width: 32, height: 32)
+                            .background(YYColor.card, in: .rect(cornerRadius: 9))
+                            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(YYColor.line, lineWidth: 0.5))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(String(localized: "旁白与对白"))
+                                .font(.yy(size: 12.5, weight: .semibold))
+                                .foregroundStyle(YYColor.t1)
+                            Text(String(localized: "旁白 \(narV.map(Voices.title) ?? "默认") · 对白 \(dlgV.map(Voices.title) ?? "默认")"))
+                                .font(.yy(size: 10.5))
+                                .foregroundStyle(YYColor.t2)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 4)
+                        HStack(spacing: 3) {
+                            Text(String(localized: "更换声音"))
+                            Image(systemName: "chevron.right").font(.yy(size: 9, weight: .semibold))
+                        }
+                        .font(.yy(size: 11))
+                        .foregroundStyle(YYColor.t2)
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+            } else if let castBook, let openCast, castConfig.mode == .troupe {
+                let active = castCharacters.filter { $0.linesHere > 0 }.sorted { $0.linesHere > $1.linesHere }
+                let names = active.prefix(4).map(\.name).joined(separator: "、") + (active.count > 4 ? String(localized: " 等") : "")
+                let castState = CastScriptWorker.shared.state(for: castBook.bookID)
+                let isRunning: Bool = {
+                    if case .running = castState { return true }
+                    return false
+                }()
+                let runDetail: String? = {
+                    if case .running(_, _, _, let applied, let totalQ) = castState {
+                        if active.isEmpty {
+                            return String(localized: "正在分析本章对白，角色将逐一出现")
+                        }
+                        return totalQ > 0
+                            ? String(localized: "已发现 \(active.count) 位 · 匹配 \(applied) / \(totalQ) 句")
+                            : names
+                    }
+                    return nil
+                }()
+                let stopReason: String? = {
+                    if case .stopped(let msg) = castState { return msg }
+                    return nil
+                }()
+                HStack(spacing: 8) {
+                    Button(action: openCast) {
+                        HStack(spacing: 10) {
+                            if isRunning && active.isEmpty {
+                                ProgressView()
+                                    .controlSize(.small)
+                                    .frame(width: 26, height: 26)
+                                    .background(YYColor.card, in: .circle)
+                            } else {
+                                HStack(spacing: -6) {
+                                    if active.isEmpty {
+                                        CastGhostAvatar(glyph: String(localized: "旁"), size: 26, active: false)
+                                    } else {
+                                        ForEach(active.prefix(4), id: \.id) { ch in
+                                            CastAvatarCircle(avatar: ch.avatar, hex: ch.color, size: 26, active: false)
+                                        }
+                                    }
+                                }
+                            }
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 5) {
+                                    Text(
+                                        isRunning
+                                            ? (active.isEmpty ? String(localized: "正在识别本章角色…") : String(localized: "识别中 · 已发现 \(active.count) 位角色"))
+                                            : (active.isEmpty ? String(localized: "全角色朗读") : String(localized: "本章 \(active.count) 位出场角色"))
+                                    )
+                                    .font(.yy(size: 12.5, weight: .semibold))
+                                    .foregroundStyle(YYColor.t1)
+                                    if isRunning && !active.isEmpty {
+                                        ProgressView()
+                                            .controlSize(.mini)
+                                            .scaleEffect(0.75)
+                                    }
+                                }
+                                Text(stopReason ?? runDetail ?? (active.isEmpty ? String(localized: "点右侧查看或分配角色声音") : names))
+                                    .font(.yy(size: 10.5))
+                                    .foregroundStyle(stopReason != nil ? YYColor.danger : YYColor.t2)
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 4)
+                            if stopReason == nil {
+                                HStack(spacing: 3) {
+                                    Text(String(localized: "演员表"))
+                                    Image(systemName: "chevron.right").font(.yy(size: 9, weight: .semibold))
+                                }
+                                .font(.yy(size: 11))
+                                .foregroundStyle(YYColor.t2)
+                            }
+                        }
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+
+                    if stopReason != nil {
+                        Button(String(localized: "重试")) {
+                            CastScriptWorker.shared.ensureAttributed(
+                                core: castBook.core,
+                                bookID: castBook.bookID,
+                                section: castBook.section,
+                                prefetchNext: true,
+                                userInitiated: true
+                            )
+                        }
+                        .font(.yy(size: 11, weight: .semibold))
+                        .foregroundStyle(YYColor.danger)
+                        .buttonStyle(.plain)
+                    }
+                }
+            } else {
+                voiceRowInner(player)
+            }
+        }
+        .padding(.horizontal, 8).padding(.top, 7).padding(.bottom, 8)
+        .background(YYColor.inset, in: .rect(cornerRadius: 13))
+    }
+
+    private func theatreEntryBar(
+        castBook: (core: YuyueCore, bookID: String, section: UInt32),
+        openTheatre: @escaping () -> Void
+    ) -> some View {
+        let worker = TheatreWorker.shared
+        let busyText = worker.backgroundStatusText(bookID: castBook.bookID, section: castBook.section)
+        let isReady = currentTheatreEpisode?.status == .ready
+        let sceneCount = currentTheatreEpisode?.scenes.count ?? 0
+        let subText: String = if let busyText {
+            String(localized: "后台生成中 · \(busyText)")
+        } else if isReady {
+            String(localized: "已就绪 · \(sceneCount) 段")
+        } else {
+            String(localized: "本章未生成 · 改编为多人演绎")
+        }
+        let actText: String = if busyText != nil {
+            String(localized: "看进度")
+        } else if isReady {
+            String(localized: "去收听")
+        } else {
+            String(localized: "生成")
+        }
+        return Button(action: openTheatre) {
+            HStack(spacing: 10) {
+                Image(systemName: "headphones")
+                    .font(.yy(size: 14, weight: .medium))
+                    .foregroundStyle(YYColor.t1)
+                    .frame(width: 32, height: 32)
+                    .background(YYColor.card, in: .rect(cornerRadius: 9))
+                    .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(YYColor.line, lineWidth: 0.5))
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 5) {
+                        Text(String(localized: "声剧"))
+                            .font(.yy(size: 12.5, weight: .semibold))
+                            .foregroundStyle(YYColor.t1)
+                        if isReady {
+                            Text(String(localized: "已就绪"))
+                                .font(.yy(size: 9.5, weight: .medium))
+                                .foregroundStyle(YYColor.ok)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(YYColor.ok.opacity(0.12), in: .rect(cornerRadius: 4))
+                        }
+                    }
+                    Text(subText)
+                        .font(.yy(size: 10.5))
+                        .foregroundStyle(YYColor.t2)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                HStack(spacing: 2) {
+                    Text(actText)
+                    Image(systemName: "chevron.right").font(.yy(size: 9, weight: .semibold))
+                }
+                .font(.yy(size: 11.5, weight: .medium))
+                .foregroundStyle(YYColor.t1)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 7.5)
+            .background(YYColor.inset, in: .rect(cornerRadius: 12))
+            .contentShape(.rect)
+        }
+        .buttonStyle(YYPressStyle(scale: 0.985))
+    }
+
+    private func castModeSegmentBar(
+        player: Player,
+        castBook: (core: YuyueCore, bookID: String, section: UInt32)
+    ) -> some View {
+        let items: [(CastMode, String)] = [
+            (.off, String(localized: "单声")),
+            (.dualVoice, String(localized: "旁白对白")),
+            (.troupe, String(localized: "全角色")),
+        ]
+        return HStack(spacing: 2) {
+            ForEach(items, id: \.0) { mode, label in
+                let on = castConfig.mode == mode
+                Button {
+                    withAnimation(YYMotion.quick) {
+                        var next = castConfig
+                        next.mode = mode
+                        next.enabled = mode != .off
+                        castConfig = next
+                        try? castBook.core.castSetConfig(bookId: castBook.bookID, config: next)
+                        if mode == .troupe {
+                            CastScriptWorker.shared.ensureAttributed(core: castBook.core, bookID: castBook.bookID, section: castBook.section, prefetchNext: true, userInitiated: true)
+                        }
+                        player.speakersChanged()
+                        NotificationCenter.default.post(name: CastScriptWorker.updated, object: castBook.bookID)
+                    }
+                } label: {
+                    Text(label)
+                        .font(.yy(size: 11, weight: on ? .semibold : .regular))
+                        .foregroundStyle(on ? YYColor.t1 : YYColor.t2)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 24)
+                        .background {
+                            if on {
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(YYColor.card)
+                                    .shadow(color: .black.opacity(0.07), radius: 1.5, y: 1)
+                            }
+                        }
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(2)
+        .background(YYColor.t1.opacity(0.055), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    private func reloadCastAndTheatre() {
+        guard let castBook else { return }
+        if let cfg = try? castBook.core.castConfig(bookId: castBook.bookID) {
+            castConfig = cfg
+        }
+        castCharacters = (try? castBook.core.castCharacters(bookId: castBook.bookID, uptoSection: castBook.section)) ?? []
+        currentTheatreEpisode = try? castBook.core.theatreEpisode(bookId: castBook.bookID, section: castBook.section)
     }
 
     private func voiceRowInner(_ player: Player) -> some View {
@@ -1263,7 +1541,7 @@ struct ListenCard: View {
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
                 // Animated speaking bars: they move while the voice reads or previews.
-                SpeakingBars(paused: player.state != .playing && !previewPlaying)
+                SpeakingBars(color: YYColor.t1, paused: player.state != .playing && !previewPlaying)
                     .frame(width: 32, height: 32)
                     .background(YYColor.card, in: .rect(cornerRadius: 9))
                     .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(YYColor.line, lineWidth: 0.5))
@@ -1409,12 +1687,44 @@ struct ListenCard: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("速度").font(.yy(size: 11.5, weight: .semibold)).foregroundStyle(YYColor.t1)
                 Text(rateText(rate) + "×").font(.yy(size: 17, weight: .bold)).foregroundStyle(YYColor.t1)
-                Text("不变调")
-                    .font(.yy(size: 10, weight: .medium))
-                    .foregroundStyle(YYColor.t2)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 3)
-                    .background(YYColor.inset, in: .rect(cornerRadius: 5))
+                HStack(spacing: 4) {
+                    Button {
+                        rate = max(0.8, ((rate - 0.1) * 10).rounded() / 10)
+                    } label: {
+                        Text("−")
+                            .font(.yy(size: 13, weight: .medium))
+                            .foregroundStyle(YYColor.t1)
+                            .frame(width: 22, height: 22)
+                            .background(YYColor.inset, in: .rect(cornerRadius: 6))
+                    }
+                    .buttonStyle(YYPressStyle(scale: 0.92))
+                    .accessibilityLabel(Text(String(localized: "减速")))
+
+                    Button {
+                        rate = min(3.0, ((rate + 0.1) * 10).rounded() / 10)
+                    } label: {
+                        Text("+")
+                            .font(.yy(size: 13, weight: .medium))
+                            .foregroundStyle(YYColor.t1)
+                            .frame(width: 22, height: 22)
+                            .background(YYColor.inset, in: .rect(cornerRadius: 6))
+                    }
+                    .buttonStyle(YYPressStyle(scale: 0.92))
+                    .accessibilityLabel(Text(String(localized: "加速")))
+                }
+                if abs(rate - 1.0) > 0.02 {
+                    Button(String(localized: "重置")) { rate = 1.0 }
+                        .font(.yy(size: 10.5, weight: .medium))
+                        .foregroundStyle(YYColor.t2)
+                        .buttonStyle(.plain)
+                } else {
+                    Text("不变调")
+                        .font(.yy(size: 10, weight: .medium))
+                        .foregroundStyle(YYColor.t2)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(YYColor.inset, in: .rect(cornerRadius: 5))
+                }
                 Spacer()
                 Text("本\(unit)约剩 \(minutesLeft) 分钟")
                     .font(.yy(size: 10.5))
@@ -1427,7 +1737,7 @@ struct ListenCard: View {
                 .controlSize(.small)
                 .accessibilityLabel(Text("速度"))
                 .accessibilityValue(Text(String(format: "%.1f×", rate)))
-                .tint(YYTint.standard.fill)
+                .tint(YYColor.t1)
             GeometryReader { g in
                 ForEach(Self.rates, id: \.self) { mark in
                     Button { rate = mark } label: {
@@ -1531,15 +1841,36 @@ private struct Tile: View {
     let on: Bool
     let action: () -> Void
     @Environment(\.isEnabled) private var enabled
-    @AppStorage(EInk.key) private var einkOn = false
-
-    private static let jadeInk = Color.yyDynamic(light: YYRGBA(45, 130, 86), dark: YYRGBA(110, 208, 154))
-    private static let jadeBg = Color.yyDynamic(light: YYRGBA(234, 245, 239), dark: YYRGBA(93, 187, 136, 0.16))
 
     var body: some View {
-        let activeColor = on ? (einkOn ? YYColor.t1 : Self.jadeInk) : YYColor.t1
-        let bgColor = on ? (einkOn ? YYColor.card : Self.jadeBg) : YYColor.inset
         Button(action: action) {
+            #if os(macOS)
+            VStack(spacing: 3) {
+                Image(systemName: icon)
+                    .font(.yy(size: 13.5, weight: .medium))
+                    .foregroundStyle(YYColor.t1)
+                Text(title)
+                    .font(.yy(size: 10.5, weight: .semibold))
+                    .foregroundStyle(YYColor.t1)
+                    .lineLimit(1)
+                Text(detail)
+                    .font(.yy(size: 9.5))
+                    .foregroundStyle(YYColor.t2)
+                    .lineLimit(1)
+            }
+            .opacity(enabled ? 1 : 0.45)
+            .padding(.horizontal, 4)
+            .frame(height: 54)
+            .frame(maxWidth: .infinity)
+            .background(on ? YYColor.card : YYColor.inset, in: .rect(cornerRadius: 12))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12)
+                    .strokeBorder(on ? YYColor.line : Color.clear, lineWidth: 0.5)
+            )
+            .shadow(color: on ? Color.black.opacity(0.07) : Color.clear, radius: 4, y: 1.5)
+            .animation(YYMotion.quick, value: on)
+            .contentShape(.rect)
+            #else
             HStack(spacing: 9) {
                 Image(systemName: icon).font(.yy(size: 14, weight: .medium)).frame(width: 16)
                 VStack(alignment: .leading, spacing: 1) {
@@ -1549,18 +1880,20 @@ private struct Tile: View {
                 .lineLimit(1)
                 Spacer(minLength: 0)
             }
-            .foregroundStyle(activeColor)
+            .foregroundStyle(YYColor.t1)
             .opacity(enabled ? 1 : 0.45)
             .padding(.horizontal, 10)
             .frame(height: 44)
             .frame(maxWidth: .infinity)
-            .background(bgColor, in: .rect(cornerRadius: 12))
+            .background(on ? YYColor.card : YYColor.inset, in: .rect(cornerRadius: 12))
             .overlay(
                 RoundedRectangle(cornerRadius: 12)
-                    .strokeBorder(on && einkOn ? YYColor.t1.opacity(0.45) : Color.clear, lineWidth: 1)
+                    .strokeBorder(on ? YYColor.line : Color.clear, lineWidth: 0.5)
             )
+            .shadow(color: on ? Color.black.opacity(0.07) : Color.clear, radius: 4, y: 1.5)
             .animation(YYMotion.quick, value: on)
             .contentShape(.rect)
+            #endif
         }
         .buttonStyle(YYPressStyle(scale: 0.97))
     }

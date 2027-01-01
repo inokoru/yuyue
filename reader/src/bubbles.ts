@@ -21,6 +21,8 @@ export interface BubbleLine {
   avatar: string;
   color: string;
   right: boolean;
+  utteranceKind?: 'dialogue' | 'inner_thought' | 'system_announce';
+  kindLabel?: string;
 }
 
 let original: string | null = null;
@@ -28,6 +30,10 @@ let original: string | null = null;
 const OPEN = '“"「『';
 const CLOSE = '”"」』';
 const BLOCKS = ['P', 'DIV', 'LI', 'BLOCKQUOTE', 'DD'];
+const SKIP_NAR_ANCESTOR = '.yy-bq, .yy-bn, .yy-footnote, .yy-ch-summary, figure, table, pre, .yy-pic, .yy-media-block, h1, h2, h3, h4, h5, h6';
+const SKIP_NAR_SELF = '.yy-t, .yy-title, .yy-meta, .yy-footnote, .yy-ch-summary, .yy-pic, .yy-media-block';
+const NESTED_BLOCKS = 'p, div, li, blockquote, dd, h1, h2, h3, h4, h5, h6, table, figure, pre, ul, ol, section, article, aside, .yy-bq, .yy-bn';
+const ASCII_WORD = /[A-Za-z0-9_]/;
 
 function content(): HTMLElement {
   return (document.getElementById('yy-content') || document.body) as HTMLElement;
@@ -108,7 +114,7 @@ function isTag(text: string): boolean {
   return text.length > 0 && text.length <= 14 && /[：:，,]$/.test(text) && !/[。！？.!?]/.test(text);
 }
 
-/** Bold the speaker's name where the narration writes it. */
+/** Bold the speaker's name where the narration writes it (marked clickable as `.yy-bq-who`). */
 function boldName(f: DocumentFragment, who: string): boolean {
   const w = document.createTreeWalker(f, NodeFilter.SHOW_TEXT, null);
   for (let t = w.nextNode() as Text | null; t; t = w.nextNode() as Text | null) {
@@ -117,7 +123,9 @@ function boldName(f: DocumentFragment, who: string): boolean {
     const r = document.createRange();
     r.setStart(t, i);
     r.setEnd(t, i + who.length);
-    r.surroundContents(document.createElement('b'));
+    const b = document.createElement('b');
+    b.className = 'yy-bq-who';
+    r.surroundContents(b);
     return true;
   }
   return false;
@@ -176,10 +184,11 @@ function hideTagDelimiter(f: DocumentFragment): void {
 
 function bubble(l: BubbleLine, index: number, quote: DocumentFragment, tag: DocumentFragment | null, cont: boolean): HTMLElement {
   const who = l.who!;
-  const q = el('div', 'yy-bq' + (l.right ? ' yy-bq-r' : '') + (cont ? ' yy-bq-cont' : ''));
+  const isInner = l.utteranceKind === 'inner_thought';
+  const q = el('div', 'yy-bq' + (l.right ? ' yy-bq-r' : '') + (cont ? ' yy-bq-cont' : '') + (isInner ? ' yy-bq-inner' : ''));
   q.setAttribute('data-yy-line', String(index));
   q.style.setProperty('--yy-c', l.color);
-  if (!cont || tag) {
+  if (!cont || tag || isInner) {
     const nm = el('div', 'yy-bq-nm');
     if (tag) {
       hideTagDelimiter(tag);
@@ -193,6 +202,11 @@ function bubble(l: BubbleLine, index: number, quote: DocumentFragment, tag: Docu
       const b = el('b', 'yy-bq-who');
       b.textContent = who;
       nm.appendChild(b);
+    }
+    if (isInner && l.kindLabel) {
+      const kd = el('span', 'yy-bq-kd');
+      kd.textContent = l.kindLabel;
+      nm.appendChild(kd);
     }
     q.appendChild(nm);
   }
@@ -262,6 +276,107 @@ export function bubbleHit(target: Element | null): { line: number; choice: strin
   return null;
 }
 
+function isAsciiName(name: string): boolean {
+  return /^[\x20-\x7E]+$/.test(name);
+}
+
+/** Tint confirmed character names (length >= 2) mentioned inside narration with their speaker color.
+ *  Wraps substrings in `<span class="yy-bn-ch">` without altering any `.s[data-s]` textContent. */
+function spotlightCharacters(elNode: HTMLElement, speakers: [string, string][]): void {
+  if (!speakers.length) return;
+  const textList: Text[] = [];
+  const walker = document.createTreeWalker(elNode, NodeFilter.SHOW_TEXT, null);
+  for (let t = walker.nextNode() as Text | null; t; t = walker.nextNode() as Text | null) {
+    if (!t.data.trim()) continue;
+    const parent = t.parentElement;
+    if (!parent || !parent.closest('.s[data-s]')) continue;
+    if (parent.closest('.yy-bn-hd, .yy-bn-ch, .yy-bq-q, rt, rp')) continue;
+    textList.push(t);
+  }
+  for (const t of textList) {
+    let cur: Text = t;
+    let searchFrom = 0;
+    while (searchFrom < cur.data.length) {
+      let bestIdx = -1;
+      let bestName = '';
+      let bestColor = '';
+      for (const [name, color] of speakers) {
+        let pos = cur.data.indexOf(name, searchFrom);
+        while (pos >= 0) {
+          if (isAsciiName(name)) {
+            const prevCh = pos > 0 ? cur.data.charAt(pos - 1) : '';
+            const nextCh = pos + name.length < cur.data.length ? cur.data.charAt(pos + name.length) : '';
+            if ((prevCh && ASCII_WORD.test(prevCh)) || (nextCh && ASCII_WORD.test(nextCh))) {
+              pos = cur.data.indexOf(name, pos + 1);
+              continue;
+            }
+          }
+          if (bestIdx < 0 || pos < bestIdx || (pos === bestIdx && name.length > bestName.length)) {
+            bestIdx = pos;
+            bestName = name;
+            bestColor = color;
+          }
+          break;
+        }
+      }
+      if (bestIdx < 0) break;
+      const matchNode = bestIdx > 0 ? cur.splitText(bestIdx) : cur;
+      const afterNode = matchNode.splitText(bestName.length);
+      const span = document.createElement('span');
+      span.className = 'yy-bn-ch';
+      span.style.setProperty('--yy-c', bestColor);
+      matchNode.parentNode!.insertBefore(span, matchNode);
+      span.appendChild(matchNode);
+      cur = afterNode;
+      searchFrom = 0;
+    }
+  }
+}
+
+/** Tag standalone narrative leaf blocks and decorate the unified story-thread rail + 旁白 header. */
+function decorateStoryStream(root: HTMLElement, speakers: [string, string][]): void {
+  const candidates = root.querySelectorAll('p, div, li, blockquote, dd');
+  for (let i = 0; i < candidates.length; i++) {
+    const node = candidates[i] as HTMLElement;
+    if (node.classList.contains('yy-bn') || node.classList.contains('yy-bq')) continue;
+    if (node.matches(SKIP_NAR_SELF) || node.closest(SKIP_NAR_ANCESTOR)) continue;
+    if (node.querySelector(NESTED_BLOCKS)) continue;
+    const s = node.querySelector('.s[data-s]');
+    if (!s || !(node.textContent || '').trim()) continue;
+    node.classList.add('yy-bn');
+  }
+
+  const stream = Array.from(root.querySelectorAll('.yy-bn, .yy-bq')) as HTMLElement[];
+  for (let i = 0; i < stream.length; i++) {
+    const node = stream[i];
+    const prev = i > 0 && stream[i - 1].nextElementSibling === node ? stream[i - 1] : null;
+    const next = i + 1 < stream.length && node.nextElementSibling === stream[i + 1] ? stream[i + 1] : null;
+    if (!prev) node.classList.add('yy-st-first');
+    if (!next) node.classList.add('yy-st-last');
+
+    if (node.classList.contains('yy-bn')) {
+      const cont = !!prev && prev.classList.contains('yy-bn');
+      if (cont) {
+        node.classList.add('yy-bn-cont');
+      } else {
+        const hd = el('span', 'yy-bn-hd');
+        hd.setAttribute('aria-hidden', 'true');
+        hd.appendChild(el('span', 'yy-bn-ring'));
+        hd.appendChild(el('span', 'yy-bn-lbl'));
+        node.insertBefore(hd, node.firstChild);
+      }
+      if (next && next.classList.contains('yy-bq')) {
+        const nextColor = next.style.getPropertyValue('--yy-c').trim();
+        if (nextColor) {
+          node.classList.add('yy-bn-lead');
+          node.style.setProperty('--yy-next-c', nextColor);
+        }
+      }
+      spotlightCharacters(node, speakers);
+    }
+  }
+}
+
 export function setBubbles(lines: BubbleLine[] | null): boolean {
   const root = content();
   const restored = original != null;
@@ -299,5 +414,16 @@ export function setBubbles(lines: BubbleLine[] | null): boolean {
   // Every range is worked out before any paragraph is replaced: replacing one leaves the
   // others' text nodes where they were.
   byBlock.forEach((ls, b) => rebuild(b, ls));
+
+  // Collect confirmed speaker colors (length >= 2, longest-first) for narration name spotlighting.
+  const colorMap = new Map<string, string>();
+  for (const { l } of attributed) {
+    const name = l.who!.trim();
+    if ([...name].length >= 2 && l.color && !colorMap.has(name)) {
+      colorMap.set(name, l.color);
+    }
+  }
+  const speakers = Array.from(colorMap.entries()).sort((a, b) => b[0].length - a[0].length);
+  decorateStoryStream(root, speakers);
   return true;
 }

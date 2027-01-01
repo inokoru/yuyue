@@ -35,6 +35,7 @@ let activeEls: HTMLElement[] = [];
 let prevInkEls: HTMLElement[] = [];
 let prevInkTimer = 0;
 let activeBubbles: Element[] = [];
+let activeNarrations: Element[] = [];
 let activeMediaBlocks: Element[] = [];
 let bars: Bar[] = [];
 let inkLayer: HTMLElement | null = null;
@@ -302,6 +303,8 @@ function teardown(keepReading = false): void {
   activeEls = [];
   for (const bq of activeBubbles) bq.classList.remove('yy-bq-active');
   activeBubbles = [];
+  for (const bn of activeNarrations) bn.classList.remove('yy-bn-active');
+  activeNarrations = [];
   for (const mb of activeMediaBlocks) mb.classList.remove('yy-media-active-block');
   activeMediaBlocks = [];
   events = [];
@@ -589,6 +592,11 @@ function build(s: number, dur: number, e: number, play: boolean, list: number[] 
     if (bq && activeBubbles.indexOf(bq) < 0) {
       bq.classList.add('yy-bq-active');
       activeBubbles.push(bq);
+    }
+    const bn = el.closest('.yy-bn');
+    if (bn && activeNarrations.indexOf(bn) < 0) {
+      bn.classList.add('yy-bn-active');
+      activeNarrations.push(bn);
     }
     const mb = el.closest('.yy-media-block');
     if (mb && activeMediaBlocks.indexOf(mb) < 0) {

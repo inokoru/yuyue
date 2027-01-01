@@ -548,8 +548,10 @@ public sealed partial class ReaderPaneView
         string? spoken = _ttsSessionActive && _speakingSentence >= 0 && _speakingSentence < _currentSentences.Count
             ? _currentSentences[_speakingSentence]?.Trim()
             : null;
-
-        string nextTitle = !string.IsNullOrWhiteSpace(spoken) ? spoken : fallbackTitle;
+        var activeSpeaker = _ttsSessionActive ? ResolveActiveCastSpeakerInfo() : null;
+        string nextTitle = !string.IsNullOrWhiteSpace(spoken)
+            ? (activeSpeaker is { } sp ? $"[{sp.Avatar}] {sp.Name}{(string.IsNullOrWhiteSpace(sp.Direction) ? "" : $" · {sp.Direction}")}：{spoken}" : spoken)
+            : fallbackTitle;
         if (FloatTitleText.Text != nextTitle)
             FloatTitleText.Text = nextTitle;
 
@@ -586,6 +588,11 @@ public sealed partial class ReaderPaneView
             if (FloatLiveDot.Visibility != Visibility.Visible) FloatLiveDot.Visibility = Visibility.Visible;
             double dotOp = playing ? 1.0 : 0.42;
             if (Math.Abs(FloatLiveDot.Opacity - dotOp) > 0.01) FloatLiveDot.Opacity = dotOp;
+            if (activeSpeaker is { } spDot)
+            {
+                bool pDarkDot = CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
+                FloatLiveDot.Fill = ThemeHelper.Brush(CastUiHelper.ParseHexColor(spDot.ColorHex, ThemeHelper.TintColors(_library.Prefs.Tint, pDarkDot).Accent));
+            }
 
             var subParts = new List<string>(4);
             double rate = _audio?.Rate ?? 1.0;
@@ -791,65 +798,20 @@ public sealed partial class ReaderPaneView
         stack.Children.Add(headerGrid);
         stack.Children.Add(MakeHairline());
 
-        // 0. Narration voice selector row
-        string curVoiceName = _audio?.VoiceName ?? "";
-        var voiceRowContent = new Grid { ColumnSpacing = 8 };
-        voiceRowContent.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        voiceRowContent.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        voiceRowContent.Children.Add(new TextBlock
+        // 0. Cast 3-mode selector + Active Voice / Cast + Standalone 声剧 (Audio Drama) card
+        var castAndTheatreHost = new StackPanel();
+        void PopulateCastAndTheatreHost()
         {
-            Text = L10n.T("朗读声音"),
-            FontSize = 12,
-            FontWeight = FontWeights.SemiBold,
-            Foreground = fg1,
-            VerticalAlignment = VerticalAlignment.Center,
-        });
-        var voiceRight = new Grid
-        {
-            ColumnSpacing = 4,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        voiceRight.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        voiceRight.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        voiceRight.Children.Add(L10n.Skip(new TextBlock
-        {
-            Text = string.IsNullOrWhiteSpace(curVoiceName) ? L10n.T("默认") : curVoiceName,
-            FontSize = 12,
-            FontWeight = FontWeights.Medium,
-            Foreground = accent,
-            MaxLines = 1,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            VerticalAlignment = VerticalAlignment.Center,
-        }));
-        var voiceChev = YYIcons.Make("chevron-right", 11, fg2);
-        Grid.SetColumn(voiceChev, 1);
-        voiceRight.Children.Add(voiceChev);
-        Grid.SetColumn(voiceRight, 1);
-        voiceRowContent.Children.Add(voiceRight);
-
-        var voiceRowBtn = new Button
-        {
-            Style = (Style)Application.Current.Resources["YYToolbarIconButtonStyle"],
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Height = 32,
-            MinHeight = 32,
-            Padding = new Thickness(6, 0, 6, 0),
-            CornerRadius = new CornerRadius(6),
-            Content = voiceRowContent,
-        };
-        ToolTipService.SetToolTip(voiceRowBtn, L10n.T("点击试听并切换朗读声音"));
-        voiceRowBtn.Click += (_, _) =>
-        {
-            flyoutRef?.Hide();
-            DispatcherQueue.TryEnqueue(() =>
-            {
-                if (!_disposed) TtsVoice_Click(FloatMoreBtn, new RoutedEventArgs());
-            });
-        };
-        stack.Children.Add(voiceRowBtn);
+            castAndTheatreHost.Children.Clear();
+            castAndTheatreHost.Children.Add(BuildListenCastAndTheatreCard(
+                pDark,
+                p,
+                tc,
+                closeFlyout: () => flyoutRef?.Hide(),
+                requestRefresh: PopulateCastAndTheatreHost));
+        }
+        PopulateCastAndTheatreHost();
+        stack.Children.Add(castAndTheatreHost);
 
         stack.Children.Add(MakeHairline());
 
@@ -880,9 +842,16 @@ public sealed partial class ReaderPaneView
         });
 
         var ratePresets = new (double Value, Button Btn)[5];
+        Button? resetRateBtn = null;
         void SyncRateUi(double r)
         {
             rateValTb.Text = $"{r:0.##}×";
+            if (resetRateBtn is not null)
+            {
+                bool nonDefault = Math.Abs(r - 1.0) >= 0.04;
+                resetRateBtn.IsEnabled = nonDefault;
+                resetRateBtn.Opacity = nonDefault ? 1.0 : 0.4;
+            }
             foreach (var (val, btn) in ratePresets)
             {
                 if (btn is null) continue;
@@ -929,10 +898,23 @@ public sealed partial class ReaderPaneView
         };
         plusBtn.Click += (_, _) => SetRateClamped((_audio?.Rate ?? _library.Prefs.SpeechRate) + 0.1);
 
+        resetRateBtn = new Button
+        {
+            Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+            Content = L10n.T("重置"),
+            FontSize = 11,
+            Foreground = fg2,
+            Height = 26,
+            MinHeight = 26,
+            Padding = new Thickness(6, 0, 4, 0),
+        };
+        resetRateBtn.Click += (_, _) => SetRateClamped(1.0);
+
         var stepper = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
         stepper.Children.Add(minusBtn);
         stepper.Children.Add(rateValTb);
         stepper.Children.Add(plusBtn);
+        stepper.Children.Add(resetRateBtn);
         Grid.SetColumn(stepper, 1);
         rateHeader.Children.Add(stepper);
         stack.Children.Add(rateHeader);

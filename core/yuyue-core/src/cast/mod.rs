@@ -260,6 +260,7 @@ pub enum CastEditOp {
     Rename { char_id: String, name: String },
     AddAlias { char_id: String, alias: String },
     Merge { source_id: String, target_id: String },
+    RemoveCharacter { char_id: String },
 }
 
 /// User single-line tap-to-fix override on a quote/bubble.
@@ -285,6 +286,9 @@ pub struct BubbleLine {
     pub color: String,
     pub right: bool,
     pub quote_index: u32,
+    pub utterance_kind: UtteranceKind,
+    pub mood: CastMood,
+    pub direction: String,
 }
 
 /// Polished mono PCM returned by the 1ms Rust DSP helper.

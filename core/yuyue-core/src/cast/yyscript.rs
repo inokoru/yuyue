@@ -473,6 +473,11 @@ pub fn import_yyscript(
                 duration_ms: 0,
                 estimated_secs: sc.events.iter().map(|e| e.duration_hint_ms).sum::<u32>() / 1000,
                 engine_used: None,
+                prev_audio_rel_path: None,
+                prev_duration_ms: 0,
+                prev_events: Vec::new(),
+                prev_engine_used: None,
+                retake_note: None,
             })
             .collect();
 
@@ -599,6 +604,11 @@ mod tests {
                 duration_ms: 2500,
                 estimated_secs: 3,
                 engine_used: Some(TheatreEngine::SeedAudio15),
+                prev_audio_rel_path: None,
+                prev_duration_ms: 0,
+                prev_events: Vec::new(),
+                prev_engine_used: None,
+                retake_note: None,
             }],
             total_duration_ms: 2500,
             error_message: None,

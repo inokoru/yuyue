@@ -2863,8 +2863,17 @@ class ReaderPager(context: Context, private val core: YuyueCore, private val boo
             bubbleLines[section] = got
             val list = org.json.JSONArray()
             for (l in got) {
-                list.put(org.json.JSONObject().put("first", l.first.toInt()).put("last", l.last.toInt()).put("start", l.start.toInt()).put("end", l.end.toInt())
-                    .put("who", l.who ?: org.json.JSONObject.NULL).put("avatar", l.avatar).put("color", l.color).put("right", l.right))
+                val obj = org.json.JSONObject().put("first", l.first.toInt()).put("last", l.last.toInt()).put("start", l.start.toInt()).put("end", l.end.toInt())
+                    .put("who", l.who ?: org.json.JSONObject.NULL).put("avatar", l.avatar).put("color", l.color).put("right", l.right)
+                when (l.utteranceKind) {
+                    uniffi.yuyue_core.UtteranceKind.INNER_THOUGHT -> {
+                        obj.put("utteranceKind", "inner_thought")
+                        obj.put("kindLabel", t("心里想"))
+                    }
+                    uniffi.yuyue_core.UtteranceKind.SYSTEM_ANNOUNCE -> obj.put("utteranceKind", "system_announce")
+                    uniffi.yuyue_core.UtteranceKind.DIALOGUE -> obj.put("utteranceKind", "dialogue")
+                }
+                list.put(obj)
             }
             page.call("yy.setBubbles($list)")
         }

@@ -307,18 +307,56 @@ struct TightLabel: LabelStyle {
 extension Library {
     private static let trailingMinutesRegex = #/ \d+ (?:分|min)$/#
 
-    /// 有声: an 有声书 of its own, or a narrator's recording laid against this book.
-    func hasAudio(_ book: BookSummary) -> Bool { book.format == .audio || audiobooks.audiobook(for: book.id) != nil }
+    func theatreReadyCount(_ book: BookSummary) -> Int {
+        theatreReadyCounts[book.id] ?? 0
+    }
 
-    /// Under the cover: `有声 · 6 小时` until it's opened, then `有声 · 42%`.
+    func theatreBusyProgress(_ book: BookSummary) -> Double? {
+        let worker = TheatreWorker.shared
+        for (key, state) in worker.jobStates where key.hasPrefix("\(book.id):") {
+            switch state {
+            case .scripting(let part, let total):
+                return max(0.08, min(0.24, Double(max(1, part)) / Double(max(1, total)) * 0.24))
+            case .rendering(let done, let total, _):
+                return max(0.24, min(0.96, 0.24 + Double(done) / Double(max(1, total)) * 0.72))
+            case .retaking:
+                return 0.80
+            case .idle, .failed:
+                continue
+            }
+        }
+        return nil
+    }
+
+    func hasTheatre(_ book: BookSummary) -> Bool {
+        theatreReadyCount(book) > 0 || theatreBusyProgress(book) != nil
+    }
+
+    /// 有声: an 有声书 of its own, a narrator's recording, or generated/generating 声剧.
+    func hasAudio(_ book: BookSummary) -> Bool {
+        book.format == .audio || audiobooks.audiobook(for: book.id) != nil || hasTheatre(book)
+    }
+
+    /// Under the cover: `有声 · 6 小时` until it's opened, then `有声 · 42%`, or `声剧 · 已生成 N 章`.
     func shelfNote(_ book: BookSummary) -> String {
         if book.available, book.format == .audio {
             if book.status == .finished { return String(localized: "有声 · 听完") }
             return String(localized: "有声 · ") + (book.displayedProgress > 0 ? book.percent : Audiobook.length(Double(book.listenMinutes) * 60).replacing(Self.trailingMinutesRegex, with: ""))
         }
-        guard book.available, let a = audiobooks.audiobook(for: book.id) else { return book.shelfNote }
-        if book.status == .finished { return String(localized: "有声 · 听完") }
-        return String(localized: "有声 · ") + (book.displayedProgress > 0 ? book.percent : Audiobook.length(a.total).replacing(Self.trailingMinutesRegex, with: ""))
+        if book.available, let a = audiobooks.audiobook(for: book.id) {
+            if book.status == .finished { return String(localized: "有声 · 听完") }
+            return String(localized: "有声 · ") + (book.displayedProgress > 0 ? book.percent : Audiobook.length(a.total).replacing(Self.trailingMinutesRegex, with: ""))
+        }
+        if book.available {
+            if theatreBusyProgress(book) != nil {
+                return String(localized: "声剧 · 生成中")
+            }
+            let ready = theatreReadyCount(book)
+            if ready > 0 {
+                return String(localized: "声剧 · 已生成 \(ready) 章")
+            }
+        }
+        return book.shelfNote
     }
 }
 

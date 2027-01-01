@@ -163,9 +163,27 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
     var speakerPick by mutableStateOf<SpeakerPick?>(null)
     /** 别的人物… from that card: the whole cast to search. */
     var speakerOthers by mutableStateOf<SpeakerPick?>(null)
+    /** 演员表 sheet & optional initial character selection. */
+    var castShown by mutableStateOf(false)
+    var castInitialCharId by mutableStateOf<String?>(null)
+    /** 声剧 (Theatre) Studio / Progress / Player root sheet. */
+    var theatreShown by mutableStateOf(false)
+    /** Incremented whenever cast attribution, character voices, or line delivery changes. */
+    var castVersion by mutableIntStateOf(0)
+        private set
+    private var cachedCastMode: Pair<Int, uniffi.yuyue_core.CastMode>? = null
+    private var cachedBubbleSection: Triple<Int, UInt, List<uniffi.yuyue_core.BubbleLine>>? = null
     /** The model answered a scene or cast changed: bubbles and voices follow. */
     private val dramaWatch = library.scope.launch {
-        app.yuyue.speech.CastScriptWorker.updated.collect { if (it == bookID) { pager.bubblesChanged(); player?.speakersChanged() } }
+        app.yuyue.speech.CastScriptWorker.updated.collect {
+            if (it == bookID) {
+                castVersion++
+                cachedCastMode = null
+                cachedBubbleSection = null
+                pager.bubblesChanged()
+                player?.speakersChanged()
+            }
+        }
     }
     var lastStyle by mutableStateOf(MarkStyle.YELLOW)
     /** CRDT-synced per-chapter AI summaries and chapter-top headnote state. */
@@ -1387,10 +1405,52 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 runCatching { core.castSetLineSpeaker(bookID, section.toUInt(), line.quoteIndex, choice) }
             }
+            castVersion++
+            cachedBubbleSection = null
             player?.speakersChanged()
             castChanged()
+            app.yuyue.speech.CastScriptWorker.updated.tryEmit(bookID)
         }
     }
+
+    /** Single-line delivery edit (utterance kind / mood / natural-language direction) from the anchored popover. */
+    fun setLineDelivery(
+        section: Int,
+        quoteIndex: UInt,
+        utteranceKind: uniffi.yuyue_core.UtteranceKind,
+        mood: uniffi.yuyue_core.CastMood,
+        direction: String,
+    ) {
+        library.scope.launch {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { core.castSetLineDelivery(bookID, section.toUInt(), quoteIndex, utteranceKind, mood, direction) }
+            }
+            castVersion++
+            cachedBubbleSection = null
+            player?.speakersChanged()
+            castChanged()
+            app.yuyue.speech.CastScriptWorker.updated.tryEmit(bookID)
+        }
+    }
+
+    /** Active speaking dialogue bubble when multi-voice playback is running on a dialogue sentence. */
+    val activeSpeakingBubble: uniffi.yuyue_core.BubbleLine?
+        get() {
+            val spot = player?.spot ?: return null
+            val ver = castVersion
+            val mode = cachedCastMode?.takeIf { it.first == ver }?.second
+                ?: (runCatching { core.castConfig(bookID).mode }.getOrDefault(uniffi.yuyue_core.CastMode.OFF)).also {
+                    cachedCastMode = ver to it
+                }
+            if (mode == uniffi.yuyue_core.CastMode.OFF) return null
+            val sec = spot.section.coerceAtLeast(0).toUInt()
+            val lines = cachedBubbleSection?.takeIf { it.first == ver && it.second == sec }?.third
+                ?: runCatching { core.sectionBubbles(bookID, sec) }.getOrDefault(emptyList()).also {
+                    cachedBubbleSection = Triple(ver, sec, it)
+                }
+            val s = spot.sentence.coerceAtLeast(0).toUInt()
+            return lines.firstOrNull { it.who != null && s >= it.first && s <= it.last }
+        }
 
     // MARK: Bookmarks
 
@@ -2520,9 +2580,9 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
             selection = null
             overlappingSelectionMark = null
         }
-        // 正文模式: words chosen inside a quote offer 谁说的 on the card.
+        // 正文与气泡模式: words chosen inside a quote offer 谁说的 on the card.
         contextLine = null
-        if (selected == null || start == null || bubbles) return
+        if (selected == null || start == null) return
         selectionContextJob = library.scope.launch {
             delay(75)
             val selectedSection = selected.section.toUInt()
@@ -2533,7 +2593,7 @@ class ReaderModel(val library: Library, val bookID: String, val pager: ReaderPag
                     (s > l.first || (s == l.first && o >= l.start)) && (s < l.last || (s == l.last && o < l.end))
                 }
             }
-            if (line != null && selection === selected && !bubbles) {
+            if (line != null && selection === selected) {
                 val rect = m.rect
                 contextLine = SpeakerPick(selectedSection, line, (rect?.x ?: 0.0) + (rect?.width ?: 0.0) / 2, (rect?.y ?: 0.0) + (rect?.height ?: 0.0))
             }

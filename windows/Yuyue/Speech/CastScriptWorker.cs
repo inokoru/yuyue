@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Text;
 using Yuyue.Core;
 using TimeSpan = System.TimeSpan;
 
@@ -13,7 +15,14 @@ public static class CastScriptWorker
 {
     public const int OutputRate = 24_000;
 
-    public sealed record WorkerState(bool Running, uint Section, uint DoneChunks, uint TotalChunks, string? ErrorMessage);
+    public sealed record WorkerState(
+        bool Running,
+        uint Section,
+        uint DoneChunks,
+        uint TotalChunks,
+        string? ErrorMessage,
+        uint AppliedQuotes = 0,
+        uint TotalQuotes = 0);
 
     public static event Action<string>? Updated;
 
@@ -26,6 +35,8 @@ public static class CastScriptWorker
 
     public static WorkerState GetState(string bookId) =>
         States.TryGetValue(bookId, out var st) ? st : new WorkerState(false, 0, 0, 0, null);
+
+    public static bool IsRunning(string bookId) => GetState(bookId).Running;
 
     public static void NotifyUpdated(string bookId) => Updated?.Invoke(bookId);
 
@@ -80,8 +91,14 @@ public static class CastScriptWorker
         Updated?.Invoke(bookId);
     }
 
-    public static void EnsureAttributed(LibraryService library, string bookId, uint section, bool prefetchNext = true)
+    public static void EnsureAttributed(
+        LibraryService library,
+        string bookId,
+        uint section,
+        bool prefetchNext = true,
+        bool userInitiated = false)
     {
+        if (userInitiated) ResetCooldown(bookId);
         if (!library.Companion.IsConfigured || _authBlocked) return;
         if (ActiveTasks.ContainsKey(bookId) || !CheckingBooks.TryAdd(bookId, 0)) return;
 
@@ -100,7 +117,7 @@ public static class CastScriptWorker
                         FailedSections.ContainsKey(SectionKey(bookId, section)),
                         _authBlocked))
                 {
-                    AttributeSection(library, bookId, section, prefetchNext: prefetchNext, userInitiated: false, silent: false);
+                    AttributeSection(library, bookId, section, prefetchNext: prefetchNext, userInitiated: userInitiated, silent: false);
                     return;
                 }
 
@@ -140,7 +157,7 @@ public static class CastScriptWorker
         {
             if (!silent)
             {
-                States[bookId] = new WorkerState(false, section, 0, 0, "未配置书伴大模型，可导入 .yyscript 剧本或使用双声模式");
+                States[bookId] = new WorkerState(false, section, 0, 0, "尚未配置大模型，请在「设置 · 书伴」中添加服务商；当前仍可用双声模式");
                 Updated?.Invoke(bookId);
             }
             return;
@@ -203,16 +220,35 @@ public static class CastScriptWorker
                 var prompt = library.Core.CastNextChunkPrompt(bookId, section);
                 if (prompt is null) break;
 
+                uint chunkIndex = prompt.ChunkIndex;
+                uint totalChunks = Math.Max(1u, prompt.TotalChunks);
                 if (!silent)
                 {
-                    States[bookId] = new WorkerState(true, section, prompt.ChunkIndex, prompt.TotalChunks, null);
+                    States[bookId] = new WorkerState(true, section, chunkIndex, totalChunks, null, 0, 0);
                     Updated?.Invoke(bookId);
                 }
 
-                string reply = await CallLlmWithRetryAsync(library, prompt, ct);
+                var flusher = new CastStreamFlusher(library.Core, bookId, section, chunkIndex, res =>
+                {
+                    if (!silent)
+                    {
+                        States[bookId] = new WorkerState(
+                            true,
+                            section,
+                            chunkIndex,
+                            totalChunks,
+                            null,
+                            res.AppliedQuotes,
+                            res.TotalQuotes);
+                    }
+                    Updated?.Invoke(bookId);
+                });
+
+                string reply = await CallLlmWithRetryAsync(library, prompt, flusher.Offer, ct);
+                await flusher.DrainAsync();
                 ct.ThrowIfCancellationRequested();
 
-                library.Core.CastApplyChunkLines(bookId, section, prompt.ChunkIndex, reply, true);
+                library.Core.CastApplyChunkLines(bookId, section, chunkIndex, reply, true);
                 FailedSections.TryRemove(key, out _);
                 _authBlocked = false;
                 Updated?.Invoke(bookId);
@@ -238,7 +274,11 @@ public static class CastScriptWorker
         }
     }
 
-    private static async Task<string> CallLlmWithRetryAsync(LibraryService library, CastChunkPrompt prompt, CancellationToken ct)
+    private static async Task<string> CallLlmWithRetryAsync(
+        LibraryService library,
+        CastChunkPrompt prompt,
+        Action<string>? onStreamRaw,
+        CancellationToken ct)
     {
         Exception? last = null;
         int waitMs = 2_000;
@@ -249,18 +289,20 @@ public static class CastScriptWorker
             try
             {
                 return await library.Companion.ChatAsync(
-                    prompt.SystemPrompt,
                     prompt.UserPrompt,
+                    prompt.SystemPrompt,
                     maxTokens: maxTokens,
                     fast: true,
+                    cachePrefixLen: (int)prompt.CachePrefixLen,
                     source: UsageSource.Drama,
-                    ct: ct);
+                    ct: ct,
+                    onStreamRaw: onStreamRaw);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
                 throw;
             }
-            catch (Exception ex) when (attempt < 2)
+            catch (Exception ex) when (attempt < 2 && !CompanionClient.IsFatalModelError(ex))
             {
                 last = ex;
                 await Task.Delay(waitMs, ct);
@@ -268,6 +310,126 @@ public static class CastScriptWorker
             }
         }
         throw last ?? new InvalidOperationException("大模型请求失败");
+    }
+
+    /// <summary>
+    /// Serializes incremental SSE line flushes during 1-Pass attribution so characters and bubbles
+    /// stream into the UI immediately on the first complete line and every ~320 ms thereafter
+    /// without partial-line corruption or concurrent SQLite writes.
+    /// </summary>
+    private sealed class CastStreamFlusher
+    {
+        private readonly YuyueCore _core;
+        private readonly string _bookId;
+        private readonly uint _section;
+        private readonly uint _chunkIndex;
+        private readonly Action<CastApplyResult> _onApplied;
+        private readonly object _gate = new();
+        private readonly Stopwatch _clock = Stopwatch.StartNew();
+
+        private string? _pendingPrefix;
+        private int _lastFlushedBytes;
+        private long _lastFlushMs = -1000;
+        private Task? _drainTask;
+
+        public CastStreamFlusher(
+            YuyueCore core,
+            string bookId,
+            uint section,
+            uint chunkIndex,
+            Action<CastApplyResult> onApplied)
+        {
+            _core = core;
+            _bookId = bookId;
+            _section = section;
+            _chunkIndex = chunkIndex;
+            _onApplied = onApplied;
+        }
+
+        public void Offer(string cumulative)
+        {
+            if (string.IsNullOrEmpty(cumulative)) return;
+            int nl = cumulative.LastIndexOf('\n');
+            if (nl < 0) return;
+            string prefix = cumulative[..(nl + 1)];
+            int byteCount = Encoding.UTF8.GetByteCount(prefix);
+            lock (_gate)
+            {
+                if (byteCount <= _lastFlushedBytes) return;
+                _pendingPrefix = prefix;
+                _drainTask ??= Task.Run(DrainLoopAsync);
+            }
+        }
+
+        private async Task DrainLoopAsync()
+        {
+            while (true)
+            {
+                string? next;
+                bool hadPriorFlush;
+                long elapsedMs;
+                lock (_gate)
+                {
+                    next = _pendingPrefix;
+                    _pendingPrefix = null;
+                    if (next is null)
+                    {
+                        _drainTask = null;
+                        return;
+                    }
+                    hadPriorFlush = _lastFlushedBytes > 0;
+                    elapsedMs = _clock.ElapsedMilliseconds - _lastFlushMs;
+                }
+
+                if (hadPriorFlush && elapsedMs < 320)
+                {
+                    int wait = (int)(320 - elapsedMs);
+                    if (wait > 0)
+                        await Task.Delay(wait);
+                    lock (_gate)
+                    {
+                        if (_pendingPrefix is not null)
+                        {
+                            next = _pendingPrefix;
+                            _pendingPrefix = null;
+                        }
+                    }
+                }
+
+                Apply(next);
+            }
+        }
+
+        private void Apply(string prefix)
+        {
+            int bytes = Encoding.UTF8.GetByteCount(prefix);
+            lock (_gate)
+            {
+                if (bytes <= _lastFlushedBytes) return;
+                _lastFlushedBytes = bytes;
+                _lastFlushMs = _clock.ElapsedMilliseconds;
+            }
+            try
+            {
+                var res = _core.CastApplyChunkLines(_bookId, _section, _chunkIndex, prefix, false);
+                _onApplied(res);
+            }
+            catch { }
+        }
+
+        public async Task DrainAsync()
+        {
+            Task? active;
+            lock (_gate)
+            {
+                _pendingPrefix = null;
+                active = _drainTask;
+            }
+            if (active is not null)
+            {
+                try { await active; } catch { }
+            }
+        }
     }
 
     // ── Universal Native Voice Slot Catalog ──────────────────────────────────────

@@ -13,6 +13,7 @@ using Yuyue.UI.Pdf;
 using Yuyue.UI.Reader;
 using Yuyue.UI.Settings;
 using Yuyue.UI.Shell;
+using Yuyue.UI.Theatre;
 
 namespace Yuyue;
 
@@ -602,7 +603,10 @@ public partial class App : Application
                 var existingIds = Library.GetShelfBooks().Select(b => b.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
                 foreach (var saved in Library.Prefs.LastOpenTabs.Take(6))
                 {
-                    if (existingIds.Contains(saved.BookId))
+                    if (!existingIds.Contains(saved.BookId)) continue;
+                    if (string.Equals(saved.Kind, "theatre", StringComparison.OrdinalIgnoreCase))
+                        OpenTheatreTab(saved.BookId);
+                    else
                         OpenBook(saved.BookId, splitBookId: saved.SplitBookId);
                 }
             }
@@ -1263,6 +1267,31 @@ public partial class App : Application
             _ => new ReaderTabView(targetWin, Library, bookId, autoListen, section, sentence, askQuestion, searchQuery, splitBookId),
         };
 
+        targetWin.AddTab(tab, select: true);
+        try { targetWin.AppWindow.Show(); } catch { }
+        targetWin.Activate();
+        BringWindowToFront(targetWin);
+    }
+
+    public void OpenTheatreTab(string bookId, uint? section = null, uint? sceneIndex = null, bool autoPlay = false)
+    {
+        foreach (var w in EnumerateAllShellWindows())
+        {
+            var existing = w.Tabs.OfType<TheatreTabView>()
+                .FirstOrDefault(t => string.Equals(t.BookId, bookId, StringComparison.OrdinalIgnoreCase));
+            if (existing is not null)
+            {
+                try { w.AppWindow.Show(); } catch { }
+                w.Activate();
+                BringWindowToFront(w);
+                w.SelectTab(existing);
+                existing.FocusEpisode(section, sceneIndex, autoPlay);
+                return;
+            }
+        }
+
+        MainWindow targetWin = EnsureMainWindow();
+        var tab = new TheatreTabView(targetWin, Library, bookId, section, sceneIndex, autoPlay);
         targetWin.AddTab(tab, select: true);
         try { targetWin.AppWindow.Show(); } catch { }
         targetWin.Activate();

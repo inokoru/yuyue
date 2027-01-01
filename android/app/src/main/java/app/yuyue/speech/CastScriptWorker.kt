@@ -15,7 +15,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import uniffi.yuyue_core.CastApplyResult
 import uniffi.yuyue_core.CastChunkPrompt
 import uniffi.yuyue_core.CastMode
 import uniffi.yuyue_core.CastPlaySegment
@@ -41,7 +44,13 @@ object CastScriptWorker {
 
     sealed interface State {
         data object Idle : State
-        data class Running(val section: Int, val done: Int, val total: Int) : State
+        data class Running(
+            val section: Int,
+            val done: Int,
+            val total: Int,
+            val appliedQuotes: Int = 0,
+            val totalQuotes: Int = 0,
+        ) : State
         data class Stopped(val message: String) : State
     }
 
@@ -60,6 +69,8 @@ object CastScriptWorker {
         get() = CompanionConfig.current?.takeIf { it.isReady }
 
     fun state(bookId: String): State = states[bookId] ?: State.Idle
+
+    fun isRunning(bookId: String): Boolean = states[bookId] is State.Running
 
     /** Pure gating predicate shared by auto-attribution and unit tests. */
     fun shouldAutoAttribute(
@@ -86,7 +97,14 @@ object CastScriptWorker {
      * Ensures `section` (and optionally the next text section once `section` is complete) is
      * attributed in the background without blocking playback or repeatedly retrying failures.
      */
-    fun ensureAttributed(core: YuyueCore, bookId: String, section: Int, prefetchNext: Boolean = true) {
+    fun ensureAttributed(
+        core: YuyueCore,
+        bookId: String,
+        section: Int,
+        prefetchNext: Boolean = true,
+        userInitiated: Boolean = false,
+    ) {
+        if (userInitiated) resetCooldown(bookId)
         if (llmConfig == null || authBlocked) return
         scope.launch {
             if (jobs[bookId]?.isActive == true || !checkingBooks.add(bookId)) return@launch
@@ -110,7 +128,7 @@ object CastScriptWorker {
                         authBlocked = authBlocked,
                     )
                 ) {
-                    attributeSection(core, bookId, section, prefetchNext = prefetchNext, userInitiated = false)
+                    attributeSection(core, bookId, section, prefetchNext = prefetchNext, userInitiated = userInitiated)
                     return@launch
                 }
                 if (prefetchNext && nextSec != null && nextStatus != null && shouldAutoAttribute(
@@ -192,20 +210,53 @@ object CastScriptWorker {
                 if (!silent) states[bookId] = State.Idle
                 return true
             }
+            val chunkIndex = prompt.chunkIndex
+            val totalChunks = prompt.totalChunks.toInt().coerceAtLeast(1)
             if (!silent) {
-                states[bookId] = State.Running(section, prompt.chunkIndex.toInt(), prompt.totalChunks.toInt().coerceAtLeast(1))
+                states[bookId] = State.Running(
+                    section = section,
+                    done = chunkIndex.toInt(),
+                    total = totalChunks,
+                    appliedQuotes = 0,
+                    totalQuotes = 0,
+                )
+            }
+            val flusher = CastStreamFlusher(
+                scope = scope,
+                core = core,
+                bookId = bookId,
+                section = section.toUInt(),
+                chunkIndex = chunkIndex,
+            ) { res ->
+                scope.launch {
+                    if (!silent) {
+                        states[bookId] = State.Running(
+                            section = section,
+                            done = chunkIndex.toInt(),
+                            total = totalChunks,
+                            appliedQuotes = res.appliedQuotes.toInt(),
+                            totalQuotes = res.totalQuotes.toInt(),
+                        )
+                    }
+                    updated.tryEmit(bookId)
+                }
             }
             try {
-                val text = askFastLlm(config, prompt)
+                val text = askFastLlm(config, prompt) { cumulative ->
+                    flusher.offer(cumulative)
+                }
+                flusher.drain()
                 withContext(Dispatchers.IO) {
-                    core.castApplyChunkLines(bookId, section.toUInt(), prompt.chunkIndex, text, isFinal = true)
+                    core.castApplyChunkLines(bookId, section.toUInt(), chunkIndex, text, isFinal = true)
                 }
                 failedSections.remove(key)
                 authBlocked = false
                 updated.tryEmit(bookId)
             } catch (e: CancellationException) {
+                flusher.cancel()
                 throw e
             } catch (e: CompanionError) {
+                flusher.cancel()
                 if (e.kind == CompanionError.Kind.BadKey ||
                     e.kind == CompanionError.Kind.NoCredit ||
                     e.kind == CompanionError.Kind.BudgetExceeded
@@ -217,6 +268,7 @@ object CastScriptWorker {
                 if (!silent) states[bookId] = State.Stopped(e.message ?: t("角色识别暂停，请检查书伴模型设置"))
                 return false
             } catch (e: Throwable) {
+                flusher.cancel()
                 failedSections.add(key)
                 if (!silent) states[bookId] = State.Stopped(Companion.message(e))
                 return false
@@ -225,18 +277,23 @@ object CastScriptWorker {
         return false
     }
 
-    private suspend fun askFastLlm(config: CompanionConfig, prompt: CastChunkPrompt): String {
+    private suspend fun askFastLlm(
+        config: CompanionConfig,
+        prompt: CastChunkPrompt,
+        onStream: ((String) -> Unit)? = null,
+    ): String {
         var wait = 2000L
         repeat(2) {
             try {
                 return Companion.answer(
-                    config,
-                    prompt.systemPrompt,
-                    prompt.userPrompt,
-                    prompt.maxOutputTokens.toInt().coerceAtLeast(512),
-                    prompt.cachePrefixLen.toInt(),
-                    true,
-                    CompanionUsage.Source.Drama,
+                    config = config,
+                    system = prompt.systemPrompt,
+                    prompt = prompt.userPrompt,
+                    maxTokens = prompt.maxOutputTokens.toInt().coerceAtLeast(512),
+                    cachePrefixLen = prompt.cachePrefixLen.toInt(),
+                    fast = true,
+                    source = CompanionUsage.Source.Drama,
+                    onStream = onStream,
                 )
             } catch (e: CompanionError) {
                 if (e.kind != CompanionError.Kind.RateLimited) throw e
@@ -246,13 +303,14 @@ object CastScriptWorker {
             wait *= 2
         }
         return Companion.answer(
-            config,
-            prompt.systemPrompt,
-            prompt.userPrompt,
-            prompt.maxOutputTokens.toInt().coerceAtLeast(512),
-            prompt.cachePrefixLen.toInt(),
-            true,
-            CompanionUsage.Source.Drama,
+            config = config,
+            system = prompt.systemPrompt,
+            prompt = prompt.userPrompt,
+            maxTokens = prompt.maxOutputTokens.toInt().coerceAtLeast(512),
+            cachePrefixLen = prompt.cachePrefixLen.toInt(),
+            fast = true,
+            source = CompanionUsage.Source.Drama,
+            onStream = onStream,
         )
     }
 
@@ -337,7 +395,12 @@ object CastScriptWorker {
             }
         }
 
-        // 2. Offline Pokka & Kokoro speakers.
+        // 2. Offline NeuTTS, Pokka & Kokoro speakers.
+        if (NeuTtsModel.canRun(dataDir) && NeuTtsModel.supportsLanguage(language)) {
+            for (nv in NeuTtsModel.voices(dataDir, language)) {
+                addUnique(CastVoiceSlot(nv.id, nv.spec.gender, CharacterAge.YOUNG))
+            }
+        }
         val pokkaTier = PokkaModel.activeTier(dataDir)
         if (pokkaTier != null && PokkaModel.supportsLanguage(language, pokkaTier)) {
             for (pv in PokkaModel.voices(dataDir, language)) {
@@ -508,5 +571,95 @@ object CastScriptWorker {
             val v = a + (b - a) * frac
             (v.coerceIn(-1f, 1f) * 32767f).roundToInt().toShort()
         }
+    }
+}
+
+/**
+ * Serializes incremental SSE line flushes during 1-Pass attribution so characters and bubbles
+ * stream into the UI within ~1–2 s without partial-line corruption or concurrent SQLite writes.
+ */
+private class CastStreamFlusher(
+    private val scope: CoroutineScope,
+    private val core: YuyueCore,
+    private val bookId: String,
+    private val section: UInt,
+    private val chunkIndex: UInt,
+    private val onApplied: (CastApplyResult) -> Unit,
+) {
+    private val lock = Any()
+    private val ioMutex = Mutex()
+    private var pendingPrefix: String? = null
+    private var lastFlushedBytes: Int = 0
+    private var lastFlushTimeMs: Long = 0L
+    private var drainJob: Job? = null
+
+    fun offer(cumulative: String) {
+        val nl = cumulative.lastIndexOf('\n')
+        if (nl < 0) return
+        val prefix = cumulative.substring(0, nl + 1)
+        val byteCount = prefix.toByteArray(Charsets.UTF_8).size
+        synchronized(lock) {
+            if (byteCount <= lastFlushedBytes) return
+            pendingPrefix = prefix
+            if (drainJob?.isActive != true) {
+                drainJob = scope.launch(Dispatchers.IO) { drainLoop() }
+            }
+        }
+    }
+
+    private suspend fun drainLoop() {
+        while (true) {
+            val next = synchronized(lock) {
+                val p = pendingPrefix
+                pendingPrefix = null
+                p
+            } ?: return
+            val waitMs = synchronized(lock) {
+                if (lastFlushedBytes == 0) 0L
+                else (320L - (System.currentTimeMillis() - lastFlushTimeMs)).coerceAtLeast(0L)
+            }
+            if (waitMs > 0L) {
+                delay(waitMs)
+                val newer = synchronized(lock) {
+                    val p = pendingPrefix
+                    pendingPrefix = null
+                    p
+                }
+                apply(newer ?: next)
+            } else {
+                apply(next)
+            }
+        }
+    }
+
+    private suspend fun apply(prefix: String) {
+        ioMutex.withLock {
+            val bytes = prefix.toByteArray(Charsets.UTF_8).size
+            synchronized(lock) {
+                if (bytes <= lastFlushedBytes) return
+                lastFlushedBytes = bytes
+                lastFlushTimeMs = System.currentTimeMillis()
+            }
+            val res = runCatching {
+                core.castApplyChunkLines(bookId, section, chunkIndex, prefix, isFinal = false)
+            }.getOrNull()
+            if (res != null) onApplied(res)
+        }
+    }
+
+    suspend fun drain() {
+        val job = synchronized(lock) {
+            pendingPrefix = null
+            drainJob
+        }
+        job?.join()
+    }
+
+    fun cancel() {
+        val job = synchronized(lock) {
+            pendingPrefix = null
+            drainJob
+        }
+        job?.cancel()
     }
 }

@@ -836,9 +836,9 @@ features:
         tests:
           - manual:testing.md#二.4
 
-  # ==================== 三、对话气泡与分角色后端 ====================
+  # ==================== 三、对话气泡、分角色朗读与声剧 ====================
   - id: drama.bubbles_and_cast
-    title: 对话气泡模式、说话人归属与分角色/有声剧后端管线（分角色与有声剧界面暂隐待重设计）
+    title: 对话气泡故事脉络、分角色朗读（单声/旁白对白/全角色）、演员表与声剧制作播放
     owner_layer: core+reader+native
     testing_ref: 三.1-3
     platforms:
@@ -860,9 +860,11 @@ features:
           - reader:bubbles.spec.ts
           - rust:yuyue-core/src/cast/api.rs::end_to_end_streaming_attribution_bubbles_edit_yyscript_and_plan
           - android:app/src/test/java/app/yuyue/speech/CastScriptWorkerTest.kt::defaultEdgeSlotsHaveBalancedGenderAndUniqueIds
+          - android:app/src/test/java/app/yuyue/speech/TheatreWorkerTest.kt::playableRelPathFallsBackToPreservedV1DuringRetake
+          - android:app/src/test/java/app/yuyue/speech/TheatreWorkerTest.kt::castScriptWorkerRunningStateTracksStreamingQuotes
       windows:
         status: partial
-        note: 对话气泡模式、说话人归属及 Core/CastScriptWorker 后端管线与单测已对齐，分角色与有声剧界面已按发版要求统一隐藏待重设计，待 Windows 实机 dotnet 编译验收
+        note: 对话气泡、分角色演员表右侧栏、声剧制作弹窗/独立标签页与有声书架入口及 23 项 Core 接口已全量落地，待 Windows 实机/CI dotnet 编译验收
         tests:
           - reader:bubbles.spec.ts
           - rust:yuyue-core/src/cast/api.rs::end_to_end_streaming_attribution_bubbles_edit_yyscript_and_plan

@@ -114,6 +114,9 @@ final class Library {
     let watched = WatchedFolder()
     /// 有声书.
     let audiobooks: Audiobooks
+    /// Ready Theatre (声剧) episode counts per book, refreshed on reload and TheatreWorker updates.
+    var theatreReadyCounts: [String: Int] = [:]
+    @ObservationIgnored private var theatreObserver: NSObjectProtocol?
     /// 有声杂志 + 私人书房电台.
     let podcastHub: PodcastHub
     #if os(macOS)
@@ -196,6 +199,9 @@ final class Library {
             self?.presented = nil
         }
         #endif
+        theatreObserver = NotificationCenter.default.addObserver(forName: TheatreWorker.updated, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.refreshTheatreCounts() }
+        }
         CaptionEngine.shared.onPlayBook = { [weak self] bookID, ensurePlaying in
             guard let self else { return false }
             return self.playInBackground(bookID: bookID, ensurePlaying: ensurePlaying)
@@ -279,10 +285,24 @@ final class Library {
         do {
             books = try core.books()
             collections = try core.collections()
+            refreshTheatreCounts()
             Papers.shared.load(core)
             CaptionEngine.shared.syncCatalog(books: books, collections: collections)
         } catch {
             alert = Self.message(for: error)
+        }
+    }
+
+    func refreshTheatreCounts() {
+        var counts: [String: Int] = [:]
+        for b in books {
+            if let eps = try? core.theatreListEpisodes(bookId: b.id) {
+                let ready = eps.filter { $0.status == .ready }.count
+                if ready > 0 { counts[b.id] = ready }
+            }
+        }
+        if theatreReadyCounts != counts {
+            theatreReadyCounts = counts
         }
     }
 

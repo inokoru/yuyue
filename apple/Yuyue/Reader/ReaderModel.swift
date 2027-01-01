@@ -1934,8 +1934,7 @@ extension ReaderModel: ReaderPagerDelegate {
     /// The quote (a line someone says) at this place, kept for 谁说的.
     private func locateLine(section: UInt32, sentence s: Int, offset o: Int, at point: CGPoint) {
         contextLine = nil
-        // 正文模式: a quote right-clicked can be given to someone from the menu (谁说的).
-        guard !bubbles, let lines = try? core.sectionBubbles(bookId: bookID, section: section) else { return }
+        guard let lines = try? core.sectionBubbles(bookId: bookID, section: section) else { return }
         let here = { (l: BubbleLine) -> Bool in
             let afterStart = UInt32(s) > l.first || (UInt32(s) == l.first && UInt32(o) >= l.start)
             let beforeEnd = UInt32(s) < l.last || (UInt32(s) == l.last && UInt32(o) < l.end)
@@ -1978,7 +1977,7 @@ extension ReaderModel: ReaderPagerDelegate {
     /// `-debugSpeakerPick 1`: the card for the first bubble in the section, as if its avatar was clicked.
     func debugSpeakerPick() {
         guard let section, let line = (try? core.sectionBubbles(bookId: bookID, section: section))?.first(where: { $0.who != nil }) else { return }
-        pager(pager, bubble: line, section: section, choice: nil, at: CGPoint(x: 260, y: 360))
+        pager(pager, bubble: line, section: section, choice: nil, at: CGPoint(x: 185, y: 422))
     }
     #endif
 
@@ -1992,6 +1991,21 @@ extension ReaderModel: ReaderPagerDelegate {
             player?.speakersChanged()
             NotificationCenter.default.post(name: CastScriptWorker.updated, object: id)
         }
+    }
+
+    /// Single-line delivery edit (utterance kind / mood / natural-language direction) from the anchored popover.
+    func setLineDelivery(section: UInt32, line: BubbleLine, kind: UtteranceKind, mood: CastMood, direction: String) {
+        let core = core, id = bookID
+        Task {
+            _ = await Self.saveLineDelivery(core, bookID: id, section: section, quoteIndex: line.quoteIndex, kind: kind, mood: mood, direction: direction)
+            player?.speakersChanged()
+            NotificationCenter.default.post(name: CastScriptWorker.updated, object: id)
+        }
+    }
+
+    /// Public jump helper for 声剧舞台「跳回原文」.
+    func jumpToSectionSentence(section: UInt32, sentence: Int) {
+        jump(section: section, sentence: max(0, sentence))
     }
 
     /// Smoothly transitions the bottom listening capsule mode, optionally auto-collapsing back to `.idle`.
@@ -2037,6 +2051,10 @@ extension ReaderModel: ReaderPagerDelegate {
 
     @concurrent nonisolated private static func saveSpeaker(_ core: YuyueCore, bookID: String, section: UInt32, quoteIndex: UInt32, pick: CastLinePick) async -> String {
         (try? core.castSetLineSpeaker(bookId: bookID, section: section, quoteIndex: quoteIndex, pick: pick)) ?? ""
+    }
+
+    @concurrent nonisolated private static func saveLineDelivery(_ core: YuyueCore, bookID: String, section: UInt32, quoteIndex: UInt32, kind: UtteranceKind, mood: CastMood, direction: String) async -> String {
+        (try? core.castSetLineDelivery(bookId: bookID, section: section, quoteIndex: quoteIndex, utteranceKind: kind, mood: mood, direction: direction)) ?? ""
     }
 
     func pagerTurnedByHand(_ pager: ReaderPager) {

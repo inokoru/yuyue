@@ -190,6 +190,7 @@ public sealed class DevicePrefs
     public string QuoteShareLook { get; set; } = "cover";
     public string QuoteShareShape { get; set; } = "tall";
     public bool QuoteShareIncludeThought { get; set; } = true;
+    public string TheatreSurface { get; set; } = "ambient"; // ambient | mist
     public HashSet<string> FinishedPromptedBooks { get; set; } = new();
     public bool FeedbackAttachInfo { get; set; } = true;
     public List<string> FeedbackDraftFiles { get; set; } = [];
@@ -712,6 +713,7 @@ public sealed class LibraryService : IDisposable
     public LiveVoiceModel LiveVoice { get; }
     public AudiobookWork AudiobookWork { get; }
     public AudiobookLiveTranscriptService AudiobookLiveTranscript => AudiobookWork.LiveTranscript;
+    public TheatreWorker Theatre => TheatreWorker.Shared;
     public CloudVoiceService CloudVoices { get; }
     public FontShelfService Fonts { get; }
     public PodcastService Podcasts { get; }

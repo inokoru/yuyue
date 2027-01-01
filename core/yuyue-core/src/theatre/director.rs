@@ -701,6 +701,11 @@ fn convert_raw_scene(
         audio_rel_path: None,
         stems_rel_dir: None,
         engine_used: None,
+        prev_audio_rel_path: None,
+        prev_duration_ms: 0,
+        prev_events: Vec::new(),
+        prev_engine_used: None,
+        retake_note: None,
     }
 }
 

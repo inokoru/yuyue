@@ -8,9 +8,19 @@ import android.content.ContextWrapper
 import android.content.SharedPreferences
 import android.provider.Settings
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewParent
 import android.view.Window
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.ui.Modifier
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -268,28 +278,50 @@ fun YuyueTheme(content: @Composable () -> Unit) {
 /**
  * Syncs the enclosing Dialog window's system bar icon contrast (e.g. Material 3's
  * `ModalBottomSheet`, whose Dialog window otherwise inherits the light theme / system dark mode).
+ * Pass [fullScreen] = `true` for full-screen edge-to-edge Dialog sheets so the window preserves
+ * `MATCH_PARENT` bounds and `decorFitsSystemWindows = false` across recompositions.
  */
 @Composable
 fun SyncDialogSystemBars(
     statusBarDark: Boolean = LocalStatusBarDark.current,
     navBarDark: Boolean = LocalDark.current,
+    fullScreen: Boolean = false,
 ) {
     val view = LocalView.current
     if (view.isInEditMode) return
     val latestStatusDark by rememberUpdatedState(statusBarDark)
     val latestNavDark by rememberUpdatedState(navBarDark)
+    val latestFullScreen by rememberUpdatedState(fullScreen)
     fun apply() {
         val window = view.findDialogWindow() ?: return
+        if (latestFullScreen) {
+            WindowCompat.setDecorFitsSystemWindows(window, false)
+            window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
         val controller = WindowCompat.getInsetsController(window, window.decorView)
         controller.isAppearanceLightStatusBars = !latestStatusDark
         controller.isAppearanceLightNavigationBars = !latestNavDark
     }
     SideEffect { apply() }
-    LaunchedEffect(view, statusBarDark, navBarDark) {
+    LaunchedEffect(view, statusBarDark, navBarDark, fullScreen) {
         apply()
         view.post { apply() }
     }
 }
+
+/**
+ * Stable top safe-area inset for full-screen Dialog sheets opened from immersive surfaces
+ * (such as the reader where status bars may be hidden): uses [WindowInsets.statusBarsIgnoringVisibility]
+ * unioned with the top display cutout so top buttons never snap under the status bar.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun Modifier.fullScreenDialogTopPadding(): Modifier =
+    this.windowInsetsPadding(
+        WindowInsets.statusBarsIgnoringVisibility.union(
+            WindowInsets.displayCutout.only(WindowInsetsSides.Top),
+        ),
+    )
 
 private fun View.findDialogWindow(): Window? {
     var cur: Any? = this

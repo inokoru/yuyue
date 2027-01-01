@@ -1180,6 +1180,18 @@ struct PhoneShelf: View {
                             AudioBadge()
                         }
                     }
+                    .overlay(alignment: .bottom) {
+                        if let prog = library.theatreBusyProgress(book) {
+                            GeometryReader { geo in
+                                ZStack(alignment: .leading) {
+                                    Rectangle().fill(Color.black.opacity(0.32))
+                                    Rectangle().fill(Color.white.opacity(0.92)).frame(width: max(4, geo.size.width * prog))
+                                }
+                            }
+                            .frame(height: 3)
+                            .allowsHitTesting(false)
+                        }
+                    }
                     .padding(.bottom, 8)
                 Text(book.title)
                     .font(regular ? SwiftUI.Font.yy(size: 15, weight: .semibold) : SwiftUI.Font.footnote.weight(.semibold))

@@ -1371,26 +1371,64 @@ html[data-yy-eink="1"] {
   --yy-mk-wave: #000000 !important;
 }
 
-/* 气泡模式: narration stays a paragraph, each quote a
-   bubble with whoever says it. Each speaker's colour --yy-c is mixed with the paper, so changing
-   paper needs nothing else; 墨水屏 only draws lines. */
+/* 气泡模式 (故事脉络 · 空心微环轴): narration and dialogue share one continuous vertical
+   story axis (`--yy-st-axis`). Coloured solid circle = character speaking; 7px hollow ring +
+   quiet 「旁白」/「Narrator」 eyebrow = narration. Each speaker's colour `--yy-c` mixes with the
+   paper, so changing paper needs nothing else; 墨水屏 keeps crisp monochrome wireframes. */
+html[data-yy-bubbles] {
+  --yy-st-av: calc(var(--yy-base) * 1.75);
+  --yy-st-gap: calc(var(--yy-base) * .5);
+  --yy-st-axis: calc(var(--yy-st-av) / 2);
+  --yy-st-col: calc(var(--yy-st-av) + var(--yy-st-gap));
+  --yy-st-rail: color-mix(in srgb, var(--yy-p-ink) 11%, transparent);
+  --yy-st-dot: color-mix(in srgb, var(--yy-p-ink) 32%, transparent);
+}
+html[data-yy-bubbles] #yy-content:lang(en) {
+  --yy-st-av: calc(var(--yy-base-en) * 1.75);
+  --yy-st-gap: calc(var(--yy-base-en) * .5);
+  --yy-st-axis: calc(var(--yy-st-av) / 2);
+  --yy-st-col: calc(var(--yy-st-av) + var(--yy-st-gap));
+}
 #yy-content .yy-bq {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  column-gap: .5em;
+  grid-template-columns: var(--yy-st-av, 1.75em) minmax(0, 1fr);
+  column-gap: var(--yy-st-gap, .5em);
   row-gap: .2em;
   align-items: start;
   justify-items: start;
-  margin: .15em 0 .7em;
+  margin: 0 !important;
+  padding: .15em 0 .72em !important;
   -webkit-column-break-inside: avoid;
   break-inside: avoid;
   text-indent: 0;
+  background-image: linear-gradient(var(--yy-st-rail), var(--yy-st-rail));
+  background-size: 1px 100%;
+  background-position: calc(var(--yy-st-axis) - .5px) 0;
+  background-repeat: no-repeat;
 }
 #yy-content .yy-bq.yy-bq-r {
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) var(--yy-st-av, 1.75em);
   justify-items: end;
 }
-#yy-content .yy-bq.yy-bq-cont { margin-top: -.35em; }
+#yy-content .yy-bq.yy-bq-cont {
+  padding-top: 0 !important;
+  margin-top: -.35em !important;
+}
+#yy-content .yy-bq.yy-st-first {
+  background-position: calc(var(--yy-st-axis) - .5px) 2.15em;
+  background-size: 1px calc(100% - 2.15em);
+}
+#yy-content .yy-bq.yy-bq-r.yy-st-first {
+  background-image: linear-gradient(180deg, transparent 0%, var(--yy-st-rail) 100%);
+  background-position: calc(var(--yy-st-axis) - .5px) 50%;
+  background-size: 1px 50%;
+}
+#yy-content .yy-bq.yy-st-last {
+  background-image: linear-gradient(180deg, var(--yy-st-rail) 0%, var(--yy-st-rail) 45%, transparent 100%);
+}
+#yy-content .yy-bq.yy-st-first.yy-st-last {
+  background-image: none !important;
+}
 #yy-content .yy-bq-nm {
   grid-column: 2;
   grid-row: 1;
@@ -1405,20 +1443,23 @@ html[data-yy-eink="1"] {
 html:not([data-yy-raw]) body #yy-content .yy-bq-nm * { font-family: inherit !important; }
 #yy-content .yy-bq-r .yy-bq-nm { grid-column: 1; text-align: right; }
 #yy-content .yy-bq-nm b { font-weight: 600; color: color-mix(in srgb, var(--yy-c) 75%, var(--yy-p-ink)); margin-right: .2em; }
+#yy-content .yy-bq-kd { display: inline-block; font-size: .88em; line-height: 1.25; color: var(--yy-p-ink-2); padding: .05em .42em; margin-left: .28em; border-radius: .35em; box-shadow: inset 0 0 0 .5px color-mix(in srgb, var(--yy-c) 32%, transparent); vertical-align: .04em; }
 /* Avatar and bubble share the same grid row (row 2 when .yy-bq-nm is present, row 1 on
    continuations), so the avatar stays flush with the bubble top even when .yy-bq-nm wraps. */
 #yy-content .yy-bq-av {
   grid-column: 1;
   grid-row: 1;
   position: relative;
-  width: 1.75em;
-  height: 1.75em;
+  z-index: 1;
+  width: var(--yy-st-av, 1.75em);
+  height: var(--yy-st-av, 1.75em);
   border-radius: 50%;
   display: grid;
   place-items: center;
   font: 600 .78em/1 var(--yy-sans, system-ui);
   background: color-mix(in srgb, var(--yy-c) 26%, var(--yy-p-bg));
   color: color-mix(in srgb, var(--yy-c) 80%, var(--yy-p-ink));
+  box-shadow: 0 0 0 3px var(--yy-p-bg);
   -webkit-user-select: none;
   user-select: none;
   touch-action: manipulation;
@@ -1433,11 +1474,13 @@ html:not([data-yy-raw]) body #yy-content .yy-bq-nm * { font-family: inherit !imp
   left: max(-10px, calc(1px - var(--yy-left)));
   right: max(-10px, calc(1px - var(--yy-right)));
 }
-#yy-content .yy-bq-r .yy-bq-av { grid-column: 2; }
+#yy-content .yy-bq-r .yy-bq-av { grid-column: 2; box-shadow: none; }
 #yy-content .yy-bq-cont .yy-bq-av { visibility: hidden; }
 #yy-content .yy-bq-bx {
   grid-column: 2;
   grid-row: 1;
+  position: relative;
+  z-index: 1;
   max-width: 82% !important;
   min-width: 0;
 }
@@ -1456,6 +1499,16 @@ html:not([data-yy-raw]) body #yy-content .yy-bq-nm * { font-family: inherit !imp
 html:not([data-yy-font="publisher"]) #yy-content .yy-bq-bu { font-family: var(--yy-font-eff) !important; }
 html:not([data-yy-font="publisher"]) #yy-content .yy-bq-bu:lang(en) { font-family: var(--yy-font-en, var(--yy-lt-font)) !important; }
 #yy-content .yy-bq-r .yy-bq-bu { border-radius: .96em .24em .96em .96em; }
+#yy-content .yy-bq.yy-bq-inner .yy-bq-bu {
+  background: transparent;
+  box-shadow: none;
+  border: 1px dashed color-mix(in srgb, var(--yy-c) 36%, transparent);
+}
+#yy-content .yy-bq.yy-bq-inner.yy-bq-active .yy-bq-bu {
+  background: color-mix(in srgb, var(--yy-c) 9%, transparent);
+  box-shadow: none;
+  border-color: color-mix(in srgb, var(--yy-c) 62%, transparent);
+}
 /* Visually fold redundant outer quote marks & tag colons inside bubbles while keeping DOM text exact. */
 #yy-content .yy-bq .yy-bq-q {
   font-size: 0 !important;
@@ -1473,7 +1526,10 @@ html:not([data-yy-font="publisher"]) #yy-content .yy-bq-bu:lang(en) { font-famil
               0 2px 10px color-mix(in srgb, var(--yy-c) 12%, transparent);
 }
 #yy-content .yy-bq.yy-bq-active .yy-bq-av {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--yy-c) 42%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--yy-c) 45%, transparent), 0 0 0 4.5px var(--yy-p-bg);
+}
+#yy-content .yy-bq.yy-bq-r.yy-bq-active .yy-bq-av {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--yy-c) 45%, transparent);
 }
 html[data-yy-eink="1"] #yy-content .yy-bq.yy-bq-active .yy-bq-bu {
   background: transparent;
@@ -1482,8 +1538,96 @@ html[data-yy-eink="1"] #yy-content .yy-bq.yy-bq-active .yy-bq-bu {
 html[data-yy-eink="1"] #yy-content .yy-bq.yy-bq-active .yy-bq-av {
   box-shadow: 0 0 0 1.5px #000000;
 }
+
+/* Narration nodes (.yy-bn) on the unified story-thread axis: 7px hollow ring + quiet 「旁白」 eyebrow. */
 html[data-yy-bubbles] #yy-content p.yy-bn,
-html[data-yy-bubbles] #yy-content .yy-bn { text-indent: 0 !important; }
+html[data-yy-bubbles] #yy-content .yy-bn {
+  position: relative;
+  margin: 0 !important;
+  padding: .24em 0 .78em var(--yy-st-col) !important;
+  text-indent: 0 !important;
+  font-size: calc(var(--yy-base) * .94) !important;
+  line-height: var(--yy-lh-eff) !important;
+  color: color-mix(in srgb, var(--yy-p-ink) 74%, var(--yy-p-bg)) !important;
+  background-image: linear-gradient(var(--yy-st-rail), var(--yy-st-rail));
+  background-size: 1px 100%;
+  background-position: calc(var(--yy-st-axis) - .5px) 0;
+  background-repeat: no-repeat;
+}
+html[data-yy-bubbles] #yy-content .yy-bn:lang(en) {
+  font-size: calc(var(--yy-base-en) * .94) !important;
+  line-height: var(--yy-lh, var(--yy-lt-lh)) !important;
+}
+html[data-yy-bubbles] #yy-content .yy-bn.yy-bn-cont {
+  padding-top: 0 !important;
+}
+html[data-yy-bubbles] #yy-content .yy-bn.yy-st-first:not(.yy-bn-cont) {
+  background-position: calc(var(--yy-st-axis) - .5px) .72em;
+  background-size: 1px calc(100% - .72em);
+}
+html[data-yy-bubbles] #yy-content .yy-bn.yy-st-last {
+  background-image: linear-gradient(180deg, var(--yy-st-rail) 0%, var(--yy-st-rail) 45%, transparent 100%);
+}
+html[data-yy-bubbles] #yy-content .yy-bn.yy-st-first.yy-st-last {
+  background-image: none !important;
+}
+html[data-yy-bubbles] #yy-content .yy-bn-hd {
+  display: block;
+  position: relative;
+  margin-bottom: .16em;
+  font-family: var(--yy-sans, system-ui) !important;
+  font-size: calc(var(--yy-base) * .68) !important;
+  line-height: 1.35 !important;
+  letter-spacing: .04em !important;
+  -webkit-user-select: none;
+  user-select: none;
+  pointer-events: none;
+  -webkit-column-break-after: avoid;
+  break-after: avoid;
+}
+html[data-yy-bubbles] #yy-content .yy-bn:lang(en) .yy-bn-hd {
+  font-size: calc(var(--yy-base-en) * .68) !important;
+}
+html[data-yy-bubbles] #yy-content .yy-bn-ring {
+  position: absolute;
+  left: calc(var(--yy-st-axis) - var(--yy-st-col));
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background-color: var(--yy-p-bg) !important;
+  border: 1.5px solid var(--yy-st-dot) !important;
+  box-shadow: 0 0 0 3px var(--yy-p-bg);
+  box-sizing: border-box;
+  transition: border-color var(--yy-motion-quick) var(--yy-ease-out), background-color var(--yy-motion-quick) var(--yy-ease-out);
+}
+html[data-yy-bubbles] #yy-content .yy-bn.yy-bn-lead .yy-bn-ring {
+  border-color: color-mix(in srgb, var(--yy-next-c) 62%, var(--yy-p-ink-2)) !important;
+}
+html[data-yy-bubbles] #yy-content .yy-bn.yy-bn-active .yy-bn-ring {
+  border-color: var(--yy-p-accent) !important;
+  background-color: color-mix(in srgb, var(--yy-p-accent) 26%, var(--yy-p-bg)) !important;
+}
+html[data-yy-bubbles] #yy-content .yy-bn-lbl {
+  display: inline-block;
+  color: color-mix(in srgb, var(--yy-p-ink-2) 78%, transparent) !important;
+  font-weight: 500;
+}
+html[data-yy-bubbles] #yy-content .yy-bn-lbl::before {
+  content: "旁白";
+}
+html[data-yy-bubbles][data-yy-ui="en"] #yy-content .yy-bn-lbl::before {
+  content: "Narrator";
+}
+html[data-yy-bubbles] #yy-content .yy-bn.yy-bn-active .yy-bn-lbl {
+  color: var(--yy-p-ink-2) !important;
+}
+html[data-yy-bubbles] #yy-content .yy-bn .yy-bn-ch {
+  color: color-mix(in srgb, var(--yy-c) 76%, var(--yy-p-ink)) !important;
+  font-weight: 500;
+}
+
 #yy-content .yy-bq-who { position: relative; touch-action: manipulation; }
 #yy-content .yy-bq-who::before {
   content: "";
@@ -1507,17 +1651,23 @@ html[data-yy-bubbles] #yy-content .yy-bn { text-indent: 0 !important; }
 }
 html[data-yy-eink="1"] #yy-content .yy-bq-av:active { transform: none; opacity: 1; background: rgba(0, 0, 0, .12); }
 html[data-yy-motion="reduced"] #yy-content .yy-bq-av,
-html[data-yy-motion="reduced"] #yy-content .yy-bq-who {
-  transition: opacity var(--yy-motion-quick) ease-out, background-color var(--yy-motion-quick) ease-out;
+html[data-yy-motion="reduced"] #yy-content .yy-bq-who,
+html[data-yy-motion="reduced"] #yy-content .yy-bn-ring {
+  transition: none;
 }
 html[data-yy-motion="reduced"] #yy-content .yy-bq-av:active { transform: none; }
 @media (prefers-reduced-motion: reduce) {
-  #yy-content .yy-bq-av, #yy-content .yy-bq-who {
-    transition: opacity var(--yy-motion-quick) ease-out, background-color var(--yy-motion-quick) ease-out;
+  #yy-content .yy-bq-av, #yy-content .yy-bq-who, #yy-content .yy-bn-ring {
+    transition: none;
   }
   #yy-content .yy-bq-av:active { transform: none; }
 }
 /* Dark papers (dark, kaminight, and custom dark 我的纸): restore reader-owned bubbles with WCAG-checked contrast. */
+html[data-yy-bubbles][data-yy-paper="dark"]:not([data-yy-eink="1"]),
+html[data-yy-bubbles][data-yy-paper="kaminight"]:not([data-yy-eink="1"]) {
+  --yy-st-rail: color-mix(in srgb, var(--yy-p-ink) 14%, transparent);
+  --yy-st-dot: color-mix(in srgb, var(--yy-p-ink) 36%, transparent);
+}
 html[data-yy-paper="dark"]:not([data-yy-eink="1"]) #yy-content .yy-bq-nm,
 html[data-yy-paper="kaminight"]:not([data-yy-eink="1"]) #yy-content .yy-bq-nm {
   color: var(--yy-p-ink-2) !important;
@@ -1525,6 +1675,32 @@ html[data-yy-paper="kaminight"]:not([data-yy-eink="1"]) #yy-content .yy-bq-nm {
 html[data-yy-paper="dark"]:not([data-yy-eink="1"]) #yy-content .yy-bq-nm b,
 html[data-yy-paper="kaminight"]:not([data-yy-eink="1"]) #yy-content .yy-bq-nm b {
   color: color-mix(in srgb, var(--yy-c) 45%, var(--yy-p-ink)) !important;
+}
+html[data-yy-bubbles][data-yy-paper="dark"]:not([data-yy-eink="1"]) #yy-content .yy-bn,
+html[data-yy-bubbles][data-yy-paper="kaminight"]:not([data-yy-eink="1"]) #yy-content .yy-bn {
+  color: color-mix(in srgb, var(--yy-p-ink) 74%, var(--yy-p-bg)) !important;
+}
+html[data-yy-bubbles][data-yy-paper="dark"]:not([data-yy-eink="1"]) #yy-content .yy-bn .yy-bn-ch,
+html[data-yy-bubbles][data-yy-paper="kaminight"]:not([data-yy-eink="1"]) #yy-content .yy-bn .yy-bn-ch {
+  color: color-mix(in srgb, var(--yy-c) 48%, var(--yy-p-ink)) !important;
+}
+html[data-yy-bubbles][data-yy-paper="dark"]:not([data-yy-eink="1"]) #yy-content .yy-bn-lbl,
+html[data-yy-bubbles][data-yy-paper="kaminight"]:not([data-yy-eink="1"]) #yy-content .yy-bn-lbl {
+  color: color-mix(in srgb, var(--yy-p-ink-2) 82%, transparent) !important;
+}
+html[data-yy-bubbles][data-yy-paper="dark"]:not([data-yy-eink="1"]) #yy-content .yy-bn-ring,
+html[data-yy-bubbles][data-yy-paper="kaminight"]:not([data-yy-eink="1"]) #yy-content .yy-bn-ring {
+  background-color: var(--yy-p-bg) !important;
+  border-color: var(--yy-st-dot) !important;
+}
+html[data-yy-bubbles][data-yy-paper="dark"]:not([data-yy-eink="1"]) #yy-content .yy-bn.yy-bn-lead .yy-bn-ring,
+html[data-yy-bubbles][data-yy-paper="kaminight"]:not([data-yy-eink="1"]) #yy-content .yy-bn.yy-bn-lead .yy-bn-ring {
+  border-color: color-mix(in srgb, var(--yy-next-c) 54%, var(--yy-p-ink-2)) !important;
+}
+html[data-yy-bubbles][data-yy-paper="dark"]:not([data-yy-eink="1"]) #yy-content .yy-bn.yy-bn-active .yy-bn-ring,
+html[data-yy-bubbles][data-yy-paper="kaminight"]:not([data-yy-eink="1"]) #yy-content .yy-bn.yy-bn-active .yy-bn-ring {
+  border-color: var(--yy-p-accent) !important;
+  background-color: color-mix(in srgb, var(--yy-p-accent) 28%, var(--yy-p-bg)) !important;
 }
 
 html[data-yy-paper="dark"]:not([data-yy-eink="1"]) #yy-content .yy-bq-av,
@@ -1538,10 +1714,23 @@ html[data-yy-paper="kaminight"]:not([data-yy-eink="1"]) #yy-content .yy-bq-bu {
   background-color: color-mix(in srgb, var(--yy-c) 20%, var(--yy-p-bg)) !important;
   box-shadow: inset 0 0 0 .5px color-mix(in srgb, var(--yy-c) 34%, transparent);
 }
+html[data-yy-paper="dark"]:not([data-yy-eink="1"]) #yy-content .yy-bq.yy-bq-inner .yy-bq-bu,
+html[data-yy-paper="kaminight"]:not([data-yy-eink="1"]) #yy-content .yy-bq.yy-bq-inner .yy-bq-bu {
+  background-color: transparent !important;
+  box-shadow: none;
+  border: 1px dashed color-mix(in srgb, var(--yy-c) 45%, transparent);
+}
 
+html[data-yy-eink="1"] #yy-content .yy-bq,
+html[data-yy-eink="1"] #yy-content .yy-bn { background-image: none !important; }
 html[data-yy-eink="1"] #yy-content .yy-bq-av { background: none; color: #000000; box-shadow: inset 0 0 0 1px #000000; }
 html[data-yy-eink="1"] #yy-content .yy-bq-nm b { color: #000000; }
 html[data-yy-eink="1"] #yy-content .yy-bq-bu { background: none; box-shadow: inset 0 0 0 1px #000000; }
+html[data-yy-eink="1"] #yy-content .yy-bq.yy-bq-inner .yy-bq-bu { box-shadow: none; border: 1px dashed #000000; }
+html[data-yy-eink="1"] #yy-content .yy-bn { color: #222222 !important; }
+html[data-yy-eink="1"] #yy-content .yy-bn .yy-bn-ch { color: #000000 !important; font-weight: 600; }
+html[data-yy-eink="1"] #yy-content .yy-bn-lbl { color: #333333 !important; }
+html[data-yy-eink="1"] #yy-content .yy-bn-ring { background-color: #FFFFFF !important; border-color: #000000 !important; box-shadow: none; }
 
 /* ---------- Markdown documents (body.yy-md) ----------
    Scoped strictly to Markdown sections so EPUB/TXT layouts stay untouched. */

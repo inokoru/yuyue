@@ -427,6 +427,7 @@ private struct ReaderContent: View {
     @State private var multiTranslate: MultiTranslateRequest?
     @State private var webSearchSheet: WebSearchRequest?
     @State private var webSearchClipMark: Mark?
+    @State private var castSheetFromSpeaker = false
     #if os(iOS)
     @State private var translateSettingsShown = false
     private struct TapHintTrigger: Equatable {
@@ -662,6 +663,23 @@ private struct ReaderContent: View {
             .statusBarHidden(model.chromeShown ? false : (model.immersive || hidesStatusBar))
             .persistentSystemOverlays(model.immersive && !model.chromeShown ? .hidden : .automatic)
             .modifier(SpeakerOthersSheet(model: model))
+            .sheet(isPresented: $castSheetFromSpeaker) {
+                if let dataDir = model.library?.dataDir {
+                    let sec = model.player?.spot?.section ?? model.section ?? 0
+                    let lang = model.player?.language ?? model.detail?.summary.language ?? "zh-Hans"
+                    CastStudioSheet(
+                        core: model.core,
+                        dataDir: dataDir,
+                        bookID: model.bookID,
+                        bookTitle: model.detail?.summary.title ?? "",
+                        section: sec,
+                        chapterTitle: model.chapterTitle ?? "",
+                        language: lang,
+                        player: model.player,
+                        onClose: { castSheetFromSpeaker = false }
+                    )
+                }
+            }
             .sheet(isPresented: $model.tocShown) {
                 TocList(model: model, initialTab: model.tocInitialTab)
                     .presentationDetents([.large])
@@ -791,11 +809,43 @@ private struct ReaderContent: View {
             .transition(.opacity)
         } else if let pick = model.speakerPick {
             GeometryReader { g in
+                let lang = model.player?.language ?? model.detail?.summary.language ?? "zh-Hans"
+                let cfg = (try? model.core.castConfig(bookId: model.bookID))
+                    ?? CastConfig(enabled: false, mode: .off, troupePreset: "cloud_director", narratorVoice: nil, dialogueVoice: nil, skipSpeechTags: false)
+                let resolvedVoice = CastVoiceHelper.resolvedVoice(
+                    for: pick.line.roleId ?? "nar",
+                    bookID: model.bookID,
+                    language: lang,
+                    config: cfg,
+                    characters: pick.characters,
+                    player: model.player
+                )
                 ZStack(alignment: .topLeading) {
                     Color.black.opacity(0.001).contentShape(.rect).onTapGesture { model.speakerPick = nil }
-                    SpeakerCard(pick: pick, choose: { model.setSpeaker($0, section: pick.section, line: pick.line) },
-                                others: { model.speakerOthers = pick; model.speakerPick = nil })
-                        .modifier(AtPoint(point: pick.at, size: g.size))
+                    SpeakerCard(
+                        pick: pick,
+                        voiceCapability: CastVoiceHelper.capability(for: resolvedVoice),
+                        voiceName: resolvedVoice.map(Voices.title) ?? String(localized: "默认声音"),
+                        choose: { model.setSpeaker($0, section: pick.section, line: pick.line) },
+                        onDelivery: { kind, mood, dir in
+                            model.setLineDelivery(section: pick.section, line: pick.line, kind: kind, mood: mood, direction: dir)
+                        },
+                        onPreview: {
+                            guard let v = resolvedVoice else { return }
+                            let sents = (try? model.core.sentences(bookId: model.bookID, section: pick.section)) ?? []
+                            let idx = Int(pick.line.first)
+                            let txt = (idx >= 0 && idx < sents.count) ? sents[idx] : String(localized: "你好，这一段由我来读。")
+                            let acting = VoiceActing(direction: pick.line.direction, mood: pick.line.mood, utteranceKind: pick.line.utteranceKind)
+                            Voices.preview(v, text: txt, language: lang, acting: acting)
+                        },
+                        onOpenCast: {
+                            model.speakerPick = nil
+                            castSheetFromSpeaker = true
+                        },
+                        onClose: { model.speakerPick = nil },
+                        others: { model.speakerOthers = pick; model.speakerPick = nil }
+                    )
+                    .modifier(AtPoint(point: pick.at, size: g.size))
                 }
             }
             .transition(.opacity)

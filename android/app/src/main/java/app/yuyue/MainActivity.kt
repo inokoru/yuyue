@@ -588,6 +588,44 @@ fun Root(library: Library) {
             reduce = reduceBook,
         )
 
+        library.presentedTheatreBookId?.let { theatreBookId ->
+            var theatreDetail by remember(theatreBookId) { mutableStateOf<uniffi.yuyue_core.BookDetail?>(null) }
+            var theatreStartSection by remember(theatreBookId) { mutableStateOf(0u) }
+            LaunchedEffect(theatreBookId) {
+                val loaded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val detail = runCatching { library.core.book(theatreBookId) }.getOrNull()
+                    val eps = runCatching { library.core.theatreListEpisodes(theatreBookId) }.getOrDefault(emptyList())
+                    val startSec = eps.firstOrNull { it.status == uniffi.yuyue_core.TheatreStatus.READY }?.section
+                        ?: eps.firstOrNull()?.section
+                        ?: runCatching { library.core.progress(theatreBookId)?.position?.section }.getOrNull()
+                        ?: detail?.start
+                        ?: 0u
+                    detail to startSec
+                }
+                theatreDetail = loaded.first
+                theatreStartSection = loaded.second
+            }
+            theatreDetail?.let { detail ->
+                app.yuyue.reader.TheatreRootSheet(
+                    core = library.core,
+                    dataDir = library.dataDir,
+                    bookId = theatreBookId,
+                    bookTitle = detail.summary.title,
+                    coverPath = detail.summary.coverPath,
+                    sections = detail.sections,
+                    toc = detail.toc,
+                    currentSection = theatreStartSection,
+                    language = detail.summary.language,
+                    player = null,
+                    onJumpToProse = { sec, sent ->
+                        library.presentedTheatreBookId = null
+                        library.open(theatreBookId, uniffi.yuyue_core.Position(sec, sent.coerceAtLeast(0).toUInt()))
+                    },
+                    onClose = { library.presentedTheatreBookId = null },
+                )
+            }
+        }
+
         var shownPodcast by remember { mutableStateOf<String?>(null) }
         if (openPodcastID != null) shownPodcast = openPodcastID
         androidx.compose.animation.AnimatedVisibility(

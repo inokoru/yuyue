@@ -281,3 +281,78 @@ test('dark and kaminight papers preserve tinted bubbles, avatars, names, and ein
   expect(einkStyles.avBg).toBe('rgba(0, 0, 0, 0)');
   expect(einkStyles.avColor).toBe('rgb(0, 0, 0)');
 });
+
+test('inner_thought renders dashed outline + badge and separates speaker tap from bubble body tap', async ({ page }) => {
+  await open(page, 'hlm/s/2.html', { mode: 'scrolled' });
+  const firstKnownIdx = lines.findIndex((l) => !!l.who);
+  const withInner = lines.map((l, idx) =>
+    idx === firstKnownIdx ? { ...l, utteranceKind: 'inner_thought', kindLabel: '心里想' } : l,
+  );
+  await page.evaluate((ls) => (window as any).yy.setBubbles(ls), withInner);
+
+  const innerBubble = page.locator(`#yy-content .yy-bq[data-yy-line="${firstKnownIdx}"]`);
+  await expect(innerBubble).toHaveClass(/yy-bq-inner/);
+  await expect(innerBubble.locator('.yy-bq-kd')).toHaveText('心里想');
+  const borderStyle = await innerBubble.locator('.yy-bq-bu').evaluate((el) => getComputedStyle(el).borderStyle);
+  expect(borderStyle).toContain('dashed');
+
+  // Tapping speaker name (.yy-bq-who) or avatar (.yy-bq-av) triggers bubble message; tapping body (.yy-bq-bu) does not.
+  await clearMessages(page);
+  await innerBubble.locator('.yy-bq-who').first().click();
+  await waitMessages(page, 'bubble');
+  const whoMsgs = await messages(page, 'bubble');
+  expect(whoMsgs.length).toBeGreaterThan(0);
+  expect(whoMsgs[whoMsgs.length - 1].line).toBe(firstKnownIdx);
+
+  await clearMessages(page);
+  await innerBubble.locator('.yy-bq-bu').click();
+  await page.waitForTimeout(150);
+  const bodyMsgs = await messages(page, 'bubble');
+  expect(bodyMsgs.length).toBe(0);
+});
+
+test('story-thread narration renders hollow ring + 旁白/Narrator label aligned to avatar axis without altering text', async ({ page }) => {
+  await open(page, 'hlm/s/2.html', { mode: 'scrolled' });
+  const before = await page.evaluate(texts);
+  await page.evaluate((ls) => (window as any).yy.setBubbles(ls), lines);
+  expect(await page.evaluate(texts)).toEqual(before);
+
+  const info = await page.evaluate(() => {
+    const bns = Array.from(document.querySelectorAll('#yy-content .yy-bn')) as HTMLElement[];
+    const withHd = bns.filter((n) => !!n.querySelector('.yy-bn-hd'));
+    const cont = bns.filter((n) => n.classList.contains('yy-bn-cont'));
+    const lead = bns.filter((n) => n.classList.contains('yy-bn-lead'));
+    const spots = document.querySelectorAll('#yy-content .yy-bn .yy-bn-ch').length;
+    const lbl = document.querySelector('#yy-content .yy-bn-lbl') as HTMLElement | null;
+    const zhLabel = lbl ? getComputedStyle(lbl, '::before').content : '';
+    const ring = document.querySelector('#yy-content .yy-bn-ring') as HTMLElement | null;
+    const leftAv = document.querySelector('#yy-content .yy-bq:not(.yy-bq-r) .yy-bq-av') as HTMLElement | null;
+    const ringCx = ring ? ring.getBoundingClientRect().left + ring.getBoundingClientRect().width / 2 : -1;
+    const avCx = leftAv ? leftAv.getBoundingClientRect().left + leftAv.getBoundingClientRect().width / 2 : -1;
+    document.documentElement.setAttribute('data-yy-ui', 'en');
+    const enLabel = lbl ? getComputedStyle(lbl, '::before').content : '';
+    return {
+      bnCount: bns.length,
+      hdCount: withHd.length,
+      contCount: cont.length,
+      leadCount: lead.length,
+      spots,
+      zhLabel,
+      enLabel,
+      axisDelta: Math.abs(ringCx - avCx),
+    };
+  });
+
+  expect(info.bnCount).toBeGreaterThan(5);
+  expect(info.hdCount).toBeGreaterThan(0);
+  expect(info.hdCount + info.contCount).toBe(info.bnCount);
+  expect(info.leadCount).toBeGreaterThan(0);
+  expect(info.spots).toBeGreaterThan(0);
+  expect(info.zhLabel).toContain('旁白');
+  expect(info.enLabel).toContain('Narrator');
+  expect(info.axisDelta).toBeLessThanOrEqual(1);
+
+  await page.evaluate(() => (window as any).yy.setBubbles(null));
+  expect(await page.locator('#yy-content .yy-bn').count()).toBe(0);
+  expect(await page.evaluate(texts)).toEqual(before);
+});

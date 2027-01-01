@@ -1218,12 +1218,55 @@ public sealed partial class ReaderPaneView
             case "companion":
                 RightPaneBody.Children.Add(BuildCompanionPane(dark));
                 break;
+            case "cast":
+                RightPaneBody.Children.Add(BuildCastPane(dark));
+                break;
             default:
                 RightPaneBody.Children.Add(BuildBookNotesPane(dark));
                 break;
         }
         UiTypography.ApplyTree(RightPaneBody);
     }
+
+    private CastRightPaneBuilder EnsureCastPaneBuilder() =>
+        _castPaneBuilder ??= new CastRightPaneBuilder(
+            _library,
+            _ownerWindow,
+            _bookId,
+            _detail.Summary.Title,
+            string.IsNullOrWhiteSpace(_detail.Summary.Language) ? "zh-Hans" : _detail.Summary.Language,
+            getSection: () => _currentSection,
+            getChapterTitle: ResolveCurrentChapterTitle,
+            getXamlRoot: () => RootGrid.XamlRoot,
+            onChanged: () =>
+            {
+                if (_disposed) return;
+                _audio.InvalidateRolesAndSpeakers();
+                _ = ApplySectionBubblesAsync();
+                UpdateTtsBarVisuals();
+                UpdateFloatingBarContent();
+            },
+            onClose: () =>
+            {
+                if (_disposed) return;
+                _rightPaneOpen = false;
+                ApplyDockedPanesLayout(refreshLeft: false, refreshRight: false);
+            },
+            showNotice: msg => ShowReaderAlert(msg),
+            openFullVoicePicker: (title, currentId, onPicked, roleName) =>
+                ShowVoicePickerSheetAsync(
+                    title,
+                    currentId,
+                    onPicked,
+                    roleName: roleName,
+                    languageFilter: DevicePrefs.VoiceLanguage(_detail.Summary.Language)));
+
+    private Grid BuildCastPane(bool dark) =>
+        EnsureCastPaneBuilder().Build(dark, () =>
+        {
+            if (!_disposed && _rightPaneOpen && _rightPaneTab == "cast")
+                RenderRightPane();
+        });
 
     private Flyout BuildCopyFlyout(Mark mark, bool dismissAfter = false, string? chapterTitle = null) =>
         FluentNoteUI.BuildCopyFlyout(

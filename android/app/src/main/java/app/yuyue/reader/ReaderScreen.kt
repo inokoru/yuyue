@@ -566,6 +566,46 @@ fun ReaderScreen(library: Library, bookID: String, close: () -> Unit) {
         if (model.tocShown) TocSheet(model, initialTab = tocInitialTab) { model.tocShown = false }
         if (model.settingsShown) TypesetSheet(model) { model.settingsShown = false }
         if (model.listenShown) ListenSheet(model) { model.listenShown = false }
+        if (model.castShown) {
+            val sec = (model.player?.spot?.section ?: model.section).coerceAtLeast(0).toUInt()
+            val lang = model.player?.language ?: model.detail?.summary?.language ?: "zh-Hans"
+            CastStudioSheet(
+                core = library.core,
+                dataDir = library.dataDir,
+                bookId = bookID,
+                bookTitle = model.detail?.summary?.title.orEmpty(),
+                section = sec,
+                chapterTitle = model.chapterTitle.orEmpty(),
+                language = lang,
+                player = model.player,
+                initialCharId = model.castInitialCharId,
+                onChanged = { model.castChanged() },
+                onClose = {
+                    model.castShown = false
+                    model.castInitialCharId = null
+                },
+            )
+        }
+        if (model.theatreShown) {
+            val sec = (model.player?.spot?.section ?: model.section).coerceAtLeast(0).toUInt()
+            val lang = model.player?.language ?: model.detail?.summary?.language ?: "zh-Hans"
+            TheatreRootSheet(
+                core = library.core,
+                dataDir = library.dataDir,
+                bookId = bookID,
+                bookTitle = model.detail?.summary?.title.orEmpty(),
+                coverPath = model.detail?.summary?.coverPath,
+                sections = model.detail?.sections.orEmpty(),
+                toc = model.detail?.toc.orEmpty(),
+                currentSection = sec,
+                language = lang,
+                player = model.player,
+                onJumpToProse = { targetSec, sent ->
+                    model.jump(targetSec.toInt(), sent)
+                },
+                onClose = { model.theatreShown = false },
+            )
+        }
         model.shadowingRequest?.let { req ->
             ShadowingPracticeSheet(req) { model.shadowingRequest = null }
         }
@@ -1517,15 +1557,18 @@ private fun Capsule(model: ReaderModel, paper: YYPaper, haze: HazeState, reduce:
                 )
             },
     ) {
+        val activeBubble = if (alert == null && (model.isPlaying || reading)) model.activeSpeakingBubble else null
         ReaderCapsuleBar(
             paper, haze,
-            title = alert?.title ?: if (reading && n > 0) t("第 %lld / %lld 句", minOf(model.sentence + 1, n), n) else model.chapterTitle ?: model.detail?.summary?.title ?: "",
-            note = if (alert != null) alert.note else model.capsuleNote,
+            title = alert?.title ?: activeBubble?.who ?: if (reading && n > 0) t("第 %lld / %lld 句", minOf(model.sentence + 1, n), n) else model.chapterTitle ?: model.detail?.summary?.title ?: "",
+            note = if (alert != null) alert.note else activeBubble?.direction?.takeIf { it.isNotEmpty() } ?: model.capsuleNote,
             noteAccent = alert != null,
             playing = model.isPlaying,
             progress = model.chapterProgress.toFloat().coerceIn(0f, 1f),
             playEnabled = model.player != null,
             sentenceStep = reading,
+            speakerAvatar = activeBubble?.let { it.avatar.ifEmpty { it.who?.take(1) } },
+            speakerHex = activeBubble?.color,
             onToc = openToc,
             onCenter = { if (alert != null) alert.action() else model.listenShown = true },
             onPrevious = {
@@ -1563,6 +1606,8 @@ internal fun ReaderCapsuleBar(
     progress: Float,
     playEnabled: Boolean,
     sentenceStep: Boolean,
+    speakerAvatar: String? = null,
+    speakerHex: String? = null,
     onToc: () -> Unit,
     onCenter: () -> Unit,
     onPrevious: () -> Unit,
@@ -1596,23 +1641,33 @@ internal fun ReaderCapsuleBar(
                     .pressable(scale = 0.96f, enabled = playEnabled, label = t("听书：声音、速度、睡眠定时"), onClick = onCenter)
                     .padding(start = 9.dp, end = 7.dp, top = 3.dp, bottom = 3.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                if (!noteAccent && !speakerAvatar.isNullOrEmpty()) {
+                    CastAvatarCircle(
+                        avatar = speakerAvatar,
+                        hex = speakerHex ?: "#797B82",
+                        sizeDp = 22,
+                        active = false,
+                    )
+                }
                 Column(Modifier.weight(1f)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Icon(
-                            imageVector = when {
-                                noteAccent -> Icons.warning
-                                playing || sentenceStep -> Icons.waveform
-                                else -> Icons.headphones
-                            },
-                            contentDescription = null,
-                            tint = if (noteAccent || playing) accentColor else paper.ink2,
-                            modifier = Modifier.size(11.dp),
-                        )
+                        if (noteAccent || speakerAvatar.isNullOrEmpty()) {
+                            Icon(
+                                imageVector = when {
+                                    noteAccent -> Icons.warning
+                                    playing || sentenceStep -> Icons.waveform
+                                    else -> Icons.headphones
+                                },
+                                contentDescription = null,
+                                tint = if (noteAccent || playing) accentColor else paper.ink2,
+                                modifier = Modifier.size(11.dp),
+                            )
+                        }
                         Text(title, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = paper.ink, style = YY.tnum, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     }
                     Text(
@@ -2886,13 +2941,34 @@ internal fun PlayerFailure(player: app.yuyue.speech.Player) {
     )
 }
 
-/** 气泡: the card for who says a line, where its avatar was tapped; 别的人物… searches everyone. */
+/** 气泡: the card for who says a line + delivery/tone editor, anchored where its avatar was tapped. */
 @Composable
 private fun SpeakerLayer(model: ReaderModel) {
     val active = model.speakerPick
     var lastPick by remember { mutableStateOf<SpeakerPick?>(null) }
     if (active != null) lastPick = active
     val reduce = YYMotion.isReduceMotion()
+    val scope = rememberCoroutineScope()
+    var resolvedVoice by remember { mutableStateOf<app.yuyue.speech.BookVoice?>(null) }
+    val lang = model.player?.language ?: model.detail?.summary?.language ?: "zh-Hans"
+
+    LaunchedEffect(active?.section, active?.line?.quoteIndex, active?.line?.roleId, model.castVersion) {
+        val p = active ?: return@LaunchedEffect
+        resolvedVoice = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val cfg = runCatching { model.core.castConfig(model.bookID) }.getOrElse {
+                uniffi.yuyue_core.CastConfig(false, uniffi.yuyue_core.CastMode.OFF, "cloud_director", null, null, false)
+            }
+            CastVoiceHelper.resolvedVoice(
+                charId = p.line.roleId ?: "nar",
+                bookId = model.bookID,
+                language = lang,
+                config = cfg,
+                characters = p.characters,
+                player = model.player,
+            )
+        }
+    }
+
     if (active != null || lastPick != null) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             if (active != null) {
@@ -2901,10 +2977,10 @@ private fun SpeakerLayer(model: ReaderModel) {
             val pick = active ?: lastPick!!
             val w = maxWidth
             val h = maxHeight
-            val x = (pick.x.toFloat().dp + 4.dp).coerceAtMost(w - 238.dp).coerceAtLeast(8.dp)
-            val y = (pick.y.toFloat().dp + 4.dp).coerceAtMost(h - 380.dp).coerceAtLeast(8.dp)
-            val originX = ((pick.x.toFloat().dp - x) / 230.dp).coerceIn(0f, 1f)
-            val originY = ((pick.y.toFloat().dp - y) / 280.dp).coerceIn(0f, 1f)
+            val x = (pick.x.toFloat().dp - 60.dp).coerceAtMost((w - 324.dp).coerceAtLeast(8.dp)).coerceAtLeast(8.dp)
+            val y = (pick.y.toFloat().dp + 8.dp).coerceAtMost((h - 320.dp).coerceAtLeast(8.dp)).coerceAtLeast(8.dp)
+            val originX = ((pick.x.toFloat().dp - x) / 316.dp).coerceIn(0f, 1f)
+            val originY = ((pick.y.toFloat().dp - y) / 220.dp).coerceIn(0f, 1f)
             val origin = TransformOrigin(originX, originY)
             AnimatedVisibility(
                 visible = active != null,
@@ -2913,9 +2989,41 @@ private fun SpeakerLayer(model: ReaderModel) {
                 exit = YYMotion.popoverOut(origin, reduce),
             ) {
                 SpeakerCard(
-                    pick,
-                    Modifier,
+                    pick = pick,
+                    voiceCapability = CastVoiceHelper.capability(resolvedVoice),
+                    voiceName = resolvedVoice?.let(app.yuyue.speech.Voices::title) ?: t("默认声音"),
                     choose = { model.setSpeaker(it, pick.section.toInt(), pick.line) },
+                    onDelivery = { kind, mood, dir ->
+                        model.setLineDelivery(pick.section.toInt(), pick.line.quoteIndex, kind, mood, dir)
+                    },
+                    onPreview = {
+                        val voice = resolvedVoice ?: return@SpeakerCard
+                        scope.launch {
+                            val quoteText = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                val sents = runCatching { model.core.sentences(model.bookID, pick.section) }.getOrDefault(emptyList())
+                                sents.getOrNull(pick.line.first.toInt())?.trim().orEmpty()
+                            }.ifEmpty { t("你好，这一段由我来读。") }
+                            val acting = app.yuyue.speech.VoiceActing(
+                                direction = pick.line.direction,
+                                mood = pick.line.mood,
+                                utteranceKind = pick.line.utteranceKind,
+                            )
+                            if (voice is app.yuyue.speech.SystemVoice) {
+                                voice.preview(quoteText, lang)
+                            } else {
+                                val speech = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    runCatching { voice.render(quoteText, lang, acting.takeIf { !it.isFlat }) }.getOrNull()
+                                }
+                                if (speech != null) app.yuyue.speech.SystemVoice.Engine.preview(speech)
+                            }
+                        }
+                    },
+                    onOpenCast = {
+                        model.speakerPick = null
+                        model.castInitialCharId = pick.line.roleId ?: "nar"
+                        model.castShown = true
+                    },
+                    onClose = { model.speakerPick = null },
                     others = { model.speakerOthers = pick; model.speakerPick = null },
                 )
             }

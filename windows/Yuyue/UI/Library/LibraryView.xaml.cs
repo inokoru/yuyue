@@ -16,6 +16,8 @@ using Yuyue.Core;
 using Yuyue.Design;
 using Yuyue.Podcast;
 using Yuyue.Shelf;
+using Yuyue.Speech;
+using Yuyue.UI.Reader;
 using Yuyue.UI.Shell;
 
 namespace Yuyue.UI.Library;
@@ -37,6 +39,7 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
     private Dictionary<string, uint> _markCounts = [];
     private IReadOnlyList<VocabWord> _words = [];
     private HashSet<string> _pairedBookIds = [];
+    private Dictionary<string, int> _theatreReadyCounts = new(StringComparer.Ordinal);
 
     private string _activeSection = "all"; // all | progress | podcasts | audio | notes | words | collections | col:<id>
     private string _statusFilter = "all";  // all | reading | want | finished
@@ -155,6 +158,7 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
         _library.SystemIntegration.PlaybackStateChanged += OnPlaybackStateChanged;
         _library.Updates.StateChanged += OnUpdateStateChanged;
         _library.Sync.StatusChanged += OnSyncStatusChanged;
+        TheatreWorker.Shared.Updated += OnTheatreUpdated;
         _syncFooterTimer = new DispatcherTimer { Interval = System.TimeSpan.FromSeconds(30) };
         _syncFooterTimer.Tick += (_, _) => { if (!_disposed) UpdateSyncFooter(); };
         _syncFooterTimer.Start();
@@ -578,7 +582,7 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
         }
 
         int totalBooks = _shelfBooks.Count;
-        int audioCount = _shelfBooks.Count(b => b.Format == BookFormat.Audio);
+        int audioCount = _shelfBooks.Count(b => b.Format == BookFormat.Audio || HasTheatre(b));
         int podcastCount = _podcastCount;
         int notesCount = 0;
         foreach (var kv in _markCounts) notesCount += (int)kv.Value;
@@ -696,6 +700,18 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
                 }
             }
             catch { }
+            var theatreMap = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var b in _shelfBooks)
+            {
+                if (b.Format == BookFormat.Audio) continue;
+                try
+                {
+                    int ready = _library.Core.TheatreListEpisodes(b.Id).Count(ep => ep.Status == TheatreStatus.Ready);
+                    if (ready > 0) theatreMap[b.Id] = ready;
+                }
+                catch { }
+            }
+            _theatreReadyCounts = theatreMap;
         }
         catch { }
 
@@ -803,7 +819,7 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
 
             case "audio":
                 PageTitleText.Text = L10n.T("有声");
-                var audioBooks = _shelfBooks.Where(b => b.Format == BookFormat.Audio).ToArray();
+                var audioBooks = _shelfBooks.Where(b => b.Format == BookFormat.Audio || HasTheatre(b)).ToArray();
                 BuildStatusFilterPills(audioBooks, dark);
                 RenderBooksCatalog(audioBooks, showContinueReading: false, dark);
                 break;
@@ -1424,7 +1440,7 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
         var coverHost = new Grid { Width = coverW, Height = coverH, HorizontalAlignment = HorizontalAlignment.Center };
         var coverView = BookVisuals.CreateCoverView(
             book, coverW, coverH, dark,
-            hasPairedAudio: _pairedBookIds.Contains(book.Id),
+            hasPairedAudio: _pairedBookIds.Contains(book.Id) || HasTheatre(book),
             isPlaying: IsBookPlaying(book),
             playingAccent: tc.Accent,
             shadowReceiver: CoverShadowReceiver,
@@ -1432,6 +1448,28 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
         if (book.Status == ReadingStatus.Paused) coverView.Opacity = 0.74;
         else if (book.Status == ReadingStatus.Dropped) coverView.Opacity = 0.56;
         coverHost.Children.Add(coverView);
+
+        // Subtle bottom progress strip on cover when Theatre episode is generating
+        if (TheatreWorker.Shared.GetBookBusyProgress(book.Id) is double theatreProg)
+        {
+            var stripHost = new Grid
+            {
+                Height = 3,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Margin = new Thickness(4, 0, 4, 4),
+                CornerRadius = new CornerRadius(1.5),
+                Background = ThemeHelper.Brush(Color.FromArgb(140, 20, 22, 26)),
+            };
+            double clampedProg = Math.Clamp(theatreProg, 0.06, 1.0);
+            stripHost.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(clampedProg, GridUnitType.Star) });
+            stripHost.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.001, 1.0 - clampedProg), GridUnitType.Star) });
+            stripHost.Children.Add(new Border
+            {
+                CornerRadius = new CornerRadius(1.5),
+                Background = ThemeHelper.Brush(CastUiHelper.SemanticGreen(dark)),
+            });
+            coverHost.Children.Add(stripHost);
+        }
 
         // Top-left checkbox ring (visible on hover or when selected)
         var transparentBrush = new SolidColorBrush(Colors.Transparent);
@@ -1533,6 +1571,10 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
         stack.Children.Add(titleTb);
 
         string authorText = book.Authors.Length > 0 ? book.Authors[0] : FormatBookTypeBadge(book.Format);
+        if (book.Format != BookFormat.Audio && HasTheatre(book))
+        {
+            authorText = TheatreShelfNote(book) ?? authorText;
+        }
         var metaRow = new Grid { ColumnSpacing = 6 };
         metaRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         metaRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -1768,17 +1810,43 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
             rg.Children.Add(cb);
 
             // Mini cover + Title
+            string? theatreNote = book.Format != BookFormat.Audio ? TheatreShelfNote(book) : null;
+            bool showTheatreNote = !string.IsNullOrWhiteSpace(theatreNote)
+                && (_activeSection == "audio" || TheatreWorker.Shared.IsBookBusy(book.Id));
             var titleCell = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Center };
             titleCell.Children.Add(BookVisuals.CreateCoverView(book, 24, 34, dark));
-            titleCell.Children.Add(L10n.Skip(new TextBlock
+            if (showTheatreNote)
             {
-                Text = book.Title,
-                FontSize = 13,
-                FontWeight = FontWeights.Medium,
-                Foreground = ThemeHelper.Brush(p.T1),
-                VerticalAlignment = VerticalAlignment.Center,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-            }));
+                var titleStack = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+                titleStack.Children.Add(L10n.Skip(new TextBlock
+                {
+                    Text = book.Title,
+                    FontSize = 13,
+                    FontWeight = FontWeights.Medium,
+                    Foreground = ThemeHelper.Brush(p.T1),
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                }));
+                titleStack.Children.Add(new TextBlock
+                {
+                    Text = theatreNote!,
+                    FontSize = 10.5,
+                    Foreground = ThemeHelper.Brush(TheatreWorker.Shared.IsBookBusy(book.Id) ? CastUiHelper.SemanticGreen(dark) : p.T2),
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                });
+                titleCell.Children.Add(titleStack);
+            }
+            else
+            {
+                titleCell.Children.Add(L10n.Skip(new TextBlock
+                {
+                    Text = book.Title,
+                    FontSize = 13,
+                    FontWeight = FontWeights.Medium,
+                    Foreground = ThemeHelper.Brush(p.T1),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                }));
+            }
             Grid.SetColumn(titleCell, 1);
             rg.Children.Add(titleCell);
 
@@ -1802,7 +1870,9 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
                 VerticalAlignment = VerticalAlignment.Center,
                 Child = new TextBlock
                 {
-                    Text = FormatBookTypeBadge(book.Format),
+                    Text = (_activeSection == "audio" && book.Format != BookFormat.Audio && HasTheatre(book))
+                        ? L10n.T("声剧")
+                        : FormatBookTypeBadge(book.Format),
                     FontSize = 10.5,
                     FontWeight = FontWeights.SemiBold,
                     Foreground = ThemeHelper.Brush(p.T2),
@@ -2002,7 +2072,7 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
         IReadOnlyList<BookSummary> baseList;
         if (_activeSection == "audio")
         {
-            baseList = _shelfBooks.Where(b => b.Format == BookFormat.Audio).ToArray();
+            baseList = _shelfBooks.Where(b => b.Format == BookFormat.Audio || HasTheatre(b)).ToArray();
         }
         else if (_activeSection.StartsWith("col:", StringComparison.Ordinal))
         {
@@ -2152,6 +2222,8 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
                     menu.AddItem("从头听", "headphones", () => TryOpenBook(book, autoListen: true));
                     if (book.Format != BookFormat.Audio)
                     {
+                        if (HasTheatre(book))
+                            menu.AddItem("打开声剧", "headphones", () => App.CurrentApp.OpenTheatreTab(book.Id));
                         menu.AddItem(_pairedBookIds.Contains(book.Id) ? "有声书…" : "合成听读书…", "waveform", () => _ = ShowPairAudiobookDialogAsync(book));
                     }
                 }
@@ -2398,12 +2470,39 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
         _ownerWindow.ShowToast(full, canUndo ? (actionLabel ?? "撤销") : actionLabel, canUndo ? undo : null);
     }
 
+    private bool HasTheatre(BookSummary book) =>
+        (_theatreReadyCounts.TryGetValue(book.Id, out int cnt) && cnt > 0)
+        || TheatreWorker.Shared.IsBookBusy(book.Id);
+
+    private string? TheatreShelfNote(BookSummary book)
+    {
+        if (TheatreWorker.Shared.IsBookBusy(book.Id))
+            return L10n.T("声剧 · 生成中");
+        if (_theatreReadyCounts.TryGetValue(book.Id, out int cnt) && cnt > 0)
+            return L10n.Tr($"声剧 · {cnt} 章", $"Audio Drama · {cnt} ch.");
+        return null;
+    }
+
+    private void OnTheatreUpdated(string _)
+    {
+        if (_disposed) return;
+        DispatcherQueue?.TryEnqueue(() =>
+        {
+            if (!_disposed) RefreshBooks();
+        });
+    }
+
     public void TryOpenBook(BookSummary book, bool autoListen = false, uint? section = null, int? sentence = null, string? askQuestion = null, string? searchQuery = null)
     {
         if (book.Record)
         {
             _recordBuilder.OpenBookId = book.Id;
             SwitchTab("progress");
+            return;
+        }
+        if (_activeSection == "audio" && book.Format != BookFormat.Audio && HasTheatre(book))
+        {
+            App.CurrentApp.OpenTheatreTab(book.Id);
             return;
         }
         App.CurrentApp.OpenBook(book.Id, autoListen, section, sentence, askQuestion, searchQuery);
@@ -3031,6 +3130,7 @@ public sealed partial class LibraryView : UserControl, ITabContent, ILibraryHost
         _library.SystemIntegration.PlaybackStateChanged -= OnPlaybackStateChanged;
         _library.Updates.StateChanged -= OnUpdateStateChanged;
         _library.Sync.StatusChanged -= OnSyncStatusChanged;
+        TheatreWorker.Shared.Updated -= OnTheatreUpdated;
         try { _podcastBuilder.Dispose(); } catch { }
     }
 }

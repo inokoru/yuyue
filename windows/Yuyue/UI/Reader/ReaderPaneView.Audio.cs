@@ -1,14 +1,17 @@
 using Microsoft.UI;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Windows.UI;
 using Yuyue.Core;
 using Yuyue.Design;
 using Yuyue.Reader;
 using Yuyue.Speech;
 using Yuyue.UI.Controls;
 using Yuyue.UI.Shell;
+using Yuyue.UI.Theatre;
 
 namespace Yuyue.UI.Reader;
 
@@ -67,6 +70,424 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
         _library.Kosync.ProgressChanged += OnKosyncProgressChanged;
         _library.AudiobookWork.StatusChanged += OnAudiobookWorkStatusChanged;
         _library.AudiobookWork.TimingsChanged += OnAudiobookTimingsChanged;
+        TheatreWorker.Shared.Updated += OnTheatreWorkerUpdated;
+    }
+
+    private void OnTheatreWorkerUpdated(string _)
+    {
+        if (_disposed) return;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_disposed) return;
+            UpdateFloatingBarContent();
+        });
+    }
+
+    private (string Avatar, string ColorHex, string Name, string Direction)? ResolveActiveCastSpeakerInfo()
+    {
+        if (_disposed || _audio is null || _speakingSentence < 0) return null;
+        CastConfig cfg;
+        try { cfg = _library.Core.CastConfig(_bookId); }
+        catch { return null; }
+        if (!cfg.Enabled || cfg.Mode == CastMode.Off) return null;
+
+        string? audioRole = _audio.SpeakerForSentence(_speakingSentence);
+        BubbleLine? bubble = null;
+        foreach (var b in _sectionBubbles)
+        {
+            if ((int)b.First <= _speakingSentence && _speakingSentence <= (int)b.Last)
+            {
+                bubble = b;
+                break;
+            }
+        }
+
+        string? roleName = !string.IsNullOrWhiteSpace(audioRole) ? audioRole : bubble?.Who;
+        if (string.IsNullOrWhiteSpace(roleName))
+        {
+            if (cfg.Mode == CastMode.DualVoice)
+                return ("旁", "#797B82", L10n.T("旁白"), "");
+            return null;
+        }
+
+        string avatar = !string.IsNullOrWhiteSpace(bubble?.Avatar) ? bubble!.Avatar : roleName[..1];
+        string hex = !string.IsNullOrWhiteSpace(bubble?.Color)
+            ? bubble!.Color
+            : CastUiHelper.DeterministicSpeakerHex(bubble?.RoleId, roleName);
+        string dir = bubble?.Direction ?? "";
+        return (avatar, hex, roleName, dir);
+    }
+
+    private async Task OpenTheatreExperienceAsync()
+    {
+        if (_disposed || RootGrid.XamlRoot is not { } xr) return;
+        var worker = TheatreWorker.Shared;
+        if (!worker.IsBusy(_bookId, _currentSection))
+        {
+            try
+            {
+                if (_library.Core.TheatreEpisode(_bookId, _currentSection) is { Status: TheatreStatus.Ready })
+                {
+                    App.CurrentApp.OpenTheatreTab(_bookId, _currentSection, 0, autoPlay: false);
+                    return;
+                }
+            }
+            catch { }
+        }
+
+        string defaultNar = _library.Prefs.GetVoiceForLanguage(_detail.Summary.Language) ?? "";
+        await TheatreStudioDialog.ShowAsync(
+            xr,
+            _ownerWindow,
+            _library,
+            _detail,
+            _currentSection,
+            defaultNar,
+            onOpenCastPane: () => OpenRightPane("cast"),
+            onOpenTheatreTab: (sec, scIdx) => App.CurrentApp.OpenTheatreTab(_bookId, sec, scIdx, autoPlay: true));
+    }
+
+    private StackPanel BuildListenCastAndTheatreCard(
+        bool pDark,
+        YYPalette p,
+        YYTintColors tc,
+        Action closeFlyout,
+        Action requestRefresh)
+    {
+        var wrap = new StackPanel { Spacing = 8 };
+        var fg1 = ThemeHelper.Brush(p.T1);
+        var fg2 = ThemeHelper.Brush(p.T2);
+        var fg3 = ThemeHelper.Brush(p.T3);
+        var green = CastUiHelper.SemanticGreen(pDark);
+
+        CastConfig castCfg;
+        try { castCfg = _library.Core.CastConfig(_bookId); }
+        catch { castCfg = new CastConfig(false, CastMode.Off, "cloud_director", null, null, false); }
+
+        CastCharacter[] castChars;
+        try { castChars = _library.Core.CastCharacters(_bookId, _currentSection); }
+        catch { castChars = []; }
+
+        string lang = string.IsNullOrWhiteSpace(_detail.Summary.Language) ? "zh-Hans" : _detail.Summary.Language;
+        var allVoices = AudioPlayer.GetAllVoiceOptions(_library, _bookId);
+
+        // 1. Cast card container (3-mode segmented bar + active mode summary / live attribution)
+        var castCardStack = new StackPanel { Spacing = 8 };
+
+        string curModeKey = castCfg.Mode switch
+        {
+            CastMode.DualVoice => "dual",
+            CastMode.Troupe => "troupe",
+            _ => "off",
+        };
+        var modeSeg = YYChrome.MakeSegmentedBar(
+            [("off", "单声"), ("dual", "旁白对白"), ("troupe", "全角色")],
+            curModeKey,
+            key =>
+            {
+                var nextMode = key switch
+                {
+                    "dual" => CastMode.DualVoice,
+                    "troupe" => CastMode.Troupe,
+                    _ => CastMode.Off,
+                };
+                var nextCfg = castCfg with { Mode = nextMode, Enabled = nextMode != CastMode.Off };
+                try { _library.Core.CastSetConfig(_bookId, nextCfg); } catch { }
+                if (nextMode == CastMode.Troupe)
+                    CastScriptWorker.EnsureAttributed(_library, _bookId, _currentSection, prefetchNext: true, userInitiated: true);
+                _audio.InvalidateRolesAndSpeakers();
+                CastScriptWorker.NotifyUpdated(_bookId);
+                UpdateTtsBarVisuals();
+                UpdateFloatingBarContent();
+                requestRefresh();
+            },
+            pDark,
+            fontSize: 11,
+            height: 26,
+            stretch: true);
+        AutomationProperties.SetAutomationId(modeSeg, "yy.listen.castMode");
+        castCardStack.Children.Add(modeSeg);
+
+        if (castCfg.Mode == CastMode.DualVoice)
+        {
+            var narV = CastUiHelper.ResolveVoice(_library, allVoices, "nar", lang, castCfg, castChars);
+            var dlgV = CastUiHelper.ResolveVoice(_library, allVoices, "__dual__", lang, castCfg, castChars);
+            var rowG = new Grid { ColumnSpacing = 8 };
+            rowG.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            rowG.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var txtS = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+            txtS.Children.Add(new TextBlock { Text = L10n.T("旁白与对白"), FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = fg1 });
+            txtS.Children.Add(L10n.Skip(new TextBlock
+            {
+                Text = L10n.Tr(
+                    $"旁白 {CastUiHelper.CleanVoiceTitle(narV)} · 对白 {CastUiHelper.CleanVoiceTitle(dlgV)}",
+                    $"Narrator {CastUiHelper.CleanVoiceTitle(narV)} · Dialogue {CastUiHelper.CleanVoiceTitle(dlgV)}"),
+                FontSize = 10.5,
+                Foreground = fg2,
+                MaxLines = 1,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            }));
+            rowG.Children.Add(txtS);
+
+            var rightC = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
+            rightC.Children.Add(new TextBlock { Text = L10n.T("演员表"), FontSize = 11, Foreground = fg2 });
+            rightC.Children.Add(YYIcons.Make("chevron-right", 10, fg3));
+            Grid.SetColumn(rightC, 1);
+            rowG.Children.Add(rightC);
+
+            var dualBtn = new Button
+            {
+                Style = (Style)Application.Current.Resources["YYToolbarIconButtonStyle"],
+                Height = double.NaN,
+                MinHeight = 0,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                VerticalContentAlignment = VerticalAlignment.Stretch,
+                Padding = new Thickness(4, 6, 4, 6),
+                Content = rowG,
+            };
+            AutomationProperties.SetAutomationId(dualBtn, "yy.listen.openCast");
+            dualBtn.Click += (_, _) => { closeFlyout(); OpenRightPane("cast"); };
+            castCardStack.Children.Add(dualBtn);
+        }
+        else if (castCfg.Mode == CastMode.Troupe)
+        {
+            var active = castChars.Where(c => c.LinesHere > 0).OrderByDescending(c => c.LinesHere).ToArray();
+            string names = string.Join("、", active.Take(4).Select(c => c.Name)) + (active.Length > 4 ? L10n.T(" 等") : "");
+            var st = CastScriptWorker.GetState(_bookId);
+            bool running = st.Running;
+            string? errMsg = !running && !string.IsNullOrWhiteSpace(st.ErrorMessage) ? st.ErrorMessage : null;
+            string? runDetail = running
+                ? (active.Length == 0
+                    ? L10n.T("正在分析本章对白，角色将逐一出现")
+                    : st.TotalQuotes > 0
+                        ? L10n.Tr($"已发现 {active.Length} 位 · 匹配 {st.AppliedQuotes} / {st.TotalQuotes} 句", $"Found {active.Length} · {st.AppliedQuotes} / {st.TotalQuotes} lines")
+                        : names)
+                : null;
+
+            var outerRow = new Grid { ColumnSpacing = 6 };
+            outerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            outerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var mainG = new Grid { ColumnSpacing = 8 };
+            mainG.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            mainG.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            mainG.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            if (running && active.Length == 0)
+            {
+                mainG.Children.Add(new ProgressRing { IsActive = true, Width = 18, Height = 18, Foreground = fg2, VerticalAlignment = VerticalAlignment.Center });
+            }
+            else
+            {
+                var avStrip = new StackPanel { Orientation = Orientation.Horizontal, Spacing = -5, VerticalAlignment = VerticalAlignment.Center };
+                if (active.Length == 0)
+                    avStrip.Children.Add(CastUiHelper.CreateGhostAvatar("旁", 24, false, p));
+                else
+                    foreach (var ch in active.Take(4))
+                        avStrip.Children.Add(CastUiHelper.CreateAvatarCircle(ch.Avatar, ch.Color, 24, false, pDark));
+                mainG.Children.Add(avStrip);
+            }
+
+            var txtS = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+            string headline = running
+                ? (active.Length == 0
+                    ? L10n.T("正在识别本章角色…")
+                    : L10n.Tr($"识别中 · 已发现 {active.Length} 位角色", $"Identifying · {active.Length} roles"))
+                : (active.Length == 0
+                    ? L10n.T("全角色朗读")
+                    : L10n.Tr($"本章 {active.Length} 位出场角色", $"{active.Length} roles in chapter"));
+            txtS.Children.Add(L10n.Skip(new TextBlock { Text = headline, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = fg1, MaxLines = 1, TextTrimming = TextTrimming.CharacterEllipsis }));
+            txtS.Children.Add(L10n.Skip(new TextBlock
+            {
+                Text = errMsg ?? runDetail ?? (active.Length == 0 ? L10n.T("点右侧查看或分配角色声音") : names),
+                FontSize = 10.5,
+                Foreground = errMsg is not null ? ThemeHelper.Brush(p.Danger) : fg2,
+                MaxLines = 1,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            }));
+            Grid.SetColumn(txtS, 1);
+            mainG.Children.Add(txtS);
+
+            if (errMsg is null)
+            {
+                var rightC = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
+                rightC.Children.Add(new TextBlock { Text = L10n.T("演员表"), FontSize = 11, Foreground = fg2 });
+                rightC.Children.Add(YYIcons.Make("chevron-right", 10, fg3));
+                Grid.SetColumn(rightC, 2);
+                mainG.Children.Add(rightC);
+            }
+
+            var troupeBtn = new Button
+            {
+                Style = (Style)Application.Current.Resources["YYToolbarIconButtonStyle"],
+                Height = double.NaN,
+                MinHeight = 0,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                VerticalContentAlignment = VerticalAlignment.Stretch,
+                Padding = new Thickness(4, 6, 4, 6),
+                Content = mainG,
+            };
+            AutomationProperties.SetAutomationId(troupeBtn, "yy.listen.openCast");
+            troupeBtn.Click += (_, _) => { closeFlyout(); OpenRightPane("cast"); };
+            outerRow.Children.Add(troupeBtn);
+
+            if (errMsg is not null)
+            {
+                var retryBtn = new Button
+                {
+                    Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+                    Content = L10n.T("重试"),
+                    FontSize = 11,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = ThemeHelper.Brush(p.Danger),
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+                retryBtn.Click += (_, _) =>
+                {
+                    CastScriptWorker.EnsureAttributed(_library, _bookId, _currentSection, prefetchNext: true, userInitiated: true);
+                    requestRefresh();
+                };
+                Grid.SetColumn(retryBtn, 1);
+                outerRow.Children.Add(retryBtn);
+            }
+
+            castCardStack.Children.Add(outerRow);
+        }
+        else
+        {
+            string curVoiceName = _audio?.VoiceName ?? L10n.T("默认");
+            var voiceRowG = new Grid { ColumnSpacing = 8 };
+            voiceRowG.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            voiceRowG.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            voiceRowG.Children.Add(new TextBlock
+            {
+                Text = L10n.T("朗读声音"),
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = fg1,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            var vr = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+            vr.Children.Add(L10n.Skip(new TextBlock
+            {
+                Text = string.IsNullOrWhiteSpace(curVoiceName) ? L10n.T("默认") : curVoiceName,
+                FontSize = 11.5,
+                FontWeight = FontWeights.Medium,
+                Foreground = fg2,
+                MaxLines = 1,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxWidth = 140,
+            }));
+            vr.Children.Add(YYIcons.Make("chevron-right", 10, fg3));
+            Grid.SetColumn(vr, 1);
+            voiceRowG.Children.Add(vr);
+
+            var vBtn = new Button
+            {
+                Style = (Style)Application.Current.Resources["YYToolbarIconButtonStyle"],
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Height = 30,
+                MinHeight = 30,
+                Padding = new Thickness(4, 0, 4, 0),
+                Content = voiceRowG,
+            };
+            vBtn.Click += (_, _) =>
+            {
+                closeFlyout();
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (!_disposed) TtsVoice_Click(FloatMoreBtn, new RoutedEventArgs());
+                });
+            };
+            castCardStack.Children.Add(vBtn);
+        }
+
+        wrap.Children.Add(new Border
+        {
+            CornerRadius = new CornerRadius(10),
+            Background = ThemeHelper.Brush(p.Inset),
+            Padding = new Thickness(8, 7, 8, 7),
+            Child = castCardStack,
+        });
+
+        // 2. Standalone 声剧 (Audio Drama) entry card
+        TheatreEpisode? curEp = null;
+        try { curEp = _library.Core.TheatreEpisode(_bookId, _currentSection); } catch { }
+        string? busyText = TheatreWorker.Shared.BackgroundStatusText(_bookId, _currentSection);
+        bool isReady = curEp?.Status == TheatreStatus.Ready;
+        int sceneCnt = curEp?.Scenes.Length ?? 0;
+
+        string subText = busyText is not null
+            ? L10n.Tr($"后台生成中 · {busyText}", $"Generating · {busyText}")
+            : isReady
+                ? L10n.Tr($"已就绪 · {sceneCnt} 段", $"Ready · {sceneCnt} scenes")
+                : L10n.T("本章未生成 · 改编为多人演绎");
+        string actText = busyText is not null ? L10n.T("看进度") : isReady ? L10n.T("去收听") : L10n.T("生成");
+
+        var thGrid = new Grid { ColumnSpacing = 9 };
+        thGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        thGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        thGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        thGrid.Children.Add(new Border
+        {
+            Width = 30,
+            Height = 30,
+            CornerRadius = new CornerRadius(8),
+            Background = ThemeHelper.Brush(p.Card),
+            BorderBrush = ThemeHelper.Brush(p.Line),
+            BorderThickness = new Thickness(1),
+            Child = YYIcons.Make("headphones", 13.5, fg1),
+        });
+
+        var thTxt = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        var thTitleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
+        thTitleRow.Children.Add(new TextBlock { Text = L10n.T("声剧"), FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = fg1 });
+        if (isReady)
+        {
+            thTitleRow.Children.Add(new Border
+            {
+                CornerRadius = new CornerRadius(4),
+                Background = ThemeHelper.Brush(CastUiHelper.WithAlpha(green, pDark ? (byte)36 : (byte)26)),
+                Padding = new Thickness(5, 1, 5, 1),
+                Child = new TextBlock { Text = L10n.T("已就绪"), FontSize = 9.5, FontWeight = FontWeights.Medium, Foreground = ThemeHelper.Brush(green) },
+            });
+        }
+        thTxt.Children.Add(thTitleRow);
+        thTxt.Children.Add(L10n.Skip(new TextBlock { Text = subText, FontSize = 10.5, Foreground = fg2, MaxLines = 1, TextTrimming = TextTrimming.CharacterEllipsis }));
+        Grid.SetColumn(thTxt, 1);
+        thGrid.Children.Add(thTxt);
+
+        var thAct = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        thAct.Children.Add(L10n.Skip(new TextBlock { Text = actText, FontSize = 11, FontWeight = FontWeights.Medium, Foreground = fg1 }));
+        thAct.Children.Add(YYIcons.Make("chevron-right", 10, fg3));
+        Grid.SetColumn(thAct, 2);
+        thGrid.Children.Add(thAct);
+
+        var thBtn = new Button
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Padding = new Thickness(9, 7, 9, 7),
+            CornerRadius = new CornerRadius(10),
+            Background = ThemeHelper.Brush(p.Inset),
+            BorderThickness = new Thickness(0),
+            UseSystemFocusVisuals = false,
+            Content = thGrid,
+        };
+        AutomationProperties.SetAutomationId(thBtn, "yy.listen.openTheatre");
+        thBtn.Click += (_, _) =>
+        {
+            closeFlyout();
+            _ = OpenTheatreExperienceAsync();
+        };
+        wrap.Children.Add(thBtn);
+
+        return wrap;
     }
 
     private void OnSyncLibraryChanged()
@@ -222,7 +643,17 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
             }
             if (idx >= 0 && idx < _currentSentences.Count)
             {
-                TtsLiveSentenceText.Text = _currentSentences[idx];
+                var speakerInfo = ResolveActiveCastSpeakerInfo();
+                string rawSent = _currentSentences[idx];
+                if (speakerInfo is { } spInfo)
+                {
+                    string dirPart = string.IsNullOrWhiteSpace(spInfo.Direction) ? "" : $" · {spInfo.Direction}";
+                    TtsLiveSentenceText.Text = $"「{spInfo.Name}{dirPart}」{rawSent}";
+                }
+                else
+                {
+                    TtsLiveSentenceText.Text = rawSent;
+                }
                 string prevTxt = idx > 0 ? _currentSentences[idx - 1] : "";
                 string nextTxt = idx + 1 < _currentSentences.Count ? _currentSentences[idx + 1] : "";
                 var cap = DesktopCaptionService.Shared;
@@ -340,7 +771,17 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
             }
             if (idx >= 0 && idx < _currentSentences.Count)
             {
-                TtsLiveSentenceText.Text = _currentSentences[idx];
+                var speakerInfo = ResolveActiveCastSpeakerInfo();
+                string rawSent = _currentSentences[idx];
+                if (speakerInfo is { } spInfo)
+                {
+                    string dirPart = string.IsNullOrWhiteSpace(spInfo.Direction) ? "" : $" · {spInfo.Direction}";
+                    TtsLiveSentenceText.Text = $"「{spInfo.Name}{dirPart}」{rawSent}";
+                }
+                else
+                {
+                    TtsLiveSentenceText.Text = rawSent;
+                }
                 string prevTxt = idx > 0 ? _currentSentences[idx - 1] : "";
                 string nextTxt = idx + 1 < _currentSentences.Count ? _currentSentences[idx + 1] : "";
                 var cap = DesktopCaptionService.Shared;
@@ -634,8 +1075,27 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
     {
         SyncReaderStepMode();
         UpdateTtsPlayPauseButton();
-        TtsVoiceLabel.Text = _audio?.VoiceName ?? L10n.T("朗读");
         bool pDark = CurrentPaperChrome?.IsDark ?? ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
+        var speakerInfo = ResolveActiveCastSpeakerInfo();
+        if (speakerInfo is { } spInfo)
+        {
+            string dirTag = string.IsNullOrWhiteSpace(spInfo.Direction) ? "" : $" · {spInfo.Direction}";
+            TtsVoiceLabel.Text = $"{spInfo.Name}{dirTag}";
+            if (TtsVoiceBtn.Content is StackPanel vsp)
+            {
+                if (vsp.Children.FirstOrDefault() is Border prevAv && Equals(prevAv.Tag, "castAvatar"))
+                    vsp.Children.RemoveAt(0);
+                var av = CastUiHelper.CreateAvatarCircle(spInfo.Avatar, spInfo.ColorHex, 16, false, pDark);
+                av.Tag = "castAvatar";
+                vsp.Children.Insert(0, av);
+            }
+        }
+        else
+        {
+            TtsVoiceLabel.Text = _audio?.VoiceName ?? L10n.T("朗读");
+            if (TtsVoiceBtn.Content is StackPanel vsp && vsp.Children.FirstOrDefault() is Border prevAv && Equals(prevAv.Tag, "castAvatar"))
+                vsp.Children.RemoveAt(0);
+        }
         var tc = ThemeHelper.TintColors(_library.Prefs.Tint, pDark);
         var accent = ThemeHelper.Brush(tc.Accent);
         var fg2 = ThemeHelper.Brush(CurrentPaperChrome?.Ink2 ?? ThemeHelper.Palette(pDark).T2);
@@ -975,6 +1435,16 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
 
     private async void TtsVoice_Click(object sender, RoutedEventArgs e)
     {
+        if (ReferenceEquals(sender, TtsVoiceBtn))
+        {
+            CastConfig? cfg = null;
+            try { cfg = _library.Core.CastConfig(_bookId); } catch { }
+            if (cfg is { Enabled: true } && cfg.Mode != CastMode.Off)
+            {
+                OpenRightPane("cast");
+                return;
+            }
+        }
         string langTag = DevicePrefs.VoiceLanguage(_detail?.Summary.Language);
         string curVoice = _library.Prefs.GetVoiceForLanguage(_detail?.Summary.Language);
         bool wasPlayingBeforeDialog = _audio.IsPlaying;
@@ -2782,6 +3252,7 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
             _library.Kosync.ProgressChanged -= OnKosyncProgressChanged;
             _library.AudiobookWork.StatusChanged -= OnAudiobookWorkStatusChanged;
             _library.AudiobookWork.TimingsChanged -= OnAudiobookTimingsChanged;
+            TheatreWorker.Shared.Updated -= OnTheatreWorkerUpdated;
         }
         catch { }
         try

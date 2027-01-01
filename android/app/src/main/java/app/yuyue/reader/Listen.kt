@@ -1,17 +1,8 @@
 package app.yuyue.reader
 
-import app.yuyue.design.BookVolumeControl
-import app.yuyue.design.YYSlider
-import app.yuyue.design.YYSheetDragHandle
-import app.yuyue.design.RateMenu
-import app.yuyue.design.rateLabel
-import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,50 +13,63 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.platform.LocalContext
 import app.yuyue.caption.CaptionManager
+import app.yuyue.design.BookVolumeControl
 import app.yuyue.design.Icons
 import app.yuyue.design.YY
+import app.yuyue.design.YYSegments
+import app.yuyue.design.YYSheetDragHandle
+import app.yuyue.design.YYSlider
+import app.yuyue.design.pressable
 import app.yuyue.speech.BookVoice
+import app.yuyue.speech.CastScriptWorker
 import app.yuyue.speech.Player
 import app.yuyue.speech.SystemVoice
+import app.yuyue.speech.TheatreWorker
 import app.yuyue.speech.Voices
 import app.yuyue.t
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import uniffi.yuyue_core.CastCharacter
+import uniffi.yuyue_core.CastConfig
+import uniffi.yuyue_core.CastMode
+import uniffi.yuyue_core.TheatreEpisode
+import uniffi.yuyue_core.TheatreStatus
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** 听书, over the capsule (as on iPhone): the voice and 试听, speed (the pitch stays), the sleep
- *  timer, and 逐句模式. */
+/** 听书, over the capsule (as on iPhone): cast mode (单声 / 旁白对白 / 全角色), voice & 试听,
+ *  standalone 声剧 entry, speed with −/+ & 重置, volume, highlight, sleep timer, and 逐句模式. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ListenSheet(model: ReaderModel, dismiss: () -> Unit) {
@@ -74,8 +78,21 @@ fun ListenSheet(model: ReaderModel, dismiss: () -> Unit) {
     var exportingChapter by remember { mutableStateOf(false) }
     var currentVoice by remember { mutableStateOf<BookVoice?>(null) }
     var page by remember { mutableStateOf(ListenPage.Main) }
-    ModalBottomSheet(dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = YY.c.card, dragHandle = { YYSheetDragHandle() }) {
-        Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+
+    ModalBottomSheet(
+        onDismissRequest = dismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = YY.c.card,
+        dragHandle = { YYSheetDragHandle() },
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             when (page) {
                 ListenPage.Sleep -> ReaderTimerSubpage(
                     model = model,
@@ -84,73 +101,30 @@ fun ListenSheet(model: ReaderModel, dismiss: () -> Unit) {
                     onBack = { page = ListenPage.Main },
                 )
                 ListenPage.Highlight -> ReadHighlightListenSubpage(model) { page = ListenPage.Main }
-                ListenPage.Main -> Unit
-            }
-            if (page == ListenPage.Main) {
-            ListenHeader(
-                model = model,
-                player = player,
-                onExport = if (currentVoice != null) ({ exportingChapter = true }) else null,
-                onSleep = { page = ListenPage.Sleep },
-            )
-            VoiceRow(model, player, currentVoice, onCurrentChanged = { currentVoice = it }) { pickingVoice = true }
-            PrepareBetterVoiceRow(model.core, model.library.dataDir, player.language)
-            player.thermalNotice?.let { notice ->
-                Text(notice, fontSize = 11.sp, color = YY.c.warn, modifier = Modifier.padding(horizontal = 4.dp))
-            }
-            Speed(model, player)
-            BookVolumeControl(
-                followSystem = player.followSystemVolume,
-                volume = player.bookVolume,
-                onFollowSystemChange = { player.changeFollowSystemVolume(it) },
-                onVolumeChange = { player.changeBookVolume(it) },
-                onToggleMute = { player.toggleMute() },
-            )
-            ReadHighlightListenRow(model) { page = ListenPage.Highlight }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                val stepModifier = if (player.spot != null) Modifier.weight(1f) else Modifier.fillMaxWidth()
-                Tile(
-                    Icons.arrowDownCircle,
-                    t("逐句模式"),
-                    if (player.stepMode) t("每句停下") else t("关"),
-                    player.stepMode,
-                    stepModifier,
-                ) { player.stepMode = !player.stepMode }
-                if (player.spot != null) {
-                    Tile(Icons.stop, t("停止朗读"), t("回到翻页"), false, Modifier.weight(1f)) { player.stop(); dismiss() }
-                }
-            }
-            run {
-                val ctx = LocalContext.current
-                val capOn = CaptionManager.overlayVisible
-                val capInfo = CaptionManager.styleInfo(CaptionManager.settings.style)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Tile(
-                        Icons.quote,
-                        t("悬浮书词"),
-                        if (capOn) t(capInfo.name) else t("关"),
-                        capOn,
-                        Modifier.weight(1f),
-                    ) {
-                        CaptionManager.toggleOverlay(ctx)
-                    }
-                    if (SHADOWING_FEATURE_ENABLED) {
-                        Tile(
-                            Icons.waveform,
-                            t("跟读"),
-                            t("专注练句"),
-                            false,
-                            Modifier.weight(1f),
-                        ) {
-                            dismiss()
-                            model.shadowingRequest = buildBookStreamShadowingRequest(model, ctx)
-                        }
-                    }
-                }
-            }
+                ListenPage.Main -> ListenMainContent(
+                    model = model,
+                    player = player,
+                    currentVoice = currentVoice,
+                    onCurrentChanged = { currentVoice = it },
+                    onExport = if (currentVoice != null) ({ exportingChapter = true }) else null,
+                    onSleep = { page = ListenPage.Sleep },
+                    onHighlight = { page = ListenPage.Highlight },
+                    onPickVoice = { pickingVoice = true },
+                    onOpenCast = {
+                        dismiss()
+                        model.castInitialCharId = null
+                        model.castShown = true
+                    },
+                    onOpenTheatre = {
+                        dismiss()
+                        model.theatreShown = true
+                    },
+                    dismiss = dismiss,
+                )
             }
         }
     }
+
     if (exportingChapter) {
         val voice = currentVoice
         if (voice != null) {
@@ -169,6 +143,7 @@ fun ListenSheet(model: ReaderModel, dismiss: () -> Unit) {
             exportingChapter = false
         }
     }
+
     if (pickingVoice) {
         val sec = player.spot?.section ?: model.section
         val curSentence = player.spot?.sentence ?: model.sentence
@@ -199,7 +174,424 @@ fun ListenSheet(model: ReaderModel, dismiss: () -> Unit) {
 }
 
 @Composable
-private fun VoiceRow(
+private fun ListenMainContent(
+    model: ReaderModel,
+    player: Player,
+    currentVoice: BookVoice?,
+    onCurrentChanged: (BookVoice?) -> Unit,
+    onExport: (() -> Unit)?,
+    onSleep: () -> Unit,
+    onHighlight: () -> Unit,
+    onPickVoice: () -> Unit,
+    onOpenCast: () -> Unit,
+    onOpenTheatre: () -> Unit,
+    dismiss: () -> Unit,
+) {
+    val ctx = LocalContext.current
+    val sec = (player.spot?.section ?: model.section).coerceAtLeast(0).toUInt()
+
+    ListenHeader(player = player, onExport = onExport, onSleep = onSleep)
+
+    ListenVoiceAndCastCard(
+        model = model,
+        player = player,
+        section = sec,
+        currentVoice = currentVoice,
+        onCurrentChanged = onCurrentChanged,
+        onPickVoice = onPickVoice,
+        onOpenCast = onOpenCast,
+    )
+
+    PrepareBetterVoiceRow(model.core, model.library.dataDir, player.language)
+
+    player.thermalNotice?.let { notice ->
+        Text(notice, fontSize = 11.sp, color = YY.c.warn, modifier = Modifier.padding(horizontal = 4.dp))
+    }
+
+    Speed(model, player)
+
+    BookVolumeControl(
+        followSystem = player.followSystemVolume,
+        volume = player.bookVolume,
+        onFollowSystemChange = { player.changeFollowSystemVolume(it) },
+        onVolumeChange = { player.changeBookVolume(it) },
+        onToggleMute = { player.toggleMute() },
+    )
+
+    ReadHighlightListenRow(model, onHighlight)
+
+    if (!model.isPodcast) {
+        TheatreEntryBar(model = model, section = sec, onClick = onOpenTheatre)
+    }
+
+    ListenActionTiles(model = model, player = player, ctx = ctx, dismiss = dismiss)
+}
+
+@Composable
+private fun ListenVoiceAndCastCard(
+    model: ReaderModel,
+    player: Player,
+    section: UInt,
+    currentVoice: BookVoice?,
+    onCurrentChanged: (BookVoice?) -> Unit,
+    onPickVoice: () -> Unit,
+    onOpenCast: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var reloadNonce by remember { mutableIntStateOf(0) }
+    var castConfig by remember {
+        mutableStateOf(CastConfig(false, CastMode.OFF, "cloud_director", null, null, false))
+    }
+    var castCharacters by remember { mutableStateOf<List<CastCharacter>>(emptyList()) }
+    var narratorTitle by remember { mutableStateOf("") }
+    var dialogueTitle by remember { mutableStateOf("") }
+
+    LaunchedEffect(model.bookID) {
+        CastScriptWorker.updated.collect { id -> if (id == model.bookID) reloadNonce++ }
+    }
+
+    LaunchedEffect(model.bookID, section, player.language, player.voiceVersion, reloadNonce) {
+        val loaded = withContext(Dispatchers.IO) {
+            val cfg = runCatching { model.core.castConfig(model.bookID) }.getOrElse { castConfig }
+            val chars = runCatching { model.core.castCharacters(model.bookID, section) }.getOrDefault(emptyList())
+            val narV = cfg.narratorVoice?.let { Voices.find(it, model.bookID) } ?: player.currentVoice(player.language)
+            val dlgV = cfg.dialogueVoice?.let { Voices.find(it, model.bookID) } ?: player.currentVoice(player.language)
+            Triple(cfg, chars, (narV?.let(Voices::title) ?: t("默认")) to (dlgV?.let(Voices::title) ?: t("默认")))
+        }
+        castConfig = loaded.first
+        castCharacters = loaded.second
+        narratorTitle = loaded.third.first
+        dialogueTitle = loaded.third.second
+    }
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(YY.c.inset)
+            .padding(horizontal = 9.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (!model.isPodcast) {
+            YYSegments(
+                items = listOf(
+                    CastMode.OFF to t("单声"),
+                    CastMode.DUAL_VOICE to t("旁白对白"),
+                    CastMode.TROUPE to t("全角色"),
+                ),
+                selection = castConfig.mode,
+                onSelect = { mode ->
+                    val next = castConfig.copy(mode = mode, enabled = mode != CastMode.OFF)
+                    castConfig = next
+                    scope.launch {
+                        withContext(Dispatchers.IO) {
+                            runCatching { model.core.castSetConfig(model.bookID, next) }
+                        }
+                        if (mode == CastMode.TROUPE) {
+                            CastScriptWorker.ensureAttributed(
+                                core = model.core,
+                                bookId = model.bookID,
+                                section = section.toInt(),
+                                prefetchNext = true,
+                                userInitiated = true,
+                            )
+                        }
+                        player.speakersChanged()
+                        CastScriptWorker.updated.tryEmit(model.bookID)
+                    }
+                },
+                small = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
+        when {
+            !model.isPodcast && castConfig.mode == CastMode.DUAL_VOICE -> {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onOpenCast)
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(
+                        Modifier
+                            .size(32.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(YY.c.card)
+                            .border(0.5.dp, YY.c.line, RoundedCornerShape(9.dp)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        SpeakingBars(paused = !model.isPlaying, size = 14.dp)
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(t("旁白与对白"), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = YY.c.t1)
+                        Text(
+                            t("旁白 %@ · 对白 %@", narratorTitle, dialogueTitle),
+                            fontSize = 10.5.sp,
+                            color = YY.c.t2,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(t("更换声音"), fontSize = 11.sp, color = YY.c.t2)
+                        Icon(Icons.chevronRight, null, tint = YY.c.t2, modifier = Modifier.size(13.dp))
+                    }
+                }
+            }
+            !model.isPodcast && castConfig.mode == CastMode.TROUPE -> {
+                TroupeSummaryRow(
+                    model = model,
+                    section = section,
+                    characters = castCharacters,
+                    onOpenCast = onOpenCast,
+                )
+            }
+            else -> {
+                VoiceRowInner(model, player, currentVoice, onCurrentChanged, onPickVoice)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TroupeSummaryRow(
+    model: ReaderModel,
+    section: UInt,
+    characters: List<CastCharacter>,
+    onOpenCast: () -> Unit,
+) {
+    val active = remember(characters) { characters.filter { it.linesHere > 0u }.sortedByDescending { it.linesHere } }
+    val names = remember(active) {
+        active.take(4).joinToString("、") { it.name } + if (active.size > 4) t(" 等") else ""
+    }
+    val castState = CastScriptWorker.states[model.bookID] ?: CastScriptWorker.State.Idle
+    val isRunning = castState is CastScriptWorker.State.Running
+    val runDetail = (castState as? CastScriptWorker.State.Running)?.let { st ->
+        when {
+            active.isEmpty() -> t("正在分析本章对白，角色将逐一出现")
+            st.totalQuotes > 0 -> t("已发现 %lld 位 · 匹配 %lld / %lld 句", active.size.toLong(), st.appliedQuotes.toLong(), st.totalQuotes.toLong())
+            else -> names
+        }
+    }
+    val stopReason = (castState as? CastScriptWorker.State.Stopped)?.message
+
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).clickable(onClick = onOpenCast),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (isRunning && active.isEmpty()) {
+                Box(Modifier.size(26.dp).clip(CircleShape).background(YY.c.card), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(Modifier.size(13.dp), strokeWidth = 1.6.dp, color = YY.c.t2)
+                }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy((-6).dp)) {
+                    if (active.isEmpty()) {
+                        CastGhostAvatar(t("旁"), 26)
+                    } else {
+                        active.take(4).forEach { ch -> CastAvatarCircle(ch.avatar, ch.color, 26) }
+                    }
+                }
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(
+                        when {
+                            isRunning && active.isEmpty() -> t("正在识别本章角色…")
+                            isRunning -> t("识别中 · 已发现 %lld 位角色", active.size.toLong())
+                            active.isEmpty() -> t("全角色朗读")
+                            else -> t("本章 %lld 位出场角色", active.size.toLong())
+                        },
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = YY.c.t1,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (isRunning && active.isNotEmpty()) {
+                        CircularProgressIndicator(Modifier.size(11.dp), strokeWidth = 1.5.dp, color = YY.c.t2)
+                    }
+                }
+                Text(
+                    stopReason ?: runDetail ?: if (active.isEmpty()) t("点右侧查看或分配角色声音") else names,
+                    fontSize = 10.5.sp,
+                    color = if (stopReason != null) YY.c.danger else YY.c.t2,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (stopReason == null) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(t("演员表"), fontSize = 11.sp, color = YY.c.t2)
+                    Icon(Icons.chevronRight, null, tint = YY.c.t2, modifier = Modifier.size(13.dp))
+                }
+            }
+        }
+        if (stopReason != null) {
+            Text(
+                t("重试"),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = YY.c.danger,
+                modifier = Modifier.clickable {
+                    CastScriptWorker.ensureAttributed(
+                        core = model.core,
+                        bookId = model.bookID,
+                        section = section.toInt(),
+                        prefetchNext = true,
+                        userInitiated = true,
+                    )
+                }.padding(horizontal = 6.dp, vertical = 4.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun TheatreEntryBar(model: ReaderModel, section: UInt, onClick: () -> Unit) {
+    var episode by remember(model.bookID, section) { mutableStateOf<TheatreEpisode?>(null) }
+    var reloadNonce by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(model.bookID) {
+        TheatreWorker.updated.collect { reloadNonce++ }
+    }
+    LaunchedEffect(model.bookID, section, reloadNonce) {
+        episode = withContext(Dispatchers.IO) {
+            runCatching { model.core.theatreEpisode(model.bookID, section) }.getOrNull()
+        }
+    }
+
+    val busyText = TheatreWorker.backgroundStatusText(model.bookID, section)
+    val isReady = episode?.status == TheatreStatus.READY
+    val sceneCount = episode?.scenes?.size ?: 0
+    val subText = when {
+        busyText != null -> t("后台生成中 · %@", busyText)
+        isReady -> t("已就绪 · %lld 段", sceneCount.toLong())
+        else -> t("本章未生成 · 改编为多人演绎")
+    }
+    val actText = when {
+        busyText != null -> t("看进度")
+        isReady -> t("去收听")
+        else -> t("生成")
+    }
+
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(YY.c.inset)
+            .pressable(scale = 0.985f, label = t("声剧"), onClick = onClick)
+            .padding(horizontal = 9.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(
+            Modifier
+                .size(32.dp)
+                .clip(RoundedCornerShape(9.dp))
+                .background(YY.c.card)
+                .border(0.5.dp, YY.c.line, RoundedCornerShape(9.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.headphones, null, tint = YY.c.t1, modifier = Modifier.size(16.dp))
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text(t("声剧"), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = YY.c.t1)
+                if (isReady) {
+                    Text(
+                        t("已就绪"),
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = YY.c.ok,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(YY.c.ok.copy(alpha = 0.12f))
+                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                    )
+                }
+            }
+            Text(subText, fontSize = 10.5.sp, color = YY.c.t2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(actText, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = YY.c.t1)
+            Icon(Icons.chevronRight, null, tint = YY.c.t1, modifier = Modifier.size(13.dp))
+        }
+    }
+}
+
+@Composable
+private fun ListenActionTiles(
+    model: ReaderModel,
+    player: Player,
+    ctx: android.content.Context,
+    dismiss: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (model.hasDialogue) {
+                Tile(
+                    Icons.bubbles,
+                    t("对话气泡"),
+                    if (model.bubbles) t("开") else t("关"),
+                    model.bubbles,
+                    Modifier.weight(1f),
+                ) { model.bubbles = !model.bubbles }
+            }
+            Tile(
+                Icons.arrowDownCircle,
+                t("逐句模式"),
+                if (player.stepMode) t("每句停下") else t("关"),
+                player.stepMode,
+                Modifier.weight(1f),
+            ) { player.stepMode = !player.stepMode }
+            if (player.spot != null) {
+                Tile(Icons.stop, t("停止朗读"), t("回到翻页"), false, Modifier.weight(1f)) {
+                    player.stop()
+                    dismiss()
+                }
+            }
+        }
+        val capOn = CaptionManager.overlayVisible
+        val capInfo = CaptionManager.styleInfo(CaptionManager.settings.style)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Tile(
+                Icons.quote,
+                t("悬浮书词"),
+                if (capOn) t(capInfo.name) else t("关"),
+                capOn,
+                Modifier.weight(1f),
+            ) {
+                CaptionManager.toggleOverlay(ctx)
+            }
+            if (SHADOWING_FEATURE_ENABLED) {
+                Tile(
+                    Icons.waveform,
+                    t("跟读"),
+                    t("专注练句"),
+                    false,
+                    Modifier.weight(1f),
+                ) {
+                    dismiss()
+                    model.shadowingRequest = buildBookStreamShadowingRequest(model, ctx)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VoiceRowInner(
     model: ReaderModel,
     player: Player,
     current: BookVoice?,
@@ -211,17 +603,16 @@ private fun VoiceRow(
     val neuTtsState = app.yuyue.speech.NeuTtsModel.state
     val pokkaState = app.yuyue.speech.PokkaModel.state
     val pokkaDownloading = app.yuyue.speech.PokkaModel.isDownloadingAny
-    val miliState = app.yuyue.speech.MiliModel.state
-    val miliDownloading = app.yuyue.speech.MiliModel.isDownloading
     var previewing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     DisposableEffect(Unit) { onDispose { SystemVoice.Engine.stopPreview() } }
-    LaunchedEffect(language, kokoroState, neuTtsState, pokkaState, miliState, player.spot?.section, player.voiceVersion, current?.id) {
+    LaunchedEffect(language, kokoroState, neuTtsState, pokkaState, player.spot?.section, player.voiceVersion, current?.id) {
         onCurrentChanged(player.currentVoice(language))
     }
     Row(
-        Modifier.fillMaxWidth().background(YY.c.inset, RoundedCornerShape(14.dp)).padding(start = 9.dp, end = 8.dp, top = 9.dp, bottom = 9.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Box(Modifier.size(32.dp).background(YY.c.card, RoundedCornerShape(9.dp)), contentAlignment = Alignment.Center) {
             Icon(Icons.waveform, null, tint = YY.c.t1, modifier = Modifier.size(17.dp))
@@ -237,7 +628,7 @@ private fun VoiceRow(
             val subText = when {
                 player.readyOfflineVoice != null -> t("离线声音「%@」已就绪 · 点击右侧切换声音", Voices.title(player.readyOfflineVoice!!))
                 (v is SystemVoice || (v as? app.yuyue.speech.CloudVoice)?.provider == app.yuyue.speech.CloudVoice.Provider.Free) &&
-                    (kokoroState is app.yuyue.speech.KokoroModel.State.Downloading || pokkaDownloading || miliDownloading) ->
+                    (kokoroState is app.yuyue.speech.KokoroModel.State.Downloading || pokkaDownloading) ->
                     t("离线旁白下载中，下载完成后将提示切换")
                 else ->
                     listOf(language, if (v?.isOffline == false) t("云端（已读内容本地缓存）") else t("本地离线")).filter { it.isNotEmpty() }.joinToString(" · ")
@@ -246,7 +637,7 @@ private fun VoiceRow(
         }
         current?.let { v ->
             var previewJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-            androidx.compose.runtime.DisposableEffect(Unit) {
+            DisposableEffect(Unit) {
                 onDispose {
                     previewJob?.cancel()
                     SystemVoice.Engine.stopPreview()
@@ -328,12 +719,50 @@ private fun rateText(r: Float) = if (r == r.roundToInt().toFloat()) "${r.roundTo
 @Composable
 private fun Speed(model: ReaderModel, player: Player) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(t("速度"), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = YY.c.t1, modifier = Modifier.alignByBaseline())
-            Text(rateText(player.rate) + "×", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = YY.c.t1, style = YY.tnum, modifier = Modifier.alignByBaseline())
-            Text(t("不变调"), fontSize = 10.sp, fontWeight = FontWeight.Medium, color = YY.c.t2, modifier = Modifier.alignByBaseline().background(YY.c.inset, RoundedCornerShape(5.dp)).padding(horizontal = 6.dp, vertical = 2.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            Text(t("速度"), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = YY.c.t1)
+            Text(rateText(player.rate) + "×", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = YY.c.t1, style = YY.tnum)
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Box(
+                    Modifier
+                        .size(24.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(YY.c.inset)
+                        .pressable(scale = 0.92f, label = t("减速")) {
+                            val next = (((player.rate - 0.1f) * 10f).roundToInt() / 10f).coerceAtLeast(0.8f)
+                            player.changeRate(next)
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("−", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = YY.c.t1)
+                }
+                Box(
+                    Modifier
+                        .size(24.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(YY.c.inset)
+                        .pressable(scale = 0.92f, label = t("加速")) {
+                            val next = (((player.rate + 0.1f) * 10f).roundToInt() / 10f).coerceAtMost(3.0f)
+                            player.changeRate(next)
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("+", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = YY.c.t1)
+                }
+            }
+            if (abs(player.rate - 1.0f) > 0.02f) {
+                Text(
+                    t("重置"),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = YY.c.t2,
+                    modifier = Modifier.clip(RoundedCornerShape(5.dp)).clickable { player.changeRate(1.0f) }.padding(horizontal = 4.dp, vertical = 2.dp),
+                )
+            } else {
+                Text(t("不变调"), fontSize = 10.sp, fontWeight = FontWeight.Medium, color = YY.c.t2, modifier = Modifier.background(YY.c.inset, RoundedCornerShape(5.dp)).padding(horizontal = 6.dp, vertical = 2.dp))
+            }
             Spacer(Modifier.weight(1f))
-            Text(t("本%@约剩 %lld 分钟", t("章"), minutesLeft(model, player)), fontSize = 10.5.sp, color = YY.c.t3, style = YY.tnum, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.alignByBaseline())
+            Text(t("本%@约剩 %lld 分钟", t("章"), minutesLeft(model, player)), fontSize = 10.5.sp, color = YY.c.t3, style = YY.tnum, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         YYSlider(player.rate, { player.changeRate((it * 10).roundToInt() / 10f) }, 0.8f..3.0f, description = t("语速"), state = rateText(player.rate))
         Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -342,7 +771,7 @@ private fun Speed(model: ReaderModel, player: Player) {
                 Text(
                     rateText(r), fontSize = 11.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal,
                     color = if (on) YY.c.t1 else YY.c.t3, style = YY.tnum,
-                    modifier = Modifier.clip(RoundedCornerShape(6.dp)).selectable(on, role = androidx.compose.ui.semantics.Role.RadioButton) { player.changeRate(r) }.padding(horizontal = 6.dp, vertical = 4.dp),
+                    modifier = Modifier.clip(RoundedCornerShape(6.dp)).selectable(on, role = Role.RadioButton) { player.changeRate(r) }.padding(horizontal = 6.dp, vertical = 4.dp),
                 )
             }
         }
@@ -360,7 +789,7 @@ private fun minutesLeft(model: ReaderModel, player: Player): Int {
 private enum class ListenPage { Main, Sleep, Highlight }
 
 @Composable
-private fun ListenHeader(model: ReaderModel, player: Player, onExport: (() -> Unit)?, onSleep: () -> Unit) {
+private fun ListenHeader(player: Player, onExport: (() -> Unit)?, onSleep: () -> Unit) {
     val sleepOn = player.sleep != Player.Sleep.Off
     val restOn = RestReminderManager.enabled
     val timerOn = sleepOn || restOn
@@ -370,36 +799,8 @@ private fun ListenHeader(model: ReaderModel, player: Player, onExport: (() -> Un
         restOn -> Icons.cup
         else -> Icons.clock
     }
-    val hasSession = player.spot != null
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(t("听书"), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = YY.c.t1)
-        if (hasSession) {
-            Row(
-                Modifier
-                    .clip(CircleShape)
-                    .background(YY.c.danger.copy(alpha = 0.11f))
-                    .clickable(onClickLabel = t("停止朗读")) { model.stopListening() }
-                    .padding(horizontal = 10.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Icon(Icons.stop, null, tint = YY.c.danger, modifier = Modifier.size(10.dp))
-                Text(t("停止朗读"), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = YY.c.danger)
-            }
-        } else {
-            Row(
-                Modifier
-                    .clip(CircleShape)
-                    .background(YY.tint.accentSoft)
-                    .clickable(onClickLabel = t("开始朗读")) { model.togglePlay() }
-                    .padding(horizontal = 10.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Icon(Icons.play, null, tint = YY.tint.accent, modifier = Modifier.size(10.dp))
-                Text(t("开始朗读"), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = YY.tint.accent)
-            }
-        }
         Spacer(Modifier.weight(1f))
         if (onExport != null) {
             Box(
@@ -433,22 +834,10 @@ private fun ListenHeader(model: ReaderModel, player: Player, onExport: (() -> Un
 }
 
 @Composable
-private fun Tile(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    title: String,
-    detail: String,
-    on: Boolean,
-    modifier: Modifier,
-    onClick: () -> Unit,
-) {
-    val eink = app.yuyue.design.LocalEInkOn.current
-    val dark = YY.dark
-    val activeInk = if (dark) Color(0xFF6ED09A) else Color(0xFF2D8256)
-    val activeBg = if (dark) Color(0x295DBB88) else Color(0xFFEAF5EF)
-    val ink = if (on && !eink) activeInk else YY.c.t1
-    val bg = if (on && !eink) activeBg else YY.c.inset
+private fun Tile(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, detail: String, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val ink = if (on) YY.tint.accent else YY.c.t1
     Column(
-        modifier.clip(RoundedCornerShape(12.dp)).background(bg).clickable(onClick = onClick).padding(10.dp),
+        modifier.clip(RoundedCornerShape(12.dp)).background(if (on) YY.tint.accentSoft else YY.c.inset).clickable(onClick = onClick).padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Icon(icon, null, tint = ink, modifier = Modifier.size(15.dp).padding(bottom = 1.dp))

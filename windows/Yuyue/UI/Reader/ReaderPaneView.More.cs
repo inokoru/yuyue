@@ -377,6 +377,12 @@ public sealed partial class ReaderPaneView
                 _ = ApplySectionBubblesAsync();
             }));
         }
+        if (_detail.Summary.Format != BookFormat.Pdf)
+        {
+            root.Children.Add(ActionRow("people", "演员表", null, () => OpenRightPane("cast")));
+            string? theatreStatus = TheatreWorker.Shared.BackgroundStatusText(_bookId, _currentSection);
+            root.Children.Add(ActionRow("headphones", "声剧", theatreStatus, () => _ = OpenTheatreExperienceAsync()));
+        }
         root.Children.Add(Divider());
 
         // Section 3: Book tools

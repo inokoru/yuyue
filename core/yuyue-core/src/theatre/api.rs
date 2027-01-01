@@ -226,7 +226,7 @@ impl YuyueCore {
         let mut episode = self
             .theatre_episode(book_id.clone(), section)?
             .ok_or_else(|| CoreError::Invalid {
-                detail: "尚未生成本章有声剧分镜".into(),
+                detail: "尚未生成本章声剧分镜".into(),
             })?;
         let cast = self.load_book_cast(&book_id);
         let mut prior: Vec<super::TheatreSpeaker> = Vec::new();
@@ -259,7 +259,7 @@ impl YuyueCore {
         let mut episode = self
             .theatre_episode(book_id.clone(), section)?
             .ok_or_else(|| CoreError::Invalid {
-                detail: "尚未生成本章有声剧分镜".into(),
+                detail: "尚未生成本章声剧分镜".into(),
             })?;
         let scene = episode
             .scenes
@@ -303,7 +303,7 @@ impl YuyueCore {
         let mut episode = self
             .theatre_episode(book_id.clone(), section)?
             .ok_or_else(|| CoreError::Invalid {
-                detail: "尚未生成本章有声剧分镜".into(),
+                detail: "尚未生成本章声剧分镜".into(),
             })?;
         let scene = episode
             .scenes
@@ -349,7 +349,7 @@ impl YuyueCore {
         let episode = self
             .theatre_episode(book_id.clone(), section)?
             .ok_or_else(|| CoreError::Invalid {
-                detail: "尚未生成本章有声剧分镜".into(),
+                detail: "尚未生成本章声剧分镜".into(),
             })?;
         let scene = episode
             .scenes
@@ -379,7 +379,7 @@ impl YuyueCore {
         let mut episode = self
             .theatre_episode(book_id.clone(), section)?
             .ok_or_else(|| CoreError::Invalid {
-                detail: "尚未生成本章有声剧分镜".into(),
+                detail: "尚未生成本章声剧分镜".into(),
             })?;
         let prev = episode
             .scenes
@@ -390,7 +390,7 @@ impl YuyueCore {
             })?;
         let sentences = self.sentences(book_id.clone(), section)?;
         let cast = self.load_book_cast(&book_id);
-        let next = director::parse_retake_scene(
+        let mut next = director::parse_retake_scene(
             &llm_output,
             &prev,
             &sentences,
@@ -398,9 +398,88 @@ impl YuyueCore {
             &voices,
             &default_narrator_voice,
         )?;
+        // Preserve the existing rendered take (V1) so playback continues uninterrupted during retake
+        // and the user can A/B compare V1 vs V2 afterward.
+        if prev.audio_rel_path.as_deref().is_some_and(|p| !p.is_empty()) {
+            next.prev_audio_rel_path = prev.audio_rel_path.clone();
+            next.prev_duration_ms = prev.duration_ms;
+            next.prev_events = prev.events.clone();
+            next.prev_engine_used = prev.engine_used;
+        } else {
+            next.prev_audio_rel_path = prev.prev_audio_rel_path.clone();
+            next.prev_duration_ms = prev.prev_duration_ms;
+            next.prev_events = prev.prev_events.clone();
+            next.prev_engine_used = prev.prev_engine_used;
+        }
+        next.retake_note = prev.retake_note.clone();
         episode.scenes[scene_index as usize] = next;
         episode.status = TheatreStatus::Rendering;
         episode.error_message = None;
+        episode.updated_at = now_ms();
+        self.theatre_save_episode(book_id, episode.clone())?;
+        Ok(episode)
+    }
+
+    /// Swaps the active rendered take with the preserved previous take for A/B comparison.
+    pub fn theatre_swap_scene_take(
+        &self,
+        book_id: String,
+        section: u32,
+        scene_index: u32,
+    ) -> Result<TheatreEpisode> {
+        let mut episode = self
+            .theatre_episode(book_id.clone(), section)?
+            .ok_or_else(|| CoreError::Invalid {
+                detail: "尚未生成本章声剧分镜".into(),
+            })?;
+        let scene = episode
+            .scenes
+            .get_mut(scene_index as usize)
+            .ok_or_else(|| CoreError::Invalid {
+                detail: "找不到指定场次".into(),
+            })?;
+        if scene.prev_audio_rel_path.as_deref().is_none_or(|p| p.is_empty()) {
+            return Ok(episode);
+        }
+        std::mem::swap(&mut scene.audio_rel_path, &mut scene.prev_audio_rel_path);
+        std::mem::swap(&mut scene.duration_ms, &mut scene.prev_duration_ms);
+        std::mem::swap(&mut scene.events, &mut scene.prev_events);
+        std::mem::swap(&mut scene.engine_used, &mut scene.prev_engine_used);
+        episode.total_duration_ms = episode.scenes.iter().map(|s| s.duration_ms).sum();
+        episode.updated_at = now_ms();
+        self.theatre_save_episode(book_id, episode.clone())?;
+        Ok(episode)
+    }
+
+    /// Commits the currently active take and cleans up the preserved backup audio file on disk.
+    pub fn theatre_keep_scene_take(
+        &self,
+        book_id: String,
+        section: u32,
+        scene_index: u32,
+    ) -> Result<TheatreEpisode> {
+        let dir = self.book_dir(&book_id)?;
+        let mut episode = self
+            .theatre_episode(book_id.clone(), section)?
+            .ok_or_else(|| CoreError::Invalid {
+                detail: "尚未生成本章声剧分镜".into(),
+            })?;
+        let scene = episode
+            .scenes
+            .get_mut(scene_index as usize)
+            .ok_or_else(|| CoreError::Invalid {
+                detail: "找不到指定场次".into(),
+            })?;
+        if let Some(old_rel) = scene.prev_audio_rel_path.take()
+            && scene.audio_rel_path.as_deref() != Some(old_rel.as_str())
+        {
+            let old_path = dir.join("theatre").join(format!("sec_{section}")).join(&old_rel);
+            let _ = std::fs::remove_file(old_path);
+        }
+        scene.prev_duration_ms = 0;
+        scene.prev_events.clear();
+        scene.prev_engine_used = None;
+        scene.retake_note = None;
         episode.updated_at = now_ms();
         self.theatre_save_episode(book_id, episode.clone())?;
         Ok(episode)
@@ -417,7 +496,7 @@ impl YuyueCore {
         let episode = self
             .theatre_episode(book_id, section)?
             .ok_or_else(|| CoreError::Invalid {
-                detail: "尚未生成本章有声剧分镜".into(),
+                detail: "尚未生成本章声剧分镜".into(),
             })?;
         let scene = episode
             .scenes
@@ -452,7 +531,7 @@ impl YuyueCore {
         let mut episode = self
             .theatre_episode(book_id.clone(), section)?
             .ok_or_else(|| CoreError::Invalid {
-                detail: "尚未生成本章有声剧分镜".into(),
+                detail: "尚未生成本章声剧分镜".into(),
             })?;
         let scene = episode
             .scenes
@@ -495,7 +574,7 @@ impl YuyueCore {
         let episode = self
             .theatre_episode(book_id.clone(), section)?
             .ok_or_else(|| CoreError::Invalid {
-                detail: "尚未生成本章有声剧".into(),
+                detail: "尚未生成本章声剧".into(),
             })?;
         let detail = self.book(book_id.clone())?;
         let dir = self.book_dir(&book_id)?;
@@ -575,7 +654,7 @@ impl YuyueCore {
             Some(detail.summary.authors.join(" / "))
         };
         let meta = Meta {
-            title: Some(format!("{}（有声剧）", detail.summary.title)),
+            title: Some(format!("{}（声剧）", detail.summary.title)),
             author,
             cover,
         };
@@ -712,6 +791,30 @@ mod tests {
             .unwrap();
         assert_eq!(retaken.status, TheatreStatus::Rendering);
         assert!(retaken.scenes[0].audio_rel_path.is_none());
+        assert_eq!(retaken.scenes[0].prev_audio_rel_path.as_deref(), Some("scene_0.wav"));
+
+        // Record V2, swap V1/V2 for A/B compare, then commit active take.
+        let v2_ready = core
+            .theatre_record_scene_audio(
+                book.id.clone(),
+                sec,
+                0,
+                "scene_0_v2.wav".into(),
+                900,
+                vec![],
+                TheatreEngine::L2Sequential,
+            )
+            .unwrap();
+        assert_eq!(v2_ready.scenes[0].audio_rel_path.as_deref(), Some("scene_0_v2.wav"));
+        assert_eq!(v2_ready.scenes[0].prev_audio_rel_path.as_deref(), Some("scene_0.wav"));
+
+        let swapped = core.theatre_swap_scene_take(book.id.clone(), sec, 0).unwrap();
+        assert_eq!(swapped.scenes[0].audio_rel_path.as_deref(), Some("scene_0.wav"));
+        assert_eq!(swapped.scenes[0].prev_audio_rel_path.as_deref(), Some("scene_0_v2.wav"));
+
+        let kept = core.theatre_keep_scene_take(book.id.clone(), sec, 0).unwrap();
+        assert_eq!(kept.scenes[0].audio_rel_path.as_deref(), Some("scene_0.wav"));
+        assert!(kept.scenes[0].prev_audio_rel_path.is_none());
 
         // Speaker & cue in-place edits + voice resolution + episode listing.
         let edited_sp = core

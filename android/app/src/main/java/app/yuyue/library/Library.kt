@@ -60,6 +60,11 @@ class Library(private val context: Context) {
         private set
     /** The book open over the tabs; opening one puts it here. */
     var presented by mutableStateOf<String?>(null)
+    /** Book currently open directly in the 声剧 (Theatre) player from the Audiobook shelf. */
+    var presentedTheatreBookId by mutableStateOf<String?>(null)
+    /** Ready Theatre (声剧) episode counts per book, refreshed on reload and TheatreWorker updates. */
+    var theatreReadyCounts by mutableStateOf<Map<String, Int>>(emptyMap())
+        private set
     /** The book being read aloud, in whichever screen. */
     var listening by mutableStateOf<String?>(null)
     /** A book still being read aloud after its pages were closed (a ReaderModel): the 播放条
@@ -174,6 +179,9 @@ class Library(private val context: Context) {
         app.yuyue.speech.PokkaModel.init(context, dataDir)
         app.yuyue.speech.MiliModel.init(dataDir)
         reload()
+        scope.launch {
+            app.yuyue.speech.TheatreWorker.updated.collect { refreshTheatreCounts() }
+        }
         // Deleted books can be put back for 30 days; after that their files go off the critical startup path.
         scope.launch(Dispatchers.IO) {
             delay(3000)
@@ -193,6 +201,7 @@ class Library(private val context: Context) {
         try {
             books = core.books()
             collections = core.collections()
+            refreshTheatreCounts()
             app.yuyue.reader.Papers.load(core)
             _podcastHub?.reload(eagerTranscript = false)
             app.yuyue.caption.CaptionManager.syncCatalog(books, collections)
@@ -213,12 +222,49 @@ class Library(private val context: Context) {
             withContext(Dispatchers.Main) {
                 books = nextBooks
                 collections = nextCollections
+                refreshTheatreCounts()
                 _podcastHub?.reload(eagerTranscript = false)
                 app.yuyue.caption.CaptionManager.syncCatalog(books, collections)
             }
         } catch (e: Exception) {
             withContext(Dispatchers.Main) { alert = message(e) }
         }
+    }
+
+    fun refreshTheatreCounts() {
+        val currentBooks = books
+        scope.launch {
+            val counts = withContext(Dispatchers.IO) {
+                val out = HashMap<String, Int>()
+                for (b in currentBooks) {
+                    val eps = runCatching { core.theatreListEpisodes(b.id) }.getOrDefault(emptyList())
+                    val ready = eps.count { it.status == uniffi.yuyue_core.TheatreStatus.READY }
+                    if (ready > 0) out[b.id] = ready
+                }
+                out
+            }
+            if (theatreReadyCounts != counts) theatreReadyCounts = counts
+        }
+    }
+
+    fun theatreReadyCount(book: BookSummary): Int = theatreReadyCounts[book.id] ?: 0
+
+    fun theatreBusyProgress(book: BookSummary): Float? = app.yuyue.speech.TheatreWorker.busyProgress(book.id)
+
+    fun hasTheatre(book: BookSummary): Boolean =
+        theatreReadyCount(book) > 0 || theatreBusyProgress(book) != null
+
+    /** 有声: an 有声书 of its own, a narrator's recording, or generated/generating 声剧. */
+    fun hasAudio(book: BookSummary): Boolean =
+        book.format == BookFormat.AUDIO || recordings.audioFor(book.id) != null || hasTheatre(book)
+
+    fun shelfNote(book: BookSummary): String {
+        if (book.available && book.format != BookFormat.AUDIO) {
+            if (theatreBusyProgress(book) != null) return t("声剧 · 生成中")
+            val ready = theatreReadyCount(book)
+            if (ready > 0) return t("声剧 · 已生成 %lld 章", ready.toLong())
+        }
+        return book.shelfNote
     }
 
     // MARK: Opening

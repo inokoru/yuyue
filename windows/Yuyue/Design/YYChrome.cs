@@ -93,7 +93,7 @@ public static class YYChrome
     }
 
     /// <summary>
-    /// Native Windows 11 Fluent 2 segmented bar (6px outer track + 4px crisp elevated active thumb).
+    /// Native Windows 11 Fluent 2 segmented bar (soft recessed track without hard double borders + crisp elevated active thumb).
     /// Set <paramref name="stretch"/> to <c>true</c> for full-width equal-column tracks; otherwise hugs items cleanly on the left.
     /// </summary>
     public static Border MakeSegmentedBar(
@@ -102,13 +102,16 @@ public static class YYChrome
         Action<string> onSelect,
         bool dark,
         double fontSize = 12,
-        double height = 28,
+        double height = 32,
         bool stretch = false)
     {
         var palette = ThemeHelper.Palette(dark);
-        double innerH = Math.Max(22, height - 4);
-        Color activeBorderColor = dark ? Color.FromArgb(26, 255, 255, 255) : Color.FromArgb(20, 42, 43, 46);
-        Color inactiveHoverColor = dark ? Color.FromArgb(18, 255, 255, 255) : Color.FromArgb(12, 42, 43, 46);
+        double pad = height <= 26 ? 2 : 3;
+        double outerRadius = height <= 26 ? 6 : 8;
+        double innerRadius = height <= 26 ? 4 : 6;
+        double innerH = Math.Max(20, height - pad * 2);
+        Color activeBorderColor = dark ? Color.FromArgb(22, 255, 255, 255) : Color.FromArgb(14, 42, 43, 46);
+        Color inactiveHoverColor = dark ? Color.FromArgb(18, 255, 255, 255) : Color.FromArgb(10, 42, 43, 46);
         var entries = new List<(string Id, Action<bool> SetActive)>(items.Count);
         string currentActive = activeId;
 
@@ -140,8 +143,8 @@ public static class YYChrome
                 Height = innerH,
                 MinHeight = innerH,
                 HorizontalAlignment = stretch ? HorizontalAlignment.Stretch : HorizontalAlignment.Left,
-                Padding = new Thickness(stretch ? 8 : 12, 0, stretch ? 8 : 12, 0),
-                CornerRadius = new CornerRadius(4),
+                Padding = new Thickness(stretch ? 10 : 14, 0, stretch ? 10 : 14, 0),
+                CornerRadius = new CornerRadius(innerRadius),
                 BorderThickness = new Thickness(active ? 1 : 0),
                 BorderBrush = active ? ThemeHelper.Brush(activeBorderColor) : null,
                 Background = bgBrush,
@@ -186,11 +189,10 @@ public static class YYChrome
         {
             Height = height,
             HorizontalAlignment = stretch ? HorizontalAlignment.Stretch : HorizontalAlignment.Left,
-            CornerRadius = new CornerRadius(6),
+            CornerRadius = new CornerRadius(outerRadius),
             Background = ThemeHelper.Brush(palette.Inset),
-            BorderBrush = ThemeHelper.Brush(palette.Line),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(1),
+            BorderThickness = new Thickness(0),
+            Padding = new Thickness(pad),
             VerticalAlignment = VerticalAlignment.Center,
             Child = container,
         };

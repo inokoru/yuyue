@@ -83,6 +83,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
     private bool _rightPaneOpen;
     private string _rightPaneTab = "notes"; // notes | companion | cast
     private double _rightPaneWidth = CompanionDeckGeometry.DefaultSidebarWidth;
+    private CastRightPaneBuilder? _castPaneBuilder;
     private readonly HashSet<string> _expandedNoteIds = new();
 
     [StructLayout(LayoutKind.Sequential)]
@@ -1256,10 +1257,13 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         e.Handled = true;
     }
 
-    private double EffectiveRightPaneWidth() =>
-        WorkspaceGrid.ActualWidth > 1
-            ? CompanionDeckGeometry.ClampSidebarWidth(_rightPaneWidth, WorkspaceGrid.ActualWidth)
-            : Math.Clamp(_rightPaneWidth, CompanionDeckGeometry.MinSidebarWidth, CompanionDeckGeometry.MaxSidebarWidth);
+    private double EffectiveRightPaneWidth()
+    {
+        double desired = _rightPaneTab == "cast" ? Math.Max(420.0, _rightPaneWidth) : _rightPaneWidth;
+        return WorkspaceGrid.ActualWidth > 1
+            ? CompanionDeckGeometry.ClampSidebarWidth(desired, WorkspaceGrid.ActualWidth)
+            : Math.Clamp(desired, CompanionDeckGeometry.MinSidebarWidth, CompanionDeckGeometry.MaxSidebarWidth);
+    }
 
     private void WorkspaceGrid_SizeChanged(object sender, SizeChangedEventArgs e)
     {
@@ -1502,14 +1506,29 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
             _dramaModeOn = false;
             _audio.InvalidateRolesAndSpeakers();
             _ = ApplySectionBubblesAsync();
+            UpdateTtsBarVisuals();
+            UpdateFloatingBarContent();
+            if (_rightPaneOpen && _rightPaneTab == "cast")
+                RenderRightPane();
         });
     }
 
-    public void OpenRightPane(string tab)
+    public void OpenRightPane(string tab, string? initialCastCharId = null)
     {
         _rightPaneTab = tab;
         _rightPaneOpen = true;
         if (tab == "companion") RefreshCompanionCoverageSummary();
+        if (tab == "cast")
+        {
+            EnsureCastPaneBuilder().SelectCharacter(initialCastCharId);
+            try
+            {
+                var cfg = _library.Core.CastConfig(_bookId);
+                if (cfg.Mode == CastMode.Troupe)
+                    CastScriptWorker.EnsureAttributed(_library, _bookId, _currentSection, prefetchNext: true, userInitiated: true);
+            }
+            catch { }
+        }
         ApplyDockedPanesLayout(refreshLeft: false, refreshRight: true);
     }
 
@@ -1518,7 +1537,7 @@ public sealed partial class ReaderPaneView : UserControl, IDisposable
         if (!string.IsNullOrWhiteSpace(panel))
         {
             if (panel is "toc" or "bookmarks" or "search") OpenLeftPane(panel);
-            else if (panel is "notes" or "companion") OpenRightPane(panel);
+            else if (panel is "notes" or "companion" or "cast") OpenRightPane(panel);
 #if DEBUG
             else if (panel == "companion-demo")
             {

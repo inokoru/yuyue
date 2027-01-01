@@ -1115,6 +1115,57 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
                     return@launch
                 }
                 lastBufferMode = bufferModeForVoice(voice)
+                // Multi-voice cast mode (DualVoice / Troupe) renders per-character voices + acting DSP.
+                if (!isCustomScript && lib != null) {
+                    val castRendered = try {
+                        CastScriptWorker.renderSentence(
+                            core = core,
+                            dataDir = lib.dataDir,
+                            bookId = detail.summary.id,
+                            section = s.section,
+                            sentence = s.sentence,
+                            language = language,
+                            defaultNarratorId = voice.id,
+                        )
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        if (renderToken != token) return@launch
+                        failed(playbackErrorMessage(e), voiceId = voice.id)
+                        return@launch
+                    }
+                    if (castRendered != null) {
+                        if (renderToken != token) return@launch
+                        if (!stepMode) {
+                            CastScriptWorker.prefetchAhead(
+                                core = core,
+                                dataDir = lib.dataDir,
+                                bookId = detail.summary.id,
+                                section = s.section,
+                                fromSentence = s.sentence,
+                                language = language,
+                                defaultNarratorId = voice.id,
+                            )
+                        }
+                        if (!castRendered.roleName.isNullOrEmpty()) {
+                            speakerNames[s] = castRendered.roleName
+                        } else {
+                            speakerNames.remove(s)
+                        }
+                        nextToRender = after(s)
+                        if (castRendered.speech != null) {
+                            if (!ttsTrackedForSession) {
+                                ttsTrackedForSession = true
+                                app.yuyue.analytics.AirTraffic.trackTtsStarted(
+                                    app.yuyue.analytics.AirTraffic.ttsEngineForVoice(voice),
+                                    "reader",
+                                )
+                            }
+                            schedule(Line(s, castRendered.speech.trimmingExcessTrailingSilence()))
+                        }
+                        continue
+                    }
+                }
                 if (!stepMode && voice is CloudVoice) fetchAhead(voice, s, language)
                 val speech = try {
                     voice.render(text(s), language)

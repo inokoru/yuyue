@@ -1,10 +1,9 @@
-#if os(macOS)
 @preconcurrency import AVFoundation
 import Foundation
 import MediaPlayer
 import YuyueCore
 
-/// Stage A (macOS) Audio-Drama ("有声剧") production worker, playback coordinator, and M4B exporter.
+/// Audio-Drama ("声剧") production worker, playback coordinator, and M4B exporter (shared across macOS & iOS).
 ///
 /// - Calls Book Companion LLM with Core's 6-rule Sound Director prompt (`theatre_script_prompt`)
 /// - Compiles each scene for the selected engine (`Gemini38Multi` / `ElevenDialogue` / `FishDrama3`
@@ -86,8 +85,17 @@ import YuyueCore
         CloudVoice.Provider.gemini.key ?? CloudVoice.Provider.gemini.companionSharedKey
     }
 
+    #if DEBUG
+    static var isDemoMode: Bool {
+        UserDefaults.standard.bool(forKey: "debugCastTheatreDemo")
+    }
+    #endif
+
     static func isEngineConfigured(_ engine: TheatreEngine) -> Bool {
-        switch engine {
+        #if DEBUG
+        if isDemoMode { return engine != .qwenAudioNext }
+        #endif
+        return switch engine {
         case .seedAudio15: seedAudioKey != nil
         case .gemini38Multi: geminiTheatreKey != nil
         case .elevenDialogue: CloudVoice.Provider.elevenlabs.isSetUp
@@ -123,21 +131,21 @@ import YuyueCore
         }
     }
 
-    /// Short live status for background indicators (e.g. reader `⋯` menu row).
+    /// Short live status for background indicators (e.g. reader listen card / `⋯` menu row).
     func backgroundStatusText(bookID: String, section: UInt32) -> String? {
         if let batch = batchByBook[bookID] {
-            return String(localized: "有声剧 \(batch.doneChapters + 1)/\(batch.totalChapters) 章")
+            return String(localized: "声剧 \(batch.doneChapters + 1)/\(batch.totalChapters) 章")
         }
         switch jobState(bookID: bookID, section: section) {
         case .scripting(let part, let total):
             if total > 1 {
-                return String(localized: "有声剧分镜 \(part)/\(total)")
+                return String(localized: "声剧分镜 \(part)/\(total)")
             }
-            return String(localized: "有声剧分镜中")
+            return String(localized: "声剧分镜中")
         case .rendering(let done, let total, _):
-            return String(localized: "有声剧 \(done + 1)/\(total) 场")
+            return String(localized: "声剧 \(done + 1)/\(total) 段")
         case .retaking(let idx):
-            return String(localized: "重演第 \(idx + 1) 场")
+            return String(localized: "重做第 \(idx + 1) 段")
         case .idle, .failed:
             return nil
         }
@@ -180,6 +188,9 @@ import YuyueCore
 
     /// Selects the highest-capability configured backend automatically (Seed Audio 1.5 -> Gemini -> ElevenLabs -> Fish Drama 3 -> L2).
     static func recommendedEngine() -> TheatreEngine {
+        #if DEBUG
+        if isDemoMode { return .seedAudio15 }
+        #endif
         if seedAudioKey != nil { return .seedAudio15 }
         if geminiTheatreKey != nil { return .gemini38Multi }
         if CloudVoice.Provider.elevenlabs.isSetUp { return .elevenDialogue }
@@ -209,6 +220,30 @@ import YuyueCore
         directorNote: String?
     ) {
         let key = Self.episodeKey(bookID: bookID, section: section)
+        #if DEBUG
+        if Self.isDemoMode {
+            let engine = preferredEngine ?? Self.recommendedEngine()
+            batchTasks[bookID]?.cancel()
+            batchTasks[bookID] = nil
+            batchByBook[bookID] = nil
+            tasks[key]?.cancel()
+            fallbackNotices.removeValue(forKey: key)
+            jobStates[key] = .scripting(part: 1, totalParts: 1)
+            NotificationCenter.default.post(name: Self.updated, object: key)
+            tasks[key] = Task { [weak self] in
+                guard let self else { return }
+                defer {
+                    self.tasks[key] = nil
+                    NotificationCenter.default.post(name: Self.updated, object: key)
+                }
+                await self.runDemoChapterPipeline(
+                    core: core, dataDir: dataDir, bookID: bookID,
+                    section: section, engine: engine, directorNote: directorNote
+                )
+            }
+            return
+        }
+        #endif
         guard let llm = CastScriptWorker.llmConfig else {
             jobStates[key] = .failed(String(localized: "尚未配置大模型，请在「设置 · 书伴」中添加服务商"))
             return
@@ -271,6 +306,41 @@ import YuyueCore
             )
             return
         }
+
+        #if DEBUG
+        if Self.isDemoMode {
+            let engine = preferredEngine ?? Self.recommendedEngine()
+            batchTasks[bookID]?.cancel()
+            for sec in unique {
+                tasks[Self.episodeKey(bookID: bookID, section: sec)]?.cancel()
+                tasks[Self.episodeKey(bookID: bookID, section: sec)] = nil
+            }
+            batchByBook[bookID] = BatchProgress(doneChapters: 0, totalChapters: unique.count, activeSection: first)
+            NotificationCenter.default.post(name: Self.updated, object: bookID)
+            batchTasks[bookID] = Task { [weak self] in
+                guard let self else { return }
+                defer {
+                    self.batchTasks[bookID] = nil
+                    self.batchByBook[bookID] = nil
+                    NotificationCenter.default.post(name: Self.updated, object: bookID)
+                }
+                for (idx, sec) in unique.enumerated() {
+                    if Task.isCancelled { break }
+                    self.batchByBook[bookID] = BatchProgress(doneChapters: idx, totalChapters: unique.count, activeSection: sec)
+                    let key = Self.episodeKey(bookID: bookID, section: sec)
+                    self.fallbackNotices.removeValue(forKey: key)
+                    self.jobStates[key] = .scripting(part: 1, totalParts: 1)
+                    NotificationCenter.default.post(name: Self.updated, object: key)
+                    let ok = await self.runDemoChapterPipeline(
+                        core: core, dataDir: dataDir, bookID: bookID,
+                        section: sec, engine: engine, directorNote: directorNote
+                    )
+                    if !ok { break }
+                }
+            }
+            return
+        }
+        #endif
 
         guard let llm = CastScriptWorker.llmConfig else {
             jobStates[Self.episodeKey(bookID: bookID, section: first)] = .failed(String(localized: "尚未配置大模型，请在「设置 · 书伴」中添加服务商"))
@@ -651,6 +721,26 @@ import YuyueCore
         userNote: String
     ) {
         let key = Self.episodeKey(bookID: bookID, section: section)
+        #if DEBUG
+        if Self.isDemoMode {
+            tasks[key]?.cancel()
+            fallbackNotices.removeValue(forKey: key)
+            jobStates[key] = .retaking(sceneIndex: sceneIndex)
+            NotificationCenter.default.post(name: Self.updated, object: key)
+            tasks[key] = Task { [weak self] in
+                guard let self else { return }
+                defer {
+                    self.tasks[key] = nil
+                    NotificationCenter.default.post(name: Self.updated, object: key)
+                }
+                await self.runDemoRetake(
+                    core: core, dataDir: dataDir, bookID: bookID,
+                    section: section, sceneIndex: sceneIndex, userNote: userNote
+                )
+            }
+            return
+        }
+        #endif
         guard let llm = CastScriptWorker.llmConfig else {
             jobStates[key] = .failed(String(localized: "尚未配置大模型，请在「设置 · 书伴」中添加服务商"))
             return
@@ -749,6 +839,31 @@ import YuyueCore
         NotificationCenter.default.post(name: Self.updated, object: Self.episodeKey(bookID: bookID, section: section))
     }
 
+    func swapSceneTake(core: YuyueCore, dataDir: URL, bookID: String, section: UInt32, sceneIndex: UInt32) -> TheatreEpisode? {
+        guard let updated = try? core.theatreSwapSceneTake(bookId: bookID, section: section, sceneIndex: sceneIndex) else {
+            return nil
+        }
+        if playingBookID == bookID && playingSection == section {
+            playbackEpisode = updated
+            if playingSceneIndex == sceneIndex, isPlaying {
+                play(episode: updated, dataDir: dataDir, sceneIndex: sceneIndex)
+            }
+        }
+        NotificationCenter.default.post(name: Self.updated, object: Self.episodeKey(bookID: bookID, section: section))
+        return updated
+    }
+
+    func keepSceneTake(core: YuyueCore, bookID: String, section: UInt32, sceneIndex: UInt32) -> TheatreEpisode? {
+        guard let updated = try? core.theatreKeepSceneTake(bookId: bookID, section: section, sceneIndex: sceneIndex) else {
+            return nil
+        }
+        if playingBookID == bookID && playingSection == section {
+            playbackEpisode = updated
+        }
+        NotificationCenter.default.post(name: Self.updated, object: Self.episodeKey(bookID: bookID, section: section))
+        return updated
+    }
+
     // MARK: - Scene Rendering (L3 native with automatic L2Sequential fallback)
 
     private func renderAndStoreScene(
@@ -775,7 +890,9 @@ import YuyueCore
             .appending(path: "theatre")
             .appending(path: "sec_\(section)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let relPath = "scene_\(sceneIndex).wav"
+        let prevRel = (try? core.theatreEpisode(bookId: bookID, section: section))?
+            .scenes.first(where: { $0.sceneIndex == sceneIndex })?.prevAudioRelPath
+        let relPath = prevRel == "scene_\(sceneIndex).wav" ? "scene_\(sceneIndex)_v2.wav" : "scene_\(sceneIndex).wav"
         let outURL = dir.appending(path: relPath)
 
         // Channel 1: Native L3 single-pass render when configured & supported.
@@ -1109,9 +1226,15 @@ import YuyueCore
 
     // MARK: - Playback & Live Prose Anchor Tracking
 
+    static func playableRelPath(for scene: TheatreScene) -> String? {
+        if let rel = scene.audioRelPath, !rel.isEmpty { return rel }
+        if let prev = scene.prevAudioRelPath, !prev.isEmpty { return prev }
+        return nil
+    }
+
     func play(episode: TheatreEpisode, dataDir: URL, sceneIndex: UInt32 = 0, bookTitle: String? = nil) {
         guard let scene = episode.scenes.first(where: { $0.sceneIndex == sceneIndex }),
-              let rel = scene.audioRelPath, !rel.isEmpty else { return }
+              let rel = Self.playableRelPath(for: scene) else { return }
         let url = Self.sceneAudioURL(dataDir: dataDir, bookID: episode.bookId, section: episode.section, relPath: rel)
         guard FileManager.default.fileExists(atPath: url.path) else { return }
 
@@ -1162,7 +1285,7 @@ import YuyueCore
             }
             return
         }
-        let firstReady = episode.scenes.first(where: { $0.audioRelPath != nil })?.sceneIndex ?? 0
+        let firstReady = episode.scenes.first(where: { Self.playableRelPath(for: $0) != nil })?.sceneIndex ?? 0
         play(episode: episode, dataDir: dataDir, sceneIndex: firstReady, bookTitle: bookTitle)
     }
 
@@ -1288,7 +1411,7 @@ import YuyueCore
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: sceneTitle ?? ep.chapterTitle,
             MPMediaItemPropertyAlbumTitle: playingBookTitle.isEmpty ? ep.chapterTitle : "\(playingBookTitle) · \(ep.chapterTitle)",
-            MPMediaItemPropertyArtist: String(localized: "语阅有声剧"),
+            MPMediaItemPropertyArtist: String(localized: "语阅声剧"),
             MPMediaItemPropertyPlaybackDuration: duration,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: currentTime,
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? Double(playbackRate) : 0.0,
@@ -1351,7 +1474,7 @@ import YuyueCore
     ) async throws {
         guard let episode = try core.theatreEpisode(bookId: bookID, section: section),
               !episode.scenes.isEmpty else {
-            throw NSError(domain: "YuyueTheatre", code: 2, userInfo: [NSLocalizedDescriptionKey: String(localized: "尚未生成本章有声剧")])
+            throw NSError(domain: "YuyueTheatre", code: 2, userInfo: [NSLocalizedDescriptionKey: String(localized: "尚未生成本章声剧")])
         }
 
         let comp = AVMutableComposition()
@@ -1630,6 +1753,211 @@ import YuyueCore
                 startMs: start,
                 endMs: max(start + 1, end)
             )
+        }
+    }
+}
+
+#if DEBUG
+extension TheatreWorker {
+    /// Generates a gentle, valid mono 24 kHz 16-bit PCM WAV file so UI preview playback works offline with zero keys.
+    nonisolated static func writeDemoWav(to url: URL, durationSec: Double, baseFreq: Double) throws -> UInt32 {
+        let rate = 24_000
+        let count = max(rate, Int(Double(rate) * durationSec))
+        let dataBytes = count * 2
+        var wav = Data(capacity: 44 + dataBytes)
+        func appendLE<T: FixedWidthInteger>(_ v: T) {
+            var le = v.littleEndian
+            withUnsafeBytes(of: &le) { wav.append(contentsOf: $0) }
+        }
+        wav.append(contentsOf: "RIFF".utf8)
+        appendLE(UInt32(36 + dataBytes))
+        wav.append(contentsOf: "WAVE".utf8)
+        wav.append(contentsOf: "fmt ".utf8)
+        appendLE(UInt32(16))
+        appendLE(UInt16(1))
+        appendLE(UInt16(1))
+        appendLE(UInt32(rate))
+        appendLE(UInt32(rate * 2))
+        appendLE(UInt16(2))
+        appendLE(UInt16(16))
+        wav.append(contentsOf: "data".utf8)
+        appendLE(UInt32(dataBytes))
+        for i in 0 ..< count {
+            let t = Double(i) / Double(rate)
+            let env = exp(-t * 1.4) * 0.06
+            let s = (sin(2.0 * .pi * baseFreq * t) + 0.5 * sin(2.0 * .pi * (baseFreq * 1.5) * t)) * env
+            let sample = Int16(max(-32767, min(32767, Int(s * 32767.0))))
+            appendLE(sample)
+        }
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try wav.write(to: url, options: .atomic)
+        return UInt32((count * 1000) / rate)
+    }
+
+    @discardableResult
+    private func runDemoChapterPipeline(
+        core: YuyueCore,
+        dataDir: URL,
+        bookID: String,
+        section: UInt32,
+        engine: TheatreEngine,
+        directorNote: String?
+    ) async -> Bool {
+        let key = Self.episodeKey(bookID: bookID, section: section)
+        let detail = try? core.book(id: bookID)
+        let sents = (try? core.sentences(bookId: bookID, section: section)) ?? []
+        let chars = (try? core.castCharacters(bookId: bookID, uptoSection: section)) ?? []
+        let chTitle = detail?.sections[safe: Int(section)]?.title
+            ?? detail?.toc.first(where: { $0.section == section })?.title
+            ?? "第 \(section + 1) 章"
+        do {
+            try await Task.sleep(for: .milliseconds(750))
+            try Task.checkCancellation()
+
+            let sceneCount = min(4, max(2, sents.count / 3))
+            let perScene = max(1, (sents.count + sceneCount - 1) / sceneCount)
+            let keepBgm = !(directorNote?.contains("不要背景配乐") ?? false)
+            let speakers: [TheatreSpeaker] = [
+                TheatreSpeaker(id: "narrator", charId: nil, name: "旁白", gender: .m, age: .middle, voicePersona: "温润平实", voiceId: nil, voiceCardId: nil)
+            ] + chars.prefix(4).enumerated().map { idx, ch in
+                TheatreSpeaker(id: "s\(idx + 1)", charId: ch.id, name: ch.name, gender: ch.gender, age: ch.age, voicePersona: ch.voicePersona, voiceId: ch.voiceOverride, voiceCardId: nil)
+            }
+
+            var scenes: [TheatreScene] = []
+            for idx in 0 ..< sceneCount {
+                let lo = min(sents.count, idx * perScene)
+                let hi = min(sents.count, lo + perScene)
+                let slice = lo < hi ? Array(sents[lo ..< hi]) : [chTitle]
+                var events: [TheatreEvent] = []
+                for (ei, raw) in slice.enumerated() {
+                    let isQuote = raw.contains("“") || raw.contains("「")
+                    let sp = isQuote && speakers.count > 1 ? speakers[1 + (ei % (speakers.count - 1))] : speakers[0]
+                    events.append(TheatreEvent(
+                        eventIndex: UInt32(ei),
+                        kind: isQuote ? .dialogue : .narration,
+                        speakerId: sp.id,
+                        text: raw,
+                        direction: isQuote ? (ei % 2 == 0 ? "轻声试探" : "带笑回应") : "",
+                        mood: isQuote ? (ei % 2 == 0 ? .warm : .happy) : .neutral,
+                        sourceSentence: UInt32(lo + ei),
+                        durationHintMs: 2800,
+                        startMs: UInt32(ei * 2600),
+                        endMs: UInt32((ei + 1) * 2600)
+                    ))
+                }
+                let sTitle = "第 \(idx + 1) 幕 · \(slice.first.map { String($0.prefix(8)) } ?? chTitle)"
+                scenes.append(TheatreScene(
+                    sceneIndex: UInt32(idx),
+                    title: sTitle,
+                    firstSentence: UInt32(lo),
+                    lastSentence: UInt32(max(lo, hi - 1)),
+                    acousticSpace: "木构厅堂 · 柔和近场",
+                    ambienceCue: "微风拂过檐角与轻缓衣袂声",
+                    bgmCue: keepBgm ? "古筝轻弦（克制铺底）" : nil,
+                    speakers: speakers,
+                    events: events,
+                    estimatedSecs: UInt32(max(8, events.count * 3)),
+                    durationMs: 0,
+                    audioRelPath: nil,
+                    stemsRelDir: nil,
+                    engineUsed: nil,
+                    prevAudioRelPath: nil,
+                    prevDurationMs: 0,
+                    prevEvents: [],
+                    prevEngineUsed: nil,
+                    retakeNote: nil
+                ))
+            }
+
+            var episode = TheatreEpisode(
+                bookId: bookID,
+                section: section,
+                chapterTitle: chTitle,
+                status: .rendering,
+                engine: engine,
+                errorMessage: nil,
+                scenes: scenes,
+                totalDurationMs: 0,
+                updatedAt: Int64(Date().timeIntervalSince1970)
+            )
+            try core.theatreSaveEpisode(bookId: bookID, episode: episode)
+            NotificationCenter.default.post(name: Self.updated, object: key)
+
+            for idx in 0 ..< episode.scenes.count {
+                try Task.checkCancellation()
+                jobStates[key] = .rendering(done: idx, total: episode.scenes.count, sceneTitle: episode.scenes[idx].title)
+                NotificationCenter.default.post(name: Self.updated, object: key)
+                try await Task.sleep(for: .milliseconds(1150))
+                try Task.checkCancellation()
+
+                let rel = "scene_\(idx).wav"
+                let url = Self.sceneAudioURL(dataDir: dataDir, bookID: bookID, section: section, relPath: rel)
+                let dur = try Self.writeDemoWav(to: url, durationSec: Double(max(6, episode.scenes[idx].events.count * 3)), baseFreq: 261.6 + Double(idx) * 33.0)
+                let evCount = max(1, episode.scenes[idx].events.count)
+                let step = dur / UInt32(evCount)
+                for ei in episode.scenes[idx].events.indices {
+                    episode.scenes[idx].events[ei].startMs = UInt32(ei) * step
+                    episode.scenes[idx].events[ei].endMs = min(dur, UInt32(ei + 1) * step)
+                }
+                episode.scenes[idx].durationMs = dur
+                episode.scenes[idx].audioRelPath = rel
+                episode.scenes[idx].engineUsed = engine
+                episode.totalDurationMs = episode.scenes.reduce(0) { $0 + $1.durationMs }
+                episode.updatedAt = Int64(Date().timeIntervalSince1970)
+                if idx == episode.scenes.count - 1 { episode.status = .ready }
+                try core.theatreSaveEpisode(bookId: bookID, episode: episode)
+                NotificationCenter.default.post(name: Self.updated, object: key)
+            }
+            jobStates[key] = .idle
+            if playingBookID == bookID && playingSection == section {
+                playbackEpisode = episode
+            }
+            return true
+        } catch {
+            jobStates[key] = .idle
+            return false
+        }
+    }
+
+    private func runDemoRetake(
+        core: YuyueCore,
+        dataDir: URL,
+        bookID: String,
+        section: UInt32,
+        sceneIndex: UInt32,
+        userNote: String
+    ) async {
+        let key = Self.episodeKey(bookID: bookID, section: section)
+        do {
+            try await Task.sleep(for: .milliseconds(2100))
+            try Task.checkCancellation()
+            guard var ep = try core.theatreEpisode(bookId: bookID, section: section),
+                  let idx = ep.scenes.firstIndex(where: { $0.sceneIndex == sceneIndex }) else {
+                jobStates[key] = .idle
+                return
+            }
+            let sc = ep.scenes[idx]
+            if sc.prevAudioRelPath == nil, let oldRel = sc.audioRelPath {
+                ep.scenes[idx].prevAudioRelPath = oldRel
+                ep.scenes[idx].prevDurationMs = sc.durationMs
+                ep.scenes[idx].prevEvents = sc.events
+                ep.scenes[idx].prevEngineUsed = sc.engineUsed ?? ep.engine
+            }
+            let v2Rel = "scene_\(sceneIndex)_v2.wav"
+            let url = Self.sceneAudioURL(dataDir: dataDir, bookID: bookID, section: section, relPath: v2Rel)
+            let dur = try Self.writeDemoWav(to: url, durationSec: max(6.0, Double(sc.durationMs) / 1000.0), baseFreq: 329.6)
+            ep.scenes[idx].audioRelPath = v2Rel
+            ep.scenes[idx].durationMs = dur
+            ep.scenes[idx].retakeNote = userNote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "第 2 版微调演示" : userNote
+            if userNote.contains("不要背景配乐") { ep.scenes[idx].bgmCue = nil }
+            ep.updatedAt = Int64(Date().timeIntervalSince1970)
+            try core.theatreSaveEpisode(bookId: bookID, episode: ep)
+            jobStates[key] = .idle
+            if playingBookID == bookID && playingSection == section {
+                playbackEpisode = ep
+            }
+        } catch {
+            jobStates[key] = .idle
         }
     }
 }

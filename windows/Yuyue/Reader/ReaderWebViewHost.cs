@@ -610,7 +610,7 @@ public sealed class ReaderWebViewHost : IDisposable
                 };
                 const isInteractiveEdgeTarget = (target) => {
                     if (!(target instanceof Element)) return false;
-                    return !!target.closest('a, .yy-noteref, .yy-mark, .yy-gloss, button, [role="button"]');
+                    return !!target.closest('a, .yy-noteref, .yy-mark, .yy-gloss, button, [role=""button""]');
                 };
                 window.addEventListener('pointermove', (e) => {
                     if (e.pointerType === 'touch') return;
@@ -870,6 +870,13 @@ public sealed class ReaderWebViewHost : IDisposable
             avatar = b.Avatar,
             color = b.Color,
             right = b.Right,
+            utteranceKind = b.UtteranceKind switch
+            {
+                UtteranceKind.InnerThought => "inner_thought",
+                UtteranceKind.SystemAnnounce => "system_announce",
+                _ => "dialogue",
+            },
+            kindLabel = b.UtteranceKind == UtteranceKind.InnerThought ? L10n.Tr("心里想", "Thought") : null,
         });
         var json = JsonSerializer.Serialize(payload);
         return CallAsync($"window.yy && window.yy.setBubbles({json});");

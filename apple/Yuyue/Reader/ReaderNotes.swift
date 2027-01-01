@@ -570,6 +570,16 @@ extension ReaderModel {
         return String(localized: "本章 \(pct)% · 还剩 \(minutesLeft) 分钟")
     }
 
+    /// Active speaking dialogue bubble when multi-voice playback is running on a dialogue sentence.
+    var activeSpeakingBubble: BubbleLine? {
+        guard let spot = player?.spot,
+              let cfg = try? core.castConfig(bookId: bookID),
+              cfg.mode != .off,
+              let lines = try? core.sectionBubbles(bookId: bookID, section: spot.section) else { return nil }
+        let s = UInt32(spot.sentence)
+        return lines.first { $0.who != nil && s >= $0.first && s <= $0.last }
+    }
+
     /// The capsule's second line: `本章 57% · 还剩 3 分钟` (matching the chapter progress bar),
     /// or `原声 · 本章还剩 38 分钟` in the narrator's voice, timed from the recording.
     var capsuleNote: String {

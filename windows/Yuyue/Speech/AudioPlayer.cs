@@ -1762,6 +1762,79 @@ public sealed class AudioPlayer : IDisposable
     public static Task PreviewVoiceAsync(LibraryService library, string? voiceId, double rate, string sampleText) =>
         PlayPreviewToEndAsync(library, voiceId, rate, sampleText, 12000);
 
+    public static async Task<bool> PreviewVoiceWithActingAsync(
+        LibraryService library,
+        string? voiceId,
+        string? language,
+        double rate,
+        string sampleText,
+        CloudVoiceActing? acting,
+        int timeoutMs = 15000)
+    {
+        if (acting is null || acting.IsFlat)
+            return await PlayPreviewToEndAsync(library, voiceId, rate, sampleText, timeoutMs, language);
+
+        StopActivePreview();
+        var cts = new CancellationTokenSource();
+        var preview = new AudioPlayer(library, voiceId, language);
+        lock (PreviewGate)
+        {
+            ActivePreviewCts = cts;
+            ActivePreviewPlayer = preview;
+        }
+
+        try
+        {
+            try { App.CurrentApp?.ClaimAudioPlayback(preview, StopActivePreview); } catch { }
+            byte[]? wav = await preview.SynthesizeVoiceWavAsync(sampleText, voiceId, acting, cts.Token);
+            if (wav is not { Length: > 44 } || cts.IsCancellationRequested)
+                return false;
+
+            using var stream = new InMemoryRandomAccessStream();
+            await stream.WriteAsync(wav.AsBuffer()).AsTask(cts.Token);
+            stream.Seek(0);
+            var source = MediaSource.CreateFromStream(stream, "audio/wav");
+            var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            void OnEnded(MediaPlayer _, object __) => tcs.TrySetResult(true);
+            void OnFailed(MediaPlayer _, MediaPlayerFailedEventArgs __) => tcs.TrySetResult(false);
+
+            preview._player.MediaEnded += OnEnded;
+            preview._player.MediaFailed += OnFailed;
+            try
+            {
+                preview._player.PlaybackSession.PlaybackRate = Math.Clamp(rate, 0.5, 3.0);
+                preview._player.Source = source;
+                preview._player.Play();
+                using var reg = cts.Token.Register(() => tcs.TrySetResult(false));
+                var done = await Task.WhenAny(tcs.Task, Task.Delay(timeoutMs, cts.Token));
+                return done == tcs.Task && !cts.IsCancellationRequested && await tcs.Task;
+            }
+            finally
+            {
+                preview._player.MediaEnded -= OnEnded;
+                preview._player.MediaFailed -= OnFailed;
+                try { preview._player.Pause(); } catch { }
+                try { preview._player.Source = null; } catch { }
+                try { source.Dispose(); } catch { }
+            }
+        }
+        catch (OperationCanceledException) { return false; }
+        catch { return false; }
+        finally
+        {
+            lock (PreviewGate)
+            {
+                if (ReferenceEquals(ActivePreviewPlayer, preview))
+                {
+                    ActivePreviewPlayer = null;
+                    ActivePreviewCts = null;
+                }
+            }
+            try { preview.Dispose(); } catch { }
+            try { cts.Dispose(); } catch { }
+        }
+    }
+
     internal double? CurrentSpeechProgress
     {
         get
@@ -2984,12 +3057,56 @@ public sealed class AudioPlayer : IDisposable
     internal Task<byte[]?> SynthesizeVoiceWavAsync(string text, string? overrideVoiceId, CancellationToken ct) =>
         SynthesizeSingleWavBytesAsync(text, overrideVoiceId, ct, acting: null, reportErrors: false);
 
-    private Task<(bool Handled, byte[]? Wav)> TrySynthesizeCastSentenceWavAsync(int sentenceIdx, bool isLookahead, CancellationToken ct)
+    private async Task<(bool Handled, byte[]? Wav)> TrySynthesizeCastSentenceWavAsync(int sentenceIdx, bool isLookahead, CancellationToken ct)
     {
-        _ = sentenceIdx;
-        _ = isLookahead;
-        _ = ct;
-        return Task.FromResult<(bool, byte[]?)>((false, null));
+        if (_library is null || string.IsNullOrEmpty(_bookId) || _sectionIndex is not uint sec)
+            return (false, null);
+
+        string defaultNarratorId = _selectedCloudId
+            ?? _selectedPokkaId
+            ?? _selectedNeuTtsId
+            ?? _selectedKokoroId
+            ?? _selectedCardId
+            ?? _configuredVoiceSpec
+            ?? _library.Prefs.GetVoiceForLanguage(_language)
+            ?? "";
+
+        try
+        {
+            var (handled, wav, roleName) = await CastScriptWorker.RenderSentenceWavAsync(
+                this,
+                _library,
+                _bookId,
+                sec,
+                sentenceIdx,
+                _language,
+                defaultNarratorId,
+                ct);
+            if (!handled) return (false, null);
+
+            if (!string.IsNullOrEmpty(roleName))
+                _speakerNames[sentenceIdx] = roleName;
+            else
+                _speakerNames.Remove(sentenceIdx);
+
+            if (!isLookahead)
+            {
+                CastScriptWorker.PrefetchAhead(
+                    this,
+                    _library,
+                    _bookId,
+                    sec,
+                    sentenceIdx,
+                    _language,
+                    defaultNarratorId);
+            }
+            return (true, wav);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch
+        {
+            return (false, null);
+        }
     }
 
     internal static short[] ResampleMono16(short[] input, uint fromRate, uint toRate)

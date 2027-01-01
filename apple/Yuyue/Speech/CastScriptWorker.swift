@@ -17,7 +17,7 @@ import YuyueCore
 
     enum State: Equatable {
         case idle
-        case running(section: UInt32, done: Int, total: Int)
+        case running(section: UInt32, done: Int, total: Int, appliedQuotes: Int = 0, totalQuotes: Int = 0)
         case stopped(String)
     }
 
@@ -75,8 +75,12 @@ import YuyueCore
         core: YuyueCore,
         bookID: String,
         section: UInt32,
-        prefetchNext: Bool = true
+        prefetchNext: Bool = true,
+        userInitiated: Bool = false
     ) {
+        if userInitiated {
+            resetCooldown(bookID: bookID)
+        }
         guard Self.llmConfig != nil, !authBlocked else { return }
         guard tasks[bookID] == nil, !checkingBooks.contains(bookID) else { return }
         checkingBooks.insert(bookID)
@@ -92,7 +96,7 @@ import YuyueCore
                    alreadyFailed: self.failedSections.contains(Self.sectionKey(bookID: bookID, section: section)),
                    authBlocked: self.authBlocked
                ) {
-                self.attributeSection(core: core, bookID: bookID, section: section, prefetchNext: prefetchNext, userInitiated: false)
+                self.attributeSection(core: core, bookID: bookID, section: section, prefetchNext: prefetchNext, userInitiated: userInitiated)
                 return
             }
             if prefetchNext, let nextSec = check.nextSection, let nextSt = check.nextStatus,
@@ -117,7 +121,7 @@ import YuyueCore
         userInitiated: Bool = true,
         silent: Bool = false
     ) {
-        if case .running(let cur, _, _) = states[bookID], cur == section, tasks[bookID] != nil {
+        if case .running(let cur, _, _, _, _) = states[bookID], cur == section, tasks[bookID] != nil {
             return
         }
         if userInitiated {
@@ -174,16 +178,43 @@ import YuyueCore
                 states[bookID] = .running(
                     section: section,
                     done: Int(prompt.chunkIndex),
-                    total: max(1, Int(prompt.totalChunks))
+                    total: max(1, Int(prompt.totalChunks)),
+                    appliedQuotes: 0,
+                    totalQuotes: 0
                 )
             }
+            let chunkIndex = prompt.chunkIndex
+            let totalChunks = max(1, Int(prompt.totalChunks))
+            let flusher = CastStreamFlusher(
+                core: core,
+                bookID: bookID,
+                section: section,
+                chunkIndex: chunkIndex
+            ) { [weak self] res in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    if !silent {
+                        self.states[bookID] = .running(
+                            section: section,
+                            done: Int(chunkIndex),
+                            total: totalChunks,
+                            appliedQuotes: Int(res.appliedQuotes),
+                            totalQuotes: Int(res.totalQuotes)
+                        )
+                    }
+                    NotificationCenter.default.post(name: Self.updated, object: bookID)
+                }
+            }
             do {
-                let text = try await Self.askFastLLM(config: config, prompt: prompt)
+                let text = try await Self.askFastLLM(config: config, prompt: prompt) { cumulative in
+                    Task { await flusher.offer(cumulative) }
+                }
+                await flusher.drain()
                 _ = await Self.applyLines(
                     core: core,
                     bookID: bookID,
                     section: section,
-                    chunkIndex: prompt.chunkIndex,
+                    chunkIndex: chunkIndex,
                     text: text,
                     isFinal: true
                 )
@@ -286,7 +317,11 @@ import YuyueCore
         )
     }
 
-    private static func askFastLLM(config: CompanionConfig, prompt: CastChunkPrompt) async throws -> String {
+    private static func askFastLLM(
+        config: CompanionConfig,
+        prompt: CastChunkPrompt,
+        onStream: (@Sendable (String) -> Void)? = nil
+    ) async throws -> String {
         var wait: UInt64 = 2
         for attempt in 0 ..< 3 {
             do {
@@ -297,7 +332,8 @@ import YuyueCore
                     maxTokens: Int(prompt.maxOutputTokens),
                     cachePrefixLen: Int(prompt.cachePrefixLen),
                     fast: true,
-                    source: .drama
+                    source: .drama,
+                    onStream: onStream
                 )
             } catch where attempt < 2 && worthRetrying(error) {
                 try await Task.sleep(nanoseconds: wait * 1_000_000_000)
@@ -577,5 +613,86 @@ import YuyueCore
             }
         }
         return Speech(buffer: buf)
+    }
+}
+
+/// Serializes incremental SSE line flushes during 1-Pass attribution so characters and bubbles
+/// stream into the UI within ~1–2s without partial-line corruption or concurrent SQLite writes.
+private actor CastStreamFlusher {
+    private let core: YuyueCore
+    private let bookID: String
+    private let section: UInt32
+    private let chunkIndex: UInt32
+    private let onApplied: @Sendable (CastApplyResult) -> Void
+
+    private var pendingPrefix: String?
+    private var lastFlushedBytes = 0
+    private var lastFlushTime: ContinuousClock.Instant = .now - .seconds(1)
+    private var draining = false
+
+    init(
+        core: YuyueCore,
+        bookID: String,
+        section: UInt32,
+        chunkIndex: UInt32,
+        onApplied: @escaping @Sendable (CastApplyResult) -> Void
+    ) {
+        self.core = core
+        self.bookID = bookID
+        self.section = section
+        self.chunkIndex = chunkIndex
+        self.onApplied = onApplied
+    }
+
+    func offer(_ cumulative: String) {
+        guard let nl = cumulative.lastIndex(of: "\n") else { return }
+        let prefix = String(cumulative[...nl])
+        let byteCount = prefix.utf8.count
+        guard byteCount > lastFlushedBytes else { return }
+        pendingPrefix = prefix
+        if !draining {
+            draining = true
+            Task { await self.drainLoop() }
+        }
+    }
+
+    private func drainLoop() async {
+        while let next = pendingPrefix {
+            pendingPrefix = nil
+            if lastFlushedBytes > 0 {
+                let elapsed = ContinuousClock.now - lastFlushTime
+                if elapsed < .milliseconds(320) {
+                    try? await Task.sleep(for: .milliseconds(320) - elapsed)
+                    if let newer = pendingPrefix {
+                        pendingPrefix = nil
+                        apply(newer)
+                        continue
+                    }
+                }
+            }
+            apply(next)
+        }
+        draining = false
+    }
+
+    private func apply(_ prefix: String) {
+        lastFlushedBytes = prefix.utf8.count
+        lastFlushTime = .now
+        if let res = try? core.castApplyChunkLines(
+            bookId: bookID,
+            section: section,
+            chunkIndex: chunkIndex,
+            text: prefix,
+            isFinal: false
+        ) {
+            onApplied(res)
+        }
+    }
+
+    func drain() async {
+        pendingPrefix = nil
+        while draining {
+            try? await Task.sleep(for: .milliseconds(25))
+        }
     }
 }

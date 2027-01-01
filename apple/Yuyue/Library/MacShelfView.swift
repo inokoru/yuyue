@@ -275,6 +275,7 @@ struct MacShelfView: View {
             }
             // `-debugPodcast 1` opens on 播客; `desk` on its 编辑部, `make` with 配一档节目.
             if UserDefaults.standard.string(forKey: "debugPodcast") != nil { filter = .podcasts }
+            if UserDefaults.standard.bool(forKey: "debugAudioShelf") { filter = .audio }
             // `-debugRemote 1` opens first 远程书库 or add form on launch.
             if UserDefaults.standard.bool(forKey: "debugRemote") {
                 if let first = library.sources.all.first {
@@ -1000,11 +1001,8 @@ struct MacShelfView: View {
 
     /// Every book being read that this page would card; the cards show the first three.
     private var allReading: [BookSummary] {
-        guard filter == .all || filter == .books || filter == .audio else { return [] }
-        let all = filter == .all, audio = filter == .audio
-        return library.shelfBooks.filter { b in
-            b.status == .reading && (all || !audio || library.hasAudio(b))
-        }
+        guard filter == .all || filter == .books else { return [] }
+        return library.shelfBooks.filter { $0.status == .reading }
     }
 
     /// Matches the adaptive grid (`minimum: 266, spacing: 12`) so the collapsed strip fills one row.
@@ -1976,6 +1974,18 @@ struct MacShelfView: View {
                             AudioBadge()
                         }
                     }
+                    .overlay(alignment: .bottom) {
+                        if let prog = library.theatreBusyProgress(book) {
+                            GeometryReader { geo in
+                                ZStack(alignment: .leading) {
+                                    Rectangle().fill(Color.black.opacity(0.32))
+                                    Rectangle().fill(Color.white.opacity(0.92)).frame(width: max(4, geo.size.width * prog))
+                                }
+                            }
+                            .frame(height: 3)
+                            .allowsHitTesting(false)
+                        }
+                    }
                     .padding(.bottom, 9)
                     .popover(isPresented: Binding(get: { picking == book.id }, set: { if !$0 { picking = nil } }), arrowEdge: .trailing) {
                         CollectionPicker(library: library, bookID: book.id) { picking = nil }
@@ -1986,7 +1996,7 @@ struct MacShelfView: View {
                     .foregroundStyle(YYColor.t1)
                     .lineLimit(1)
                     .padding(.bottom, 2)
-                if showProgress || book.status != .reading { note(book) }
+                if showProgress || book.status != .reading || (filter == .audio && library.hasTheatre(book)) { note(book) }
             }
             .contentShape(.rect)
         }
@@ -2024,6 +2034,23 @@ struct MacShelfView: View {
                 .font(.yy(size: 10.5))
                 .monospacedDigit()
                 .foregroundStyle(tint.accent)
+        } else if book.available && filter == .audio && library.hasTheatre(book) {
+            let busy = library.theatreBusyProgress(book) != nil
+            let ready = library.theatreReadyCount(book)
+            HStack(spacing: 4) {
+                Text(String(localized: "声剧"))
+                    .font(.yy(size: 9.5, weight: .medium))
+                    .foregroundStyle(YYColor.ok)
+                    .padding(.horizontal, 4.5)
+                    .padding(.vertical, 1)
+                    .background(YYColor.ok.opacity(0.12), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    .fixedSize()
+                Text(busy ? String(localized: "生成中") : String(localized: "\(ready) 章"))
+                    .font(.yy(size: 10.5))
+                    .monospacedDigit()
+                    .foregroundStyle(YYColor.t3)
+                    .lineLimit(1)
+            }
         } else if book.available {
             ShelfStatusTag(
                 status: book.status,

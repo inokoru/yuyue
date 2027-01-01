@@ -284,6 +284,9 @@ impl YuyueCore {
         let mut out = Vec::with_capacity(lay.quotes.len());
         for q in &lay.quotes {
             let lbl = label_by_quote.get(&q.quote_index).copied();
+            let utterance_kind = lbl.map(|l| l.utterance_kind).unwrap_or(UtteranceKind::Dialogue);
+            let mood = lbl.map(|l| l.mood).unwrap_or(super::CastMood::Neutral);
+            let direction = lbl.map(|l| l.direction.clone()).unwrap_or_default();
             match lbl.map(|l| &l.speaker) {
                 Some(SpeakerRef::NotSpeech) => continue,
                 Some(SpeakerRef::Character { id }) => {
@@ -299,6 +302,9 @@ impl YuyueCore {
                             color: color(&ch.name).to_string(),
                             right: ch.bubble_right,
                             quote_index: q.quote_index,
+                            utterance_kind,
+                            mood,
+                            direction,
                         });
                     }
                 }
@@ -315,6 +321,9 @@ impl YuyueCore {
                         color: color(&group_name).to_string(),
                         right: false,
                         quote_index: q.quote_index,
+                        utterance_kind,
+                        mood,
+                        direction,
                     });
                 }
                 _ => {
@@ -331,6 +340,9 @@ impl YuyueCore {
                         color: "#7A7A7A".into(),
                         right: false,
                         quote_index: q.quote_index,
+                        utterance_kind,
+                        mood,
+                        direction,
                     });
                 }
             }
@@ -588,6 +600,36 @@ impl YuyueCore {
                 }
                 cast.last_scene_chars.retain(|id| id != &source_id);
             }
+            CastEditOp::RemoveCharacter { char_id } => {
+                let before = cast.characters.len();
+                cast.characters.retain(|c| c.id != char_id);
+                if cast.characters.len() == before {
+                    return Ok(());
+                }
+                let mut scripts = self.load_all_section_scripts(&book_id);
+                for sc in scripts.values_mut() {
+                    let mut touched = false;
+                    for lbl in &mut sc.labels {
+                        if matches!(&lbl.speaker, SpeakerRef::Character { id } if id == &char_id) {
+                            lbl.speaker = SpeakerRef::NotSpeech;
+                            lbl.manual = true;
+                            touched = true;
+                        }
+                        if lbl.addressee.as_deref() == Some(char_id.as_str()) {
+                            lbl.addressee = None;
+                            touched = true;
+                        }
+                    }
+                    if sc.scene_chars.iter().any(|id| id == &char_id) {
+                        sc.scene_chars.retain(|id| id != &char_id);
+                        touched = true;
+                    }
+                    if touched {
+                        self.save_section_script(&book_id, sc)?;
+                    }
+                }
+                cast.last_scene_chars.retain(|id| id != &char_id);
+            }
         }
         self.save_book_cast(&book_id, &cast)
     }
@@ -670,6 +712,48 @@ impl YuyueCore {
         }
 
         self.save_book_cast(&book_id, &cast)?;
+        self.save_section_script(&book_id, &script)?;
+        Ok(format!("{section}:{}:{quote_index}", q.first_sentence))
+    }
+
+    /// Single-line delivery override: updates ONLY utterance kind, mood, and natural-language direction.
+    pub fn cast_set_line_delivery(
+        &self,
+        book_id: String,
+        section: u32,
+        quote_index: u32,
+        utterance_kind: UtteranceKind,
+        mood: super::CastMood,
+        direction: String,
+    ) -> Result<String> {
+        let (_, lay) = self.section_layout(&book_id, section)?;
+        let Some(q) = lay.quotes.get(quote_index as usize) else {
+            return Ok(String::new());
+        };
+        let mut script = self.load_section_script(&book_id, section, &lay.chapter_hash);
+        let clean_dir: String = direction.trim().chars().take(24).collect();
+
+        if let Some(slot) = script.labels.iter_mut().find(|l| l.quote_index == quote_index) {
+            slot.utterance_kind = utterance_kind;
+            slot.mood = mood;
+            slot.direction = clean_dir;
+            slot.manual = true;
+        } else {
+            script.labels.push(StoredQuoteLabel {
+                quote_index,
+                anchor_hash: q.anchor_hash.clone(),
+                speaker: SpeakerRef::Unattributed,
+                addressee: None,
+                utterance_kind,
+                mood,
+                direction: clean_dir,
+                manual: true,
+            });
+            script.labels.sort_by_key(|l| l.quote_index);
+        }
+        if script.source == CastScriptSource::None {
+            script.source = CastScriptSource::Manual;
+        }
         self.save_section_script(&book_id, &script)?;
         Ok(format!("{section}:{}:{quote_index}", q.first_sentence))
     }
@@ -883,11 +967,23 @@ SCENE | c1,c2
                 && s.utterance_kind == UtteranceKind::InnerThought
         }));
 
-        // 5. Single-line tap-to-fix updates ONLY quote 2.
+        // 5. Single-line tap-to-fix updates ONLY quote 2 + delivery edit + remove character.
         let inv = core.cast_set_line_speaker(book.id.clone(), sec, 2, CastLinePick::Character { id: "c2".into() }).unwrap();
         assert!(!inv.is_empty());
+        let inv_del = core.cast_set_line_delivery(
+            book.id.clone(),
+            sec,
+            2,
+            UtteranceKind::InnerThought,
+            super::super::CastMood::Soft,
+            "轻声暗想".into(),
+        ).unwrap();
+        assert!(!inv_del.is_empty());
         let bubbles_after = core.section_bubbles(book.id.clone(), sec).unwrap();
         assert_eq!(bubbles_after[2].who.as_deref(), Some("黛玉"));
+        assert_eq!(bubbles_after[2].utterance_kind, UtteranceKind::InnerThought);
+        assert_eq!(bubbles_after[2].mood, super::super::CastMood::Soft);
+        assert_eq!(bubbles_after[2].direction, "轻声暗想");
 
         // 6. Export `.yyscript`, clear book, re-import `.yyscript` -> zero LLM needed!
         let exported = core.cast_export_script(book.id.clone()).unwrap();
@@ -898,6 +994,13 @@ SCENE | c1,c2
         let imported_n = core.cast_import_script(book.id.clone(), exported).unwrap();
         assert_eq!(imported_n, 4);
         assert_eq!(core.cast_section_status(book.id.clone(), sec).unwrap().script_source, CastScriptSource::Imported);
+
+        // 7. Remove character reverts its lines to narrator (`NotSpeech`).
+        let before_remove = core.cast_characters(book.id.clone(), sec).unwrap();
+        let daiyu_id = before_remove.iter().find(|c| c.name == "黛玉").unwrap().id.clone();
+        core.cast_edit_character(book.id.clone(), CastEditOp::RemoveCharacter { char_id: daiyu_id }).unwrap();
+        assert!(core.cast_characters(book.id.clone(), sec).unwrap().iter().all(|c| c.name != "黛玉"));
+        assert!(core.section_bubbles(book.id.clone(), sec).unwrap().iter().all(|b| b.who.as_deref() != Some("黛玉")));
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

@@ -135,6 +135,17 @@ pub struct TheatreScene {
     /// Optional relative directory holding separated vocal/BGM/SFX stems.
     pub stems_rel_dir: Option<String>,
     pub engine_used: Option<TheatreEngine>,
+    /// Preserved prior take (V1) during and after a single-scene Retake for A/B comparison.
+    #[serde(default)]
+    pub prev_audio_rel_path: Option<String>,
+    #[serde(default)]
+    pub prev_duration_ms: u32,
+    #[serde(default)]
+    pub prev_events: Vec<TheatreEvent>,
+    #[serde(default)]
+    pub prev_engine_used: Option<TheatreEngine>,
+    #[serde(default)]
+    pub retake_note: Option<String>,
 }
 
 /// One chapter's complete audio-drama episode metadata.

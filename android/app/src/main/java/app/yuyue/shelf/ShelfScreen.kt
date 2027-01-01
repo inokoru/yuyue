@@ -230,7 +230,7 @@ fun ShelfScreen(
             )
         }
         ShelfPlace.Audio -> {
-            val audio = all.filter { it.format == BookFormat.AUDIO }
+            val audio = all.filter { library.hasAudio(it) }
             val listening = audio.count { it.status == ReadingStatus.READING }
             PlaceInfo(p, t("有声"), PlaceIcons.audio, if (listening > 0) t("在听 %lld", listening) else t("%lld 本", audio.size), listOf(t("%lld 本", audio.size), t("在听 %lld", listening)))
         }
@@ -278,12 +278,19 @@ fun ShelfScreen(
     val kinds = foldedPlaces.map(::info)
     val collections = library.collections.map { info(ShelfPlace.Collection(it.id)) }
 
-    val shown = remember(all, place, sort) {
+    val shown = remember(all, place, sort, library.theatreReadyCounts, app.yuyue.speech.TheatreWorker.jobStates.size) {
         when (val p = place) {
             ShelfPlace.Progress, ShelfPlace.Podcasts, ShelfPlace.Notes -> emptyList()
-            ShelfPlace.Audio -> sort.sorted(all.filter { it.format == BookFormat.AUDIO })
+            ShelfPlace.Audio -> sort.sorted(all.filter { library.hasAudio(it) })
             is ShelfPlace.Collection -> sort.sorted(all.filter { p.id in it.collections })
             ShelfPlace.Books -> sort.sorted(all)
+        }
+    }
+    fun openShelfBook(book: BookSummary, intent: Library.OpenIntent? = null) {
+        if (place == ShelfPlace.Audio && intent == null && book.format != BookFormat.AUDIO && library.hasTheatre(book)) {
+            library.presentedTheatreBookId = book.id
+        } else {
+            library.open(book, intent)
         }
     }
     val reading = remember(all, shown, selecting, place, sort) {
@@ -360,7 +367,7 @@ fun ShelfScreen(
             // 在读 — shown only when there is at least one book being read.
             if (reading.isNotEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
-                    ReadingRow(library, reading) { book, intent -> library.open(book, intent) }
+                    ReadingRow(library, reading) { book, intent -> openShelfBook(book, intent) }
                 }
             }
             if (place == ShelfPlace.Podcasts) {
@@ -416,7 +423,7 @@ fun ShelfScreen(
                                 chosen = book.id in selected,
                                 onTap = {
                                     if (selecting) selected = if (book.id in selected) selected - book.id else selected + book.id
-                                    else library.open(book)
+                                    else openShelfBook(book)
                                 },
                                 onEdit = { editing = book },
                                 onPick = { picking = book },
@@ -442,7 +449,7 @@ fun ShelfScreen(
                             selected = selected,
                             onTap = { book ->
                                 if (selecting) selected = if (book.id in selected) selected - book.id else selected + book.id
-                                else library.open(book)
+                                else openShelfBook(book)
                             },
                             onEdit = { editing = it },
                             onPick = { picking = it },
@@ -465,7 +472,7 @@ fun ShelfScreen(
                                             library, book, showProgress, selecting, book.id in selected,
                                             onTap = {
                                                 if (selecting) selected = if (book.id in selected) selected - book.id else selected + book.id
-                                                else library.open(book)
+                                                else openShelfBook(book)
                                             },
                                             onEdit = { editing = book },
                                             onPick = { picking = book },
@@ -485,7 +492,7 @@ fun ShelfScreen(
                                 library, book, showProgress, selecting, book.id in selected,
                                 onTap = {
                                     if (selecting) selected = if (book.id in selected) selected - book.id else selected + book.id
-                                    else library.open(book)
+                                    else openShelfBook(book)
                                 },
                                 onEdit = { editing = book },
                                 onPick = { picking = book },
@@ -910,11 +917,29 @@ private fun Cell(
                             Icon(Icons.cloudDownload, null, tint = YY.c.t2, modifier = Modifier.size(13.dp))
                         }
                     }
-                    book.format == BookFormat.AUDIO -> AudioBadge(Modifier.align(Alignment.BottomEnd))
+                    library.hasAudio(book) -> AudioBadge(Modifier.align(Alignment.BottomEnd))
+                }
+                val theatreProg = library.theatreBusyProgress(book)
+                if (theatreProg != null) {
+                    Box(
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .background(Color.Black.copy(alpha = 0.32f)),
+                    ) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth(theatreProg.coerceIn(0.05f, 1f))
+                                .fillMaxHeight()
+                                .background(Color.White.copy(alpha = 0.92f)),
+                        )
+                    }
                 }
             }
             Text(book.title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = YY.c.t1, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(bottom = 3.dp))
-            if (showProgress || downloading || book.status != ReadingStatus.READING) {
+            val noteText = library.shelfNote(book)
+            if (showProgress || downloading || book.status != ReadingStatus.READING || library.hasTheatre(book)) {
                 if (downloading) {
                     Text(t("正在下载…"), fontSize = 11.sp, color = tint.accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 } else if (library.listening == book.id) {
@@ -923,10 +948,10 @@ private fun Cell(
                         Text(t("听中 · %@", book.percent), fontSize = 11.sp, color = tint.accent, style = YY.tnum)
                     }
                 } else if (book.available) {
-                    ShelfStatusTag(book.status, book.shelfNote, book.effectiveProgress)
+                    ShelfStatusTag(book.status, noteText, book.effectiveProgress)
                 } else {
                     Text(
-                        book.shelfNote,
+                        noteText,
                         fontSize = 11.sp,
                         color = YY.c.t3,
                         style = YY.tnum,
@@ -1011,7 +1036,8 @@ private fun ShelfListRow(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (showProgress || downloading || book.status != ReadingStatus.READING) {
+                val rowNote = library.shelfNote(book)
+                if (showProgress || downloading || book.status != ReadingStatus.READING || library.hasTheatre(book)) {
                     if (downloading) {
                         Text(t("正在下载…"), fontSize = 11.sp, color = tint.accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     } else if (library.listening == book.id) {
@@ -1020,10 +1046,10 @@ private fun ShelfListRow(
                             Text(t("听中 · %@", book.percent), fontSize = 11.sp, color = tint.accent, style = YY.tnum)
                         }
                     } else if (book.available) {
-                        ShelfStatusTag(book.status, book.shelfNote, book.effectiveProgress)
+                        ShelfStatusTag(book.status, rowNote, book.effectiveProgress)
                     } else {
                         Text(
-                            book.shelfNote,
+                            rowNote,
                             fontSize = 11.sp,
                             color = YY.c.t3,
                             style = YY.tnum,

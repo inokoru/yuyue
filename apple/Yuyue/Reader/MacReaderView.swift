@@ -40,6 +40,8 @@ struct MacReaderView: View {
     @AppStorage(MacReaderBrightness.eyeCareKey) private var eyeCare = false
     private enum ListenSheet: String, Identifiable {
         case voicePicker
+        case cast
+        case theatre
         case chapterExport
         var id: String { rawValue }
     }
@@ -462,6 +464,46 @@ struct MacReaderView: View {
                     listenSheet = nil
                 }
             }
+        case .cast:
+            if let dataDir = model.library?.dataDir {
+                let sec = model.player?.spot?.section ?? model.section ?? 0
+                let lang = model.player?.language ?? model.detail?.summary.language ?? "zh-Hans"
+                CastStudioSheet(
+                    core: model.core,
+                    dataDir: dataDir,
+                    bookID: model.bookID,
+                    bookTitle: model.detail?.summary.title ?? "",
+                    section: sec,
+                    chapterTitle: model.chapterTitle ?? "",
+                    language: lang,
+                    player: model.player,
+                    onClose: { listenSheet = nil }
+                )
+            }
+        case .theatre:
+            if let dataDir = model.library?.dataDir {
+                let sec = model.player?.spot?.section
+                    ?? model.section
+                    ?? (try? model.core.progress(bookId: model.bookID))?.position.section
+                    ?? 0
+                let lang = model.player?.language ?? model.detail?.summary.language ?? "zh-Hans"
+                TheatreRootSheet(
+                    core: model.core,
+                    dataDir: dataDir,
+                    bookID: model.bookID,
+                    bookTitle: model.detail?.summary.title ?? "",
+                    coverURL: model.detail?.summary.coverPath.map { URL(filePath: $0) },
+                    sections: model.detail?.sections ?? [],
+                    toc: model.detail?.toc ?? [],
+                    currentSection: sec,
+                    language: lang,
+                    player: model.player,
+                    onJumpToProse: { s, sent in
+                        model.jumpToSectionSentence(section: s, sentence: sent)
+                    },
+                    onClose: { listenSheet = nil }
+                )
+            }
         case .chapterExport:
             if let player = model.player,
                let section = player.spot?.section ?? model.section,
@@ -573,6 +615,16 @@ struct MacReaderView: View {
         }
         if d.bool(forKey: "debugSpeakerPick") { Task { try? await Task.sleep(for: .seconds(3)); model.debugSpeakerPick() } }
         if d.bool(forKey: "debugListen") { Task { try? await Task.sleep(for: .seconds(1.5)); listenShown = true } }
+        if let sheet = d.string(forKey: "debugSheet") {
+            Task {
+                try? await Task.sleep(for: .seconds(2.0))
+                switch sheet {
+                case "cast": listenSheet = .cast
+                case "theatre": listenSheet = .theatre
+                default: break
+                }
+            }
+        }
         // `-debugSeed 1`: a few highlights to look at (use with -debugLibrary).
         if d.bool(forKey: "debugSeed"), model.marks.isEmpty, let section = model.section ?? model.detail?.start {
             let p = { (s: UInt32, o: UInt32) in TextPoint(sentence: s, offset: o) }
@@ -1442,13 +1494,24 @@ struct MacReaderView: View {
                 } else {
                     paper.isEink ? paper.bg : paper.ink.opacity(paper.isDark ? 0.07 : 0.045)
                 }
+                let activeBubble = (!hasAlert && (model.isPlaying || reading)) ? model.activeSpeakingBubble : nil
                 HStack(spacing: 6) {
+                    if let spk = activeBubble, let who = spk.who {
+                        CastAvatarCircle(
+                            avatar: spk.avatar ?? String(who.prefix(1)),
+                            hex: spk.color ?? "#797B82",
+                            size: 22,
+                            active: false
+                        )
+                    }
                     VStack(alignment: .leading, spacing: 1) {
                         HStack(spacing: 4) {
                             if hasAlert {
                                 Image(systemName: "exclamationmark.circle.fill")
                                     .font(.yy(size: 10, weight: .semibold))
                                     .foregroundStyle(accent)
+                            } else if activeBubble != nil {
+                                EmptyView()
                             } else if model.isPlaying || reading {
                                 SpeakingBars(paused: !model.isPlaying)
                                     .frame(width: 11, height: 10)
@@ -1457,7 +1520,7 @@ struct MacReaderView: View {
                                     .font(.yy(size: 10, weight: .semibold))
                                     .foregroundStyle(paper.ink2)
                             }
-                            Text(model.capsuleAlert?.title ?? (reading && model.sentenceCount > 0 ? String(localized: "第 \(min(model.sentence + 1, model.sentenceCount)) / \(model.sentenceCount) 句") : (model.chapterTitle ?? model.detail?.summary.title ?? "")))
+                            Text(model.capsuleAlert?.title ?? activeBubble?.who ?? (reading && model.sentenceCount > 0 ? String(localized: "第 \(min(model.sentence + 1, model.sentenceCount)) / \(model.sentenceCount) 句") : (model.chapterTitle ?? model.detail?.summary.title ?? "")))
                                 .font(.yy(size: 12, weight: .semibold))
                                 .foregroundStyle(paper.ink)
                                 // The sentence number rolls on as the voice reads.
@@ -1468,6 +1531,10 @@ struct MacReaderView: View {
                             Text(alert.note)
                                 .font(.yy(size: 10, weight: .semibold))
                                 .foregroundStyle(tint.accent)
+                        } else if let spk = activeBubble, !spk.direction.isEmpty {
+                            Text(spk.direction)
+                                .font(.yy(size: 10))
+                                .foregroundStyle(paper.ink2)
                         } else {
                             Text(model.capsuleNote)
                                 .font(.yy(size: 10))
@@ -1510,6 +1577,18 @@ struct MacReaderView: View {
                     openShadowing: {
                         listenShown = false
                         model.openBookShadowingStream()
+                    },
+                    openCast: {
+                        listenShown = false
+                        listenSheet = .cast
+                    },
+                    openTheatre: {
+                        listenShown = false
+                        listenSheet = .theatre
+                    },
+                    openChapterExport: {
+                        listenShown = false
+                        listenSheet = .chapterExport
                     }
                 )
                 .presentationBackground(YYColor.card)
@@ -1754,11 +1833,43 @@ struct MacReaderView: View {
             .transition(.opacity)
         } else if let pick = model.speakerPick {
             GeometryReader { g in
+                let lang = model.player?.language ?? model.detail?.summary.language ?? "zh-Hans"
+                let cfg = (try? model.core.castConfig(bookId: model.bookID))
+                    ?? CastConfig(enabled: false, mode: .off, troupePreset: "cloud_director", narratorVoice: nil, dialogueVoice: nil, skipSpeechTags: false)
+                let resolvedVoice = CastVoiceHelper.resolvedVoice(
+                    for: pick.line.roleId ?? "nar",
+                    bookID: model.bookID,
+                    language: lang,
+                    config: cfg,
+                    characters: pick.characters,
+                    player: model.player
+                )
                 ZStack(alignment: .topLeading) {
                     Color.clear.contentShape(.rect).onTapGesture { model.speakerPick = nil }
-                    SpeakerCard(pick: pick, choose: { model.setSpeaker($0, section: pick.section, line: pick.line) },
-                                others: { model.speakerOthers = pick; model.speakerPick = nil })
-                        .modifier(AtPoint(point: pick.at, size: g.size))
+                    SpeakerCard(
+                        pick: pick,
+                        voiceCapability: CastVoiceHelper.capability(for: resolvedVoice),
+                        voiceName: resolvedVoice.map(Voices.title) ?? String(localized: "默认声音"),
+                        choose: { model.setSpeaker($0, section: pick.section, line: pick.line) },
+                        onDelivery: { kind, mood, dir in
+                            model.setLineDelivery(section: pick.section, line: pick.line, kind: kind, mood: mood, direction: dir)
+                        },
+                        onPreview: {
+                            guard let v = resolvedVoice else { return }
+                            let sents = (try? model.core.sentences(bookId: model.bookID, section: pick.section)) ?? []
+                            let idx = Int(pick.line.first)
+                            let txt = (idx >= 0 && idx < sents.count) ? sents[idx] : String(localized: "你好，这一段由我来读。")
+                            let acting = VoiceActing(direction: pick.line.direction, mood: pick.line.mood, utteranceKind: pick.line.utteranceKind)
+                            Voices.preview(v, text: txt, language: lang, acting: acting)
+                        },
+                        onOpenCast: {
+                            model.speakerPick = nil
+                            listenSheet = .cast
+                        },
+                        onClose: { model.speakerPick = nil },
+                        others: { model.speakerOthers = pick; model.speakerPick = nil }
+                    )
+                    .modifier(AtPoint(point: pick.at, size: g.size))
                 }
             }
             .transition(.opacity)

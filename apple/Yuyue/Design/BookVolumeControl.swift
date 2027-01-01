@@ -108,7 +108,7 @@ struct BookVolumeControl: View {
                             .foregroundStyle(followSystem ? YYColor.t1 : YYColor.t2)
                         VolumeMiniSwitch(
                             isOn: followSystem,
-                            onTrack: tint.accent,
+                            onTrack: scheme == .dark ? Color.white.opacity(0.36) : YYColor.t1,
                             offTrack: YYColor.line
                         )
                     }

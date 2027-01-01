@@ -28,6 +28,8 @@ struct PhoneReaderChrome: View {
     let close: () -> Void
     var onChromeBusyChange: (Bool) -> Void = { _ in }
     @State private var listenShown = false
+    @State private var castShown = false
+    @State private var theatreShown = false
     @State private var chapterExportShown = false
     @State private var readyVoicePickerShown = false
     @State private var pickedReadyVoiceID: String?
@@ -441,6 +443,18 @@ struct PhoneReaderChrome: View {
                             model.openBookShadowingStream()
                         }
                     },
+                    openCast: {
+                        listenShown = false
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                            castShown = true
+                        }
+                    },
+                    openTheatre: {
+                        listenShown = false
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                            theatreShown = true
+                        }
+                    },
                     openChapterExport: {
                         listenShown = false
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
@@ -452,6 +466,48 @@ struct PhoneReaderChrome: View {
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
                 .presentationBackground(YYColor.card)
+        }
+        .sheet(isPresented: $castShown) {
+            if let dataDir = model.library?.dataDir {
+                let sec = model.player?.spot?.section ?? model.section ?? 0
+                let lang = model.player?.language ?? model.detail?.summary.language ?? "zh-Hans"
+                CastStudioSheet(
+                    core: model.core,
+                    dataDir: dataDir,
+                    bookID: model.bookID,
+                    bookTitle: model.detail?.summary.title ?? "",
+                    section: sec,
+                    chapterTitle: model.chapterTitle ?? "",
+                    language: lang,
+                    player: model.player,
+                    onClose: { castShown = false }
+                )
+            }
+        }
+        .sheet(isPresented: $theatreShown) {
+            if let dataDir = model.library?.dataDir {
+                let sec = model.player?.spot?.section
+                    ?? model.section
+                    ?? (try? model.core.progress(bookId: model.bookID))?.position.section
+                    ?? 0
+                let lang = model.player?.language ?? model.detail?.summary.language ?? "zh-Hans"
+                TheatreRootSheet(
+                    core: model.core,
+                    dataDir: dataDir,
+                    bookID: model.bookID,
+                    bookTitle: model.detail?.summary.title ?? "",
+                    coverURL: model.detail?.summary.coverPath.map { URL(filePath: $0) },
+                    sections: model.detail?.sections ?? [],
+                    toc: model.detail?.toc ?? [],
+                    currentSection: sec,
+                    language: lang,
+                    player: model.player,
+                    onJumpToProse: { s, sent in
+                        model.jumpToSectionSentence(section: s, sentence: sent)
+                    },
+                    onClose: { theatreShown = false }
+                )
+            }
         }
         .sheet(isPresented: $chapterExportShown) {
             if let player = model.player,
@@ -1147,12 +1203,13 @@ struct PhoneReaderChrome: View {
 
     @ViewBuilder private var capsule: some View {
         let reading = model.player?.spot != nil
+        let activeBubble = (model.capsuleAlert == nil && (model.isPlaying || reading)) ? model.activeSpeakingBubble : nil
         let n = model.sentenceCount
         let onCollapse: ((Bool) -> Void)? = model.listenOnly || model.capsuleAlert != nil ? nil : { collapseCapsule(toRight: $0) }
         let baseCapsule = PhoneReaderCapsule(
             paper: paper,
-            title: model.capsuleAlert?.title ?? (reading && n > 0 ? String(localized: "第 \(min(model.sentence + 1, n)) / \(n) 句") : (model.chapterTitle ?? model.detail?.summary.title ?? "")),
-            note: model.capsuleAlert?.note ?? model.capsuleNote,
+            title: model.capsuleAlert?.title ?? activeBubble?.who ?? (reading && n > 0 ? String(localized: "第 \(min(model.sentence + 1, n)) / \(n) 句") : (model.chapterTitle ?? model.detail?.summary.title ?? "")),
+            note: model.capsuleAlert?.note ?? ((activeBubble?.direction.isEmpty == false) ? activeBubble!.direction : model.capsuleNote),
             noteAccent: model.capsuleAlert != nil,
             centerHint: model.capsuleAlert?.note ?? String(localized: "听书：声音、速度、睡眠定时"),
             playing: model.isPlaying,

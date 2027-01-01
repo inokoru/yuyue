@@ -29,31 +29,6 @@
       "missing": ["mac", "ios", "android"],
       "reason": "Inline heteronym pronunciation splitting ({词|读音}) for Azure SSML is wired on Windows CloudVoiceService; Apple and Android currently pass plain spoken text."
     },
-    "cast_clear_book": {
-      "category": "tracked_gap",
-      "missing": ["mac", "ios", "android", "windows"],
-      "reason": "Multi-character Cast & Audio Theatre UI is temporarily removed across all four platforms for release pending UI redesign; Core cast backend and worker pipelines remain intact."
-    },
-    "cast_edit_character": {
-      "category": "tracked_gap",
-      "missing": ["mac", "ios"],
-      "reason": "Multi-character Cast UI is temporarily removed across all four platforms for release pending UI redesign; Core cast backend and worker pipelines remain intact (Android/Windows retain internal fallback references)."
-    },
-    "cast_export_script": {
-      "category": "tracked_gap",
-      "missing": ["mac", "ios", "android", "windows"],
-      "reason": "Multi-character Cast `.yyscript` import/export UI is temporarily removed across all four platforms for release pending UI redesign; Core cast backend remains intact."
-    },
-    "cast_import_script": {
-      "category": "tracked_gap",
-      "missing": ["mac", "ios", "android", "windows"],
-      "reason": "Multi-character Cast `.yyscript` import/export UI is temporarily removed across all four platforms for release pending UI redesign; Core cast backend remains intact."
-    },
-    "cast_set_config": {
-      "category": "tracked_gap",
-      "missing": ["mac", "ios", "android", "windows"],
-      "reason": "Multi-character Cast mode toggle UI is temporarily removed across all four platforms for release pending UI redesign; Core cast backend remains intact."
-    },
     "companion_research_export_note_markdown": {
       "category": "tracked_gap",
       "missing": ["mac", "ios", "android"],
@@ -141,97 +116,17 @@
       "missing": ["ios", "android"],
       "reason": "Desktop linked local file path lookup (macOS/Windows); iOS copies into sandbox and Android uses SAF external_source."
     },
-    "theatre_apply_retake_scene": {
-      "category": "tracked_gap",
-      "missing": ["ios", "android", "windows"],
-      "reason": "Platform-Parity: stage-a(theatre) — macOS Stage A 有声剧 MVP; Stage B will wire iOS, Android, and Windows once the contract and UX stabilize."
-    },
     "theatre_apply_script": {
       "category": "equivalent_api",
       "missing": ["mac", "ios", "android", "windows"],
       "alternative": "theatre_apply_script_part",
       "reason": "Part-0 convenience wrapper superseded by multi-window theatre_apply_script_part (which supports long chapters without truncation); kept exported for compatibility and Rust tests."
     },
-    "theatre_apply_script_part": {
-      "category": "tracked_gap",
-      "missing": ["ios", "android", "windows"],
-      "reason": "Platform-Parity: stage-a(theatre) — macOS Stage A 有声剧长章节分段分镜; Stage B will wire iOS, Android, and Windows once the contract and UX stabilize."
-    },
-    "theatre_compile_scene": {
-      "category": "tracked_gap",
-      "missing": ["ios", "android", "windows"],
-      "reason": "Platform-Parity: stage-a(theatre) — macOS Stage A 有声剧 MVP; Stage B will wire iOS, Android, and Windows once the contract and UX stabilize."
-    },
-    "theatre_delete_episode": {
-      "category": "tracked_gap",
-      "missing": ["ios", "android", "windows"],
-      "reason": "Platform-Parity: stage-a(theatre) — macOS Stage A 有声剧 MVP; Stage B will wire iOS, Android, and Windows once the contract and UX stabilize."
-    },
-    "theatre_episode": {
-      "category": "tracked_gap",
-      "missing": ["ios", "android", "windows"],
-      "reason": "Platform-Parity: stage-a(theatre) — macOS Stage A 有声剧 MVP; Stage B will wire iOS, Android, and Windows once the contract and UX stabilize."
-    },
-    "theatre_list_episodes": {
-      "category": "tracked_gap",
-      "missing": ["mac", "ios", "android", "windows"],
-      "reason": "Audio Theatre UI (`MacTheatreSheet`) is temporarily removed for release pending UI redesign; Core theatre backend and `TheatreWorker` remain intact."
-    },
-    "theatre_mix_scene_pcm": {
-      "category": "tracked_gap",
-      "missing": ["ios", "android", "windows"],
-      "reason": "Platform-Parity: stage-a(theatre) — macOS Stage A 有声剧 MVP; Stage B will wire iOS, Android, and Windows once the contract and UX stabilize."
-    },
-    "theatre_record_scene_audio": {
-      "category": "tracked_gap",
-      "missing": ["ios", "android", "windows"],
-      "reason": "Platform-Parity: stage-a(theatre) — macOS Stage A 有声剧 MVP; Stage B will wire iOS, Android, and Windows once the contract and UX stabilize."
-    },
-    "theatre_resolve_voices": {
-      "category": "tracked_gap",
-      "missing": ["ios", "android", "windows"],
-      "reason": "Platform-Parity: stage-a(theatre) — macOS Stage A 有声剧导入分镜声线解析; Stage B will wire iOS, Android, and Windows once the contract and UX stabilize."
-    },
-    "theatre_retake_scene_prompt": {
-      "category": "tracked_gap",
-      "missing": ["ios", "android", "windows"],
-      "reason": "Platform-Parity: stage-a(theatre) — macOS Stage A 有声剧 MVP; Stage B will wire iOS, Android, and Windows once the contract and UX stabilize."
-    },
-    "theatre_save_episode": {
-      "category": "tracked_gap",
-      "missing": ["ios", "android", "windows"],
-      "reason": "Platform-Parity: stage-a(theatre) — macOS Stage A 有声剧 MVP; Stage B will wire iOS, Android, and Windows once the contract and UX stabilize."
-    },
-    "theatre_script_part_prompt": {
-      "category": "tracked_gap",
-      "missing": ["ios", "android", "windows"],
-      "reason": "Platform-Parity: stage-a(theatre) — macOS Stage A 有声剧长章节分段分镜; Stage B will wire iOS, Android, and Windows once the contract and UX stabilize."
-    },
     "theatre_script_prompt": {
       "category": "equivalent_api",
       "missing": ["mac", "ios", "android", "windows"],
       "alternative": "theatre_script_part_prompt",
       "reason": "Part-0 convenience wrapper superseded by multi-window theatre_script_part_prompt (which supports long chapters without truncation); kept exported for compatibility and Rust tests."
-    },
-    "theatre_stamp_book_m4b": {
-      "category": "tracked_gap",
-      "missing": ["ios", "android", "windows"],
-      "reason": "Platform-Parity: stage-a(theatre) — macOS Stage A 有声剧多章/全书 M4B 导出; Stage B will wire iOS, Android, and Windows once the contract and UX stabilize."
-    },
-    "theatre_stamp_m4b": {
-      "category": "tracked_gap",
-      "missing": ["ios", "android", "windows"],
-      "reason": "Platform-Parity: stage-a(theatre) — macOS Stage A 有声剧 MVP; Stage B will wire iOS, Android, and Windows once the contract and UX stabilize."
-    },
-    "theatre_update_scene_cues": {
-      "category": "tracked_gap",
-      "missing": ["ios", "android", "windows"],
-      "reason": "Platform-Parity: stage-a(theatre) — macOS Stage A 有声剧场次声学与配乐编辑; Stage B will wire iOS, Android, and Windows once the contract and UX stabilize."
-    },
-    "theatre_update_scene_speaker": {
-      "category": "tracked_gap",
-      "missing": ["ios", "android", "windows"],
-      "reason": "Platform-Parity: stage-a(theatre) — macOS Stage A 有声剧场次角色换声; Stage B will wire iOS, Android, and Windows once the contract and UX stabilize."
     },
     "lan_token": {
       "category": "equivalent_api",

@@ -174,13 +174,21 @@ public sealed record CloudVoiceActing(
     /// Converts structured + natural-language fields from <see cref="CastPlaySegment"/> into
     /// provider-ready acting cues strictly from structured fields (no keyword guessing on prose).
     /// </summary>
-    public static CloudVoiceActing? FromSegment(CastPlaySegment seg)
+    public static CloudVoiceActing? FromSegment(CastPlaySegment seg) =>
+        FromParts(seg.Direction, seg.Mood, seg.UtteranceKind, seg.VoicePersona, seg.PrevContext);
+
+    public static CloudVoiceActing? FromParts(
+        string? direction,
+        CastMood mood,
+        UtteranceKind utteranceKind,
+        string? voicePersona = null,
+        string? prevContext = null)
     {
-        string dir = (seg.Direction ?? "").Trim();
-        string persona = (seg.VoicePersona ?? "").Trim();
+        string dir = (direction ?? "").Trim();
+        string persona = (voicePersona ?? "").Trim();
         if (string.IsNullOrEmpty(dir) &&
-            seg.Mood == CastMood.Neutral &&
-            seg.UtteranceKind == UtteranceKind.Dialogue &&
+            mood == CastMood.Neutral &&
+            utteranceKind == UtteranceKind.Dialogue &&
             string.IsNullOrEmpty(persona))
         {
             return null;
@@ -188,16 +196,16 @@ public sealed record CloudVoiceActing(
 
         var instParts = new List<string>(3);
         if (!string.IsNullOrEmpty(persona)) instParts.Add($"声线特征：{persona}");
-        if (seg.UtteranceKind == UtteranceKind.InnerThought)
+        if (utteranceKind == UtteranceKind.InnerThought)
             instParts.Add("内心独白，轻声贴耳");
-        else if (seg.UtteranceKind == UtteranceKind.SystemAnnounce)
+        else if (utteranceKind == UtteranceKind.SystemAnnounce)
             instParts.Add("平稳清晰的播报口吻");
         if (!string.IsNullOrEmpty(dir))
             instParts.Add($"演播要求：{dir}");
-        else if (seg.Mood != CastMood.Neutral)
-            instParts.Add($"情绪：{MoodLabel(seg.Mood)}");
+        else if (mood != CastMood.Neutral)
+            instParts.Add($"情绪：{MoodLabel(mood)}");
 
-        string? emotion = seg.Mood switch
+        string? emotion = mood switch
         {
             CastMood.Happy => "happy",
             CastMood.Angry or CastMood.Shout => "angry",
@@ -208,7 +216,7 @@ public sealed record CloudVoiceActing(
             _ => null,
         };
 
-        string? azureStyle = seg.Mood switch
+        string? azureStyle = mood switch
         {
             CastMood.Happy => "cheerful",
             CastMood.Angry => "angry",
@@ -220,10 +228,10 @@ public sealed record CloudVoiceActing(
             CastMood.Calm => "calm",
             CastMood.Warm => "affectionate",
             CastMood.Mocking => "disgruntled",
-            _ => seg.UtteranceKind == UtteranceKind.InnerThought ? "whispering" : null,
+            _ => utteranceKind == UtteranceKind.InnerThought ? "whispering" : null,
         };
 
-        string head = seg.Mood switch
+        string head = mood switch
         {
             CastMood.Whisper => "[whispering] ",
             CastMood.Soft or CastMood.Tender => "[softly] ",
@@ -233,7 +241,7 @@ public sealed record CloudVoiceActing(
             CastMood.Shout => "[shouting] ",
             CastMood.Tense => "[nervously] ",
             CastMood.Mocking => "[sarcastically] ",
-            _ => seg.UtteranceKind == UtteranceKind.InnerThought ? "[softly] " : "",
+            _ => utteranceKind == UtteranceKind.InnerThought ? "[softly] " : "",
         };
 
         var acting = new CloudVoiceActing(
@@ -241,10 +249,10 @@ public sealed record CloudVoiceActing(
             Head: head,
             Tail: "",
             Style: azureStyle,
-            Degree: seg.Mood is CastMood.Shout or CastMood.Angry ? 1.3 : 1.0,
+            Degree: mood is CastMood.Shout or CastMood.Angry ? 1.3 : 1.0,
             Emotion: emotion,
             Direction: dir,
-            PrevContext: string.IsNullOrWhiteSpace(seg.PrevContext) ? null : seg.PrevContext.Trim());
+            PrevContext: string.IsNullOrWhiteSpace(prevContext) ? null : prevContext.Trim());
         return acting.IsFlat ? null : acting;
     }
 
