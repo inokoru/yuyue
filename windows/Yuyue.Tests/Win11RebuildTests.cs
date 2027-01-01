@@ -913,4 +913,33 @@ public sealed class Win11RebuildTests : IDisposable
         Assert.Equal(58.0, resolved.Bottom);
         Assert.Equal(72.0, effectiveBottom);
     }
+
+    [Fact]
+    public void BackdropDismiss_NeverMisclassifiesDialogCommandButtonsOrFallsBackToContent()
+    {
+        // Standard ContentDialog chrome parts belong to the dialog surface, never the outer scrim.
+        Assert.True(YYChrome.IsDialogSurfaceTemplateName("BackgroundElement"));
+        Assert.True(YYChrome.IsDialogSurfaceTemplateName("DialogSpace"));
+        Assert.True(YYChrome.IsDialogSurfaceTemplateName("CommandSpace"));
+        Assert.True(YYChrome.IsDialogSurfaceTemplateName("PrimaryButton"));
+        Assert.True(YYChrome.IsDialogSurfaceTemplateName("SecondaryButton"));
+        Assert.True(YYChrome.IsDialogSurfaceTemplateName("CloseButton"));
+        Assert.True(YYChrome.IsDialogSurfaceTemplateName("Button1Host"));
+        Assert.True(YYChrome.IsDialogSurfaceTemplateName("Button2Host"));
+        Assert.True(YYChrome.IsDialogSurfaceTemplateName("CloseButtonHost"));
+
+        // Scrim / outer container elements must NOT be treated as dialog surface.
+        Assert.False(YYChrome.IsDialogSurfaceTemplateName("SmokeLayerBackground"));
+        Assert.False(YYChrome.IsDialogSurfaceTemplateName("LayoutRoot"));
+        Assert.False(YYChrome.IsDialogSurfaceTemplateName("Container"));
+        Assert.False(YYChrome.IsDialogSurfaceTemplateName(null));
+        Assert.False(YYChrome.IsDialogSurfaceTemplateName(""));
+
+        // Standard ContentDialogs with Title or Primary/Secondary/Close buttons must never fall back
+        // to ContentDialog.Content when BackgroundElement isn't realized yet (doing so puts the
+        // Confirm button outside the hit rect and cancels edits on click).
+        Assert.False(YYChrome.CanUseContentAsBackdropBounds(hasSurfaceOverride: false, hasDialogChromeButtonsOrTitle: true));
+        Assert.False(YYChrome.CanUseContentAsBackdropBounds(hasSurfaceOverride: true, hasDialogChromeButtonsOrTitle: false));
+        Assert.True(YYChrome.CanUseContentAsBackdropBounds(hasSurfaceOverride: false, hasDialogChromeButtonsOrTitle: false));
+    }
 }

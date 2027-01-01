@@ -576,9 +576,30 @@ public static class YYChrome
         dlg.Opened += (_, _) =>
         {
             UnclampDialogTemplateBounds(dlg, effectiveMaxW, maxHeight);
+            if (VisualTreeHelper.GetChildrenCount(dlg) == 0)
+                dlg.DispatcherQueue?.TryEnqueue(() => UnclampDialogTemplateBounds(dlg, effectiveMaxW, maxHeight));
         };
         return dlg;
     }
+
+    /// <summary>
+    /// Template element names belonging to a WinUI 3 <see cref="ContentDialog"/>'s visible dialog surface
+    /// (title, body, and footer command buttons), distinct from the outer scrim/smoke backdrop.
+    /// </summary>
+    internal static bool IsDialogSurfaceTemplateName(string? name) =>
+        name is "BackgroundElement" or "DialogSpace" or "CommandSpace"
+            or "PrimaryButton" or "SecondaryButton" or "CloseButton"
+            or "Button1Host" or "Button2Host" or "CloseButtonHost";
+
+    /// <summary>
+    /// Returns whether backdrop hit-testing may fall back to <c>ContentDialog.Content</c> when
+    /// <c>BackgroundElement</c> is unavailable. Standard <see cref="ContentDialog"/>s render their
+    /// <c>Title</c> and <c>CommandSpace</c> (<c>PrimaryButton</c>/<c>SecondaryButton</c>/<c>CloseButton</c>)
+    /// outside <c>Content</c>, so falling back to <c>Content</c> would misclassify clicks on those
+    /// buttons as outside-backdrop clicks.
+    /// </summary>
+    internal static bool CanUseContentAsBackdropBounds(bool hasSurfaceOverride, bool hasDialogChromeButtonsOrTitle) =>
+        !hasSurfaceOverride && !hasDialogChromeButtonsOrTitle;
 
     /// <summary>
     /// Enables clicking the dimmed backdrop (scrim) outside a WinUI 3 <see cref="ContentDialog"/> to dismiss it cleanly.
@@ -594,15 +615,38 @@ public static class YYChrome
         FrameworkElement? backgroundElement = null;
         bool dismissed = false;
 
+        FrameworkElement? ResolveSurfaceTarget()
+        {
+            // WinUI 3's ContentDialog.Opened often fires before the control template visual tree
+            // ("BackgroundElement" / "DialogSpace") finishes realizing, so resolve lazily on demand.
+            backgroundElement ??= FindNamedDescendant<FrameworkElement>(dlg, "BackgroundElement")
+                ?? FindNamedDescendant<FrameworkElement>(dlg, "DialogSpace");
+            if (backgroundElement is not null)
+                return backgroundElement;
+            if (surfaceOverride is not null)
+                return surfaceOverride;
+
+            bool hasChromeButtonsOrTitle =
+                !string.IsNullOrEmpty(dlg.PrimaryButtonText)
+                || !string.IsNullOrEmpty(dlg.SecondaryButtonText)
+                || !string.IsNullOrEmpty(dlg.CloseButtonText)
+                || dlg.Title is not null;
+            return CanUseContentAsBackdropBounds(hasSurfaceOverride: false, hasDialogChromeButtonsOrTitle: hasChromeButtonsOrTitle)
+                ? dlg.Content as FrameworkElement
+                : null;
+        }
+
         bool IsInsideDialog(DependencyObject? source, PointerRoutedEventArgs e)
         {
-            FrameworkElement? target = backgroundElement ?? surfaceOverride ?? (dlg.Content as FrameworkElement);
-            if (target is null) return true;
+            FrameworkElement? target = ResolveSurfaceTarget();
             for (var cur = source; cur is not null; cur = VisualTreeHelper.GetParent(cur))
             {
-                if (ReferenceEquals(cur, target) || (surfaceOverride is not null && ReferenceEquals(cur, surfaceOverride)))
+                if ((target is not null && ReferenceEquals(cur, target))
+                    || (surfaceOverride is not null && ReferenceEquals(cur, surfaceOverride))
+                    || (cur is FrameworkElement fe && IsDialogSurfaceTemplateName(fe.Name)))
                     return true;
             }
+            if (target is null) return true;
             try
             {
                 if (target.ActualWidth > 0 && target.ActualHeight > 0)
@@ -645,7 +689,16 @@ public static class YYChrome
         dlg.Opened += (_, _) =>
         {
             dismissed = false;
-            backgroundElement = FindNamedDescendant<FrameworkElement>(dlg, "BackgroundElement");
+            backgroundElement = FindNamedDescendant<FrameworkElement>(dlg, "BackgroundElement")
+                ?? FindNamedDescendant<FrameworkElement>(dlg, "DialogSpace");
+            if (backgroundElement is null)
+            {
+                dlg.DispatcherQueue?.TryEnqueue(() =>
+                {
+                    backgroundElement ??= FindNamedDescendant<FrameworkElement>(dlg, "BackgroundElement")
+                        ?? FindNamedDescendant<FrameworkElement>(dlg, "DialogSpace");
+                });
+            }
             if (backdropHandler is not null) return;
             backdropHandler = (_, e) =>
             {
@@ -673,6 +726,7 @@ public static class YYChrome
 
         dlg.Closed += (_, _) =>
         {
+            backgroundElement = null;
             if (backdropHandler is not null)
             {
                 foreach (var host in attachedHosts)
