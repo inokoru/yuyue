@@ -414,12 +414,23 @@ public sealed record SavedTabEntry(string BookId, string Kind, string? SplitBook
 
 public sealed class CustomTtsAdvancedParams
 {
+    public string ModelOverride { get; set; } = "";
     public string ResponseFormat { get; set; } = "auto"; // auto | mp3 | wav | opus | aac
     public string LanguageParamMode { get; set; } = "off"; // off | auto | custom
     public string CustomLanguageTag { get; set; } = "";
     public string DefaultInstructions { get; set; } = "";
     public string ExtraBodyJson { get; set; } = "";
     public string CustomHeadersJson { get; set; } = "";
+
+    [JsonIgnore]
+    public bool IsDefault =>
+        string.IsNullOrWhiteSpace(ModelOverride)
+        && (string.IsNullOrWhiteSpace(ResponseFormat) || string.Equals(ResponseFormat.Trim(), "auto", StringComparison.OrdinalIgnoreCase))
+        && (string.IsNullOrWhiteSpace(LanguageParamMode) || string.Equals(LanguageParamMode.Trim(), "off", StringComparison.OrdinalIgnoreCase))
+        && string.IsNullOrWhiteSpace(CustomLanguageTag)
+        && string.IsNullOrWhiteSpace(DefaultInstructions)
+        && string.IsNullOrWhiteSpace(ExtraBodyJson)
+        && string.IsNullOrWhiteSpace(CustomHeadersJson);
 }
 
 public sealed class CompanionPromptItem

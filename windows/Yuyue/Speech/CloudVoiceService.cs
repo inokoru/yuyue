@@ -1,7 +1,10 @@
+using System.Diagnostics;
+using System.Globalization;
 using System.Net.Http.Headers;
 using System.Runtime.InteropServices.WindowsRuntime;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Windows.Media.MediaProperties;
@@ -117,6 +120,34 @@ public sealed record CloudVoiceEntry(
         }
     }
 }
+
+public enum ExtraParamValueType
+{
+    Auto,
+    String,
+    Number,
+    Boolean,
+}
+
+public sealed class ExtraParamRow
+{
+    public string Key { get; set; } = "";
+    public string Value { get; set; } = "";
+    public ExtraParamValueType ValueType { get; set; } = ExtraParamValueType.Auto;
+}
+
+public sealed class HeaderRow
+{
+    public string Key { get; set; } = "";
+    public string Value { get; set; } = "";
+}
+
+public sealed record ParsedCurlImport(
+    string? ModelOverride,
+    string? Instructions,
+    string? ResponseFormat,
+    List<HeaderRow> Headers,
+    List<ExtraParamRow> ExtraRows);
 
 public sealed record CloudVoiceActing(
     string Instruction = "",
@@ -282,13 +313,19 @@ public sealed class LocalVoiceProbe
 
     public async Task<bool> ScanAllAsync(LibraryService library, CancellationToken ct = default)
     {
-        var targets = new List<(CloudTtsProvider Provider, string BaseV1, string? Key)>();
+        IReadOnlyDictionary<string, string>? HeadersFor(CloudTtsProvider p)
+        {
+            var h = CloudVoiceService.ParseCustomHeaders(library.CloudVoices.GetAdvancedParams(p).CustomHeadersJson);
+            return h.Count > 0 ? h : null;
+        }
+
+        var targets = new List<(CloudTtsProvider Provider, string BaseV1, string? Key, IReadOnlyDictionary<string, string>? CustomHeaders)>();
 
         string vsUrl = library.CloudVoices.GetSavedUrl(CloudTtsProvider.VoiceStudio);
-        targets.Add((CloudTtsProvider.VoiceStudio, CloudVoiceService.NormalizedBaseV1(vsUrl), library.CloudVoices.GetApiKey(CloudTtsProvider.VoiceStudio)));
+        targets.Add((CloudTtsProvider.VoiceStudio, CloudVoiceService.NormalizedBaseV1(vsUrl), library.CloudVoices.GetApiKey(CloudTtsProvider.VoiceStudio), HeadersFor(CloudTtsProvider.VoiceStudio)));
 
         string vbUrl = library.CloudVoices.GetSavedUrl(CloudTtsProvider.Voicebox);
-        targets.Add((CloudTtsProvider.Voicebox, CloudVoiceService.NormalizedBaseV1(vbUrl), library.CloudVoices.GetApiKey(CloudTtsProvider.Voicebox)));
+        targets.Add((CloudTtsProvider.Voicebox, CloudVoiceService.NormalizedBaseV1(vbUrl), library.CloudVoices.GetApiKey(CloudTtsProvider.Voicebox), HeadersFor(CloudTtsProvider.Voicebox)));
 
         bool any8000 = false;
         foreach (var p in new[] { CloudTtsProvider.MlxAudio, CloudTtsProvider.Speaches, CloudTtsProvider.Local })
@@ -299,14 +336,14 @@ public sealed class LocalVoiceProbe
                 string u = CloudVoiceService.NormalizedBaseV1(library.CloudVoices.GetSavedUrl(p));
                 if (!string.IsNullOrEmpty(u))
                 {
-                    targets.Add((p, u, library.CloudVoices.GetApiKey(p)));
+                    targets.Add((p, u, library.CloudVoices.GetApiKey(p), HeadersFor(p)));
                     any8000 = true;
                 }
             }
         }
         if (!any8000)
         {
-            targets.Add((CloudTtsProvider.Speaches, "http://127.0.0.1:8000/v1", null));
+            targets.Add((CloudTtsProvider.Speaches, "http://127.0.0.1:8000/v1", null, HeadersFor(CloudTtsProvider.Speaches)));
         }
 
         HashSet<CloudTtsProvider> before;
@@ -316,7 +353,7 @@ public sealed class LocalVoiceProbe
         {
             try
             {
-                var info = await InspectEndpointAsync(t.BaseV1, t.Key, System.TimeSpan.FromMilliseconds(550), passiveScan: true, ct);
+                var info = await InspectEndpointAsync(t.BaseV1, t.Key, System.TimeSpan.FromMilliseconds(550), passiveScan: true, ct: ct, customHeaders: t.CustomHeaders);
                 return (t.Provider, HitBase: (string?)t.BaseV1, Info: (EndpointInfo?)info);
             }
             catch
@@ -352,7 +389,8 @@ public sealed class LocalVoiceProbe
         string? apiKey,
         System.TimeSpan timeout,
         bool passiveScan = false,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        IReadOnlyDictionary<string, string>? customHeaders = null)
     {
         if (CloudVoiceService.IsFishTtsEndpoint(baseV1))
         {
@@ -426,6 +464,11 @@ public sealed class LocalVoiceProbe
                 using var req = new HttpRequestMessage(HttpMethod.Get, url);
                 if (!string.IsNullOrWhiteSpace(apiKey))
                     req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+                if (customHeaders is not null)
+                {
+                    foreach (var (hk, hv) in customHeaders)
+                        req.Headers.TryAddWithoutValidation(hk, hv);
+                }
                 using var resp = await http.SendAsync(req, ct);
                 if (!resp.IsSuccessStatusCode) return null;
                 string body = await resp.Content.ReadAsStringAsync(ct);
@@ -659,6 +702,65 @@ public sealed class CloudVoiceService
     public static bool IsFreeOnline(CloudTtsProvider p) => p is CloudTtsProvider.Edge or CloudTtsProvider.Free;
     public static bool IsPaidCloud(CloudTtsProvider p) => !IsLocalProvider(p) && !IsFreeOnline(p);
     public static bool NeedsKey(CloudTtsProvider p) => !IsLocalProvider(p) && !IsFreeOnline(p);
+
+    /// <summary>
+    /// Tier 2 JSON paid cloud providers that support custom voices and advanced parameters
+    /// (model override, default instructions, extra JSON body parameters).
+    /// Excludes Fish (dedicated Fish custom voice panel) and Tier 3 (Edge, Free, Azure, Deepgram).
+    /// </summary>
+    public static bool SupportsCloudCustomAndAdvanced(CloudTtsProvider p) => p is
+        CloudTtsProvider.OpenAi
+        or CloudTtsProvider.MiniMax
+        or CloudTtsProvider.DashScope
+        or CloudTtsProvider.Volcengine
+        or CloudTtsProvider.SiliconFlow
+        or CloudTtsProvider.ElevenLabs
+        or CloudTtsProvider.Gemini
+        or CloudTtsProvider.Moss
+        or CloudTtsProvider.Xiaomi;
+
+    public static bool SupportsCloudInstructions(CloudTtsProvider p) => p is
+        CloudTtsProvider.OpenAi
+        or CloudTtsProvider.Moss
+        or CloudTtsProvider.DashScope
+        or CloudTtsProvider.Gemini
+        or CloudTtsProvider.Xiaomi
+        or CloudTtsProvider.Volcengine;
+
+    public static string[] GetModelPresets(CloudTtsProvider p) => p switch
+    {
+        CloudTtsProvider.OpenAi => ["gpt-4o-mini-tts", "tts-1", "tts-1-hd"],
+        CloudTtsProvider.MiniMax => ["speech-2.8-hd", "speech-2.8-turbo", "speech-2.6-hd", "speech-02-hd"],
+        CloudTtsProvider.DashScope => ["qwen3-tts-flash", "qwen-tts"],
+        CloudTtsProvider.Volcengine => ["seed-tts-2.0", "seed-tts-1.0"],
+        CloudTtsProvider.SiliconFlow => ["FunAudioLLM/CosyVoice2-0.5B", "fishaudio/fish-speech-1.5", "IndexTeam/IndexTTS-2"],
+        CloudTtsProvider.ElevenLabs => ["eleven_flash_v2_5", "eleven_v3", "eleven_multilingual_v2"],
+        CloudTtsProvider.Gemini => ["gemini-3.8-flash-tts", "gemini-2.5-flash-preview-tts", "gemini-2.5-pro-preview-tts"],
+        CloudTtsProvider.Moss => ["moss-tts-2.0-pro", "moss-tts-2.0-lite"],
+        CloudTtsProvider.Xiaomi => ["mimo-v2.5-tts"],
+        _ => Array.Empty<string>(),
+    };
+
+    public static HashSet<string> GetProtectedExtraKeys(CloudTtsProvider provider) => provider switch
+    {
+        CloudTtsProvider.OpenAi or CloudTtsProvider.Moss or CloudTtsProvider.SiliconFlow =>
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "input", "voice" },
+        CloudTtsProvider.DashScope =>
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "input" },
+        CloudTtsProvider.MiniMax =>
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "text", "stream", "output_format" },
+        CloudTtsProvider.ElevenLabs =>
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "text" },
+        CloudTtsProvider.Gemini =>
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "contents" },
+        CloudTtsProvider.Xiaomi =>
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "messages", "audio" },
+        CloudTtsProvider.Volcengine =>
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "text", "app", "user" },
+        _ when IsLocalProvider(provider) =>
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "input", "voice" },
+        _ => new HashSet<string>(StringComparer.OrdinalIgnoreCase),
+    };
 
     public static string ProviderDisplayName(CloudTtsProvider p, DevicePrefs? prefs = null) => p switch
     {
@@ -1205,6 +1307,7 @@ public sealed class CloudVoiceService
         {
             return new CustomTtsAdvancedParams
             {
+                ModelOverride = (adv.ModelOverride ?? "").Trim(),
                 ResponseFormat = NormalizeResponseFormat(adv.ResponseFormat),
                 LanguageParamMode = NormalizeLanguageParamMode(adv.LanguageParamMode),
                 CustomLanguageTag = (adv.CustomLanguageTag ?? "").Trim(),
@@ -1219,9 +1322,9 @@ public sealed class CloudVoiceService
     public void SaveAdvancedParams(CloudTtsProvider provider, CustomTtsAdvancedParams adv)
     {
         string pKey = CloudVoiceEntry.ProviderKey(provider);
-        _library.Prefs.CloudVoiceAdvancedParams ??= new(StringComparer.OrdinalIgnoreCase);
-        _library.Prefs.CloudVoiceAdvancedParams[pKey] = new CustomTtsAdvancedParams
+        var normalized = new CustomTtsAdvancedParams
         {
+            ModelOverride = (adv.ModelOverride ?? "").Trim(),
             ResponseFormat = NormalizeResponseFormat(adv.ResponseFormat),
             LanguageParamMode = NormalizeLanguageParamMode(adv.LanguageParamMode),
             CustomLanguageTag = (adv.CustomLanguageTag ?? "").Trim(),
@@ -1229,6 +1332,11 @@ public sealed class CloudVoiceService
             ExtraBodyJson = (adv.ExtraBodyJson ?? "").Trim(),
             CustomHeadersJson = (adv.CustomHeadersJson ?? "").Trim(),
         };
+        _library.Prefs.CloudVoiceAdvancedParams ??= new(StringComparer.OrdinalIgnoreCase);
+        if (normalized.IsDefault)
+            _library.Prefs.CloudVoiceAdvancedParams.Remove(pKey);
+        else
+            _library.Prefs.CloudVoiceAdvancedParams[pKey] = normalized;
         _library.SavePrefs();
     }
 
@@ -1274,6 +1382,712 @@ public sealed class CloudVoiceService
         }
     }
 
+    private static readonly JsonSerializerOptions PrettyJsonOpts = new()
+    {
+        WriteIndented = true,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
+
+    public static (string Label, JsonNode Value) InferExtraParamValue(string raw, ExtraParamValueType valueType)
+    {
+        string text = raw ?? "";
+        string trimmed = text.Trim();
+
+        switch (valueType)
+        {
+            case ExtraParamValueType.String:
+                return ("文本", JsonValue.Create(text)!);
+
+            case ExtraParamValueType.Number:
+                if (long.TryParse(trimmed, NumberStyles.Integer, CultureInfo.InvariantCulture, out long forcedInt))
+                    return ("数字", JsonValue.Create(forcedInt)!);
+                if (double.TryParse(trimmed, NumberStyles.Float, CultureInfo.InvariantCulture, out double forcedDbl) && double.IsFinite(forcedDbl))
+                    return ("数字", JsonValue.Create(forcedDbl)!);
+                return ("文本", JsonValue.Create(text)!);
+
+            case ExtraParamValueType.Boolean:
+                if (string.Equals(trimmed, "true", StringComparison.OrdinalIgnoreCase))
+                    return ("布尔", JsonValue.Create(true)!);
+                if (string.Equals(trimmed, "false", StringComparison.OrdinalIgnoreCase))
+                    return ("布尔", JsonValue.Create(false)!);
+                return ("文本", JsonValue.Create(text)!);
+
+            default:
+                if (string.IsNullOrEmpty(trimmed))
+                    return ("文本", JsonValue.Create("")!);
+                if (string.Equals(trimmed, "true", StringComparison.OrdinalIgnoreCase))
+                    return ("布尔", JsonValue.Create(true)!);
+                if (string.Equals(trimmed, "false", StringComparison.OrdinalIgnoreCase))
+                    return ("布尔", JsonValue.Create(false)!);
+                if (long.TryParse(trimmed, NumberStyles.Integer, CultureInfo.InvariantCulture, out long autoInt))
+                    return ("数字", JsonValue.Create(autoInt)!);
+                if (double.TryParse(trimmed, NumberStyles.Float, CultureInfo.InvariantCulture, out double autoDbl) && double.IsFinite(autoDbl))
+                    return ("数字", JsonValue.Create(autoDbl)!);
+                if ((trimmed.StartsWith('{') && trimmed.EndsWith('}')) || (trimmed.StartsWith('[') && trimmed.EndsWith(']')))
+                {
+                    try
+                    {
+                        var parsed = JsonNode.Parse(trimmed);
+                        if (parsed is JsonObject or JsonArray)
+                            return ("JSON", parsed);
+                    }
+                    catch { }
+                }
+                return ("文本", JsonValue.Create(text)!);
+        }
+    }
+
+    public static List<ExtraParamRow>? ParseExtraParamRows(string? json)
+    {
+        string trimmed = (json ?? "").Trim();
+        if (string.IsNullOrEmpty(trimmed))
+            return new List<ExtraParamRow>();
+        try
+        {
+            if (JsonNode.Parse(trimmed) is not JsonObject obj)
+                return null;
+            var rows = new List<ExtraParamRow>(obj.Count);
+            foreach (var kv in obj)
+                rows.Add(NodeToExtraParamRow(kv.Key, kv.Value));
+            return rows;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static ExtraParamRow NodeToExtraParamRow(string key, JsonNode? node)
+    {
+        if (node is null)
+            return new ExtraParamRow { Key = key, Value = "", ValueType = ExtraParamValueType.String };
+
+        if (node is JsonValue jv)
+        {
+            switch (jv.GetValueKind())
+            {
+                case JsonValueKind.String:
+                {
+                    string s = jv.GetValue<string>() ?? "";
+                    var (autoLabel, _) = InferExtraParamValue(s, ExtraParamValueType.Auto);
+                    return new ExtraParamRow
+                    {
+                        Key = key,
+                        Value = s,
+                        ValueType = autoLabel != "文本" ? ExtraParamValueType.String : ExtraParamValueType.Auto,
+                    };
+                }
+                case JsonValueKind.Number:
+                    return new ExtraParamRow { Key = key, Value = jv.ToJsonString(), ValueType = ExtraParamValueType.Auto };
+                case JsonValueKind.True:
+                    return new ExtraParamRow { Key = key, Value = "true", ValueType = ExtraParamValueType.Auto };
+                case JsonValueKind.False:
+                    return new ExtraParamRow { Key = key, Value = "false", ValueType = ExtraParamValueType.Auto };
+                default:
+                    return new ExtraParamRow { Key = key, Value = jv.ToJsonString(), ValueType = ExtraParamValueType.String };
+            }
+        }
+
+        return new ExtraParamRow
+        {
+            Key = key,
+            Value = node.ToJsonString(new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }),
+            ValueType = ExtraParamValueType.Auto,
+        };
+    }
+
+    public static string EncodeExtraParamRows(IEnumerable<ExtraParamRow> rows)
+    {
+        var obj = new JsonObject();
+        foreach (var row in rows)
+        {
+            string key = (row.Key ?? "").Trim();
+            if (string.IsNullOrEmpty(key)) continue;
+            var (_, node) = InferExtraParamValue(row.Value ?? "", row.ValueType);
+            obj[key] = node.DeepClone();
+        }
+        return obj.Count == 0 ? "" : obj.ToJsonString(PrettyJsonOpts);
+    }
+
+    public static List<HeaderRow> ParseHeaderRows(string? json) =>
+        ParseCustomHeaders(json)
+            .Select(kv => new HeaderRow { Key = kv.Key, Value = kv.Value })
+            .ToList();
+
+    public static string EncodeHeaderRows(IEnumerable<HeaderRow> rows)
+    {
+        var obj = new JsonObject();
+        foreach (var row in rows)
+        {
+            string key = (row.Key ?? "").Trim();
+            string val = (row.Value ?? "").Trim();
+            if (string.IsNullOrEmpty(key) || string.IsNullOrEmpty(val)) continue;
+            obj[key] = val;
+        }
+        return obj.Count == 0 ? "" : obj.ToJsonString(PrettyJsonOpts);
+    }
+
+    public static ParsedCurlImport? ParseCurlOrJson(string raw, CloudTtsProvider provider)
+    {
+        string trimmed = (raw ?? "").Trim();
+        if (string.IsNullOrEmpty(trimmed)) return null;
+
+        bool isLocal = IsLocalProvider(provider);
+        bool supportsInst = isLocal || SupportsCloudInstructions(provider);
+        var protectedKeys = GetProtectedExtraKeys(provider);
+
+        var headers = new List<HeaderRow>();
+        void UpsertHeader(string k, string v)
+        {
+            string ck = k.Trim();
+            string cv = v.Trim();
+            if (string.IsNullOrEmpty(ck) || string.IsNullOrEmpty(cv)) return;
+            if (string.Equals(ck, "Content-Type", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(ck, "Authorization", StringComparison.OrdinalIgnoreCase))
+                return;
+            headers.RemoveAll(h => string.Equals(h.Key, ck, StringComparison.OrdinalIgnoreCase));
+            headers.Add(new HeaderRow { Key = ck, Value = cv });
+        }
+
+        string? jsonCandidate = null;
+        bool isCurl = trimmed.Equals("curl", StringComparison.OrdinalIgnoreCase)
+            || (trimmed.StartsWith("curl", StringComparison.OrdinalIgnoreCase)
+                && trimmed.Length > 4
+                && char.IsWhiteSpace(trimmed[4]));
+
+        if (isCurl)
+        {
+            var tokens = TokenizeShellArgs(trimmed);
+            for (int i = 1; i < tokens.Count; i++)
+            {
+                string tok = tokens[i];
+                if (tok is "-H" or "--header")
+                {
+                    if (i + 1 < tokens.Count)
+                    {
+                        string hdr = tokens[++i];
+                        int colon = hdr.IndexOf(':');
+                        if (colon > 0)
+                            UpsertHeader(hdr[..colon], hdr[(colon + 1)..]);
+                    }
+                }
+                else if (tok.StartsWith("--header=", StringComparison.Ordinal))
+                {
+                    string hdr = tok["--header=".Length..];
+                    int colon = hdr.IndexOf(':');
+                    if (colon > 0)
+                        UpsertHeader(hdr[..colon], hdr[(colon + 1)..]);
+                }
+                else if (tok is "-d" or "--data" or "--data-raw" or "--data-binary" or "--data-ascii")
+                {
+                    if (i + 1 < tokens.Count)
+                        jsonCandidate = tokens[++i];
+                }
+                else if (tok.StartsWith("--data=", StringComparison.Ordinal))
+                    jsonCandidate = tok["--data=".Length..];
+                else if (tok.StartsWith("--data-raw=", StringComparison.Ordinal))
+                    jsonCandidate = tok["--data-raw=".Length..];
+                else if (tok.StartsWith("--data-binary=", StringComparison.Ordinal))
+                    jsonCandidate = tok["--data-binary=".Length..];
+                else if (tok.StartsWith("--data-ascii=", StringComparison.Ordinal))
+                    jsonCandidate = tok["--data-ascii=".Length..];
+            }
+
+            if (!isLocal) headers.Clear();
+            if (string.IsNullOrWhiteSpace(jsonCandidate))
+            {
+                return headers.Count > 0
+                    ? new ParsedCurlImport(null, null, null, headers, new List<ExtraParamRow>())
+                    : null;
+            }
+        }
+        else
+        {
+            jsonCandidate = trimmed;
+        }
+
+        JsonObject jsonObj;
+        try
+        {
+            if (JsonNode.Parse(jsonCandidate.Trim()) is not JsonObject parsedObj)
+                return null;
+            jsonObj = parsedObj;
+        }
+        catch
+        {
+            return null;
+        }
+
+        string? modelOverride = null;
+        string? instructions = null;
+        string? responseFormat = null;
+        var extraRows = new List<ExtraParamRow>();
+
+        foreach (var kv in jsonObj)
+        {
+            string key = kv.Key;
+            var node = kv.Value;
+
+            if (protectedKeys.Contains(key))
+                continue;
+
+            if (string.Equals(key, "model", StringComparison.OrdinalIgnoreCase)
+                || (provider == CloudTtsProvider.ElevenLabs && string.Equals(key, "model_id", StringComparison.OrdinalIgnoreCase)))
+            {
+                if (node is JsonValue mv && mv.GetValueKind() == JsonValueKind.String)
+                {
+                    string m = (mv.GetValue<string>() ?? "").Trim();
+                    if (!string.IsNullOrEmpty(m)) modelOverride = m;
+                    continue;
+                }
+            }
+
+            if (supportsInst && string.Equals(key, "instructions", StringComparison.OrdinalIgnoreCase))
+            {
+                if (node is JsonValue iv && iv.GetValueKind() == JsonValueKind.String)
+                {
+                    string inst = (iv.GetValue<string>() ?? "").Trim();
+                    if (!string.IsNullOrEmpty(inst)) instructions = inst;
+                    continue;
+                }
+            }
+
+            if (isLocal && string.Equals(key, "response_format", StringComparison.OrdinalIgnoreCase))
+            {
+                if (node is JsonValue fv && fv.GetValueKind() == JsonValueKind.String)
+                {
+                    string rf = (fv.GetValue<string>() ?? "").Trim().ToLowerInvariant();
+                    if (rf is "mp3" or "wav" or "opus" or "aac")
+                    {
+                        responseFormat = rf;
+                        continue;
+                    }
+                }
+            }
+
+            if (isLocal && string.Equals(key, "headers", StringComparison.OrdinalIgnoreCase) && node is JsonObject hObj)
+            {
+                foreach (var hkv in hObj)
+                {
+                    string hv = hkv.Value is JsonValue hvVal && hvVal.GetValueKind() == JsonValueKind.String
+                        ? (hvVal.GetValue<string>() ?? "")
+                        : (hkv.Value?.ToJsonString() ?? "");
+                    UpsertHeader(hkv.Key, hv);
+                }
+                continue;
+            }
+
+            extraRows.Add(NodeToExtraParamRow(key, node));
+        }
+
+        if (!isLocal) headers.Clear();
+        return new ParsedCurlImport(modelOverride, instructions, responseFormat, headers, extraRows);
+    }
+
+    private static List<string> TokenizeShellArgs(string input)
+    {
+        string normalized = input
+            .Replace("\\\r\n", " ", StringComparison.Ordinal)
+            .Replace("\\\n", " ", StringComparison.Ordinal)
+            .Replace("^\r\n", " ", StringComparison.Ordinal)
+            .Replace("^\n", " ", StringComparison.Ordinal);
+
+        var tokens = new List<string>();
+        var current = new StringBuilder();
+        bool inSingle = false;
+        bool inDouble = false;
+        bool hasToken = false;
+
+        for (int i = 0; i < normalized.Length; i++)
+        {
+            char c = normalized[i];
+            if (inSingle)
+            {
+                if (c == '\'') inSingle = false;
+                else current.Append(c);
+                continue;
+            }
+            if (inDouble)
+            {
+                if (c == '\\' && i + 1 < normalized.Length)
+                {
+                    char next = normalized[++i];
+                    current.Append(next switch
+                    {
+                        'n' => '\n',
+                        'r' => '\r',
+                        't' => '\t',
+                        _ => next,
+                    });
+                }
+                else if (c == '"')
+                {
+                    inDouble = false;
+                }
+                else
+                {
+                    current.Append(c);
+                }
+                continue;
+            }
+
+            if (char.IsWhiteSpace(c))
+            {
+                if (hasToken)
+                {
+                    tokens.Add(current.ToString());
+                    current.Clear();
+                    hasToken = false;
+                }
+                continue;
+            }
+
+            if (c == '$' && i + 1 < normalized.Length && normalized[i + 1] == '\'')
+            {
+                i += 2;
+                hasToken = true;
+                while (i < normalized.Length && normalized[i] != '\'')
+                {
+                    if (normalized[i] == '\\' && i + 1 < normalized.Length)
+                    {
+                        char next = normalized[++i];
+                        current.Append(next switch
+                        {
+                            'n' => '\n',
+                            'r' => '\r',
+                            't' => '\t',
+                            _ => next,
+                        });
+                    }
+                    else
+                    {
+                        current.Append(normalized[i]);
+                    }
+                    i++;
+                }
+                continue;
+            }
+
+            if (c == '\'') { inSingle = true; hasToken = true; continue; }
+            if (c == '"') { inDouble = true; hasToken = true; continue; }
+            if (c == '\\' && i + 1 < normalized.Length)
+            {
+                current.Append(normalized[++i]);
+                hasToken = true;
+                continue;
+            }
+
+            current.Append(c);
+            hasToken = true;
+        }
+
+        if (hasToken)
+            tokens.Add(current.ToString());
+
+        return tokens;
+    }
+
+    internal static string MergeInstructions(string? defaultInst, string? actInst)
+    {
+        string d = (defaultInst ?? "").Trim();
+        string a = (actInst ?? "").Trim();
+        if (string.IsNullOrEmpty(d)) return a;
+        if (string.IsNullOrEmpty(a)) return d;
+        if (string.Equals(d, a, StringComparison.OrdinalIgnoreCase)) return a;
+        return $"{d}; {a}";
+    }
+
+    internal static void ApplyCloudExtraJson(JsonObject body, string? extraBodyJson, params string[] protectedKeys)
+    {
+        string raw = (extraBodyJson ?? "").Trim();
+        if (string.IsNullOrEmpty(raw)) return;
+        try
+        {
+            if (JsonNode.Parse(raw) is not JsonObject extraObj) return;
+            var blocked = protectedKeys.Length > 0
+                ? new HashSet<string>(protectedKeys, StringComparer.OrdinalIgnoreCase)
+                : null;
+            foreach (var kv in extraObj)
+            {
+                if (blocked is not null && blocked.Contains(kv.Key)) continue;
+                body[kv.Key] = kv.Value?.DeepClone();
+            }
+        }
+        catch { }
+    }
+
+    internal static JsonObject BuildOpenAiRequestBody(string voiceId, string plain, CloudVoiceActing act, CustomTtsAdvancedParams adv)
+    {
+        string modelName = !string.IsNullOrWhiteSpace(adv.ModelOverride) ? adv.ModelOverride.Trim() : "gpt-4o-mini-tts";
+        var body = new JsonObject
+        {
+            ["model"] = modelName,
+            ["voice"] = voiceId,
+            ["input"] = plain,
+            ["response_format"] = "wav",
+        };
+        string effInst = MergeInstructions(adv.DefaultInstructions, act.Instruction);
+        if (!string.IsNullOrWhiteSpace(effInst))
+            body["instructions"] = effInst;
+        ApplyCloudExtraJson(body, adv.ExtraBodyJson, "input", "voice");
+        return body;
+    }
+
+    internal static JsonObject BuildMossRequestBody(string savedModel, string voiceId, string plain, CloudVoiceActing act, CustomTtsAdvancedParams adv)
+    {
+        string modelName = !string.IsNullOrWhiteSpace(adv.ModelOverride)
+            ? adv.ModelOverride.Trim()
+            : (!string.IsNullOrWhiteSpace(savedModel) ? savedModel.Trim() : "moss-tts-2.0-pro");
+        var body = new JsonObject
+        {
+            ["model"] = modelName,
+            ["voice"] = voiceId,
+            ["input"] = plain,
+            ["response_format"] = "mp3",
+        };
+        string effInst = MergeInstructions(adv.DefaultInstructions, act.Instruction);
+        if (!string.IsNullOrWhiteSpace(effInst))
+            body["instructions"] = effInst;
+        ApplyCloudExtraJson(body, adv.ExtraBodyJson, "input", "voice");
+        return body;
+    }
+
+    internal static JsonObject BuildSiliconFlowRequestBody(string voiceId, string plain, CustomTtsAdvancedParams adv)
+    {
+        var (splitModel, actualVoice) = SplitSiliconFlowVoice(voiceId);
+        string modelName = !string.IsNullOrWhiteSpace(adv.ModelOverride) ? adv.ModelOverride.Trim() : splitModel;
+        var body = new JsonObject
+        {
+            ["model"] = modelName,
+            ["voice"] = actualVoice,
+            ["input"] = plain,
+            ["response_format"] = "wav",
+        };
+        ApplyCloudExtraJson(body, adv.ExtraBodyJson, "input", "voice");
+        return body;
+    }
+
+    internal static JsonObject BuildDashScopeRequestBody(string voiceId, string plain, CloudVoiceActing act, CustomTtsAdvancedParams adv)
+    {
+        string modelName = !string.IsNullOrWhiteSpace(adv.ModelOverride) ? adv.ModelOverride.Trim() : "qwen3-tts-flash";
+        var inputObj = new JsonObject
+        {
+            ["text"] = plain,
+            ["voice"] = voiceId,
+        };
+        string effInst = MergeInstructions(adv.DefaultInstructions, act.Instruction);
+        if (!string.IsNullOrWhiteSpace(effInst))
+            inputObj["instructions"] = effInst;
+        var body = new JsonObject
+        {
+            ["model"] = modelName,
+            ["input"] = inputObj,
+        };
+        ApplyCloudExtraJson(body, adv.ExtraBodyJson, "input");
+        return body;
+    }
+
+    internal static JsonObject BuildMiniMaxRequestBody(string voiceId, string plain, CloudVoiceActing act, CustomTtsAdvancedParams adv)
+    {
+        string modelName = !string.IsNullOrWhiteSpace(adv.ModelOverride) ? adv.ModelOverride.Trim() : "speech-2.8-hd";
+        var voiceSetting = new JsonObject
+        {
+            ["voice_id"] = voiceId,
+            ["speed"] = 1.0,
+            ["vol"] = 1.0,
+            ["pitch"] = 0,
+        };
+        if (MiniMaxEmotion(act) is { Length: > 0 } emo)
+            voiceSetting["emotion"] = emo;
+
+        var audioSetting = new JsonObject
+        {
+            ["sample_rate"] = 24000,
+            ["bitrate"] = 64000,
+            ["format"] = "wav",
+            ["channel"] = 1,
+        };
+        var body = new JsonObject
+        {
+            ["model"] = modelName,
+            ["text"] = plain,
+            ["stream"] = false,
+            ["voice_setting"] = voiceSetting,
+            ["audio_setting"] = audioSetting,
+            ["output_format"] = "hex",
+        };
+        ApplyCloudExtraJson(body, adv.ExtraBodyJson, "text", "stream", "output_format");
+        return body;
+    }
+
+    internal static JsonObject BuildElevenLabsRequestBody(string plain, CloudVoiceActing act, CustomTtsAdvancedParams adv)
+    {
+        bool hasTags = !(string.IsNullOrEmpty(act.Head) && string.IsNullOrEmpty(act.Tail));
+        string defaultModel = hasTags ? "eleven_v3" : "eleven_flash_v2_5";
+        string modelId = !string.IsNullOrWhiteSpace(adv.ModelOverride) ? adv.ModelOverride.Trim() : defaultModel;
+        string inputText = hasTags ? $"{act.Head}{plain}{act.Tail}" : plain;
+        var body = new JsonObject
+        {
+            ["text"] = inputText,
+            ["model_id"] = modelId,
+        };
+        ApplyCloudExtraJson(body, adv.ExtraBodyJson, "text");
+        return body;
+    }
+
+    internal static (string ModelName, JsonObject Body) BuildGeminiRequestBody(string savedModel, string voiceId, string plain, CloudVoiceActing act, CustomTtsAdvancedParams adv)
+    {
+        string modelName = !string.IsNullOrWhiteSpace(adv.ModelOverride)
+            ? adv.ModelOverride.Trim()
+            : (!string.IsNullOrWhiteSpace(savedModel) ? savedModel.Trim() : "gemini-3.8-flash-tts");
+        string effInst = MergeInstructions(adv.DefaultInstructions, act.Instruction);
+        string promptText = !string.IsNullOrWhiteSpace(effInst)
+            ? $"Read aloud verbatim with this performance direction ({effInst}):\n{plain}"
+            : plain;
+        var body = new JsonObject
+        {
+            ["contents"] = new JsonArray(
+                new JsonObject
+                {
+                    ["parts"] = new JsonArray(
+                        new JsonObject { ["text"] = promptText }),
+                }),
+            ["generationConfig"] = new JsonObject
+            {
+                ["responseModalities"] = new JsonArray(JsonValue.Create("AUDIO")),
+                ["speechConfig"] = new JsonObject
+                {
+                    ["voiceConfig"] = new JsonObject
+                    {
+                        ["prebuiltVoiceConfig"] = new JsonObject
+                        {
+                            ["voiceName"] = voiceId,
+                        },
+                    },
+                },
+            },
+        };
+        ApplyCloudExtraJson(body, adv.ExtraBodyJson, "contents");
+        return (modelName, body);
+    }
+
+    internal static JsonObject BuildXiaomiRequestBody(string voiceId, string plain, CloudVoiceActing act, CustomTtsAdvancedParams adv)
+    {
+        string modelName = !string.IsNullOrWhiteSpace(adv.ModelOverride) ? adv.ModelOverride.Trim() : "mimo-v2.5-tts";
+        var msgs = new JsonArray();
+        string effInst = MergeInstructions(adv.DefaultInstructions, act.Instruction);
+        if (!string.IsNullOrWhiteSpace(effInst))
+        {
+            string prompt = !string.IsNullOrWhiteSpace(act.PrevContext)
+                ? $"{effInst}（上文：{act.PrevContext}）"
+                : effInst;
+            msgs.Add(new JsonObject { ["role"] = "user", ["content"] = prompt });
+        }
+        msgs.Add(new JsonObject { ["role"] = "assistant", ["content"] = plain });
+        var body = new JsonObject
+        {
+            ["model"] = modelName,
+            ["messages"] = msgs,
+            ["audio"] = new JsonObject
+            {
+                ["format"] = "wav",
+                ["voice"] = voiceId,
+            },
+        };
+        ApplyCloudExtraJson(body, adv.ExtraBodyJson, "messages", "audio");
+        return body;
+    }
+
+    internal static (string ResourceId, JsonObject Body) BuildVolcengineV3RequestBody(
+        string savedModel,
+        string voiceId,
+        string plain,
+        CloudVoiceActing act,
+        CustomTtsAdvancedParams adv)
+    {
+        string resourceOverride = !string.IsNullOrWhiteSpace(adv.ModelOverride) ? adv.ModelOverride.Trim() : savedModel;
+        string resourceId = string.IsNullOrWhiteSpace(resourceOverride) ? "seed-tts-2.0" : resourceOverride.Trim();
+        var audioParams = new JsonObject
+        {
+            ["format"] = "mp3",
+            ["sample_rate"] = 24000,
+        };
+        if (!string.IsNullOrEmpty(act.Emotion))
+            audioParams["emotion"] = act.Emotion;
+
+        var additions = new Dictionary<string, object> { ["disable_markdown_filter"] = true };
+        if (!string.IsNullOrWhiteSpace(act.PrevContext))
+            additions["context_texts"] = new[] { act.PrevContext };
+        string effInst = MergeInstructions(adv.DefaultInstructions, act.Instruction);
+        if (!string.IsNullOrWhiteSpace(effInst))
+            additions["instruction"] = effInst;
+
+        var reqParams = new JsonObject
+        {
+            ["text"] = plain,
+            ["speaker"] = voiceId,
+            ["audio_params"] = audioParams,
+            ["additions"] = JsonSerializer.Serialize(additions),
+        };
+        ApplyCloudExtraJson(reqParams, adv.ExtraBodyJson, "text", "app", "user");
+
+        var body = new JsonObject
+        {
+            ["user"] = new JsonObject { ["uid"] = "yuyue" },
+            ["req_params"] = reqParams,
+        };
+        return (resourceId, body);
+    }
+
+    internal static JsonObject BuildVolcengineV1RequestBody(
+        string appId,
+        string token,
+        string voiceId,
+        string plain,
+        CloudVoiceActing act,
+        CustomTtsAdvancedParams adv)
+    {
+        var audioObj = new JsonObject
+        {
+            ["voice_type"] = voiceId,
+            ["encoding"] = "mp3",
+            ["speed_ratio"] = 1.0,
+        };
+        if (!string.IsNullOrEmpty(act.Emotion))
+        {
+            audioObj["emotion"] = act.Emotion;
+            audioObj["enable_emotion"] = true;
+        }
+        var reqObj = new JsonObject
+        {
+            ["reqid"] = Guid.NewGuid().ToString(),
+            ["text"] = plain,
+            ["operation"] = "query",
+        };
+        string effInst = MergeInstructions(adv.DefaultInstructions, act.Instruction);
+        if (!string.IsNullOrWhiteSpace(effInst))
+        {
+            var additions = new Dictionary<string, object> { ["instruction"] = effInst };
+            if (!string.IsNullOrWhiteSpace(act.PrevContext))
+                additions["context_texts"] = new[] { act.PrevContext };
+            reqObj["extra_param"] = JsonSerializer.Serialize(additions);
+        }
+        ApplyCloudExtraJson(reqObj, adv.ExtraBodyJson, "text", "app", "user");
+
+        return new JsonObject
+        {
+            ["app"] = new JsonObject
+            {
+                ["appid"] = appId,
+                ["token"] = token,
+                ["cluster"] = "volcano_tts",
+            },
+            ["user"] = new JsonObject { ["uid"] = "yuyue" },
+            ["audio"] = audioObj,
+            ["request"] = reqObj,
+        };
+    }
+
     internal static string BuildLocalCustomBodyJson(
         string model,
         string voiceId,
@@ -1303,28 +2117,11 @@ public sealed class CloudVoiceService
             root["language"] = adv.CustomLanguageTag.Trim();
         }
 
-        string effectiveInstructions = !string.IsNullOrWhiteSpace(act.Instruction)
-            ? act.Instruction.Trim()
-            : (adv.DefaultInstructions ?? "").Trim();
+        string effectiveInstructions = MergeInstructions(adv.DefaultInstructions, act.Instruction);
         if (!string.IsNullOrWhiteSpace(effectiveInstructions))
             root["instructions"] = effectiveInstructions;
 
-        string extraRaw = (adv.ExtraBodyJson ?? "").Trim();
-        if (!string.IsNullOrEmpty(extraRaw))
-        {
-            try
-            {
-                if (JsonNode.Parse(extraRaw) is JsonObject extraObj)
-                {
-                    foreach (var kv in extraObj)
-                    {
-                        if (string.Equals(kv.Key, "input", StringComparison.OrdinalIgnoreCase)) continue;
-                        root[kv.Key] = kv.Value?.DeepClone();
-                    }
-                }
-            }
-            catch { }
-        }
+        ApplyCloudExtraJson(root, adv.ExtraBodyJson, "input", "voice");
         return root.ToJsonString();
     }
 
@@ -1364,6 +2161,7 @@ public sealed class CloudVoiceService
         string canonical = string.Join("\u001F",
             (url ?? "").Trim(),
             (model ?? "").Trim(),
+            (adv.ModelOverride ?? "").Trim(),
             NormalizeResponseFormat(adv.ResponseFormat),
             langMode,
             effectiveLang,
@@ -1373,6 +2171,11 @@ public sealed class CloudVoiceService
         byte[] digest = SHA256.HashData(Encoding.UTF8.GetBytes(canonical));
         return Convert.ToHexString(digest, 0, 8).ToLowerInvariant();
     }
+
+    internal static string ComputeTier2CacheTag(CloudTtsProvider provider, CustomTtsAdvancedParams adv, string language = "") =>
+        SupportsCloudCustomAndAdvanced(provider) && !adv.IsDefault
+            ? ComputeCustomParamsSignature(adv, "", "", language)
+            : "";
 
     public IReadOnlyList<CustomFishVoice> GetCustomFishVoices(CloudTtsProvider provider)
     {
@@ -1925,53 +2728,55 @@ public sealed class CloudVoiceService
                     .ToArray();
 
             case CloudTtsProvider.Volcengine:
-                return VolcengineBuiltinVoices
-                    .Select(v => new CloudVoiceEntry(
+                return MergeCustomVoicesFirst(
+                    provider,
+                    VolcengineBuiltinVoices.Select(v => new CloudVoiceEntry(
                         provider,
                         v.Id,
                         v.Name,
                         v.Locale,
                         v.Gender,
-                        v.Id is "BV001_V2_streaming" or "BV002_V2_streaming" ? "middle_aged" : "young"))
-                    .ToArray();
+                        v.Id is "BV001_V2_streaming" or "BV002_V2_streaming" ? "middle_aged" : "young")));
 
             case CloudTtsProvider.Fish:
                 return FishVoicesForProvider(provider, pKey);
 
             case CloudTtsProvider.OpenAi:
-                return OpenAiBuiltinVoices
-                    .Select(v => new CloudVoiceEntry(provider, v.Id, char.ToUpperInvariant(v.Id[0]) + v.Id[1..], null, v.Gender, null))
-                    .ToArray();
+                return MergeCustomVoicesFirst(
+                    provider,
+                    OpenAiBuiltinVoices.Select(v => new CloudVoiceEntry(provider, v.Id, char.ToUpperInvariant(v.Id[0]) + v.Id[1..], null, v.Gender, null)));
 
             case CloudTtsProvider.Xiaomi:
-                return XiaomiVoices
-                    .Select(v => new CloudVoiceEntry(provider, v.Id, v.Name, v.Lang, v.Gender, v.Age))
-                    .ToArray();
+                return MergeCustomVoicesFirst(
+                    provider,
+                    XiaomiVoices.Select(v => new CloudVoiceEntry(provider, v.Id, v.Name, v.Lang, v.Gender, v.Age)));
 
             case CloudTtsProvider.Moss:
-                return MossVoices
-                    .Select(v => new CloudVoiceEntry(provider, v.Id, v.Name, v.Lang, v.Gender, v.Age))
-                    .ToArray();
+                return MergeCustomVoicesFirst(
+                    provider,
+                    MossVoices.Select(v => new CloudVoiceEntry(provider, v.Id, v.Name, v.Lang, v.Gender, v.Age)));
 
             case CloudTtsProvider.Gemini:
-                return GeminiVoices
-                    .Select(v => new CloudVoiceEntry(provider, v.Id, v.Name, null, v.Gender, v.Age))
-                    .ToArray();
+                return MergeCustomVoicesFirst(
+                    provider,
+                    GeminiVoices.Select(v => new CloudVoiceEntry(provider, v.Id, v.Name, null, v.Gender, v.Age)));
 
             case CloudTtsProvider.DashScope:
-                return DashScopeVoices
-                    .Select(v => new CloudVoiceEntry(provider, v.Id, v.Name, null, v.Gender, v.Age))
-                    .ToArray();
+                return MergeCustomVoicesFirst(
+                    provider,
+                    DashScopeVoices.Select(v => new CloudVoiceEntry(provider, v.Id, v.Name, null, v.Gender, v.Age)));
 
             case CloudTtsProvider.SiliconFlow:
-                return SavedTuples(provider, pKey)
-                    .Concat(SiliconFlowPresets.Select(v => new CloudVoiceEntry(provider, v.Id, v.Name, null, v.Gender, v.Age)))
-                    .ToArray();
+                return MergeCustomVoicesFirst(
+                    provider,
+                    SavedTuples(provider, pKey)
+                        .Concat(SiliconFlowPresets.Select(v => new CloudVoiceEntry(provider, v.Id, v.Name, null, v.Gender, v.Age))));
 
             case CloudTtsProvider.MiniMax:
-                return SavedTuples(provider, pKey)
-                    .Concat(MiniMaxPresets.Select(v => new CloudVoiceEntry(provider, v.Id, v.Name, null, v.Gender, v.Age)))
-                    .ToArray();
+                return MergeCustomVoicesFirst(
+                    provider,
+                    SavedTuples(provider, pKey)
+                        .Concat(MiniMaxPresets.Select(v => new CloudVoiceEntry(provider, v.Id, v.Name, null, v.Gender, v.Age))));
 
             case CloudTtsProvider.Deepgram:
                 return DeepgramVoices
@@ -1988,7 +2793,7 @@ public sealed class CloudVoiceService
             }
 
             case CloudTtsProvider.ElevenLabs:
-                return SavedTuples(provider, pKey);
+                return MergeCustomVoicesFirst(provider, SavedTuples(provider, pKey));
 
             default:
             {
@@ -2029,6 +2834,27 @@ public sealed class CloudVoiceService
                 return merged;
             }
         }
+    }
+
+    private bool IsCustomVoiceId(CloudTtsProvider provider, string voiceId) =>
+        GetCustomVoices(provider).Any(cv => string.Equals(cv.Id, voiceId, StringComparison.OrdinalIgnoreCase));
+
+    private IReadOnlyList<CloudVoiceEntry> MergeCustomVoicesFirst(CloudTtsProvider provider, IEnumerable<CloudVoiceEntry> baseVoices)
+    {
+        var custom = GetCustomVoices(provider);
+        var merged = new List<CloudVoiceEntry>(custom.Count + 16);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var cv in custom)
+        {
+            if (seen.Add(cv.Id))
+                merged.Add(new CloudVoiceEntry(provider, cv.Id, cv.Name, string.IsNullOrWhiteSpace(cv.Language) ? null : cv.Language, null, null));
+        }
+        foreach (var v in baseVoices)
+        {
+            if (seen.Add(v.VoiceId))
+                merged.Add(v);
+        }
+        return merged;
     }
 
     private IReadOnlyList<CloudVoiceEntry> SavedTuples(CloudTtsProvider provider, string pKey)
@@ -2317,7 +3143,14 @@ public sealed class CloudVoiceService
                         LocalVoiceProbe.Shared.RecordManualSuccess(provider, baseV1, new LocalVoiceProbe.EndpointInfo(discovered, chosenModel));
                         return (true, allFish.Count, $"已连通 {name}（共加载 {allFish.Count} 个音色 · 模型 {chosenModel}）");
                     }
-                    var info = await LocalVoiceProbe.InspectEndpointAsync(baseV1, string.IsNullOrEmpty(apiKey) ? null : apiKey, System.TimeSpan.FromSeconds(4), passiveScan: false, ct);
+                    var advHeaders = ParseCustomHeaders(GetAdvancedParams(provider).CustomHeadersJson);
+                    var info = await LocalVoiceProbe.InspectEndpointAsync(
+                        baseV1,
+                        string.IsNullOrEmpty(apiKey) ? null : apiKey,
+                        System.TimeSpan.FromSeconds(4),
+                        passiveScan: false,
+                        ct: ct,
+                        customHeaders: advHeaders.Count > 0 ? advHeaders : null);
                     var rows = info.Voices.Select(v => new[] { v.Id, v.Name, "", v.Gender, "" }).ToList();
                     _library.Prefs.CachedCloudVoices[pKey] = rows;
                     _library.Prefs.CloudVoiceEnabled.Add(pKey);
@@ -2498,7 +3331,7 @@ public sealed class CloudVoiceService
             voiceId = NormalizeFreeVoiceId(voiceId, language);
             fullVoiceId = $"cloud.free.{voiceId}";
         }
-        else if (provider == CloudTtsProvider.Volcengine)
+        else if (provider == CloudTtsProvider.Volcengine && !IsCustomVoiceId(provider, voiceId))
         {
             voiceId = NormalizeVolcengineVoiceId(voiceId);
             fullVoiceId = $"cloud.volcengine.{voiceId}";
@@ -2577,6 +3410,57 @@ public sealed class CloudVoiceService
         }, ct);
     }
 
+    /// <summary>
+    /// Synthesizes raw audio for chapter export: returns native MP3 bytes directly for MP3-native
+    /// cloud providers (such as Edge TTS) so callers can feed them to UniFFI <c>StripMp3MetadataAndDuration</c>
+    /// without re-encoding loss, or WAV bytes otherwise.
+    /// </summary>
+    public async Task<(byte[] Bytes, bool IsMp3)?> SynthesizeRawForExportAsync(
+        string fullVoiceId,
+        string rawText,
+        string language = "zh-CN",
+        CancellationToken ct = default)
+    {
+        if (!TryParseFullId(fullVoiceId, out var provider, out var voiceId)) return null;
+        string plain = CardVoiceEngine.PlainSpokenText(rawText);
+        if (!plain.Any(char.IsLetterOrDigit)) return null;
+
+        if (provider == CloudTtsProvider.Free &&
+            (!_library.Prefs.CloudVoiceBaseUrls.TryGetValue("free", out var customFreeUrl) || string.IsNullOrWhiteSpace(customFreeUrl)))
+        {
+            voiceId = NormalizeFreeVoiceId(voiceId, language);
+            fullVoiceId = $"cloud.free.{voiceId}";
+        }
+        else if (provider == CloudTtsProvider.Volcengine && !IsCustomVoiceId(provider, voiceId))
+        {
+            voiceId = NormalizeVolcengineVoiceId(voiceId);
+            fullVoiceId = $"cloud.volcengine.{voiceId}";
+        }
+        string apiKey = GetApiKey(provider);
+        if (NeedsKey(provider) && string.IsNullOrEmpty(apiKey)) return null;
+
+        bool preferDirectMp3 = provider is CloudTtsProvider.Edge or CloudTtsProvider.Volcengine
+            || (IsLocalProvider(provider) && NormalizeResponseFormat(GetAdvancedParams(provider).ResponseFormat) == "mp3");
+        if (!preferDirectMp3)
+        {
+            byte[]? wav = await SynthesizeWavAsync(fullVoiceId, rawText, language, null, ct);
+            return wav is { Length: > 44 } ? (wav, false) : null;
+        }
+
+        if (IsPaidCloud(provider))
+            _library.Usage.CheckTtsBudget(plain.Length);
+
+        byte[] rawAudio = await FetchProviderAudioAsync(provider, voiceId, apiKey, plain, language, null, new CloudVoiceActing(), ct);
+        if (IsPaidCloud(provider))
+            _library.Usage.RecordTts(plain.Length, cached: false);
+
+        if (SniffExt(rawAudio, "") == "mp3")
+            return (rawAudio, true);
+
+        byte[] wavBytes = await EnsureWavBytesAsync(rawAudio, ct);
+        return IsValidRiffWav(wavBytes) ? (wavBytes, false) : null;
+    }
+
     private async Task<byte[]> FetchEdgeAudioAsync(string voiceId, string plain, string language, CancellationToken ct)
     {
         if (_library.Prefs.CloudVoiceBaseUrls.TryGetValue("edge", out var customBase) && !string.IsNullOrWhiteSpace(customBase))
@@ -2605,6 +3489,53 @@ public sealed class CloudVoiceService
         return await EdgeTtsClient.SynthesizeMp3Async(plain, voiceId, language, ct);
     }
 
+    public static async Task<(byte[] AudioBytes, string Ext, int ElapsedMs)> TestDraftPreviewAsync(
+        LibraryService library,
+        CloudTtsProvider provider,
+        CustomTtsAdvancedParams draftParams,
+        CancellationToken ct = default)
+    {
+        var svc = library.CloudVoices;
+        string apiKey = svc.GetApiKey(provider);
+        bool isLocal = IsLocalProvider(provider);
+
+        if (NeedsKey(provider) && !svc.IsConfigured(provider))
+            throw new InvalidOperationException(L10n.T("暂无可用音色，请先连接服务或添加自定义音色"));
+
+        string? voiceId = svc.GetCustomVoices(provider).FirstOrDefault()?.Id
+            ?? svc.GetVoices(provider).FirstOrDefault()?.VoiceId;
+        if (string.IsNullOrWhiteSpace(voiceId) && isLocal && !string.IsNullOrWhiteSpace(svc.GetSavedUrl(provider)))
+            voiceId = "alloy";
+        if (string.IsNullOrWhiteSpace(voiceId))
+            throw new InvalidOperationException(L10n.T("暂无可用音色，请先连接服务或添加自定义音色"));
+
+        string sampleText = L10n.IsEnglish
+            ? "A quick preview of your voice request settings."
+            : "风起微澜，书页轻翻，这是一段朗读参数试听。";
+        string sampleLang = L10n.IsEnglish ? "en-US" : "zh-CN";
+
+        var sw = Stopwatch.StartNew();
+        byte[] rawBytes = await svc.FetchProviderAudioAsync(
+            provider,
+            voiceId,
+            apiKey,
+            sampleText,
+            sampleLang,
+            parts: null,
+            act: new CloudVoiceActing(),
+            ct: ct,
+            paramsOverride: draftParams);
+        sw.Stop();
+
+        string requestedFmt = NormalizeResponseFormat(draftParams.ResponseFormat);
+        string sniffed = SniffExt(rawBytes, requestedFmt == "auto" ? "wav" : requestedFmt);
+        string ext = sniffed;
+        if (sniffed == "ogg" && requestedFmt == "opus") ext = "opus";
+        else if (sniffed == "mp3" && requestedFmt == "aac") ext = "aac";
+
+        return (rawBytes, ext, (int)sw.ElapsedMilliseconds);
+    }
+
     private async Task<byte[]> FetchProviderAudioAsync(
         CloudTtsProvider provider,
         string voiceId,
@@ -2613,9 +3544,11 @@ public sealed class CloudVoiceService
         string language,
         SpokenPart[]? parts,
         CloudVoiceActing act,
-        CancellationToken ct)
+        CancellationToken ct,
+        CustomTtsAdvancedParams? paramsOverride = null)
     {
         string name = ProviderDisplayName(provider, _library.Prefs);
+        CustomTtsAdvancedParams ResolveAdv() => paramsOverride ?? GetAdvancedParams(provider);
         switch (provider)
         {
             case CloudTtsProvider.Edge:
@@ -2631,7 +3564,8 @@ public sealed class CloudVoiceService
 
             case CloudTtsProvider.Volcengine:
             {
-                string volcVoiceId = NormalizeVolcengineVoiceId(voiceId);
+                var adv = ResolveAdv();
+                string volcVoiceId = IsCustomVoiceId(provider, voiceId) ? voiceId.Trim() : NormalizeVolcengineVoiceId(voiceId);
                 var (appId, token) = ResolveVolcengineCredentials(apiKey);
                 bool hasPair = !string.IsNullOrEmpty(appId) && !string.IsNullOrEmpty(token);
                 byte[]? v3Audio = await TryFetchVolcengineV3Async(
@@ -2641,47 +3575,18 @@ public sealed class CloudVoiceService
                     voiceId: volcVoiceId,
                     plain: plain,
                     act: act,
-                    resourceOverride: GetSavedModel(provider),
+                    savedModel: GetSavedModel(provider),
+                    adv: adv,
                     ct: ct);
                 if (v3Audio is { Length: > 0 })
                     return v3Audio;
 
                 if (!hasPair)
                     throw new UserFacingException("请先填写火山引擎 AppID 与 Access Token");
-                var audioObj = new Dictionary<string, object>
-                {
-                    ["voice_type"] = volcVoiceId,
-                    ["encoding"] = "mp3",
-                    ["speed_ratio"] = 1.0,
-                };
-                if (!string.IsNullOrEmpty(act.Emotion))
-                {
-                    audioObj["emotion"] = act.Emotion;
-                    audioObj["enable_emotion"] = true;
-                }
-                var reqObj = new Dictionary<string, object>
-                {
-                    ["reqid"] = Guid.NewGuid().ToString(),
-                    ["text"] = plain,
-                    ["operation"] = "query",
-                };
-                if (!string.IsNullOrWhiteSpace(act.Instruction))
-                {
-                    var additions = new Dictionary<string, object> { ["instruction"] = act.Instruction };
-                    if (!string.IsNullOrWhiteSpace(act.PrevContext))
-                        additions["context_texts"] = new[] { act.PrevContext };
-                    reqObj["extra_param"] = JsonSerializer.Serialize(additions);
-                }
-                var body = new Dictionary<string, object>
-                {
-                    ["app"] = new { appid = appId, token = token, cluster = "volcano_tts" },
-                    ["user"] = new { uid = "yuyue" },
-                    ["audio"] = audioObj,
-                    ["request"] = reqObj,
-                };
+                var body = BuildVolcengineV1RequestBody(appId, token, volcVoiceId, plain, act, adv);
                 using var req = new HttpRequestMessage(HttpMethod.Post, "https://openspeech.bytedance.com/api/v1/tts");
                 req.Headers.TryAddWithoutValidation("Authorization", $"Bearer;{token}");
-                req.Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
+                req.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
                 using var resp = await Http.SendAsync(req, ct);
                 if (!resp.IsSuccessStatusCode) throw new UserFacingException(await FormatHttpErrorAsync("火山豆包", resp));
                 using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
@@ -2711,23 +3616,11 @@ public sealed class CloudVoiceService
 
             case CloudTtsProvider.Xiaomi:
             {
-                var msgs = new List<object>();
-                if (!string.IsNullOrWhiteSpace(act.Instruction))
-                {
-                    string prompt = !string.IsNullOrWhiteSpace(act.PrevContext)
-                        ? $"{act.Instruction}（上文：{act.PrevContext}）"
-                        : act.Instruction;
-                    msgs.Add(new { role = "user", content = prompt });
-                }
-                msgs.Add(new { role = "assistant", content = plain });
+                var adv = ResolveAdv();
+                var body = BuildXiaomiRequestBody(voiceId, plain, act, adv);
                 using var req = new HttpRequestMessage(HttpMethod.Post, "https://api.xiaomimimo.com/v1/chat/completions");
                 req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
-                req.Content = new StringContent(JsonSerializer.Serialize(new
-                {
-                    model = "mimo-v2.5-tts",
-                    messages = msgs,
-                    audio = new { format = "wav", voice = voiceId },
-                }), Encoding.UTF8, "application/json");
+                req.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
                 using var resp = await Http.SendAsync(req, ct);
                 if (!resp.IsSuccessStatusCode) throw new UserFacingException(await FormatHttpErrorAsync(name, resp));
                 string json = await resp.Content.ReadAsStringAsync(ct);
@@ -2744,20 +3637,11 @@ public sealed class CloudVoiceService
 
             case CloudTtsProvider.Moss:
             {
-                string modelName = GetSavedModel(provider);
-                if (string.IsNullOrWhiteSpace(modelName)) modelName = "moss-tts-2.0-pro";
-                var body = new Dictionary<string, object>
-                {
-                    ["model"] = modelName,
-                    ["voice"] = voiceId,
-                    ["input"] = plain,
-                    ["response_format"] = "mp3",
-                };
-                if (!string.IsNullOrWhiteSpace(act.Instruction))
-                    body["instructions"] = act.Instruction;
+                var adv = ResolveAdv();
+                var body = BuildMossRequestBody(GetSavedModel(provider), voiceId, plain, act, adv);
                 using var req = new HttpRequestMessage(HttpMethod.Post, "https://studio.mosi.cn/api/v1/audio/speech");
                 req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
-                req.Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
+                req.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
                 using var resp = await Http.SendAsync(req, ct);
                 if (!resp.IsSuccessStatusCode) throw new UserFacingException(await FormatHttpErrorAsync(name, resp));
                 return await resp.Content.ReadAsByteArrayAsync(ct);
@@ -2765,30 +3649,12 @@ public sealed class CloudVoiceService
 
             case CloudTtsProvider.Gemini:
             {
-                string modelName = GetSavedModel(provider);
-                if (string.IsNullOrWhiteSpace(modelName)) modelName = "gemini-3.8-flash-tts";
-                string promptText = !string.IsNullOrWhiteSpace(act.Instruction)
-                    ? $"Read aloud verbatim with this performance direction ({act.Instruction}):\n{plain}"
-                    : plain;
-                var body = new
-                {
-                    contents = new[] { new { parts = new[] { new { text = promptText } } } },
-                    generationConfig = new
-                    {
-                        responseModalities = new[] { "AUDIO" },
-                        speechConfig = new
-                        {
-                            voiceConfig = new
-                            {
-                                prebuiltVoiceConfig = new { voiceName = voiceId },
-                            },
-                        },
-                    },
-                };
+                var adv = ResolveAdv();
+                var (modelName, body) = BuildGeminiRequestBody(GetSavedModel(provider), voiceId, plain, act, adv);
                 string url = $"https://generativelanguage.googleapis.com/v1beta/models/{Uri.EscapeDataString(modelName)}:generateContent";
                 using var req = new HttpRequestMessage(HttpMethod.Post, url);
                 req.Headers.Add("x-goog-api-key", apiKey);
-                req.Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
+                req.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
                 using var resp = await Http.SendAsync(req, ct);
                 if (!resp.IsSuccessStatusCode) throw new UserFacingException(await FormatHttpErrorAsync(name, resp));
                 return DecodeGeminiAudioResponse(await resp.Content.ReadAsStringAsync(ct));
@@ -2796,16 +3662,11 @@ public sealed class CloudVoiceService
 
             case CloudTtsProvider.SiliconFlow:
             {
-                var (modelName, actualVoice) = SplitSiliconFlowVoice(voiceId);
+                var adv = ResolveAdv();
+                var body = BuildSiliconFlowRequestBody(voiceId, plain, adv);
                 using var req = new HttpRequestMessage(HttpMethod.Post, "https://api.siliconflow.cn/v1/audio/speech");
                 req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
-                req.Content = new StringContent(JsonSerializer.Serialize(new
-                {
-                    model = modelName,
-                    voice = actualVoice,
-                    input = plain,
-                    response_format = "wav",
-                }), Encoding.UTF8, "application/json");
+                req.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
                 using var resp = await Http.SendAsync(req, ct);
                 if (!resp.IsSuccessStatusCode) throw new UserFacingException(await FormatHttpErrorAsync(name, resp));
                 return await resp.Content.ReadAsByteArrayAsync(ct);
@@ -2813,20 +3674,11 @@ public sealed class CloudVoiceService
 
             case CloudTtsProvider.DashScope:
             {
-                var inputObj = new Dictionary<string, object>
-                {
-                    ["text"] = plain,
-                    ["voice"] = voiceId,
-                };
-                if (!string.IsNullOrWhiteSpace(act.Instruction))
-                    inputObj["instructions"] = act.Instruction;
+                var adv = ResolveAdv();
+                var body = BuildDashScopeRequestBody(voiceId, plain, act, adv);
                 using var req = new HttpRequestMessage(HttpMethod.Post, "https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation");
                 req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
-                req.Content = new StringContent(JsonSerializer.Serialize(new
-                {
-                    model = "qwen3-tts-flash",
-                    input = inputObj,
-                }), Encoding.UTF8, "application/json");
+                req.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
                 using var resp = await Http.SendAsync(req, ct);
                 if (!resp.IsSuccessStatusCode) throw new UserFacingException(await FormatHttpErrorAsync(name, resp));
                 string json = await resp.Content.ReadAsStringAsync(ct);
@@ -2844,27 +3696,11 @@ public sealed class CloudVoiceService
 
             case CloudTtsProvider.MiniMax:
             {
-                var voiceSetting = new Dictionary<string, object>
-                {
-                    ["voice_id"] = voiceId,
-                    ["speed"] = 1.0,
-                    ["vol"] = 1.0,
-                    ["pitch"] = 0,
-                };
-                if (MiniMaxEmotion(act) is { Length: > 0 } emo)
-                    voiceSetting["emotion"] = emo;
-
+                var adv = ResolveAdv();
+                var body = BuildMiniMaxRequestBody(voiceId, plain, act, adv);
                 using var req = new HttpRequestMessage(HttpMethod.Post, "https://api.minimaxi.com/v1/t2a_v2");
                 req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
-                req.Content = new StringContent(JsonSerializer.Serialize(new
-                {
-                    model = "speech-2.8-hd",
-                    text = plain,
-                    stream = false,
-                    voice_setting = voiceSetting,
-                    audio_setting = new { sample_rate = 24000, bitrate = 64000, format = "wav", channel = 1 },
-                    output_format = "hex",
-                }), Encoding.UTF8, "application/json");
+                req.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
                 using var resp = await Http.SendAsync(req, ct);
                 if (!resp.IsSuccessStatusCode) throw new UserFacingException(await FormatHttpErrorAsync(name, resp));
                 string json = await resp.Content.ReadAsStringAsync(ct);
@@ -2897,12 +3733,11 @@ public sealed class CloudVoiceService
 
             case CloudTtsProvider.OpenAi:
             {
+                var adv = ResolveAdv();
+                var body = BuildOpenAiRequestBody(voiceId, plain, act, adv);
                 using var req = new HttpRequestMessage(HttpMethod.Post, "https://api.openai.com/v1/audio/speech");
                 req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
-                object payload = string.IsNullOrWhiteSpace(act.Instruction)
-                    ? new { model = "gpt-4o-mini-tts", voice = voiceId, input = plain, response_format = "wav" }
-                    : new { model = "gpt-4o-mini-tts", voice = voiceId, input = plain, response_format = "wav", instructions = act.Instruction };
-                req.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
+                req.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
                 using var resp = await Http.SendAsync(req, ct);
                 if (!resp.IsSuccessStatusCode) throw new UserFacingException(await FormatHttpErrorAsync(name, resp));
                 return await resp.Content.ReadAsByteArrayAsync(ct);
@@ -2928,13 +3763,11 @@ public sealed class CloudVoiceService
 
             case CloudTtsProvider.ElevenLabs:
             {
-                bool hasTags = !(string.IsNullOrEmpty(act.Head) && string.IsNullOrEmpty(act.Tail));
-                string modelId = hasTags ? "eleven_v3" : "eleven_flash_v2_5";
-                string inputText = hasTags ? $"{act.Head}{plain}{act.Tail}" : plain;
-
+                var adv = ResolveAdv();
+                var body = BuildElevenLabsRequestBody(plain, act, adv);
                 using var req = new HttpRequestMessage(HttpMethod.Post, $"https://api.elevenlabs.io/v1/text-to-speech/{Uri.EscapeDataString(voiceId)}?output_format=pcm_24000");
                 req.Headers.Add("xi-api-key", apiKey);
-                req.Content = new StringContent(JsonSerializer.Serialize(new { text = inputText, model_id = modelId }), Encoding.UTF8, "application/json");
+                req.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
                 using var resp = await Http.SendAsync(req, ct);
                 if (!resp.IsSuccessStatusCode) throw new UserFacingException(await FormatHttpErrorAsync(name, resp));
                 byte[] pcm = await resp.Content.ReadAsByteArrayAsync(ct);
@@ -2973,7 +3806,7 @@ public sealed class CloudVoiceService
                         ct);
                 }
 
-                var adv = GetAdvancedParams(provider);
+                var adv = ResolveAdv();
                 using var req = new HttpRequestMessage(HttpMethod.Post, endpoint);
                 if (!string.IsNullOrEmpty(apiKey))
                     req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
@@ -3043,35 +3876,11 @@ public sealed class CloudVoiceService
         string voiceId,
         string plain,
         CloudVoiceActing act,
-        string resourceOverride,
+        string savedModel,
+        CustomTtsAdvancedParams adv,
         CancellationToken ct)
     {
-        string resourceId = string.IsNullOrWhiteSpace(resourceOverride) ? "seed-tts-2.0" : resourceOverride.Trim();
-        var audioParams = new Dictionary<string, object>
-        {
-            ["format"] = "mp3",
-            ["sample_rate"] = 24000,
-        };
-        if (!string.IsNullOrEmpty(act.Emotion))
-            audioParams["emotion"] = act.Emotion;
-
-        var additions = new Dictionary<string, object> { ["disable_markdown_filter"] = true };
-        if (!string.IsNullOrWhiteSpace(act.PrevContext))
-            additions["context_texts"] = new[] { act.PrevContext };
-        if (!string.IsNullOrWhiteSpace(act.Instruction))
-            additions["instruction"] = act.Instruction;
-
-        var body = new Dictionary<string, object>
-        {
-            ["user"] = new { uid = "yuyue" },
-            ["req_params"] = new Dictionary<string, object>
-            {
-                ["text"] = plain,
-                ["speaker"] = voiceId,
-                ["audio_params"] = audioParams,
-                ["additions"] = JsonSerializer.Serialize(additions),
-            },
-        };
+        var (resourceId, body) = BuildVolcengineV3RequestBody(savedModel, voiceId, plain, act, adv);
 
         using var req = new HttpRequestMessage(HttpMethod.Post, "https://openspeech.bytedance.com/api/v3/tts/unidirectional");
         req.Headers.TryAddWithoutValidation("X-Api-Resource-Id", resourceId);
@@ -3085,7 +3894,7 @@ public sealed class CloudVoiceService
         {
             req.Headers.TryAddWithoutValidation("X-Api-Key", rawKey);
         }
-        req.Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
+        req.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
 
         try
         {
@@ -3187,7 +3996,7 @@ public sealed class CloudVoiceService
         return await EnsureWavBytesAsync(raw, ct);
     }
 
-    private static async Task<byte[]> EnsureWavBytesAsync(byte[] data, CancellationToken ct)
+    internal static async Task<byte[]> EnsureWavBytesAsync(byte[] data, CancellationToken ct)
     {
         if (data.Length < 12) return data;
         string ext = SniffExt(data, "wav");
@@ -3569,6 +4378,8 @@ public sealed class CloudVoiceService
             if (IsFishTtsEndpoint(GetSavedUrl(prov))) return ResolveFishTtsModel(prov);
             return ComputeCustomParamsSignature(GetAdvancedParams(prov), GetSavedUrl(prov), GetSavedModel(prov), language);
         }
+        if (SupportsCloudCustomAndAdvanced(prov))
+            return ComputeTier2CacheTag(prov, GetAdvancedParams(prov), language);
         return "";
     }
 

@@ -18,6 +18,7 @@ struct MacReaderMorePopover: View {
     @Bindable var model: ReaderModel
     let openInfo: () -> Void
     var openListen: () -> Void = {}
+    var openChapterExport: (() -> Void)? = nil
     let dismiss: () -> Void
 
     @Environment(\.colorScheme) private var scheme
@@ -368,7 +369,7 @@ struct MacReaderMorePopover: View {
         return VStack(spacing: 2) {
             if !isPdf {
                 MacPopoverActionRow(
-                    icon: "paintbrush",
+                    icon: "drop.halffull",
                     iconColor: ink2,
                     title: String(localized: "着色规则"),
                     ink: ink,
@@ -427,6 +428,32 @@ struct MacReaderMorePopover: View {
                     }
                 }
                 .frame(width: 280)
+            }
+
+            if !isPdf, let openChapterExport,
+               let player = model.player,
+               (player.spot?.section ?? model.section) != nil,
+               player.currentVoice(for: player.language) != nil
+            {
+                MacPopoverActionRow(
+                    icon: "square.and.arrow.up",
+                    iconColor: ink2,
+                    title: String(localized: "导出本章音频与字幕"),
+                    ink: ink,
+                    hoverBg: rowHover
+                ) {
+                    HStack(spacing: 4) {
+                        Text(String(localized: "音频 · LRC"))
+                            .font(.yy(size: 11))
+                            .foregroundStyle(ink3)
+                        Image(systemName: "chevron.right")
+                            .font(.yy(size: 9.5, weight: .semibold))
+                            .foregroundStyle(ink3)
+                    }
+                } action: {
+                    dismiss()
+                    openChapterExport()
+                }
             }
 
             MacPopoverActionRow(

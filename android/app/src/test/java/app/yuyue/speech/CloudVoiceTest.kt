@@ -165,6 +165,133 @@ class CloudVoiceTest {
         val p2 = p1.copy(extraBody = """{"speed":1.25}""")
         assertTrue(p1.cacheFingerprint("kokoro", "en-US") != p2.cacheFingerprint("kokoro", "en-US"))
         assertTrue(p1.cacheFingerprint("kokoro", "en-US") != p1.cacheFingerprint("kokoro", "ja-JP"))
+
+        val refreshHeaders = CloudVoice.localHeaders("local-key", """{"X-Auth":"token-123","X-Org":"book"}""")
+        assertTrue(refreshHeaders.contains("Authorization" to "Bearer local-key"))
+        assertTrue(refreshHeaders.contains("X-Auth" to "token-123"))
+        assertTrue(refreshHeaders.contains("X-Org" to "book"))
+    }
+
+    @Test
+    fun tier2CloudProvidersSupportModelOverrideMergedInstructionsProtectedExtraBodyAndCacheInvalidation() {
+        val tier2 = setOf(
+            CloudVoice.Provider.OpenAI,
+            CloudVoice.Provider.MiniMax,
+            CloudVoice.Provider.DashScope,
+            CloudVoice.Provider.Volcengine,
+            CloudVoice.Provider.SiliconFlow,
+            CloudVoice.Provider.ElevenLabs,
+            CloudVoice.Provider.Gemini,
+            CloudVoice.Provider.Moss,
+            CloudVoice.Provider.Xiaomi,
+        )
+        for (p in CloudVoice.Provider.entries) {
+            assertEquals(p in tier2, p.supportsCloudCustomAndAdvanced)
+        }
+
+        val defaultParams = CloudVoice.LocalTtsAdvancedParams()
+        assertTrue(defaultParams.isDefault)
+        val params = CloudVoice.LocalTtsAdvancedParams(
+            modelOverride = "custom-tts-v2",
+            instructions = "warm audiobook narrator",
+            extraBody = """{"input":"HACK","voice":"HACK","text":"HACK","stream":true,"output_format":"raw","contents":"HACK","messages":"HACK","audio":"HACK","app":"HACK","user":"HACK","speed":1.15,"temperature":0.7}""",
+        )
+        assertFalse(params.isDefault)
+        assertTrue(defaultParams.cacheSignature() != params.cacheSignature())
+        assertTrue(params.cacheSignature() != params.copy(modelOverride = "custom-tts-v3").cacheSignature())
+
+        val acting = CloudVoice.Acting(
+            instruction = "whisper gently",
+            head = "[soft] ",
+            tail = "",
+            style = null,
+            degree = 1.0,
+            emotion = "calm",
+            prevContext = "prev line",
+        )
+
+        // OpenAI
+        val openai = CloudVoice.buildCloudSpeechRequest(CloudVoice.Provider.OpenAI, "gpt-4o-mini-tts", "alloy", "Hello", acting, params)
+        assertEquals("custom-tts-v2", openai.bodyMap["model"])
+        assertEquals("Hello", openai.bodyMap["input"])
+        assertEquals("alloy", openai.bodyMap["voice"])
+        assertEquals("warm audiobook narrator; whisper gently", openai.bodyMap["instructions"])
+        assertEquals(1.15, (openai.bodyMap["speed"] as Number).toDouble(), 1e-6)
+
+        // Moss
+        val moss = CloudVoice.buildCloudSpeechRequest(CloudVoice.Provider.Moss, "moss-tts-2.0-pro", "v1", "Hi", acting, params)
+        assertEquals("custom-tts-v2", moss.bodyMap["model"])
+        assertEquals("Hi", moss.bodyMap["input"])
+        assertEquals("v1", moss.bodyMap["voice"])
+        assertEquals("warm audiobook narrator; whisper gently", moss.bodyMap["instructions"])
+        assertEquals(0.7, (moss.bodyMap["temperature"] as Number).toDouble(), 1e-6)
+
+        // SiliconFlow
+        val sf = CloudVoice.buildCloudSpeechRequest(CloudVoice.Provider.SiliconFlow, "FunAudioLLM/CosyVoice2-0.5B", "alex", "Test", acting, params)
+        assertEquals("custom-tts-v2", sf.bodyMap["model"])
+        assertEquals("Test", sf.bodyMap["input"])
+        assertEquals("alex", sf.bodyMap["voice"])
+        assertEquals(1.15, (sf.bodyMap["speed"] as Number).toDouble(), 1e-6)
+
+        // DashScope
+        val ds = CloudVoice.buildCloudSpeechRequest(CloudVoice.Provider.DashScope, "qwen3-tts-flash", "Cherry", "你好", acting, params)
+        assertEquals("custom-tts-v2", ds.bodyMap["model"])
+        @Suppress("UNCHECKED_CAST")
+        val dsInput = ds.bodyMap["input"] as Map<String, Any?>
+        assertEquals("你好", dsInput["text"])
+        assertEquals("Cherry", dsInput["voice"])
+        assertEquals("warm audiobook narrator; whisper gently", dsInput["instructions"])
+        assertEquals(1.15, (ds.bodyMap["speed"] as Number).toDouble(), 1e-6)
+
+        // MiniMax
+        val mm = CloudVoice.buildCloudSpeechRequest(CloudVoice.Provider.MiniMax, "speech-2.8-hd", "female-tianmei", "你好", acting, params)
+        assertEquals("custom-tts-v2", mm.bodyMap["model"])
+        assertEquals("你好", mm.bodyMap["text"])
+        assertEquals(false, mm.bodyMap["stream"])
+        assertEquals("hex", mm.bodyMap["output_format"])
+        assertEquals(0.7, (mm.bodyMap["temperature"] as Number).toDouble(), 1e-6)
+
+        // ElevenLabs
+        val el = CloudVoice.buildCloudSpeechRequest(CloudVoice.Provider.ElevenLabs, "eleven_v3", "voice-1", "Line", acting, params)
+        assertEquals("custom-tts-v2", el.bodyMap["model_id"])
+        assertEquals("[soft] Line", el.bodyMap["text"])
+        assertEquals(1.15, (el.bodyMap["speed"] as Number).toDouble(), 1e-6)
+
+        // Gemini
+        val gm = CloudVoice.buildCloudSpeechRequest(CloudVoice.Provider.Gemini, "gemini-3.8-flash-tts", "Kore", "Speak", acting, params)
+        assertEquals("custom-tts-v2", gm.model)
+        assertTrue(gm.bodyMap["contents"] is List<*>)
+        assertTrue(gm.bodyJson.contains("warm audiobook narrator; whisper gently"))
+        assertEquals(0.7, (gm.bodyMap["temperature"] as Number).toDouble(), 1e-6)
+
+        // Xiaomi
+        val xm = CloudVoice.buildCloudSpeechRequest(CloudVoice.Provider.Xiaomi, "mimo-v2.5-tts", "mimo_default", "句子", acting, params)
+        assertEquals("custom-tts-v2", xm.bodyMap["model"])
+        assertTrue(xm.bodyMap["messages"] is List<*>)
+        assertTrue(xm.bodyMap["audio"] is Map<*, *>)
+        assertTrue(xm.bodyJson.contains("warm audiobook narrator; whisper gently"))
+        assertEquals(0.7, (xm.bodyMap["temperature"] as Number).toDouble(), 1e-6)
+
+        // Volcengine v3 & v1
+        val mergedActing = acting.copy(instruction = CloudVoice.mergeInstructions(params.instructions, acting.instruction).orEmpty())
+        val v3 = CloudVoice.buildVolcengineV3Request("zh_female", "正文", mergedActing, params.modelOverride, params.extraBody)
+        assertEquals("custom-tts-v2", v3.model)
+        @Suppress("UNCHECKED_CAST")
+        val v3Req = v3.bodyMap["req_params"] as Map<String, Any?>
+        assertEquals("正文", v3Req["text"])
+        assertFalse(v3Req.containsKey("app"))
+        assertFalse(v3Req.containsKey("user"))
+        assertEquals(1.15, (v3Req["speed"] as Number).toDouble(), 1e-6)
+        assertTrue((v3Req["additions"] as String).contains("warm audiobook narrator; whisper gently"))
+
+        val v1 = CloudVoice.buildVolcengineV1Request("app1", "tok1", "zh_female", "正文", mergedActing, params)
+        @Suppress("UNCHECKED_CAST")
+        val v1Req = v1.bodyMap["request"] as Map<String, Any?>
+        assertEquals("正文", v1Req["text"])
+        assertFalse(v1Req.containsKey("app"))
+        assertFalse(v1Req.containsKey("user"))
+        assertEquals(0.7, (v1Req["temperature"] as Number).toDouble(), 1e-6)
+        assertTrue((v1Req["extra_param"] as String).contains("warm audiobook narrator; whisper gently"))
     }
 
     @Test
@@ -404,5 +531,145 @@ class CloudVoiceTest {
         )
         assertEquals(listOf("default", "v2", "c1", "v1"), merged.map { it[0] })
         assertEquals("我的自定义 V2", merged[1][1])
+    }
+
+    @Test
+    fun extraParamTypeInferenceAndRowRoundTripAreLossless() {
+        assertEquals("布尔" to true, CloudVoice.inferExtraParamValue("true", CloudVoice.ExtraParamValueType.AUTO))
+        assertEquals("布尔" to false, CloudVoice.inferExtraParamValue("FALSE", CloudVoice.ExtraParamValueType.AUTO))
+        assertEquals("数字" to 42L, CloudVoice.inferExtraParamValue("42", CloudVoice.ExtraParamValueType.AUTO))
+        val (fLabel, fVal) = CloudVoice.inferExtraParamValue("1.25", CloudVoice.ExtraParamValueType.AUTO)
+        assertEquals("数字", fLabel)
+        assertEquals(1.25, (fVal as Number).toDouble(), 1e-9)
+        val (objLabel, objVal) = CloudVoice.inferExtraParamValue("""{"k":1}""", CloudVoice.ExtraParamValueType.AUTO)
+        assertEquals("JSON", objLabel)
+        assertTrue(objVal is Map<*, *>)
+        val (arrLabel, arrVal) = CloudVoice.inferExtraParamValue("[1, 2]", CloudVoice.ExtraParamValueType.AUTO)
+        assertEquals("JSON", arrLabel)
+        assertTrue(arrVal is List<*>)
+        assertEquals("文本" to "hello", CloudVoice.inferExtraParamValue("hello", CloudVoice.ExtraParamValueType.AUTO))
+        assertEquals("文本" to "{broken", CloudVoice.inferExtraParamValue("{broken", CloudVoice.ExtraParamValueType.AUTO))
+
+        // Explicit overrides and fallbacks
+        assertEquals("文本" to "123", CloudVoice.inferExtraParamValue("123", CloudVoice.ExtraParamValueType.STRING))
+        assertEquals("文本" to "true", CloudVoice.inferExtraParamValue("true", CloudVoice.ExtraParamValueType.STRING))
+        assertEquals("数字" to 7L, CloudVoice.inferExtraParamValue("7", CloudVoice.ExtraParamValueType.NUMBER))
+        assertEquals("文本" to "not-a-num", CloudVoice.inferExtraParamValue("not-a-num", CloudVoice.ExtraParamValueType.NUMBER))
+        assertEquals("布尔" to true, CloudVoice.inferExtraParamValue("true", CloudVoice.ExtraParamValueType.BOOLEAN))
+        assertEquals("文本" to "yes", CloudVoice.inferExtraParamValue("yes", CloudVoice.ExtraParamValueType.BOOLEAN))
+
+        // Parse/encode extra rows
+        assertEquals(emptyList<CloudVoice.ExtraParamRow>(), CloudVoice.parseExtraParamRows("   "))
+        assertNull(CloudVoice.parseExtraParamRows("[1, 2]"))
+        assertNull(CloudVoice.parseExtraParamRows("{broken"))
+
+        val srcJson = """{"speed":1.15,"seed":42,"flag":true,"numeric_str":"123","bool_str":"true","nested":{"a":1},"text":"hello"}"""
+        val rows = CloudVoice.parseExtraParamRows(srcJson)!!
+        assertEquals(CloudVoice.ExtraParamValueType.STRING, rows.first { it.key == "numeric_str" }.valueType)
+        assertEquals(CloudVoice.ExtraParamValueType.STRING, rows.first { it.key == "bool_str" }.valueType)
+        val encoded = CloudVoice.encodeExtraParamRows(rows)
+        val reparsed = CloudVoice.parseOptionalJsonObject(encoded).getOrThrow()!!
+        assertEquals(1.15, (reparsed["speed"] as Number).toDouble(), 1e-6)
+        assertEquals(42L, reparsed["seed"])
+        assertEquals(true, reparsed["flag"])
+        assertEquals("123", reparsed["numeric_str"])
+        assertEquals("true", reparsed["bool_str"])
+        assertEquals("hello", reparsed["text"])
+        assertTrue(reparsed["nested"] is Map<*, *>)
+
+        assertEquals("", CloudVoice.encodeExtraParamRows(listOf(CloudVoice.ExtraParamRow("  ", "ignored"))))
+
+        // Header rows round-trip
+        assertEquals(emptyList<CloudVoice.HeaderRow>(), CloudVoice.parseHeaderRows(""))
+        assertEquals(emptyList<CloudVoice.HeaderRow>(), CloudVoice.parseHeaderRows("{broken"))
+        val headerJson = CloudVoice.encodeHeaderRows(
+            listOf(
+                CloudVoice.HeaderRow("X-API-Key", "secret-1"),
+                CloudVoice.HeaderRow("X-Tenant", "books"),
+                CloudVoice.HeaderRow("", "ignored"),
+                CloudVoice.HeaderRow("X-Empty", "   "),
+            ),
+        )
+        val parsedHeaders = CloudVoice.parseHeaderRows(headerJson)
+        assertEquals(
+            listOf(CloudVoice.HeaderRow("X-API-Key", "secret-1"), CloudVoice.HeaderRow("X-Tenant", "books")),
+            parsedHeaders,
+        )
+    }
+
+    @Test
+    fun parseCurlOrJsonAndProviderCapabilitiesBehaveDeterministically() {
+        val localCurl = """
+            curl -X POST https://tts.local/v1/audio/speech \
+              -H "Content-Type: application/json" \
+              -H "Authorization: Bearer sk-ignored" \
+              -H "X-API-Key: local-secret" \
+              --header 'X-Trace: req-42' \
+              --data-raw '{"model":"kokoro-v2","input":"should-skip","response_format":"mp3","instructions":"calm narrator","speed":1.2,"seed":7}'
+        """.trimIndent()
+        val localParsed = CloudVoice.parseCurlOrJson(localCurl, CloudVoice.Provider.Local)!!
+        assertEquals("kokoro-v2", localParsed.modelOverride)
+        assertEquals("calm narrator", localParsed.instructions)
+        assertEquals("mp3", localParsed.responseFormat)
+        assertEquals(
+            listOf(CloudVoice.HeaderRow("X-API-Key", "local-secret"), CloudVoice.HeaderRow("X-Trace", "req-42")),
+            localParsed.headers,
+        )
+        assertEquals(listOf("speed", "seed"), localParsed.extraRows.map { it.key })
+
+        // Cloud provider ignores custom headers & response_format extraction, filters protected keys
+        val openAiCurl = """
+            curl https://api.openai.com/v1/audio/speech \
+              -H "Authorization: Bearer sk-test" \
+              -H "X-Custom: drop-for-cloud" \
+              -d '{"model":"gpt-4o-mini-tts","voice":"alloy","input":"hello","instructions":"warm","speed":1.1}'
+        """.trimIndent()
+        val openAiParsed = CloudVoice.parseCurlOrJson(openAiCurl, CloudVoice.Provider.OpenAI)!!
+        assertEquals("gpt-4o-mini-tts", openAiParsed.modelOverride)
+        assertEquals("warm", openAiParsed.instructions)
+        assertNull(openAiParsed.responseFormat)
+        assertTrue(openAiParsed.headers.isEmpty())
+        assertEquals(listOf("speed"), openAiParsed.extraRows.map { it.key })
+
+        // Bare JSON on MiniMax (no cloud instructions, protects text/stream/output_format)
+        val miniMaxJson = """{"model":"speech-2.8-turbo","text":"skip","stream":true,"output_format":"hex","speed":1.05}"""
+        val miniMaxParsed = CloudVoice.parseCurlOrJson(miniMaxJson, CloudVoice.Provider.MiniMax)!!
+        assertEquals("speech-2.8-turbo", miniMaxParsed.modelOverride)
+        assertNull(miniMaxParsed.instructions)
+        assertEquals(listOf("speed"), miniMaxParsed.extraRows.map { it.key })
+
+        // Bare JSON on ElevenLabs with model_id
+        val elParsed = CloudVoice.parseCurlOrJson("""{"model_id":"eleven_v3","text":"skip","seed":9}""", CloudVoice.Provider.ElevenLabs)!!
+        assertEquals("eleven_v3", elParsed.modelOverride)
+        assertEquals(listOf("seed"), elParsed.extraRows.map { it.key })
+
+        // Invalid / empty inputs
+        assertNull(CloudVoice.parseCurlOrJson("", CloudVoice.Provider.OpenAI))
+        assertNull(CloudVoice.parseCurlOrJson("not json", CloudVoice.Provider.OpenAI))
+        assertNull(CloudVoice.parseCurlOrJson("[1, 2]", CloudVoice.Provider.OpenAI))
+        assertNull(CloudVoice.parseCurlOrJson("{}", CloudVoice.Provider.OpenAI))
+        assertNull(CloudVoice.parseCurlOrJson("curl https://example.com", CloudVoice.Provider.Local))
+        assertNull(CloudVoice.parseCurlOrJson("curl -d '{broken' https://example.com", CloudVoice.Provider.Local))
+
+        // Provider capabilities
+        val instructionCapable = setOf(
+            CloudVoice.Provider.OpenAI,
+            CloudVoice.Provider.Moss,
+            CloudVoice.Provider.DashScope,
+            CloudVoice.Provider.Gemini,
+            CloudVoice.Provider.Xiaomi,
+            CloudVoice.Provider.Volcengine,
+        )
+        for (p in CloudVoice.Provider.entries) {
+            assertEquals(p in instructionCapable, p.supportsCloudInstructions)
+            if (p.supportsCloudCustomAndAdvanced) {
+                assertTrue("Expected presets for ${p.key}", p.modelPresets.isNotEmpty())
+            } else {
+                assertTrue("Expected empty presets for ${p.key}", p.modelPresets.isEmpty())
+            }
+        }
+        assertEquals(setOf("input", "voice"), CloudVoice.protectedExtraKeys(CloudVoice.Provider.OpenAI))
+        assertEquals(setOf("text", "stream", "output_format"), CloudVoice.protectedExtraKeys(CloudVoice.Provider.MiniMax))
+        assertEquals(setOf("input"), CloudVoice.protectedExtraKeys(CloudVoice.Provider.Local))
     }
 }

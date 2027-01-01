@@ -232,7 +232,7 @@ final class DailyQuote {
 final class ListeningFocus {
     static let shared = ListeningFocus()
 
-    /// The service shown in the right column (its key / endpoint); nil: the voice card.
+    /// The service explicitly shown in the right column (its key / endpoint); nil uses the active voice's source.
     var page: CloudVoice.Provider?
     /// Adding a new voice source from the catalog sheet.
     var addingSheet = false
@@ -246,8 +246,10 @@ final class ListeningFocus {
     var highlightOpen = false
     /// Which kind of book the voices are being chosen for.
     var book = VoiceBook.defaultForUI
-    /// The voice last clicked to listen to, for the right column's card.
+    /// The voice last clicked to listen to.
     var listening: String?
+    /// Which book language row triggered the active preview (disambiguates bilingual voices).
+    var listeningBook: VoiceBook?
     /// Active sources (with a key, explicitly enabled, or auto-discovered on localhost).
     private(set) var added: [CloudVoice.Provider] = []
     var tick = 0
@@ -278,6 +280,7 @@ final class ListeningFocus {
         userPickedBook = true
         book = next
         listening = nil
+        listeningBook = nil
         Voices.stopPreview()
     }
 
@@ -295,16 +298,13 @@ final class ListeningFocus {
     func customLine(_ book: VoiceBook) -> String? { lines[book] }
     func line(_ book: VoiceBook) -> String { lines[book] ?? book.line }
 
-    func listen(_ voice: any Voice, text: String) {
+    func listen(_ voice: any Voice, text: String, book targetBook: VoiceBook? = nil) {
+        let effectiveBook = targetBook ?? book
         if voice is MiliVoice, !MiliModel.isInstalled {
             Voices.stopPreview()
-            if source == nil {
-                page = nil
-                macPanel = false
-                macPanelSource = nil
-            }
             listening = voice.id
-            MiliDownload.shared.queueSelection(voice.id, for: book.key)
+            listeningBook = targetBook
+            MiliDownload.shared.queueSelection(voice.id, for: effectiveBook.key)
             tick &+= 1
             return
         }
@@ -312,41 +312,38 @@ final class ListeningFocus {
            let ctx = LiveVoiceModel.context,
            !PokkaModel.isVoiceInstalled(pv.spec, in: ctx.dataDir) {
             Voices.stopPreview()
-            page = nil
-            macPanel = false
-            macPanelSource = nil
             listening = voice.id
-            PokkaDownload.shared.queueSelection(voice.id, for: book.key, tier: PokkaModel.requiredTier(for: pv.spec))
+            listeningBook = targetBook
+            PokkaDownload.shared.queueSelection(voice.id, for: effectiveBook.key, tier: PokkaModel.requiredTier(for: pv.spec))
             tick &+= 1
             return
         }
         if voice is NeuTtsVoice, !NeuTtsModel.isInstalled {
             Voices.stopPreview()
-            page = nil
-            macPanel = false
-            macPanelSource = nil
             listening = voice.id
-            NeuTtsDownload.shared.queueSelection(voice.id, for: book.key)
+            listeningBook = targetBook
+            NeuTtsDownload.shared.queueSelection(voice.id, for: effectiveBook.key)
             tick &+= 1
             return
         }
         if voice is KokoroVoice, !KokoroModel.isInstalled {
             Voices.stopPreview()
-            page = nil
-            macPanel = false
-            macPanelSource = nil
             listening = voice.id
-            KokoroDownload.shared.queueSelection(voice.id, for: book.key)
+            listeningBook = targetBook
+            KokoroDownload.shared.queueSelection(voice.id, for: effectiveBook.key)
             tick &+= 1
             return
         }
-        if PreviewState.shared.voiceID == voice.id { Voices.stopPreview(); return }
-        page = nil
-        macPanel = false
-        macPanelSource = nil
+        if PreviewState.shared.voiceID == voice.id,
+           targetBook == nil || listeningBook == targetBook {
+            listeningBook = nil
+            Voices.stopPreview()
+            return
+        }
         listening = voice.id
+        listeningBook = targetBook
         heard.insert(voice.id)
-        Voices.preview(voice, text: text)
+        Voices.preview(voice, text: text, language: targetBook?.rawValue)
     }
 
     func send(_ text: String, book: VoiceBook) {
@@ -425,9 +422,16 @@ final class ListeningFocus {
         highlightOpen = false
         source = s
         listening = nil
-        macPanel = false
-        macPanelSource = nil
-        if case .cloud(let p) = s, page != p { page = nil }
+        switch s {
+        case .cloud(let p):
+            macPanel = false
+            macPanelSource = nil
+            page = p.isSetUp ? p : nil
+        case .mili, .pokka, .neutts, .kokoro, .mac:
+            page = nil
+            macPanel = true
+            macPanelSource = s
+        }
     }
 
     func openHighlight() {
@@ -442,28 +446,40 @@ final class ListeningFocus {
     func close() {
         Voices.stopPreview()
         source = nil
+        page = nil
         highlightOpen = false
         listening = nil
+        listeningBook = nil
         macPanel = false
         macPanelSource = nil
     }
 
-    func isShowingConfig(for target: VoiceSource) -> Bool {
-        switch target {
-        case .cloud(let p):
-            return !macPanel && page == p
-        case .mili, .pokka, .neutts, .kokoro, .mac:
-            return macPanel && (macPanelSource ?? source ?? .neutts) == target
+    /// Non-nil when a source subpage is open or a source's config was explicitly opened via context menu / debug flag.
+    /// When nil (default on 朗读首页), the right column shows the per-language voice overview (`ListeningVoicesOverview`).
+    var explicitConfigSource: VoiceSource? {
+        if macPanel {
+            return macPanelSource ?? source ?? .neutts
         }
+        if let p = page, p.isSetUp {
+            return .cloud(p)
+        }
+        if let source {
+            return source
+        }
+        return nil
     }
 
-    func toggleConfig(for target: VoiceSource) {
-        if isShowingConfig(for: target) {
-            page = nil
-            macPanel = false
-            macPanelSource = nil
-            return
-        }
+    func isShowingConfig(for target: VoiceSource) -> Bool {
+        explicitConfigSource == target
+    }
+
+    func clearExplicitConfig() {
+        page = nil
+        macPanel = false
+        macPanelSource = nil
+    }
+
+    func inspectConfig(for target: VoiceSource) {
         switch target {
         case .cloud(let p):
             macPanel = false
@@ -708,6 +724,7 @@ extension CloudVoice.Provider {
         d.removeObject(forKey: responseFormatName)
         d.removeObject(forKey: languageModeName)
         d.removeObject(forKey: customLanguageName)
+        d.removeObject(forKey: modelOverrideName)
         d.removeObject(forKey: defaultInstructionsName)
         d.removeObject(forKey: extraBodyName)
         d.removeObject(forKey: customHeadersName)
@@ -1164,10 +1181,12 @@ struct FishCustomVoicesSection: View {
     }
 }
 
-/// Shared custom voice management section for custom / local OpenAI-compatible TTS endpoints.
+/// Shared custom voice management section for local & supported paid cloud TTS endpoints.
+/// Quiet by default: saved voices + single expand trigger so empty inputs never clutter the sidebar.
 struct LocalCustomVoicesSection: View {
     let provider: CloudVoice.Provider
     let onChanged: () -> Void
+    @State private var adding = false
     @State private var voiceID = ""
     @State private var displayName = ""
     @State private var langTag = ""
@@ -1177,33 +1196,6 @@ struct LocalCustomVoicesSection: View {
         let canAdd = !voiceID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         PanelLabel(String(localized: "自定义音色"))
         PanelCard {
-            PanelField(
-                label: String(localized: "音色 ID"),
-                text: $voiceID,
-                prompt: String(localized: "音色 ID"),
-                mono: true,
-                submit: addVoice
-            )
-            PanelField(
-                label: String(localized: "名称"),
-                text: $displayName,
-                prompt: String(localized: "显示名称（可选）"),
-                mono: false,
-                submit: addVoice
-            )
-            PanelField(
-                label: String(localized: "语种"),
-                text: $langTag,
-                prompt: String(localized: "语种（留空表示多语言，如 ja / fr）"),
-                mono: true,
-                submit: addVoice
-            )
-            PanelButton(systemImage: "plus.circle", tint: YYColor.ok) {
-                Text("添加音色").foregroundStyle(YYColor.ok)
-                Spacer(minLength: 8)
-            } action: { addVoice() }
-            .opacity(canAdd ? 1 : 0.6)
-
             ForEach(saved) { v in
                 PanelRow {
                     VStack(alignment: .leading, spacing: 1) {
@@ -1236,6 +1228,51 @@ struct LocalCustomVoicesSection: View {
                     .accessibilityLabel(Text("移除"))
                 }
             }
+
+            if adding {
+                PanelField(
+                    label: String(localized: "音色 ID"),
+                    text: $voiceID,
+                    prompt: String(localized: "音色 ID"),
+                    mono: true,
+                    autofocus: true,
+                    submit: addVoice,
+                    cancel: cancelAdd
+                )
+                PanelField(
+                    label: String(localized: "名称"),
+                    text: $displayName,
+                    prompt: String(localized: "显示名称（可选）"),
+                    mono: false,
+                    submit: addVoice,
+                    cancel: cancelAdd
+                )
+                PanelField(
+                    label: String(localized: "语种"),
+                    text: $langTag,
+                    prompt: String(localized: "语种（留空表示多语言，如 ja / fr）"),
+                    mono: true,
+                    submit: addVoice,
+                    cancel: cancelAdd
+                )
+                HStack(spacing: 8) {
+                    Spacer(minLength: 0)
+                    Button("取消", action: cancelAdd)
+                        .buttonStyle(YYButtonStyle(kind: .ghost, size: .small))
+                    Button("保存", action: addVoice)
+                        .buttonStyle(YYButtonStyle(kind: .main, size: .small))
+                        .disabled(!canAdd)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+            } else {
+                PanelButton(systemImage: "plus.circle", tint: YYColor.ok) {
+                    Text("添加自定义音色").foregroundStyle(YYColor.ok)
+                    Spacer(minLength: 8)
+                } action: {
+                    withAnimation(YYMotion.standard) { adding = true }
+                }
+            }
         }
     }
 
@@ -1246,115 +1283,1101 @@ struct LocalCustomVoicesSection: View {
         voiceID = ""
         displayName = ""
         langTag = ""
+        withAnimation(YYMotion.standard) { adding = false }
+        onChanged()
+    }
+
+    private func cancelAdd() {
+        voiceID = ""
+        displayName = ""
+        langTag = ""
+        withAnimation(YYMotion.standard) { adding = false }
+    }
+}
+
+/// Quiet sound-shaping section in sidebar / iOS source settings (model override + reading tone).
+struct VoicePreferencesSection: View {
+    let provider: CloudVoice.Provider
+    var reloadTick: Int = 0
+    let onChanged: () -> Void
+    @State private var modelOverride = ""
+    @State private var modelDraft = ""
+    @State private var editingCustomModel = false
+    @State private var defaultInstructions = ""
+    @State private var editingCustomTone = false
+    @State private var syncing = false
+    @FocusState private var toneFieldFocused: Bool
+
+    private static let tonePresets: [(title: String, value: String)] = [
+        (String(localized: "平和旁白"), String(localized: "语速平稳，用温和克制的旁白口吻朗读")),
+        (String(localized: "深夜轻读"), String(localized: "声音轻柔舒缓，句尾略作停顿")),
+        (String(localized: "明快清晰"), String(localized: "吐字清晰，节奏轻快")),
+    ]
+
+    private var activeModelDisplay: String {
+        let trimmed = modelOverride.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { return trimmed }
+        return provider.defaultModel.isEmpty ? String(localized: "默认") : provider.defaultModel
+    }
+
+    private var matchedTonePreset: (title: String, value: String)? {
+        let trimmed = defaultInstructions.trimmingCharacters(in: .whitespacesAndNewlines)
+        return Self.tonePresets.first { $0.value == trimmed }
+    }
+
+    private var activeToneTitle: String {
+        let trimmed = defaultInstructions.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            return editingCustomTone ? String(localized: "自定义") : String(localized: "默认")
+        }
+        return matchedTonePreset?.title ?? String(localized: "自定义")
+    }
+
+    private var showsCustomToneRow: Bool {
+        let trimmed = defaultInstructions.trimmingCharacters(in: .whitespacesAndNewlines)
+        return editingCustomTone || (!trimmed.isEmpty && matchedTonePreset == nil)
+    }
+
+    var body: some View {
+        let showModel = provider.supportsCloudCustomAndAdvanced
+        let showInstructions = provider.isLocal || provider.supportsCloudInstructions
+        if showModel || showInstructions {
+            PanelLabel(String(localized: "声音偏好"))
+            PanelCard {
+                if showModel {
+                    modelRow
+                }
+                if showInstructions {
+                    toneRow
+                    if showsCustomToneRow {
+                        VStack(alignment: .leading, spacing: 0) {
+                            TextField(
+                                "",
+                                text: $defaultInstructions,
+                                prompt: Text("默认朗读指令（可选）").foregroundStyle(YYColor.t3),
+                                axis: .vertical
+                            )
+                            .textFieldStyle(.plain)
+                            .font(.yy(size: PanelScale.k * 12))
+                            .foregroundStyle(YYColor.t1)
+                            .lineLimit(2 ... 4)
+                            .focused($toneFieldFocused)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
+                            .background(toneFieldFocused ? YYColor.t1.opacity(0.05) : .clear, in: .rect(cornerRadius: 8))
+                        }
+                    }
+                }
+            }
+            .onAppear { syncFromDefaults() }
+            .onChange(of: provider) {
+                editingCustomModel = false
+                editingCustomTone = false
+                syncFromDefaults()
+            }
+            .onChange(of: reloadTick) { syncFromDefaults() }
+            .onChange(of: modelOverride) { if !syncing { persist() } }
+            .onChange(of: defaultInstructions) { if !syncing { persist() } }
+        }
+    }
+
+    @ViewBuilder
+    private var modelRow: some View {
+        let presets = provider.modelPresets
+        let defaultHint = provider.defaultModel.isEmpty ? String(localized: "留空使用默认模型") : provider.defaultModel
+        if presets.count <= 1 {
+            PanelField(
+                label: String(localized: "模型"),
+                text: $modelOverride,
+                prompt: defaultHint,
+                mono: true,
+                submit: persist,
+                blur: persist
+            )
+        } else if editingCustomModel {
+            PanelField(
+                label: String(localized: "模型"),
+                text: $modelDraft,
+                prompt: defaultHint,
+                mono: true,
+                autofocus: true,
+                submit: commitCustomModel,
+                cancel: { editingCustomModel = false },
+                blur: commitCustomModel
+            )
+        } else {
+            PanelRow { Text("模型") } trailing: {
+                #if os(macOS)
+                let current = modelOverride.trimmingCharacters(in: .whitespacesAndNewlines)
+                let entries: [YYPaperDropdownEntry] = presets.map { preset in
+                    let isDefault = preset == provider.defaultModel
+                    let isSelected = current == preset || (current.isEmpty && isDefault)
+                    return .option(
+                        id: "model-\(preset)",
+                        title: preset,
+                        detail: isDefault ? String(localized: "默认") : nil,
+                        selected: isSelected
+                    ) {
+                        modelOverride = isDefault ? "" : preset
+                        persist()
+                    }
+                } + [
+                    .divider(id: "model-custom-div"),
+                    .option(id: "model-custom", title: String(localized: "自定义模型 ID…")) {
+                        modelDraft = current.isEmpty ? provider.defaultModel : current
+                        editingCustomModel = true
+                    },
+                ]
+                YYPaperDropdown(entries: entries, align: .trailing, minWidth: 196) {
+                    YYPaperPickerLabel(title: activeModelDisplay, compact: true)
+                }
+                #else
+                let current = modelOverride.trimmingCharacters(in: .whitespacesAndNewlines)
+                Menu {
+                    ForEach(presets, id: \.self) { preset in
+                        let isDefault = preset == provider.defaultModel
+                        let isSelected = current == preset || (current.isEmpty && isDefault)
+                        Button {
+                            modelOverride = isDefault ? "" : preset
+                            persist()
+                        } label: {
+                            HStack {
+                                Text(isDefault ? "\(preset) (\(String(localized: "默认")))" : preset)
+                                if isSelected { Image(systemName: "checkmark") }
+                            }
+                        }
+                    }
+                    Divider()
+                    Button(String(localized: "自定义模型 ID…")) {
+                        modelDraft = current.isEmpty ? provider.defaultModel : current
+                        editingCustomModel = true
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(activeModelDisplay)
+                            .font(.yy(size: PanelScale.k * 12, design: .monospaced))
+                            .foregroundStyle(YYColor.t2)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.yy(size: PanelScale.k * 9, weight: .semibold))
+                            .foregroundStyle(YYColor.t3)
+                    }
+                }
+                #endif
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var toneRow: some View {
+        let trimmed = defaultInstructions.trimmingCharacters(in: .whitespacesAndNewlines)
+        PanelRow { Text("朗读语气") } trailing: {
+            #if os(macOS)
+            let entries: [YYPaperDropdownEntry] = [
+                .option(
+                    id: "tone-default",
+                    title: String(localized: "默认"),
+                    selected: trimmed.isEmpty && !editingCustomTone
+                ) {
+                    editingCustomTone = false
+                    defaultInstructions = ""
+                    persist()
+                },
+            ] + Self.tonePresets.map { preset in
+                .option(
+                    id: "tone-\(preset.title)",
+                    title: preset.title,
+                    detail: preset.value,
+                    selected: trimmed == preset.value && !editingCustomTone
+                ) {
+                    editingCustomTone = false
+                    defaultInstructions = preset.value
+                    persist()
+                }
+            } + [
+                .divider(id: "tone-custom-div"),
+                .option(
+                    id: "tone-custom",
+                    title: String(localized: "自定义"),
+                    selected: showsCustomToneRow
+                ) {
+                    withAnimation(YYMotion.standard) { editingCustomTone = true }
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(80))
+                        toneFieldFocused = true
+                    }
+                },
+            ]
+            YYPaperDropdown(entries: entries, align: .trailing, minWidth: 210, maxWidth: 268) {
+                YYPaperPickerLabel(title: activeToneTitle, compact: true)
+            }
+            #else
+            Menu {
+                Button {
+                    editingCustomTone = false
+                    defaultInstructions = ""
+                    persist()
+                } label: {
+                    HStack {
+                        Text("默认")
+                        if trimmed.isEmpty && !editingCustomTone { Image(systemName: "checkmark") }
+                    }
+                }
+                ForEach(Self.tonePresets, id: \.title) { preset in
+                    Button {
+                        editingCustomTone = false
+                        defaultInstructions = preset.value
+                        persist()
+                    } label: {
+                        HStack {
+                            Text(preset.title)
+                            if trimmed == preset.value && !editingCustomTone { Image(systemName: "checkmark") }
+                        }
+                    }
+                }
+                Divider()
+                Button(String(localized: "自定义")) {
+                    withAnimation(YYMotion.standard) { editingCustomTone = true }
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(80))
+                        toneFieldFocused = true
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(activeToneTitle)
+                        .font(.yy(size: PanelScale.k * 12))
+                        .foregroundStyle(YYColor.t2)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.yy(size: PanelScale.k * 9, weight: .semibold))
+                        .foregroundStyle(YYColor.t3)
+                }
+            }
+            #endif
+        }
+    }
+
+    private func commitCustomModel() {
+        let trimmed = modelDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        modelOverride = trimmed == provider.defaultModel ? "" : trimmed
+        editingCustomModel = false
+        persist()
+    }
+
+    private func syncFromDefaults() {
+        syncing = true
+        let saved = provider.localAdvancedParams
+        modelOverride = saved.modelOverride
+        defaultInstructions = saved.defaultInstructions
+        syncing = false
+    }
+
+    private func persist() {
+        var current = provider.localAdvancedParams
+        let trimmedModel = modelOverride.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedInst = defaultInstructions.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard current.modelOverride != trimmedModel || current.defaultInstructions != trimmedInst else { return }
+        current.modelOverride = trimmedModel
+        current.defaultInstructions = trimmedInst
+        provider.saveLocalAdvancedParams(current)
         onChanged()
     }
 }
 
-/// Shared advanced request parameters disclosure for custom / local OpenAI-compatible TTS endpoints.
+/// Quiet 1-line sidebar / iOS entry that opens the spacious `AdvancedRequestParamsSheet`.
 struct LocalAdvancedParamsSection: View {
+    enum Mode {
+        case local
+        case cloud
+    }
+
     let provider: CloudVoice.Provider
+    var mode: Mode = .local
+    var draftURL: String? = nil
+    var draftKey: String? = nil
     let onChanged: () -> Void
-    @State private var expanded = false
-    @State private var params = CloudVoice.LocalAdvancedParams()
-    @State private var extraBodyError = false
-    @State private var headersError = false
+    @State private var sheetOpen = false
+    @State private var refreshTick = 0
+
+    static func protocolParamCount(for params: CloudVoice.LocalAdvancedParams, mode: Mode) -> Int {
+        var count = 0
+        if mode == .local {
+            if params.responseFormat != .auto { count += 1 }
+            if params.languageMode != .off { count += 1 }
+            count += CloudVoice.parseHeaderRows(from: params.customHeadersJSON).count
+        }
+        if let rows = CloudVoice.parseExtraParamRows(from: params.extraBodyJSON) {
+            count += rows.count
+        } else if !params.extraBodyJSON.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            count += 1
+        }
+        return count
+    }
 
     var body: some View {
+        let _ = refreshTick
+        let count = Self.protocolParamCount(for: provider.localAdvancedParams, mode: mode)
         PanelCard {
-            PanelButton(systemImage: expanded ? "chevron.down" : "chevron.right", tint: YYColor.t2) {
-                Text("高级参数")
-                    .font(.yy(size: PanelScale.k * 12, weight: .medium))
+            PanelButton {
+                Text("高级请求参数")
+                    .font(.yy(size: PanelScale.k * 12.5))
                     .foregroundStyle(YYColor.t1)
                 Spacer(minLength: 8)
-                if !params.isDefault {
-                    SettingsPill(String(localized: "自定义"), tone: .ok)
+                if count > 0 {
+                    SettingsPill(String(localized: "已设 \(count) 项"), tone: .ok)
+                } else {
+                    Text("默认")
+                        .font(.yy(size: PanelScale.k * 11.5))
+                        .foregroundStyle(YYColor.t3)
                 }
+                Image(systemName: "chevron.right")
+                    .font(.yy(size: PanelScale.k * 9.5, weight: .semibold))
+                    .foregroundStyle(YYColor.t3)
             } action: {
-                withAnimation(YYMotion.standard) { expanded.toggle() }
+                sheetOpen = true
+            }
+        }
+        .sheet(isPresented: $sheetOpen) {
+            AdvancedRequestParamsSheet(
+                provider: provider,
+                mode: mode,
+                draftURL: draftURL,
+                draftKey: draftKey
+            ) {
+                refreshTick &+= 1
+                onChanged()
+            }
+            #if os(macOS)
+            .buttonStyle(.automatic)
+            #endif
+            .paperWindow()
+        }
+    }
+}
+
+/// Spacious native sheet for protocol-level TTS request parameters, cURL/JSON import, and live draft preview.
+private struct AdvancedRequestParamsSheet: View {
+    private enum ExtraEditMode: String, CaseIterable {
+        case keyValue, json
+    }
+
+    private enum PreviewPhase: Equatable {
+        case idle
+        case running
+        case ok(String)
+        case failed(String)
+    }
+
+    let provider: CloudVoice.Provider
+    let mode: LocalAdvancedParamsSection.Mode
+    let draftURL: String?
+    let draftKey: String?
+    let onSaved: () -> Void
+
+    @State private var draft = CloudVoice.LocalAdvancedParams()
+    @State private var headerRows: [CloudVoice.HeaderRow] = []
+    @State private var extraRows: [CloudVoice.ExtraParamRow] = []
+    @State private var rawJSON = ""
+    @State private var extraMode: ExtraEditMode = .keyValue
+    @State private var jsonError = false
+    @FocusState private var jsonFocused: Bool
+    @State private var curlExpanded = false
+    @State private var curlInput = ""
+    @State private var curlError = false
+    @State private var previewPhase: PreviewPhase = .idle
+    @State private var previewTask: Task<Void, Never>?
+    @Environment(\.dismiss) private var dismiss
+
+    private var canReset: Bool {
+        if mode == .local {
+            if draft.responseFormat != .auto || draft.languageMode != .off || !draft.customLanguage.isEmpty {
+                return true
+            }
+            if !headerRows.isEmpty { return true }
+        }
+        switch extraMode {
+        case .keyValue:
+            return !extraRows.isEmpty
+        case .json:
+            return !rawJSON.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+    }
+
+    var body: some View {
+        #if os(macOS)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: YYUI.s(6)) {
+                ServiceTile(mark: .cloud(provider), size: 22)
+                YYSheetHeader(
+                    title: String(localized: "高级请求参数"),
+                    subtitle: provider.title,
+                    close: { dismiss() }
+                )
             }
 
-            if expanded {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    sheetContent
+                }
+                .padding(.bottom, YYUI.s(4))
+            }
+            .scrollBounceBehavior(.basedOnSize)
+
+            VStack(alignment: .leading, spacing: 10) {
+                Rectangle()
+                    .fill(YYColor.line)
+                    .frame(height: 0.5)
+                HStack(spacing: 8) {
+                    Spacer(minLength: 8)
+
+                    Button("取消") { dismiss() }
+                        .buttonStyle(YYButtonStyle(kind: .ghost, size: .regular))
+                        .keyboardShortcut(.cancelAction)
+
+                    Button("保存", action: saveAndClose)
+                        .buttonStyle(YYButtonStyle(kind: .main, size: .regular, hint: "⌘↩"))
+                        .keyboardShortcut(.return, modifiers: .command)
+                }
+            }
+        }
+        .padding(.horizontal, YYUI.s(18))
+        .padding(.top, YYUI.sheetGrabberTop)
+        .padding(.bottom, YYUI.s(14))
+        .frame(width: 580, height: mode == .local ? 540 : 480)
+        .background(YYColor.bg)
+        .onAppear(perform: loadDraft)
+        .onDisappear(perform: cleanupPreview)
+        #else
+        NavigationStack {
+            YYPage {
+                VStack(alignment: .leading, spacing: 10) {
+                    sheetContent
+                }
+                .padding(.top, YYUI.s(10))
+            }
+            .navigationTitle(String(localized: "高级请求参数"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存", action: saveAndClose)
+                }
+            }
+        }
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+        .onAppear(perform: loadDraft)
+        .onDisappear(perform: cleanupPreview)
+        #endif
+    }
+
+    @ViewBuilder
+    private var sheetContent: some View {
+        curlImportCard
+
+        if mode == .local {
+            PanelCard {
                 PanelRow { Text("返回音频格式") } trailing: {
-                    Picker(String(localized: "返回音频格式"), selection: $params.responseFormat) {
+                    #if os(macOS)
+                    let entries: [YYPaperDropdownEntry] = CloudVoice.LocalAdvancedParams.ResponseFormat.allCases.map { f in
+                        .option(id: "fmt-\(f.rawValue)", title: f.title, selected: draft.responseFormat == f) {
+                            draft.responseFormat = f
+                        }
+                    }
+                    YYPaperDropdown(entries: entries, align: .trailing, minWidth: 120) {
+                        YYPaperPickerLabel(title: draft.responseFormat.title, compact: true)
+                    }
+                    #else
+                    Picker(String(localized: "返回音频格式"), selection: $draft.responseFormat) {
                         ForEach(CloudVoice.LocalAdvancedParams.ResponseFormat.allCases, id: \.self) { f in
                             Text(f.title).tag(f)
                         }
                     }
                     .labelsHidden()
                     .pickerStyle(.menu)
+                    #endif
                 }
                 PanelRow { Text("请求语言参数") } trailing: {
-                    Picker(String(localized: "请求语言参数"), selection: $params.languageMode) {
+                    #if os(macOS)
+                    let entries: [YYPaperDropdownEntry] = CloudVoice.LocalAdvancedParams.LanguageMode.allCases.map { m in
+                        .option(id: "lang-\(m.rawValue)", title: m.title, selected: draft.languageMode == m) {
+                            draft.languageMode = m
+                        }
+                    }
+                    YYPaperDropdown(entries: entries, align: .trailing, minWidth: 148) {
+                        YYPaperPickerLabel(title: draft.languageMode.title, compact: true)
+                    }
+                    #else
+                    Picker(String(localized: "请求语言参数"), selection: $draft.languageMode) {
                         ForEach(CloudVoice.LocalAdvancedParams.LanguageMode.allCases, id: \.self) { m in
                             Text(m.title).tag(m)
                         }
                     }
                     .labelsHidden()
                     .pickerStyle(.menu)
+                    #endif
                 }
-                if params.languageMode == .custom {
+                if draft.languageMode == .custom {
                     PanelField(
                         label: String(localized: "自定义"),
-                        text: $params.customLanguage,
+                        text: $draft.customLanguage,
                         prompt: "ja / fr / en-US",
-                        mono: true,
-                        submit: persist
+                        mono: true
                     )
                 }
-                PanelField(
-                    label: String(localized: "朗读指令"),
-                    text: $params.defaultInstructions,
-                    prompt: String(localized: "默认朗读指令（可选）"),
-                    mono: false,
-                    submit: persist
-                )
-                PanelField(
-                    label: "JSON",
-                    text: $params.extraBodyJSON,
-                    prompt: String(localized: "附加 JSON 参数（可选）"),
-                    mono: true,
-                    bad: extraBodyError,
-                    submit: persist
-                )
-                PanelField(
-                    label: String(localized: "请求头"),
-                    text: $params.customHeadersJSON,
-                    prompt: String(localized: "自定义请求头（JSON，可选）"),
-                    mono: true,
-                    bad: headersError,
-                    submit: persist
-                )
             }
+
+            headersSection
         }
-        if expanded && (extraBodyError || headersError) {
-            Text("附加 JSON 参数格式有误，需为 JSON 对象")
-                .font(.yy(size: PanelScale.k * 11))
-                .foregroundStyle(YYColor.danger)
-                .padding(.horizontal, 4)
-        }
-        Color.clear.frame(height: 0)
-            .onAppear {
-                params = provider.localAdvancedParams
-                validate()
-            }
-            .onChange(of: params) {
-                validate()
-                if !extraBodyError && !headersError {
-                    persist()
+
+        extraParamsSection
+        previewActionCard
+        if canReset {
+            PanelCard {
+                PanelButton(tint: YYColor.danger, destructive: true) {
+                    Text("恢复默认")
+                    Spacer(minLength: 8)
+                } action: {
+                    resetDraft()
                 }
             }
+        }
+        PanelHint(String(localized: "修改参数后将自动跳过旧缓存重新合成。"))
     }
 
-    private func validate() {
-        extraBodyError = CloudVoice.parseJSONObject(params.extraBodyJSON) == nil
-        headersError = CloudVoice.parseJSONObject(params.customHeadersJSON) == nil
+    private var curlImportCard: some View {
+        PanelCard {
+            PanelButton(systemImage: curlExpanded ? "chevron.down" : "chevron.right", tint: YYColor.t2) {
+                Text("从 cURL / JSON 导入")
+                    .font(.yy(size: PanelScale.k * 12.5))
+                    .foregroundStyle(YYColor.t1)
+                Spacer(minLength: 8)
+            } action: {
+                withAnimation(YYMotion.standard) { curlExpanded.toggle() }
+            }
+
+            if curlExpanded {
+                VStack(alignment: .leading, spacing: 6) {
+                    TextField(
+                        "",
+                        text: $curlInput,
+                        prompt: Text("粘贴 cURL 命令或 JSON 对象").foregroundStyle(YYColor.t3),
+                        axis: .vertical
+                    )
+                    .textFieldStyle(.plain)
+                    .font(.yy(size: PanelScale.k * 11.5, design: .monospaced))
+                    .foregroundStyle(YYColor.t1)
+                    .autocorrectionDisabled()
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    #endif
+                    .lineLimit(3 ... 6)
+
+                    if curlError {
+                        Text("未解析出有效的 cURL 或 JSON 对象")
+                            .font(.yy(size: PanelScale.k * 11))
+                            .foregroundStyle(YYColor.danger)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+
+                PanelButton(systemImage: "arrow.down.doc", tint: YYColor.ok) {
+                    Text("解析并填入").foregroundStyle(YYColor.ok)
+                    Spacer(minLength: 8)
+                } action: {
+                    applyCurlImport()
+                }
+                .opacity(curlInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.5 : 1)
+                .disabled(curlInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
     }
 
-    private func persist() {
-        validate()
-        guard !extraBodyError && !headersError else { return }
-        provider.saveLocalAdvancedParams(params)
-        onChanged()
+    @ViewBuilder
+    private var headersSection: some View {
+        PanelLabel(String(localized: "自定义请求头"))
+        PanelCard {
+            ForEach($headerRows) { $row in
+                HStack(spacing: 8) {
+                    TextField(
+                        "",
+                        text: $row.key,
+                        prompt: Text("请求头名").foregroundStyle(YYColor.t3)
+                    )
+                    .textFieldStyle(.plain)
+                    .font(.yy(size: PanelScale.k * 12, design: .monospaced))
+                    .foregroundStyle(YYColor.t1)
+                    .autocorrectionDisabled()
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    #endif
+                    .frame(minWidth: 132, maxWidth: 192)
+
+                    Rectangle()
+                        .fill(YYColor.line)
+                        .frame(width: 0.5, height: 18)
+
+                    TextField(
+                        "",
+                        text: $row.value,
+                        prompt: Text("参数值").foregroundStyle(YYColor.t3)
+                    )
+                    .textFieldStyle(.plain)
+                    .font(.yy(size: PanelScale.k * 12, design: .monospaced))
+                    .foregroundStyle(YYColor.t1)
+                    .autocorrectionDisabled()
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    #endif
+
+                    Button {
+                        let targetID = row.id
+                        headerRows.removeAll { $0.id == targetID }
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.yy(size: PanelScale.k * 13))
+                            .foregroundStyle(YYColor.t3)
+                    }
+                    .buttonStyle(.plain)
+                    .help(Text("移除"))
+                    .accessibilityLabel(Text("移除"))
+                }
+                .padding(.horizontal, 10)
+                .frame(minHeight: 38 * PanelScale.k)
+            }
+
+            HStack(spacing: 8) {
+                Button {
+                    headerRows.append(CloudVoice.HeaderRow(key: "", value: ""))
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "plus.circle")
+                            .font(.yy(size: PanelScale.k * 12.5))
+                        Text("添加请求头")
+                            .font(.yy(size: PanelScale.k * 12.5))
+                    }
+                    .foregroundStyle(YYColor.ok)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+
+                Spacer(minLength: 8)
+
+                Button {
+                    if !headerRows.contains(where: { $0.key.caseInsensitiveCompare("X-API-Key") == .orderedSame }) {
+                        headerRows.append(CloudVoice.HeaderRow(key: "X-API-Key", value: ""))
+                    }
+                } label: {
+                    Text(verbatim: "+ X-API-Key")
+                        .font(.yy(size: PanelScale.k * 11, design: .monospaced))
+                        .foregroundStyle(YYColor.t3)
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 10)
+            .frame(minHeight: 38 * PanelScale.k)
+        }
+    }
+
+    @ViewBuilder
+    private var extraParamsSection: some View {
+        let protectedKeys = CloudVoice.protectedExtraKeys(for: provider)
+        HStack(spacing: 8) {
+            Text("附加请求参数")
+                .font(.yy(size: PanelScale.k * 11, weight: .medium))
+                .foregroundStyle(YYColor.t3)
+            Spacer(minLength: 8)
+            Segments(
+                items: [
+                    (ExtraEditMode.keyValue, String(localized: "键值")),
+                    (ExtraEditMode.json, "JSON"),
+                ],
+                selection: Binding(
+                    get: { extraMode },
+                    set: { switchExtraMode(to: $0) }
+                ),
+                small: true
+            ) { _, title in
+                Text(title)
+            }
+            .frame(width: 112)
+        }
+        .padding(.horizontal, 4)
+        .padding(.top, 2)
+
+        if extraMode == .keyValue {
+            PanelCard {
+                ForEach($extraRows) { $row in
+                    let trimmedKey = row.key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                    let isProtected = !trimmedKey.isEmpty && protectedKeys.contains(trimmedKey)
+                    let inferred = CloudVoice.inferExtraParamValue(row.value, type: row.valueType)
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 8) {
+                            TextField(
+                                "",
+                                text: $row.key,
+                                prompt: Text("参数名").foregroundStyle(YYColor.t3)
+                            )
+                            .textFieldStyle(.plain)
+                            .font(.yy(size: PanelScale.k * 12, design: .monospaced))
+                            .foregroundStyle(isProtected ? YYColor.warn : YYColor.t1)
+                            .autocorrectionDisabled()
+                            #if os(iOS)
+                            .textInputAutocapitalization(.never)
+                            #endif
+                            .frame(minWidth: 128, maxWidth: 186)
+
+                            Rectangle()
+                                .fill(YYColor.line)
+                                .frame(width: 0.5, height: 18)
+
+                            TextField(
+                                "",
+                                text: $row.value,
+                                prompt: Text("参数值").foregroundStyle(YYColor.t3)
+                            )
+                            .textFieldStyle(.plain)
+                            .font(.yy(size: PanelScale.k * 12, design: .monospaced))
+                            .foregroundStyle(YYColor.t1)
+                            .autocorrectionDisabled()
+                            #if os(iOS)
+                            .textInputAutocapitalization(.never)
+                            #endif
+
+                            extraParamTypePicker(for: $row, autoLabel: CloudVoice.inferExtraParamValue(row.value, type: .auto).label, currentLabel: inferred.label)
+
+                            Button {
+                                let targetID = row.id
+                                extraRows.removeAll { $0.id == targetID }
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.yy(size: PanelScale.k * 13))
+                                    .foregroundStyle(YYColor.t3)
+                            }
+                            .buttonStyle(.plain)
+                            .help(Text("移除"))
+                            .accessibilityLabel(Text("移除"))
+                        }
+                        .frame(minHeight: 38 * PanelScale.k)
+
+                        if isProtected {
+                            Text("核心字段由语阅自动填写，保存时将忽略")
+                                .font(.yy(size: PanelScale.k * 10.5))
+                                .foregroundStyle(YYColor.warn)
+                                .padding(.bottom, 6)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                }
+
+                PanelButton(systemImage: "plus.circle", tint: YYColor.ok) {
+                    Text("添加参数").foregroundStyle(YYColor.ok)
+                    Spacer(minLength: 8)
+                } action: {
+                    extraRows.append(CloudVoice.ExtraParamRow(key: "", value: ""))
+                }
+            }
+        } else {
+            PanelCard {
+                TextField(
+                    "",
+                    text: $rawJSON,
+                    prompt: Text("附加 JSON 参数（可选）").foregroundStyle(YYColor.t3),
+                    axis: .vertical
+                )
+                .textFieldStyle(.plain)
+                .font(.yy(size: PanelScale.k * 12, design: .monospaced))
+                .foregroundStyle(YYColor.t1)
+                .autocorrectionDisabled()
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                #endif
+                .lineLimit(4 ... 8)
+                .focused($jsonFocused)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .onChange(of: jsonFocused) { _, focused in
+                    if !focused {
+                        jsonError = CloudVoice.parseJSONObject(rawJSON) == nil
+                    }
+                }
+                .onChange(of: rawJSON) {
+                    if jsonError, CloudVoice.parseJSONObject(rawJSON) != nil {
+                        jsonError = false
+                    }
+                }
+            }
+            if jsonError {
+                Text("附加 JSON 参数格式有误，需为 JSON 对象")
+                    .font(.yy(size: PanelScale.k * 11))
+                    .foregroundStyle(YYColor.danger)
+                    .padding(.horizontal, 4)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func extraParamTypePicker(
+        for row: Binding<CloudVoice.ExtraParamRow>,
+        autoLabel: String,
+        currentLabel: String
+    ) -> some View {
+        let current = row.wrappedValue.valueType
+        #if os(macOS)
+        let entries: [YYPaperDropdownEntry] = [
+            .option(
+                id: "type-auto-\(row.wrappedValue.id)",
+                title: String(localized: "自动"),
+                detail: autoLabel,
+                selected: current == .auto
+            ) {
+                row.wrappedValue.valueType = .auto
+            },
+            .divider(id: "type-div-\(row.wrappedValue.id)"),
+            .option(id: "type-str-\(row.wrappedValue.id)", title: String(localized: "文本"), selected: current == .string) {
+                row.wrappedValue.valueType = .string
+            },
+            .option(id: "type-num-\(row.wrappedValue.id)", title: String(localized: "数字"), selected: current == .number) {
+                row.wrappedValue.valueType = .number
+            },
+            .option(id: "type-bool-\(row.wrappedValue.id)", title: String(localized: "布尔"), selected: current == .boolean) {
+                row.wrappedValue.valueType = .boolean
+            },
+        ]
+        YYPaperDropdown(entries: entries, align: .trailing, minWidth: 112) {
+            YYPaperPickerLabel(title: currentLabel, compact: true)
+        }
+        #else
+        Menu {
+            Button {
+                row.wrappedValue.valueType = .auto
+            } label: {
+                HStack {
+                    Text("\(String(localized: "自动")) (\(autoLabel))")
+                    if current == .auto { Image(systemName: "checkmark") }
+                }
+            }
+            Divider()
+            Button {
+                row.wrappedValue.valueType = .string
+            } label: {
+                HStack {
+                    Text("文本")
+                    if current == .string { Image(systemName: "checkmark") }
+                }
+            }
+            Button {
+                row.wrappedValue.valueType = .number
+            } label: {
+                HStack {
+                    Text("数字")
+                    if current == .number { Image(systemName: "checkmark") }
+                }
+            }
+            Button {
+                row.wrappedValue.valueType = .boolean
+            } label: {
+                HStack {
+                    Text("布尔")
+                    if current == .boolean { Image(systemName: "checkmark") }
+                }
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Text(currentLabel)
+                    .font(.yy(size: PanelScale.k * 11, weight: current == .auto ? .regular : .medium))
+                    .foregroundStyle(current == .auto ? YYColor.t2 : YYTint.standard.accent)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.yy(size: PanelScale.k * 8.5, weight: .semibold))
+                    .foregroundStyle(YYColor.t3)
+            }
+            .fixedSize()
+        }
+        #endif
+    }
+
+    private var previewActionCard: some View {
+        PanelCard {
+            PanelButton(systemImage: "waveform.path.ecg", tint: YYColor.ok) {
+                Text("试听测试").foregroundStyle(YYColor.ok)
+                Spacer(minLength: 8)
+                switch previewPhase {
+                case .idle:
+                    EmptyView()
+                case .running:
+                    ProgressView().controlSize(.mini)
+                case .ok(let summary):
+                    SettingsPill(summary, tone: .ok)
+                case .failed(let message):
+                    Text(message)
+                        .font(.yy(size: PanelScale.k * 11))
+                        .foregroundStyle(YYColor.danger)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.trailing)
+                }
+            } action: {
+                runPreview()
+            }
+            .disabled(previewPhase == .running)
+        }
+    }
+
+    private func loadDraft() {
+        let saved = provider.localAdvancedParams
+        draft = saved
+        headerRows = CloudVoice.parseHeaderRows(from: saved.customHeadersJSON)
+        if let parsed = CloudVoice.parseExtraParamRows(from: saved.extraBodyJSON) {
+            extraRows = parsed
+            rawJSON = CloudVoice.encodeExtraParamRows(parsed)
+            extraMode = .keyValue
+            jsonError = false
+        } else {
+            extraRows = []
+            rawJSON = saved.extraBodyJSON
+            extraMode = .json
+            jsonError = false
+        }
+    }
+
+    private func switchExtraMode(to next: ExtraEditMode) {
+        guard next != extraMode else { return }
+        switch next {
+        case .json:
+            rawJSON = CloudVoice.encodeExtraParamRows(extraRows)
+            jsonError = false
+            extraMode = .json
+        case .keyValue:
+            if let parsed = CloudVoice.parseExtraParamRows(from: rawJSON) {
+                extraRows = parsed
+                jsonError = false
+                extraMode = .keyValue
+            } else {
+                jsonError = true
+            }
+        }
+    }
+
+    private func applyCurlImport() {
+        guard let parsed = CloudVoice.parseCurlOrJson(curlInput, provider: provider) else {
+            curlError = true
+            return
+        }
+        curlError = false
+        if mode == .cloud, let m = parsed.modelOverride {
+            draft.modelOverride = m
+        }
+        if mode == .local {
+            if let f = parsed.responseFormat {
+                draft.responseFormat = f
+            }
+            for h in parsed.headers {
+                headerRows.removeAll { $0.key.caseInsensitiveCompare(h.key) == .orderedSame }
+                headerRows.append(h)
+            }
+        }
+        if provider.isLocal || provider.supportsCloudInstructions, let inst = parsed.instructions {
+            draft.defaultInstructions = inst
+        }
+        var incomingExtra = parsed.extraRows
+        if mode == .local, let m = parsed.modelOverride {
+            incomingExtra.insert(CloudVoice.ExtraParamRow(key: "model", value: m), at: 0)
+        }
+        for row in incomingExtra {
+            extraRows.removeAll { $0.key == row.key }
+            extraRows.append(row)
+        }
+        rawJSON = CloudVoice.encodeExtraParamRows(extraRows)
+        jsonError = false
+        curlInput = ""
+        withAnimation(YYMotion.standard) { curlExpanded = false }
+    }
+
+    private func buildEffectiveDraft() -> CloudVoice.LocalAdvancedParams? {
+        var out = draft
+        if mode == .local {
+            out.customHeadersJSON = CloudVoice.encodeHeaderRows(headerRows)
+        }
+        switch extraMode {
+        case .keyValue:
+            let protected = CloudVoice.protectedExtraKeys(for: provider)
+            let filtered = extraRows.filter { row in
+                let k = row.key.trimmingCharacters(in: .whitespacesAndNewlines)
+                return !k.isEmpty && !protected.contains(k.lowercased())
+            }
+            out.extraBodyJSON = CloudVoice.encodeExtraParamRows(filtered)
+            jsonError = false
+        case .json:
+            let trimmed = rawJSON.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard CloudVoice.parseJSONObject(trimmed) != nil else {
+                jsonError = true
+                return nil
+            }
+            jsonError = false
+            out.extraBodyJSON = trimmed
+        }
+        return out
+    }
+
+    private func resetDraft() {
+        if mode == .local {
+            draft.responseFormat = .auto
+            draft.languageMode = .off
+            draft.customLanguage = ""
+            draft.customHeadersJSON = ""
+            headerRows = []
+        }
+        draft.extraBodyJSON = ""
+        extraRows = []
+        rawJSON = ""
+        jsonError = false
+        previewPhase = .idle
+    }
+
+    private func runPreview() {
+        guard let effective = buildEffectiveDraft() else { return }
+        previewTask?.cancel()
+        Voices.stopPreview()
+        Voices.claimPreviewAudio()
+        previewPhase = .running
+        let p = provider
+        let u = draftURL
+        let k = draftKey
+        previewTask = Task {
+            do {
+                let result = try await CloudVoice.testDraftPreview(
+                    provider: p,
+                    params: effective,
+                    draftURL: u,
+                    draftKey: k
+                )
+                guard !Task.isCancelled else { return }
+                Previewer.shared.play(result.speech, id: "draft-preview-\(p.rawValue)")
+                previewPhase = .ok(String(localized: "试听通过 · \(result.format) · \(result.elapsedMs) ms"))
+            } catch is CancellationError {
+                previewPhase = .idle
+            } catch {
+                guard !Task.isCancelled else { return }
+                previewPhase = .failed(Library.userMessage(for: error, fallback: String(localized: "试听失败，请重试或切换其他声音")))
+            }
+        }
+    }
+
+    private func cleanupPreview() {
+        previewTask?.cancel()
+        previewTask = nil
+        Voices.stopPreview()
+    }
+
+    private func saveAndClose() {
+        guard let effective = buildEffectiveDraft() else { return }
+        provider.saveLocalAdvancedParams(effective)
+        onSaved()
+        dismiss()
     }
 }
 
@@ -1363,16 +2386,309 @@ struct LocalAdvancedParamsSection: View {
 
 struct ListeningInspector: View {
     private var focus: ListeningFocus { .shared }
+    private var log: SettingsLog { .shared }
 
     var body: some View {
         let _ = focus.tick
-        Group {
-            if let p = focus.page, p.isSetUp {
-                CloudVoicePanel(provider: p)
+        let _ = log.entries
+        let explicit = focus.explicitConfigSource
+        VStack(alignment: .leading, spacing: 10) {
+            if let last = log.entries.first, last.undone != true,
+               case .defaults(let key, _)? = last.undo,
+               VoiceBook.allCases.contains(where: { $0.key == key }),
+               Date.now.timeIntervalSince(last.date) < 600 {
+                HStack(spacing: 8) {
+                    Text("已将 \(last.from) 切换为 \(last.to)")
+                        .font(.yy(size: 11))
+                        .foregroundStyle(YYColor.t3)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 4)
+                    VoiceUndoButton {
+                        log.undo(last)
+                        focus.tick &+= 1
+                    }
+                    .fixedSize()
+                    .layoutPriority(1)
+                }
+                .padding(.horizontal, 16)
+            }
+            if let target = explicit {
+                if focus.source == nil {
+                    Button {
+                        withAnimation(YYMotion.quick) { focus.clearExplicitConfig() }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "chevron.left")
+                                .font(.yy(size: 10, weight: .semibold))
+                            Text("朗读声音")
+                                .font(.yy(size: 11.5, weight: .medium))
+                        }
+                        .foregroundStyle(YYColor.t2)
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, 18)
+                }
+                Group {
+                    if case .cloud(let p) = target, p.isSetUp {
+                        CloudVoicePanel(provider: p)
+                    } else if target.isLocalEngine {
+                        MacVoicePanel(explicitSource: target)
+                    } else {
+                        MacVoicePanel(explicitSource: .mac)
+                    }
+                }
+                .id(target)
+                .transition(.opacity.combined(with: .offset(y: 3)))
+            } else {
+                ListeningVoicesOverview()
+                    .transition(.opacity.combined(with: .offset(y: 3)))
             }
         }
-        .id(focus.page?.id)
-        .transition(.opacity.combined(with: .offset(y: 3)))
+    }
+}
+
+/// 朗读首页右侧栏：列出所有已配置语种的当前声音与声音来源，支持逐一按当前语速试听及点击跳转来源。
+private struct ListeningVoicesOverview: View {
+    @AppStorage("player.rate") private var rate = 1.0
+    private var focus: ListeningFocus { .shared }
+
+    var body: some View {
+        let _ = focus.tick
+        let books = VoiceBook.displayedReads
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text("朗读声音")
+                    .font(.yy(size: 13.5, weight: .semibold))
+                    .foregroundStyle(YYColor.t1)
+                Spacer(minLength: 4)
+                Text(YYPlaybackRate.label(rate == 0 ? 1 : rate))
+                    .font(.yy(size: 11, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(YYColor.t3)
+            }
+            .padding(.horizontal, 4)
+
+            PanelCard {
+                ForEach(books) { book in
+                    ListeningOverviewRow(book: book)
+                }
+            }
+
+            PanelHint(String(localized: "按书籍语言自动匹配对应声音；点击任意一行可进入来源更换声音或调整配置。"))
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 14)
+    }
+}
+
+private struct ListeningOverviewRow: View {
+    let book: VoiceBook
+    @AppStorage("player.rate") private var rate = 1.0
+    @State private var hoveringRow = false
+    @State private var hoveringPlay = false
+    private var focus: ListeningFocus { .shared }
+    private var preview: PreviewState { .shared }
+
+    var body: some View {
+        let _ = focus.tick
+        if let voice = book.current {
+            let source = VoiceSource.of(voice)
+            let isThisRow = preview.voiceID == voice.id && (focus.listeningBook == nil || focus.listeningBook == book)
+            let loading = isThisRow && preview.started == nil
+            let playing = isThisRow && preview.started != nil
+            let failed = preview.failedID == voice.id && (focus.listeningBook == nil || focus.listeningBook == book)
+            let line = focus.line(book)
+
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 8) {
+                    Button {
+                        withAnimation(YYMotion.standard) {
+                            focus.selectBook(book)
+                            focus.open(source)
+                        }
+                    } label: {
+                        HStack(spacing: 10) {
+                            VoiceAvatar(voice: voice, size: 30)
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 5) {
+                                    Text(voice.name)
+                                        .font(.yy(size: 13, weight: .semibold))
+                                        .foregroundStyle(YYColor.t1)
+                                        .lineLimit(1)
+                                    Text(book.title)
+                                        .font(.yy(size: 10, weight: .medium))
+                                        .foregroundStyle(YYColor.t2)
+                                        .padding(.horizontal, 5.5)
+                                        .padding(.vertical, 1.5)
+                                        .background(YYColor.t1.opacity(0.065), in: .capsule)
+                                        .fixedSize()
+                                }
+                                HStack(spacing: 4) {
+                                    Text(source.title)
+                                        .font(.yy(size: 11))
+                                        .foregroundStyle(YYColor.t3)
+                                        .lineLimit(1)
+                                    Image(systemName: "chevron.right")
+                                        .font(.yy(size: 8.5, weight: .semibold))
+                                        .foregroundStyle(YYColor.t3.opacity(hoveringRow ? 0.9 : 0.45))
+                                }
+                            }
+                            Spacer(minLength: 4)
+                        }
+                        .padding(.vertical, 8)
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        if isThisRow {
+                            focus.listeningBook = nil
+                            Voices.stopPreview()
+                        } else {
+                            focus.listen(voice, text: line, book: book)
+                        }
+                    } label: {
+                        Group {
+                            if loading {
+                                ProgressView()
+                                    .controlSize(.mini)
+                                    .scaleEffect(0.7)
+                                    .tint(YYColor.t2)
+                            } else if playing {
+                                Image(systemName: "stop.fill")
+                                    .font(.yy(size: 8.5))
+                                    .foregroundStyle(YYColor.card)
+                            } else {
+                                Image(systemName: "play.fill")
+                                    .font(.yy(size: 9))
+                                    .offset(x: 0.8)
+                                    .foregroundStyle(YYColor.t1)
+                            }
+                        }
+                        .frame(width: 28, height: 28)
+                        .background(
+                            playing ? YYColor.t1 : (hoveringPlay ? YYColor.inset : YYColor.bg),
+                            in: .circle
+                        )
+                        .overlay(
+                            Circle().strokeBorder(playing ? .clear : YYColor.line, lineWidth: 0.5)
+                        )
+                        .animation(YYMotion.quick, value: playing)
+                        .animation(YYMotion.quick, value: loading)
+                    }
+                    .buttonStyle(YYPressStyle(scale: 0.93))
+                    .onHover { hoveringPlay = $0 }
+                    .help(playing ? String(localized: "停止试听") : String(localized: "试听"))
+                    .accessibilityLabel(loading ? String(localized: "准备中") : playing ? String(localized: "停止试听") : String(localized: "试听"))
+                }
+                .padding(.horizontal, 10)
+                .background(hoveringRow ? YYColor.t1.opacity(0.03) : .clear, in: .rect(cornerRadius: 8))
+                .onHover { hoveringRow = $0 }
+                .animation(YYMotion.quick, value: hoveringRow)
+
+                if playing {
+                    TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !playing)) { t in
+                        let p = preview.progress(at: t.date) ?? 0
+                        VStack(alignment: .leading, spacing: 5) {
+                            HStack(spacing: 8) {
+                                GeometryReader { geo in
+                                    ZStack(alignment: .leading) {
+                                        Capsule().fill(YYColor.line)
+                                        Capsule()
+                                            .fill(YYTint.standard.accent)
+                                            .frame(width: max(2, geo.size.width * p))
+                                    }
+                                }
+                                .frame(height: 2.5)
+                                Text("\(VoiceBubble.seconds(line, rate: rate == 0 ? 1 : rate))″")
+                                    .font(.yy(size: 10.5))
+                                    .monospacedDigit()
+                                    .foregroundStyle(YYColor.t3)
+                            }
+                            Text(litSentence(line, count: Int((p * Double(line.count)).rounded(.up))))
+                                .font(.custom("Songti SC", size: 12))
+                                .lineSpacing(4)
+                                .lineLimit(2)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.top, 2)
+                        .padding(.bottom, 9)
+                    }
+                    .transition(.opacity.combined(with: .offset(y: -2)))
+                } else if failed {
+                    Text(preview.failedMessage ?? String(localized: "试听暂不可用，请检查网络或稍后再试"))
+                        .font(.yy(size: 10.5))
+                        .foregroundStyle(YYColor.danger)
+                        .lineLimit(2)
+                        .padding(.horizontal, 10)
+                        .padding(.bottom, 8)
+                }
+            }
+            .animation(YYMotion.quick, value: playing)
+            .animation(YYMotion.quick, value: failed)
+        } else {
+            Button {
+                if let fallback = VoiceSource.active().first {
+                    withAnimation(YYMotion.standard) {
+                        focus.selectBook(book)
+                        focus.open(fallback)
+                    }
+                }
+            } label: {
+                HStack(spacing: 10) {
+                    Text(book.title)
+                        .font(.yy(size: 12.5, weight: .medium))
+                        .foregroundStyle(YYColor.t1)
+                    Spacer(minLength: 6)
+                    Text("未选择")
+                        .font(.yy(size: 11.5))
+                        .foregroundStyle(YYColor.t3)
+                    Image(systemName: "chevron.right")
+                        .font(.yy(size: 9.5, weight: .semibold))
+                        .foregroundStyle(YYColor.t3)
+                }
+                .padding(.horizontal, 10)
+                .frame(minHeight: 42)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func litSentence(_ text: String, count: Int) -> AttributedString {
+        var a = AttributedString(text)
+        a.foregroundColor = YYColor.t3
+        let end = a.characters.index(a.startIndex, offsetBy: min(max(0, count), a.characters.count))
+        a[a.startIndex ..< end].foregroundColor = YYColor.t1
+        return a
+    }
+}
+
+/// ↶ 撤销切换 ⌘Z capsule surfaced quietly right after a voice switch.
+private struct VoiceUndoButton: View {
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: "arrow.uturn.backward").font(.system(size: 10, weight: .semibold))
+                Text("撤销切换").font(.yy(size: 11.5, weight: .medium))
+                Text("⌘Z").font(.yy(size: 10.5)).foregroundStyle(YYColor.t3)
+            }
+            .foregroundStyle(YYColor.t1)
+            .padding(.horizontal, 10)
+            .frame(height: 26)
+            .background(YYColor.card, in: .capsule)
+            .ring(hovering ? YYColor.t3 : YYColor.line, radius: 13)
+            .spreadShadow(Color(yy: YYRGBA(51, 46, 41, hovering ? 0.26 : 0.2)), y: hovering ? 3 : 2, blur: hovering ? 10 : 8, spread: 3, radius: 13)
+            .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
     }
 }
 
@@ -1385,7 +2701,10 @@ private struct OutLinkGlyph: View {
 }
 
 struct MacVoicePanel: View {
+    var explicitSource: VoiceSource? = nil
+
     private var source: VoiceSource {
+        if let explicitSource, explicitSource.isLocalEngine { return explicitSource }
         if let s = ListeningFocus.shared.macPanelSource, s.isLocalEngine { return s }
         if let s = ListeningFocus.shared.source, s.isLocalEngine { return s }
         return .neutts
@@ -1794,6 +3113,9 @@ private struct MacVoiceProviderForm: View {
                             }
                             .opacity(localFilled || connect.busy ? 1 : 0.6)
                         }
+                        if !CloudVoice.isFishTtsEndpoint(url) {
+                            LocalAdvancedParamsSection(provider: provider, mode: .local, draftURL: url, draftKey: key) {}
+                        }
                     } else {
                         if let shared = provider.companionSharedKey {
                             PanelCard {
@@ -2126,8 +3448,13 @@ struct CloudVoicePanel: View {
             if CloudVoice.isFishProvider(provider) {
                 FishCustomVoicesSection(provider: provider) { focus.reload() }
             } else if provider.isLocal {
+                VoicePreferencesSection(provider: provider, reloadTick: focus.tick) { focus.reload() }
                 LocalCustomVoicesSection(provider: provider) { focus.reload() }
-                LocalAdvancedParamsSection(provider: provider) { focus.reload() }
+                LocalAdvancedParamsSection(provider: provider, mode: .local) { focus.reload() }
+            } else if provider.supportsCloudCustomAndAdvanced {
+                VoicePreferencesSection(provider: provider, reloadTick: focus.tick) { focus.reload() }
+                LocalCustomVoicesSection(provider: provider) { focus.reload() }
+                LocalAdvancedParamsSection(provider: provider, mode: .cloud) { focus.reload() }
             }
             PanelCard {
                 PanelButton(tint: YYColor.danger, destructive: true) {

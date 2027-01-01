@@ -2401,6 +2401,23 @@ public sealed partial class ReaderPaneView : IMiniPlayerSource
 
     // Event handlers
     private void ListenBtn_Click(object sender, RoutedEventArgs e) => ToggleListenPlayback();
+
+    private async Task ExportCurrentChapterAudioAsync()
+    {
+        if (_disposed || RootGrid.XamlRoot is not { } xr) return;
+        string chapTitle = ResolveCurrentChapterTitle();
+        await ChapterAudioExporter.ShowExportChapterDialogAsync(
+            xr,
+            _ownerWindow,
+            _library,
+            _audio,
+            _bookId,
+            _currentSection,
+            _detail.Summary.Title,
+            chapTitle,
+            _detail.Summary.Language,
+            msg => ShowReaderAlert(msg));
+    }
     private void TtsPlayPause_Click(object sender, RoutedEventArgs e) => ToggleListenPlayback();
     private void TtsPrev_Click(object sender, RoutedEventArgs e) { _ttsFollowPage = true; _audio.Previous(); }
     private void TtsNext_Click(object sender, RoutedEventArgs e) { _ttsFollowPage = true; _audio.Next(); }

@@ -28,7 +28,6 @@ struct ListeningPage: View {
         ) {
             VoiceProviderSheet(initial: focus.addingProvider) { added in
                 focus.reload()
-                focus.page = nil
                 withAnimation(YYMotion.standard) {
                     focus.open(.cloud(added))
                 }
@@ -103,12 +102,23 @@ struct ListeningPage: View {
             FlatCard {
                 HStack(spacing: 8) {
                     Text("慢").font(.yy(size: 10.5)).foregroundStyle(YYColor.t3)
-                    Slider(value: Binding(get: { min(3.0, max(0.8, rate == 0 ? 1 : rate)) }, set: { rate = ($0 * 10).rounded() / 10 }), in: 0.8 ... 3.0)
+                    Slider(
+                        value: Binding(
+                            get: { min(3.0, max(0.8, rate == 0 ? 1 : rate)) },
+                            set: { next in
+                                let rounded = (next * 10).rounded() / 10
+                                rate = rounded
+                                Previewer.shared.setRate(Float(rounded))
+                            }
+                        ),
+                        in: 0.8 ... 3.0
+                    )
                         .frame(width: 150)
                         .tint(YYColor.t1)
                     Text("快").font(.yy(size: 10.5)).foregroundStyle(YYColor.t3)
                     rateMenu
                     Spacer(minLength: 8)
+                    ratePreviewButton
                 }
                 .padding(.horizontal, 9)
                 .frame(height: 40)
@@ -150,6 +160,7 @@ struct ListeningPage: View {
         let current = rate == 0 ? 1 : rate
         return YYSpeedMenu(rate: current) { next in
             rate = next
+            Previewer.shared.setRate(Float(next))
         } label: {
             YYPaperPickerLabel(
                 title: YYPlaybackRate.label(current),
@@ -159,6 +170,62 @@ struct ListeningPage: View {
             )
         }
         .padding(.leading, 6)
+    }
+
+    @ViewBuilder
+    private var ratePreviewButton: some View {
+        let activeBook: VoiceBook = focus.book.current != nil
+            ? focus.book
+            : (VoiceBook.displayedReads.first { $0.current != nil } ?? focus.book)
+        if let voice = activeBook.current {
+            let preview = PreviewState.shared
+            let active = preview.voiceID == voice.id
+            let loading = active && preview.started == nil
+            let playing = active && preview.started != nil
+            Button {
+                if active {
+                    focus.listeningBook = nil
+                    Voices.stopPreview()
+                } else {
+                    focus.listen(voice, text: focus.line(activeBook), book: activeBook)
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Group {
+                        if loading {
+                            ProgressView()
+                                .controlSize(.mini)
+                                .scaleEffect(0.72)
+                                .tint(YYColor.t2)
+                        } else if playing {
+                            Image(systemName: "stop.fill")
+                                .font(.yy(size: 8))
+                                .foregroundStyle(YYTint.standard.accent)
+                        } else {
+                            Image(systemName: "play.fill")
+                                .font(.yy(size: 8.5))
+                                .foregroundStyle(YYColor.t1)
+                        }
+                    }
+                    .frame(width: 11, height: 11)
+                    Text(playing ? String(localized: "停止") : String(localized: "试听"))
+                        .foregroundStyle(loading ? YYColor.t2 : YYColor.t1)
+                }
+                .font(.yy(size: 11, weight: .semibold))
+                .padding(.leading, 8)
+                .padding(.trailing, 10)
+                .frame(height: 26)
+                .background(YYColor.card, in: .capsule)
+                .overlay(Capsule().strokeBorder(YYColor.line, lineWidth: 0.5))
+                .shadow(color: .black.opacity(0.05), radius: 1, y: 1)
+                .animation(YYMotion.quick, value: loading)
+                .animation(YYMotion.quick, value: playing)
+            }
+            .buttonStyle(YYPressStyle(scale: 0.94))
+            .fixedSize()
+            .help(voice.name)
+            .accessibilityLabel(loading ? String(localized: "准备中") : playing ? String(localized: "停止试听") : String(localized: "试听"))
+        }
     }
 }
 
@@ -518,8 +585,8 @@ enum VoiceSource: Hashable {
 enum VoiceBook: String, CaseIterable, Identifiable {
     case zh, en, ja, fr, ko, de, es, it, pt, ru
 
-    static let pinned: [VoiceBook] = [.zh, .en, .ja, .fr]
-    static let extra: [VoiceBook] = [.ko, .de, .es, .it, .pt, .ru]
+    static let pinned: [VoiceBook] = [.zh, .en]
+    static let extra: [VoiceBook] = [.ja, .fr, .ko, .de, .es, .it, .pt, .ru]
     static let enabledExtraKey = "voice.picker.extraLanguages"
 
     static var enabledExtras: [VoiceBook] {
@@ -536,10 +603,22 @@ enum VoiceBook: String, CaseIterable, Identifiable {
     static func enableExtra(_ book: VoiceBook) {
         guard !pinned.contains(book) else { return }
         var list = UserDefaults.standard.stringArray(forKey: enabledExtraKey) ?? []
-        if !list.contains(book.rawValue) {
-            list.append(book.rawValue)
-            UserDefaults.standard.set(list, forKey: enabledExtraKey)
+        list.removeAll { $0 == book.rawValue }
+        list.insert(book.rawValue, at: 0)
+        UserDefaults.standard.set(list, forKey: enabledExtraKey)
+    }
+
+    /// All languages ordered for the adaptive bar: 中文书 / 英文书 first, then recently used or
+    /// configured foreign languages, then remaining languages in canonical order.
+    static var orderedForPicker: [VoiceBook] {
+        var out = pinned
+        for b in enabledExtras where !out.contains(b) {
+            out.append(b)
         }
+        for b in allCases where !out.contains(b) {
+            out.append(b)
+        }
+        return out
     }
 
     /// Core book languages (`zh`, `en`) plus any other language with an explicit saved preference.
@@ -581,14 +660,34 @@ enum VoiceBook: String, CaseIterable, Identifiable {
         case .ru: String(localized: "俄文书")
         }
     }
+    var nativeName: String {
+        switch self {
+        case .zh: "中文"
+        case .en: "English"
+        case .ja: "日本語"
+        case .fr: "Français"
+        case .ko: "한국어"
+        case .de: "Deutsch"
+        case .es: "Español"
+        case .it: "Italiano"
+        case .pt: "Português"
+        case .ru: "Русский"
+        }
+    }
+    var savedVoiceName: String? {
+        let id = UserDefaults.standard.string(forKey: key) ?? ""
+        guard !id.isEmpty, let v = Voices.find(id), v.speaks(rawValue) else { return nil }
+        return v.name
+    }
     var line: String { DailyQuote.shared.current(rawValue).text }
 
     /// The voice reading it: the one chosen, or Kokoro/Live narrator, or keyless online voice, or system fallback.
     var current: (any Voice)? {
         let id = UserDefaults.standard.string(forKey: key) ?? ""
         if !id.isEmpty, let v = Voices.find(id), v.speaks(rawValue) { return v }
-        if let def = MiliModel.defaultNarrator(for: rawValue) { return def }
         if let def = NeuTtsModel.defaultNarrator(for: rawValue) { return def }
+        if let def = PokkaModel.defaultNarrator(for: rawValue) { return def }
+        if let def = MiliModel.defaultNarrator(for: rawValue) { return def }
         if KokoroModel.isInstalled, let def = KokoroModel.defaultNarrator(for: rawValue) { return def }
         if CloudVoice.Provider.free.isSetUp,
            let free = CloudVoice.all().first(where: { $0.provider == .free && $0.speaks(rawValue) }) {
@@ -648,9 +747,6 @@ private struct SourceRow: View {
         let selected = focus.isShowingConfig(for: source)
         let openRow = {
             if on && !localOffline {
-                focus.page = nil
-                focus.macPanel = false
-                focus.macPanelSource = nil
                 focus.open(source)
             } else if case .cloud(let p) = source {
                 focus.macPanel = false
@@ -801,34 +897,6 @@ private struct SourceRow: View {
             }
             .buttonStyle(.plain)
 
-            if on {
-                Button {
-                    withAnimation(YYMotion.quick) {
-                        focus.toggleConfig(for: source)
-                    }
-                } label: {
-                    Image(systemName: "gearshape")
-                        .font(.yy(size: 12.5, weight: .medium))
-                        .foregroundStyle(selected ? YYColor.t1 : YYColor.t2)
-                        .frame(width: 26, height: 26)
-                        .background(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(selected ? YYColor.card : .clear)
-                                .shadow(color: selected ? .black.opacity(0.08) : .clear, radius: 1, y: 1)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .strokeBorder(selected ? YYColor.line : .clear, lineWidth: 0.5)
-                        )
-                        .contentShape(.rect)
-                }
-                .buttonStyle(HoverSquareStyle(on: false))
-                .opacity(hovering || selected ? 1 : 0)
-                .allowsHitTesting(hovering || selected)
-                .help(source.settingsLabel)
-                .accessibilityLabel(source.settingsLabel)
-            }
-
             Button(action: openRow) {
                 SVGShape(d: VoiceGlyph.chevron, box: 8)
                     .stroke(YYColor.t3, style: StrokeStyle(lineWidth: 1.6 * 7 / 8, lineCap: .round, lineJoin: .round))
@@ -847,7 +915,7 @@ private struct SourceRow: View {
             if on {
                 Button {
                     withAnimation(YYMotion.quick) {
-                        focus.toggleConfig(for: source)
+                        focus.inspectConfig(for: source)
                     }
                 } label: {
                     Label("配置", systemImage: "gearshape")
@@ -951,16 +1019,12 @@ struct VoiceSourcePage: View {
                 SquareBackButton(help: String(localized: "回到声音来源")) { focus.close() }
                 SourceTabs(selection: source)
                 Spacer(minLength: 8)
-                HStack(spacing: 4) {
-                    offlineDownloadButton
-                    gear
-                }
+                offlineDownloadButton
             }
             #endif
-            HStack(spacing: 8) {
+            #if os(macOS)
+            VoiceBookRowLayout(spacing: 8) {
                 BookSegments(selection: book) { scrolled = false; focus.selectBook($0) }
-                Spacer(minLength: 8)
-                #if os(macOS)
                 if let current {
                     PinnedVoiceMini(
                         voice: current,
@@ -973,15 +1037,23 @@ struct VoiceSourcePage: View {
                         .foregroundStyle(YYColor.t3)
                         .lineLimit(1)
                 }
-                #else
-                if source == .neutts || source == .pokka {
-                    CloneVoicePillButton()
-                } else {
-                    Text("轻点试听，满意后轻点「选择」").font(.yy(size: 11)).foregroundStyle(YYColor.t3).lineLimit(1).minimumScaleFactor(0.8)
-                }
-                #endif
             }
             .padding(.top, 10).padding(.bottom, 8)
+            #else
+            HStack(spacing: 8) {
+                BookSegments(selection: book) { scrolled = false; focus.selectBook($0) }
+                    .layoutPriority(1)
+                Spacer(minLength: 8)
+                if source == .neutts || source == .pokka {
+                    CloneVoicePillButton()
+                        .layoutPriority(2)
+                } else {
+                    Text("轻点试听，满意后轻点「选择」").font(.yy(size: 11)).foregroundStyle(YYColor.t3).lineLimit(1).minimumScaleFactor(0.8)
+                        .layoutPriority(2)
+                }
+            }
+            .padding(.top, 10).padding(.bottom, 8)
+            #endif
             #if os(iOS)
             if let current {
                 PinnedVoice(voice: current, book: book, elsewhere: VoiceSource.of(current) != source)
@@ -1332,7 +1404,7 @@ struct VoiceSourcePage: View {
                 if downloadingFrac != nil {
                     neuDl.pause()
                 } else if !runtimeReady {
-                    withAnimation(YYMotion.quick) { focus.toggleConfig(for: .neutts) }
+                    withAnimation(YYMotion.quick) { focus.inspectConfig(for: .neutts) }
                 } else {
                     neuDl.start()
                 }
@@ -1485,47 +1557,6 @@ struct VoiceSourcePage: View {
         .contentShape(.rect(cornerRadius: 8))
     }
     #endif
-
-    @ViewBuilder private var gear: some View {
-        let on = focus.isShowingConfig(for: source)
-        let label = source.settingsLabel
-        Button {
-            withAnimation(YYMotion.quick) {
-                focus.toggleConfig(for: source)
-            }
-        } label: {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 5) {
-                    Image(systemName: "gearshape")
-                        .font(.yy(size: 12, weight: .medium))
-                    Text("配置")
-                        .font(.yy(size: 11.5, weight: on ? .semibold : .medium))
-                }
-                .fixedSize()
-                .padding(.horizontal, 9)
-                .frame(height: 28)
-
-                Image(systemName: "gearshape")
-                    .font(.yy(size: 13, weight: .medium))
-                    .frame(width: 28, height: 28)
-                    .fixedSize()
-            }
-            .foregroundStyle(on ? YYColor.t1 : YYColor.t2)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(on ? YYColor.card : .clear)
-                    .shadow(color: on ? .black.opacity(0.08) : .clear, radius: 1.5, y: 1)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(on ? YYColor.line : .clear, lineWidth: 0.5)
-            )
-            .contentShape(.rect(cornerRadius: 8))
-        }
-        .buttonStyle(HoverSquareStyle(on: false))
-        .help(label)
-        .accessibilityLabel(label)
-    }
 
     private func send(_ text: String) {
         focus.send(text, book: focus.book)
@@ -1955,69 +1986,230 @@ struct VoiceSourcePage: View {
     }
 }
 
-/// Language tabs (pinned 中文书 / 英文书 / 日文书 / 法文书 + compact 添加语种 menu for additional languages).
+/// 语种切换栏（与顶部 `SourceTabs` 同源工艺）：
+/// 1. 宽度够时全部平铺在同一个温润凹槽内，丝滑滑块切换；
+/// 2. 放不下时按可用宽度逐级展示尽可能多的语种，其余收进同槽最右端的 `+N ▾` 纸韵下拉菜单，
+///    并保证当前选中语种始终在槽内高亮可见、绝不挤压右侧音色试听条；
+/// 3. 极窄分栏下自动退化为紧凑纸面下拉胶囊。
 private struct BookSegments: View {
     let selection: VoiceBook
     let choose: (VoiceBook) -> Void
-
-    private var visibleTabs: [VoiceBook] {
-        var tabs = VoiceBook.pinned
-        if !tabs.contains(selection) {
-            tabs.append(selection)
-        }
-        return tabs
-    }
+    @Namespace private var tabSpace
+    @State private var hovered: VoiceBook?
+    @State private var overflowHovered = false
 
     var body: some View {
-        HStack(spacing: 4) {
-            HStack(spacing: 0) {
-                ForEach(visibleTabs) { b in
-                    let on = b == selection
-                    Button { choose(b) } label: {
-                        Text(b.title).font(.yy(size: 11.5, weight: on ? .medium : .regular)).foregroundStyle(on ? YYColor.t1 : YYColor.t2)
-                            .padding(.horizontal, 9).frame(height: 22.7)
-                            .background {
-                                if on { RoundedRectangle(cornerRadius: 6).fill(YYColor.card).shadow(color: .black.opacity(0.08), radius: 1, y: 1) }
-                            }
-                            .contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
+        let all = VoiceBook.orderedForPicker
+        ViewThatFits(in: .horizontal) {
+            track {
+                ForEach(all) { b in
+                    tabButton(b, group: "all")
                 }
             }
-            .padding(2)
-            .background(YYColor.inset, in: .rect(cornerRadius: 8))
+            compactBar(all, limit: 8)
+            compactBar(all, limit: 7)
+            compactBar(all, limit: 6)
+            compactBar(all, limit: 5)
+            compactBar(all, limit: 4)
+            compactBar(all, limit: 3)
+            compactBar(all, limit: 2)
+            singleMenu(all)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
 
-            Menu {
-                ForEach(VoiceBook.extra) { b in
-                    Button {
-                        VoiceBook.enableExtra(b)
-                        choose(b)
-                    } label: {
-                        if selection == b {
-                            Label(b.title, systemImage: "checkmark")
-                        } else {
-                            Text(b.title)
-                        }
+    private func compactBar(_ all: [VoiceBook], limit: Int) -> some View {
+        let visible = Self.visibleBooks(all, selection: selection, limit: limit)
+        let hidden = all.filter { !visible.contains($0) }
+        return track {
+            ForEach(visible) { b in
+                tabButton(b, group: "c\(limit)")
+            }
+            if !hidden.isEmpty {
+                Rectangle()
+                    .fill(YYColor.line)
+                    .frame(width: 1, height: 11)
+                    .padding(.horizontal, 1)
+                overflowMenu(hidden)
+            }
+        }
+    }
+
+    private static func visibleBooks(_ all: [VoiceBook], selection: VoiceBook, limit: Int) -> [VoiceBook] {
+        guard all.count > limit else { return all }
+        var kept = Array(all.prefix(max(1, limit)))
+        if !kept.contains(selection) {
+            kept[kept.count - 1] = selection
+        }
+        return kept
+    }
+
+    private func track<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        HStack(spacing: 2) {
+            content()
+        }
+        .padding(2.5)
+        .background(YYColor.inset, in: .rect(cornerRadius: 9.5))
+    }
+
+    private func select(_ b: VoiceBook) {
+        VoiceBook.enableExtra(b)
+        withAnimation(.easeOut(duration: YYMotion.reduce ? 0 : 0.16)) {
+            choose(b)
+        }
+    }
+
+    private func tabButton(_ b: VoiceBook, group: String) -> some View {
+        let on = b == selection
+        let isHover = hovered == b
+        return Button {
+            select(b)
+        } label: {
+            Text(b.title)
+                .font(.yy(size: 11.5, weight: on ? .semibold : .regular))
+                .foregroundStyle(on ? YYColor.t1 : YYColor.t2)
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, 9.5)
+                .frame(height: 26)
+                .background {
+                    if on {
+                        RoundedRectangle(cornerRadius: 7)
+                            .fill(YYColor.card)
+                            .shadow(color: .black.opacity(0.08), radius: 1.5, y: 1)
+                            .matchedGeometryEffect(id: "activeBookTab.\(group)", in: tabSpace)
+                    } else if isHover {
+                        RoundedRectangle(cornerRadius: 7)
+                            .fill(YYColor.t1.opacity(0.04))
                     }
                 }
-            } label: {
-                Image(systemName: "plus")
-                    .font(.yy(size: 10.5, weight: .semibold))
-                    .foregroundStyle(YYColor.t2)
-                    .frame(width: 24, height: 24)
-                    .background(YYColor.inset, in: .rect(cornerRadius: 7))
+                .contentShape(.rect(cornerRadius: 7))
+        }
+        .buttonStyle(.plain)
+        #if os(macOS)
+        .onHover { inside in
+            if inside { hovered = b }
+            else if hovered == b { hovered = nil }
+        }
+        #endif
+    }
+
+    #if os(macOS)
+    private func dropdownEntries(_ items: [VoiceBook]) -> [YYPaperDropdownEntry] {
+        items.map { b in
+            YYPaperDropdownEntry.option(
+                id: "book-\(b.rawValue)",
+                title: b.title,
+                detail: b.savedVoiceName ?? b.nativeName,
+                selected: b == selection
+            ) {
+                select(b)
             }
-            #if os(macOS)
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            #else
-            .buttonStyle(.plain)
-            #endif
-            .fixedSize()
-            .help(Text("添加语种"))
-            .accessibilityLabel(Text("添加语种"))
+        }
+    }
+    #endif
+
+    private func overflowTrigger(_ count: Int) -> some View {
+        HStack(spacing: 2.5) {
+            Text("+\(count)")
+                .font(.yy(size: 10.5, weight: .medium).monospacedDigit())
+            Image(systemName: "chevron.down")
+                .font(.yy(size: 8.5, weight: .semibold))
+        }
+        .foregroundStyle(overflowHovered ? YYColor.t1 : YYColor.t2)
+        .padding(.horizontal, 7.5)
+        .frame(height: 26)
+        .background {
+            if overflowHovered {
+                RoundedRectangle(cornerRadius: 7)
+                    .fill(YYColor.t1.opacity(0.04))
+            }
+        }
+        .contentShape(.rect(cornerRadius: 7))
+    }
+
+    @ViewBuilder
+    private func overflowMenu(_ hidden: [VoiceBook]) -> some View {
+        #if os(macOS)
+        YYPaperDropdown(
+            entries: dropdownEntries(hidden),
+            align: .trailing,
+            minWidth: 184
+        ) {
+            overflowTrigger(hidden.count)
+        }
+        .onHover { overflowHovered = $0 }
+        .fixedSize()
+        .help(Text("更多语种"))
+        .accessibilityLabel(Text("更多语种"))
+        #else
+        Menu {
+            ForEach(hidden) { b in
+                Button { select(b) } label: {
+                    if selection == b {
+                        Label("\(b.title) · \(b.nativeName)", systemImage: "checkmark")
+                    } else {
+                        Text("\(b.title) · \(b.nativeName)")
+                    }
+                }
+            }
+        } label: {
+            overflowTrigger(hidden.count)
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .accessibilityLabel(Text("更多语种"))
+        #endif
+    }
+
+    private func singleTrigger() -> some View {
+        HStack(spacing: 5.5) {
+            Text(selection.title)
+                .font(.yy(size: 12, weight: .semibold))
+                .foregroundStyle(YYColor.t1)
+                .lineLimit(1)
+            Image(systemName: "chevron.up.chevron.down")
+                .font(.yy(size: 8.5, weight: .semibold))
+                .foregroundStyle(YYColor.t3)
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 8.5)
+        .frame(height: 28)
+        .background(YYColor.card, in: .rect(cornerRadius: 8))
+        .ring(YYColor.line, radius: 8)
+    }
+
+    @ViewBuilder
+    private func singleMenu(_ all: [VoiceBook]) -> some View {
+        #if os(macOS)
+        YYPaperDropdown(
+            entries: dropdownEntries(all),
+            align: .leading,
+            minWidth: 188
+        ) {
+            singleTrigger()
         }
         .fixedSize()
+        .help(Text("切换语种"))
+        .accessibilityLabel(Text("更多语种"))
+        #else
+        Menu {
+            ForEach(all) { b in
+                Button { select(b) } label: {
+                    if selection == b {
+                        Label("\(b.title) · \(b.nativeName)", systemImage: "checkmark")
+                    } else {
+                        Text("\(b.title) · \(b.nativeName)")
+                    }
+                }
+            }
+        } label: {
+            singleTrigger()
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .accessibilityLabel(Text("更多语种"))
+        #endif
     }
 }
 
@@ -3081,6 +3273,59 @@ private struct VoiceRowAccessibilityActions: ViewModifier {
 }
 
 #if os(macOS)
+/// Keeps `BookSegments`'s horizontal budget independent of how long the pinned voice's name is,
+/// so selecting a voice with a long name truncates the name inside `PinnedVoiceMini` instead of
+/// collapsing the language bar down to 2 tabs.
+private struct VoiceBookRowLayout: Layout {
+    var spacing: CGFloat = 8
+    var reservedRightMax: CGFloat = 224
+    var reservedRightRatio: CGFloat = 0.42
+    var maxRightWidth: CGFloat = 268
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let left = subviews.first else { return .zero }
+        guard subviews.count >= 2 else {
+            return left.sizeThatFits(proposal)
+        }
+        let right = subviews[1]
+        let totalW = proposal.width ?? .infinity
+        let leftBudget: CGFloat? = totalW.isFinite
+            ? max(0, totalW - min(reservedRightMax, totalW * reservedRightRatio) - spacing)
+            : nil
+        let leftSize = left.sizeThatFits(ProposedViewSize(width: leftBudget, height: proposal.height))
+        let rightBudget: CGFloat? = totalW.isFinite
+            ? min(maxRightWidth, max(0, totalW - leftSize.width - spacing))
+            : maxRightWidth
+        let rightSize = right.sizeThatFits(ProposedViewSize(width: rightBudget, height: proposal.height))
+        let width = totalW.isFinite ? totalW : (leftSize.width + spacing + rightSize.width)
+        return CGSize(width: width, height: max(leftSize.height, rightSize.height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let left = subviews.first else { return }
+        guard subviews.count >= 2 else {
+            left.place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(bounds.size))
+            return
+        }
+        let right = subviews[1]
+        let leftBudget = max(0, bounds.width - min(reservedRightMax, bounds.width * reservedRightRatio) - spacing)
+        let leftSize = left.sizeThatFits(ProposedViewSize(width: leftBudget, height: bounds.height))
+        let rightBudget = min(maxRightWidth, max(0, bounds.width - leftSize.width - spacing))
+        let rightSize = right.sizeThatFits(ProposedViewSize(width: rightBudget, height: bounds.height))
+
+        left.place(
+            at: CGPoint(x: bounds.minX, y: bounds.midY),
+            anchor: .leading,
+            proposal: ProposedViewSize(width: leftSize.width, height: bounds.height)
+        )
+        right.place(
+            at: CGPoint(x: bounds.maxX, y: bounds.midY),
+            anchor: .trailing,
+            proposal: ProposedViewSize(width: rightSize.width, height: bounds.height)
+        )
+    }
+}
+
 /// Compact mini edition of `PinnedVoice` tucked on the right of 中文书/英文书 on macOS:
 /// exact same warm signature card + pinned mini avatar + crisp light mini `VoiceBubble` + pin,
 /// without taking a full extra row above the quote card.
@@ -3221,93 +3466,6 @@ struct HoverSquareStyle: ButtonStyle {
                 .background(YYColor.inset.opacity(on || hovering ? 1 : 0), in: .rect(cornerRadius: 8))
                 .opacity(configuration.isPressed ? 0.7 : 1)
                 .onHover { hovering = $0 }
-        }
-    }
-}
-
-// MARK: - The right column
-
-/// 朗读's right column when no service is open: what was just changed (换回), then the voice last
-/// listened to, or the one reading, as a card: its voice, its line, where it's from, 选择.
-struct ListeningVoiceCard: View {
-    private var focus: ListeningFocus { .shared }
-    private var log: SettingsLog { .shared }
-
-    var body: some View {
-        let _ = focus.tick
-        let book = focus.book
-        let current = book.current
-        let voice = focus.listening.flatMap(Voices.find).flatMap { $0.speaks(book.rawValue) ? $0 : nil } ?? current
-        VStack(alignment: .leading, spacing: 10) {
-            if let last = log.entries.first, last.undone != true, case .defaults(let key, _)? = last.undo, key == book.key,
-               Date.now.timeIntervalSince(last.date) < 600 {
-                HStack(spacing: 8) {
-                    Text("已将 \(last.from) 切换为 \(last.to)").font(.yy(size: 11)).foregroundStyle(YYColor.t3).lineLimit(1)
-                    Spacer(minLength: 4)
-                    UndoButton { log.undo(last); focus.tick &+= 1 }
-                }
-            }
-            if let voice {
-                let chosen = voice.id == current?.id
-                Text(chosen ? "在念你的\(book.title)" : "正在听")
-                    .font(.yy(size: 11.5, weight: .semibold)).foregroundStyle(YYColor.t2)
-                    .frame(height: 16.7).padding(.top, 4).padding(.bottom, -4).padding(.leading, 4)
-                HStack(spacing: 10) {
-                    VoiceAvatar(voice: voice)
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(voice.name).font(.yy(size: 14, weight: .semibold)).foregroundStyle(YYColor.t1).lineLimit(1)
-                        Text(VoiceSource.of(voice).title).font(.yy(size: 11)).foregroundStyle(YYColor.t3).lineLimit(1)
-                    }
-                    Spacer(minLength: 6)
-                    ChooseButton(chosen: chosen, voiceName: voice.name) { focus.pick(voice, book: book) }
-                    .fixedSize()
-                }
-                .frame(minHeight: 38.2)
-                PanelCard { VoicePlayer(voice: voice, text: focus.line(book), whole: chosen || focus.heard.contains(voice.id)) }
-                PanelCard {
-                    PanelRow { Text("来自") } trailing: {
-                        let extra: String? = if voice is CloudVoice || voice is KokoroVoice || voice is NeuTtsVoice || voice is PokkaVoice || voice is MiliVoice {
-                            nil
-                        } else if voice is PokkaClonedVoice || voice is NeuTtsClonedVoice {
-                            String(localized: "本地克隆")
-                        } else if let sys = voice as? SystemVoice {
-                            sys.qualityName
-                        } else {
-                            voice.qualityName
-                        }
-                        Text([VoiceSource.of(voice).title, extra].compactMap { $0 }.joined(separator: " · "))
-                            .font(.yy(size: 12)).foregroundStyle(YYColor.t2)
-                    }
-                    PanelRow { Text("费用") } trailing: {
-                        Text(Self.cost(voice)).font(.yy(size: 12)).foregroundStyle(YYColor.t2)
-                    }
-                }
-            } else {
-                PanelHint(String(localized: "这台 Mac 上没有这种语言的声音"))
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.bottom, 14)
-    }
-
-    private static func cost(_ v: any Voice) -> String {
-        guard let c = v as? CloudVoice else { return String(localized: "免费 · 不联网") }
-        switch c.provider {
-        case .edge: return String(localized: "免密钥免费 · 微软 Edge 神经语音")
-        case .free: return String(localized: "免密钥免费 · 百度在线语音")
-        case .volcengine: return String(localized: "按字符计费 · 由你的火山引擎账号结算")
-        case .fish: return String(localized: "按字符计费 · 由你的 Fish Audio 账号结算")
-        case .xiaomi: return String(localized: "限时免费 · 小米开放平台")
-        case .moss: return String(localized: "高性价比按量计费 · MOSS 开放平台")
-        case .siliconflow: return String(localized: "按量计费 · 由你的硅基流动账号结算")
-        case .dashscope: return String(localized: "约 0.1 元/千字 · 由你的百炼账号结算")
-        case .minimax: return String(localized: "按字符计费 · 由你的 MiniMax 账号结算")
-        case .gemini: return String(localized: "按量计费 · 由你的 Google AI Studio 账号结算")
-        case .openai: return String(localized: "按字数 · 由你的 OpenAI 账号结算")
-        case .azure: return String(localized: "每月 50 万字免费")
-        case .elevenlabs: return String(localized: "按字数 · 由你的账号结算")
-        case .deepgram: return String(localized: "按字符计费 · 注册含免费额度")
-        case .voicestudio, .voicebox, .mlxaudio, .speaches, .local: return String(localized: "本地免费 · 不出局域网")
         }
     }
 }
@@ -3524,92 +3682,6 @@ private struct CloneVoicePillButton: View {
         #if os(macOS)
         .settingsAnchor(.listeningCloneVoice)
         #endif
-    }
-}
-
-/// The right column's player: ▶, a long wave lit red as it goes, and the line, each word darkening
-/// as it's said. `whole`: already heard, so the line rests dark.
-private struct VoicePlayer: View {
-    let voice: any Voice
-    let text: String
-    let whole: Bool
-    @AppStorage("player.rate") private var rate = 1.0
-    private var state: PreviewState { .shared }
-    private static let bars = 30
-
-    var body: some View {
-        let playing = state.voiceID == voice.id
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !playing)) { t in
-            let p = playing ? state.progress(at: t.date) ?? 0 : 0
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 10) {
-                    Button { ListeningFocus.shared.listen(voice, text: text) } label: {
-                        PlayGlyph(playing: playing, size: 10, large: true)
-                            .foregroundStyle(YYColor.card)
-                            .frame(width: 30, height: 30).background(YYColor.t1, in: .circle).contentShape(.circle)
-                    }
-                    .buttonStyle(.plain)
-                    .help(Text(playing ? "停止" : "听\(voice.name)念"))
-                    .accessibilityLabel(Text(playing ? "停止" : "听\(voice.name)念"))
-                    HStack(spacing: 2) {
-                        ForEach(Array(waveHeights(seed: voice.id, bars: Self.bars, tallest: 24, taper: 0.6).enumerated()), id: \.offset) { i, h in
-                            RoundedRectangle(cornerRadius: 1)
-                                .fill(playing && Double(i) / Double(Self.bars) < p ? YYColor.danger : YYColor.line)
-                                .frame(maxWidth: .infinity).frame(height: h)
-                        }
-                    }
-                    .frame(height: 26)
-                    Text("\(VoiceBubble.seconds(text, rate: rate))″").font(.yy(size: 11).monospacedDigit()).foregroundStyle(YYColor.t3)
-                        .frame(width: 24, alignment: .trailing)
-                }
-                Text(said(playing ? Int((p * Double(text.count)).rounded(.up)) : whole ? text.count : 0))
-                    .font(.custom("Songti SC", size: 13)).lineSpacing(6.3)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 2).padding(.vertical, 3)
-                if state.failedID == voice.id {
-                    Text(state.failedMessage ?? String(localized: "试听暂不可用，请检查网络或稍后再试"))
-                        .font(.yy(size: 10.5))
-                        .foregroundStyle(YYColor.danger)
-                        .lineLimit(2)
-                        .padding(.horizontal, 2)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 9).padding(.top, 9).padding(.bottom, 7)
-        }
-    }
-
-    private func said(_ lit: Int) -> AttributedString {
-        var a = AttributedString(text)
-        a.foregroundColor = YYColor.t3
-        let end = a.characters.index(a.startIndex, offsetBy: min(lit, a.characters.count))
-        a[a.startIndex ..< end].foregroundColor = YYColor.t1
-        return a
-    }
-}
-
-/// ↶ 换回 ⌘Z, the same white capsule as 选择.
-private struct UndoButton: View {
-    let action: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                Image(systemName: "arrow.uturn.backward").font(.system(size: 10, weight: .semibold))
-                Text("撤销切换").font(.yy(size: 11.5, weight: .medium))
-                Text("⌘Z").font(.yy(size: 10.5)).foregroundStyle(YYColor.t3)
-            }
-            .foregroundStyle(YYColor.t1)
-            .padding(.horizontal, 10)
-            .frame(height: 26)
-            .background(YYColor.card, in: .capsule)
-            .ring(hovering ? YYColor.t3 : YYColor.line, radius: 13)
-            .spreadShadow(Color(yy: YYRGBA(51, 46, 41, hovering ? 0.26 : 0.2)), y: hovering ? 3 : 2, blur: hovering ? 10 : 8, spread: 3, radius: 13)
-            .contentShape(.capsule)
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
     }
 }
 

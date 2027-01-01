@@ -5264,11 +5264,13 @@ public sealed partial class PodcastWorkspaceBuilder : IDisposable
                 mainStack.Children.Add(hlRowBtn);
             }
 
-            // Mode tiles (`逐句模式` · `盲听`, matching `ListenCard.tiles`)
+            // Mode tiles (`逐句模式` · `盲听`, matching `ListenCard.tiles` unified jade green active state)
             var tilesGrid = new Grid { ColumnSpacing = 6 };
+            var jadeFg = dark ? Windows.UI.Color.FromArgb(255, 110, 208, 154) : Windows.UI.Color.FromArgb(255, 45, 130, 86);
+            var jadeBg = dark ? Windows.UI.Color.FromArgb(41, 93, 187, 136) : Windows.UI.Color.FromArgb(255, 234, 245, 239);
             Button MakeModeTile(string iconName, string title, string detail, bool on, Action onClick)
             {
-                var fgBrush = ThemeHelper.Brush(on ? tint.Accent : p.T1);
+                var fgBrush = ThemeHelper.Brush(on ? jadeFg : p.T1);
                 var subBrush = ThemeHelper.Brush(p.T2);
                 var sp = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
                 sp.Children.Add(YYIcons.Make(iconName, 13.5, fgBrush));
@@ -5284,7 +5286,7 @@ public sealed partial class PodcastWorkspaceBuilder : IDisposable
                     MinHeight = 44,
                     Padding = new Thickness(10, 0, 10, 0),
                     CornerRadius = new CornerRadius(12),
-                    Background = ThemeHelper.Brush(on ? tint.Soft : p.Inset),
+                    Background = ThemeHelper.Brush(on ? jadeBg : p.Inset),
                     BorderThickness = new Thickness(0),
                     UseSystemFocusVisuals = false,
                     Content = sp,

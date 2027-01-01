@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Xunit;
 using Yuyue.Core;
 using Yuyue.Speech;
@@ -84,6 +85,316 @@ public sealed class CompanionAndCloudVoiceTests : IDisposable
         string sig2 = CloudVoiceService.ComputeCustomParamsSignature(adv, "http://127.0.0.1:8000/v1", "kokoro", "fr-FR");
         Assert.Equal(16, sig1.Length);
         Assert.NotEqual(sig1, sig2);
+    }
+
+    [Fact]
+    public void Tier2CloudCustomAndAdvancedParams_ClassifiesTiersMergesJsonAndInvalidatesCache()
+    {
+        CloudTtsProvider[] tier2 =
+        [
+            CloudTtsProvider.OpenAi,
+            CloudTtsProvider.MiniMax,
+            CloudTtsProvider.DashScope,
+            CloudTtsProvider.Volcengine,
+            CloudTtsProvider.SiliconFlow,
+            CloudTtsProvider.ElevenLabs,
+            CloudTtsProvider.Gemini,
+            CloudTtsProvider.Moss,
+            CloudTtsProvider.Xiaomi,
+        ];
+        foreach (var p in tier2)
+            Assert.True(CloudVoiceService.SupportsCloudCustomAndAdvanced(p));
+
+        CloudTtsProvider[] nonTier2 =
+        [
+            CloudTtsProvider.Fish,
+            CloudTtsProvider.Edge,
+            CloudTtsProvider.Free,
+            CloudTtsProvider.Azure,
+            CloudTtsProvider.Deepgram,
+            CloudTtsProvider.VoiceStudio,
+            CloudTtsProvider.Voicebox,
+            CloudTtsProvider.MlxAudio,
+            CloudTtsProvider.Speaches,
+            CloudTtsProvider.Local,
+        ];
+        foreach (var p in nonTier2)
+            Assert.False(CloudVoiceService.SupportsCloudCustomAndAdvanced(p));
+
+        // IsDefault & MergeInstructions
+        Assert.True(new CustomTtsAdvancedParams().IsDefault);
+        Assert.False(new CustomTtsAdvancedParams { ModelOverride = "custom-model" }.IsDefault);
+        Assert.False(new CustomTtsAdvancedParams { DefaultInstructions = "warm tone" }.IsDefault);
+        Assert.False(new CustomTtsAdvancedParams { ExtraBodyJson = "{\"speed\":1.1}" }.IsDefault);
+        Assert.Equal("", CloudVoiceService.MergeInstructions(" ", null));
+        Assert.Equal("warm", CloudVoiceService.MergeInstructions(" warm ", ""));
+        Assert.Equal("whisper", CloudVoiceService.MergeInstructions("", " whisper "));
+        Assert.Equal("warm", CloudVoiceService.MergeInstructions("warm", "WARM"));
+        Assert.Equal("warm; whisper", CloudVoiceService.MergeInstructions("warm", "whisper"));
+
+        // ApplyCloudExtraJson enforces protected keys case-insensitively
+        var probeBody = new JsonObject { ["input"] = "original", ["voice"] = "alloy" };
+        CloudVoiceService.ApplyCloudExtraJson(probeBody, "{\"INPUT\":\"bad\",\"voice\":\"bad\",\"speed\":1.25}", "input", "voice");
+        Assert.Equal("original", probeBody["input"]?.GetValue<string>());
+        Assert.Equal("alloy", probeBody["voice"]?.GetValue<string>());
+        Assert.Equal(1.25, probeBody["speed"]!.GetValue<double>(), 3);
+
+        var act = new CloudVoiceActing(Emotion: "happy", Instruction: "excited", PrevContext: "前文");
+        var adv = new CustomTtsAdvancedParams
+        {
+            ModelOverride = "override-v2",
+            DefaultInstructions = "calm narrator",
+            ExtraBodyJson = "{\"speed\":1.2,\"input\":\"HACK\",\"voice\":\"HACK\",\"text\":\"HACK\",\"stream\":true,\"output_format\":\"url\",\"contents\":[],\"messages\":[],\"audio\":{},\"app\":{},\"user\":{}}",
+        };
+
+        // 1. OpenAI
+        var openai = CloudVoiceService.BuildOpenAiRequestBody("nova", "hello", act, adv);
+        Assert.Equal("override-v2", openai["model"]?.GetValue<string>());
+        Assert.Equal("nova", openai["voice"]?.GetValue<string>());
+        Assert.Equal("hello", openai["input"]?.GetValue<string>());
+        Assert.Equal("calm narrator; excited", openai["instructions"]?.GetValue<string>());
+        Assert.Equal(1.2, openai["speed"]!.GetValue<double>(), 3);
+
+        // 2. Moss
+        var moss = CloudVoiceService.BuildMossRequestBody("moss-tts-2.0-pro", "v_moss", "你好", act, adv);
+        Assert.Equal("override-v2", moss["model"]?.GetValue<string>());
+        Assert.Equal("v_moss", moss["voice"]?.GetValue<string>());
+        Assert.Equal("你好", moss["input"]?.GetValue<string>());
+        Assert.Equal("calm narrator; excited", moss["instructions"]?.GetValue<string>());
+        Assert.Equal(1.2, moss["speed"]!.GetValue<double>(), 3);
+
+        // 3. SiliconFlow
+        var sf = CloudVoiceService.BuildSiliconFlowRequestBody("FunAudioLLM/CosyVoice2-0.5B|alex", "hi", adv);
+        Assert.Equal("override-v2", sf["model"]?.GetValue<string>());
+        Assert.Equal("alex", sf["voice"]?.GetValue<string>());
+        Assert.Equal("hi", sf["input"]?.GetValue<string>());
+        Assert.Equal(1.2, sf["speed"]!.GetValue<double>(), 3);
+
+        // 4. DashScope
+        var dash = CloudVoiceService.BuildDashScopeRequestBody("Cherry", "你好", act, adv);
+        Assert.Equal("override-v2", dash["model"]?.GetValue<string>());
+        Assert.Equal("你好", dash["input"]?["text"]?.GetValue<string>());
+        Assert.Equal("calm narrator; excited", dash["input"]?["instructions"]?.GetValue<string>());
+        Assert.Equal(1.2, dash["speed"]!.GetValue<double>(), 3);
+
+        // 5. MiniMax
+        var mm = CloudVoiceService.BuildMiniMaxRequestBody("male-qn", "你好", act, adv);
+        Assert.Equal("override-v2", mm["model"]?.GetValue<string>());
+        Assert.Equal("你好", mm["text"]?.GetValue<string>());
+        Assert.False(mm["stream"]!.GetValue<bool>());
+        Assert.Equal("hex", mm["output_format"]?.GetValue<string>());
+        Assert.Equal(1.2, mm["speed"]!.GetValue<double>(), 3);
+
+        // 6. ElevenLabs
+        var el = CloudVoiceService.BuildElevenLabsRequestBody("hello", act, adv);
+        Assert.Equal("override-v2", el["model_id"]?.GetValue<string>());
+        Assert.Equal("hello", el["text"]?.GetValue<string>());
+        Assert.Equal(1.2, el["speed"]!.GetValue<double>(), 3);
+
+        // 7. Gemini
+        var (gemModel, gemBody) = CloudVoiceService.BuildGeminiRequestBody("gemini-3.8-flash-tts", "Kore", "hello", act, adv);
+        Assert.Equal("override-v2", gemModel);
+        string gemPrompt = gemBody["contents"]![0]!["parts"]![0]!["text"]!.GetValue<string>();
+        Assert.Contains("calm narrator; excited", gemPrompt, StringComparison.Ordinal);
+        Assert.Contains("hello", gemPrompt, StringComparison.Ordinal);
+        Assert.Equal(1.2, gemBody["speed"]!.GetValue<double>(), 3);
+
+        // 8. Xiaomi
+        var xm = CloudVoiceService.BuildXiaomiRequestBody("冰糖", "你好", act, adv);
+        Assert.Equal("override-v2", xm["model"]?.GetValue<string>());
+        Assert.Equal("冰糖", xm["audio"]?["voice"]?.GetValue<string>());
+        Assert.Contains("calm narrator; excited", xm["messages"]![0]!["content"]!.GetValue<string>(), StringComparison.Ordinal);
+        Assert.Equal("你好", xm["messages"]![1]!["content"]!.GetValue<string>());
+        Assert.Equal(1.2, xm["speed"]!.GetValue<double>(), 3);
+
+        // 9. Volcengine (v3 + v1)
+        var (volcRes, volcV3) = CloudVoiceService.BuildVolcengineV3RequestBody("", "BV700_V2_streaming", "你好", act, adv);
+        Assert.Equal("override-v2", volcRes);
+        Assert.Equal("你好", volcV3["req_params"]?["text"]?.GetValue<string>());
+        Assert.Contains("calm narrator; excited", volcV3["req_params"]?["additions"]?.GetValue<string>() ?? "", StringComparison.Ordinal);
+        Assert.Equal(1.2, volcV3["req_params"]?["speed"]!.GetValue<double>() ?? 0, 3);
+
+        var volcV1 = CloudVoiceService.BuildVolcengineV1RequestBody("app1", "tok1", "BV700_V2_streaming", "你好", act, adv);
+        Assert.Equal("你好", volcV1["request"]?["text"]?.GetValue<string>());
+        Assert.Equal("app1", volcV1["app"]?["appid"]?.GetValue<string>());
+        Assert.Contains("calm narrator; excited", volcV1["request"]?["extra_param"]?.GetValue<string>() ?? "", StringComparison.Ordinal);
+        Assert.Equal(1.2, volcV1["request"]?["speed"]!.GetValue<double>() ?? 0, 3);
+
+        // Cache invalidation via deterministic SHA-256 signature
+        Assert.Equal("", CloudVoiceService.ComputeTier2CacheTag(CloudTtsProvider.OpenAi, new CustomTtsAdvancedParams()));
+        Assert.Equal("", CloudVoiceService.ComputeTier2CacheTag(CloudTtsProvider.Edge, adv));
+        string tagA = CloudVoiceService.ComputeTier2CacheTag(CloudTtsProvider.OpenAi, adv);
+        string tagASame = CloudVoiceService.ComputeTier2CacheTag(CloudTtsProvider.OpenAi, adv);
+        string tagB = CloudVoiceService.ComputeTier2CacheTag(CloudTtsProvider.OpenAi, new CustomTtsAdvancedParams
+        {
+            ModelOverride = "override-v3",
+            DefaultInstructions = adv.DefaultInstructions,
+            ExtraBodyJson = adv.ExtraBodyJson,
+        });
+        string tagC = CloudVoiceService.ComputeTier2CacheTag(CloudTtsProvider.OpenAi, new CustomTtsAdvancedParams
+        {
+            ModelOverride = adv.ModelOverride,
+            DefaultInstructions = "energetic",
+            ExtraBodyJson = adv.ExtraBodyJson,
+        });
+        Assert.Equal(16, tagA.Length);
+        Assert.Equal(tagA, tagASame);
+        Assert.NotEqual(tagA, tagB);
+        Assert.NotEqual(tagA, tagC);
+    }
+
+    [Fact]
+    public void ExtraParamRowsHeadersAndCurlParser_RoundTripAndFilterProtectedKeys()
+    {
+        // Type inference (Auto + forced types)
+        var (lBoolT, nBoolT) = CloudVoiceService.InferExtraParamValue("true", ExtraParamValueType.Auto);
+        Assert.Equal("布尔", lBoolT);
+        Assert.True(nBoolT.GetValue<bool>());
+
+        var (lBoolF, nBoolF) = CloudVoiceService.InferExtraParamValue("FALSE", ExtraParamValueType.Auto);
+        Assert.Equal("布尔", lBoolF);
+        Assert.False(nBoolF.GetValue<bool>());
+
+        var (lInt, nInt) = CloudVoiceService.InferExtraParamValue("42", ExtraParamValueType.Auto);
+        Assert.Equal("数字", lInt);
+        Assert.Equal(42L, nInt.GetValue<long>());
+
+        var (lDbl, nDbl) = CloudVoiceService.InferExtraParamValue("1.25", ExtraParamValueType.Auto);
+        Assert.Equal("数字", lDbl);
+        Assert.Equal(1.25, nDbl.GetValue<double>(), 3);
+
+        var (lObj, nObj) = CloudVoiceService.InferExtraParamValue("{\"a\":1}", ExtraParamValueType.Auto);
+        Assert.Equal("JSON", lObj);
+        Assert.Equal(1, nObj["a"]!.GetValue<int>());
+
+        var (lArr, nArr) = CloudVoiceService.InferExtraParamValue("[1,2]", ExtraParamValueType.Auto);
+        Assert.Equal("JSON", lArr);
+        Assert.Equal(2, nArr.AsArray().Count);
+
+        var (lStr, nStr) = CloudVoiceService.InferExtraParamValue("warm", ExtraParamValueType.Auto);
+        Assert.Equal("文本", lStr);
+        Assert.Equal("warm", nStr.GetValue<string>());
+
+        var (lForcedStr, nForcedStr) = CloudVoiceService.InferExtraParamValue("1.25", ExtraParamValueType.String);
+        Assert.Equal("文本", lForcedStr);
+        Assert.Equal("1.25", nForcedStr.GetValue<string>());
+
+        var (lBadNum, nBadNum) = CloudVoiceService.InferExtraParamValue("abc", ExtraParamValueType.Number);
+        Assert.Equal("文本", lBadNum);
+        Assert.Equal("abc", nBadNum.GetValue<string>());
+
+        // Lossless ExtraParamRow round-trip (preserving stringified numbers/booleans and nested JSON)
+        Assert.Empty(CloudVoiceService.ParseExtraParamRows("  ")!);
+        Assert.Null(CloudVoiceService.ParseExtraParamRows("{invalid"));
+        Assert.Null(CloudVoiceService.ParseExtraParamRows("[1,2]"));
+
+        const string srcJson = """{"speed":1.2,"seed":42,"stream_hint":true,"tag":"1.0","flag_str":"true","nested":{"a":1},"note":"温和旁白"}""";
+        var parsedRows = CloudVoiceService.ParseExtraParamRows(srcJson);
+        Assert.NotNull(parsedRows);
+        Assert.Equal(7, parsedRows!.Count);
+        Assert.Equal(ExtraParamValueType.String, parsedRows.First(r => r.Key == "tag").ValueType);
+        Assert.Equal(ExtraParamValueType.String, parsedRows.First(r => r.Key == "flag_str").ValueType);
+
+        string reEncoded = CloudVoiceService.EncodeExtraParamRows(parsedRows);
+        using (var rtDoc = JsonDocument.Parse(reEncoded))
+        {
+            Assert.Equal(1.2, rtDoc.RootElement.GetProperty("speed").GetDouble(), 3);
+            Assert.Equal(42, rtDoc.RootElement.GetProperty("seed").GetInt64());
+            Assert.True(rtDoc.RootElement.GetProperty("stream_hint").GetBoolean());
+            Assert.Equal(JsonValueKind.String, rtDoc.RootElement.GetProperty("tag").ValueKind);
+            Assert.Equal("1.0", rtDoc.RootElement.GetProperty("tag").GetString());
+            Assert.Equal(JsonValueKind.String, rtDoc.RootElement.GetProperty("flag_str").ValueKind);
+            Assert.Equal("true", rtDoc.RootElement.GetProperty("flag_str").GetString());
+            Assert.Equal(1, rtDoc.RootElement.GetProperty("nested").GetProperty("a").GetInt32());
+            Assert.Equal("温和旁白", rtDoc.RootElement.GetProperty("note").GetString());
+        }
+        Assert.Equal("", CloudVoiceService.EncodeExtraParamRows([new ExtraParamRow { Key = "  ", Value = "x" }]));
+
+        // HeaderRows round-trip
+        var hRows = CloudVoiceService.ParseHeaderRows("""{"X-API-Key":"sec123","X-Org":"yuyue"}""");
+        Assert.Equal(2, hRows.Count);
+        hRows.Add(new HeaderRow { Key = "   ", Value = "ignored" });
+        hRows.Add(new HeaderRow { Key = "X-Empty", Value = "" });
+        string encodedHeaders = CloudVoiceService.EncodeHeaderRows(hRows);
+        using (var hDoc = JsonDocument.Parse(encodedHeaders))
+        {
+            Assert.Equal("sec123", hDoc.RootElement.GetProperty("X-API-Key").GetString());
+            Assert.Equal("yuyue", hDoc.RootElement.GetProperty("X-Org").GetString());
+            Assert.False(hDoc.RootElement.TryGetProperty("X-Empty", out _));
+        }
+
+        // Capabilities & presets
+        Assert.True(CloudVoiceService.SupportsCloudInstructions(CloudTtsProvider.OpenAi));
+        Assert.True(CloudVoiceService.SupportsCloudInstructions(CloudTtsProvider.Volcengine));
+        Assert.False(CloudVoiceService.SupportsCloudInstructions(CloudTtsProvider.MiniMax));
+        Assert.False(CloudVoiceService.SupportsCloudInstructions(CloudTtsProvider.ElevenLabs));
+        Assert.Equal("gpt-4o-mini-tts", CloudVoiceService.GetModelPresets(CloudTtsProvider.OpenAi)[0]);
+        Assert.Empty(CloudVoiceService.GetModelPresets(CloudTtsProvider.Local));
+        Assert.Contains("INPUT", CloudVoiceService.GetProtectedExtraKeys(CloudTtsProvider.OpenAi));
+        Assert.Contains("output_format", CloudVoiceService.GetProtectedExtraKeys(CloudTtsProvider.MiniMax));
+
+        // ParseCurlOrJson: multiline cURL for Local provider
+        const string curlSample = """
+            curl -X POST http://127.0.0.1:8000/v1/audio/speech \
+              -H "Content-Type: application/json" \
+              -H "Authorization: Bearer sk-secret" \
+              -H "X-API-Key: local-key" \
+              --header='X-Tenant: studio' \
+              -d '{"model":"kokoro-v2","voice":"af_heart","input":"hello","instructions":"calm tone","response_format":"mp3","speed":1.15,"top_p":0.9}'
+            """;
+        var localParsed = CloudVoiceService.ParseCurlOrJson(curlSample, CloudTtsProvider.Local);
+        Assert.NotNull(localParsed);
+        Assert.Equal("kokoro-v2", localParsed!.ModelOverride);
+        Assert.Equal("calm tone", localParsed.Instructions);
+        Assert.Equal("mp3", localParsed.ResponseFormat);
+        Assert.Equal(2, localParsed.Headers.Count);
+        Assert.Contains(localParsed.Headers, h => h.Key == "X-API-Key" && h.Value == "local-key");
+        Assert.Contains(localParsed.Headers, h => h.Key == "X-Tenant" && h.Value == "studio");
+        Assert.DoesNotContain(localParsed.Headers, h => h.Key.Equals("Authorization", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(localParsed.Headers, h => h.Key.Equals("Content-Type", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(2, localParsed.ExtraRows.Count);
+        Assert.Contains(localParsed.ExtraRows, r => r.Key == "speed" && r.Value == "1.15");
+        Assert.Contains(localParsed.ExtraRows, r => r.Key == "top_p" && r.Value == "0.9");
+
+        // ParseCurlOrJson: same cURL for OpenAI ignores headers & response_format extraction (keeps response_format in ExtraRows)
+        var openAiParsed = CloudVoiceService.ParseCurlOrJson(curlSample, CloudTtsProvider.OpenAi);
+        Assert.NotNull(openAiParsed);
+        Assert.Equal("kokoro-v2", openAiParsed!.ModelOverride);
+        Assert.Equal("calm tone", openAiParsed.Instructions);
+        Assert.Null(openAiParsed.ResponseFormat);
+        Assert.Empty(openAiParsed.Headers);
+        Assert.Contains(openAiParsed.ExtraRows, r => r.Key == "response_format" && r.Value == "mp3");
+        Assert.DoesNotContain(openAiParsed.ExtraRows, r => r.Key is "input" or "voice");
+
+        // ParseCurlOrJson: bare JSON for MiniMax filters protected keys & does not extract instructions
+        var mmParsed = CloudVoiceService.ParseCurlOrJson(
+            """{"model":"speech-2.8-turbo","text":"skip","stream":true,"output_format":"url","language_boost":"Chinese"}""",
+            CloudTtsProvider.MiniMax);
+        Assert.NotNull(mmParsed);
+        Assert.Equal("speech-2.8-turbo", mmParsed!.ModelOverride);
+        Assert.Null(mmParsed.Instructions);
+        Assert.Single(mmParsed.ExtraRows);
+        Assert.Equal("language_boost", mmParsed.ExtraRows[0].Key);
+
+        // ParseCurlOrJson: ElevenLabs model_id + bare JSON headers for Local
+        var elParsed = CloudVoiceService.ParseCurlOrJson("""{"model_id":"eleven_v3","text":"skip","seed":7}""", CloudTtsProvider.ElevenLabs);
+        Assert.NotNull(elParsed);
+        Assert.Equal("eleven_v3", elParsed!.ModelOverride);
+        Assert.Single(elParsed.ExtraRows);
+        Assert.Equal("seed", elParsed.ExtraRows[0].Key);
+
+        var bareHeadersLocal = CloudVoiceService.ParseCurlOrJson("""{"headers":{"X-Custom":"v1","Authorization":"ignored"},"speed":1.1}""", CloudTtsProvider.Local);
+        Assert.NotNull(bareHeadersLocal);
+        Assert.Single(bareHeadersLocal!.Headers);
+        Assert.Equal("X-Custom", bareHeadersLocal.Headers[0].Key);
+        Assert.Single(bareHeadersLocal.ExtraRows);
+
+        // ParseCurlOrJson: invalid inputs return null
+        Assert.Null(CloudVoiceService.ParseCurlOrJson("", CloudTtsProvider.OpenAi));
+        Assert.Null(CloudVoiceService.ParseCurlOrJson("not json", CloudTtsProvider.OpenAi));
+        Assert.Null(CloudVoiceService.ParseCurlOrJson("[1,2,3]", CloudTtsProvider.OpenAi));
+        Assert.Null(CloudVoiceService.ParseCurlOrJson("curl https://example.com", CloudTtsProvider.OpenAi));
+        Assert.Null(CloudVoiceService.ParseCurlOrJson("curl -d '{bad'", CloudTtsProvider.Local));
     }
 
     [Fact]

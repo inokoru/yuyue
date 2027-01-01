@@ -441,6 +441,7 @@ public sealed partial class ReaderPaneView
                     await global::Yuyue.Audiobook.AlignCheckAndPolishService.ShowTextPolishDialogAsync(xr, _library, _bookId, () => { if (!_disposed) LoadSection(_currentSection, forceReload: true, syncAudio: true); });
             }));
         }
+        root.Children.Add(ActionRow("share-up", "导出本章音频与字幕", null, () => _ = ExportCurrentChapterAudioAsync()));
         root.Children.Add(ActionRow("share-up", "导出笔记 Markdown…", null, () => _ = ExportBookMarkdownAsync()));
         root.Children.Add(ActionRow("book", "导出带笔记 EPUB…", null, () => _ = ExportAnnotatedEpubAsync()));
         root.Children.Add(ActionRow("info-circle", "书的信息", $"{formatName} · {pct}%", OpenBookInfo));

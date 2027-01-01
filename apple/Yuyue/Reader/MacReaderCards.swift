@@ -840,6 +840,7 @@ struct ListenCard: View {
     private let reader: ReaderModel?
     private let openVoicePicker: (() -> Void)?
     private let openShadowing: (() -> Void)?
+    private let openChapterExport: (() -> Void)?
     @State private var voicePickerShown = false
     @State private var sleepOpen = false
     @State private var highlightOpen = false
@@ -849,7 +850,8 @@ struct ListenCard: View {
     init(
         model: ReaderModel,
         openVoicePicker: (() -> Void)? = nil,
-        openShadowing: (() -> Void)? = nil
+        openShadowing: (() -> Void)? = nil,
+        openChapterExport: (() -> Void)? = nil
     ) {
         reader = model
         player = model.player
@@ -859,6 +861,7 @@ struct ListenCard: View {
         if let section = model.player?.spot?.section ?? model.section { castBook = (model.core, model.bookID, section) }
         self.openVoicePicker = openVoicePicker
         self.openShadowing = openShadowing
+        self.openChapterExport = openChapterExport
     }
 
     init(player: Player?, rate: Binding<Float>, minutesLeft: Int, unit: String, openVoicePicker: (() -> Void)? = nil, openShadowing: (() -> Void)? = nil) {
@@ -869,6 +872,7 @@ struct ListenCard: View {
         self.unit = unit
         self.openVoicePicker = openVoicePicker
         self.openShadowing = openShadowing
+        self.openChapterExport = nil
     }
 
     /// The speed track's marks.
@@ -1102,6 +1106,17 @@ struct ListenCard: View {
                         }
                     }
                     Spacer()
+                    if castBook != nil, let openChapterExport, player.currentVoice(for: player.language) != nil {
+                        Button(action: openChapterExport) {
+                            Image(systemName: "square.and.arrow.up")
+                                .font(.yy(size: 13, weight: .medium))
+                                .foregroundStyle(YYColor.t2)
+                                .frame(width: 32, height: 32)
+                                .background(YYColor.inset, in: .circle)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(Text("导出本章音频与字幕"))
+                    }
                     sleepToggleButton(player)
                 }
                 .padding(.horizontal, 2)
@@ -1225,8 +1240,7 @@ struct ListenCard: View {
             items
         }
         #else
-        let cols = (castBook != nil || listenOnly == nil) ? 2 : 3
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: cols), spacing: 6) {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
             items
         }
         #endif
@@ -1517,9 +1531,14 @@ private struct Tile: View {
     let on: Bool
     let action: () -> Void
     @Environment(\.isEnabled) private var enabled
-    private let tint = YYTint.standard
+    @AppStorage(EInk.key) private var einkOn = false
+
+    private static let jadeInk = Color.yyDynamic(light: YYRGBA(45, 130, 86), dark: YYRGBA(110, 208, 154))
+    private static let jadeBg = Color.yyDynamic(light: YYRGBA(234, 245, 239), dark: YYRGBA(93, 187, 136, 0.16))
 
     var body: some View {
+        let activeColor = on ? (einkOn ? YYColor.t1 : Self.jadeInk) : YYColor.t1
+        let bgColor = on ? (einkOn ? YYColor.card : Self.jadeBg) : YYColor.inset
         Button(action: action) {
             HStack(spacing: 9) {
                 Image(systemName: icon).font(.yy(size: 14, weight: .medium)).frame(width: 16)
@@ -1530,16 +1549,809 @@ private struct Tile: View {
                 .lineLimit(1)
                 Spacer(minLength: 0)
             }
-            .foregroundStyle(on ? tint.accent : YYColor.t1)
+            .foregroundStyle(activeColor)
             .opacity(enabled ? 1 : 0.45)
             .padding(.horizontal, 10)
             .frame(height: 44)
             .frame(maxWidth: .infinity)
-            .background(on ? tint.accentSoft : YYColor.inset, in: .rect(cornerRadius: 12))
+            .background(bgColor, in: .rect(cornerRadius: 12))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12)
+                    .strokeBorder(on && einkOn ? YYColor.t1.opacity(0.45) : Color.clear, lineWidth: 1)
+            )
             .animation(YYMotion.quick, value: on)
             .contentShape(.rect)
         }
         .buttonStyle(YYPressStyle(scale: 0.97))
+    }
+}
+
+/// Independent paper sheet for exporting the current chapter's TTS audio and/or synchronized `.lrc`
+/// subtitles. Lives outside transient `ListenCard` popovers so choosing a destination folder and
+/// tracking synthesis progress never get cancelled on popover dismissal.
+struct ChapterAudioExportSheet: View {
+    let core: YuyueCore
+    let bookID: String
+    let section: UInt32
+    let bookTitle: String
+    let chapterTitle: String
+    let language: String
+    let voice: any Voice
+    let onClose: () -> Void
+
+    @State private var exporter = ChapterAudioExporter()
+    @State private var content: ChapterAudioExporter.ExportContent = .audioAndLrc
+    @State private var overrideVoice: (any Voice)?
+    @State private var voicePickerOpen = false
+    @State private var availableVoices: [any Voice] = []
+    @State private var chosenDir: URL?
+    #if os(iOS)
+    @State private var shareURLs: [URL]?
+    #endif
+
+    private var activeVoice: any Voice {
+        overrideVoice ?? voice
+    }
+
+    private var isVoiceOverridden: Bool {
+        guard let ov = overrideVoice else { return false }
+        return ov.id != voice.id
+    }
+
+    private var subtitleText: String {
+        let ch = chapterTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ch.isEmpty ? bookTitle : ch
+    }
+
+    private func finishedTitle(for res: ChapterAudioExporter.ExportResult) -> String {
+        switch res.content {
+        case .audioAndLrc: String(localized: "已导出音频与 LRC 字幕")
+        case .audioOnly: String(localized: "已导出音频")
+        case .lrcOnly: String(localized: "已导出 LRC 字幕")
+        }
+    }
+
+    var body: some View {
+        #if os(macOS)
+        Group {
+            if voicePickerOpen && !exporter.isRunning {
+                VStack(alignment: .leading, spacing: 12) {
+                    YYSheetHeader(
+                        title: String(localized: "选择本次导出声音"),
+                        subtitle: String(localized: "仅本次"),
+                        back: {
+                            withAnimation(YYMotion.quick) { voicePickerOpen = false }
+                        },
+                        close: closeSheet
+                    )
+
+                    ExportVoiceInlinePicker(
+                        voices: availableVoices,
+                        defaultVoiceID: voice.id,
+                        selectedVoiceID: activeVoice.id,
+                        fillsAvailableHeight: true
+                    ) { picked in
+                        withAnimation(YYMotion.quick) {
+                            overrideVoice = picked.id == voice.id ? nil : picked
+                            voicePickerOpen = false
+                        }
+                    }
+
+                    HStack(spacing: 8) {
+                        Text("仅本次导出生效，不影响当前朗读")
+                            .font(.yy(size: PanelScale.k * 11))
+                            .foregroundStyle(YYColor.t3)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        if isVoiceOverridden {
+                            Button("恢复默认") {
+                                withAnimation(YYMotion.quick) {
+                                    overrideVoice = nil
+                                    voicePickerOpen = false
+                                }
+                            }
+                            .font(.yy(size: PanelScale.k * 11, weight: .medium))
+                            .foregroundStyle(YYColor.ok)
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 2)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 12) {
+                    YYSheetHeader(
+                        title: String(localized: "导出本章音频与字幕"),
+                        subtitle: subtitleText,
+                        close: closeSheet
+                    )
+
+                    contentBody
+
+                    Spacer(minLength: 4)
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        Rectangle()
+                            .fill(YYColor.line)
+                            .frame(height: 0.5)
+                        HStack(spacing: 8) {
+                            Spacer(minLength: 8)
+                            macFooterButtons
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, YYUI.s(18))
+        .padding(.top, YYUI.sheetGrabberTop)
+        .padding(.bottom, YYUI.s(14))
+        .frame(width: 440, height: 400, alignment: .topLeading)
+        .background(YYColor.bg)
+        .onAppear { loadAvailableVoices() }
+        .onDisappear { exporter.cancel() }
+        #else
+        NavigationStack {
+            Group {
+                if voicePickerOpen && !exporter.isRunning {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ExportVoiceInlinePicker(
+                            voices: availableVoices,
+                            defaultVoiceID: voice.id,
+                            selectedVoiceID: activeVoice.id,
+                            fillsAvailableHeight: true
+                        ) { picked in
+                            withAnimation(YYMotion.quick) {
+                                overrideVoice = picked.id == voice.id ? nil : picked
+                                voicePickerOpen = false
+                            }
+                        }
+
+                        HStack(spacing: 8) {
+                            Text("仅本次导出生效，不影响当前朗读")
+                                .font(.yy(size: PanelScale.k * 11))
+                                .foregroundStyle(YYColor.t3)
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                            if isVoiceOverridden {
+                                Button("恢复默认") {
+                                    withAnimation(YYMotion.quick) {
+                                        overrideVoice = nil
+                                        voicePickerOpen = false
+                                    }
+                                }
+                                .font(.yy(size: PanelScale.k * 11, weight: .medium))
+                                .foregroundStyle(YYColor.ok)
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, 4)
+                    }
+                    .padding(.horizontal, YYUI.s(16))
+                    .padding(.top, YYUI.s(10))
+                    .padding(.bottom, YYUI.s(16))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .background(YYColor.bg.ignoresSafeArea())
+                } else {
+                    YYPage {
+                        VStack(alignment: .leading, spacing: 12) {
+                            contentBody
+                            iosPrimaryAction
+                        }
+                        .padding(.top, YYUI.s(10))
+                    }
+                }
+            }
+            .navigationTitle(voicePickerOpen ? String(localized: "选择本次导出声音") : String(localized: "导出本章音频与字幕"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    if voicePickerOpen {
+                        Button {
+                            withAnimation(YYMotion.quick) { voicePickerOpen = false }
+                        } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: "chevron.left")
+                                    .font(.yy(size: 13, weight: .semibold))
+                                Text("返回")
+                            }
+                        }
+                    } else {
+                        Button("关闭", action: closeSheet)
+                    }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .onAppear { loadAvailableVoices() }
+        .onDisappear { exporter.cancel() }
+        .sheet(isPresented: Binding(
+            get: { shareURLs != nil },
+            set: { if !$0 { shareURLs = nil } }
+        )) {
+            if let urls = shareURLs {
+                ActivitySheet(items: urls)
+            }
+        }
+        .onChange(of: exporter.phase) { _, next in
+            if case .finished(let res) = next {
+                shareURLs = res.exportedURLs
+            }
+        }
+        #endif
+    }
+
+    private var audioExtPreview: String {
+        activeVoice is CloudVoice ? "mp3" : "wav"
+    }
+
+    private var audioFormatBadge: String {
+        activeVoice is CloudVoice ? "MP3" : "WAV"
+    }
+
+    private var previewFileNames: [String] {
+        let base = ChapterAudioExporter.exportFileBase(bookTitle: bookTitle, chapterTitle: chapterTitle, section: section)
+        switch content {
+        case .audioAndLrc: return ["\(base).\(audioExtPreview)", "\(base).lrc"]
+        case .audioOnly: return ["\(base).\(audioExtPreview)"]
+        case .lrcOnly: return ["\(base).lrc"]
+        }
+    }
+
+    private func optionSummary(for item: ChapterAudioExporter.ExportContent) -> String {
+        switch item {
+        case .audioAndLrc: String(localized: "同时导出朗读音频与同步字幕")
+        case .audioOnly: String(localized: "仅导出本章完整朗读音频")
+        case .lrcOnly: String(localized: "仅导出带时间轴的同步字幕")
+        }
+    }
+
+    private func optionBadges(for item: ChapterAudioExporter.ExportContent) -> [String] {
+        switch item {
+        case .audioAndLrc: [audioFormatBadge, "LRC"]
+        case .audioOnly: [audioFormatBadge]
+        case .lrcOnly: ["LRC"]
+        }
+    }
+
+    private func runningTitle(done: Int, total: Int) -> String {
+        switch content {
+        case .audioOnly: String(localized: "正在生成音频（\(done) / \(total)）")
+        case .lrcOnly: String(localized: "正在生成 LRC 字幕（\(done) / \(total)）")
+        case .audioAndLrc: String(localized: "正在生成音频与字幕（\(done) / \(total)）")
+        }
+    }
+
+    @ViewBuilder
+    private var contentBody: some View {
+        // Clickable voice row: swaps in place to the temporary per-export voice picker
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                guard !exporter.isRunning else { return }
+                withAnimation(YYMotion.quick) {
+                    voicePickerOpen = true
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "waveform")
+                        .font(.yy(size: PanelScale.k * 11.5, weight: .medium))
+                        .foregroundStyle(YYColor.t2)
+                        .frame(width: 22, height: 22)
+                        .background(YYColor.inset, in: .circle)
+                    Text("朗读声音")
+                        .font(.yy(size: PanelScale.k * 12))
+                        .foregroundStyle(YYColor.t2)
+                        .fixedSize()
+                    if isVoiceOverridden {
+                        Text("仅本次")
+                            .font(.yy(size: PanelScale.k * 10, weight: .medium))
+                            .foregroundStyle(YYColor.ok)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(YYColor.ok.opacity(0.12), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                            .fixedSize()
+                    }
+                    Spacer(minLength: 6)
+                    Text(Voices.title(activeVoice))
+                        .font(.yy(size: PanelScale.k * 12, weight: .medium))
+                        .foregroundStyle(YYColor.t1)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.right")
+                        .font(.yy(size: PanelScale.k * 10, weight: .semibold))
+                        .foregroundStyle(YYColor.t3)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(YYColor.card, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .strokeBorder(YYColor.line, lineWidth: 0.5)
+                )
+                .contentShape(.rect)
+            }
+            .buttonStyle(YYPressStyle(scale: 0.99))
+            .disabled(exporter.isRunning)
+
+            if isVoiceOverridden {
+                HStack(spacing: 8) {
+                    Text("仅本次导出生效，不影响当前朗读")
+                        .font(.yy(size: PanelScale.k * 11))
+                        .foregroundStyle(YYColor.t3)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Button("恢复默认") {
+                        withAnimation(YYMotion.quick) { overrideVoice = nil }
+                    }
+                    .font(.yy(size: PanelScale.k * 11, weight: .medium))
+                    .foregroundStyle(YYColor.ok)
+                    .buttonStyle(.plain)
+                    .disabled(exporter.isRunning)
+                }
+                .padding(.horizontal, 4)
+            }
+        }
+
+        if case .idle = exporter.phase {
+            // Three clean selectable cards with semantic green check indicator (zero black, zero beige flood)
+            VStack(spacing: 8) {
+                ForEach(ChapterAudioExporter.ExportContent.allCases, id: \.self) { item in
+                    exportOptionCard(item)
+                }
+            }
+
+            // Live output filename preview
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("将保存为")
+                    .font(.yy(size: PanelScale.k * 11))
+                    .foregroundStyle(YYColor.t3)
+                    .fixedSize()
+                Spacer(minLength: 4)
+                Text(previewFileNames.joined(separator: " · "))
+                    .font(.yy(size: PanelScale.k * 11, design: .monospaced))
+                    .foregroundStyle(YYColor.t2)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .padding(.horizontal, 2)
+        } else {
+            exportOptionCard(content)
+                .disabled(true)
+        }
+
+        switch exporter.phase {
+        case .idle:
+            EmptyView()
+
+        case .running(let done, let total):
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(runningTitle(done: done, total: total))
+                        .font(.yy(size: PanelScale.k * 12, weight: .medium))
+                        .foregroundStyle(YYColor.t1)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                    Spacer(minLength: 6)
+                    if total > 0 {
+                        Text("\(Int((Double(done) / Double(total) * 100).rounded()))%")
+                            .font(.yy(size: PanelScale.k * 11, design: .monospaced))
+                            .foregroundStyle(YYColor.t2)
+                            .monospacedDigit()
+                    }
+                }
+                if total > 0 {
+                    let frac: CGFloat = CGFloat(min(1.0, max(0.0, Double(done) / Double(total))))
+                    Capsule()
+                        .fill(YYColor.inset)
+                        .frame(height: 4)
+                        .overlay(alignment: .leading) {
+                            GeometryReader { g in
+                                Capsule()
+                                    .fill(YYColor.ok)
+                                    .frame(width: g.size.width * frac)
+                                    .animation(YYMotion.quick, value: done)
+                            }
+                        }
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(YYColor.card, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .strokeBorder(YYColor.line, lineWidth: 0.5)
+            )
+
+        case .finished(let res):
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.yy(size: PanelScale.k * 13))
+                        .foregroundStyle(YYColor.ok)
+                    Text(finishedTitle(for: res))
+                        .font(.yy(size: PanelScale.k * 12, weight: .medium))
+                        .foregroundStyle(YYColor.t1)
+                }
+                ForEach(res.exportedURLs, id: \.self) { url in
+                    Text(url.lastPathComponent)
+                        .font(.yy(size: PanelScale.k * 11, design: .monospaced))
+                        .foregroundStyle(YYColor.t2)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(YYColor.card, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .strokeBorder(YYColor.ok.opacity(0.32), lineWidth: 0.75)
+            )
+
+        case .failed(let msg):
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.yy(size: PanelScale.k * 12.5))
+                    .foregroundStyle(YYColor.danger)
+                Text(msg)
+                    .font(.yy(size: PanelScale.k * 11.5))
+                    .foregroundStyle(YYColor.danger)
+                    .lineLimit(3)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(YYColor.card, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .strokeBorder(YYColor.danger.opacity(0.32), lineWidth: 0.75)
+            )
+        }
+    }
+
+    private func exportOptionCard(_ item: ChapterAudioExporter.ExportContent) -> some View {
+        let selected = content == item
+        return Button {
+            withAnimation(YYMotion.quick) { content = item }
+        } label: {
+            HStack(spacing: 10) {
+                ZStack {
+                    if selected {
+                        Circle()
+                            .fill(YYColor.ok)
+                            .frame(width: 17, height: 17)
+                        Image(systemName: "checkmark")
+                            .font(.yy(size: 9.5, weight: .bold))
+                            .foregroundStyle(.white)
+                    } else {
+                        Circle()
+                            .strokeBorder(YYColor.t3.opacity(0.45), lineWidth: 1.25)
+                            .frame(width: 17, height: 17)
+                    }
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.title)
+                        .font(.yy(size: PanelScale.k * 12.5, weight: .semibold))
+                        .foregroundStyle(YYColor.t1)
+                    Text(optionSummary(for: item))
+                        .font(.yy(size: PanelScale.k * 11))
+                        .foregroundStyle(YYColor.t2)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 6)
+                HStack(spacing: 4) {
+                    ForEach(optionBadges(for: item), id: \.self) { badge in
+                        Text(badge)
+                            .font(.yy(size: PanelScale.k * 10, weight: .medium, design: .monospaced))
+                            .foregroundStyle(selected ? YYColor.t1 : YYColor.t2)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2.5)
+                            .background(YYColor.inset, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    }
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(YYColor.card, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .strokeBorder(selected ? YYColor.ok.opacity(0.45) : YYColor.line, lineWidth: selected ? 1 : 0.5)
+            )
+            .contentShape(.rect)
+        }
+        .buttonStyle(YYPressStyle(scale: 0.985))
+    }
+
+    #if os(macOS)
+    @ViewBuilder
+    private var macFooterButtons: some View {
+        switch exporter.phase {
+        case .idle:
+            Button("取消", action: closeSheet)
+                .buttonStyle(YYButtonStyle(kind: .ghost, size: .regular))
+                .keyboardShortcut(.cancelAction)
+            Button("选择文件夹并导出", action: pickFolderAndStart)
+                .buttonStyle(YYButtonStyle(kind: .main, size: .regular))
+                .keyboardShortcut(.defaultAction)
+
+        case .running:
+            Button("取消") { exporter.cancel() }
+                .buttonStyle(YYButtonStyle(kind: .ghost, size: .regular))
+
+        case .finished(let res):
+            Button("完成", action: closeSheet)
+                .buttonStyle(YYButtonStyle(kind: .ghost, size: .regular))
+                .keyboardShortcut(.cancelAction)
+            Button("在访达中显示") {
+                NSWorkspace.shared.activateFileViewerSelecting(res.exportedURLs)
+            }
+            .buttonStyle(YYButtonStyle(kind: .main, size: .regular))
+            .keyboardShortcut(.defaultAction)
+
+        case .failed:
+            Button("关闭", action: closeSheet)
+                .buttonStyle(YYButtonStyle(kind: .ghost, size: .regular))
+                .keyboardShortcut(.cancelAction)
+            Button("重试") {
+                if let dir = chosenDir {
+                    startExport(to: dir)
+                } else {
+                    pickFolderAndStart()
+                }
+            }
+            .buttonStyle(YYButtonStyle(kind: .main, size: .regular))
+            .keyboardShortcut(.defaultAction)
+        }
+    }
+
+    private func pickFolderAndStart() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.prompt = String(localized: "导出")
+        panel.message = String(localized: "选择保存音频与 LRC 字幕的文件夹")
+        guard panel.runModal() == .OK, let dir = panel.url else { return }
+        chosenDir = dir
+        startExport(to: dir)
+    }
+    #else
+    @ViewBuilder
+    private var iosPrimaryAction: some View {
+        switch exporter.phase {
+        case .idle:
+            Button("导出本章音频与字幕", action: startIOSExport)
+                .buttonStyle(YYButtonStyle(kind: .main, size: .large, wide: true))
+        case .running:
+            Button("取消") { exporter.cancel() }
+                .buttonStyle(YYButtonStyle(kind: .ghost, size: .large, wide: true))
+        case .finished(let res):
+            Button("导出音频与 LRC") { shareURLs = res.exportedURLs }
+                .buttonStyle(YYButtonStyle(kind: .main, size: .large, wide: true))
+        case .failed:
+            Button("重试", action: startIOSExport)
+                .buttonStyle(YYButtonStyle(kind: .main, size: .large, wide: true))
+        }
+    }
+
+    private func startIOSExport() {
+        let staging = FileManager.default.temporaryDirectory
+            .appending(path: "yuyue-chapter-export-\(UUID().uuidString)", directoryHint: .isDirectory)
+        startExport(to: staging)
+    }
+    #endif
+
+    private func loadAvailableVoices() {
+        var all = Voices.all(for: language, bookID: bookID)
+        if !all.contains(where: { $0.id == voice.id }) {
+            all.insert(voice, at: 0)
+        } else if let idx = all.firstIndex(where: { $0.id == voice.id }), idx > 0 {
+            let cur = all.remove(at: idx)
+            all.insert(cur, at: 0)
+        }
+        availableVoices = all
+    }
+
+    private func startExport(to dir: URL) {
+        voicePickerOpen = false
+        exporter.start(
+            core: core,
+            bookID: bookID,
+            section: section,
+            chapterTitle: chapterTitle,
+            bookTitle: bookTitle,
+            language: language,
+            voice: activeVoice,
+            content: content,
+            destinationDir: dir
+        )
+    }
+
+    private func closeSheet() {
+        exporter.cancel()
+        onClose()
+    }
+}
+
+private struct ExportVoiceInlinePicker: View {
+    let voices: [any Voice]
+    let defaultVoiceID: String
+    let selectedVoiceID: String
+    var fillsAvailableHeight: Bool = false
+    let onSelect: (any Voice) -> Void
+
+    @State private var query = ""
+    @State private var selectedSource: String? = nil
+
+    private func sourceLabel(for v: any Voice) -> String {
+        if let cloud = v as? CloudVoice { return cloud.provider.title }
+        if v is SystemVoice { return String(localized: "系统自带") }
+        return String(localized: "本机离线")
+    }
+
+    private var sourceFilters: [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        for v in voices {
+            let label = sourceLabel(for: v)
+            if seen.insert(label).inserted {
+                result.append(label)
+            }
+        }
+        return result
+    }
+
+    private var filteredVoices: [any Voice] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return voices.filter { v in
+            if let src = selectedSource, sourceLabel(for: v) != src { return false }
+            if q.isEmpty { return true }
+            let haystack = "\(v.name) \(v.qualityName ?? "") \(sourceLabel(for: v))".lowercased()
+            return haystack.contains(q)
+        }
+    }
+
+    var body: some View {
+        let filters = sourceFilters
+        let items = filteredVoices
+        VStack(alignment: .leading, spacing: 8) {
+            if voices.count > 6 {
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.yy(size: PanelScale.k * 11))
+                        .foregroundStyle(YYColor.t3)
+                    TextField(String(localized: "搜索声音名称或来源"), text: $query)
+                        .textFieldStyle(.plain)
+                        .font(.yy(size: PanelScale.k * 11.5))
+                        .foregroundStyle(YYColor.t1)
+                    if !query.isEmpty {
+                        Button { query = "" } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.yy(size: PanelScale.k * 11.5))
+                                .foregroundStyle(YYColor.t3)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 9)
+                .frame(height: 28)
+                .background(YYColor.inset, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+
+            if filters.count > 1 {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 5) {
+                        filterChip(title: String(localized: "全部"), active: selectedSource == nil) {
+                            selectedSource = nil
+                        }
+                        ForEach(filters, id: \.self) { src in
+                            filterChip(title: src, active: selectedSource == src) {
+                                selectedSource = (selectedSource == src) ? nil : src
+                            }
+                        }
+                    }
+                }
+            }
+
+            if items.isEmpty {
+                Text("未找到匹配的声音")
+                    .font(.yy(size: PanelScale.k * 11.5))
+                    .foregroundStyle(YYColor.t3)
+                    .frame(maxWidth: .infinity, maxHeight: fillsAvailableHeight ? .infinity : nil)
+                    .padding(.vertical, 14)
+            } else {
+                ScrollView(.vertical, showsIndicators: true) {
+                    VStack(spacing: 3) {
+                        ForEach(items, id: \.id) { item in
+                            voiceRow(item)
+                        }
+                    }
+                }
+                .frame(maxHeight: fillsAvailableHeight ? .infinity : 204)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, maxHeight: fillsAvailableHeight ? .infinity : nil, alignment: .topLeading)
+        .background(YYColor.card, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(YYColor.line, lineWidth: 0.5)
+        )
+    }
+
+    private func filterChip(title: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.yy(size: PanelScale.k * 10.5, weight: active ? .semibold : .regular))
+                .foregroundStyle(active ? YYColor.ok : YYColor.t2)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(
+                    active ? YYColor.ok.opacity(0.12) : YYColor.inset,
+                    in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func voiceRow(_ item: any Voice) -> some View {
+        let selected = item.id == selectedVoiceID
+        let isDefault = item.id == defaultVoiceID
+        let formatBadge = item is CloudVoice ? "MP3" : "WAV"
+        return Button {
+            onSelect(item)
+        } label: {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 1.5) {
+                    HStack(spacing: 5) {
+                        Text(item.name)
+                            .font(.yy(size: PanelScale.k * 12, weight: .medium))
+                            .foregroundStyle(YYColor.t1)
+                            .lineLimit(1)
+                        if isDefault {
+                            Text("当前")
+                                .font(.yy(size: PanelScale.k * 9.5, weight: .medium))
+                                .foregroundStyle(YYColor.t2)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(YYColor.inset, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        }
+                    }
+                    Text(item.qualityName ?? sourceLabel(for: item))
+                        .font(.yy(size: PanelScale.k * 10.5))
+                        .foregroundStyle(YYColor.t2)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 6)
+                Text(formatBadge)
+                    .font(.yy(size: PanelScale.k * 9.5, weight: .medium, design: .monospaced))
+                    .foregroundStyle(YYColor.t2)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 2)
+                    .background(YYColor.inset, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                if selected {
+                    ZStack {
+                        Circle()
+                            .fill(YYColor.ok)
+                            .frame(width: 16, height: 16)
+                        Image(systemName: "checkmark")
+                            .font(.yy(size: 8.5, weight: .bold))
+                            .foregroundStyle(.white)
+                    }
+                } else {
+                    Color.clear.frame(width: 16, height: 16)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(
+                selected ? YYColor.ok.opacity(0.11) : Color.clear,
+                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+            )
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
     }
 }
 

@@ -258,5 +258,224 @@ struct ReaderProgressNavTests {
         #expect(CloudVoice.parseJSONObject(custom.extraBodyJSON) != nil)
         #expect(CloudVoice.parseJSONObject("not-json") == nil)
         #expect(CloudVoice.parseJSONObject("[1, 2]") == nil)
+
+        let wav = ChapterAudioExporter.wrapWaveHeader(pcm16: Data(repeating: 0, count: 16), sampleRate: 48_000, channels: 1)
+        #expect(wav.count == 60)
+        #expect(String(decoding: wav.prefix(4), as: UTF8.self) == "RIFF")
+        #expect(ChapterAudioExporter.exportFileBase(bookTitle: "Book: A/B", chapterTitle: "Ch? 1", section: 0) == "Book A B - Ch 1")
+    }
+
+    @MainActor @Test func `Tiered cloud TTS custom params, protected keys, and cache invalidation`() {
+        // Tier classification: 9 paid cloud providers support Tier 2; Fish & Tier 3 do not.
+        let tier2: [CloudVoice.Provider] = [.openai, .minimax, .dashscope, .volcengine, .siliconflow, .elevenlabs, .gemini, .moss, .xiaomi]
+        for p in tier2 {
+            #expect(p.supportsCloudCustomAndAdvanced)
+        }
+        for p in [CloudVoice.Provider.fish, .edge, .free, .azure, .deepgram, .local, .voicestudio, .voicebox, .mlxaudio, .speaches] {
+            #expect(!p.supportsCloudCustomAndAdvanced)
+        }
+
+        // Model override + merged instructions + protected keys in extra JSON.
+        var params = CloudVoice.LocalAdvancedParams()
+        params.modelOverride = "gpt-4o-mini-tts-2025-12-15"
+        params.defaultInstructions = "温和克制"
+        params.extraBodyJSON = #"{"speed": 1.15, "input": "hijack", "voice": "hijack"}"#
+        #expect(!params.isDefault)
+
+        let acting = CloudVoice.Acting(instruction: "轻声低语", head: "", tail: "", style: nil, degree: 1)
+        var openAIBody: [String: Any] = ["voice": "alloy", "input": "Hello", "response_format": "mp3"]
+        CloudVoice.applyCloudAdvancedParams(
+            for: .openai,
+            body: &openAIBody,
+            params: params,
+            acting: acting,
+            fallbackModel: "gpt-4o-mini-tts",
+            applyInstructionsKey: "instructions"
+        )
+        #expect(openAIBody["model"] as? String == "gpt-4o-mini-tts-2025-12-15")
+        #expect(openAIBody["instructions"] as? String == "温和克制; 轻声低语")
+        #expect(openAIBody["speed"] as? Double == 1.15)
+        #expect(openAIBody["input"] as? String == "Hello")
+        #expect(openAIBody["voice"] as? String == "alloy")
+
+        // ElevenLabs uses `model_id` and protects `text`.
+        var elevenParams = CloudVoice.LocalAdvancedParams()
+        elevenParams.modelOverride = "eleven_multilingual_v2"
+        elevenParams.extraBodyJSON = #"{"text": "hijack", "voice_settings": {"stability": 0.4}}"#
+        var elevenBody: [String: Any] = ["text": "Original"]
+        CloudVoice.applyCloudAdvancedParams(
+            for: .elevenlabs,
+            body: &elevenBody,
+            params: elevenParams,
+            fallbackModel: "eleven_flash_v2_5",
+            modelKey: "model_id"
+        )
+        #expect(elevenBody["model_id"] as? String == "eleven_multilingual_v2")
+        #expect(elevenBody["text"] as? String == "Original")
+        #expect((elevenBody["voice_settings"] as? [String: Any])?["stability"] as? Double == 0.4)
+
+        // MiniMax protects `text`, `stream`, `output_format`.
+        var mmParams = CloudVoice.LocalAdvancedParams()
+        mmParams.extraBodyJSON = #"{"text": "x", "stream": true, "output_format": "url", "language_boost": "Japanese"}"#
+        var mmBody: [String: Any] = ["text": "你好", "stream": false, "output_format": "hex"]
+        CloudVoice.applyCloudAdvancedParams(for: .minimax, body: &mmBody, params: mmParams, fallbackModel: "speech-2.8-hd")
+        #expect(mmBody["model"] as? String == "speech-2.8-hd")
+        #expect(mmBody["text"] as? String == "你好")
+        #expect(mmBody["stream"] as? Bool == false)
+        #expect(mmBody["output_format"] as? String == "hex")
+        #expect(mmBody["language_boost"] as? String == "Japanese")
+
+        // Cache signature & modelCacheTag invalidation for Tier 2 vs Tier 3.
+        let defaultTag = CloudVoice.modelCacheTag(for: .openai, params: CloudVoice.LocalAdvancedParams())
+        let overriddenTag = CloudVoice.modelCacheTag(for: .openai, params: params)
+        var params2 = params
+        params2.modelOverride = "tts-1-hd"
+        let overriddenTag2 = CloudVoice.modelCacheTag(for: .openai, params: params2)
+        #expect(defaultTag.isEmpty)
+        #expect(!overriddenTag.isEmpty)
+        #expect(overriddenTag != overriddenTag2)
+        #expect(CloudVoice.modelCacheTag(for: .edge, params: params).isEmpty)
+
+        // Custom headers parser used by LocalVoiceProbe.
+        let parsedHeaders = CloudVoice.parseCustomHeaders(#"{" X-API-Key ": "secret", "X-Num": 42}"#)
+        #expect(parsedHeaders["X-API-Key"] == "secret")
+        #expect(parsedHeaders["X-Num"] == "42")
+        #expect(CloudVoice.parseCustomHeaders("invalid").isEmpty)
+
+        // Protected keys across remaining Tier 2 cloud providers.
+        #expect(CloudVoice.protectedExtraBodyKeys(for: .dashscope) == ["input"])
+        #expect(CloudVoice.protectedExtraBodyKeys(for: .gemini) == ["contents"])
+        #expect(CloudVoice.protectedExtraBodyKeys(for: .xiaomi) == ["messages", "audio"])
+        #expect(CloudVoice.protectedExtraBodyKeys(for: .volcengine) == ["text", "app", "user"])
+        #expect(CloudVoice.protectedExtraBodyKeys(for: .siliconflow) == ["input", "voice"])
+        #expect(CloudVoice.protectedExtraBodyKeys(for: .moss) == ["input", "voice"])
+
+        // Custom voice prepending & case-insensitive deduplication.
+        let testProvider = CloudVoice.Provider.openai
+        let savedRows = UserDefaults.standard.array(forKey: testProvider.customVoicesName)
+        defer {
+            if let savedRows {
+                UserDefaults.standard.set(savedRows, forKey: testProvider.customVoicesName)
+            } else {
+                UserDefaults.standard.removeObject(forKey: testProvider.customVoicesName)
+            }
+        }
+        CloudVoice.saveCustomVoice(for: testProvider, id: "ALLOY", name: "My Alloy", lang: "en")
+        CloudVoice.saveCustomVoice(for: testProvider, id: "custom-pro", name: "Custom Pro", lang: "")
+        let merged = CloudVoice.mergeCustomVoices(
+            for: testProvider,
+            base: [
+                CloudVoice(provider: testProvider, voiceID: "alloy", name: "Alloy", language: nil),
+                CloudVoice(provider: testProvider, voiceID: "nova", name: "Nova", language: nil),
+            ]
+        )
+        #expect(merged.map(\.voiceID) == ["custom-pro", "ALLOY", "nova"])
+        #expect(merged.first(where: { $0.voiceID == "ALLOY" })?.name == "My Alloy")
+    }
+
+    @MainActor @Test func `Advanced request param key-value inference, round-trip, and cURL/JSON import`() {
+        // Auto type inference: boolean, integer, float, JSON object/array, string.
+        let bTrue = CloudVoice.inferExtraParamValue("true", type: .auto)
+        #expect(bTrue.jsonValue as? Bool == true)
+        let bFalse = CloudVoice.inferExtraParamValue("FALSE", type: .auto)
+        #expect(bFalse.jsonValue as? Bool == false)
+
+        let intVal = CloudVoice.inferExtraParamValue("-42", type: .auto)
+        #expect(intVal.jsonValue as? Int == -42)
+        let dblVal = CloudVoice.inferExtraParamValue("1.25", type: .auto)
+        #expect(dblVal.jsonValue as? Double == 1.25)
+
+        let objVal = CloudVoice.inferExtraParamValue(#"{"stability": 0.5}"#, type: .auto)
+        #expect(objVal.label == "JSON")
+        #expect((objVal.jsonValue as? [String: Any])?["stability"] as? Double == 0.5)
+
+        let arrVal = CloudVoice.inferExtraParamValue("[1, 2]", type: .auto)
+        #expect(arrVal.label == "JSON")
+        #expect((arrVal.jsonValue as? [Int]) == [1, 2])
+
+        let strVal = CloudVoice.inferExtraParamValue("warm", type: .auto)
+        #expect(strVal.jsonValue as? String == "warm")
+
+        // Forced overrides.
+        let forcedStr = CloudVoice.inferExtraParamValue("123", type: .string)
+        #expect(forcedStr.jsonValue as? String == "123")
+        let forcedBool = CloudVoice.inferExtraParamValue("1", type: .boolean)
+        #expect(forcedBool.jsonValue as? Bool == true)
+        let forcedNum = CloudVoice.inferExtraParamValue("0.8", type: .number)
+        #expect(forcedNum.jsonValue as? Double == 0.8)
+
+        // Extra param rows encode/parse lossless round-trip (including forced string `"123"`).
+        let sourceRows = [
+            CloudVoice.ExtraParamRow(key: "speed", value: "1.15", valueType: .auto),
+            CloudVoice.ExtraParamRow(key: "normalize", value: "true", valueType: .auto),
+            CloudVoice.ExtraParamRow(key: "tag", value: "123", valueType: .string),
+            CloudVoice.ExtraParamRow(key: "nested", value: #"{"k":"v"}"#, valueType: .auto),
+        ]
+        let encodedExtra = CloudVoice.encodeExtraParamRows(sourceRows)
+        let reparsedExtra = CloudVoice.parseExtraParamRows(from: encodedExtra)
+        #expect(reparsedExtra != nil)
+        #expect(reparsedExtra?.count == 4)
+        #expect(reparsedExtra?.first(where: { $0.key == "tag" })?.valueType == .string)
+        #expect(CloudVoice.encodeExtraParamRows(reparsedExtra ?? []) == encodedExtra)
+        #expect(CloudVoice.parseExtraParamRows(from: "   ") == [])
+        #expect(CloudVoice.parseExtraParamRows(from: "not json") == nil)
+        #expect(CloudVoice.parseExtraParamRows(from: "[1, 2]") == nil)
+
+        // Header rows round-trip.
+        let headerRows = [
+            CloudVoice.HeaderRow(key: "X-API-Key", value: "secret"),
+            CloudVoice.HeaderRow(key: "X-Tenant", value: "reader"),
+        ]
+        let encodedHeaders = CloudVoice.encodeHeaderRows(headerRows)
+        let reparsedHeaders = CloudVoice.parseHeaderRows(from: encodedHeaders)
+        #expect(reparsedHeaders.map { "\($0.key)=\($0.value)" } == ["X-API-Key=secret", "X-Tenant=reader"])
+        #expect(CloudVoice.encodeHeaderRows([]) == "")
+
+        // cURL import: extracts custom headers (skipping Authorization/Content-Type), model, instructions, response_format, and non-protected extras.
+        let curlSample = """
+        curl -X POST https://tts.example.com/v1/audio/speech \\
+          -H "Authorization: Bearer sk-secret" \\
+          -H "Content-Type: application/json" \\
+          -H "X-API-Key: custom-key-123" \\
+          --data-raw '{"model":"tts-1-hd","voice":"alloy","input":"hello","instructions":"gentle","response_format":"mp3","speed":1.1}'
+        """
+        let localParsed = CloudVoice.parseCurlOrJson(curlSample, provider: .local)
+        #expect(localParsed != nil)
+        #expect(localParsed?.headers.count == 1)
+        #expect(localParsed?.headers.first?.key == "X-API-Key")
+        #expect(localParsed?.headers.first?.value == "custom-key-123")
+        #expect(localParsed?.responseFormat == .mp3)
+        #expect(localParsed?.modelOverride == "tts-1-hd")
+        #expect(localParsed?.instructions == "gentle")
+        #expect(localParsed?.extraRows.contains(where: { $0.key == "input" }) == false)
+        #expect(localParsed?.extraRows.contains(where: { $0.key == "speed" && $0.value == "1.1" }) == true)
+
+        let openAIParsed = CloudVoice.parseCurlOrJson(curlSample, provider: .openai)
+        #expect(openAIParsed != nil)
+        #expect(openAIParsed?.headers.isEmpty == true)
+        #expect(openAIParsed?.responseFormat == nil)
+        #expect(openAIParsed?.modelOverride == "tts-1-hd")
+        #expect(openAIParsed?.instructions == "gentle")
+        #expect(openAIParsed?.extraRows.contains(where: { $0.key == "input" || $0.key == "voice" }) == false)
+        #expect(openAIParsed?.extraRows.contains(where: { $0.key == "speed" }) == true)
+
+        // Bare JSON import for MiniMax filters protected keys (`text`, `stream`, `output_format`).
+        let bareJSON = #"{"model":"speech-2.8-turbo","text":"hi","stream":true,"output_format":"hex","language_boost":"Japanese"}"#
+        let miniMaxParsed = CloudVoice.parseCurlOrJson(bareJSON, provider: .minimax)
+        #expect(miniMaxParsed != nil)
+        #expect(miniMaxParsed?.modelOverride == "speech-2.8-turbo")
+        #expect(miniMaxParsed?.instructions == nil)
+        #expect(miniMaxParsed?.extraRows.map(\.key) == ["language_boost"])
+
+        // Invalid input rejected cleanly.
+        #expect(CloudVoice.parseCurlOrJson("not valid", provider: .openai) == nil)
+        #expect(CloudVoice.parseCurlOrJson("[1, 2, 3]", provider: .openai) == nil)
+        #expect(CloudVoice.parseCurlOrJson("curl https://example.com", provider: .local) == nil)
+
+        // Model presets always start with defaultModel where populated.
+        for p in [CloudVoice.Provider.openai, .minimax, .dashscope, .volcengine, .siliconflow, .elevenlabs, .gemini] {
+            #expect(p.modelPresets.first == p.defaultModel)
+        }
+        #expect(CloudVoice.Provider.local.modelPresets.isEmpty)
     }
 }

@@ -1167,6 +1167,7 @@ public sealed partial class ReaderPaneView
 
         if (OfflineVoiceControls.ShadowingFeatureEnabled)
             stack.Children.Add(MakeActionRow("waveform", "跟读", fg1, OpenBookShadowingStream));
+        stack.Children.Add(MakeActionRow("share-up", "导出本章音频与字幕", fg1, () => _ = ExportCurrentChapterAudioAsync()));
         stack.Children.Add(MakeActionRow("text-quote", "桌面书词", fg1, () => App.CurrentApp?.ToggleDesktopCaption()));
         stack.Children.Add(MakeActionRow("pip", "弹出迷你听书浮窗", fg1, OpenMiniPlayer));
 

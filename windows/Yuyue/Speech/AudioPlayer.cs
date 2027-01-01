@@ -136,6 +136,7 @@ public sealed class AudioPlayer : IDisposable
     private string? _selectedKokoroId;
     private string? _selectedCardId;
     private string? _selectedCloudId;
+    internal string? ActiveCloudVoiceId => _selectedCloudId;
     private string _voiceDisplayName = "系统语音";
 
     // Sleep timer with 20s linear volume fade & wall-clock deadline (#28)

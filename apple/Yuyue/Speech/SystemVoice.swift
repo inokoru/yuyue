@@ -181,11 +181,19 @@ nonisolated final class SystemVoice: Voice, Sendable {
         previewer.usesApplicationAudioSession = true
         #endif
         previewer.stopSpeaking(at: .immediate)
+        let savedRate = Double(Previewer.savedRate)
         let utterance = AVSpeechUtterance(string: text)
         utterance.voice = AVSpeechSynthesisVoice(identifier: voice.id)
+        utterance.rate = Float(min(
+            Double(AVSpeechUtteranceMaximumSpeechRate),
+            max(
+                Double(AVSpeechUtteranceMinimumSpeechRate),
+                Double(AVSpeechUtteranceDefaultSpeechRate) * pow(savedRate, 0.55)
+            )
+        ))
         utterance.prefersAssistiveTechnologySettings = false
         // How long it will take isn't known ahead; a rough guess, as the reader does without timings.
-        PreviewState.shared.began(voice.id, seconds: max(1.8, Double(text.count) * (voice.speaks("zh") ? 0.22 : 0.065)))
+        PreviewState.shared.began(voice.id, seconds: max(1.2, Double(text.count) * (voice.speaks("zh") ? 0.22 : 0.065) / savedRate))
         previewWatcher.id = voice.id
         previewer.delegate = previewWatcher
         previewer.speak(utterance)

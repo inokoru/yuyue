@@ -40,6 +40,7 @@ struct MacReaderView: View {
     @AppStorage(MacReaderBrightness.eyeCareKey) private var eyeCare = false
     private enum ListenSheet: String, Identifiable {
         case voicePicker
+        case chapterExport
         var id: String { rawValue }
     }
 
@@ -460,6 +461,24 @@ struct MacReaderView: View {
                 ListenCard.voicePickerSheet(player: player, castBook: castBook) {
                     listenSheet = nil
                 }
+            }
+        case .chapterExport:
+            if let player = model.player,
+               let section = player.spot?.section ?? model.section,
+               let voice = player.currentVoice(for: player.language)
+            {
+                ChapterAudioExportSheet(
+                    core: model.core,
+                    bookID: model.bookID,
+                    section: section,
+                    bookTitle: model.detail?.summary.title ?? player.bookTitle,
+                    chapterTitle: model.chapterTitle ?? "",
+                    language: player.language,
+                    voice: voice,
+                    onClose: { listenSheet = nil }
+                )
+                .buttonStyle(.automatic)
+                .paperWindow()
             }
         }
     }
@@ -1105,6 +1124,11 @@ struct MacReaderView: View {
                         openListen: {
                             DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
                                 listenShown = true
+                            }
+                        },
+                        openChapterExport: {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                                listenSheet = .chapterExport
                             }
                         },
                         dismiss: { moreShown = false }

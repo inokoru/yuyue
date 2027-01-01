@@ -28,6 +28,7 @@ struct PhoneReaderChrome: View {
     let close: () -> Void
     var onChromeBusyChange: (Bool) -> Void = { _ in }
     @State private var listenShown = false
+    @State private var chapterExportShown = false
     @State private var readyVoicePickerShown = false
     @State private var pickedReadyVoiceID: String?
     @State private var hitsShown = false
@@ -432,16 +433,43 @@ struct PhoneReaderChrome: View {
         }
         .sheet(isPresented: $listenShown) {
             ScrollView {
-                ListenCard(model: model, openShadowing: {
-                    listenShown = false
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                        model.openBookShadowingStream()
+                ListenCard(
+                    model: model,
+                    openShadowing: {
+                        listenShown = false
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                            model.openBookShadowingStream()
+                        }
+                    },
+                    openChapterExport: {
+                        listenShown = false
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                            chapterExportShown = true
+                        }
                     }
-                })
+                )
             }
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
                 .presentationBackground(YYColor.card)
+        }
+        .sheet(isPresented: $chapterExportShown) {
+            if let player = model.player,
+               let section = player.spot?.section ?? model.section,
+               let voice = player.currentVoice(for: player.language)
+            {
+                ChapterAudioExportSheet(
+                    core: model.core,
+                    bookID: model.bookID,
+                    section: section,
+                    bookTitle: model.detail?.summary.title ?? player.bookTitle,
+                    chapterTitle: model.chapterTitle ?? "",
+                    language: player.language,
+                    voice: voice,
+                    onClose: { chapterExportShown = false }
+                )
+                .paperWindow()
+            }
         }
         .sheet(isPresented: $readyVoicePickerShown, onDismiss: {
             pickedReadyVoiceID = nil

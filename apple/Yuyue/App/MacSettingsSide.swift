@@ -209,15 +209,8 @@ struct SettingsInspector: View {
                                 .animation(.easeOut(duration: 0.18), value: ToolsFocus.shared.selected)
                                 .animation(.easeOut(duration: 0.18), value: ToolsFocus.shared.module)
                         } else if page == .listening {
-                            if ListeningFocus.shared.macPanel {
-                                MacVoicePanel()
-                                    .id(ListeningFocus.shared.macPanelSource ?? ListeningFocus.shared.source)
-                            } else if ListeningFocus.shared.page != nil {
-                                ListeningInspector()
-                                    .animation(.easeOut(duration: 0.18), value: ListeningFocus.shared.page)
-                            } else {
-                                ListeningVoiceCard()
-                            }
+                            ListeningInspector()
+                                .animation(YYMotion.quick, value: ListeningFocus.shared.explicitConfigSource)
                         } else if page == .companion {
                             CompanionInspector()
                                 .animation(.easeOut(duration: 0.18), value: CompanionFocus.shared.page)

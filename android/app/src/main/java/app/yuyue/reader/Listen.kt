@@ -71,6 +71,7 @@ import kotlin.math.roundToInt
 fun ListenSheet(model: ReaderModel, dismiss: () -> Unit) {
     val player = model.player ?: return dismiss()
     var pickingVoice by remember { mutableStateOf(false) }
+    var exportingChapter by remember { mutableStateOf(false) }
     var currentVoice by remember { mutableStateOf<BookVoice?>(null) }
     var page by remember { mutableStateOf(ListenPage.Main) }
     ModalBottomSheet(dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = YY.c.card, dragHandle = { YYSheetDragHandle() }) {
@@ -86,7 +87,12 @@ fun ListenSheet(model: ReaderModel, dismiss: () -> Unit) {
                 ListenPage.Main -> Unit
             }
             if (page == ListenPage.Main) {
-            ListenHeader(model, player) { page = ListenPage.Sleep }
+            ListenHeader(
+                model = model,
+                player = player,
+                onExport = if (currentVoice != null) ({ exportingChapter = true }) else null,
+                onSleep = { page = ListenPage.Sleep },
+            )
             VoiceRow(model, player, currentVoice, onCurrentChanged = { currentVoice = it }) { pickingVoice = true }
             PrepareBetterVoiceRow(model.core, model.library.dataDir, player.language)
             player.thermalNotice?.let { notice ->
@@ -143,6 +149,24 @@ fun ListenSheet(model: ReaderModel, dismiss: () -> Unit) {
                 }
             }
             }
+        }
+    }
+    if (exportingChapter) {
+        val voice = currentVoice
+        if (voice != null) {
+            app.yuyue.speech.ChapterAudioExportSheet(
+                core = model.core,
+                bookId = model.bookID,
+                section = player.spot?.section ?: model.section,
+                bookTitle = model.detail?.summary?.title.orEmpty(),
+                chapterTitle = model.chapterTitle.orEmpty(),
+                author = model.detail?.summary?.authors?.firstOrNull(),
+                voice = voice,
+                language = player.language,
+                dismiss = { exportingChapter = false },
+            )
+        } else {
+            exportingChapter = false
         }
     }
     if (pickingVoice) {
@@ -336,7 +360,7 @@ private fun minutesLeft(model: ReaderModel, player: Player): Int {
 private enum class ListenPage { Main, Sleep, Highlight }
 
 @Composable
-private fun ListenHeader(model: ReaderModel, player: Player, onSleep: () -> Unit) {
+private fun ListenHeader(model: ReaderModel, player: Player, onExport: (() -> Unit)?, onSleep: () -> Unit) {
     val sleepOn = player.sleep != Player.Sleep.Off
     val restOn = RestReminderManager.enabled
     val timerOn = sleepOn || restOn
@@ -377,6 +401,18 @@ private fun ListenHeader(model: ReaderModel, player: Player, onSleep: () -> Unit
             }
         }
         Spacer(Modifier.weight(1f))
+        if (onExport != null) {
+            Box(
+                Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(YY.c.inset)
+                    .clickable(onClickLabel = t("导出本章音频与字幕"), onClick = onExport),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.share, t("导出本章音频与字幕"), tint = YY.c.t2, modifier = Modifier.size(15.dp))
+            }
+        }
         val ink = if (timerOn) YY.tint.accent else YY.c.t2
         Row(
             Modifier
@@ -397,10 +433,22 @@ private fun ListenHeader(model: ReaderModel, player: Player, onSleep: () -> Unit
 }
 
 @Composable
-private fun Tile(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, detail: String, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    val ink = if (on) YY.tint.accent else YY.c.t1
+private fun Tile(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    detail: String,
+    on: Boolean,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
+    val eink = app.yuyue.design.LocalEInkOn.current
+    val dark = YY.dark
+    val activeInk = if (dark) Color(0xFF6ED09A) else Color(0xFF2D8256)
+    val activeBg = if (dark) Color(0x295DBB88) else Color(0xFFEAF5EF)
+    val ink = if (on && !eink) activeInk else YY.c.t1
+    val bg = if (on && !eink) activeBg else YY.c.inset
     Column(
-        modifier.clip(RoundedCornerShape(12.dp)).background(if (on) YY.tint.accentSoft else YY.c.inset).clickable(onClick = onClick).padding(10.dp),
+        modifier.clip(RoundedCornerShape(12.dp)).background(bg).clickable(onClick = onClick).padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Icon(icon, null, tint = ink, modifier = Modifier.size(15.dp).padding(bottom = 1.dp))

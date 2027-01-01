@@ -10,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -236,10 +237,22 @@ private enum class VoiceBook(val tag: String) {
         FR -> t("法文书")
         KO -> t("韩文书")
         DE -> t("德文书")
-        ES -> t("西班牙文书")
-        IT -> t("意大利文书")
-        PT -> t("葡萄牙文书")
+        ES -> t("西文书")
+        IT -> t("意文书")
+        PT -> t("葡文书")
         RU -> t("俄文书")
+    }
+    val nativeName: String get() = when (this) {
+        ZH -> "中文"
+        EN -> "English"
+        JA -> "日本語"
+        FR -> "Français"
+        KO -> "한국어"
+        DE -> "Deutsch"
+        ES -> "Español"
+        IT -> "Italiano"
+        PT -> "Português"
+        RU -> "Русский"
     }
     val key: String get() = "player.voice.$tag"
     val line: String get() = DailyQuote.current(tag).text
@@ -261,7 +274,7 @@ private enum class VoiceBook(val tag: String) {
 
     companion object {
         const val EXTRA_LANGS_KEY = "player.voice.extraLangs"
-        val defaultBooks = listOf(ZH, EN, JA, FR)
+        val defaultBooks = listOf(ZH, EN)
 
         fun defaultForUi(): VoiceBook = if (L10n.chinese) ZH else EN
 
@@ -276,12 +289,30 @@ private enum class VoiceBook(val tag: String) {
             b == ZH || b == EN || (Prefs.isReady && Prefs.string(b.key).isNotEmpty())
         }
 
+        fun orderedForPicker(extraRaw: String): List<VoiceBook> {
+            val out = mutableListOf<VoiceBook>()
+            out += defaultBooks
+            val recent = extraRaw.split(',').map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+            for (tag in recent) {
+                entries.firstOrNull { it.tag == tag }?.let { if (it !in out) out += it }
+            }
+            if (Prefs.isReady) {
+                for (b in entries) {
+                    if (b !in out && Prefs.string(b.key).isNotEmpty()) out += b
+                }
+            }
+            for (b in entries) {
+                if (b !in out) out += b
+            }
+            return out
+        }
+
         fun addExtraLanguage(book: VoiceBook) {
             if (book in defaultBooks) return
-            val existing = Prefs.string(EXTRA_LANGS_KEY).split(',').map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toMutableSet()
-            if (existing.add(book.tag)) {
-                Prefs.set(EXTRA_LANGS_KEY, existing.sorted().joinToString(","))
-            }
+            val existing = Prefs.string(EXTRA_LANGS_KEY).split(',').map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toMutableList()
+            existing.removeAll { it == book.tag }
+            existing.add(0, book.tag)
+            Prefs.set(EXTRA_LANGS_KEY, existing.joinToString(","))
         }
     }
 }
@@ -1402,71 +1433,145 @@ fun VoiceSourcePage(id: String, openSettings: () -> Unit) {
     }
 }
 
-/** Horizontally scrollable book-language tabs with an `添加语种` picker so narrow screens never overflow. */
+/** Adaptive book-language segmented bar: fits as many languages as the available width allows in
+ *  one unified inset track, tucking only overflow languages into an in-track `+N ▾` menu. */
 @Composable
 private fun BookSegments(selection: VoiceBook, modifier: Modifier = Modifier, choose: (VoiceBook) -> Unit) {
     val extraRaw by rememberPref(VoiceBook.EXTRA_LANGS_KEY, "")
-    val shown = remember(extraRaw, selection) {
-        val base = VoiceBook.visibleBooks(extraRaw)
-        if (selection in base) base else (base + selection).sortedBy { it.ordinal }
-    }
-    val remaining = remember(shown) { VoiceBook.entries.filter { it !in shown } }
+    val ordered = remember(extraRaw) { VoiceBook.orderedForPicker(extraRaw) }
     var menuOpen by remember { mutableStateOf(false) }
 
-    Row(
-        modifier = modifier,
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(YY.s(6)),
-    ) {
-        Row(
-            Modifier
-                .weight(1f, fill = false)
-                .horizontalScroll(rememberScrollState())
-                .background(YY.c.inset, RoundedCornerShape(8.dp))
-                .padding(2.dp),
-        ) {
-            for (b in shown) {
-                val on = b == selection
-                Text(
-                    b.title,
-                    style = YY.font(11f, if (on) FontWeight.Medium else FontWeight.Normal),
-                    color = if (on) YY.c.t1 else YY.c.t2,
-                    maxLines = 1,
-                    modifier = Modifier
-                        .then(if (on) Modifier.shadow(1.dp, RoundedCornerShape(6.dp)).background(YY.c.card, RoundedCornerShape(6.dp)) else Modifier)
-                        .clickable { choose(b) }
-                        .padding(horizontal = YY.s(9), vertical = YY.s(4)),
-                )
+    fun tabWidthEstimateDp(b: VoiceBook): Float =
+        if (L10n.chinese) 56f else (b.title.length * 6.8f + 20f).coerceAtLeast(58f)
+
+    BoxWithConstraints(modifier = modifier) {
+        val availDp = maxWidth.value
+        val trackPadDp = 5f
+        val overflowChipDp = 48f
+        val totalAllDp = trackPadDp + ordered.sumOf { tabWidthEstimateDp(it).toDouble() }.toFloat() + (ordered.size - 1) * 2f
+
+        val visibleCount = if (totalAllDp <= availDp) {
+            ordered.size
+        } else {
+            var used = trackPadDp + overflowChipDp + 6f
+            var count = 0
+            for (b in ordered) {
+                val w = tabWidthEstimateDp(b) + 2f
+                if (used + w <= availDp) {
+                    used += w
+                    count++
+                } else {
+                    break
+                }
             }
+            count
         }
-        if (remaining.isNotEmpty()) {
+
+        if (visibleCount < 2) {
+            // Ultra-narrow fallback: single crisp paper dropdown pill.
             Box {
                 Row(
                     Modifier
                         .clip(RoundedCornerShape(8.dp))
-                        .background(YY.c.inset)
+                        .background(YY.c.card)
+                        .border(0.5.dp, YY.c.line, RoundedCornerShape(8.dp))
                         .clickable { menuOpen = true }
-                        .padding(horizontal = YY.s(8), vertical = YY.s(5)),
+                        .padding(horizontal = YY.s(10), vertical = YY.s(5)),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(YY.s(3)),
+                    horizontalArrangement = Arrangement.spacedBy(YY.s(5)),
                 ) {
-                    Icon(Icons.add, null, tint = YY.c.t2, modifier = Modifier.size(YY.s(11)))
-                    Text(t("添加语种"), style = YY.font(10.5f, FontWeight.Medium), color = YY.c.t2, maxLines = 1)
+                    Text(selection.title, style = YY.font(11.5f, FontWeight.SemiBold), color = YY.c.t1, maxLines = 1)
+                    Icon(Icons.chevronUpDown, t("更多语种"), tint = YY.c.t3, modifier = Modifier.size(YY.s(10)))
                 }
-                DropdownMenu(
-                    expanded = menuOpen,
-                    onDismissRequest = { menuOpen = false },
-                    containerColor = YY.c.card,
-                ) {
-                    for (lang in remaining) {
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }, containerColor = YY.c.card) {
+                    for (lang in ordered) {
                         DropdownMenuItem(
-                            text = { Text(lang.title, style = YY.font(11.5f), color = YY.c.t1) },
+                            text = {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(YY.s(8)), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(lang.title, style = YY.font(12f, if (lang == selection) FontWeight.SemiBold else FontWeight.Normal), color = YY.c.t1)
+                                    Spacer(Modifier.weight(1f))
+                                    Text(lang.nativeName, style = YY.font(11f), color = YY.c.t3)
+                                }
+                            },
                             onClick = {
                                 menuOpen = false
                                 VoiceBook.addExtraLanguage(lang)
                                 choose(lang)
                             },
                         )
+                    }
+                }
+            }
+        } else {
+            val visible = remember(ordered, selection, visibleCount) {
+                if (visibleCount >= ordered.size) {
+                    ordered
+                } else {
+                    val kept = ordered.take(visibleCount).toMutableList()
+                    if (selection !in kept) kept[kept.lastIndex] = selection
+                    kept
+                }
+            }
+            val hidden = remember(ordered, visible) { ordered.filter { it !in visible } }
+
+            Row(
+                Modifier
+                    .background(YY.c.inset, RoundedCornerShape(9.5.dp))
+                    .padding(2.5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                for (b in visible) {
+                    val on = b == selection
+                    Text(
+                        b.title,
+                        style = YY.font(11.5f, if (on) FontWeight.SemiBold else FontWeight.Normal),
+                        color = if (on) YY.c.t1 else YY.c.t2,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .then(
+                                if (on) Modifier.shadow(1.dp, RoundedCornerShape(7.dp)).background(YY.c.card, RoundedCornerShape(7.dp))
+                                else Modifier.clip(RoundedCornerShape(7.dp))
+                            )
+                            .clickable {
+                                VoiceBook.addExtraLanguage(b)
+                                choose(b)
+                            }
+                            .padding(horizontal = YY.s(9), vertical = YY.s(4.5f)),
+                    )
+                }
+                if (hidden.isNotEmpty()) {
+                    Box(Modifier.width(1.dp).height(11.dp).background(YY.c.line))
+                    Box {
+                        Row(
+                            Modifier
+                                .clip(RoundedCornerShape(7.dp))
+                                .clickable { menuOpen = true }
+                                .padding(horizontal = YY.s(7), vertical = YY.s(4.5f)),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text("+${hidden.size}", style = YY.font(10.5f, FontWeight.Medium, tnum = true), color = YY.c.t2, maxLines = 1)
+                            Icon(Icons.chevronDown, t("更多语种"), tint = YY.c.t2, modifier = Modifier.size(YY.s(9.5f)))
+                        }
+                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }, containerColor = YY.c.card) {
+                            for (lang in hidden) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(YY.s(8)), verticalAlignment = Alignment.CenterVertically) {
+                                            Text(lang.title, style = YY.font(12f), color = YY.c.t1)
+                                            Spacer(Modifier.weight(1f))
+                                            Text(lang.nativeName, style = YY.font(11f), color = YY.c.t3)
+                                        }
+                                    },
+                                    onClick = {
+                                        menuOpen = false
+                                        VoiceBook.addExtraLanguage(lang)
+                                        choose(lang)
+                                    },
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1838,6 +1943,9 @@ private fun CloudKeyPanel(p: CloudVoice.Provider, connected: () -> Unit) {
     val context = LocalContext.current
     PanelHeader(p.title, p.blurb) { SourceTile(p.key, 34f) }
     KeyCard(p, connected = false, changed = connected)
+    if (p.isLocal && !CloudVoice.isFishProvider(p)) {
+        LocalAdvancedParamsCard(p, cloudMode = false) {}
+    }
     Spacer(Modifier.height(YY.s(10)))
     YYGroup { row { LinkRow(if (p.isLocal) t("了解项目说明") else t("获取 API 密钥")) { openLink(context, p.keyPage) } } }
     YYNote(p.help + (if (p.isLocal) "" else t("API 密钥仅在本机加密保存，调用费用由服务商直接结算。")))
@@ -2049,7 +2157,12 @@ fun VoiceSourceSettings(id: String, back: () -> Unit) {
                 FishCustomVoicesCard(p, externalTick = fishTick) { fishTick++ }
             } else if (p.isLocal) {
                 LocalCustomVoicesCard(p, externalTick = fishTick) { fishTick++ }
-                LocalAdvancedParamsCard(p) { fishTick++ }
+                VoicePreferencesCard(p, cloudMode = false, externalTick = fishTick) { fishTick++ }
+                LocalAdvancedParamsCard(p, cloudMode = false, externalTick = fishTick) { fishTick++ }
+            } else if (p.supportsCloudCustomAndAdvanced) {
+                LocalCustomVoicesCard(p, externalTick = fishTick) { fishTick++ }
+                VoicePreferencesCard(p, cloudMode = true, externalTick = fishTick) { fishTick++ }
+                LocalAdvancedParamsCard(p, cloudMode = true, externalTick = fishTick) { fishTick++ }
             }
             DestructiveCard(if (p.isFreeOnline) t("隐藏 %@", p.title) else t("断开 %@", p.title)) { removing = true }
             if (removing) AlertDialog(

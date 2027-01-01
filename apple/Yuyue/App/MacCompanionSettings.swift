@@ -430,7 +430,7 @@ struct ModelList: View {
             .padding(.horizontal, 16)
 
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 10) {
                     if trimmed.isEmpty {
                         sections(current: current, groups: groups)
                     } else {
@@ -455,7 +455,9 @@ struct ModelList: View {
                     loaded = true
                 }
             }
-            await refresh()
+            if initialModels.isEmpty {
+                await refresh()
+            }
         }
     }
 

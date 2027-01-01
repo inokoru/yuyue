@@ -58,6 +58,28 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
         var isPaidCloud: Bool { !isLocal && !isFreeOnline }
         var needsKey: Bool { !isLocal && !isFreeOnline }
 
+        /// Paid cloud providers supporting manual custom voices and cloud advanced request parameters.
+        /// Fish Audio keeps its dedicated `FishCustomVoicesSection` & model picker;
+        /// Tier 3 (`edge`, `free`, `azure`, `deepgram`) stays untouched.
+        var supportsCloudCustomAndAdvanced: Bool {
+            switch self {
+            case .openai, .minimax, .dashscope, .volcengine, .siliconflow, .elevenlabs, .gemini, .moss, .xiaomi:
+                true
+            default:
+                false
+            }
+        }
+
+        /// Paid cloud providers whose API accepts natural-language reading instructions.
+        var supportsCloudInstructions: Bool {
+            switch self {
+            case .openai, .moss, .dashscope, .gemini, .xiaomi, .volcengine:
+                true
+            default:
+                false
+            }
+        }
+
         var title: String {
             switch self {
             case .edge: String(localized: "微软 Edge")
@@ -165,6 +187,7 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
         var responseFormatName: String { "tts.\(rawValue).responseFormat" }
         var languageModeName: String { "tts.\(rawValue).languageMode" }
         var customLanguageName: String { "tts.\(rawValue).customLanguage" }
+        var modelOverrideName: String { "tts.\(rawValue).modelOverride" }
         var defaultInstructionsName: String { "tts.\(rawValue).instructions" }
         var extraBodyName: String { "tts.\(rawValue).extraBody" }
         var customHeadersName: String { "tts.\(rawValue).customHeaders" }
@@ -175,6 +198,7 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
                 responseFormat: CloudVoice.LocalAdvancedParams.ResponseFormat(rawValue: d.string(forKey: responseFormatName) ?? "") ?? .auto,
                 languageMode: CloudVoice.LocalAdvancedParams.LanguageMode(rawValue: d.string(forKey: languageModeName) ?? "") ?? .off,
                 customLanguage: d.string(forKey: customLanguageName) ?? "",
+                modelOverride: d.string(forKey: modelOverrideName) ?? "",
                 defaultInstructions: d.string(forKey: defaultInstructionsName) ?? "",
                 extraBodyJSON: d.string(forKey: extraBodyName) ?? "",
                 customHeadersJSON: d.string(forKey: customHeadersName) ?? ""
@@ -198,6 +222,7 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
                 d.set(params.languageMode.rawValue, forKey: languageModeName)
             }
             writeOrRemove(params.customLanguage, key: customLanguageName)
+            writeOrRemove(params.modelOverride, key: modelOverrideName)
             writeOrRemove(params.defaultInstructions, key: defaultInstructionsName)
             writeOrRemove(params.extraBodyJSON, key: extraBodyName)
             writeOrRemove(params.customHeadersJSON, key: customHeadersName)
@@ -228,14 +253,44 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
         var defaultModel: String {
             switch self {
             case .fish: CloudVoice.defaultFishModel
+            case .openai: "gpt-4o-mini-tts"
+            case .minimax: "speech-2.8-hd"
+            case .dashscope: "qwen3-tts-flash"
+            case .volcengine: "seed-tts-2.0"
+            case .siliconflow: "FunAudioLLM/CosyVoice2-0.5B"
+            case .elevenlabs: "eleven_flash_v2_5"
             case .moss: "moss-tts-2.0-pro"
             case .gemini: "gemini-3.8-flash-tts"
+            case .xiaomi: "mimo-v2.5-tts"
             case .voicestudio: "omnivoice"
             case .voicebox: "tts-1"
             case .mlxaudio: "mlx-community/Kokoro-82M-bf16"
             case .speaches: "speaches-ai/Kokoro-82M-v1.0-ONNX"
             case .local: "kokoro"
             default: ""
+            }
+        }
+
+        /// Well-known selectable model presets for Tier 2 paid cloud providers (`defaultModel` first).
+        /// Empty for local providers and providers without curated multi-model choices.
+        var modelPresets: [String] {
+            switch self {
+            case .openai:
+                ["gpt-4o-mini-tts", "tts-1-hd", "tts-1"]
+            case .minimax:
+                ["speech-2.8-hd", "speech-2.8-turbo", "speech-2.6-hd"]
+            case .dashscope:
+                ["qwen3-tts-flash", "qwen-tts", "cosyvoice-v2"]
+            case .volcengine:
+                ["seed-tts-2.0", "seed-tts-3.0", "seed-tts-1.0"]
+            case .siliconflow:
+                ["FunAudioLLM/CosyVoice2-0.5B", "fnlp/MOSS-TTSD-v0.5", "IndexTeam/IndexTTS-2"]
+            case .elevenlabs:
+                ["eleven_flash_v2_5", "eleven_v3", "eleven_multilingual_v2"]
+            case .gemini:
+                ["gemini-3.8-flash-tts", "gemini-2.5-flash-preview-tts", "gemini-2.5-pro-preview-tts"]
+            default:
+                []
             }
         }
 
@@ -621,6 +676,38 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
         return try await renderCoalesced(text: text, cacheKey: cacheKey, language: language, parts: nil, acting: acted)
     }
 
+    /// Returns cached or freshly fetched raw encoded audio bytes `(data, ext)` without PCM decoding,
+    /// used by chapter audio export to concatenate MP3 frames losslessly.
+    @concurrent func renderRawAudio(_ text: String, language: String) async throws -> (data: Data, ext: String)? {
+        guard text.unicodeScalars.contains(where: { CharacterSet.alphanumerics.contains($0) }) else { return nil }
+        let langSuffix = (provider.isLocal && provider.localAdvancedParams.languageMode == .auto) ? "\u{2}lang=\(language)" : ""
+        let cacheKey = text + langSuffix
+        if let hit = readCachedRaw(cacheKey) {
+            return hit
+        }
+        if provider.isPaidCloud { try CompanionUsage.checkTtsBudget(chars: text.count) }
+        let (data, ext) = try await fetch(text, language: language, parts: nil, acting: nil)
+        if provider.isPaidCloud { CompanionUsage.recordTts(chars: text.count, cached: false) }
+        writeCached(data, key: cacheKey, ext: ext)
+        return (data, ext)
+    }
+
+    private func readCachedRaw(_ key: String) -> (Data, String)? {
+        let name = hashKey(key)
+        let fm = FileManager.default
+        let dirs = [Self.persistentCacheDir, Self.cacheDir]
+        for dir in dirs {
+            for ext in ["mp3", "wav", "m4a", "aac", "opus", "ogg"] {
+                let url = dir.appending(path: "\(name).\(ext)")
+                if fm.fileExists(atPath: url.path(percentEncoded: false)),
+                   let data = try? Data(contentsOf: url), !data.isEmpty {
+                    return (data, ext)
+                }
+            }
+        }
+        return nil
+    }
+
     @concurrent private func renderCoalesced(
         text: String,
         cacheKey: String,
@@ -679,18 +766,25 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
     /// 300 MB persistent cap (~14 hours of 48 kbps mono MP3).
     static let maxPersistentCacheBytes: Int64 = 300_000_000
 
-    private var activeModelCacheTag: String {
+    static func modelCacheTag(for provider: Provider, params: LocalAdvancedParams) -> String {
         if provider == .fish {
-            return Self.resolveFishTtsModel(for: provider)
+            return resolveFishTtsModel(for: provider)
         }
         if provider.isLocal {
-            let base = Self.isFishTtsEndpoint(provider.savedURL)
-                ? Self.resolveFishTtsModel(for: provider)
+            let base = isFishTtsEndpoint(provider.savedURL)
+                ? resolveFishTtsModel(for: provider)
                 : provider.savedModel
-            let sig = provider.localAdvancedParams.cacheSignature
+            let sig = params.cacheSignature
             return sig.isEmpty ? base : "\(base)|\(sig)"
         }
+        if provider.supportsCloudCustomAndAdvanced {
+            return params.cacheSignature
+        }
         return ""
+    }
+
+    private var activeModelCacheTag: String {
+        Self.modelCacheTag(for: provider, params: provider.localAdvancedParams)
     }
 
     private func hashKey(_ text: String) -> String {
@@ -789,6 +883,7 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
         case invalidReferenceID
         case voiceNotFound(Provider, String)
         case nonTTSModel(Provider)
+        case noPreviewVoice
         case server(Provider, Int, String?)
         case unreadable
 
@@ -811,6 +906,7 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             case .invalidReferenceID: String(localized: "请输入有效的音色 ID 或 Fish Audio 音色链接")
             case .voiceNotFound(let p, _): String(localized: "未在 \(p.title) 音色库找到该音色 ID，请核对 ID；若为私有音色可填写名称后直接添加")
             case .nonTTSModel(let p): String(localized: "该 ID 不是有效的 \(p.title) 朗读音色")
+            case .noPreviewVoice: String(localized: "暂无可用音色，请先连接服务或添加自定义音色")
             case .server(let p, _, let message):
                 if let message, !message.isEmpty {
                     String(localized: "\(p.title) 服务异常：\(message)")
@@ -824,10 +920,80 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
         }
     }
 
-    private func fetch(_ text: String, language: String, parts: [SpokenPart]? = nil, acting: Acting? = nil) async throws -> (Data, String) {
+    /// Tests draft request parameters directly without mutating UserDefaults or persistent cache.
+    @concurrent static func testDraftPreview(
+        provider: Provider,
+        params: LocalAdvancedParams,
+        draftURL: String? = nil,
+        draftKey: String? = nil
+    ) async throws -> (speech: Speech, format: String, elapsedMs: Int) {
+        let trimmedURL = draftURL?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveURL = (trimmedURL?.isEmpty == false ? trimmedURL! : provider.savedURL)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedKey = draftKey?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveKey = (trimmedKey?.isEmpty == false ? trimmedKey : provider.key)
+
+        if provider.isLocal, effectiveURL.isEmpty {
+            throw Failure.noPreviewVoice
+        }
+        if provider.needsKey, (effectiveKey?.isEmpty ?? true) {
+            throw Failure.noPreviewVoice
+        }
+
+        let voice: CloudVoice = try {
+            if let firstCustom = customVoices(for: provider).first {
+                return CloudVoice(
+                    provider: provider,
+                    voiceID: firstCustom.id,
+                    name: firstCustom.name,
+                    language: firstCustom.lang.isEmpty ? nil : firstCustom.lang
+                )
+            }
+            if let existing = all().first(where: { $0.provider == provider }) {
+                return existing
+            }
+            if provider.isLocal, !effectiveURL.isEmpty {
+                return CloudVoice(provider: provider, voiceID: "alloy", name: "alloy", language: "zh")
+            }
+            throw Failure.noPreviewVoice
+        }()
+
+        let lang = voice.language ?? "zh"
+        let sample = Voices.sampleText(lang)
+        let clock = ContinuousClock()
+        let start = clock.now
+        let (data, ext) = try await voice.fetch(
+            sample,
+            language: lang,
+            paramsOverride: params,
+            urlOverride: trimmedURL?.isEmpty == false ? trimmedURL : nil,
+            keyOverride: trimmedKey?.isEmpty == false ? trimmedKey : nil
+        )
+        let elapsed = start.duration(to: clock.now)
+        let ms = max(1, Int(elapsed.components.seconds * 1_000 + elapsed.components.attoseconds / 1_000_000_000_000_000))
+        guard let speech = try Self.decode(data, ext: ext) else {
+            throw Failure.unreadable
+        }
+        return (speech, ext.uppercased(), ms)
+    }
+
+    private func fetch(
+        _ text: String,
+        language: String,
+        parts: [SpokenPart]? = nil,
+        acting: Acting? = nil,
+        paramsOverride: LocalAdvancedParams? = nil,
+        urlOverride: String? = nil,
+        keyOverride: String? = nil
+    ) async throws -> (Data, String) {
         if let override = Self.testFetchOverride {
             return try await override(self, text, language)
         }
+        let resolvedKey: String? = {
+            if let k = keyOverride?.trimmingCharacters(in: .whitespacesAndNewlines), !k.isEmpty { return k }
+            return provider.key
+        }()
+        let resolvedParams = paramsOverride ?? provider.localAdvancedParams
         switch provider {
         case .edge:
             return try await Self.fetchEdge(text: text, voiceID: voiceID, language: language)
@@ -836,9 +1002,20 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             return try await Self.fetchFreeOnline(text: text, voiceID: voiceID, language: language)
 
         case .volcengine:
-            let rawKey = provider.key?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let rawKey = resolvedKey?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             guard !rawKey.isEmpty else { throw Failure.noKey(provider) }
             let pair = Self.volcengineCredentials()
+            let params = resolvedParams
+            let resourceOverride = Self.resolveModelOverride(params.modelOverride, fallback: provider.savedModel)
+            let mergedInst = Self.mergeInstructions(default: params.defaultInstructions, acting: acting?.instruction)
+            let effectiveActing: Acting? = {
+                if let mergedInst {
+                    var a = acting ?? Acting(instruction: "", head: "", tail: "", style: nil, degree: 1)
+                    a.instruction = mergedInst
+                    return a
+                }
+                return acting
+            }()
             // Prefer Seed TTS v3 unidirectional HTTP endpoint (`seed-tts-2.0` / `seed-tts-3.0`)
             // supporting both new single API key (`X-Api-Key`) and `AppID|AccessToken`.
             if let v3Result = try await Self.tryFetchVolcengineV3(
@@ -846,8 +1023,9 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
                 credentials: pair,
                 voiceID: voiceID,
                 text: text,
-                acting: acting,
-                resourceOverride: provider.savedModel
+                acting: effectiveActing,
+                resourceOverride: resourceOverride,
+                extraBodyJSON: params.extraBodyJSON
             ) {
                 return v3Result
             }
@@ -859,14 +1037,14 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             request.setValue("Bearer;\(token)", forHTTPHeaderField: "Authorization")
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             var audioObj: [String: Any] = ["voice_type": voiceID, "encoding": "mp3", "speed_ratio": 1.0]
-            if let emo = acting?.emotion, !emo.isEmpty {
+            if let emo = effectiveActing?.emotion, !emo.isEmpty {
                 audioObj["emotion"] = emo
                 audioObj["enable_emotion"] = true
             }
             var reqObj: [String: Any] = ["reqid": UUID().uuidString, "text": text, "operation": "query"]
-            if let inst = acting?.instruction, !inst.isEmpty {
+            if let inst = effectiveActing?.instruction, !inst.isEmpty {
                 var additions: [String: Any] = ["instruction": inst]
-                if let prev = acting?.prevContext, !prev.isEmpty {
+                if let prev = effectiveActing?.prevContext, !prev.isEmpty {
                     additions["context_texts"] = [prev]
                 }
                 if let addData = try? JSONSerialization.data(withJSONObject: additions),
@@ -874,6 +1052,7 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
                     reqObj["extra_param"] = addStr
                 }
             }
+            Self.mergeExtraJSON(params.extraBodyJSON, into: &reqObj, protectedKeys: Self.protectedExtraKeys(for: .volcengine))
             let body: [String: Any] = [
                 "app": ["appid": appID, "token": token, "cluster": "volcano_tts"],
                 "user": ["uid": "yuyue"],
@@ -903,7 +1082,7 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             return (audioData, Self.sniffExt(audioData, fallback: "mp3"))
 
         case .fish:
-            guard let key = provider.key else { throw Failure.noKey(provider) }
+            guard let key = resolvedKey else { throw Failure.noKey(provider) }
             let model = Self.resolveFishTtsModel(for: provider)
             return try await fetchFishTTS(
                 endpoint: URL(string: "https://api.fish.audio/v1/tts")!,
@@ -914,14 +1093,15 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             )
 
         case .xiaomi:
-            guard let key = provider.key else { throw Failure.noKey(provider) }
+            guard let key = resolvedKey else { throw Failure.noKey(provider) }
+            let params = resolvedParams
             var request = URLRequest(url: URL(string: "https://api.xiaomimimo.com/v1/chat/completions")!)
             request.httpMethod = "POST"
             request.timeoutInterval = 35
             request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             var messages: [[String: String]] = []
-            if let inst = acting?.instruction, !inst.isEmpty {
+            if let inst = Self.mergeInstructions(default: params.defaultInstructions, acting: acting?.instruction) {
                 let prompt = if let prev = acting?.prevContext, !prev.isEmpty {
                     "\(inst)（上文：\(prev)）"
                 } else {
@@ -930,11 +1110,16 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
                 messages.append(["role": "user", "content": prompt])
             }
             messages.append(["role": "assistant", "content": text])
-            let body: [String: Any] = [
-                "model": "mimo-v2.5-tts",
+            var body: [String: Any] = [
                 "messages": messages,
                 "audio": ["format": "mp3", "voice": voiceID],
             ]
+            Self.applyCloudAdvancedParams(
+                for: .xiaomi,
+                body: &body,
+                params: params,
+                fallbackModel: "mimo-v2.5-tts"
+            )
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
             let (data, response) = try await URLSession.shared.data(for: request)
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
@@ -951,22 +1136,27 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             return (audioData, Self.sniffExt(audioData, fallback: "mp3"))
 
         case .moss:
-            guard let key = provider.key else { throw Failure.noKey(provider) }
-            let modelName = provider.savedModel.isEmpty ? provider.defaultModel : provider.savedModel
+            guard let key = resolvedKey else { throw Failure.noKey(provider) }
+            let params = resolvedParams
+            let existingModel = provider.savedModel.isEmpty ? provider.defaultModel : provider.savedModel
             var request = URLRequest(url: URL(string: "https://studio.mosi.cn/api/v1/audio/speech")!)
             request.httpMethod = "POST"
             request.timeoutInterval = 35
             request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             var body: [String: Any] = [
-                "model": modelName,
                 "voice": voiceID,
                 "input": text,
                 "response_format": "mp3",
             ]
-            if let inst = acting?.instruction, !inst.isEmpty {
-                body["instructions"] = inst
-            }
+            Self.applyCloudAdvancedParams(
+                for: .moss,
+                body: &body,
+                params: params,
+                acting: acting,
+                fallbackModel: existingModel,
+                applyInstructionsKey: "instructions"
+            )
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
             let (data, response) = try await URLSession.shared.data(for: request)
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
@@ -974,8 +1164,10 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             return (data, Self.sniffExt(data, fallback: "mp3"))
 
         case .gemini:
-            guard let key = provider.key else { throw Failure.noKey(provider) }
-            let modelName = provider.savedModel.isEmpty ? provider.defaultModel : provider.savedModel
+            guard let key = resolvedKey else { throw Failure.noKey(provider) }
+            let params = resolvedParams
+            let existingModel = provider.savedModel.isEmpty ? provider.defaultModel : provider.savedModel
+            let modelName = Self.resolveModelOverride(params.modelOverride, fallback: existingModel)
             guard let encodedModel = modelName.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
                   let url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(encodedModel):generateContent") else {
                 throw URLError(.badURL)
@@ -985,12 +1177,12 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             request.timeoutInterval = 40
             request.setValue(key, forHTTPHeaderField: "x-goog-api-key")
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            let promptText: String = if let inst = acting?.instruction, !inst.isEmpty {
+            let promptText: String = if let inst = Self.mergeInstructions(default: params.defaultInstructions, acting: acting?.instruction) {
                 "Read aloud verbatim with this performance direction (\(inst)):\n\(text)"
             } else {
                 text
             }
-            let body: [String: Any] = [
+            var body: [String: Any] = [
                 "contents": [["parts": [["text": promptText]]]],
                 "generationConfig": [
                     "responseModalities": ["AUDIO"],
@@ -1001,6 +1193,7 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
                     ],
                 ],
             ]
+            Self.applyCloudAdvancedParams(for: .gemini, body: &body, params: params)
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
             let (data, response) = try await URLSession.shared.data(for: request)
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
@@ -1008,19 +1201,25 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             return try Self.decodeGeminiAudioResponse(data)
 
         case .siliconflow:
-            guard let key = provider.key else { throw Failure.noKey(provider) }
+            guard let key = resolvedKey else { throw Failure.noKey(provider) }
+            let params = resolvedParams
             var request = URLRequest(url: URL(string: "https://api.siliconflow.cn/v1/audio/speech")!)
             request.httpMethod = "POST"
             request.timeoutInterval = 35
             request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            let (modelName, actualVoice) = Self.splitSiliconFlowVoice(voiceID)
-            let body: [String: Any] = [
-                "model": modelName,
+            let (splitModel, actualVoice) = Self.splitSiliconFlowVoice(voiceID)
+            var body: [String: Any] = [
                 "voice": actualVoice,
                 "input": text,
                 "response_format": "mp3",
             ]
+            Self.applyCloudAdvancedParams(
+                for: .siliconflow,
+                body: &body,
+                params: params,
+                fallbackModel: splitModel
+            )
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
             let (data, response) = try await URLSession.shared.data(for: request)
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
@@ -1028,20 +1227,26 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             return (data, Self.sniffExt(data, fallback: "mp3"))
 
         case .dashscope:
-            guard let key = provider.key else { throw Failure.noKey(provider) }
+            guard let key = resolvedKey else { throw Failure.noKey(provider) }
+            let params = resolvedParams
             var request = URLRequest(url: URL(string: "https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation")!)
             request.httpMethod = "POST"
             request.timeoutInterval = 35
             request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             var inputObj: [String: Any] = ["text": text, "voice": voiceID]
-            if let inst = acting?.instruction, !inst.isEmpty {
+            if let inst = Self.mergeInstructions(default: params.defaultInstructions, acting: acting?.instruction) {
                 inputObj["instructions"] = inst
             }
-            let body: [String: Any] = [
-                "model": "qwen3-tts-flash",
+            var body: [String: Any] = [
                 "input": inputObj,
             ]
+            Self.applyCloudAdvancedParams(
+                for: .dashscope,
+                body: &body,
+                params: params,
+                fallbackModel: "qwen3-tts-flash"
+            )
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
             let (data, response) = try await URLSession.shared.data(for: request)
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
@@ -1065,7 +1270,8 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             throw Failure.unreadable
 
         case .minimax:
-            guard let key = provider.key else { throw Failure.noKey(provider) }
+            guard let key = resolvedKey else { throw Failure.noKey(provider) }
+            let params = resolvedParams
             var request = URLRequest(url: URL(string: "https://api.minimaxi.com/v1/t2a_v2")!)
             request.httpMethod = "POST"
             request.timeoutInterval = 35
@@ -1073,14 +1279,19 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             var voiceSetting: [String: Any] = ["voice_id": voiceID, "speed": 1.0, "vol": 1.0, "pitch": 0]
             if let emo = acting?.emotion, !emo.isEmpty { voiceSetting["emotion"] = emo }
-            let body: [String: Any] = [
-                "model": "speech-2.8-hd",
+            var body: [String: Any] = [
                 "text": text,
                 "stream": false,
                 "voice_setting": voiceSetting,
                 "audio_setting": ["sample_rate": 24000, "bitrate": 64000, "format": "mp3", "channel": 1],
                 "output_format": "hex",
             ]
+            Self.applyCloudAdvancedParams(
+                for: .minimax,
+                body: &body,
+                params: params,
+                fallbackModel: "speech-2.8-hd"
+            )
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
             let (data, response) = try await URLSession.shared.data(for: request)
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
@@ -1112,14 +1323,22 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             return (audioData, Self.sniffExt(audioData, fallback: "mp3"))
 
         case .openai:
-            guard let key = provider.key else { throw Failure.noKey(provider) }
+            guard let key = resolvedKey else { throw Failure.noKey(provider) }
+            let params = resolvedParams
             var request = URLRequest(url: URL(string: "https://api.openai.com/v1/audio/speech")!)
             request.httpMethod = "POST"
             request.timeoutInterval = 30
             request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            var body: [String: Any] = ["model": "gpt-4o-mini-tts", "voice": voiceID, "input": text, "response_format": "mp3"]
-            if let i = acting?.instruction, !i.isEmpty { body["instructions"] = i }
+            var body: [String: Any] = ["voice": voiceID, "input": text, "response_format": "mp3"]
+            Self.applyCloudAdvancedParams(
+                for: .openai,
+                body: &body,
+                params: params,
+                acting: acting,
+                fallbackModel: "gpt-4o-mini-tts",
+                applyInstructionsKey: "instructions"
+            )
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
             let (data, response) = try await URLSession.shared.data(for: request)
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
@@ -1127,7 +1346,7 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             return (data, Self.sniffExt(data, fallback: "mp3"))
 
         case .azure:
-            guard let key = provider.key else { throw Failure.noKey(provider) }
+            guard let key = resolvedKey else { throw Failure.noKey(provider) }
             let region = (UserDefaults.standard.string(forKey: Provider.regionName) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !region.isEmpty, let url = URL(string: "https://\(region).tts.speech.microsoft.com/cognitiveservices/v1") else {
                 throw URLError(.badURL)
@@ -1154,7 +1373,8 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             return (data, "mp3")
 
         case .elevenlabs:
-            guard let key = provider.key else { throw Failure.noKey(provider) }
+            guard let key = resolvedKey else { throw Failure.noKey(provider) }
+            let params = resolvedParams
             guard let encodedID = voiceID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
                   let url = URL(string: "https://api.elevenlabs.io/v1/text-to-speech/\(encodedID)?output_format=mp3_24000_48") else {
                 throw URLError(.badURL)
@@ -1164,18 +1384,25 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             request.timeoutInterval = 30
             request.setValue(key, forHTTPHeaderField: "xi-api-key")
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            if let a = acting, !(a.head.isEmpty && a.tail.isEmpty) {
-                request.httpBody = try JSONSerialization.data(withJSONObject: ["text": a.head + text + a.tail, "model_id": "eleven_v3"])
-            } else {
-                request.httpBody = try JSONSerialization.data(withJSONObject: ["text": text, "model_id": "eleven_flash_v2_5"])
-            }
+            let hasTags = acting.map { !($0.head.isEmpty && $0.tail.isEmpty) } ?? false
+            let defaultModelID = hasTags ? "eleven_v3" : "eleven_flash_v2_5"
+            let spokenText = hasTags ? ((acting?.head ?? "") + text + (acting?.tail ?? "")) : text
+            var body: [String: Any] = ["text": spokenText]
+            Self.applyCloudAdvancedParams(
+                for: .elevenlabs,
+                body: &body,
+                params: params,
+                fallbackModel: defaultModelID,
+                modelKey: "model_id"
+            )
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
             let (data, response) = try await URLSession.shared.data(for: request)
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
             guard (200 ..< 300).contains(code) else { throw Self.failure(provider, code, data) }
             return (data, "mp3")
 
         case .deepgram:
-            guard let key = provider.key else { throw Failure.noKey(provider) }
+            guard let key = resolvedKey else { throw Failure.noKey(provider) }
             var comps = URLComponents(string: "https://api.deepgram.com/v1/speak")!
             comps.queryItems = [URLQueryItem(name: "model", value: voiceID), URLQueryItem(name: "encoding", value: "mp3")]
             var request = URLRequest(url: comps.url!)
@@ -1190,32 +1417,32 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             return (data, "mp3")
 
         case .voicestudio, .voicebox, .mlxaudio, .speaches, .local:
-            guard let endpoint = Self.speechEndpoint(from: provider.savedURL) else {
+            let effectiveBaseURL: String = {
+                if let u = urlOverride?.trimmingCharacters(in: .whitespacesAndNewlines), !u.isEmpty { return u }
+                return provider.savedURL
+            }()
+            guard let endpoint = Self.speechEndpoint(from: effectiveBaseURL) else {
                 throw Failure.noURL(provider)
             }
-            if Self.isFishTtsEndpoint(provider.savedURL) {
+            if Self.isFishTtsEndpoint(effectiveBaseURL) {
                 return try await fetchFishTTS(
                     endpoint: endpoint,
-                    key: provider.key,
+                    key: resolvedKey,
                     model: Self.resolveFishTtsModel(for: provider),
                     text: text,
                     acting: acting
                 )
             }
-            let params = provider.localAdvancedParams
+            let params = resolvedParams
             var request = URLRequest(url: endpoint)
             request.httpMethod = "POST"
             request.timeoutInterval = 90
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            if let key = provider.key, !key.isEmpty {
+            if let key = resolvedKey, !key.isEmpty {
                 request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
             }
-            if let headers = Self.parseJSONObject(params.customHeadersJSON) {
-                for (k, v) in headers {
-                    let hk = k.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !hk.isEmpty else { continue }
-                    request.setValue("\(v)", forHTTPHeaderField: hk)
-                }
+            for (hk, hv) in Self.parseCustomHeaders(params.customHeadersJSON) {
+                request.setValue(hv, forHTTPHeaderField: hk)
             }
             let format = params.responseFormat == .auto ? "wav" : params.responseFormat.rawValue
             var body: [String: Any] = [
@@ -1234,18 +1461,10 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
                 let tag = params.customLanguage.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !tag.isEmpty { body["language"] = tag }
             }
-            let mergedInstructions = [
-                params.defaultInstructions.trimmingCharacters(in: .whitespacesAndNewlines),
-                acting?.instruction.trimmingCharacters(in: .whitespacesAndNewlines) ?? "",
-            ].filter { !$0.isEmpty }.joined(separator: "; ")
-            if !mergedInstructions.isEmpty {
+            if let mergedInstructions = Self.mergeInstructions(default: params.defaultInstructions, acting: acting?.instruction) {
                 body["instructions"] = mergedInstructions
             }
-            if let extra = Self.parseJSONObject(params.extraBodyJSON) {
-                for (k, v) in extra where k != "input" {
-                    body[k] = v
-                }
-            }
+            Self.mergeExtraJSON(params.extraBodyJSON, into: &body, protectedKeys: Self.protectedExtraKeys(for: provider))
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
             let data: Data
             let response: URLResponse
@@ -1316,7 +1535,8 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
         voiceID: String,
         text: String,
         acting: Acting?,
-        resourceOverride: String
+        resourceOverride: String,
+        extraBodyJSON: String = ""
     ) async throws -> (Data, String)? {
         let resourceId = resourceOverride.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? "seed-tts-2.0"
@@ -1354,6 +1574,7 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
            let addStr = String(data: addData, encoding: .utf8) {
             reqParams["additions"] = addStr
         }
+        Self.mergeExtraJSON(extraBodyJSON, into: &reqParams, protectedKeys: Self.protectedExtraBodyKeys(for: .volcengine))
         let body: [String: Any] = [
             "user": ["uid": "yuyue"],
             "req_params": reqParams,
@@ -1775,6 +1996,7 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
         var responseFormat: ResponseFormat = .auto
         var languageMode: LanguageMode = .off
         var customLanguage: String = ""
+        var modelOverride: String = ""
         var defaultInstructions: String = ""
         var extraBodyJSON: String = ""
         var customHeadersJSON: String = ""
@@ -1783,6 +2005,7 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             responseFormat == .auto
                 && languageMode == .off
                 && customLanguage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && modelOverride.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 && defaultInstructions.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 && extraBodyJSON.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 && customHeadersJSON.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -1795,6 +2018,7 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
                 responseFormat.rawValue,
                 languageMode.rawValue,
                 customLanguage.trimmingCharacters(in: .whitespacesAndNewlines),
+                modelOverride.trimmingCharacters(in: .whitespacesAndNewlines),
                 defaultInstructions.trimmingCharacters(in: .whitespacesAndNewlines),
                 extraBodyJSON.trimmingCharacters(in: .whitespacesAndNewlines),
                 customHeadersJSON.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -1813,6 +2037,435 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
         return obj
     }
 
+    static func parseCustomHeaders(_ raw: String) -> [String: String] {
+        guard let obj = parseJSONObject(raw), !obj.isEmpty else { return [:] }
+        var out: [String: String] = [:]
+        for (k, v) in obj {
+            let hk = k.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !hk.isEmpty else { continue }
+            out[hk] = "\(v)"
+        }
+        return out
+    }
+
+    static func resolveModelOverride(_ override: String, fallback: String) -> String {
+        let trimmed = override.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? fallback : trimmed
+    }
+
+    static func mergeInstructions(default defaultInst: String, acting actingInst: String?) -> String? {
+        let parts = [
+            defaultInst.trimmingCharacters(in: .whitespacesAndNewlines),
+            actingInst?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "",
+        ].filter { !$0.isEmpty }
+        return parts.isEmpty ? nil : parts.joined(separator: "; ")
+    }
+
+    nonisolated enum ExtraParamValueType: String, CaseIterable, Sendable {
+        case auto, string, number, boolean
+
+        var next: Self {
+            switch self {
+            case .auto: .string
+            case .string: .number
+            case .number: .boolean
+            case .boolean: .auto
+            }
+        }
+    }
+
+    nonisolated struct ExtraParamRow: Identifiable, Equatable, Sendable {
+        var id = UUID()
+        var key: String
+        var value: String
+        var valueType: ExtraParamValueType = .auto
+    }
+
+    nonisolated struct HeaderRow: Identifiable, Equatable, Sendable {
+        var id = UUID()
+        var key: String
+        var value: String
+    }
+
+    nonisolated struct ParsedCurlImport: Equatable, Sendable {
+        var modelOverride: String?
+        var instructions: String?
+        var responseFormat: LocalAdvancedParams.ResponseFormat?
+        var headers: [HeaderRow]
+        var extraRows: [ExtraParamRow]
+    }
+
+    private static func parseNumericLiteral(_ trimmed: String) -> Any? {
+        guard !trimmed.isEmpty else { return nil }
+        var idx = trimmed.startIndex
+        if trimmed[idx] == "-" {
+            idx = trimmed.index(after: idx)
+            guard idx < trimmed.endIndex else { return nil }
+        }
+        var seenDigitBeforeDot = false
+        var seenDot = false
+        var seenDigitAfterDot = false
+        while idx < trimmed.endIndex {
+            let c = trimmed[idx]
+            if c >= "0" && c <= "9" {
+                if seenDot { seenDigitAfterDot = true } else { seenDigitBeforeDot = true }
+            } else if c == "." && !seenDot && seenDigitBeforeDot {
+                seenDot = true
+            } else {
+                return nil
+            }
+            idx = trimmed.index(after: idx)
+        }
+        guard seenDigitBeforeDot, !seenDot || seenDigitAfterDot else { return nil }
+        if !seenDot, let i = Int(trimmed) {
+            return i
+        }
+        return Double(trimmed)
+    }
+
+    static func inferExtraParamValue(_ raw: String, type: ExtraParamValueType = .auto) -> (label: String, jsonValue: Any) {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch type {
+        case .string:
+            return (String(localized: "文本"), raw)
+        case .number:
+            if let n = parseNumericLiteral(trimmed) {
+                return (String(localized: "数字"), n)
+            }
+            return (String(localized: "数字"), raw)
+        case .boolean:
+            let low = trimmed.lowercased()
+            if low == "true" || low == "1" {
+                return (String(localized: "布尔"), true)
+            }
+            if low == "false" || low == "0" {
+                return (String(localized: "布尔"), false)
+            }
+            return (String(localized: "布尔"), raw)
+        case .auto:
+            let low = trimmed.lowercased()
+            if low == "true" {
+                return (String(localized: "布尔"), true)
+            }
+            if low == "false" {
+                return (String(localized: "布尔"), false)
+            }
+            if let n = parseNumericLiteral(trimmed) {
+                return (String(localized: "数字"), n)
+            }
+            if (trimmed.hasPrefix("{") && trimmed.hasSuffix("}"))
+                || (trimmed.hasPrefix("[") && trimmed.hasSuffix("]")),
+               let data = trimmed.data(using: .utf8),
+               let parsed = try? JSONSerialization.jsonObject(with: data),
+               (parsed is [String: Any] || parsed is [Any]) {
+                return ("JSON", parsed)
+            }
+            return (String(localized: "文本"), raw)
+        }
+    }
+
+    private static func extraParamRow(key: String, jsonValue: Any) -> ExtraParamRow {
+        if let str = jsonValue as? String {
+            let inferred = inferExtraParamValue(str, type: .auto).jsonValue
+            let forcedString = !(inferred is String)
+            return ExtraParamRow(key: key, value: str, valueType: forcedString ? .string : .auto)
+        }
+        if let num = jsonValue as? NSNumber {
+            if CFGetTypeID(num) == CFBooleanGetTypeID() {
+                return ExtraParamRow(key: key, value: num.boolValue ? "true" : "false", valueType: .auto)
+            }
+            return ExtraParamRow(key: key, value: num.stringValue, valueType: .auto)
+        }
+        if JSONSerialization.isValidJSONObject(jsonValue),
+           let data = try? JSONSerialization.data(withJSONObject: jsonValue, options: [.sortedKeys]),
+           let str = String(data: data, encoding: .utf8) {
+            return ExtraParamRow(key: key, value: str, valueType: .auto)
+        }
+        return ExtraParamRow(key: key, value: "\(jsonValue)", valueType: .auto)
+    }
+
+    static func parseExtraParamRows(from json: String) -> [ExtraParamRow]? {
+        let trimmed = json.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return [] }
+        guard let obj = parseJSONObject(trimmed) else { return nil }
+        return obj.keys.sorted().compactMap { key in
+            guard let val = obj[key] else { return nil }
+            return extraParamRow(key: key, jsonValue: val)
+        }
+    }
+
+    static func encodeExtraParamRows(_ rows: [ExtraParamRow]) -> String {
+        var dict: [String: Any] = [:]
+        for row in rows {
+            let key = row.key.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !key.isEmpty else { continue }
+            dict[key] = inferExtraParamValue(row.value, type: row.valueType).jsonValue
+        }
+        guard !dict.isEmpty,
+              let data = try? JSONSerialization.data(withJSONObject: dict, options: [.prettyPrinted, .sortedKeys]),
+              let str = String(data: data, encoding: .utf8) else {
+            return ""
+        }
+        return str
+    }
+
+    static func parseHeaderRows(from json: String) -> [HeaderRow] {
+        let headers = parseCustomHeaders(json)
+        return headers.keys.sorted().map { k in
+            HeaderRow(key: k, value: headers[k] ?? "")
+        }
+    }
+
+    static func encodeHeaderRows(_ rows: [HeaderRow]) -> String {
+        var dict: [String: String] = [:]
+        for row in rows {
+            let key = row.key.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !key.isEmpty else { continue }
+            dict[key] = row.value.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard !dict.isEmpty,
+              let data = try? JSONSerialization.data(withJSONObject: dict, options: [.prettyPrinted, .sortedKeys]),
+              let str = String(data: data, encoding: .utf8) else {
+            return ""
+        }
+        return str
+    }
+
+    private static func tokenizeShellArgs(_ raw: String) -> [String] {
+        let normalized = raw
+            .replacingOccurrences(of: "\\\r\n", with: " ")
+            .replacingOccurrences(of: "\\\n", with: " ")
+        var tokens: [String] = []
+        var current = ""
+        var inToken = false
+        var inSingle = false
+        var inDouble = false
+        var escaped = false
+
+        for ch in normalized {
+            if escaped {
+                current.append(ch)
+                escaped = false
+                inToken = true
+                continue
+            }
+            if inSingle {
+                if ch == "'" {
+                    inSingle = false
+                } else {
+                    current.append(ch)
+                }
+                continue
+            }
+            if inDouble {
+                if ch == "\\" {
+                    escaped = true
+                } else if ch == "\"" {
+                    inDouble = false
+                } else {
+                    current.append(ch)
+                }
+                continue
+            }
+            if ch == "\\" {
+                escaped = true
+                inToken = true
+            } else if ch == "'" {
+                inSingle = true
+                inToken = true
+            } else if ch == "\"" {
+                inDouble = true
+                inToken = true
+            } else if ch.isWhitespace {
+                if inToken {
+                    tokens.append(current)
+                    current = ""
+                    inToken = false
+                }
+            } else {
+                current.append(ch)
+                inToken = true
+            }
+        }
+        if inToken {
+            tokens.append(current)
+        }
+        return tokens
+    }
+
+    static func parseCurlOrJson(_ raw: String, provider: Provider) -> ParsedCurlImport? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        var headers: [HeaderRow] = []
+        var jsonPayload: String?
+        let isCurl = trimmed.lowercased().hasPrefix("curl ")
+            || trimmed.lowercased().hasPrefix("curl\t")
+            || trimmed.lowercased().hasPrefix("curl\n")
+            || trimmed.lowercased() == "curl"
+
+        if isCurl {
+            let tokens = tokenizeShellArgs(trimmed)
+            var i = 1
+            while i < tokens.count {
+                let tok = tokens[i]
+                func parseHeaderString(_ value: String) {
+                    guard provider.isLocal, let colon = value.firstIndex(of: ":") else { return }
+                    let k = String(value[..<colon]).trimmingCharacters(in: .whitespacesAndNewlines)
+                    let v = String(value[value.index(after: colon)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+                    let lowerK = k.lowercased()
+                    guard !k.isEmpty, lowerK != "content-type", lowerK != "authorization" else { return }
+                    headers.removeAll { $0.key.caseInsensitiveCompare(k) == .orderedSame }
+                    headers.append(HeaderRow(key: k, value: v))
+                }
+
+                if tok == "-H" || tok == "--header" {
+                    if i + 1 < tokens.count {
+                        parseHeaderString(tokens[i + 1])
+                        i += 2
+                        continue
+                    }
+                } else if tok.hasPrefix("--header=") {
+                    parseHeaderString(String(tok.dropFirst("--header=".count)))
+                } else if tok.hasPrefix("-H"), tok.count > 2 {
+                    parseHeaderString(String(tok.dropFirst(2)))
+                } else if tok == "-d" || tok == "--data" || tok == "--data-raw" || tok == "--data-binary" || tok == "--data-ascii" {
+                    if i + 1 < tokens.count {
+                        jsonPayload = tokens[i + 1]
+                        i += 2
+                        continue
+                    }
+                } else if tok.hasPrefix("--data=") {
+                    jsonPayload = String(tok.dropFirst("--data=".count))
+                } else if tok.hasPrefix("--data-raw=") {
+                    jsonPayload = String(tok.dropFirst("--data-raw=".count))
+                } else if tok.hasPrefix("-d"), tok.count > 2 {
+                    jsonPayload = String(tok.dropFirst(2))
+                }
+                i += 1
+            }
+            if jsonPayload == nil && headers.isEmpty {
+                return nil
+            }
+        } else {
+            jsonPayload = trimmed
+        }
+
+        var modelOverride: String?
+        var instructions: String?
+        var responseFormat: LocalAdvancedParams.ResponseFormat?
+        var extraRows: [ExtraParamRow] = []
+
+        if let payload = jsonPayload?.trimmingCharacters(in: .whitespacesAndNewlines) {
+            guard !payload.isEmpty, let obj = parseJSONObject(payload) else {
+                return nil
+            }
+            let protected = protectedExtraKeys(for: provider)
+            let supportsInst = provider.isLocal || provider.supportsCloudInstructions
+            let modelKey = provider == .elevenlabs ? "model_id" : "model"
+
+            for key in obj.keys.sorted() {
+                guard let val = obj[key] else { continue }
+                let lowerKey = key.lowercased()
+                if lowerKey == modelKey || (provider == .elevenlabs && lowerKey == "model"),
+                   let s = val as? String {
+                    let clean = s.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !clean.isEmpty {
+                        modelOverride = clean
+                        continue
+                    }
+                }
+                if supportsInst, lowerKey == "instructions", let s = val as? String {
+                    let clean = s.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !clean.isEmpty {
+                        instructions = clean
+                        continue
+                    }
+                }
+                if provider.isLocal, lowerKey == "response_format", let s = val as? String {
+                    let clean = s.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                    if let fmt = LocalAdvancedParams.ResponseFormat(rawValue: clean), fmt != .auto {
+                        responseFormat = fmt
+                        continue
+                    }
+                }
+                if protected.contains(lowerKey) {
+                    continue
+                }
+                extraRows.append(extraParamRow(key: key, jsonValue: val))
+            }
+        }
+
+        return ParsedCurlImport(
+            modelOverride: modelOverride,
+            instructions: instructions,
+            responseFormat: responseFormat,
+            headers: headers,
+            extraRows: extraRows
+        )
+    }
+
+    static func protectedExtraKeys(for provider: Provider) -> Set<String> {
+        switch provider {
+        case .openai, .moss, .siliconflow:
+            ["input", "voice"]
+        case .dashscope:
+            ["input"]
+        case .minimax:
+            ["text", "stream", "output_format"]
+        case .elevenlabs:
+            ["text"]
+        case .gemini:
+            ["contents"]
+        case .xiaomi:
+            ["messages", "audio"]
+        case .volcengine:
+            ["text", "app", "user"]
+        case .voicestudio, .voicebox, .mlxaudio, .speaches, .local:
+            ["input"]
+        default:
+            []
+        }
+    }
+
+    static func protectedExtraBodyKeys(for provider: Provider) -> Set<String> {
+        protectedExtraKeys(for: provider)
+    }
+
+    static func mergeExtraJSON(_ rawJSON: String, into body: inout [String: Any], protectedKeys: Set<String>) {
+        guard let extra = parseJSONObject(rawJSON), !extra.isEmpty else { return }
+        for (k, v) in extra where !protectedKeys.contains(k) && !protectedKeys.contains(k.lowercased()) {
+            body[k] = v
+        }
+    }
+
+    static func applyCloudAdvancedParams(
+        for provider: Provider,
+        body: inout [String: Any],
+        params: LocalAdvancedParams,
+        acting: Acting? = nil,
+        fallbackModel: String? = nil,
+        modelKey: String = "model",
+        applyInstructionsKey: String? = nil
+    ) {
+        if let fallbackModel {
+            body[modelKey] = resolveModelOverride(params.modelOverride, fallback: fallbackModel)
+        }
+        if let key = applyInstructionsKey,
+           let inst = mergeInstructions(default: params.defaultInstructions, acting: acting?.instruction) {
+            body[key] = inst
+        }
+        mergeExtraJSON(params.extraBodyJSON, into: &body, protectedKeys: protectedExtraBodyKeys(for: provider))
+    }
+
+    static func mergeCustomVoices(for provider: Provider, base: [CloudVoice]) -> [CloudVoice] {
+        let custom = customVoices(for: provider).map {
+            CloudVoice(provider: provider, voiceID: $0.id, name: $0.name, language: $0.lang.isEmpty ? nil : $0.lang)
+        }
+        var seen = Set<String>()
+        return (custom + base).filter { seen.insert($0.voiceID.lowercased()).inserted }
+    }
+
     static func customVoices(for provider: Provider) -> [CustomVoiceEntry] {
         let rows = UserDefaults.standard.array(forKey: provider.customVoicesName) as? [[String]] ?? []
         return rows.compactMap { row in
@@ -1829,7 +2482,7 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
         let displayName = trimmedName.isEmpty ? cleanID : trimmedName
         let cleanLang = lang.trimmingCharacters(in: .whitespacesAndNewlines)
         var rows = UserDefaults.standard.array(forKey: provider.customVoicesName) as? [[String]] ?? []
-        rows.removeAll { $0.first == cleanID }
+        rows.removeAll { $0.first?.caseInsensitiveCompare(cleanID) == .orderedSame }
         rows.insert([cleanID, displayName, cleanLang, "", ""], at: 0)
         UserDefaults.standard.set(rows, forKey: provider.customVoicesName)
     }
@@ -2548,37 +3201,36 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             case .free:
                 return freeOnlineVoices.map { CloudVoice(provider: p, voiceID: $0.id, name: $0.name, language: $0.lang, gender: $0.gender, age: $0.age) }
             case .volcengine:
-                return volcengineVoices.map { CloudVoice(provider: p, voiceID: $0.id, name: $0.name, language: $0.lang, gender: $0.gender, age: $0.age) }
+                return mergeCustomVoices(for: p, base: volcengineVoices.map { CloudVoice(provider: p, voiceID: $0.id, name: $0.name, language: $0.lang, gender: $0.gender, age: $0.age) })
             case .fish:
                 return fishVoicesForProvider(p)
             case .openai:
-                return openAIVoices.map { CloudVoice(provider: p, voiceID: $0, name: $0.capitalized, language: nil) }
+                return mergeCustomVoices(for: p, base: openAIVoices.map { CloudVoice(provider: p, voiceID: $0, name: $0.capitalized, language: nil) })
             case .xiaomi:
-                return xiaomiVoices.map { CloudVoice(provider: p, voiceID: $0.id, name: $0.name, language: $0.lang, gender: $0.gender, age: $0.age) }
+                return mergeCustomVoices(for: p, base: xiaomiVoices.map { CloudVoice(provider: p, voiceID: $0.id, name: $0.name, language: $0.lang, gender: $0.gender, age: $0.age) })
             case .moss:
-                return mossVoices.map { CloudVoice(provider: p, voiceID: $0.id, name: $0.name, language: $0.lang, gender: $0.gender, age: $0.age) }
+                return mergeCustomVoices(for: p, base: mossVoices.map { CloudVoice(provider: p, voiceID: $0.id, name: $0.name, language: $0.lang, gender: $0.gender, age: $0.age) })
             case .gemini:
-                return geminiVoices.map { CloudVoice(provider: p, voiceID: $0.id, name: $0.name, language: nil, gender: $0.gender, age: $0.age) }
+                return mergeCustomVoices(for: p, base: geminiVoices.map { CloudVoice(provider: p, voiceID: $0.id, name: $0.name, language: nil, gender: $0.gender, age: $0.age) })
             case .dashscope:
-                return dashScopeVoices.map { CloudVoice(provider: p, voiceID: $0.id, name: $0.name, language: nil, gender: $0.gender, age: $0.age) }
+                return mergeCustomVoices(for: p, base: dashScopeVoices.map { CloudVoice(provider: p, voiceID: $0.id, name: $0.name, language: nil, gender: $0.gender, age: $0.age) })
             case .siliconflow:
-                let custom = savedTuples(for: p)
+                let cloned = savedTuples(for: p)
                 let presets = siliconFlowPresets.map { CloudVoice(provider: p, voiceID: $0.id, name: $0.name, language: nil, gender: $0.gender, age: $0.age) }
-                return custom + presets
+                return mergeCustomVoices(for: p, base: cloned + presets)
             case .minimax:
-                let custom = savedTuples(for: p)
+                let cloned = savedTuples(for: p)
                 let presets = miniMaxPresets.map { CloudVoice(provider: p, voiceID: $0.id, name: $0.name, language: nil, gender: $0.gender, age: $0.age) }
-                return custom + presets
-            case .azure, .elevenlabs:
+                return mergeCustomVoices(for: p, base: cloned + presets)
+            case .azure:
                 return savedTuples(for: p)
+            case .elevenlabs:
+                return mergeCustomVoices(for: p, base: savedTuples(for: p))
             case .deepgram:
                 return deepgramVoices.map { CloudVoice(provider: p, voiceID: $0.id, name: $0.name, language: "en-US", gender: $0.gender, age: $0.age) }
             case .voicestudio, .voicebox, .mlxaudio, .speaches, .local:
                 if isFishProvider(p) {
                     return fishVoicesForProvider(p)
-                }
-                let custom = customVoices(for: p).map {
-                    CloudVoice(provider: p, voiceID: $0.id, name: $0.name, language: $0.lang.isEmpty ? nil : $0.lang)
                 }
                 let probed = LocalVoiceProbe.shared.discoveredVoices(for: p)
                 let base: [CloudVoice] = {
@@ -2589,8 +3241,7 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
                     if !saved.isEmpty { return saved }
                     return defaultLocalVoices.map { CloudVoice(provider: p, voiceID: $0.id, name: $0.name, language: nil, gender: $0.gender.isEmpty ? nil : $0.gender) }
                 }()
-                var seen = Set<String>()
-                return (custom + base).filter { seen.insert($0.voiceID).inserted }
+                return mergeCustomVoices(for: p, base: base)
             }
         }
     }
@@ -2827,7 +3478,8 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
                 )
                 return allFish.count
             }
-            let info = try await LocalVoiceProbe.inspectEndpoint(baseV1: base, key: p.key, timeout: 4.0)
+            let customHeaders = parseCustomHeaders(p.localAdvancedParams.customHeadersJSON)
+            let info = try await LocalVoiceProbe.inspectEndpoint(baseV1: base, key: p.key, customHeaders: customHeaders, timeout: 4.0)
             let rows: [[String]] = info.voices.map { [$0.id, $0.name, "", $0.gender, ""] }
             UserDefaults.standard.set(rows, forKey: p.voicesName)
             if !info.firstModel.isEmpty, (UserDefaults.standard.string(forKey: p.modelName) ?? "").isEmpty {
@@ -3282,9 +3934,10 @@ nonisolated final class LocalVoiceProbe: Sendable {
         await withTaskGroup(of: (CloudVoice.Provider, String?, EndpointInfo?).self) { group in
             for (provider, candidates) in targets {
                 let key = provider.key
+                let customHeaders = CloudVoice.parseCustomHeaders(provider.localAdvancedParams.customHeadersJSON)
                 group.addTask {
                     for base in candidates where !base.isEmpty {
-                        if let info = try? await Self.inspectEndpoint(baseV1: base, key: key, timeout: 0.55) {
+                        if let info = try? await Self.inspectEndpoint(baseV1: base, key: key, customHeaders: customHeaders, timeout: 0.55) {
                             return (provider, base, info)
                         }
                     }
@@ -3311,7 +3964,12 @@ nonisolated final class LocalVoiceProbe: Sendable {
     }
 
     /// 探测单个 OpenAI 兼容或 Fish Audio `/v1/tts` 语音服务端点。
-    static func inspectEndpoint(baseV1: String, key: String?, timeout: TimeInterval) async throws -> EndpointInfo {
+    static func inspectEndpoint(
+        baseV1: String,
+        key: String?,
+        customHeaders: [String: String] = [:],
+        timeout: TimeInterval
+    ) async throws -> EndpointInfo {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = timeout
         config.timeoutIntervalForResource = timeout
@@ -3322,6 +3980,9 @@ nonisolated final class LocalVoiceProbe: Sendable {
             guard let url = URL(string: urlStr) else { return nil }
             var req = URLRequest(url: url, timeoutInterval: timeout)
             if let key, !key.isEmpty { req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
+            for (hk, hv) in customHeaders {
+                req.setValue(hv, forHTTPHeaderField: hk)
+            }
             guard let (data, resp) = try? await session.data(for: req),
                   let code = (resp as? HTTPURLResponse)?.statusCode,
                   (200 ..< 300).contains(code) else { return nil }

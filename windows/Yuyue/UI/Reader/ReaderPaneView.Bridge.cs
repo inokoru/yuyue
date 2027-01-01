@@ -2618,7 +2618,7 @@ public sealed partial class ReaderPaneView
         SetSelectionActionTile(SelectionTranslateBtn, "translate", "翻译", actionFg);
         SetSelectionActionTile(SelectionCopyBtn, "copy", "复制", actionFg);
         SetSelectionActionTile(SelectionLookupBtn, "char-book", "查词典", actionFg);
-        SetSelectionActionTile(SelectionColorBtn, "highlighter", "着色", actionFg);
+        SetSelectionActionTile(SelectionColorBtn, "drop.halffull", "着色", actionFg);
         SetSelectionActionTile(SelectionShareBtn, "share", "分享", actionFg);
         SetSelectionActionTile(SelectionShadowBtn, "waveform", "跟读", actionFg);
 

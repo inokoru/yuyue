@@ -1,6 +1,7 @@
 #if os(macOS)
 import AppKit
 import Foundation
+import Network
 import SwiftUI
 import Testing
 @testable import Yuyue
@@ -398,6 +399,131 @@ struct MacSettingsSearchTests {
         _ = SystemVoice.best(for: "zh")
         let elapsedMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000
         #expect(elapsedMs < 250)
+    }
+
+    @Test func companionModelListRefreshDoesNotStallMainThread() async throws {
+        let prevPage = UserDefaults.standard.string(forKey: "settings.page")
+        let prevLib = UserDefaults.standard.string(forKey: "debugLibrary")
+        let prevNoKeychain = UserDefaults.standard.object(forKey: "debugNoKeychain")
+        let prevAdded = UserDefaults.standard.stringArray(forKey: "companion.added")
+        let prevProvider = UserDefaults.standard.string(forKey: "companion.provider")
+        let prevOllamaUrl = UserDefaults.standard.string(forKey: "companion.url.ollama")
+        let prevOllamaModel = UserDefaults.standard.string(forKey: "companion.model.ollama")
+        let prevOllamaModels = UserDefaults.standard.stringArray(forKey: "companion.models.ollama")
+        let scratch = FileManager.default.temporaryDirectory.appending(path: "yuyue-modellist-repro-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+
+        // Tiny in-process loopback HTTP server returning grouped `/v1/models` matching a gateway like magpie.
+        let sampleModels = [
+            "codex/gpt-5.6-luna", "codex/gpt-6-astra", "codex/gpt-6-luna",
+            "codex/gpt-6-sol", "codex/gpt-6.1-sol", "codex/gpt-6.1-terra",
+            "codex/gpt-6.2-astra", "codex/gpt-6.2-sol", "codex/gpt-6.3-astra",
+            "grok/grok-4.7", "grok/grok-4.7@500k",
+        ]
+        let jsonBody = try JSONSerialization.data(withJSONObject: [
+            "object": "list",
+            "data": sampleModels.map { ["id": $0, "object": "model"] },
+        ])
+        let httpResponse = Data(
+            ("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \(jsonBody.count)\r\nConnection: close\r\n\r\n").utf8
+        ) + jsonBody
+
+        let listener = try NWListener(using: .tcp, on: .any)
+        let queue = DispatchQueue(label: "yuyue.test.modellist.server")
+        final class ResumeOnce: @unchecked Sendable { var done = false }
+        let once = ResumeOnce()
+        let readyPort: UInt16 = try await withCheckedThrowingContinuation { cont in
+            listener.stateUpdateHandler = { state in
+                guard !once.done else { return }
+                switch state {
+                case .ready:
+                    once.done = true
+                    cont.resume(returning: listener.port?.rawValue ?? 0)
+                case .failed(let err):
+                    once.done = true
+                    cont.resume(throwing: err)
+                default:
+                    break
+                }
+            }
+            listener.newConnectionHandler = { conn in
+                conn.start(queue: queue)
+                conn.receive(minimumIncompleteLength: 1, maximumLength: 4096) { _, _, _, _ in
+                    conn.send(content: httpResponse, completion: .contentProcessed { _ in
+                        conn.cancel()
+                    })
+                }
+            }
+            listener.start(queue: queue)
+        }
+        defer {
+            listener.cancel()
+            CompanionFocus.shared.page = nil
+            CompanionFocus.shared.sheet = nil
+            if let prevLib { UserDefaults.standard.set(prevLib, forKey: "debugLibrary") }
+            else { UserDefaults.standard.removeObject(forKey: "debugLibrary") }
+            if let prevNoKeychain { UserDefaults.standard.set(prevNoKeychain, forKey: "debugNoKeychain") }
+            else { UserDefaults.standard.removeObject(forKey: "debugNoKeychain") }
+            if let prevPage { UserDefaults.standard.set(prevPage, forKey: "settings.page") }
+            else { UserDefaults.standard.removeObject(forKey: "settings.page") }
+            if let prevAdded { UserDefaults.standard.set(prevAdded, forKey: "companion.added") }
+            else { UserDefaults.standard.removeObject(forKey: "companion.added") }
+            if let prevProvider { UserDefaults.standard.set(prevProvider, forKey: "companion.provider") }
+            else { UserDefaults.standard.removeObject(forKey: "companion.provider") }
+            if let prevOllamaUrl { UserDefaults.standard.set(prevOllamaUrl, forKey: "companion.url.ollama") }
+            else { UserDefaults.standard.removeObject(forKey: "companion.url.ollama") }
+            if let prevOllamaModel { UserDefaults.standard.set(prevOllamaModel, forKey: "companion.model.ollama") }
+            else { UserDefaults.standard.removeObject(forKey: "companion.model.ollama") }
+            if let prevOllamaModels { UserDefaults.standard.set(prevOllamaModels, forKey: "companion.models.ollama") }
+            else { UserDefaults.standard.removeObject(forKey: "companion.models.ollama") }
+            try? FileManager.default.removeItem(at: scratch)
+        }
+        #expect(readyPort > 0)
+
+        UserDefaults.standard.set(true, forKey: "debugNoKeychain")
+        UserDefaults.standard.set(scratch.path(percentEncoded: false), forKey: "debugLibrary")
+        UserDefaults.standard.set(SettingsPage.companion.rawValue, forKey: "settings.page")
+        UserDefaults.standard.set(["ollama"], forKey: "companion.added")
+        UserDefaults.standard.set("ollama", forKey: "companion.provider")
+        UserDefaults.standard.set("http://127.0.0.1:\(readyPort)/v1", forKey: "companion.url.ollama")
+        UserDefaults.standard.set("codex/gpt-6.2-sol", forKey: "companion.model.ollama")
+        UserDefaults.standard.removeObject(forKey: "companion.models.ollama")
+        CompanionFocus.shared.reload()
+
+        let library = try Library()
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1020, height: 640),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        let hosting = NSHostingView(rootView: MacSettings(library: library).environment(library))
+        hosting.frame = NSRect(x: 0, y: 0, width: 1020, height: 640)
+        window.contentView = hosting
+        window.makeKeyAndOrderFront(nil)
+        defer {
+            window.orderOut(nil)
+            window.contentView = nil
+        }
+
+        try await Task.sleep(for: .milliseconds(100))
+        CompanionFocus.shared.page = .models("ollama")
+        hosting.layoutSubtreeIfNeeded()
+
+        var maxTickMs: Double = 0
+        for i in 0..<24 {
+            let t0 = CFAbsoluteTimeGetCurrent()
+            try await Task.sleep(for: .milliseconds(40))
+            if i == 8 {
+                window.layoutIfNeeded()
+                hosting.layoutSubtreeIfNeeded()
+            }
+            let dt = (CFAbsoluteTimeGetCurrent() - t0) * 1000
+            maxTickMs = max(maxTickMs, dt)
+        }
+        #expect(ModelNames.cached("ollama").count == sampleModels.count)
+        #expect(maxTickMs < 400)
     }
 }
 #endif

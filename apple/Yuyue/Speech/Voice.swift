@@ -452,15 +452,28 @@ final class PreviewState {
     }
 }
 
-/// Plays one rendered sentence, for 试听 with a cloud voice.
-@MainActor private final class Previewer {
+/// Plays one rendered sentence, for 试听 with a cloud or offline voice.
+@MainActor final class Previewer {
     static let shared = Previewer()
     private let engine = AVAudioEngine()
     private let node = AVAudioPlayerNode()
+    private let speed = AVAudioUnitTimePitch()
 
     init() {
         engine.attach(node)
-        engine.connect(node, to: engine.mainMixerNode, format: Speech.format)
+        engine.attach(speed)
+        engine.connect(node, to: speed, format: Speech.format)
+        engine.connect(speed, to: engine.mainMixerNode, format: Speech.format)
+    }
+
+    static var savedRate: Float {
+        let raw = UserDefaults.standard.double(forKey: "player.rate")
+        let effective = raw > 0 ? raw : 1.0
+        return Float(min(3.0, max(0.5, effective)))
+    }
+
+    func setRate(_ rate: Float) {
+        speed.rate = min(3.0, max(0.5, rate))
     }
 
     func play(_ speech: Speech, id: String, onFinished: (@MainActor () -> Void)? = nil) {
@@ -468,13 +481,17 @@ final class PreviewState {
         Voices.activatePreviewSession()
         #endif
         node.stop()
+        let activeRate = Self.savedRate
+        speed.rate = activeRate
         if !engine.isRunning {
             do {
                 try engine.start()
             } catch {
                 engine.stop()
                 engine.reset()
-                engine.connect(node, to: engine.mainMixerNode, format: Speech.format)
+                engine.connect(node, to: speed, format: Speech.format)
+                engine.connect(speed, to: engine.mainMixerNode, format: Speech.format)
+                speed.rate = activeRate
                 try? engine.start()
             }
         }
@@ -488,7 +505,7 @@ final class PreviewState {
             }
         }
         node.play()
-        PreviewState.shared.sounding(id, seconds: speech.seconds)
+        PreviewState.shared.sounding(id, seconds: speech.seconds / Double(activeRate))
     }
 
     func stop() {

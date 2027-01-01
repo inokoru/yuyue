@@ -831,7 +831,7 @@ struct PhoneReading: View {
                 NavigationLink { ColorRulesView(core: library.core, bookID: nil, bookTitle: nil) } label: {
                     YYRow(
                         String(localized: "着色规则"),
-                        icon: "paintbrush",
+                        icon: "drop.halffull",
                         value: colorRuleCount > 0 ? String(localized: "\(colorRuleCount) 条生效") : String(localized: "引号 · 词句"),
                         chevron: true
                     )

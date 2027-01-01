@@ -641,6 +641,9 @@ private struct PhoneCloudKey: View {
                         if connect.busy { ProgressView().controlSize(.mini) }
                     } action: { attemptLocal(now: true) }
                 }
+                if !CloudVoice.isFishTtsEndpoint(url) {
+                    LocalAdvancedParamsSection(provider: provider, mode: .local, draftURL: url, draftKey: key) {}
+                }
             } else {
                 if let shared = provider.companionSharedKey {
                     PanelCard {
@@ -846,11 +849,28 @@ private struct PhoneCloudConnected: View {
                     changed()
                 }
             } else if provider.isLocal {
+                VoicePreferencesSection(provider: provider, reloadTick: fishTick) {
+                    fishTick &+= 1
+                    changed()
+                }
                 LocalCustomVoicesSection(provider: provider) {
                     fishTick &+= 1
                     changed()
                 }
-                LocalAdvancedParamsSection(provider: provider) {
+                LocalAdvancedParamsSection(provider: provider, mode: .local) {
+                    fishTick &+= 1
+                    changed()
+                }
+            } else if provider.supportsCloudCustomAndAdvanced {
+                VoicePreferencesSection(provider: provider, reloadTick: fishTick) {
+                    fishTick &+= 1
+                    changed()
+                }
+                LocalCustomVoicesSection(provider: provider) {
+                    fishTick &+= 1
+                    changed()
+                }
+                LocalAdvancedParamsSection(provider: provider, mode: .cloud) {
                     fishTick &+= 1
                     changed()
                 }

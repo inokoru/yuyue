@@ -1056,7 +1056,7 @@ struct PhoneReaderMoreSheet: View {
                     openRules()
                 }
                 footerToolCard(
-                    icon: "paintbrush",
+                    icon: "drop.halffull",
                     title: String(localized: "着色规则"),
                     subtitle: activeColorRuleCount > 0 ? String(localized: "\(activeColorRuleCount) 条生效") : String(localized: "引号 · 词句"),
                     accent: false

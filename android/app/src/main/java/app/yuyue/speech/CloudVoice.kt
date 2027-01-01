@@ -263,6 +263,40 @@ class CloudVoice(
         val instructionsName: String get() = "tts.$key.instructions"
         val extraBodyName: String get() = "tts.$key.extraBody"
         val customHeadersName: String get() = "tts.$key.customHeaders"
+        val modelOverrideName: String get() = "tts.$key.modelOverride"
+
+        /** Tier 2 paid cloud providers that support custom voice IDs and advanced request parameters. */
+        val supportsCloudCustomAndAdvanced: Boolean
+            get() = when (this) {
+                OpenAI, MiniMax, DashScope, Volcengine, SiliconFlow, ElevenLabs, Gemini, Moss, Xiaomi -> true
+                else -> false
+            }
+
+        /** Paid cloud providers whose API supports natural-language speaking instructions. */
+        val supportsCloudInstructions: Boolean
+            get() = when (this) {
+                OpenAI, Moss, DashScope, Gemini, Xiaomi, Volcengine -> true
+                else -> false
+            }
+
+        /** Preset model options for Tier 2 paid cloud providers (first entry matches the default model). */
+        val modelPresets: List<String>
+            get() = when (this) {
+                OpenAI -> listOf("gpt-4o-mini-tts", "tts-1-hd", "tts-1")
+                MiniMax -> listOf("speech-2.8-hd", "speech-2.8-turbo", "speech-02-hd", "speech-02-turbo")
+                DashScope -> listOf("qwen3-tts-flash", "cosyvoice-v2", "cosyvoice-v1")
+                Volcengine -> listOf("seed-tts-2.0", "seed-tts-1.0")
+                SiliconFlow -> listOf("FunAudioLLM/CosyVoice2-0.5B", "fishaudio/fish-speech-1.5")
+                ElevenLabs -> listOf("eleven_flash_v2_5", "eleven_v3", "eleven_multilingual_v2")
+                Gemini -> listOf("gemini-3.8-flash-tts", "gemini-2.5-flash-preview-tts", "gemini-2.5-pro-preview-tts")
+                Moss -> listOf("moss-tts-2.0-pro", "moss-tts-2.0-flash")
+                Xiaomi -> listOf("mimo-v2.5-tts")
+                else -> emptyList()
+            }
+
+        /** Effective default model name for display hints in settings. */
+        val defaultCloudModel: String
+            get() = defaultModel.ifEmpty { modelPresets.firstOrNull().orEmpty() }
 
         val urlHint: String
             get() = when (this) {
@@ -403,6 +437,17 @@ class CloudVoice(
         }
     }
 
+    /** Synthesizes (or loads from persistent `cloud-voices` cache) raw encoded audio bytes + extension
+     *  for lossless chapter MP3/WAV stitching without decode-reencode loss. */
+    internal suspend fun renderAudioBytes(text: String, language: String): Pair<ByteArray, String> = withContext(Dispatchers.IO) {
+        readCachedBytes(text, language)?.let { return@withContext it }
+        if (provider.isPaidCloud) app.yuyue.companion.CompanionUsage.checkTtsBudget(text.length)
+        val (data, ext) = fetch(text, language, null, null)
+        if (provider.isPaidCloud) app.yuyue.companion.CompanionUsage.recordTts(text.length, cached = false)
+        writeCached(data, text, ext, language)
+        data to ext
+    }
+
     suspend fun prefetch(texts: List<String>, language: String) = coroutineScope {
         val missing = texts.filter { t -> t.any { it.isLetterOrDigit() } && !hasCached(t, language) }
         for (pair in missing.chunked(2)) {
@@ -427,6 +472,10 @@ class CloudVoice(
         provider == Provider.Fish -> resolveFishTtsModel(provider)
         provider.isLocal && isFishTtsEndpoint(provider.savedURL) -> resolveFishTtsModel(provider)
         provider.isLocal -> localCacheTag(provider, language)
+        provider.supportsCloudCustomAndAdvanced -> {
+            val params = localAdvancedParams(provider)
+            if (params.isDefault) "" else params.cacheSignature(params.modelOverride.trim(), language)
+        }
         else -> ""
     }
 
@@ -441,6 +490,17 @@ class CloudVoice(
 
     private fun hasCached(text: String, language: String = ""): Boolean =
         cacheCandidates(persistentCacheDir, provider.key, hashKey(text, language)).any { (file, _) -> file.exists() }
+
+    private fun readCachedBytes(text: String, language: String = ""): Pair<ByteArray, String>? {
+        for ((file, ext) in cacheCandidates(persistentCacheDir, provider.key, hashKey(text, language))) {
+            if (file.exists() && file.length() > 0) {
+                val bytes = runCatching { file.readBytes() }.getOrNull()?.takeIf { it.isNotEmpty() } ?: continue
+                runCatching { file.setLastModified(System.currentTimeMillis()) }
+                return bytes to sniffExt(bytes, ext)
+            }
+        }
+        return null
+    }
 
     private fun readCached(text: String, language: String = ""): Speech? {
         for ((file, ext) in cacheCandidates(persistentCacheDir, provider.key, hashKey(text, language))) {
@@ -473,16 +533,37 @@ class CloudVoice(
         val instructions: String = "",
         val extraBody: String = "",
         val customHeaders: String = "",
+        val modelOverride: String = "",
     ) {
+        val isDefault: Boolean
+            get() = modelOverride.isBlank() &&
+                (responseFormat.isBlank() || responseFormat == "auto") &&
+                (languageMode.isBlank() || languageMode == "off") &&
+                languageCustom.isBlank() &&
+                instructions.isBlank() &&
+                extraBody.isBlank() &&
+                customHeaders.isBlank()
+
         fun cacheFingerprint(model: String, effectiveLanguage: String): String {
             val langKey = when (languageMode) {
                 "auto" -> "auto:$effectiveLanguage"
                 "custom" -> "custom:${languageCustom.trim()}"
                 else -> "off"
             }
-            val raw = listOf(model, responseFormat, langKey, instructions.trim(), extraBody.trim(), customHeaders.trim()).joinToString("\u001F")
+            val raw = listOf(
+                model,
+                modelOverride.trim(),
+                responseFormat,
+                langKey,
+                instructions.trim(),
+                extraBody.trim(),
+                customHeaders.trim(),
+            ).joinToString("\u001F")
             return MessageDigest.getInstance("SHA-256").digest(raw.toByteArray()).take(8).joinToString("") { "%02x".format(it) }
         }
+
+        fun cacheSignature(model: String = "", effectiveLanguage: String = ""): String =
+            cacheFingerprint(model, effectiveLanguage)
     }
 
     data class BuiltLocalSpeechRequest(
@@ -492,7 +573,52 @@ class CloudVoice(
         val expectedExt: String,
     )
 
-    private suspend fun fetch(text: String, language: String, parts: List<uniffi.yuyue_core.SpokenPart>? = null, acting: Acting? = null): Pair<ByteArray, String> {
+    data class BuiltCloudSpeechRequest(
+        val model: String,
+        val bodyMap: Map<String, Any?>,
+        val bodyJson: String,
+    )
+
+    enum class ExtraParamValueType {
+        AUTO,
+        STRING,
+        NUMBER,
+        BOOLEAN,
+    }
+
+    data class ExtraParamRow(
+        val key: String = "",
+        val value: String = "",
+        val valueType: ExtraParamValueType = ExtraParamValueType.AUTO,
+    )
+
+    data class HeaderRow(
+        val key: String = "",
+        val value: String = "",
+    )
+
+    data class ParsedCurlImport(
+        val modelOverride: String? = null,
+        val instructions: String? = null,
+        val responseFormat: String? = null,
+        val headers: List<HeaderRow> = emptyList(),
+        val extraRows: List<ExtraParamRow> = emptyList(),
+    )
+
+    data class DraftPreviewResult(
+        val speech: Speech,
+        val format: String,
+        val elapsedMs: Long,
+    )
+
+    private suspend fun fetch(
+        text: String,
+        language: String,
+        parts: List<uniffi.yuyue_core.SpokenPart>? = null,
+        acting: Acting? = null,
+        paramsOverride: LocalTtsAdvancedParams? = null,
+    ): Pair<ByteArray, String> {
+        val activeParams = paramsOverride ?: localAdvancedParams(provider)
         return when (provider) {
             Provider.Edge -> fetchEdge(voiceID, text, language)
             Provider.Free -> fetchFreeOnline(voiceID, text, language)
@@ -500,40 +626,36 @@ class CloudVoice(
             Provider.Volcengine -> {
                 val rawKey = provider.apiKey?.trim().orEmpty()
                 if (rawKey.isEmpty()) throw Failure(t("尚未填写 %@ 的密钥", provider.title))
+                val params = activeParams
+                val mergedInstruction = mergeInstructions(params.instructions, acting?.instruction)
+                val effectiveActing = when {
+                    mergedInstruction != null && acting != null -> acting.copy(instruction = mergedInstruction)
+                    mergedInstruction != null -> Acting(instruction = mergedInstruction, head = "", tail = "", style = null, degree = 1.0)
+                    else -> acting
+                }
+                val effectiveResource = params.modelOverride.trim().ifEmpty { provider.savedModel }
                 val pair = runCatching { volcengineCredentials() }.getOrNull()
                 val v3 = tryFetchVolcengineV3(
                     rawKey = rawKey,
                     credentials = pair,
                     voiceID = voiceID,
                     text = text,
-                    acting = acting,
-                    resourceOverride = provider.savedModel,
+                    acting = effectiveActing,
+                    resourceOverride = effectiveResource,
+                    extraBodyJson = params.extraBody,
                 )
                 if (v3 != null) return v3
 
                 val (appId, token) = pair ?: throw Failure(t("请先填写火山引擎 AppID"))
-                val audioObj = JSONObject().put("voice_type", voiceID).put("encoding", "mp3").put("speed_ratio", 1.0)
-                acting?.emotion?.takeIf { it.isNotEmpty() }?.let {
-                    audioObj.put("emotion", it).put("enable_emotion", true)
-                }
-                val reqObj = JSONObject()
-                    .put("reqid", java.util.UUID.randomUUID().toString())
-                    .put("text", text)
-                    .put("text_type", "plain")
-                    .put("operation", "query")
-                acting?.instruction?.takeIf { it.isNotEmpty() }?.let { inst ->
-                    val extra = JSONObject().put("instruction", inst)
-                    acting.prevContext?.takeIf { it.isNotEmpty() }?.let { prev ->
-                        extra.put("context_texts", JSONArray().put(prev))
-                    }
-                    reqObj.put("extra_param", extra.toString())
-                }
-                val payload = JSONObject()
-                    .put("app", JSONObject().put("appid", appId).put("token", token).put("cluster", "volcano_tts"))
-                    .put("user", JSONObject().put("uid", "yuyue-reader"))
-                    .put("audio", audioObj)
-                    .put("request", reqObj)
-                val resp = postJSON(provider, "https://openspeech.bytedance.com/api/v1/tts", payload.toString().toByteArray(), "Authorization" to "Bearer;$token")
+                val built = buildVolcengineV1Request(
+                    appId = appId,
+                    token = token,
+                    voiceID = voiceID,
+                    text = text,
+                    acting = effectiveActing,
+                    params = params,
+                )
+                val resp = postJSON(provider, "https://openspeech.bytedance.com/api/v1/tts", built.bodyJson.toByteArray(Charsets.UTF_8), "Authorization" to "Bearer;$token")
                 val json = JSONObject(String(resp))
                 val code = json.optInt("code", 3000)
                 if (code != 3000) {
@@ -562,17 +684,15 @@ class CloudVoice(
 
             Provider.Xiaomi -> {
                 val key = provider.apiKey ?: throw Failure(t("尚未填写 %@ 的密钥", provider.title))
-                val msgs = JSONArray()
-                acting?.instruction?.takeIf { it.isNotEmpty() }?.let { inst ->
-                    val prompt = acting.prevContext?.takeIf { it.isNotEmpty() }?.let { "$inst（上文：$it）" } ?: inst
-                    msgs.put(JSONObject().put("role", "user").put("content", prompt))
-                }
-                msgs.put(JSONObject().put("role", "assistant").put("content", text))
-                val payload = JSONObject()
-                    .put("model", "mimo-v2.5-tts")
-                    .put("messages", msgs)
-                    .put("audio", JSONObject().put("format", "mp3").put("voice", voiceID))
-                val resp = postJSON(provider, "https://api.xiaomimimo.com/v1/chat/completions", payload.toString().toByteArray(), "Authorization" to "Bearer $key")
+                val built = buildCloudSpeechRequest(
+                    provider = Provider.Xiaomi,
+                    defaultModel = "mimo-v2.5-tts",
+                    voiceID = voiceID,
+                    text = text,
+                    acting = acting,
+                    params = activeParams,
+                )
+                val resp = postJSON(provider, "https://api.xiaomimimo.com/v1/chat/completions", built.bodyJson.toByteArray(Charsets.UTF_8), "Authorization" to "Bearer $key")
                 val b64 = JSONObject(String(resp))
                     .optJSONArray("choices")?.optJSONObject(0)
                     ?.optJSONObject("message")?.optJSONObject("audio")?.optString("data").orEmpty()
@@ -583,42 +703,33 @@ class CloudVoice(
 
             Provider.Moss -> {
                 val key = provider.apiKey ?: throw Failure(t("尚未填写 %@ 的密钥", provider.title))
-                val modelName = provider.savedModel.ifEmpty { provider.defaultModel }
-                val payload = JSONObject()
-                    .put("model", modelName)
-                    .put("voice", voiceID)
-                    .put("input", text)
-                    .put("response_format", "mp3")
-                acting?.instruction?.takeIf { it.isNotEmpty() }?.let { payload.put("instructions", it) }
-                val audio = postJSON(provider, "https://studio.mosi.cn/api/v1/audio/speech", payload.toString().toByteArray(), "Authorization" to "Bearer $key")
+                val built = buildCloudSpeechRequest(
+                    provider = Provider.Moss,
+                    defaultModel = provider.savedModel.ifEmpty { provider.defaultModel },
+                    voiceID = voiceID,
+                    text = text,
+                    acting = acting,
+                    params = activeParams,
+                )
+                val audio = postJSON(provider, "https://studio.mosi.cn/api/v1/audio/speech", built.bodyJson.toByteArray(Charsets.UTF_8), "Authorization" to "Bearer $key")
                 audio to sniffExt(audio, "mp3")
             }
 
             Provider.Gemini -> {
                 val key = provider.apiKey ?: throw Failure(t("尚未填写 %@ 的密钥", provider.title))
-                val modelName = provider.savedModel.ifEmpty { provider.defaultModel }
-                val encodedModel = URLEncoder.encode(modelName, "UTF-8")
-                val promptText = acting?.instruction?.takeIf { it.isNotEmpty() }
-                    ?.let { "Read aloud verbatim with this performance direction ($it):\n$text" }
-                    ?: text
-                val payload = JSONObject()
-                    .put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", promptText)))))
-                    .put(
-                        "generationConfig",
-                        JSONObject()
-                            .put("responseModalities", JSONArray().put("AUDIO"))
-                            .put(
-                                "speechConfig",
-                                JSONObject().put(
-                                    "voiceConfig",
-                                    JSONObject().put("prebuiltVoiceConfig", JSONObject().put("voiceName", voiceID)),
-                                ),
-                            ),
-                    )
+                val built = buildCloudSpeechRequest(
+                    provider = Provider.Gemini,
+                    defaultModel = provider.savedModel.ifEmpty { provider.defaultModel },
+                    voiceID = voiceID,
+                    text = text,
+                    acting = acting,
+                    params = activeParams,
+                )
+                val encodedModel = URLEncoder.encode(built.model, "UTF-8")
                 val resp = postJSON(
                     provider,
                     "https://generativelanguage.googleapis.com/v1beta/models/$encodedModel:generateContent",
-                    payload.toString().toByteArray(),
+                    built.bodyJson.toByteArray(Charsets.UTF_8),
                     "x-goog-api-key" to key,
                     readTimeoutMs = 40_000,
                 )
@@ -628,23 +739,29 @@ class CloudVoice(
             Provider.SiliconFlow -> {
                 val key = provider.apiKey ?: throw Failure(t("尚未填写 %@ 的密钥", provider.title))
                 val (modelName, actualVoice) = splitSiliconFlowVoice(voiceID)
-                val payload = JSONObject()
-                    .put("model", modelName)
-                    .put("voice", actualVoice)
-                    .put("input", text)
-                    .put("response_format", "mp3")
-                val audio = postJSON(provider, "https://api.siliconflow.cn/v1/audio/speech", payload.toString().toByteArray(), "Authorization" to "Bearer $key")
+                val built = buildCloudSpeechRequest(
+                    provider = Provider.SiliconFlow,
+                    defaultModel = modelName,
+                    voiceID = actualVoice,
+                    text = text,
+                    acting = acting,
+                    params = activeParams,
+                )
+                val audio = postJSON(provider, "https://api.siliconflow.cn/v1/audio/speech", built.bodyJson.toByteArray(Charsets.UTF_8), "Authorization" to "Bearer $key")
                 audio to sniffExt(audio, "mp3")
             }
 
             Provider.DashScope -> {
                 val key = provider.apiKey ?: throw Failure(t("尚未填写 %@ 的密钥", provider.title))
-                val inputObj = JSONObject().put("text", text).put("voice", voiceID)
-                acting?.instruction?.takeIf { it.isNotEmpty() }?.let { inputObj.put("instructions", it) }
-                val payload = JSONObject()
-                    .put("model", "qwen3-tts-flash")
-                    .put("input", inputObj)
-                val resp = postJSON(provider, "https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation", payload.toString().toByteArray(), "Authorization" to "Bearer $key")
+                val built = buildCloudSpeechRequest(
+                    provider = Provider.DashScope,
+                    defaultModel = "qwen3-tts-flash",
+                    voiceID = voiceID,
+                    text = text,
+                    acting = acting,
+                    params = activeParams,
+                )
+                val resp = postJSON(provider, "https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation", built.bodyJson.toByteArray(Charsets.UTF_8), "Authorization" to "Bearer $key")
                 val audioObj = JSONObject(String(resp)).optJSONObject("output")?.optJSONObject("audio") ?: throw Failure(t("无法解析音频数据"))
                 val b64 = audioObj.optString("data")
                 if (b64.isNotEmpty()) {
@@ -659,16 +776,15 @@ class CloudVoice(
 
             Provider.MiniMax -> {
                 val key = provider.apiKey ?: throw Failure(t("尚未填写 %@ 的密钥", provider.title))
-                val voiceSetting = JSONObject().put("voice_id", voiceID).put("speed", 1.0).put("vol", 1.0).put("pitch", 0)
-                acting?.emotion?.takeIf { it.isNotEmpty() }?.let { voiceSetting.put("emotion", it) }
-                val payload = JSONObject()
-                    .put("model", "speech-2.8-hd")
-                    .put("text", text)
-                    .put("stream", false)
-                    .put("voice_setting", voiceSetting)
-                    .put("audio_setting", JSONObject().put("sample_rate", 24000).put("bitrate", 64000).put("format", "mp3").put("channel", 1))
-                    .put("output_format", "hex")
-                val resp = postJSON(provider, "https://api.minimaxi.com/v1/t2a_v2", payload.toString().toByteArray(), "Authorization" to "Bearer $key")
+                val built = buildCloudSpeechRequest(
+                    provider = Provider.MiniMax,
+                    defaultModel = "speech-2.8-hd",
+                    voiceID = voiceID,
+                    text = text,
+                    acting = acting,
+                    params = activeParams,
+                )
+                val resp = postJSON(provider, "https://api.minimaxi.com/v1/t2a_v2", built.bodyJson.toByteArray(Charsets.UTF_8), "Authorization" to "Bearer $key")
                 val json = JSONObject(String(resp))
                 val baseResp = json.optJSONObject("base_resp")
                 val status = baseResp?.optInt("status_code", 0) ?: 0
@@ -689,9 +805,15 @@ class CloudVoice(
 
             Provider.OpenAI -> {
                 val key = provider.apiKey ?: throw Failure(t("尚未填写 %@ 的密钥", provider.title))
-                val o = JSONObject().put("model", "gpt-4o-mini-tts").put("voice", voiceID).put("input", text).put("response_format", "mp3")
-                acting?.instruction?.takeIf { it.isNotEmpty() }?.let { o.put("instructions", it) }
-                val audio = postJSON(provider, "https://api.openai.com/v1/audio/speech", o.toString().toByteArray(), "Authorization" to "Bearer $key")
+                val built = buildCloudSpeechRequest(
+                    provider = Provider.OpenAI,
+                    defaultModel = "gpt-4o-mini-tts",
+                    voiceID = voiceID,
+                    text = text,
+                    acting = acting,
+                    params = activeParams,
+                )
+                val audio = postJSON(provider, "https://api.openai.com/v1/audio/speech", built.bodyJson.toByteArray(Charsets.UTF_8), "Authorization" to "Bearer $key")
                 audio to sniffExt(audio, "mp3")
             }
 
@@ -723,12 +845,16 @@ class CloudVoice(
 
             Provider.ElevenLabs -> {
                 val key = provider.apiKey ?: throw Failure(t("尚未填写 %@ 的密钥", provider.title))
-                val payload = if (acting != null && (acting.head.isNotEmpty() || acting.tail.isNotEmpty())) {
-                    JSONObject().put("text", acting.head + text + acting.tail).put("model_id", "eleven_v3")
-                } else {
-                    JSONObject().put("text", text).put("model_id", "eleven_flash_v2_5")
-                }
-                val audio = postJSON(provider, "https://api.elevenlabs.io/v1/text-to-speech/$voiceID?output_format=mp3_24000_48", payload.toString().toByteArray(), "xi-api-key" to key)
+                val defaultModel = if (acting != null && (acting.head.isNotEmpty() || acting.tail.isNotEmpty())) "eleven_v3" else "eleven_flash_v2_5"
+                val built = buildCloudSpeechRequest(
+                    provider = Provider.ElevenLabs,
+                    defaultModel = defaultModel,
+                    voiceID = voiceID,
+                    text = text,
+                    acting = acting,
+                    params = activeParams,
+                )
+                val audio = postJSON(provider, "https://api.elevenlabs.io/v1/text-to-speech/$voiceID?output_format=mp3_24000_48", built.bodyJson.toByteArray(Charsets.UTF_8), "xi-api-key" to key)
                 audio to "mp3"
             }
 
@@ -751,7 +877,7 @@ class CloudVoice(
                         acting = acting,
                     )
                 }
-                val params = localAdvancedParams(provider)
+                val params = activeParams
                 val built = buildLocalSpeechRequest(
                     model = provider.savedModel,
                     voiceID = voiceID,
@@ -822,21 +948,16 @@ class CloudVoice(
         text: String,
         acting: Acting?,
         resourceOverride: String,
+        extraBodyJson: String = "",
     ): Pair<ByteArray, String>? {
         val resourceId = resourceOverride.trim().ifEmpty { "seed-tts-2.0" }
-        val audioParams = JSONObject().put("format", "mp3").put("sample_rate", 24000)
-        acting?.emotion?.takeIf { it.isNotEmpty() }?.let { audioParams.put("emotion", it) }
-        val additions = JSONObject().put("disable_markdown_filter", true)
-        acting?.prevContext?.takeIf { it.isNotEmpty() }?.let { additions.put("context_texts", JSONArray().put(it)) }
-        acting?.instruction?.takeIf { it.isNotEmpty() }?.let { additions.put("instruction", it) }
-        val reqParams = JSONObject()
-            .put("text", text)
-            .put("speaker", voiceID)
-            .put("audio_params", audioParams)
-            .put("additions", additions.toString())
-        val payload = JSONObject()
-            .put("user", JSONObject().put("uid", "yuyue-reader"))
-            .put("req_params", reqParams)
+        val built = buildVolcengineV3Request(
+            voiceID = voiceID,
+            text = text,
+            acting = acting,
+            resourceOverride = resourceId,
+            extraBodyJson = extraBodyJson,
+        )
 
         val conn = (URL("https://openspeech.bytedance.com/api/v3/tts/unidirectional").openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
@@ -854,7 +975,7 @@ class CloudVoice(
             }
         }
         return try {
-            conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            conn.outputStream.use { it.write(built.bodyJson.toByteArray(Charsets.UTF_8)) }
             val httpCode = conn.responseCode
             if (httpCode == 401 || httpCode == 403) {
                 if (credentials == null) throw Failure(t("%@ 的密钥无效，请核对后重试", Provider.Volcengine.title))
@@ -1411,13 +1532,13 @@ class CloudVoice(
             if (cleanId.isEmpty()) return
             val displayName = name.trim().ifEmpty { cleanId }
             val cleanLang = lang.trim()
-            val existing = readStoredRows(p.customVoicesName).filterNot { it.firstOrNull() == cleanId }
+            val existing = readStoredRows(p.customVoicesName).filterNot { it.firstOrNull()?.equals(cleanId, ignoreCase = true) == true }
             val updated = listOf(listOf(cleanId, displayName, cleanLang, "", "")) + existing
             Prefs.set(p.customVoicesName, encodeRows(updated))
         }
 
         fun removeCustomLocalVoice(p: Provider, id: String) {
-            val remaining = readStoredRows(p.customVoicesName).filterNot { it.firstOrNull() == id }
+            val remaining = readStoredRows(p.customVoicesName).filterNot { it.firstOrNull()?.equals(id, ignoreCase = true) == true }
             if (remaining.isEmpty()) Prefs.set(p.customVoicesName, null)
             else Prefs.set(p.customVoicesName, encodeRows(remaining))
         }
@@ -1431,6 +1552,7 @@ class CloudVoice(
                 instructions = Prefs.string(p.instructionsName, ""),
                 extraBody = Prefs.string(p.extraBodyName, ""),
                 customHeaders = Prefs.string(p.customHeadersName, ""),
+                modelOverride = Prefs.string(p.modelOverrideName, ""),
             )
 
         fun saveLocalAdvancedParams(p: Provider, params: LocalTtsAdvancedParams) {
@@ -1440,6 +1562,7 @@ class CloudVoice(
             Prefs.set(p.instructionsName, params.instructions.trim().ifEmpty { null })
             Prefs.set(p.extraBodyName, params.extraBody.trim().ifEmpty { null })
             Prefs.set(p.customHeadersName, params.customHeaders.trim().ifEmpty { null })
+            Prefs.set(p.modelOverrideName, params.modelOverride.trim().ifEmpty { null })
         }
 
         fun clearLocalAdvancedParams(p: Provider) {
@@ -1449,13 +1572,14 @@ class CloudVoice(
             Prefs.set(p.instructionsName, null)
             Prefs.set(p.extraBodyName, null)
             Prefs.set(p.customHeadersName, null)
+            Prefs.set(p.modelOverrideName, null)
         }
 
-        /** Validates an optional JSON object string; returns null when empty, parsed key-value map when valid,
-         *  or failure when malformed / non-object (e.g. array, number, string, trailing junk). Pure Kotlin so JVM tests and Android behave identically. */
-        fun parseOptionalJsonObject(raw: String): Result<Map<String, Any?>?> {
+        private val STRICT_JSON_NUMBER = Regex("""-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?""")
+
+        private fun parseJsonValueStrict(raw: String): Result<Any?> {
             val src = raw.trim()
-            if (src.isEmpty()) return Result.success(null)
+            if (src.isEmpty()) return Result.failure(IllegalArgumentException("Empty JSON"))
             return runCatching {
                 var i = 0
                 fun skipWs() { while (i < src.length && src[i].isWhitespace()) i++ }
@@ -1547,7 +1671,7 @@ class CloudVoice(
                             val start = i
                             while (i < src.length && src[i] !in ",]} \t\r\n") i++
                             val tok = src.substring(start, i)
-                            require(tok.matches(Regex("""-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?"""))) { "Invalid number: $tok" }
+                            require(STRICT_JSON_NUMBER.matches(tok)) { "Invalid number: $tok" }
                             if ('.' in tok || 'e' in tok || 'E' in tok) tok.toDouble() else tok.toLong()
                         }
                     }
@@ -1555,6 +1679,16 @@ class CloudVoice(
                 val parsed = parseVal()
                 skipWs()
                 require(i == src.length) { "Trailing tokens" }
+                parsed
+            }
+        }
+
+        /** Validates an optional JSON object string; returns null when empty, parsed key-value map when valid,
+         *  or failure when malformed / non-object (e.g. array, number, string, trailing junk). Pure Kotlin so JVM tests and Android behave identically. */
+        fun parseOptionalJsonObject(raw: String): Result<Map<String, Any?>?> {
+            val src = raw.trim()
+            if (src.isEmpty()) return Result.success(null)
+            return parseJsonValueStrict(src).mapCatching { parsed ->
                 @Suppress("UNCHECKED_CAST")
                 (parsed as? Map<String, Any?>) ?: throw IllegalArgumentException("Expected JSON object")
             }
@@ -1587,9 +1721,371 @@ class CloudVoice(
             else -> encodeJsonValue(v.toString())
         }
 
+        private fun encodeJsonPretty(v: Any?, indent: Int = 0): String {
+            val pad = "  ".repeat(indent)
+            val childPad = "  ".repeat(indent + 1)
+            return when (v) {
+                is Map<*, *> -> {
+                    if (v.isEmpty()) "{}"
+                    else v.entries.joinToString(",\n", "{\n", "\n$pad}") { (k, value) ->
+                        "$childPad${encodeJsonValue(k.toString())}: ${encodeJsonPretty(value, indent + 1)}"
+                    }
+                }
+                is List<*> -> {
+                    if (v.isEmpty()) "[]"
+                    else v.joinToString(",\n", "[\n", "\n$pad]") { item ->
+                        "$childPad${encodeJsonPretty(item, indent + 1)}"
+                    }
+                }
+                else -> encodeJsonValue(v)
+            }
+        }
+
+        /** Lowercase core request keys managed by Yuyue and ignored when merging extra request parameters. */
+        fun protectedExtraKeys(provider: Provider): Set<String> = when (provider) {
+            Provider.OpenAI, Provider.Moss, Provider.SiliconFlow -> setOf("input", "voice")
+            Provider.DashScope -> setOf("input")
+            Provider.MiniMax -> setOf("text", "stream", "output_format")
+            Provider.ElevenLabs -> setOf("text")
+            Provider.Gemini -> setOf("contents")
+            Provider.Xiaomi -> setOf("messages", "audio")
+            Provider.Volcengine -> setOf("text", "app", "user")
+            Provider.VoiceStudio, Provider.Voicebox, Provider.MlxAudio, Provider.Speaches, Provider.Local -> setOf("input")
+            else -> emptySet()
+        }
+
+        /** Infers a Chinese type label ("文本" / "数字" / "布尔" / "JSON") and JSON-compatible value from raw input. */
+        fun inferExtraParamValue(raw: String, type: ExtraParamValueType = ExtraParamValueType.AUTO): Pair<String, Any> {
+            val trimmed = raw.trim()
+            fun parseNumber(): Number? {
+                if (!STRICT_JSON_NUMBER.matches(trimmed)) return null
+                return if ('.' in trimmed || 'e' in trimmed || 'E' in trimmed) {
+                    trimmed.toDoubleOrNull()?.takeIf { it.isFinite() }
+                } else {
+                    trimmed.toLongOrNull() ?: trimmed.toDoubleOrNull()?.takeIf { it.isFinite() }
+                }
+            }
+            fun parseBoolean(): Boolean? = when {
+                trimmed.equals("true", ignoreCase = true) -> true
+                trimmed.equals("false", ignoreCase = true) -> false
+                else -> null
+            }
+            return when (type) {
+                ExtraParamValueType.STRING -> "文本" to raw
+                ExtraParamValueType.NUMBER -> parseNumber()?.let { "数字" to it } ?: ("文本" to raw)
+                ExtraParamValueType.BOOLEAN -> parseBoolean()?.let { "布尔" to it } ?: ("文本" to raw)
+                ExtraParamValueType.AUTO -> {
+                    parseBoolean()?.let { return "布尔" to it }
+                    parseNumber()?.let { return "数字" to it }
+                    if ((trimmed.startsWith("{") && trimmed.endsWith("}")) ||
+                        (trimmed.startsWith("[") && trimmed.endsWith("]"))
+                    ) {
+                        val parsed = parseJsonValueStrict(trimmed).getOrNull()
+                        if (parsed is Map<*, *> || parsed is List<*>) return "JSON" to parsed
+                    }
+                    "文本" to raw
+                }
+            }
+        }
+
+        private fun toExtraParamRow(key: String, value: Any?): ExtraParamRow = when (value) {
+            is Boolean -> ExtraParamRow(key, if (value) "true" else "false", ExtraParamValueType.BOOLEAN)
+            is Number -> ExtraParamRow(key, value.toString(), ExtraParamValueType.NUMBER)
+            is String -> {
+                val inferred = inferExtraParamValue(value, ExtraParamValueType.AUTO).first
+                val type = if (inferred == "文本") ExtraParamValueType.AUTO else ExtraParamValueType.STRING
+                ExtraParamRow(key, value, type)
+            }
+            is Map<*, *>, is List<*> -> ExtraParamRow(key, encodeJsonValue(value), ExtraParamValueType.AUTO)
+            null -> ExtraParamRow(key, "null", ExtraParamValueType.STRING)
+            else -> ExtraParamRow(key, value.toString(), ExtraParamValueType.AUTO)
+        }
+
+        /** Parses an extra-body JSON object string into editable rows (empty list for blank, null for invalid JSON or non-object). */
+        fun parseExtraParamRows(json: String): List<ExtraParamRow>? {
+            if (json.isBlank()) return emptyList()
+            val obj = parseOptionalJsonObject(json).getOrNull() ?: return null
+            return obj.entries.map { (k, v) -> toExtraParamRow(k, v) }
+        }
+
+        /** Encodes editable key-value rows back into a pretty-printed JSON object string (or "" if empty). */
+        fun encodeExtraParamRows(rows: List<ExtraParamRow>): String {
+            val map = LinkedHashMap<String, Any?>()
+            for (row in rows) {
+                val k = row.key.trim()
+                if (k.isEmpty()) continue
+                val (_, value) = inferExtraParamValue(row.value, row.valueType)
+                map[k] = value
+            }
+            if (map.isEmpty()) return ""
+            return encodeJsonPretty(map)
+        }
+
+        /** Parses a custom-headers JSON object string into editable header rows. */
+        fun parseHeaderRows(json: String): List<HeaderRow> {
+            if (json.isBlank()) return emptyList()
+            val obj = parseOptionalJsonObject(json).getOrNull() ?: return emptyList()
+            return obj.entries.mapNotNull { (rawK, rawV) ->
+                val k = rawK.trim()
+                if (k.isEmpty()) null else HeaderRow(k, rawV?.toString()?.trim().orEmpty())
+            }
+        }
+
+        /** Encodes editable header rows back into a pretty-printed JSON object string (or "" if empty). */
+        fun encodeHeaderRows(rows: List<HeaderRow>): String {
+            val map = LinkedHashMap<String, String>()
+            for (row in rows) {
+                val k = row.key.trim()
+                val v = row.value.trim()
+                if (k.isNotEmpty() && v.isNotEmpty()) map[k] = v
+            }
+            if (map.isEmpty()) return ""
+            return encodeJsonPretty(map)
+        }
+
+        private fun tokenizeShellCommand(src: String): List<String> {
+            val tokens = ArrayList<String>()
+            val cur = StringBuilder()
+            var inToken = false
+            var i = 0
+            while (i < src.length) {
+                val c = src[i]
+                when {
+                    c.isWhitespace() -> {
+                        if (inToken) {
+                            tokens += cur.toString()
+                            cur.setLength(0)
+                            inToken = false
+                        }
+                        i++
+                    }
+                    c == '$' && i + 1 < src.length && src[i + 1] == '\'' -> {
+                        inToken = true
+                        i += 2
+                        while (i < src.length && src[i] != '\'') {
+                            if (src[i] == '\\' && i + 1 < src.length) {
+                                i++
+                                when (val e = src[i++]) {
+                                    'n' -> cur.append('\n')
+                                    'r' -> cur.append('\r')
+                                    't' -> cur.append('\t')
+                                    '\\', '\'', '"' -> cur.append(e)
+                                    else -> { cur.append('\\'); cur.append(e) }
+                                }
+                            } else {
+                                cur.append(src[i++])
+                            }
+                        }
+                        if (i < src.length && src[i] == '\'') i++
+                    }
+                    c == '\'' -> {
+                        inToken = true
+                        i++
+                        while (i < src.length && src[i] != '\'') cur.append(src[i++])
+                        if (i < src.length && src[i] == '\'') i++
+                    }
+                    c == '"' -> {
+                        inToken = true
+                        i++
+                        while (i < src.length && src[i] != '"') {
+                            if (src[i] == '\\' && i + 1 < src.length) {
+                                val next = src[i + 1]
+                                if (next == '"' || next == '\\' || next == '$' || next == '`') {
+                                    cur.append(next)
+                                    i += 2
+                                } else {
+                                    cur.append(src[i++])
+                                }
+                            } else {
+                                cur.append(src[i++])
+                            }
+                        }
+                        if (i < src.length && src[i] == '"') i++
+                    }
+                    c == '\\' && i + 1 < src.length -> {
+                        inToken = true
+                        cur.append(src[i + 1])
+                        i += 2
+                    }
+                    else -> {
+                        inToken = true
+                        cur.append(c)
+                        i++
+                    }
+                }
+            }
+            if (inToken) tokens += cur.toString()
+            return tokens
+        }
+
+        /** Parses a pasted cURL command or bare JSON object into structured advanced-parameter fields. */
+        fun parseCurlOrJson(raw: String, provider: Provider): ParsedCurlImport? {
+            val cleaned = raw.replace(Regex("""\\\r?\n"""), " ").trim()
+            if (cleaned.isEmpty()) return null
+
+            val parsedHeadersMap = LinkedHashMap<String, HeaderRow>()
+            var bodyJsonStr: String? = null
+
+            fun addHeaderPair(rawHeader: String) {
+                val colon = rawHeader.indexOf(':')
+                if (colon <= 0) return
+                val k = rawHeader.substring(0, colon).trim()
+                val v = rawHeader.substring(colon + 1).trim()
+                if (k.isEmpty() || v.isEmpty()) return
+                if (k.equals("Content-Type", ignoreCase = true) || k.equals("Authorization", ignoreCase = true)) return
+                parsedHeadersMap[k.lowercase()] = HeaderRow(k, v)
+            }
+
+            val isCurl = cleaned.length >= 4 &&
+                cleaned.substring(0, 4).equals("curl", ignoreCase = true) &&
+                (cleaned.length == 4 || cleaned[4].isWhitespace())
+
+            if (isCurl) {
+                val tokens = tokenizeShellCommand(cleaned)
+                var idx = 1
+                while (idx < tokens.size) {
+                    val tok = tokens[idx]
+                    when {
+                        tok == "-H" || tok == "--header" -> {
+                            if (idx + 1 < tokens.size) addHeaderPair(tokens[++idx])
+                        }
+                        tok.startsWith("--header=") -> addHeaderPair(tok.substring("--header=".length))
+                        tok.startsWith("-H") && tok.length > 2 -> addHeaderPair(tok.substring(2))
+                        tok == "-d" || tok == "--data" || tok == "--data-raw" || tok == "--data-binary" || tok == "--data-ascii" -> {
+                            if (idx + 1 < tokens.size) bodyJsonStr = tokens[++idx]
+                        }
+                        tok.startsWith("--data=") -> bodyJsonStr = tok.substring("--data=".length)
+                        tok.startsWith("--data-raw=") -> bodyJsonStr = tok.substring("--data-raw=".length)
+                        tok.startsWith("--data-binary=") -> bodyJsonStr = tok.substring("--data-binary=".length)
+                        tok.startsWith("--data-ascii=") -> bodyJsonStr = tok.substring("--data-ascii=".length)
+                        tok.startsWith("-d") && tok.length > 2 -> bodyJsonStr = tok.substring(2)
+                    }
+                    idx++
+                }
+            } else {
+                bodyJsonStr = cleaned
+            }
+
+            val bodyObj: Map<String, Any?>? = if (!bodyJsonStr.isNullOrBlank()) {
+                val parsed = parseOptionalJsonObject(bodyJsonStr!!)
+                if (parsed.isFailure) return null
+                parsed.getOrNull()
+            } else null
+
+            val headers = if (provider.isLocal) parsedHeadersMap.values.toList() else emptyList()
+            if (bodyObj == null && headers.isEmpty()) return null
+
+            val protectedKeys = protectedExtraKeys(provider)
+            val validFormats = setOf("mp3", "wav", "opus", "aac")
+            var modelOverride: String? = null
+            var instructions: String? = null
+            var responseFormat: String? = null
+            val extraRows = ArrayList<ExtraParamRow>()
+
+            bodyObj?.forEach { (k, v) ->
+                val kl = k.lowercase()
+                if (kl in protectedKeys) return@forEach
+                if ((kl == "model" || (provider == Provider.ElevenLabs && kl == "model_id")) && v is String && v.isNotBlank()) {
+                    modelOverride = v.trim()
+                    return@forEach
+                }
+                if (kl == "instructions" && (provider.isLocal || provider.supportsCloudInstructions) && v is String && v.isNotBlank()) {
+                    instructions = v.trim()
+                    return@forEach
+                }
+                if (kl == "response_format" && provider.isLocal && v is String) {
+                    val fmt = v.trim().lowercase()
+                    if (fmt in validFormats) {
+                        responseFormat = fmt
+                        return@forEach
+                    }
+                }
+                extraRows += toExtraParamRow(k, v)
+            }
+
+            if (modelOverride == null && instructions == null && responseFormat == null && headers.isEmpty() && extraRows.isEmpty()) {
+                return null
+            }
+            return ParsedCurlImport(
+                modelOverride = modelOverride,
+                instructions = instructions,
+                responseFormat = responseFormat,
+                headers = headers,
+                extraRows = extraRows,
+            )
+        }
+
+        /** Tests unsaved draft advanced parameters live without persisting to Prefs or touching the audio cache. */
+        suspend fun testDraftPreview(
+            provider: Provider,
+            params: LocalTtsAdvancedParams,
+        ): DraftPreviewResult = withContext(Dispatchers.IO) {
+            val customFirst = customLocalVoices(provider).firstOrNull()?.let { c ->
+                CloudVoice(provider, c.id, c.name, c.lang.ifBlank { null })
+            }
+            val existingFirst = all().firstOrNull { it.provider == provider }
+            val localFallback = if (provider.isLocal && provider.savedURL.isNotEmpty()) {
+                CloudVoice(provider, "alloy", "Alloy", null)
+            } else null
+            val voice = customFirst ?: existingFirst ?: localFallback
+                ?: throw Failure(t("暂无可用音色，请先连接服务或添加自定义音色"))
+
+            val lang = voice.language?.takeIf { it.isNotBlank() } ?: if (app.yuyue.L10n.chinese) "zh-CN" else "en-US"
+            val sampleText = when (Player.canonicalLanguage(lang)) {
+                "en" -> "Hello, let me read this book to you."
+                "ja" -> "こんにちは、この本を朗読します。"
+                "fr" -> "Bonjour, je vais vous lire ce livre."
+                "ko" -> "안녕하세요, 이 책을 읽어 드리겠습니다."
+                "de" -> "Hallo, ich lese dir dieses Buch vor."
+                "es" -> "Hola, te leeré este libro."
+                "it" -> "Ciao, ti leggo questo libro."
+                "pt" -> "Olá, vou ler este livro para você."
+                "ru" -> "Здравствуйте, я прочитаю вам эту книгу."
+                else -> "你好，我来给你读这本书。"
+            }
+            val startNs = System.nanoTime()
+            val (bytes, ext) = voice.fetch(sampleText, lang, null, null, paramsOverride = params)
+            val elapsedMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
+            val speech = decodeAudioBytes(bytes, ext) ?: throw Failure(t("无法解析音频数据"))
+            DraftPreviewResult(speech = speech, format = ext.uppercase(), elapsedMs = elapsedMs)
+        }
+
         internal fun localCacheTag(p: Provider, language: String): String {
             val params = localAdvancedParams(p)
             return "${p.savedModel}|${params.cacheFingerprint(p.savedModel, language)}"
+        }
+
+        internal fun localHeaders(apiKey: String?, customHeadersJson: String): List<Pair<String, String>> {
+            val headerMap = LinkedHashMap<String, String>()
+            if (!apiKey.isNullOrEmpty()) headerMap["Authorization"] = "Bearer $apiKey"
+            parseOptionalJsonObject(customHeadersJson).getOrNull()?.let { ch ->
+                for ((rawK, rawV) in ch) {
+                    val k = rawK.trim()
+                    if (k.isEmpty()) continue
+                    val v = rawV?.toString()?.trim().orEmpty()
+                    if (v.isNotEmpty()) headerMap[k] = v
+                }
+            }
+            return headerMap.entries.map { it.key to it.value }
+        }
+
+        internal fun mergeInstructions(defaultInstructions: String, actingInstruction: String?): String? {
+            val d = defaultInstructions.trim()
+            val a = actingInstruction?.trim().orEmpty()
+            return when {
+                d.isNotEmpty() && a.isNotEmpty() -> if (d == a) a else "$d; $a"
+                a.isNotEmpty() -> a
+                d.isNotEmpty() -> d
+                else -> null
+            }
+        }
+
+        private fun mergeExtraBody(target: MutableMap<String, Any?>, extraBodyJson: String, protectedKeys: Set<String>) {
+            parseOptionalJsonObject(extraBodyJson).getOrNull()?.let { extra ->
+                for ((k, v) in extra) {
+                    if (k.lowercase() !in protectedKeys) target[k] = v
+                }
+            }
         }
 
         internal fun buildLocalSpeechRequest(
@@ -1616,29 +2112,196 @@ class CloudVoice(
                 else -> null
             }
             if (langVal != null) body["language"] = langVal
-            val effectiveInst = actingInstruction?.takeIf { it.isNotEmpty() }
-                ?: params.instructions.trim().takeIf { it.isNotEmpty() }
-            if (effectiveInst != null) body["instructions"] = effectiveInst
-            parseOptionalJsonObject(params.extraBody).getOrNull()?.let { extra ->
-                for ((k, v) in extra) {
-                    if (k != "input") body[k] = v
-                }
-            }
-            val headerMap = LinkedHashMap<String, String>()
-            if (!apiKey.isNullOrEmpty()) headerMap["Authorization"] = "Bearer $apiKey"
-            parseOptionalJsonObject(params.customHeaders).getOrNull()?.let { ch ->
-                for ((rawK, rawV) in ch) {
-                    val k = rawK.trim()
-                    if (k.isEmpty()) continue
-                    val v = rawV?.toString()?.trim().orEmpty()
-                    if (v.isNotEmpty()) headerMap[k] = v
-                }
-            }
+            mergeInstructions(params.instructions, actingInstruction)?.let { body["instructions"] = it }
+            mergeExtraBody(body, params.extraBody, protectedExtraKeys(Provider.Local))
             return BuiltLocalSpeechRequest(
                 bodyMap = body,
                 bodyJson = encodeJsonValue(body),
-                headers = headerMap.entries.map { it.key to it.value },
+                headers = localHeaders(apiKey, params.customHeaders),
                 expectedExt = fmt,
+            )
+        }
+
+        internal fun buildCloudSpeechRequest(
+            provider: Provider,
+            defaultModel: String,
+            voiceID: String,
+            text: String,
+            acting: Acting? = null,
+            params: LocalTtsAdvancedParams = LocalTtsAdvancedParams(),
+        ): BuiltCloudSpeechRequest {
+            val effectiveModel = params.modelOverride.trim().ifEmpty { defaultModel }
+            val mergedInstruction = mergeInstructions(params.instructions, acting?.instruction)
+            val protectedKeys = protectedExtraKeys(provider)
+            val body = LinkedHashMap<String, Any?>()
+            when (provider) {
+                Provider.OpenAI, Provider.Moss -> {
+                    body["model"] = effectiveModel
+                    body["voice"] = voiceID
+                    body["input"] = text
+                    body["response_format"] = "mp3"
+                    if (mergedInstruction != null) body["instructions"] = mergedInstruction
+                    mergeExtraBody(body, params.extraBody, protectedKeys)
+                }
+                Provider.SiliconFlow -> {
+                    body["model"] = effectiveModel
+                    body["voice"] = voiceID
+                    body["input"] = text
+                    body["response_format"] = "mp3"
+                    mergeExtraBody(body, params.extraBody, protectedKeys)
+                }
+                Provider.DashScope -> {
+                    val inputObj = LinkedHashMap<String, Any?>()
+                    inputObj["text"] = text
+                    inputObj["voice"] = voiceID
+                    if (mergedInstruction != null) inputObj["instructions"] = mergedInstruction
+                    body["model"] = effectiveModel
+                    body["input"] = inputObj
+                    mergeExtraBody(body, params.extraBody, protectedKeys)
+                }
+                Provider.MiniMax -> {
+                    val voiceSetting = LinkedHashMap<String, Any?>()
+                    voiceSetting["voice_id"] = voiceID
+                    voiceSetting["speed"] = 1.0
+                    voiceSetting["vol"] = 1.0
+                    voiceSetting["pitch"] = 0
+                    acting?.emotion?.takeIf { it.isNotEmpty() }?.let { voiceSetting["emotion"] = it }
+                    val audioSetting = LinkedHashMap<String, Any?>()
+                    audioSetting["sample_rate"] = 24000
+                    audioSetting["bitrate"] = 64000
+                    audioSetting["format"] = "mp3"
+                    audioSetting["channel"] = 1
+                    body["model"] = effectiveModel
+                    body["text"] = text
+                    body["stream"] = false
+                    body["voice_setting"] = voiceSetting
+                    body["audio_setting"] = audioSetting
+                    body["output_format"] = "hex"
+                    mergeExtraBody(body, params.extraBody, protectedKeys)
+                }
+                Provider.ElevenLabs -> {
+                    val effectiveText = if (acting != null && (acting.head.isNotEmpty() || acting.tail.isNotEmpty())) {
+                        acting.head + text + acting.tail
+                    } else {
+                        text
+                    }
+                    body["text"] = effectiveText
+                    body["model_id"] = effectiveModel
+                    mergeExtraBody(body, params.extraBody, protectedKeys)
+                }
+                Provider.Gemini -> {
+                    val promptText = mergedInstruction
+                        ?.let { "Read aloud verbatim with this performance direction ($it):\n$text" }
+                        ?: text
+                    val contents = listOf(mapOf("parts" to listOf(mapOf("text" to promptText))))
+                    val genConfig = mapOf(
+                        "responseModalities" to listOf("AUDIO"),
+                        "speechConfig" to mapOf(
+                            "voiceConfig" to mapOf(
+                                "prebuiltVoiceConfig" to mapOf("voiceName" to voiceID),
+                            ),
+                        ),
+                    )
+                    body["contents"] = contents
+                    body["generationConfig"] = genConfig
+                    mergeExtraBody(body, params.extraBody, protectedKeys)
+                }
+                Provider.Xiaomi -> {
+                    val msgs = ArrayList<Map<String, Any?>>()
+                    if (mergedInstruction != null) {
+                        val prompt = acting?.prevContext?.takeIf { it.isNotEmpty() }
+                            ?.let { "$mergedInstruction（上文：$it）" }
+                            ?: mergedInstruction
+                        msgs += mapOf("role" to "user", "content" to prompt)
+                    }
+                    msgs += mapOf("role" to "assistant", "content" to text)
+                    body["model"] = effectiveModel
+                    body["messages"] = msgs
+                    body["audio"] = mapOf("format" to "mp3", "voice" to voiceID)
+                    mergeExtraBody(body, params.extraBody, protectedKeys)
+                }
+                else -> {
+                    body["model"] = effectiveModel
+                    body["voice"] = voiceID
+                    body["input"] = text
+                }
+            }
+            return BuiltCloudSpeechRequest(
+                model = effectiveModel,
+                bodyMap = body,
+                bodyJson = encodeJsonValue(body),
+            )
+        }
+
+        internal fun buildVolcengineV3Request(
+            voiceID: String,
+            text: String,
+            acting: Acting?,
+            resourceOverride: String,
+            extraBodyJson: String,
+        ): BuiltCloudSpeechRequest {
+            val resourceId = resourceOverride.trim().ifEmpty { "seed-tts-2.0" }
+            val audioParams = LinkedHashMap<String, Any?>()
+            audioParams["format"] = "mp3"
+            audioParams["sample_rate"] = 24000
+            acting?.emotion?.takeIf { it.isNotEmpty() }?.let { audioParams["emotion"] = it }
+            val additions = LinkedHashMap<String, Any?>()
+            additions["disable_markdown_filter"] = true
+            acting?.prevContext?.takeIf { it.isNotEmpty() }?.let { additions["context_texts"] = listOf(it) }
+            acting?.instruction?.takeIf { it.isNotEmpty() }?.let { additions["instruction"] = it }
+            val reqParams = LinkedHashMap<String, Any?>()
+            reqParams["text"] = text
+            reqParams["speaker"] = voiceID
+            reqParams["audio_params"] = audioParams
+            reqParams["additions"] = encodeJsonValue(additions)
+            mergeExtraBody(reqParams, extraBodyJson, protectedExtraKeys(Provider.Volcengine))
+            val body = LinkedHashMap<String, Any?>()
+            body["user"] = mapOf("uid" to "yuyue-reader")
+            body["req_params"] = reqParams
+            return BuiltCloudSpeechRequest(
+                model = resourceId,
+                bodyMap = body,
+                bodyJson = encodeJsonValue(body),
+            )
+        }
+
+        internal fun buildVolcengineV1Request(
+            appId: String,
+            token: String,
+            voiceID: String,
+            text: String,
+            acting: Acting?,
+            params: LocalTtsAdvancedParams,
+        ): BuiltCloudSpeechRequest {
+            val audioObj = LinkedHashMap<String, Any?>()
+            audioObj["voice_type"] = voiceID
+            audioObj["encoding"] = "mp3"
+            audioObj["speed_ratio"] = 1.0
+            acting?.emotion?.takeIf { it.isNotEmpty() }?.let {
+                audioObj["emotion"] = it
+                audioObj["enable_emotion"] = true
+            }
+            val reqObj = LinkedHashMap<String, Any?>()
+            reqObj["reqid"] = java.util.UUID.randomUUID().toString()
+            reqObj["text"] = text
+            reqObj["text_type"] = "plain"
+            reqObj["operation"] = "query"
+            acting?.instruction?.takeIf { it.isNotEmpty() }?.let { inst ->
+                val extra = LinkedHashMap<String, Any?>()
+                extra["instruction"] = inst
+                acting.prevContext?.takeIf { it.isNotEmpty() }?.let { extra["context_texts"] = listOf(it) }
+                reqObj["extra_param"] = encodeJsonValue(extra)
+            }
+            mergeExtraBody(reqObj, params.extraBody, protectedExtraKeys(Provider.Volcengine))
+            val body = LinkedHashMap<String, Any?>()
+            body["app"] = mapOf("appid" to appId, "token" to token, "cluster" to "volcano_tts")
+            body["user"] = mapOf("uid" to "yuyue-reader")
+            body["audio"] = audioObj
+            body["request"] = reqObj
+            return BuiltCloudSpeechRequest(
+                model = params.modelOverride.trim().ifEmpty { "volcano_tts" },
+                bodyMap = body,
+                bodyJson = encodeJsonValue(body),
             )
         }
 
@@ -2482,37 +3145,45 @@ class CloudVoice(
                 }
             }
 
-        private fun localVoicesForProvider(p: Provider): List<CloudVoice> {
-            val out = ArrayList<CloudVoice>()
+        private fun mergeCustomVoices(p: Provider, base: List<CloudVoice>): List<CloudVoice> {
+            val custom = customLocalVoices(p)
+            if (custom.isEmpty()) return base
+            val out = ArrayList<CloudVoice>(custom.size + base.size)
             val seen = HashSet<String>()
-            for (c in customLocalVoices(p)) {
-                if (seen.add(c.id)) {
+            for (c in custom) {
+                if (seen.add(c.id.lowercase())) {
                     out += CloudVoice(p, c.id, c.name, c.lang.ifBlank { null })
                 }
             }
-            for (v in savedTuples(p)) {
-                if (seen.add(v.voiceID)) out += v
-            }
-            if (out.isEmpty()) {
-                return defaultLocalVoices.map { CloudVoice(p, it.id, it.name, it.lang, it.gender, it.age) }
+            for (v in base) {
+                if (seen.add(v.voiceID.lowercase())) out += v
             }
             return out
+        }
+
+        private fun localVoicesForProvider(p: Provider): List<CloudVoice> {
+            val merged = mergeCustomVoices(p, savedTuples(p))
+            if (merged.isEmpty()) {
+                return defaultLocalVoices.map { CloudVoice(p, it.id, it.name, it.lang, it.gender, it.age) }
+            }
+            return merged
         }
 
         fun all(): List<CloudVoice> = Provider.entries.filter { it.isSetUp }.flatMap { p ->
             when (p) {
                 Provider.Edge -> edgeVoices.map { CloudVoice(p, it.id, it.name, it.lang, it.gender, it.age) }
                 Provider.Free -> freeOnlineVoices.map { CloudVoice(p, it.id, it.name, it.lang, it.gender, it.age) }
-                Provider.Volcengine -> volcengineVoices.map { CloudVoice(p, it.id, it.name, it.lang, it.gender, it.age) }
+                Provider.Volcengine -> mergeCustomVoices(p, volcengineVoices.map { CloudVoice(p, it.id, it.name, it.lang, it.gender, it.age) })
                 Provider.Fish -> fishVoicesForProvider(p)
-                Provider.OpenAI -> openAIVoices.map { CloudVoice(p, it, it.replaceFirstChar(Char::uppercase), null) }
-                Provider.Xiaomi -> xiaomiVoices.map { CloudVoice(p, it.id, it.name, it.lang, it.gender, it.age) }
-                Provider.Moss -> mossVoices.map { CloudVoice(p, it.id, it.name, it.lang, it.gender, it.age) }
-                Provider.Gemini -> geminiVoices.map { CloudVoice(p, it.id, it.name, it.lang, it.gender, it.age) }
-                Provider.DashScope -> dashScopeVoices.map { CloudVoice(p, it.id, it.name, it.lang, it.gender, it.age) }
-                Provider.SiliconFlow -> savedTuples(p) + siliconFlowPresets.map { CloudVoice(p, it.id, it.name, it.lang, it.gender, it.age) }
-                Provider.MiniMax -> savedTuples(p) + miniMaxPresets.map { CloudVoice(p, it.id, it.name, it.lang, it.gender, it.age) }
-                Provider.Azure, Provider.ElevenLabs -> savedTuples(p)
+                Provider.OpenAI -> mergeCustomVoices(p, openAIVoices.map { CloudVoice(p, it, it.replaceFirstChar(Char::uppercase), null) })
+                Provider.Xiaomi -> mergeCustomVoices(p, xiaomiVoices.map { CloudVoice(p, it.id, it.name, it.lang, it.gender, it.age) })
+                Provider.Moss -> mergeCustomVoices(p, mossVoices.map { CloudVoice(p, it.id, it.name, it.lang, it.gender, it.age) })
+                Provider.Gemini -> mergeCustomVoices(p, geminiVoices.map { CloudVoice(p, it.id, it.name, it.lang, it.gender, it.age) })
+                Provider.DashScope -> mergeCustomVoices(p, dashScopeVoices.map { CloudVoice(p, it.id, it.name, it.lang, it.gender, it.age) })
+                Provider.SiliconFlow -> mergeCustomVoices(p, savedTuples(p) + siliconFlowPresets.map { CloudVoice(p, it.id, it.name, it.lang, it.gender, it.age) })
+                Provider.MiniMax -> mergeCustomVoices(p, savedTuples(p) + miniMaxPresets.map { CloudVoice(p, it.id, it.name, it.lang, it.gender, it.age) })
+                Provider.Azure -> savedTuples(p)
+                Provider.ElevenLabs -> mergeCustomVoices(p, savedTuples(p))
                 Provider.Deepgram -> deepgramVoices.map { CloudVoice(p, it.id, it.name, it.lang, it.gender, it.age) }
                 Provider.VoiceStudio, Provider.Voicebox, Provider.MlxAudio, Provider.Speaches, Provider.Local -> {
                     if (isFishProvider(p)) {
@@ -2811,7 +3482,7 @@ class CloudVoice(
                         return@withContext fishVoicesForProvider(p).size
                     }
                     val root = base.removeSuffix("/v1")
-                    val headers = p.apiKey?.let { arrayOf("Authorization" to "Bearer $it") } ?: emptyArray()
+                    val headers = localHeaders(p.apiKey, localAdvancedParams(p).customHeaders).toTypedArray()
                     var reachable = false
                     val keep = JSONArray()
                     for (path in listOf("$base/audio/voices", "$base/voices", "$root/profiles")) {
@@ -2846,7 +3517,7 @@ class CloudVoice(
                     }
                     if (!reachable) throw Failure(t("无法连接 %@，请确认语音服务已启动", p.title))
                     Prefs.set(p.voicesName, keep.toString())
-                    maxOf(keep.length(), defaultLocalVoices.size)
+                    localVoicesForProvider(p).size
                 }
             }
         }
