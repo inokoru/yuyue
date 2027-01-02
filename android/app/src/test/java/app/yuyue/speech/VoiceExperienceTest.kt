@@ -616,4 +616,51 @@ class VoiceExperienceTest {
         assertEquals(1000.toShort(), merged?.samples?.get(0))
         assertEquals(2000.toShort(), merged?.samples?.get(479))
     }
+
+    @Test
+    fun systemVoiceOmitOnDoneTrackerShortensSubsequentTailWaitAndResetsOnNormalDoneOrEngineChange() {
+        val tracker = SystemVoice.Engine.OmitOnDoneTracker()
+        val oemPkg = "com.huawei.hiai.tts"
+        val otherPkg = "com.google.android.tts"
+
+        assertFalse(tracker.isConfirmed(oemPkg))
+        assertEquals(8_000L, tracker.streamIdleTimeoutMs(oemPkg))
+
+        tracker.recordPartialAfterRetry(oemPkg)
+        assertTrue(tracker.isConfirmed(oemPkg))
+        assertEquals(SystemVoice.Engine.OMIT_ON_DONE_IDLE_TIMEOUT_MS, tracker.streamIdleTimeoutMs(oemPkg))
+        // Different engine package must not inherit another engine's omit-onDone confirmation.
+        assertFalse(tracker.isConfirmed(otherPkg))
+        assertEquals(8_000L, tracker.streamIdleTimeoutMs(otherPkg))
+
+        assertEquals(
+            SystemVoice.Engine.SynthesisWaitStatus.Continue,
+            SystemVoice.Engine.synthesisWaitStatus(
+                elapsedMs = 2_000L,
+                idleMs = SystemVoice.Engine.OMIT_ON_DONE_IDLE_TIMEOUT_MS - 100L,
+                hasAudio = true,
+                textLength = 40,
+                streamIdleTimeoutMs = tracker.streamIdleTimeoutMs(oemPkg),
+            ),
+        )
+        assertEquals(
+            SystemVoice.Engine.SynthesisWaitStatus.Stalled,
+            SystemVoice.Engine.synthesisWaitStatus(
+                elapsedMs = 2_000L,
+                idleMs = SystemVoice.Engine.OMIT_ON_DONE_IDLE_TIMEOUT_MS,
+                hasAudio = true,
+                textLength = 40,
+                streamIdleTimeoutMs = tracker.streamIdleTimeoutMs(oemPkg),
+            ),
+        )
+
+        tracker.recordNormalCompletion()
+        assertFalse(tracker.isConfirmed(oemPkg))
+        assertEquals(8_000L, tracker.streamIdleTimeoutMs(oemPkg))
+
+        tracker.recordPartialAfterRetry(null)
+        assertTrue(tracker.isConfirmed(""))
+        tracker.reset()
+        assertFalse(tracker.isConfirmed(null))
+    }
 }

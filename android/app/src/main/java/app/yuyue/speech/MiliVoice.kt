@@ -328,6 +328,17 @@ object MiliEngineHost {
         runCatching { heldEngine?.cancel() }
     }
 
+    fun prewarm(dataDir: File) {
+        val dirPath = MiliModel.folder(dataDir).path
+        if (heldDir == dirPath && heldEngine != null) return
+        if (!MiliModel.installed(dataDir)) return
+        cacheScope.launch(dispatcher) {
+            lock.withLock {
+                runCatching { openIfNeeded(dataDir) }
+            }
+        }
+    }
+
     @Synchronized
     fun close() {
         runCatching { heldEngine?.cancel() }
@@ -363,12 +374,14 @@ object MiliEngineHost {
             coroutineContext.ensureActive()
             val engine = openIfNeeded(dataDir)
             try {
-                engine.synthesize(
-                    voiceKey = voiceKey,
-                    text = text,
-                    speedScale = speedScale,
-                    seed = seed,
-                )
+                OfflineVoiceInference.runCancellable(onCancel = { engine.cancel() }) {
+                    engine.synthesize(
+                        voiceKey = voiceKey,
+                        text = text,
+                        speedScale = speedScale,
+                        seed = seed,
+                    )
+                }
             } catch (e: CancellationException) {
                 engine.cancel()
                 throw e

@@ -546,6 +546,17 @@ object PokkaEngineHost {
         runCatching { heldEngine?.cancel() }
     }
 
+    fun prewarm(dataDir: File) {
+        val tier = PokkaModel.activeTier(dataDir) ?: return
+        val dirPath = PokkaModel.folder(dataDir, tier).path
+        if (heldDir == dirPath && heldEngine != null) return
+        cacheScope.launch(dispatcher) {
+            lock.withLock {
+                runCatching { openIfNeeded(dataDir, tier) }
+            }
+        }
+    }
+
     fun invalidateMemCache() {
         synchronized(memCache) { memCache.clear() }
     }
@@ -597,12 +608,14 @@ object PokkaEngineHost {
                 throw IllegalStateException(t("该语种需要下载 Pokka 标准版（约 497 MB）"))
             }
             try {
-                engine.synthesize(
-                    voiceRef = voiceRef,
-                    text = text,
-                    textLang = textLang,
-                    seed = seed,
-                )
+                OfflineVoiceInference.runCancellable(onCancel = { engine.cancel() }) {
+                    engine.synthesize(
+                        voiceRef = voiceRef,
+                        text = text,
+                        textLang = textLang,
+                        seed = seed,
+                    )
+                }
             } catch (e: CancellationException) {
                 engine.cancel()
                 throw e

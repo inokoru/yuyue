@@ -278,9 +278,39 @@ class SystemVoice private constructor(
         private const val CANCEL_SETTLE_MS = 60L
         private const val POLL_INTERVAL_MS = 250L
         private const val STREAM_IDLE_TIMEOUT_MS = 8_000L
+        internal const val OMIT_ON_DONE_IDLE_TIMEOUT_MS = 1_500L
+        private const val WAV_HEADER_BYTES = 44L
         private const val MAX_CHUNK_CHARS = 260
 
         internal enum class SynthesisWaitStatus { Continue, Stalled }
+
+        /**
+         * Tracks whether the currently bound system TTS engine has already proven (even after a
+         * fresh rebind) that it delivers complete audio without firing `onDone`, so subsequent
+         * sentences use a shorter tail-quiescence timeout and skip redundant rebind-and-retry loops.
+         */
+        internal class OmitOnDoneTracker {
+            @Volatile private var confirmedEngineKey: String? = null
+
+            private fun key(enginePkg: String?): String = enginePkg?.takeIf { it.isNotBlank() } ?: "<default>"
+
+            fun isConfirmed(enginePkg: String?): Boolean = confirmedEngineKey == key(enginePkg)
+
+            fun streamIdleTimeoutMs(enginePkg: String?): Long =
+                if (isConfirmed(enginePkg)) OMIT_ON_DONE_IDLE_TIMEOUT_MS else STREAM_IDLE_TIMEOUT_MS
+
+            fun recordNormalCompletion() {
+                confirmedEngineKey = null
+            }
+
+            fun recordPartialAfterRetry(enginePkg: String?) {
+                confirmedEngineKey = key(enginePkg)
+            }
+
+            fun reset() {
+                confirmedEngineKey = null
+            }
+        }
 
         private sealed interface AttemptOutcome {
             data object Done : AttemptOutcome
@@ -325,6 +355,7 @@ class SystemVoice private constructor(
         private var listenerBoundEngine: TextToSpeech? = null
         @Volatile private var activeAttempt: SynthesisAttempt? = null
         private var lastCancelledStopAtMs = 0L
+        private val omitOnDone = OmitOnDoneTracker()
 
         /** Dedicated TTS client for 试听 so previewing never cancels or clears active synthesis on [tts]. */
         private var previewSelection = VoiceSelection()
@@ -357,12 +388,13 @@ class SystemVoice private constructor(
             idleMs: Long,
             hasAudio: Boolean,
             textLength: Int,
+            streamIdleTimeoutMs: Long = STREAM_IDLE_TIMEOUT_MS,
         ): SynthesisWaitStatus {
             val chars = textLength.coerceAtLeast(0)
             val totalCapMs = minOf(45_000L, 20_000L + chars * 180L)
             if (elapsedMs >= totalCapMs) return SynthesisWaitStatus.Stalled
             if (hasAudio) {
-                if (idleMs >= STREAM_IDLE_TIMEOUT_MS) return SynthesisWaitStatus.Stalled
+                if (idleMs >= streamIdleTimeoutMs) return SynthesisWaitStatus.Stalled
             } else {
                 val startCapMs = minOf(25_000L, 12_000L + chars * 120L)
                 if (elapsedMs >= startCapMs) return SynthesisWaitStatus.Stalled
@@ -572,6 +604,7 @@ class SystemVoice private constructor(
 
         /** Rebinds both synthesis and preview engines so in-engine speaker/engine changes take effect immediately. */
         fun refresh(context: Context) {
+            omitOnDone.reset()
             val ctx = context.applicationContext
             appContext = ctx
             val wantedPkg = configuredDefaultSynth(ctx)
@@ -902,6 +935,7 @@ class SystemVoice private constructor(
             language: String,
             speechRate: Float,
             speechPitch: Float,
+            streamIdleTimeoutMs: Long,
         ): ChunkResult {
             val id = UUID.randomUUID().toString()
             val file = File(cache, "$id.wav")
@@ -926,18 +960,26 @@ class SystemVoice private constructor(
                     return ChunkResult.Failed(t("系统语音启动失败，请稍后重试或切换其他声音"))
                 }
                 var outcome: AttemptOutcome? = null
+                var lastFileLen = 0L
                 while (outcome == null) {
                     outcome = withTimeoutOrNull(POLL_INTERVAL_MS) { attempt.done.await() }
                     if (outcome != null) break
                     val now = SystemClock.elapsedRealtime()
+                    val fileLen = runCatching { file.length() }.getOrDefault(0L)
+                    if (fileLen > WAV_HEADER_BYTES && fileLen != lastFileLen) {
+                        lastFileLen = fileLen
+                        attempt.lastActivityMs = now
+                    }
+                    val hasAudio = attempt.audioBytes > 0 || lastFileLen > WAV_HEADER_BYTES
                     val status = synthesisWaitStatus(
                         elapsedMs = now - startedAtMs,
                         idleMs = now - attempt.lastActivityMs,
-                        hasAudio = attempt.audioBytes > 0,
+                        hasAudio = hasAudio,
                         textLength = text.length,
+                        streamIdleTimeoutMs = streamIdleTimeoutMs,
                     )
                     if (status == SynthesisWaitStatus.Stalled) {
-                        val partial = if (attempt.audioBytes > 0) {
+                        val partial = if (hasAudio) {
                             pickBestSpeech(wav(file), attempt.snapshotStream())
                         } else null
                         return ChunkResult.Stalled(partial)
@@ -1013,8 +1055,11 @@ class SystemVoice private constructor(
                     if (attemptIdx == 0) continue
                     throw Failure(t("本机系统语音尚未就绪，请稍后重试"))
                 }
-                when (val result = synthesizeOnceLocked(engine, text, voice, language, speechRate, speechPitch)) {
+                val activeEnginePkg = synchronized(stateLock) { boundEnginePkg } ?: wantedPkg
+                val idleTimeoutMs = omitOnDone.streamIdleTimeoutMs(activeEnginePkg)
+                when (val result = synthesizeOnceLocked(engine, text, voice, language, speechRate, speechPitch, idleTimeoutMs)) {
                     is ChunkResult.Ok -> {
+                        omitOnDone.recordNormalCompletion()
                         needsRebind = false
                         return result.speech
                     }
@@ -1027,6 +1072,12 @@ class SystemVoice private constructor(
                         return null
                     }
                     is ChunkResult.Stalled -> {
+                        if (result.partial != null && omitOnDone.isConfirmed(activeEnginePkg)) {
+                            // Engine already proved it streams complete audio without firing onDone;
+                            // accept directly without discarding audio or rebinding on every sentence.
+                            needsRebind = false
+                            return result.partial
+                        }
                         if (attemptIdx == 0) {
                             needsRebind = true
                             rebindEngine()
@@ -1034,6 +1085,7 @@ class SystemVoice private constructor(
                         }
                         if (result.partial != null) {
                             // Engine streamed usable PCM but omitted onDone even after rebind; keep reading instead of hanging.
+                            omitOnDone.recordPartialAfterRetry(activeEnginePkg)
                             needsRebind = false
                             return result.partial
                         }

@@ -19,6 +19,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import uniffi.yuyue_core.NeuTtsEngine
+import uniffi.yuyue_core.NeuTtsErrorKind
+import uniffi.yuyue_core.NeuTtsException
 import uniffi.yuyue_core.NeuTtsVoiceSpec
 import uniffi.yuyue_core.neuttsBuiltinVoices
 import uniffi.yuyue_core.neuttsNormalizeLanguage
@@ -488,6 +490,17 @@ class NeuTtsVoice(val spec: NeuTtsVoiceSpec) : BookVoice {
             runCatching { heldEngine?.cancel() }
         }
 
+        fun prewarm(dataDir: File) {
+            val dirPath = NeuTtsModel.folder(dataDir).path
+            if (heldDir == dirPath && heldEngine != null) return
+            if (!NeuTtsModel.canRun(dataDir)) return
+            cacheScope.launch(dispatcher) {
+                lock.withLock {
+                    runCatching { openIfNeeded(dataDir) }
+                }
+            }
+        }
+
         internal fun readMemCache(key: String): Speech? = synchronized(memCache) { memCache[key] }
 
         internal fun putMemCache(key: String, speech: Speech) {
@@ -506,7 +519,7 @@ class NeuTtsVoice(val spec: NeuTtsVoiceSpec) : BookVoice {
                 backbonePath = NeuTtsModel.backboneFile(dataDir).path,
                 decoderPath = NeuTtsModel.decoderFile(dataDir).path,
                 dataDir = NeuTtsModel.dataDirPath(dataDir),
-                threads = 0u,
+                threads = OfflineVoiceInference.inferenceThreads().toUInt(),
                 useNeuralEngine = false,
                 hintDir = NeuTtsModel.nativeLibDir,
             )
@@ -529,16 +542,23 @@ class NeuTtsVoice(val spec: NeuTtsVoiceSpec) : BookVoice {
             coroutineContext.ensureActive()
             val engine = openIfNeeded(dataDir) ?: return@withLock null
             val audio = try {
-                engine.synthesize(
-                    voicePath = voicePath,
-                    transcript = transcript,
-                    voiceLang = voiceLang,
-                    text = text,
-                    textLang = textLang,
-                    seed = 0uL,
-                )
+                OfflineVoiceInference.runCancellable(onCancel = { engine.cancel() }) {
+                    engine.synthesize(
+                        voicePath = voicePath,
+                        transcript = transcript,
+                        voiceLang = voiceLang,
+                        text = text,
+                        textLang = textLang,
+                        seed = 0uL,
+                    )
+                }
             } catch (e: CancellationException) {
                 engine.cancel()
+                throw e
+            } catch (e: NeuTtsException.Failed) {
+                if (e.kind == NeuTtsErrorKind.CANCELLED) {
+                    throw CancellationException("neutts synthesis cancelled")
+                }
                 throw e
             }
             if (audio.samples.isEmpty()) return@withLock null

@@ -2,11 +2,19 @@ package app.yuyue.speech
 
 import android.media.AudioManager
 import app.yuyue.reader.RestReminderClock
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 class PlayerLogicTest {
 
@@ -463,5 +471,102 @@ class PlayerLogicTest {
         clock = reTriggered.acknowledge()
         assertFalse(clock.bannerVisible)
         assertEquals(0, clock.elapsedSeconds)
+    }
+
+    @Test
+    fun neuralLookaheadStartsImmediatelyWhenRunwayIsThinAndDebouncesOnlyWhenAhead() {
+        assertEquals(0L, Player.neuralLookaheadDelayMs(bufferedCount = 0, queuedAheadSeconds = 0.0, stepMode = false))
+        assertEquals(0L, Player.neuralLookaheadDelayMs(bufferedCount = 1, queuedAheadSeconds = 10.0, stepMode = false))
+        assertEquals(0L, Player.neuralLookaheadDelayMs(bufferedCount = 2, queuedAheadSeconds = 4.9, stepMode = false))
+        assertEquals(
+            Player.NEURAL_LOOKAHEAD_DEBOUNCE_MS,
+            Player.neuralLookaheadDelayMs(bufferedCount = 2, queuedAheadSeconds = 5.0, stepMode = false),
+        )
+        assertEquals(
+            Player.NEURAL_LOOKAHEAD_DEBOUNCE_MS,
+            Player.neuralLookaheadDelayMs(bufferedCount = 1, queuedAheadSeconds = 1.0, stepMode = true),
+        )
+    }
+
+    @Test
+    fun resolvePrewarmVoiceIdTargetsSelectedOfflineEngineOnly() {
+        assertEquals(
+            "neutts.mei",
+            Player.resolvePrewarmVoiceId(
+                bookOverrideId = "neutts.mei",
+                savedId = "kokoro.zf_001",
+                defaultOfflineId = "mili.suqing",
+            ),
+        )
+        assertEquals(
+            "pokka.zh",
+            Player.resolvePrewarmVoiceId(
+                bookOverrideId = "",
+                savedId = "pokka.zh",
+                defaultOfflineId = "kokoro.zf_001",
+            ),
+        )
+        assertNull(
+            Player.resolvePrewarmVoiceId(
+                bookOverrideId = "",
+                savedId = "cloud.edge.zh-CN-XiaoxiaoNeural",
+                defaultOfflineId = "kokoro.zf_001",
+            ),
+        )
+        assertNull(
+            Player.resolvePrewarmVoiceId(
+                bookOverrideId = "",
+                savedId = SystemVoice.DEFAULT_ID,
+                defaultOfflineId = "kokoro.zf_001",
+            ),
+        )
+        assertEquals(
+            "mili.suqing",
+            Player.resolvePrewarmVoiceId(
+                bookOverrideId = "",
+                savedId = "",
+                defaultOfflineId = "mili.suqing",
+            ),
+        )
+    }
+
+    @Test
+    fun offlineInferenceTuningRespectsCoreCountMemoryThresholdAndCancellation() = runBlocking {
+        assertEquals(1, OfflineVoiceInference.inferenceThreads(1))
+        assertEquals(2, OfflineVoiceInference.inferenceThreads(2))
+        assertEquals(2, OfflineVoiceInference.inferenceThreads(3))
+        assertEquals(3, OfflineVoiceInference.inferenceThreads(4))
+        assertEquals(4, OfflineVoiceInference.inferenceThreads(6))
+        assertEquals(4, OfflineVoiceInference.inferenceThreads(8))
+        assertEquals(4, OfflineVoiceInference.inferenceThreads(12))
+
+        assertFalse(OfflineVoiceInference.shouldEnableMemoryArena(0L))
+        assertFalse(OfflineVoiceInference.shouldEnableMemoryArena(4_000_000_000L))
+        assertTrue(OfflineVoiceInference.shouldEnableMemoryArena(OfflineVoiceInference.MEMORY_ARENA_MIN_RAM_BYTES))
+        assertTrue(OfflineVoiceInference.shouldEnableMemoryArena(8_000_000_000L))
+
+        val normalCancelled = AtomicBoolean(false)
+        val ok = OfflineVoiceInference.runCancellable(onCancel = { normalCancelled.set(true) }) { 42 }
+        assertEquals(42, ok)
+        assertFalse(normalCancelled.get())
+
+        val started = CountDownLatch(1)
+        val nativeCancelled = CountDownLatch(1)
+        var sawCancellation = false
+        val job = launch(Dispatchers.IO) {
+            try {
+                OfflineVoiceInference.runCancellable(onCancel = { nativeCancelled.countDown() }) {
+                    started.countDown()
+                    nativeCancelled.await(2, TimeUnit.SECONDS)
+                }
+            } catch (_: CancellationException) {
+                sawCancellation = true
+            }
+        }
+        assertTrue(started.await(2, TimeUnit.SECONDS))
+        job.cancel()
+        assertTrue(nativeCancelled.await(2, TimeUnit.SECONDS))
+        job.join()
+        assertTrue(sawCancellation)
     }
 }

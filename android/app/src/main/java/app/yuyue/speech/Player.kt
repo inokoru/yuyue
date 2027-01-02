@@ -1045,8 +1045,15 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
             while (shouldKeepRendering(token)) {
                 val s = nextToRender ?: break
                 if (queued.isNotEmpty() && narrator == null && lastBufferMode == BufferMode.Neural) {
-                    kotlinx.coroutines.delay(120)
-                    if (!shouldKeepRendering(token) || nextToRender != s) break
+                    val delayMs = neuralLookaheadDelayMs(
+                        bufferedCount = queued.size + staged.size,
+                        queuedAheadSeconds = queuedAheadSeconds(),
+                        stepMode = stepMode,
+                    )
+                    if (delayMs > 0L) {
+                        kotlinx.coroutines.delay(delayMs)
+                        if (!shouldKeepRendering(token) || nextToRender != s) break
+                    }
                 }
                 renderingSpot = s
                 try {
@@ -1967,6 +1974,8 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         private const val NEURAL_AHEAD_MAX = 8
         private const val NODE_AHEAD = 2
         private const val MAX_TRACK_RECOVERIES = 2
+        internal const val NEURAL_LOOKAHEAD_DEBOUNCE_MS = 120L
+        internal const val NEURAL_SAFE_RUNWAY_SECONDS = 5.0
         internal const val THERMAL_SEVERE = 3
         internal const val THERMAL_CRITICAL = 4
         private val voicePrefChanged = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
@@ -2122,6 +2131,42 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
             else -> 15.0
         }
 
+        /**
+         * Starts the next on-device neural sentence immediately whenever playback runway is thin
+         * (zero buffered follow-up or < 5s ahead), and only debounces background lookahead once
+         * a comfortable cushion is already queued (or in step-by-sentence mode).
+         */
+        internal fun neuralLookaheadDelayMs(
+            bufferedCount: Int,
+            queuedAheadSeconds: Double,
+            stepMode: Boolean,
+        ): Long {
+            if (bufferedCount <= 0) return 0L
+            if (stepMode) return NEURAL_LOOKAHEAD_DEBOUNCE_MS
+            return if (bufferedCount >= 2 && queuedAheadSeconds >= NEURAL_SAFE_RUNWAY_SECONDS) {
+                NEURAL_LOOKAHEAD_DEBOUNCE_MS
+            } else {
+                0L
+            }
+        }
+
+        internal fun resolvePrewarmVoiceId(
+            bookOverrideId: String,
+            savedId: String,
+            defaultOfflineId: String?,
+        ): String? {
+            val explicit = bookOverrideId.ifEmpty { savedId }
+            if (explicit.isNotEmpty()) {
+                return explicit.takeIf {
+                    it.startsWith("kokoro.") ||
+                        it.startsWith("neutts.") ||
+                        it.startsWith("pokka.") ||
+                        it.startsWith("mili.")
+                }
+            }
+            return defaultOfflineId
+        }
+
         internal fun shouldOfferOfflineFallback(candidateId: String?, failedVoiceId: String?): Boolean =
             !candidateId.isNullOrEmpty() && candidateId != failedVoiceId
 
@@ -2154,13 +2199,30 @@ class Player(private val context: Context, private val core: YuyueCore, val deta
         }
     }
 
+    private fun prewarmOfflineVoice(dataDir: java.io.File) {
+        val langTag = detail.summary.language
+        val targetId = resolvePrewarmVoiceId(
+            bookOverrideId = Prefs.string("player.bookVoice.${detail.summary.id}"),
+            savedId = savedVoiceId(langTag),
+            defaultOfflineId = Voices.defaultNarrator(langTag)?.id,
+        ) ?: return
+        when {
+            targetId.startsWith("kokoro.") && KokoroModel.canRun(dataDir) ->
+                KokoroVoice.Engine.prewarm(core, dataDir, context.cacheDir)
+            targetId.startsWith("neutts.") && NeuTtsModel.canRun(dataDir) ->
+                NeuTtsVoice.Engine.prewarm(dataDir)
+            targetId.startsWith("pokka.") && PokkaModel.canRun(dataDir) ->
+                PokkaEngineHost.prewarm(dataDir)
+            targetId.startsWith("mili.") && MiliModel.canRun(dataDir) ->
+                MiliEngineHost.prewarm(dataDir)
+        }
+    }
+
     init {
         SystemVoice.Engine.init(context)
         ClonedVoices.init(context)
         runCatching { app.yuyue.YuyueApp.instance.library }.getOrNull()?.let { lib ->
-            if (KokoroModel.canRun(lib.dataDir)) {
-                KokoroVoice.Engine.prewarm(core, lib.dataDir, context.cacheDir)
-            }
+            prewarmOfflineVoice(lib.dataDir)
         }
         scope.launch {
             voicePrefChanged.collect {
