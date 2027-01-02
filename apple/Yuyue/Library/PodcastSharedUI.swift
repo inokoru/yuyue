@@ -4,6 +4,8 @@ import UniformTypeIdentifiers
 import YuyueCore
 #if os(macOS)
 import AppKit
+#elseif os(iOS)
+import UIKit
 #endif
 
 /// Shared visual primitives for Yuyue's warm-paper Podcast interface:
@@ -91,6 +93,8 @@ enum PodcastGlyph: Sendable {
     case refresh
     case xmark
     case chevronDown
+    case trash
+    case subscriptionsList
 }
 
 struct PodcastGlyphView: View {
@@ -213,6 +217,17 @@ private nonisolated struct PodcastGlyphPath: Shape {
             p.move(to: pt(11.5, 4.5)); p.addLine(to: pt(4.5, 11.5))
         case .chevronDown:
             p.move(to: pt(4.2, 6.2)); p.addLine(to: pt(8.0, 10.0)); p.addLine(to: pt(11.8, 6.2))
+        case .trash:
+            p.move(to: pt(3.2, 4.6)); p.addLine(to: pt(12.8, 4.6))
+            p.move(to: pt(6.2, 4.6)); p.addLine(to: pt(6.2, 3.2)); p.addLine(to: pt(9.8, 3.2)); p.addLine(to: pt(9.8, 4.6))
+            p.move(to: pt(4.5, 4.6)); p.addLine(to: pt(5.1, 12.8)); p.addLine(to: pt(10.9, 12.8)); p.addLine(to: pt(11.5, 4.6))
+        case .subscriptionsList:
+            p.move(to: pt(5.5, 4.4)); p.addLine(to: pt(13.0, 4.4))
+            p.move(to: pt(5.5, 8.0)); p.addLine(to: pt(13.0, 8.0))
+            p.move(to: pt(5.5, 11.6)); p.addLine(to: pt(13.0, 11.6))
+            p.move(to: pt(2.8, 4.4)); p.addLine(to: pt(3.3, 4.4))
+            p.move(to: pt(2.8, 8.0)); p.addLine(to: pt(3.3, 8.0))
+            p.move(to: pt(2.8, 11.6)); p.addLine(to: pt(3.3, 11.6))
         }
         return p
     }
@@ -1651,5 +1666,429 @@ struct PodcastDownloadsManagerSheet: View {
         .padding(12)
         .background(PodcastStyle.leafSurface(scheme), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(YYColor.line, lineWidth: 0.5))
+    }
+}
+
+// MARK: - Subscription Management & Unsubscribe Confirmation (Shared Mac + iOS)
+
+struct PodcastUnsubscribeTarget: Identifiable {
+    let channel: PodcastChannel
+    let impact: PodcastUnsubscribeImpact
+    var id: String { channel.id }
+}
+
+enum PodcastUnsubscribeCopy {
+    static func impactMessage(_ impact: PodcastUnsubscribeImpact) -> String {
+        let removable = Int(impact.removableEpisodes)
+        let clips = Int(impact.preservedClips)
+        if removable > 0 && clips > 0 {
+            return String(localized: "取消订阅后，不再自动获取该频道的新节目，并从「收听台」移除 \(removable) 期未收听的单集。已保存的 \(clips) 条「原声书摘」将始终保留。")
+        } else if removable > 0 {
+            return String(localized: "取消订阅后，不再自动获取该频道的新节目，并从「收听台」移除 \(removable) 期未收听的单集。")
+        } else if clips > 0 {
+            return String(localized: "取消订阅后，不再自动获取该频道的新节目。已保存的 \(clips) 条「原声书摘」将始终保留。")
+        } else {
+            return String(localized: "取消订阅后，不再自动获取该频道的新节目。")
+        }
+    }
+
+    static func toastTitle(_ receipt: PodcastUnsubscribeReceipt) -> String {
+        String(localized: "已取消订阅《\(receipt.channelTitle)》")
+    }
+
+    static func toastDetail(_ receipt: PodcastUnsubscribeReceipt) -> String {
+        let clips = Int(receipt.preservedClipCount)
+        let kept = Int(receipt.keptEpisodeCount)
+        if clips > 0 && kept > 0 {
+            return String(localized: "已保留 \(clips) 条原声书摘与 \(kept) 期已存单集")
+        } else if clips > 0 {
+            return String(localized: "已保留 \(clips) 条原声书摘")
+        } else if kept > 0 {
+            return String(localized: "已保留 \(kept) 期已存单集")
+        }
+        return ""
+    }
+
+    static func copyRSSLink(for channel: PodcastChannel) {
+        #if os(macOS)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(channel.feedUrl, forType: .string)
+        #elseif os(iOS)
+        UIPasteboard.general.string = channel.feedUrl
+        #endif
+    }
+}
+
+/// Crisp arrowless warm-paper dropdown menu for channel actions (`立即刷新频道` / `复制 RSS 链接` / red `取消订阅`),
+/// matching the approved prototype's floating card 1:1.
+struct PodcastChannelActionPopover: View {
+    let onRefresh: () -> Void
+    let onCopyRSS: () -> Void
+    let onUnsubscribe: () -> Void
+
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            PodcastActionMenuRow(title: String(localized: "立即刷新频道"), glyph: .refresh, danger: false, action: onRefresh)
+            PodcastActionMenuRow(title: String(localized: "复制 RSS 链接"), glyph: .link, danger: false, action: onCopyRSS)
+            Rectangle()
+                .fill(scheme == .dark ? Color.white.opacity(0.12) : Color(yy: YYRGBA(45, 40, 34, 0.12)))
+                .frame(height: 0.5)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 4)
+            PodcastActionMenuRow(title: String(localized: "取消订阅"), glyph: .trash, danger: true, action: onUnsubscribe)
+        }
+        .padding(5)
+        .frame(width: 176)
+    }
+}
+
+private struct PodcastActionMenuRow: View {
+    let title: String
+    let glyph: PodcastGlyph
+    let danger: Bool
+    let action: () -> Void
+
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Text(title)
+                    .font(.yy(size: 12.5))
+                Spacer(minLength: 8)
+                PodcastGlyphView(glyph: glyph, size: 12.5, lineWidth: 1.45)
+            }
+            .foregroundStyle(danger ? YYColor.danger : YYColor.t1)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(hovered ? (danger ? YYColor.danger.opacity(0.09) : YYColor.inset) : Color.clear)
+            )
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .onHover { over in hovered = over }
+    }
+}
+
+private struct PodcastSubRowActionButton: View {
+    let title: String
+    var danger = false
+    let action: () -> Void
+
+    @Environment(\.colorScheme) private var scheme
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.yy(size: 11))
+                .foregroundStyle(danger && hovered ? YYColor.danger : (danger ? YYColor.t2 : YYColor.t1))
+                .padding(.horizontal, 8.5)
+                .frame(height: 23)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(
+                            danger
+                                ? (hovered ? YYColor.danger.opacity(0.09) : Color.clear)
+                                : (hovered ? PodcastStyle.leafSurface(scheme) : YYColor.card)
+                        )
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(
+                            danger && hovered ? YYColor.danger.opacity(0.35) : PodcastStyle.pillBorder(scheme),
+                            lineWidth: 0.5
+                        )
+                )
+                .shadow(color: danger ? .clear : PodcastStyle.pillShadow(scheme), radius: 1, y: 0.5)
+                .contentShape(.rect)
+        }
+        .buttonStyle(YYPressStyle(scale: 0.96))
+        .onHover { over in hovered = over }
+    }
+}
+
+private struct PodcastGhostRefreshButton: View {
+    let title: String
+    let disabled: Bool
+    let action: () -> Void
+
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                PodcastGlyphView(glyph: .refresh, size: 11, lineWidth: 1.45)
+                Text(title)
+                    .font(.yy(size: 11))
+            }
+            .foregroundStyle(hovered ? YYColor.t1 : YYColor.t2)
+            .padding(.horizontal, 8)
+            .frame(height: 23)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(hovered ? YYColor.inset : Color.clear)
+            )
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .opacity(disabled ? 0.45 : 1)
+        .onHover { over in hovered = over }
+    }
+}
+
+private struct PodcastSubManagerRow: View {
+    let channel: PodcastChannel
+    let showKey: String
+    let meta: String
+    let isActive: Bool
+    let onSelect: () -> Void
+    let onUnsubscribe: () -> Void
+
+    @State private var hovered = false
+
+    var body: some View {
+        HStack(spacing: 9) {
+            Button(action: onSelect) {
+                HStack(spacing: 9) {
+                    PodcastShowMark(title: showKey, artworkURL: channel.artworkUrl, size: 26)
+                    VStack(alignment: .leading, spacing: 1.5) {
+                        Text(showKey)
+                            .font(.yy(size: 12.5, weight: .medium))
+                            .foregroundStyle(YYColor.t1)
+                            .lineLimit(1)
+                        Text(meta)
+                            .font(.yy(size: 11))
+                            .monospacedDigit()
+                            .foregroundStyle(YYColor.t3)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+
+            PodcastSubRowActionButton(title: String(localized: "查看"), danger: false, action: onSelect)
+
+            PodcastSubRowActionButton(title: String(localized: "退订"), danger: true, action: onUnsubscribe)
+                .accessibilityIdentifier("yy.podcast.unsubscribe.\(channel.id)")
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 7)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(isActive ? YYColor.inset : (hovered ? YYColor.inset.opacity(0.55) : Color.clear))
+        )
+        .onHover { over in hovered = over }
+    }
+}
+
+/// Lists all subscribed channels with quick filter jump, refresh all, and unsubscribe triggers.
+struct PodcastSubscriptionsManagerView: View {
+    let hub: PodcastHub
+    var activeShowKey: String? = nil
+    let onSelectShow: (String) -> Void
+    let onRefreshAll: () -> Void
+    let onRequestUnsubscribe: (PodcastChannel) -> Void
+    var onClose: (() -> Void)? = nil
+
+    @State private var refreshing = false
+
+    private func syncedCount(for channel: PodcastChannel) -> Int {
+        hub.allIssues.filter { $0.channelId == channel.id }.count
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Text(String(localized: "已订阅频道（\(hub.channels.count)）"))
+                    .font(PodcastStyle.songti(14))
+                    .foregroundStyle(YYColor.t1)
+                Spacer(minLength: 8)
+                if !hub.channels.isEmpty {
+                    PodcastGhostRefreshButton(
+                        title: refreshing ? String(localized: "刷新中…") : String(localized: "全部刷新"),
+                        disabled: refreshing
+                    ) {
+                        guard !refreshing else { return }
+                        refreshing = true
+                        onRefreshAll()
+                        Task {
+                            await hub.refreshAllChannels()
+                            refreshing = false
+                        }
+                    }
+                }
+                if let onClose {
+                    Button(action: onClose) {
+                        PodcastGlyphView(glyph: .xmark, size: 12, lineWidth: 1.6)
+                            .foregroundStyle(YYColor.t3)
+                            .frame(width: 26, height: 26)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(String(localized: "关闭"))
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.top, 4)
+            .padding(.bottom, 8)
+
+            if hub.channels.isEmpty {
+                Text("暂无已订阅频道")
+                    .font(.yy(size: 12.5))
+                    .foregroundStyle(YYColor.t3)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 28)
+            } else {
+                let rows = VStack(spacing: 1) {
+                    ForEach(hub.channels, id: \.id) { ch in
+                        let showKey = ch.title.isEmpty ? ch.id : ch.title
+                        let epCount = syncedCount(for: ch)
+                        let meta = [String(localized: "已同步 \(epCount) 期"), ch.author.trimmingCharacters(in: .whitespacesAndNewlines)]
+                            .filter { !$0.isEmpty }
+                            .joined(separator: " · ")
+
+                        PodcastSubManagerRow(
+                            channel: ch,
+                            showKey: showKey,
+                            meta: meta,
+                            isActive: activeShowKey == showKey,
+                            onSelect: { onSelectShow(showKey) },
+                            onUnsubscribe: { onRequestUnsubscribe(ch) }
+                        )
+                    }
+                }
+                if hub.channels.count > 6 {
+                    ScrollView(.vertical) {
+                        rows
+                    }
+                    .scrollIndicators(.never)
+                    .frame(height: 312)
+                } else {
+                    rows
+                }
+            }
+        }
+        .padding(8)
+    }
+}
+
+/// Confirmation dialog before unsubscribing, keeping saved episodes optional and clips always preserved.
+struct PodcastUnsubscribeConfirmSheet: View {
+    let target: PodcastUnsubscribeTarget
+    let onCancel: () -> Void
+    let onConfirm: (Bool) -> Void
+
+    @Environment(\.colorScheme) private var scheme
+    @AppStorage("appearance.tint") private var tintID = YYTint.byDefault.id
+    @State private var keepSaved = true
+
+    private var tint: YYTint { YYTint.resolve(tintID) }
+
+    var body: some View {
+        let ch = target.channel
+        let impact = target.impact
+        let showTitle = ch.title.isEmpty ? ch.id : ch.title
+        let subtitle = [
+            ch.author.trimmingCharacters(in: .whitespacesAndNewlines),
+            String(localized: "已同步 \(Int(impact.totalEpisodes)) 期"),
+        ].filter { !$0.isEmpty }.joined(separator: " · ")
+
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 11) {
+                PodcastShowMark(title: showTitle, artworkURL: ch.artworkUrl, size: 36)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(String(localized: "取消订阅《\(showTitle)》"))
+                        .font(PodcastStyle.songti(17))
+                        .foregroundStyle(YYColor.t1)
+                        .lineLimit(2)
+                    Text(subtitle)
+                        .font(.yy(size: 11.5))
+                        .monospacedDigit()
+                        .foregroundStyle(YYColor.t3)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+
+            Text(PodcastUnsubscribeCopy.impactMessage(impact))
+                .font(.yy(size: 12.5))
+                .foregroundStyle(YYColor.t2)
+                .lineSpacing(4.5)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Button {
+                keepSaved.toggle()
+            } label: {
+                HStack(alignment: .top, spacing: 9) {
+                    Image(systemName: keepSaved ? "checkmark.square.fill" : "square")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(keepSaved ? tint.accent : YYColor.t3)
+                        .padding(.top, 1)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("保留已下载音频、有进度及「稍后听」单集")
+                            .font(.yy(size: 12, weight: .medium))
+                            .foregroundStyle(YYColor.t1)
+                        Text(
+                            impact.keptSavedEpisodes > 0
+                                ? String(localized: "当前有 \(Int(impact.keptSavedEpisodes)) 期符合条件，取消订阅后仍可在本地继续收听")
+                                : String(localized: "当前暂无已下载或「稍后听」单集")
+                        )
+                        .font(.yy(size: 11.5))
+                        .foregroundStyle(YYColor.t3)
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .background(PodcastStyle.leafSurface(scheme), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(PodcastStyle.hairline(scheme), lineWidth: 0.5)
+                )
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("yy.podcast.unsubscribe.keepSaved")
+
+            HStack(spacing: 8) {
+                Spacer(minLength: 0)
+                PodcastPaperPill(title: String(localized: "取消"), height: 30, horizontalPadding: 14, action: onCancel)
+                    .keyboardShortcut(.cancelAction)
+
+                Button {
+                    onConfirm(keepSaved)
+                } label: {
+                    Text("取消订阅")
+                        .font(.yy(size: 12, weight: .medium))
+                        .foregroundStyle(Color.white)
+                        .padding(.horizontal, 14)
+                        .frame(height: 30)
+                        .background(YYColor.danger, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        .contentShape(.rect)
+                }
+                .buttonStyle(YYPressStyle(scale: 0.97))
+                .accessibilityIdentifier("yy.podcast.unsubscribe.confirm")
+            }
+            .padding(.top, 4)
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 18)
+        .padding(.bottom, 16)
+        #if os(macOS)
+        .frame(width: 404)
+        #else
+        .frame(maxWidth: .infinity)
+        #endif
+        .background(YYColor.card)
     }
 }

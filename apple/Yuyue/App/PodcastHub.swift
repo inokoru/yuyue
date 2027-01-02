@@ -786,6 +786,47 @@ final class PodcastHub {
         }
     }
 
+    func refreshChannel(_ channel: PodcastChannel) async {
+        _ = await subscribeRSS(urlString: channel.feedUrl, putLatestOnDesk: false, trackAdd: false)
+        exhaustedChannelIDs.remove(channel.id)
+    }
+
+    func unsubscribeImpact(for channel: PodcastChannel) -> PodcastUnsubscribeImpact {
+        (try? core.podcastUnsubscribeImpact(channelId: channel.id))
+            ?? PodcastUnsubscribeImpact(
+                totalEpisodes: 0,
+                keptSavedEpisodes: 0,
+                removableEpisodes: 0,
+                preservedClips: 0
+            )
+    }
+
+    @discardableResult
+    func unsubscribe(channel: PodcastChannel, keepSaved: Bool) -> PodcastUnsubscribeReceipt? {
+        guard let receipt = try? core.podcastUnsubscribeChannel(channelId: channel.id, keepSaved: keepSaved) else {
+            return nil
+        }
+        let removedSet = Set(receipt.removedIssueIds)
+        if let activeID = activeIssueID, removedSet.contains(activeID) {
+            stop()
+            activeIssueID = nil
+        }
+        for id in receipt.removedIssueIds {
+            transcripts.removeValue(forKey: id)
+            highlightIDs.removeValue(forKey: id)
+            interrupts.removeValue(forKey: id)
+        }
+        exhaustedChannelIDs.remove(channel.id)
+        loadingMoreChannelIDs.remove(channel.id)
+        reload()
+        return receipt
+    }
+
+    func restoreUnsubscribedChannel(_ receipt: PodcastUnsubscribeReceipt) {
+        try? core.podcastRestoreChannel(channelId: receipt.channelId, issueIds: receipt.removedIssueIds)
+        reload()
+    }
+
     func channel(forShowKey key: String) -> PodcastChannel? {
         channels.first { ($0.title.isEmpty ? $0.id : $0.title) == key }
     }

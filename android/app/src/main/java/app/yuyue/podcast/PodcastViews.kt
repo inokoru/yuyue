@@ -68,6 +68,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -329,6 +331,7 @@ fun PodcastShelfContent(
     onOpenIssue: (String) -> Unit,
 ) {
     val hub = library.podcastHub
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val tint = YY.tint
 
@@ -339,6 +342,8 @@ fun PodcastShelfContent(
     var studioKind by remember { mutableStateOf<StudioKind?>(null) }
     var drawerTab by remember { mutableStateOf<PodcastDrawerTab?>(null) }
     var downloadsOpen by remember { mutableStateOf(false) }
+    var allSubsOpen by remember { mutableStateOf(false) }
+    var unsubscribeTarget by remember { mutableStateOf<PodcastUnsubscribeTarget?>(null) }
     var hasNewClipDot by remember { mutableStateOf(false) }
     var plusMenu by remember { mutableStateOf(false) }
 
@@ -485,6 +490,11 @@ fun PodcastShelfContent(
                     if (hub.channels.isNotEmpty()) {
                         HorizontalDivider(color = YY.c.line, thickness = 0.5.dp)
                         DropdownMenuItem(
+                            text = { Text(t("全部订阅 · %lld", hub.channels.size), color = YY.c.t1) },
+                            leadingIcon = { Icon(Icons.collection, null, tint = YY.c.t2, modifier = Modifier.size(18.dp)) },
+                            onClick = { plusMenu = false; allSubsOpen = true },
+                        )
+                        DropdownMenuItem(
                             text = { Text(t("刷新订阅节目"), color = YY.c.t1) },
                             leadingIcon = { Icon(Icons.clockwise, null, tint = YY.c.t2, modifier = Modifier.size(18.dp)) },
                             onClick = {
@@ -524,6 +534,30 @@ fun PodcastShelfContent(
         ) {
             FilterRailPill(t("全部"), showFilter == ShowFilter.All, null, false, false) {
                 showFilter = ShowFilter.All
+            }
+            if (hub.channels.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .height(32.dp)
+                        .clip(CircleShape)
+                        .background(YY.c.card)
+                        .border(0.5.dp, YY.c.pillLine, CircleShape)
+                        .pressable(label = t("全部订阅 · %lld", hub.channels.size), scale = 0.97f) { allSubsOpen = true }
+                        .padding(horizontal = 11.dp)
+                        .testTag("yy.podcast.allSubs"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        t("全部订阅 · %lld", hub.channels.size),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = YY.c.t1,
+                        style = YY.tnum,
+                        maxLines = 1,
+                    )
+                    Icon(Icons.chevronDown, null, tint = YY.c.t2, modifier = Modifier.size(11.dp))
+                }
             }
             FilterRailPill(t("书房电台"), showFilter == ShowFilter.Studio, null, true, true) {
                 showFilter = if (showFilter == ShowFilter.Studio) ShowFilter.All else ShowFilter.Studio
@@ -613,7 +647,7 @@ fun PodcastShelfContent(
             val isSingleShow = showFilter == ShowFilter.Show(show.key)
             val matchedChannel = hub.channelForShowKey(show.key)
             val visibleEps = if (isSingleShow) eps else eps.take(5)
-            if (eps.isNotEmpty()) {
+            if (eps.isNotEmpty() || (isSingleShow && matchedChannel != null)) {
                 PodcastStationeryCard(cornerRadius = 14.dp) {
                     Column(Modifier.padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 4.dp)) {
                         Row(
@@ -642,6 +676,30 @@ fun PodcastShelfContent(
                                 PodcastPaperPill(t("查看全部"), height = 24.dp, horizontalPadding = 9.dp) {
                                     showFilter = ShowFilter.Show(show.key)
                                 }
+                            }
+                            if (matchedChannel != null) {
+                                PodcastChannelMenuButton(
+                                    channel = matchedChannel,
+                                    singleShow = isSingleShow,
+                                    onRefresh = {
+                                        scope.launch {
+                                            hub.refreshChannel(matchedChannel)
+                                            val chTitle = matchedChannel.title.ifBlank { matchedChannel.id }
+                                            library.note(Library.Toast.Icon.Check, t("已刷新《%@》", chTitle), "")
+                                        }
+                                    },
+                                    onCopyRss = {
+                                        PodcastUnsubscribeCopy.copyRssLink(context, matchedChannel)
+                                        val chTitle = matchedChannel.title.ifBlank { matchedChannel.id }
+                                        library.note(Library.Toast.Icon.Check, t("已复制《%@》的 RSS 链接", chTitle), "")
+                                    },
+                                    onUnsubscribe = {
+                                        unsubscribeTarget = PodcastUnsubscribeTarget(
+                                            channel = matchedChannel,
+                                            impact = hub.unsubscribeImpact(matchedChannel),
+                                        )
+                                    },
+                                )
                             }
                         }
                         visibleEps.forEachIndexed { idx, ep ->
@@ -704,6 +762,60 @@ fun PodcastShelfContent(
 
     if (downloadsOpen) {
         PodcastDownloadsSheet(hub = hub) { downloadsOpen = false }
+    }
+
+    if (allSubsOpen) {
+        PodcastSubscriptionsSheet(
+            hub = hub,
+            activeShowKey = (showFilter as? ShowFilter.Show)?.key,
+            onSelectShow = { key ->
+                allSubsOpen = false
+                showFilter = ShowFilter.Show(key)
+            },
+            onRefreshedAll = { count ->
+                library.note(Library.Toast.Icon.Check, t("已刷新 %lld 档订阅", count), "")
+            },
+            onRequestUnsubscribe = { ch ->
+                allSubsOpen = false
+                unsubscribeTarget = PodcastUnsubscribeTarget(
+                    channel = ch,
+                    impact = hub.unsubscribeImpact(ch),
+                )
+            },
+            onDismiss = { allSubsOpen = false },
+        )
+    }
+
+    unsubscribeTarget?.let { target ->
+        PodcastUnsubscribeConfirmSheet(
+            target = target,
+            onCancel = { unsubscribeTarget = null },
+            onConfirm = { keepSaved ->
+                unsubscribeTarget = null
+                val prevFilter = showFilter
+                val receipt = hub.unsubscribeChannel(target.channel, keepSaved)
+                if (receipt != null) {
+                    val removedKey = target.channel.title.ifBlank { target.channel.id }
+                    if (showFilter == ShowFilter.Show(removedKey)) {
+                        showFilter = ShowFilter.All
+                    }
+                    library.show(
+                        Library.Toast(
+                            icon = Library.Toast.Icon.Delete,
+                            title = PodcastUnsubscribeCopy.toastTitle(receipt),
+                            detail = PodcastUnsubscribeCopy.toastDetail(receipt),
+                            danger = true,
+                        ) {
+                            hub.restoreUnsubscribedChannel(receipt)
+                            if (prevFilter == ShowFilter.Show(removedKey)) {
+                                showFilter = prevFilter
+                            }
+                            library.note(Library.Toast.Icon.Check, t("已恢复订阅《%@》", receipt.channelTitle), "")
+                        },
+                    )
+                }
+            },
+        )
     }
 
     drawerTab?.let { initialTab ->

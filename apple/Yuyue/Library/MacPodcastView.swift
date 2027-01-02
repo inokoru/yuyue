@@ -35,6 +35,7 @@ struct MacPodcastView: View {
         let actionAccent: Bool
         let action: (() -> Void)?
         let isNowPlayingGroup: Bool
+        let channel: PodcastChannel?
         let loadMoreChannel: PodcastChannel?
         let issues: [PodcastIssue]
     }
@@ -50,6 +51,21 @@ struct MacPodcastView: View {
     @State private var importingAudio = false
     @State private var downloadsManagerShown = false
     @State private var exportTarget: PodcastExportTarget?
+    private enum ActiveDropdown: Equatable {
+        case allSubs(anchorKey: String, anchor: CGRect, alignRight: Bool)
+        case channelMenu(anchorKey: String, channelID: String, anchor: CGRect)
+
+        var anchorKey: String {
+            switch self {
+            case .allSubs(let key, _, _), .channelMenu(let key, _, _): return key
+            }
+        }
+    }
+
+    @State private var activeDropdown: ActiveDropdown?
+    @State private var dropdownSize: CGSize = .zero
+    @State private var anchorStore = PodcastAnchorFrameStore()
+    @State private var unsubscribeTarget: PodcastUnsubscribeTarget?
 
     // Right desk command search / paste-link state
     @State private var searchQuery = ""
@@ -207,6 +223,14 @@ struct MacPodcastView: View {
             return .handled
         }
         .onKeyPress(.escape) {
+            if unsubscribeTarget != nil {
+                withAnimation(YYMotion.quick) { unsubscribeTarget = nil }
+                return .handled
+            }
+            if activeDropdown != nil {
+                activeDropdown = nil
+                return .handled
+            }
             if drawerOpen {
                 var t = Transaction()
                 t.disablesAnimations = true
@@ -312,17 +336,155 @@ struct MacPodcastView: View {
                     .padding(14)
                     .transition(YYMotion.reduce ? .opacity : .move(edge: .trailing).combined(with: .opacity))
                 }
+
+                // Arrowless Warm-Paper Floating Dropdown Layer (1:1 prototype yy-popover, zero NSPopover arrow!)
+                if let dropdown = activeDropdown {
+                    dropdownOverlay(dropdown, canvasSize: geo.size)
+                        .zIndex(150)
+                }
+
+                // Centered Warm-Card Unsubscribe Confirmation Modal (matches prototype 1:1)
+                if let target = unsubscribeTarget {
+                    ZStack {
+                        Color.black.opacity(scheme == .dark ? 0.44 : 0.24)
+                            .ignoresSafeArea()
+                            .onTapGesture {
+                                withAnimation(YYMotion.quick) { unsubscribeTarget = nil }
+                            }
+
+                        PodcastUnsubscribeConfirmSheet(
+                            target: target,
+                            onCancel: {
+                                withAnimation(YYMotion.quick) { unsubscribeTarget = nil }
+                            },
+                            onConfirm: { keepSaved in
+                                withAnimation(YYMotion.quick) { unsubscribeTarget = nil }
+                                performUnsubscribe(channel: target.channel, keepSaved: keepSaved)
+                            }
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .strokeBorder(PodcastStyle.pillBorder(scheme), lineWidth: 0.5)
+                        )
+                        .shadow(
+                            color: scheme == .dark ? Color.black.opacity(0.6) : Color(yy: YYRGBA(24, 20, 15, 0.16)),
+                            radius: 26,
+                            y: 12
+                        )
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .transition(YYMotion.reduce ? .opacity : .opacity.combined(with: .scale(scale: 0.96)))
+                    .zIndex(200)
+                }
             }
+            .coordinateSpace(name: "podcastCanvas")
         }
         .background(YYColor.bg)
         .ignoresSafeArea(.container, edges: .top)
         .animation(YYMotion.standard, value: drawerOpen)
+        .animation(YYMotion.quick, value: unsubscribeTarget?.id)
     }
 
     // MARK: - Top Bar (Recessed Matte Bookplate Tray + Single Clean Add Button)
 
+    private var activeShowKey: String? {
+        if case .show(let key) = showFilter { return key }
+        return nil
+    }
+
+    private func toggleAllSubsDropdown(anchorKey: String, alignRight: Bool) {
+        if activeDropdown?.anchorKey == anchorKey {
+            activeDropdown = nil
+            return
+        }
+        let anchor = anchorStore.frames[anchorKey] ?? CGRect(x: 240, y: 44, width: 120, height: 26)
+        dropdownSize = .zero
+        activeDropdown = .allSubs(anchorKey: anchorKey, anchor: anchor, alignRight: alignRight)
+    }
+
+    private func toggleChannelMenuDropdown(anchorKey: String, channel: PodcastChannel) {
+        if activeDropdown?.anchorKey == anchorKey {
+            activeDropdown = nil
+            return
+        }
+        let anchor = anchorStore.frames[anchorKey] ?? CGRect(x: 520, y: 92, width: 72, height: 24)
+        dropdownSize = .zero
+        activeDropdown = .channelMenu(anchorKey: anchorKey, channelID: channel.id, anchor: anchor)
+    }
+
+    @ViewBuilder
+    private func dropdownOverlay(_ dropdown: ActiveDropdown, canvasSize: CGSize) -> some View {
+        ZStack(alignment: .topLeading) {
+            Color.clear
+                .contentShape(.rect)
+                .onTapGesture { activeDropdown = nil }
+
+            Group {
+                switch dropdown {
+                case .allSubs(_, let anchor, let alignRight):
+                    PodcastSubscriptionsManagerView(
+                        hub: hub,
+                        activeShowKey: activeShowKey,
+                        onSelectShow: { key in
+                            activeDropdown = nil
+                            withAnimation(YYMotion.quick) { showFilter = .show(key) }
+                        },
+                        onRefreshAll: {
+                            showToast(String(localized: "已刷新 \(hub.channels.count) 档订阅"))
+                        },
+                        onRequestUnsubscribe: { ch in
+                            activeDropdown = nil
+                            requestUnsubscribe(ch)
+                        }
+                    )
+                    .frame(width: 326)
+                    .background {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(YYColor.card)
+                            .shadow(
+                                color: scheme == .dark ? Color.black.opacity(0.48) : Color(yy: YYRGBA(24, 20, 15, 0.14)),
+                                radius: 18,
+                                y: 8
+                            )
+                    }
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(PodcastStyle.pillBorder(scheme), lineWidth: 0.5)
+                            .allowsHitTesting(false)
+                    }
+                    .id(dropdown.anchorKey)
+                    .modifier(PodcastDropdownPop(anchor: anchor, alignRight: alignRight, estimatedWidth: 326, canvasSize: canvasSize, cardSize: $dropdownSize))
+
+                case .channelMenu(_, let channelID, let anchor):
+                    if let ch = hub.channels.first(where: { $0.id == channelID }) {
+                        channelActionPopover(for: ch)
+                            .background {
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .fill(YYColor.card)
+                                    .shadow(
+                                        color: scheme == .dark ? Color.black.opacity(0.48) : Color(yy: YYRGBA(24, 20, 15, 0.14)),
+                                        radius: 18,
+                                        y: 8
+                                    )
+                            }
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .strokeBorder(PodcastStyle.pillBorder(scheme), lineWidth: 0.5)
+                                    .allowsHitTesting(false)
+                            }
+                            .id(dropdown.anchorKey)
+                            .modifier(PodcastDropdownPop(anchor: anchor, alignRight: true, estimatedWidth: 176, canvasSize: canvasSize, cardSize: $dropdownSize))
+                    }
+                }
+            }
+        }
+        .frame(width: canvasSize.width, height: canvasSize.height, alignment: .topLeading)
+    }
+
     private func topBar(leadPad: CGFloat, trailPad: CGFloat) -> some View {
-        HStack(alignment: .center, spacing: 12) {
+        let topRightSubsOpen = activeDropdown?.anchorKey == "topRightSubs"
+        return HStack(alignment: .center, spacing: 10) {
             ViewThatFits(in: .horizontal) {
                 showTrayContent
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -336,6 +498,48 @@ struct MacPodcastView: View {
 
             HStack(spacing: 7) {
                 if !hub.channels.isEmpty {
+                    Button {
+                        toggleAllSubsDropdown(anchorKey: "topRightSubs", alignRight: true)
+                    } label: {
+                        ZStack(alignment: .topTrailing) {
+                            PodcastGlyphView(glyph: .subscriptionsList, size: 14, lineWidth: 1.45)
+                                .foregroundStyle(topRightSubsOpen ? YYColor.t1 : YYColor.t2)
+                                .frame(width: 32, height: 32)
+                                .background(Circle().fill(YYColor.card))
+                                .overlay(
+                                    Circle().strokeBorder(PodcastStyle.pillBorder(scheme), lineWidth: 0.5)
+                                )
+                                .overlay {
+                                    if topRightSubsOpen {
+                                        Circle()
+                                            .strokeBorder(PodcastStyle.pillBorder(scheme).opacity(1.2), lineWidth: 1.5)
+                                            .padding(-2)
+                                    }
+                                }
+                                .shadow(color: PodcastStyle.pillShadow(scheme), radius: 2.5, y: 1)
+
+                            if hub.channels.count > 1 {
+                                Text("\(hub.channels.count)")
+                                    .font(.yy(size: 9.5, weight: .semibold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(YYColor.card)
+                                    .padding(.horizontal, 3.5)
+                                    .frame(minWidth: 15, minHeight: 15)
+                                    .background(Capsule().fill(YYColor.t1))
+                                    .overlay(Capsule().strokeBorder(YYColor.bg, lineWidth: 1.5))
+                                    .offset(x: 3, y: -3)
+                            }
+                        }
+                        .contentShape(Circle())
+                    }
+                    .buttonStyle(YYPressStyle(scale: 0.95))
+                    .help(String(localized: "已订阅频道（\(hub.channels.count)）"))
+                    .accessibilityLabel(String(localized: "已订阅频道（\(hub.channels.count)）"))
+                    .accessibilityIdentifier("yy.podcast.allSubs")
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("podcastCanvas")) } action: {
+                        anchorStore.frames["topRightSubs"] = $0
+                    }
+
                     PodcastCircleIconButton(
                         symbol: "arrow.clockwise",
                         size: 32,
@@ -380,7 +584,7 @@ struct MacPodcastView: View {
                 isStudio: true
             )
 
-            ForEach(externalShows.prefix(7), id: \.key) { item in
+            ForEach(externalShows.prefix(5), id: \.key) { item in
                 trayShowButton(
                     filter: .show(item.key),
                     title: item.title,
@@ -463,6 +667,11 @@ struct MacPodcastView: View {
         }
         .buttonStyle(.plain)
         .help(title)
+        .contextMenu {
+            if case .show(let key) = target, let ch = hub.channel(forShowKey: key) {
+                channelMenuItems(for: ch)
+            }
+        }
     }
 
     // MARK: - Left Column: Structured Collapsible Podcast Groups
@@ -485,6 +694,7 @@ struct MacPodcastView: View {
                         if let first = inProgress.first { hub.selectAndPlay(first) }
                     },
                     isNowPlayingGroup: true,
+                    channel: nil,
                     loadMoreChannel: nil,
                     issues: inProgress
                 ))
@@ -509,6 +719,7 @@ struct MacPodcastView: View {
                     actionAccent: true,
                     action: { studioSheet = StudioLaunch(kind: .weeklyDigest) },
                     isNowPlayingGroup: false,
+                    channel: nil,
                     loadMoreChannel: nil,
                     issues: studioShown
                 ))
@@ -528,7 +739,8 @@ struct MacPodcastView: View {
                     : String(localized: "\(rest.count) 期")
                 let hasEnglish = rest.contains { $0.language.lowercased().hasPrefix("en") }
                 let suffix = hasEnglish ? String(localized: " · 原声线中文就绪") : String(localized: " · 中文深度访谈")
-                let hasMoreOrChannel = rest.count > 5 || hub.channel(forShowKey: show.key) != nil
+                let matchedChannel = hub.channel(forShowKey: show.key)
+                let hasMoreOrChannel = rest.count > 5 || matchedChannel != nil
                 sections.append(GroupSection(
                     id: "show-\(show.key)",
                     title: show.title,
@@ -537,6 +749,7 @@ struct MacPodcastView: View {
                     actionAccent: false,
                     action: hasMoreOrChannel ? { withAnimation(YYMotion.quick) { showFilter = .show(show.key) } } : nil,
                     isNowPlayingGroup: false,
+                    channel: matchedChannel,
                     loadMoreChannel: nil,
                     issues: Array(rest.prefix(5))
                 ))
@@ -554,6 +767,7 @@ struct MacPodcastView: View {
                 actionAccent: true,
                 action: { studioSheet = StudioLaunch(kind: .weeklyDigest) },
                 isNowPlayingGroup: false,
+                channel: nil,
                 loadMoreChannel: nil,
                 issues: studioAll
             ))
@@ -562,15 +776,17 @@ struct MacPodcastView: View {
             let list = hub.allIssues.filter {
                 $0.studioKind == nil && ($0.showTitle.isEmpty ? String(localized: "单集导入") : $0.showTitle) == key
             }.sorted { $0.publishedAt > $1.publishedAt }
+            let matchedChannel = hub.channel(forShowKey: key)
             sections.append(GroupSection(
                 id: "show-\(key)",
                 title: key,
                 meta: String(localized: "\(list.count) 期"),
-                actionTitle: String(localized: "全部节目"),
+                actionTitle: nil,
                 actionAccent: false,
-                action: { withAnimation(YYMotion.quick) { showFilter = .all } },
+                action: nil,
                 isNowPlayingGroup: false,
-                loadMoreChannel: hub.channel(forShowKey: key),
+                channel: nil,
+                loadMoreChannel: matchedChannel,
                 issues: list
             ))
         }
@@ -583,6 +799,11 @@ struct MacPodcastView: View {
         let showDiscover = showFilter == .all && externalShows.isEmpty
         let allIDs = sections.map(\.id) + (showDiscover ? ["discover"] : [])
         let allCollapsed = !allIDs.isEmpty && allIDs.allSatisfy { collapsedGroupIDs.contains($0) }
+        let singleShowChannel: PodcastChannel? = {
+            if case .show(let key) = showFilter { return hub.channel(forShowKey: key) }
+            return nil
+        }()
+        let isSingleShow: Bool = if case .show = showFilter { true } else { false }
         let headerTitle: String = switch showFilter {
         case .all: String(localized: "收听台")
         case .studio: String(localized: "书房电台")
@@ -591,27 +812,90 @@ struct MacPodcastView: View {
         let groupCount = sections.count + (showDiscover ? 1 : 0)
 
         return VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .center, spacing: 10) {
-                HStack(alignment: .firstTextBaseline, spacing: 9) {
-                    Text(headerTitle)
-                        .font(PodcastStyle.songti(16))
-                        .foregroundStyle(YYColor.t1)
-                    Text(String(localized: "\(groupCount) 组 · \(hub.allIssues.count) 期"))
-                        .font(.yy(size: 11.5))
-                        .monospacedDigit()
-                        .foregroundStyle(YYColor.t3)
-                }
-                Spacer()
-                PodcastPaperPill(
-                    title: allCollapsed ? String(localized: "全部展开") : String(localized: "全部折叠"),
-                    symbol: allCollapsed ? "chevron.right" : nil,
-                    glyph: allCollapsed ? nil : .chevronDown
-                ) {
-                    withAnimation(YYMotion.quick) {
-                        if allCollapsed {
-                            collapsedGroupIDs.removeAll()
-                        } else {
-                            collapsedGroupIDs = Set(allIDs)
+            HStack(alignment: .center, spacing: 8) {
+                if isSingleShow {
+                    PodcastPaperPill(
+                        title: String(localized: "返回收听台"),
+                        symbol: "arrow.left",
+                        height: 26,
+                        horizontalPadding: 10
+                    ) {
+                        withAnimation(YYMotion.quick) { showFilter = .all }
+                    }
+                    Spacer()
+                    if let ch = singleShowChannel {
+                        let key = "header-\(ch.id)"
+                        let isOpen = activeDropdown?.anchorKey == key
+                        Button {
+                            toggleChannelMenuDropdown(anchorKey: key, channel: ch)
+                        } label: {
+                            HStack(spacing: 4.5) {
+                                Text("已订阅")
+                                    .font(.yy(size: 11))
+                                PodcastGlyphView(glyph: .chevronDown, size: 10, lineWidth: 1.5)
+                                    .foregroundStyle(YYColor.t3)
+                            }
+                            .foregroundStyle(YYColor.t1)
+                            .padding(.horizontal, 9)
+                            .frame(height: 24)
+                            .background(YYColor.card, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(PodcastStyle.pillBorder(scheme), lineWidth: 0.5)
+                            )
+                            .overlay {
+                                if isOpen {
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .strokeBorder(PodcastStyle.pillBorder(scheme).opacity(1.2), lineWidth: 1.5)
+                                        .padding(-2.5)
+                                }
+                            }
+                            .shadow(color: PodcastStyle.pillShadow(scheme), radius: 1.5, y: 1)
+                            .contentShape(.rect)
+                        }
+                        .buttonStyle(YYPressStyle(scale: 0.97))
+                        .help(String(localized: "频道操作"))
+                        .accessibilityIdentifier("yy.podcast.channelMenu.\(ch.id)")
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("podcastCanvas")) } action: {
+                            anchorStore.frames[key] = $0
+                        }
+                    }
+                } else {
+                    HStack(alignment: .firstTextBaseline, spacing: 9) {
+                        Text(headerTitle)
+                            .font(PodcastStyle.songti(16))
+                            .foregroundStyle(YYColor.t1)
+                        Text(String(localized: "\(groupCount) 组 · \(hub.allIssues.count) 期"))
+                            .font(.yy(size: 11.5))
+                            .monospacedDigit()
+                            .foregroundStyle(YYColor.t3)
+                    }
+                    Spacer()
+                    if showFilter == .all && !hub.channels.isEmpty {
+                        PodcastPaperPill(
+                            title: String(localized: "管理订阅"),
+                            height: 24,
+                            horizontalPadding: 9
+                        ) {
+                            toggleAllSubsDropdown(anchorKey: "sectionSubs", alignRight: true)
+                        }
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("podcastCanvas")) } action: {
+                            anchorStore.frames["sectionSubs"] = $0
+                        }
+                    }
+                    PodcastPaperPill(
+                        title: allCollapsed ? String(localized: "全部展开") : String(localized: "全部折叠"),
+                        symbol: allCollapsed ? "chevron.right" : nil,
+                        glyph: allCollapsed ? nil : .chevronDown,
+                        height: 24,
+                        horizontalPadding: 9
+                    ) {
+                        withAnimation(YYMotion.quick) {
+                            if allCollapsed {
+                                collapsedGroupIDs.removeAll()
+                            } else {
+                                collapsedGroupIDs = Set(allIDs)
+                            }
                         }
                     }
                 }
@@ -654,6 +938,30 @@ struct MacPodcastView: View {
 
                     if let actionTitle = section.actionTitle, let action = section.action {
                         PodcastPaperPill(title: actionTitle, accent: section.actionAccent, action: action)
+                    }
+
+                    if let ch = section.channel {
+                        let key = "card-\(ch.id)"
+                        let isOpen = activeDropdown?.anchorKey == key
+                        Button {
+                            toggleChannelMenuDropdown(anchorKey: key, channel: ch)
+                        } label: {
+                            Image(systemName: "ellipsis")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(isOpen ? YYColor.t1 : YYColor.t3)
+                                .frame(width: 26, height: 24)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .fill(isOpen ? YYColor.inset : Color.clear)
+                                )
+                                .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .help(String(localized: "频道操作"))
+                        .accessibilityIdentifier("yy.podcast.channelMenu.\(ch.id)")
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("podcastCanvas")) } action: {
+                            anchorStore.frames[key] = $0
+                        }
                     }
 
                     Button {
@@ -1997,6 +2305,80 @@ struct MacPodcastView: View {
     private func showToast(_ text: String, icon: String = "checkmark") {
         library.note(icon: icon, text, "")
     }
+
+    private func channelActionPopover(for channel: PodcastChannel) -> some View {
+        PodcastChannelActionPopover(
+            onRefresh: {
+                activeDropdown = nil
+                Task {
+                    await hub.refreshChannel(channel)
+                    let showTitle = channel.title.isEmpty ? channel.id : channel.title
+                    showToast(String(localized: "已刷新《\(showTitle)》"))
+                }
+            },
+            onCopyRSS: {
+                activeDropdown = nil
+                PodcastUnsubscribeCopy.copyRSSLink(for: channel)
+                let showTitle = channel.title.isEmpty ? channel.id : channel.title
+                showToast(String(localized: "已复制《\(showTitle)》的 RSS 链接"))
+            },
+            onUnsubscribe: {
+                activeDropdown = nil
+                requestUnsubscribe(channel)
+            }
+        )
+    }
+
+    @ViewBuilder
+    private func channelMenuItems(for channel: PodcastChannel) -> some View {
+        Button {
+            Task {
+                await hub.refreshChannel(channel)
+                let showTitle = channel.title.isEmpty ? channel.id : channel.title
+                showToast(String(localized: "已刷新《\(showTitle)》"))
+            }
+        } label: {
+            Label(String(localized: "立即刷新频道"), systemImage: "arrow.clockwise")
+        }
+        Button {
+            PodcastUnsubscribeCopy.copyRSSLink(for: channel)
+            let showTitle = channel.title.isEmpty ? channel.id : channel.title
+            showToast(String(localized: "已复制《\(showTitle)》的 RSS 链接"))
+        } label: {
+            Label(String(localized: "复制 RSS 链接"), systemImage: "link")
+        }
+        Divider()
+        Button(role: .destructive) {
+            requestUnsubscribe(channel)
+        } label: {
+            Label(String(localized: "取消订阅"), systemImage: "trash")
+        }
+    }
+
+    private func requestUnsubscribe(_ channel: PodcastChannel) {
+        let impact = hub.unsubscribeImpact(for: channel)
+        withAnimation(YYMotion.quick) {
+            unsubscribeTarget = PodcastUnsubscribeTarget(channel: channel, impact: impact)
+        }
+    }
+
+    private func performUnsubscribe(channel: PodcastChannel, keepSaved: Bool) {
+        let prevFilter = showFilter
+        guard let receipt = hub.unsubscribe(channel: channel, keepSaved: keepSaved) else { return }
+        let removedKey = channel.title.isEmpty ? channel.id : channel.title
+        if case .show(let activeKey) = showFilter, activeKey == removedKey {
+            withAnimation(YYMotion.quick) { showFilter = .all }
+        }
+        let title = PodcastUnsubscribeCopy.toastTitle(receipt)
+        let detail = PodcastUnsubscribeCopy.toastDetail(receipt)
+        library.noteUndo(icon: "trash", danger: true, title, detail) {
+            hub.restoreUnsubscribedChannel(receipt)
+            if case .show(let key) = prevFilter, key == removedKey {
+                withAnimation(YYMotion.quick) { showFilter = prevFilter }
+            }
+            showToast(String(localized: "已恢复订阅《\(receipt.channelTitle)》"))
+        }
+    }
 }
 
 /// Isolates 4Hz `hub.currentTime` observation so playing audio only redraws the active row/scrubber,
@@ -2009,6 +2391,42 @@ private struct PodcastHomeLiveTimeScope<Content: View>: View {
 
     var body: some View {
         content(isActive ? hub.currentTime : fallbackTime)
+    }
+}
+
+/// Plain non-observable storage for dropdown trigger rects so scrolling/resizing never triggers view invalidation.
+private final class PodcastAnchorFrameStore {
+    var frames: [String: CGRect] = [:]
+}
+
+/// Positions an arrowless floating dropdown card 6pt below its trigger (or flips above near the bottom edge),
+/// matching `podcast-subscriptions-prototype.html` and `MacShelfView.MenuPop`.
+private struct PodcastDropdownPop: ViewModifier {
+    let anchor: CGRect
+    let alignRight: Bool
+    let estimatedWidth: CGFloat
+    let canvasSize: CGSize
+    @Binding var cardSize: CGSize
+    @State private var shown = false
+
+    func body(content: Content) -> some View {
+        let margin: CGFloat = 12
+        let w = cardSize.width > 0 ? cardSize.width : estimatedWidth
+        let h = cardSize.height > 0 ? cardSize.height : 120
+        let rawX = alignRight ? (anchor.maxX - w) : anchor.minX
+        let x = min(max(margin, rawX), max(margin, canvasSize.width - w - margin))
+        let belowY = anchor.maxY + 6
+        let flippedY = belowY + h > canvasSize.height - 16
+        let y = flippedY ? max(margin, anchor.minY - h - 6) : belowY
+        let scaleAnchor = UnitPoint(x: alignRight ? 1 : 0, y: flippedY ? 1 : 0)
+
+        return content
+            .onGeometryChange(for: CGSize.self, of: \.size) { cardSize = $0 }
+            .scaleEffect(shown || YYMotion.reduce ? 1 : 0.96, anchor: scaleAnchor)
+            .offset(y: shown || YYMotion.reduce ? 0 : (flippedY ? 3 : -3))
+            .opacity(shown ? 1 : 0)
+            .onAppear { withAnimation(YYMotion.quick) { shown = true } }
+            .offset(x: x, y: y)
     }
 }
 

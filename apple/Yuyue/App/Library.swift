@@ -882,6 +882,11 @@ final class Library {
         show(Toast(icon: icon, title: title, detail: detail))
     }
 
+    /// A reversible action toast banner with an Undo button.
+    func noteUndo(icon: String, danger: Bool = false, _ title: String, _ detail: String, undo: @escaping () -> Void) {
+        show(Toast(icon: icon, danger: danger, title: title, detail: detail, undo: undo))
+    }
+
     private func show(_ toast: Toast) {
         self.toast = toast
         Task { [weak self] in

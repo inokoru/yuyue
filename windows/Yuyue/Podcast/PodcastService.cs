@@ -335,6 +335,18 @@ public sealed class PodcastService
         catch { return []; }
     }
 
+    public PodcastUnsubscribeImpact GetUnsubscribeImpact(string channelId)
+    {
+        try { return _library.Core.PodcastUnsubscribeImpact(channelId); }
+        catch { return new PodcastUnsubscribeImpact(0u, 0u, 0u, 0u); }
+    }
+
+    public PodcastUnsubscribeReceipt UnsubscribeChannel(string channelId, bool keepSaved) =>
+        _library.Core.PodcastUnsubscribeChannel(channelId, keepSaved);
+
+    public void RestoreChannel(string channelId, string[] removedIssueIds) =>
+        _library.Core.PodcastRestoreChannel(channelId, removedIssueIds);
+
     public IReadOnlyList<PodcastIssue> GetIssues(PodcastPlacement? placement = null)
     {
         try { return _library.Core.PodcastIssues(placement); }

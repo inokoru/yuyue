@@ -101,6 +101,8 @@ import org.json.JSONObject
 import uniffi.yuyue_core.AsrTranscriptStyle
 import uniffi.yuyue_core.MagazineSentence
 import uniffi.yuyue_core.PodcastChannel
+import uniffi.yuyue_core.PodcastUnsubscribeImpact
+import uniffi.yuyue_core.PodcastUnsubscribeReceipt
 import uniffi.yuyue_core.PodcastClip
 import uniffi.yuyue_core.PodcastEdition
 import uniffi.yuyue_core.PodcastFidelity
@@ -2127,6 +2129,48 @@ class PodcastHub(
             }
         }
         exhaustedChannelIDs = emptySet()
+        reload()
+    }
+
+    suspend fun refreshChannel(channel: PodcastChannel) {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                http.newCall(Request.Builder().url(channel.feedUrl).header("User-Agent", "YuyuePodcast/1.0").build()).execute().use { r ->
+                    if (r.isSuccessful) {
+                        val parsed = parsePodcastRss(r.body?.string().orEmpty())
+                        core.podcastUpsertChannelFromFeed(channel.feedUrl, parsed, false)
+                    }
+                }
+            }
+        }
+        exhaustedChannelIDs = exhaustedChannelIDs - channel.id
+        reload()
+    }
+
+    fun unsubscribeImpact(channel: PodcastChannel): PodcastUnsubscribeImpact =
+        runCatching { core.podcastUnsubscribeImpact(channel.id) }
+            .getOrElse { PodcastUnsubscribeImpact(0u, 0u, 0u, 0u) }
+
+    fun unsubscribeChannel(channel: PodcastChannel, keepSaved: Boolean): PodcastUnsubscribeReceipt? {
+        val receipt = runCatching { core.podcastUnsubscribeChannel(channel.id, keepSaved) }.getOrNull() ?: return null
+        val removedSet = receipt.removedIssueIds.toHashSet()
+        if (activeIssueID != null && activeIssueID in removedSet) {
+            stopPlayback()
+            activeIssueID = null
+        }
+        for (id in receipt.removedIssueIds) {
+            transcriptCache.remove(id)
+            highlightCache.remove(id)
+            interruptCache.remove(id)
+        }
+        exhaustedChannelIDs = exhaustedChannelIDs - channel.id
+        loadingMoreChannelIDs = loadingMoreChannelIDs - channel.id
+        reload()
+        return receipt
+    }
+
+    fun restoreUnsubscribedChannel(receipt: PodcastUnsubscribeReceipt) {
+        runCatching { core.podcastRestoreChannel(receipt.channelId, receipt.removedIssueIds) }
         reload()
     }
 

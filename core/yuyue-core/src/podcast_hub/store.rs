@@ -205,6 +205,25 @@ pub struct BookPodcastMention {
     pub studio_kind: Option<StudioKind>,
 }
 
+/// Preview of what unsubscribing from a podcast channel will remove vs. preserve.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct PodcastUnsubscribeImpact {
+    pub total_episodes: u32,
+    pub kept_saved_episodes: u32,
+    pub removable_episodes: u32,
+    pub preserved_clips: u32,
+}
+
+/// Receipt returned by `podcast_unsubscribe_channel` so the action can be atomically undone.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct PodcastUnsubscribeReceipt {
+    pub channel_id: String,
+    pub channel_title: String,
+    pub removed_issue_ids: Vec<String>,
+    pub kept_episode_count: u32,
+    pub preserved_clip_count: u32,
+}
+
 /// Payload persisted on disk per issue for full transcript sentences.
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 struct IssueTranscriptFile {
@@ -246,6 +265,53 @@ fn u32_field(f: &BTreeMap<String, Value>, k: &str) -> u32 {
 impl YuyueCore {
     pub(crate) fn podcast_hub_dir(&self) -> PathBuf {
         self.books_dir.parent().unwrap_or(&self.books_dir).join("podcast_hub")
+    }
+
+    fn cached_audio_issue_ids(&self) -> HashSet<String> {
+        let mut out = HashSet::new();
+        let cache_dir = self.podcast_hub_dir().join("cache");
+        let Ok(rd) = std::fs::read_dir(cache_dir) else { return out };
+        for entry in rd.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+                if !stem.is_empty() {
+                    out.insert(stem.to_string());
+                }
+            }
+        }
+        out
+    }
+
+    fn is_saved_channel_issue(issue: &PodcastIssue, cached_ids: &HashSet<String>) -> bool {
+        issue.placement == PodcastPlacement::Archive
+            || issue.position_sec > 0.0
+            || issue.local_audio_path.as_deref().is_some_and(|p| !p.trim().is_empty())
+            || cached_ids.contains(&issue.id)
+    }
+
+    fn count_channel_clips(&self, channel_id: &str) -> Result<u32> {
+        let store = self.read_store()?;
+        let mut channel_issue_ids = HashSet::new();
+        for (entity, f) in store.entities("pod_issue/")? {
+            if let Some(id) = entity.strip_prefix("pod_issue/") {
+                if opt_str(&f, "channelId").as_deref() == Some(channel_id) {
+                    channel_issue_ids.insert(id.to_string());
+                }
+            }
+        }
+        let mut count = 0u32;
+        for (_, f) in store.entities("pod_clip/")? {
+            if f.get("deleted") == Some(&json!(true)) {
+                continue;
+            }
+            if channel_issue_ids.contains(&str_field(&f, "issueId")) {
+                count = count.saturating_add(1);
+            }
+        }
+        Ok(count)
     }
 
     fn issue_transcript_path(&self, issue_id: &str) -> Option<PathBuf> {
@@ -400,6 +466,7 @@ impl YuyueCore {
             .get(&entity, "addedAt")?
             .and_then(|v| v.as_i64())
             .unwrap_or(now);
+        let channel_was_deleted = store.get(&entity, "deleted")? == Some(json!(true));
 
         let mut pending: Vec<(String, &'static str, Value)> = Vec::with_capacity(9 + feed.episodes.len().min(20) * 24);
         for &(field, ref val) in &[
@@ -422,6 +489,12 @@ impl YuyueCore {
             let best_tx = pick_best_transcript_link(&ep.transcripts);
             let already_exists = store.get(&iss_entity, "title")?.is_some();
             if already_exists {
+                if channel_was_deleted && store.get(&iss_entity, "deleted")? == Some(json!(true)) {
+                    pending.push((iss_entity.clone(), "deleted", json!(false)));
+                    if idx == 0 && put_latest_on_desk {
+                        pending.push((iss_entity.clone(), "placement", json!(PodcastPlacement::Desk.key())));
+                    }
+                }
                 if let Some(tx) = best_tx {
                     let has_tx = store
                         .get(&iss_entity, "transcriptUrl")?
@@ -630,6 +703,94 @@ impl YuyueCore {
 
     pub fn podcast_delete_issue(&self, issue_id: String) -> Result<()> {
         lock(&self.store).set(&format!("pod_issue/{issue_id}"), "deleted", json!(true))
+    }
+
+    /// Computes how many episodes and saved audio clips are affected if the user unsubscribes
+    /// from `channel_id`, powering the confirmation dialog before removing the subscription.
+    pub fn podcast_unsubscribe_impact(&self, channel_id: String) -> Result<PodcastUnsubscribeImpact> {
+        let ch_fields = self.read_store()?.fields(&format!("pod_channel/{channel_id}"))?;
+        if ch_fields.is_empty() || ch_fields.get("deleted") == Some(&json!(true)) {
+            return Err(CoreError::not_found("podcast channel"));
+        }
+        let cached_ids = self.cached_audio_issue_ids();
+        let issues: Vec<PodcastIssue> = self
+            .podcast_issues(None)?
+            .into_iter()
+            .filter(|i| i.channel_id.as_deref() == Some(channel_id.as_str()))
+            .collect();
+        let kept_saved_episodes = issues
+            .iter()
+            .filter(|i| Self::is_saved_channel_issue(i, &cached_ids))
+            .count() as u32;
+        let total_episodes = issues.len() as u32;
+        let removable_episodes = total_episodes.saturating_sub(kept_saved_episodes);
+        let preserved_clips = self.count_channel_clips(&channel_id)?;
+        Ok(PodcastUnsubscribeImpact {
+            total_episodes,
+            kept_saved_episodes,
+            removable_episodes,
+            preserved_clips,
+        })
+    }
+
+    /// Unsubscribes from `channel_id`, removing unplayed/unsaved episodes (or all channel episodes
+    /// when `keep_saved` is `false`) while always preserving saved audio clips ("原声书摘").
+    /// Returns a receipt with the exact tombstoned issue IDs so Undo (`podcast_restore_channel`)
+    /// restores cleanly without reviving previously user-deleted episodes.
+    pub fn podcast_unsubscribe_channel(
+        &self,
+        channel_id: String,
+        keep_saved: bool,
+    ) -> Result<PodcastUnsubscribeReceipt> {
+        let ch_entity = format!("pod_channel/{channel_id}");
+        let ch_fields = self.read_store()?.fields(&ch_entity)?;
+        if ch_fields.is_empty() || ch_fields.get("deleted") == Some(&json!(true)) {
+            return Err(CoreError::not_found("podcast channel"));
+        }
+        let channel_title = str_field(&ch_fields, "title");
+        let cached_ids = self.cached_audio_issue_ids();
+        let preserved_clip_count = self.count_channel_clips(&channel_id)?;
+        let issues: Vec<PodcastIssue> = self
+            .podcast_issues(None)?
+            .into_iter()
+            .filter(|i| i.channel_id.as_deref() == Some(channel_id.as_str()))
+            .collect();
+
+        let mut removed_issue_ids = Vec::new();
+        let mut kept_episode_count = 0u32;
+        let mut pending: Vec<(String, &'static str, Value)> = Vec::with_capacity(1 + issues.len());
+        pending.push((ch_entity, "deleted", json!(true)));
+        for issue in issues {
+            if keep_saved && Self::is_saved_channel_issue(&issue, &cached_ids) {
+                kept_episode_count = kept_episode_count.saturating_add(1);
+            } else {
+                pending.push((format!("pod_issue/{}", issue.id), "deleted", json!(true)));
+                removed_issue_ids.push(issue.id);
+            }
+        }
+        let writes: Vec<(&str, &str, Value)> =
+            pending.iter().map(|(e, f, v)| (e.as_str(), *f, v.clone())).collect();
+        lock(&self.store).set_many(&writes)?;
+
+        Ok(PodcastUnsubscribeReceipt {
+            channel_id,
+            channel_title,
+            removed_issue_ids,
+            kept_episode_count,
+            preserved_clip_count,
+        })
+    }
+
+    /// Atomically restores a previously unsubscribed channel and the exact issues removed with it.
+    pub fn podcast_restore_channel(&self, channel_id: String, issue_ids: Vec<String>) -> Result<()> {
+        let mut pending: Vec<(String, &'static str, Value)> = Vec::with_capacity(1 + issue_ids.len());
+        pending.push((format!("pod_channel/{channel_id}"), "deleted", json!(false)));
+        for id in issue_ids {
+            pending.push((format!("pod_issue/{id}"), "deleted", json!(false)));
+        }
+        let writes: Vec<(&str, &str, Value)> =
+            pending.iter().map(|(e, f, v)| (e.as_str(), *f, v.clone())).collect();
+        lock(&self.store).set_many(&writes)
     }
 
     pub fn podcast_save_playback(
@@ -1425,6 +1586,77 @@ mod tests {
         // Backfilling an earlier chunk must NOT renumber the already-playing later sentence ID.
         assert_eq!(full_merge[1].id, second_part_id);
         assert_ne!(full_merge[0].id, full_merge[1].id);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unsubscribe_channel_respects_keep_saved_clips_undo_and_resubscribe() {
+        let dir = std::env::temp_dir().join(format!("yuyue-pod-unsub-{}", super::fresh_id("t")));
+        let _ = std::fs::create_dir_all(&dir);
+        let core = crate::api::YuyueCore::open(dir.to_string_lossy().into_owned(), "Test".into(), "macos".into()).expect("open");
+
+        let now = crate::api::now_ms();
+        let day_ms = 24 * 3600 * 1000i64;
+        let eps: Vec<_> = (0..5).map(|i| test_episode(i, now - (i as i64 + 1) * day_ms)).collect();
+        let ch = core
+            .podcast_upsert_channel_from_feed("https://example.com/unsub.xml".into(), test_feed(eps.clone()), true)
+            .expect("upsert");
+
+        let all = core.podcast_issues(None).expect("issues");
+        assert_eq!(all.len(), 5);
+        // Ep 0: in progress (kept when keep_saved=true)
+        core.podcast_save_playback(all[0].id.clone(), 420.0, None).expect("save playback");
+        // Ep 1: Archive / 稍后听 (kept when keep_saved=true)
+        core.podcast_set_placement(all[1].id.clone(), super::PodcastPlacement::Archive).expect("archive");
+        // Ep 2: offline cached audio file on disk (kept when keep_saved=true)
+        let cache_dir = core.podcast_hub_dir().join("cache");
+        std::fs::create_dir_all(&cache_dir).expect("cache dir");
+        std::fs::write(cache_dir.join(format!("{}.mp3", all[2].id)), b"fake audio").expect("cache file");
+        // Ep 3: manually deleted earlier (must NOT be revived by Undo!)
+        core.podcast_delete_issue(all[3].id.clone()).expect("manual delete");
+        // Ep 4: untouched unplayed episode (removed on unsubscribe)
+        // Saved audio clip on Ep 4 (must always be preserved even when Ep 4 is removed)
+        core.podcast_add_clip(all[4].id.clone(), 10.0, 20.0, None, "重要原声摘录".into(), None, None)
+            .expect("add clip");
+
+        let impact = core.podcast_unsubscribe_impact(ch.id.clone()).expect("impact");
+        assert_eq!(impact.total_episodes, 4);
+        assert_eq!(impact.kept_saved_episodes, 3);
+        assert_eq!(impact.removable_episodes, 1);
+        assert_eq!(impact.preserved_clips, 1);
+
+        // 1. Unsubscribe with keep_saved = true
+        let receipt = core.podcast_unsubscribe_channel(ch.id.clone(), true).expect("unsub keep");
+        assert_eq!(receipt.channel_title, "Monthly Study");
+        assert_eq!(receipt.kept_episode_count, 3);
+        assert_eq!(receipt.removed_issue_ids, vec![all[4].id.clone()]);
+        assert_eq!(receipt.preserved_clip_count, 1);
+        assert!(core.podcast_channels().expect("channels").is_empty());
+        assert_eq!(core.podcast_issues(None).expect("remaining").len(), 3);
+        assert_eq!(core.podcast_clips(None).expect("clips").len(), 1);
+
+        // 2. Undo via podcast_restore_channel restores channel + Ep 4, without reviving manually deleted Ep 3
+        core.podcast_restore_channel(receipt.channel_id.clone(), receipt.removed_issue_ids.clone())
+            .expect("restore");
+        assert_eq!(core.podcast_channels().expect("channels after undo").len(), 1);
+        let after_undo = core.podcast_issues(None).expect("issues after undo");
+        assert_eq!(after_undo.len(), 4);
+        assert!(after_undo.iter().all(|i| i.id != all[3].id));
+
+        // 3. Unsubscribe with keep_saved = false removes all 4 active episodes but preserves the clip
+        let receipt_all = core.podcast_unsubscribe_channel(ch.id.clone(), false).expect("unsub all");
+        assert_eq!(receipt_all.kept_episode_count, 0);
+        assert_eq!(receipt_all.removed_issue_ids.len(), 4);
+        assert_eq!(receipt_all.preserved_clip_count, 1);
+        assert!(core.podcast_issues(None).expect("no issues").is_empty());
+        assert_eq!(core.podcast_clips(None).expect("clips still kept").len(), 1);
+
+        // 4. Re-subscribing via RSS revives the channel and its feed episodes
+        core.podcast_upsert_channel_from_feed("https://example.com/unsub.xml".into(), test_feed(eps), true)
+            .expect("resubscribe");
+        assert_eq!(core.podcast_channels().expect("channels resub").len(), 1);
+        assert_eq!(core.podcast_issues(None).expect("issues resub").len(), 5);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

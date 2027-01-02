@@ -1,3 +1,5 @@
+using System;
+using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
@@ -401,5 +403,51 @@ public sealed class SyncAndPodcastTests
         var revokedErr = YuyueCoreMethods.OnedriveParseError(400, "{\"error\":\"invalid_grant\",\"error_description\":\"expired\"}");
         Assert.Equal(OneDriveErrorKind.SignedOut, revokedErr.Kind);
         Assert.Contains("重新登录", SyncService.FormatOneDriveError(revokedErr));
+    }
+
+    [Fact]
+    public void PodcastUnsubscribe_PreservesSavedEpisodesAndSupportsUndo()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "yuyue-pod-unsub-win-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            using var core = YuyueCore.Open(dir, "TestWin", "windows");
+            const string rss = """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <rss version="2.0"><channel>
+                  <title>Win Test Show</title>
+                  <description>Desc</description>
+                  <item><guid>ep-1</guid><title>Ep 1</title><enclosure url="https://example.com/1.mp3" type="audio/mpeg"/></item>
+                  <item><guid>ep-2</guid><title>Ep 2</title><enclosure url="https://example.com/2.mp3" type="audio/mpeg"/></item>
+                </channel></rss>
+                """;
+            var feed = YuyueCoreMethods.ParsePodcastRss(rss);
+            var ch = core.PodcastUpsertChannelFromFeed("https://example.com/feed.xml", feed, true);
+            var issues = core.PodcastIssues(null);
+            Assert.Equal(2, issues.Length);
+
+            var savedEp = issues.First(i => i.Title == "Ep 1");
+            core.PodcastSetPlacement(savedEp.Id, PodcastPlacement.Archive);
+
+            var impact = core.PodcastUnsubscribeImpact(ch.Id);
+            Assert.Equal(2u, impact.TotalEpisodes);
+            Assert.Equal(1u, impact.KeptSavedEpisodes);
+            Assert.Equal(1u, impact.RemovableEpisodes);
+
+            var receipt = core.PodcastUnsubscribeChannel(ch.Id, true);
+            Assert.Empty(core.PodcastChannels());
+            var remaining = core.PodcastIssues(null);
+            Assert.Single(remaining);
+            Assert.Equal(savedEp.Id, remaining[0].Id);
+
+            core.PodcastRestoreChannel(receipt.ChannelId, receipt.RemovedIssueIds);
+            Assert.Single(core.PodcastChannels());
+            Assert.Equal(2, core.PodcastIssues(null).Length);
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch { }
+        }
     }
 }

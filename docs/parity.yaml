@@ -1438,26 +1438,34 @@ features:
         tests:
           - rust:yuyue-core/src/podcast_hub/store.rs::parses_podcasting_2_rss_and_shownote_chapters
           - rust:yuyue-core/src/podcast_hub/store.rs::imports_subtitle_bytes_and_backfills_legacy_word_timings_and_rss_transcript_url
+          - rust:yuyue-core/src/podcast_hub/store.rs::unsubscribe_channel_respects_keep_saved_clips_undo_and_resubscribe
           - rust:yuyue-core/src/podcast_hub/parse.rs::groups_heard_words_with_exact_spans_and_cjk_char_split
+          - apple:YuyueSnapshotTests/PodcastCancellationTests.swift::unsubscribeChannelPreservesSavedEpisodesAndSupportsUndo
       ios:
         status: done
         tests:
           - rust:yuyue-core/src/podcast_hub/store.rs::parses_podcasting_2_rss_and_shownote_chapters
           - rust:yuyue-core/src/podcast_hub/store.rs::imports_subtitle_bytes_and_backfills_legacy_word_timings_and_rss_transcript_url
+          - rust:yuyue-core/src/podcast_hub/store.rs::unsubscribe_channel_respects_keep_saved_clips_undo_and_resubscribe
           - rust:yuyue-core/src/podcast_hub/parse.rs::groups_heard_words_with_exact_spans_and_cjk_char_split
+          - apple:YuyueSnapshotTests/PodcastCancellationTests.swift::unsubscribeChannelPreservesSavedEpisodesAndSupportsUndo
       android:
         status: done
         tests:
           - rust:yuyue-core/src/podcast_hub/store.rs::parses_podcasting_2_rss_and_shownote_chapters
           - rust:yuyue-core/src/podcast_hub/store.rs::imports_subtitle_bytes_and_backfills_legacy_word_timings_and_rss_transcript_url
+          - rust:yuyue-core/src/podcast_hub/store.rs::unsubscribe_channel_respects_keep_saved_clips_undo_and_resubscribe
           - rust:yuyue-core/src/podcast_hub/parse.rs::groups_heard_words_with_exact_spans_and_cjk_char_split
           - android:app/src/test/java/app/yuyue/reader/MediaReaderHTMLBuilderTest.kt::MediaReaderHTMLBuilderTest
+          - android:app/src/test/java/app/yuyue/podcast/PodcastUnsubscribeTest.kt::unsubscribeChannelRespectsKeepSavedAndSupportsUndo
       windows:
         status: done
         tests:
           - windows:Yuyue.Tests/SyncAndPodcastTests.cs::GroupWordsIntoMagazineSentences_SplitsByPunctuationAndPause
+          - windows:Yuyue.Tests/SyncAndPodcastTests.cs::PodcastUnsubscribe_PreservesSavedEpisodesAndSupportsUndo
           - windows:Yuyue.Tests/MediaReaderEngineTests.cs::BuildBodyInnerHtml_MultiSpeakerPodcastRendersPillsAdsFillersBookRefsAndCoach
           - rust:yuyue-core/src/podcast_hub/store.rs::imports_subtitle_bytes_and_backfills_legacy_word_timings_and_rss_transcript_url
+          - rust:yuyue-core/src/podcast_hub/store.rs::unsubscribe_channel_respects_keep_saved_clips_undo_and_resubscribe
 
   - id: podcast.cohere_offline_asr
     title: 本地离线 14 语语音识别（Cohere Transcribe 2.0 Nano/Full · GPU 批处理 · 神经 VAD · 流式 4 说话人分离 · 秒出字幕 · 离线语音输入 · 小窗听后跟读、单词精练与对比回听）

@@ -98,4 +98,40 @@ struct PodcastCancellationTests {
         #expect(hub.lastNotice != nil)
         #expect(core.podcastTranscript(issueId: id).map(\.textOrig) == ["Original"])
     }
+
+    @Test func unsubscribeChannelPreservesSavedEpisodesAndSupportsUndo() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "podcast-unsub-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let core = try YuyueCore.open(dataDir: root.path, deviceName: "Test", platform: "macos")
+        let rss = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <rss version="2.0"><channel>
+          <title>Test Show</title>
+          <description>Desc</description>
+          <item><guid>ep-1</guid><title>Ep 1</title><enclosure url="https://example.com/1.mp3" type="audio/mpeg"/></item>
+          <item><guid>ep-2</guid><title>Ep 2</title><enclosure url="https://example.com/2.mp3" type="audio/mpeg"/></item>
+        </channel></rss>
+        """
+        let feed = try parsePodcastRss(xml: rss)
+        let ch = try core.podcastUpsertChannelFromFeed(feedUrl: "https://example.com/feed.xml", feed: feed, putLatestOnDesk: true)
+        let hub = PodcastHub(core: core, dataDir: root)
+        #expect(hub.channels.count == 1)
+        #expect(hub.allIssues.count == 2)
+
+        let savedEp = try #require(hub.allIssues.first(where: { $0.title == "Ep 1" }))
+        hub.move(savedEp, to: .archive)
+        let impact = hub.unsubscribeImpact(for: ch)
+        #expect(impact.totalEpisodes == 2)
+        #expect(impact.keptSavedEpisodes == 1)
+        #expect(impact.removableEpisodes == 1)
+
+        let receipt = try #require(hub.unsubscribe(channel: ch, keepSaved: true))
+        #expect(hub.channels.isEmpty)
+        #expect(hub.allIssues.count == 1)
+        #expect(hub.allIssues[0].id == savedEp.id)
+
+        hub.restoreUnsubscribedChannel(receipt)
+        #expect(hub.channels.count == 1)
+        #expect(hub.allIssues.count == 2)
+    }
 }

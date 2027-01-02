@@ -34,6 +34,8 @@ struct PhonePodcasts: View {
     @State private var drawerTab: PodcastDrawerTab = .clips
     @State private var hasNewClipDot = false
     @State private var downloadsManagerShown = false
+    @State private var allSubsPresented = false
+    @State private var unsubscribeTarget: PodcastUnsubscribeTarget?
 
     @Environment(\.colorScheme) private var scheme
     @AppStorage("appearance.tint") private var tintID = YYTint.byDefault.id
@@ -139,6 +141,43 @@ struct PhonePodcasts: View {
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
             .presentationBackground(YYColor.bg)
+        }
+        .sheet(isPresented: $allSubsPresented) {
+            PodcastSubscriptionsManagerView(
+                hub: hub,
+                activeShowKey: {
+                    if case .show(let k) = showFilter { return k }
+                    return nil
+                }(),
+                onSelectShow: { key in
+                    allSubsPresented = false
+                    withAnimation(YYMotion.quick) { showFilter = .show(key) }
+                },
+                onRefreshAll: {
+                    library.note(icon: "checkmark", String(localized: "已刷新 \(hub.channels.count) 档订阅"), "")
+                },
+                onRequestUnsubscribe: { ch in
+                    allSubsPresented = false
+                    requestUnsubscribe(ch)
+                },
+                onClose: { allSubsPresented = false }
+            )
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+            .presentationBackground(YYColor.card)
+        }
+        .sheet(item: $unsubscribeTarget) { target in
+            PodcastUnsubscribeConfirmSheet(
+                target: target,
+                onCancel: { unsubscribeTarget = nil },
+                onConfirm: { keepSaved in
+                    unsubscribeTarget = nil
+                    performUnsubscribe(channel: target.channel, keepSaved: keepSaved)
+                }
+            )
+            .presentationDetents([.height(340), .medium])
+            .presentationDragIndicator(.visible)
+            .presentationBackground(YYColor.card)
         }
         .fullScreenCover(item: Binding(
             get: { (externalOpenedIssueID?.wrappedValue ?? openedIssueID).map { IssueIDBox(id: $0) } },
@@ -252,6 +291,11 @@ struct PhonePodcasts: View {
                 if !library.podcastHub.channels.isEmpty {
                     Divider()
                     Button {
+                        allSubsPresented = true
+                    } label: {
+                        Label(String(localized: "全部订阅 · \(library.podcastHub.channels.count)"), systemImage: "list.bullet")
+                    }
+                    Button {
                         Task { await library.podcastHub.refreshAllChannels() }
                     } label: {
                         Label(String(localized: "刷新订阅节目"), systemImage: "arrow.clockwise")
@@ -276,9 +320,35 @@ struct PhonePodcasts: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 7) {
                 railFilterPill(title: String(localized: "全部"), target: .all, artworkURL: nil, isStudio: false, showMark: false)
+                if !hub.channels.isEmpty {
+                    Button {
+                        allSubsPresented = true
+                    } label: {
+                        HStack(spacing: 4) {
+                            Text(String(localized: "全部订阅 · \(hub.channels.count)"))
+                                .font(.yy(size: 12, weight: .medium))
+                                .monospacedDigit()
+                            PodcastGlyphView(glyph: .chevronDown, size: 10, lineWidth: 1.5)
+                        }
+                        .foregroundStyle(YYColor.t1)
+                        .padding(.horizontal, 11)
+                        .frame(height: 32)
+                        .background(Capsule().fill(YYColor.card))
+                        .overlay(Capsule().strokeBorder(PodcastStyle.pillBorder(scheme), lineWidth: 0.5))
+                        .shadow(color: PodcastStyle.pillShadow(scheme), radius: 1.5, y: 1)
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(YYPressStyle(scale: 0.97))
+                    .accessibilityIdentifier("yy.podcast.allSubs")
+                }
                 railFilterPill(title: String(localized: "书房电台"), target: .studio, artworkURL: nil, isStudio: true, showMark: true)
                 ForEach(externalShows.prefix(8), id: \.key) { item in
                     railFilterPill(title: item.title, target: .show(item.key), artworkURL: item.artworkURL, isStudio: false, showMark: true)
+                        .contextMenu {
+                            if let ch = hub.channel(forShowKey: item.key) {
+                                channelMenuItems(for: ch)
+                            }
+                        }
                 }
             }
             .padding(.horizontal, 16)
@@ -499,7 +569,7 @@ struct PhonePodcasts: View {
                 let isSingleShow = showFilter == .show(show.key)
                 let matchedChannel = hub.channel(forShowKey: show.key)
                 let visibleEps = isSingleShow ? eps : Array(eps.prefix(5))
-                if !eps.isEmpty {
+                if !eps.isEmpty || (isSingleShow && matchedChannel != nil) {
                     PodcastStationeryCard(cornerRadius: 14) {
                         VStack(alignment: .leading, spacing: 0) {
                             HStack(spacing: 8) {
@@ -521,6 +591,35 @@ struct PhonePodcasts: View {
                                     PodcastPaperPill(title: String(localized: "查看全部"), height: 23, horizontalPadding: 9) {
                                         withAnimation(YYMotion.quick) { showFilter = .show(show.key) }
                                     }
+                                }
+                                if let ch = matchedChannel {
+                                    Menu {
+                                        channelMenuItems(for: ch)
+                                    } label: {
+                                        if isSingleShow {
+                                            HStack(spacing: 3.5) {
+                                                Text("已订阅")
+                                                    .font(.yy(size: 11))
+                                                PodcastGlyphView(glyph: .chevronDown, size: 9.5, lineWidth: 1.5)
+                                            }
+                                            .foregroundStyle(YYColor.t1)
+                                            .padding(.horizontal, 8.5)
+                                            .frame(height: 23)
+                                            .background(YYColor.card, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                    .strokeBorder(PodcastStyle.pillBorder(scheme), lineWidth: 0.5)
+                                            )
+                                        } else {
+                                            Image(systemName: "ellipsis")
+                                                .font(.system(size: 12, weight: .medium))
+                                                .foregroundStyle(YYColor.t3)
+                                                .frame(width: 26, height: 24)
+                                                .contentShape(.rect)
+                                        }
+                                    }
+                                    .accessibilityLabel(String(localized: "频道操作"))
+                                    .accessibilityIdentifier("yy.podcast.channelMenu.\(ch.id)")
                                 }
                             }
                             .padding(.bottom, 6)
@@ -753,6 +852,55 @@ struct PhonePodcasts: View {
     }
 
     // MARK: - Actions
+
+    @ViewBuilder
+    private func channelMenuItems(for channel: PodcastChannel) -> some View {
+        Button {
+            Task {
+                await hub.refreshChannel(channel)
+                let showTitle = channel.title.isEmpty ? channel.id : channel.title
+                library.note(icon: "checkmark", String(localized: "已刷新《\(showTitle)》"), "")
+            }
+        } label: {
+            Label(String(localized: "立即刷新频道"), systemImage: "arrow.clockwise")
+        }
+        Button {
+            PodcastUnsubscribeCopy.copyRSSLink(for: channel)
+            let showTitle = channel.title.isEmpty ? channel.id : channel.title
+            library.note(icon: "checkmark", String(localized: "已复制《\(showTitle)》的 RSS 链接"), "")
+        } label: {
+            Label(String(localized: "复制 RSS 链接"), systemImage: "link")
+        }
+        Divider()
+        Button(role: .destructive) {
+            requestUnsubscribe(channel)
+        } label: {
+            Label(String(localized: "取消订阅"), systemImage: "trash")
+        }
+    }
+
+    private func requestUnsubscribe(_ channel: PodcastChannel) {
+        let impact = hub.unsubscribeImpact(for: channel)
+        unsubscribeTarget = PodcastUnsubscribeTarget(channel: channel, impact: impact)
+    }
+
+    private func performUnsubscribe(channel: PodcastChannel, keepSaved: Bool) {
+        let prevFilter = showFilter
+        guard let receipt = hub.unsubscribe(channel: channel, keepSaved: keepSaved) else { return }
+        let removedKey = channel.title.isEmpty ? channel.id : channel.title
+        if case .show(let activeKey) = showFilter, activeKey == removedKey {
+            withAnimation(YYMotion.quick) { showFilter = .all }
+        }
+        let title = PodcastUnsubscribeCopy.toastTitle(receipt)
+        let detail = PodcastUnsubscribeCopy.toastDetail(receipt)
+        library.noteUndo(icon: "trash", danger: true, title, detail) {
+            hub.restoreUnsubscribedChannel(receipt)
+            if case .show(let key) = prevFilter, key == removedKey {
+                withAnimation(YYMotion.quick) { showFilter = prevFilter }
+            }
+            library.note(icon: "checkmark", String(localized: "已恢复订阅《\(receipt.channelTitle)》"), "")
+        }
+    }
 
     private func handleSearchSubmit() {
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)

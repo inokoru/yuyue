@@ -1,6 +1,7 @@
 using Microsoft.UI;
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Documents;
@@ -964,7 +965,7 @@ public sealed partial class PodcastWorkspaceBuilder : IDisposable
         allBtn.Click += (_, _) => { _selectedShowKey = "all"; _shelf.RefreshCurrentSubPage(); };
         trayRow.Children.Add(allBtn);
 
-        void AddShowTrayButton(string key, string title, string? artworkUrl, bool isStudio)
+        void AddShowTrayButton(string key, string title, string? artworkUrl, bool isStudio, PodcastChannel? channel = null)
         {
             bool on = _selectedShowKey == key;
             var contentSp = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
@@ -998,6 +999,10 @@ public sealed partial class PodcastWorkspaceBuilder : IDisposable
                 UseSystemFocusVisuals = false,
                 Content = contentSp,
             };
+            if (channel is not null)
+            {
+                btn.ContextFlyout = BuildChannelContextMenu(channel);
+            }
             ToolTipService.SetToolTip(btn, title);
             string k = key;
             btn.Click += (_, _) =>
@@ -1009,9 +1014,12 @@ public sealed partial class PodcastWorkspaceBuilder : IDisposable
         }
 
         AddShowTrayButton("studio", L10n.T("书房电台"), null, isStudio: true);
-        foreach (var show in externalShows.Take(7))
+        foreach (var show in externalShows.Take(5))
         {
-            AddShowTrayButton(show.Key, show.Title, show.ArtworkUrl, isStudio: false);
+            var matchedCh = show.ChannelId is { Length: > 0 } cid
+                ? channels.FirstOrDefault(c => c.Id == cid)
+                : channels.FirstOrDefault(c => string.Equals(c.Title, show.Title, StringComparison.OrdinalIgnoreCase));
+            AddShowTrayButton(show.Key, show.Title, show.ArtworkUrl, isStudio: false, channel: matchedCh);
         }
 
         var trayScroll = new ScrollViewer
@@ -1035,6 +1043,44 @@ public sealed partial class PodcastWorkspaceBuilder : IDisposable
 
         if (channels.Count > 0)
         {
+            var subsTip = Tr3($"已订阅频道（{channels.Count}）", $"已訂閱頻道（{channels.Count}）", $"Subscribed Shows ({channels.Count})");
+            var subsBtn = MakeCircleIconButton("list", subsTip, p);
+            AutomationProperties.SetAutomationId(subsBtn, "yy.podcast.allSubs");
+            subsBtn.Flyout = BuildAllSubscriptionsFlyout(channels, allIssues, p, tint, dark);
+            if (channels.Count > 1)
+            {
+                var hostGrid = new Grid { Width = 32, Height = 32 };
+                hostGrid.Children.Add(subsBtn);
+                hostGrid.Children.Add(new Border
+                {
+                    MinWidth = 15,
+                    Height = 15,
+                    Padding = new Thickness(3.5, 0, 3.5, 0),
+                    CornerRadius = new CornerRadius(999),
+                    Background = ThemeHelper.Brush(p.T1),
+                    BorderBrush = ThemeHelper.Brush(p.Bg),
+                    BorderThickness = new Thickness(1.5),
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    VerticalAlignment = VerticalAlignment.Top,
+                    Margin = new Thickness(0, -3, -3, 0),
+                    IsHitTestVisible = false,
+                    Child = new TextBlock
+                    {
+                        Text = channels.Count.ToString(),
+                        FontSize = 9.5,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = ThemeHelper.Brush(p.Card),
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center,
+                    },
+                });
+                rightHost.Children.Add(hostGrid);
+            }
+            else
+            {
+                rightHost.Children.Add(subsBtn);
+            }
+
             var refBtn = MakeCircleIconButton("refresh", L10n.T("刷新全部已订阅频道"), p);
             refBtn.Click += async (_, _) =>
             {
@@ -1047,7 +1093,9 @@ public sealed partial class PodcastWorkspaceBuilder : IDisposable
                 _exhaustedChannelIds.Clear();
                 refBtn.IsEnabled = true;
                 _shelf.RefreshBooks();
-                _shelf.ShowToast($"已刷新 {ok} 档订阅", canUndo: false);
+                _shelf.ShowToast(
+                    Tr3($"已刷新 {ok} 档订阅", $"已重新整理 {ok} 檔訂閱", ok == 1 ? "Refreshed 1 show" : $"Refreshed {ok} shows"),
+                    canUndo: false);
             };
             rightHost.Children.Add(refBtn);
         }
@@ -1296,7 +1344,7 @@ public sealed partial class PodcastWorkspaceBuilder : IDisposable
         var leftCol = new StackPanel { Spacing = 12, Padding = new Thickness(0, 0, 6, 32) };
 
         // Build structured non-duplicating sections matching MacPodcastView.swift:481-584
-        var sections = new List<(string Id, string Title, string Meta, Button? ActionPill, PodcastIssue[] Issues, bool IsStudioSection, bool IsPlayingGroup, PodcastChannel? LoadMoreChannel)>();
+        var sections = new List<(string Id, string Title, string Meta, Button? ActionPill, PodcastIssue[] Issues, bool IsStudioSection, bool IsPlayingGroup, PodcastChannel? Channel, PodcastChannel? LoadMoreChannel)>();
 
         if (_selectedShowKey == "all")
         {
@@ -1307,7 +1355,7 @@ public sealed partial class PodcastWorkspaceBuilder : IDisposable
                 var resumeBtn = MakePaperPill(L10n.T("接着听"), accent: false, p, tint);
                 var firstIp = inProgress[0];
                 resumeBtn.Click += (_, _) => ToggleDeskIssuePlayback(firstIp, forcePlay: true);
-                sections.Add(("playing-now", L10n.T("正在听"), $"{inProgress.Length} 期未完", resumeBtn, inProgress, false, true, null));
+                sections.Add(("playing-now", L10n.T("正在听"), $"{inProgress.Length} 期未完", resumeBtn, inProgress, false, true, null, null));
             }
 
             var studioAll = allIssues.Where(i => i.StudioKind is not null).ToArray();
@@ -1321,7 +1369,7 @@ public sealed partial class PodcastWorkspaceBuilder : IDisposable
                         : $"{studioRest.Length} 期 · 由你的书架生成");
                 var brewBtn = MakePaperPill(L10n.T("+ 生成一期"), accent: true, p, tint);
                 brewBtn.Click += async (_, _) => await ShowStudioSheetAsync();
-                sections.Add(("studio", L10n.T("书房电台"), studioMeta, brewBtn, studioRest, studioAll.Length == 0, false, null));
+                sections.Add(("studio", L10n.T("书房电台"), studioMeta, brewBtn, studioRest, studioAll.Length == 0, false, null, null));
             }
 
             foreach (var show in externalShows)
@@ -1332,14 +1380,17 @@ public sealed partial class PodcastWorkspaceBuilder : IDisposable
                 string prefix = rest.Length < showAll.Length ? $"其余 {rest.Length} 期" : $"{rest.Length} 期";
                 bool hasEnglish = rest.Any(i => (i.Language ?? "").StartsWith("en", StringComparison.OrdinalIgnoreCase));
                 string suffix = hasEnglish ? L10n.T(" · 外语伴听就绪") : L10n.T(" · 原声访谈");
+                var matchedCh = show.ChannelId is { Length: > 0 } cid
+                    ? channels.FirstOrDefault(c => c.Id == cid)
+                    : channels.FirstOrDefault(c => string.Equals(c.Title, show.Title, StringComparison.OrdinalIgnoreCase));
                 Button? viewAllBtn = null;
-                if (rest.Length > 6 || show.ChannelId is not null)
+                if (rest.Length > 6 || matchedCh is not null)
                 {
                     var keyCapture = show.Key;
                     viewAllBtn = MakePaperPill(L10n.T("查看全部"), accent: false, p, tint);
                     viewAllBtn.Click += (_, _) => { _selectedShowKey = keyCapture; _shelf.RefreshCurrentSubPage(); };
                 }
-                sections.Add((show.Key, show.Title, prefix + suffix, viewAllBtn, rest.Take(6).ToArray(), false, false, null));
+                sections.Add((show.Key, show.Title, prefix + suffix, viewAllBtn, rest.Take(6).ToArray(), false, false, matchedCh, null));
             }
         }
         else if (_selectedShowKey == "studio")
@@ -1348,7 +1399,7 @@ public sealed partial class PodcastWorkspaceBuilder : IDisposable
             var brewBtn = MakePaperPill(L10n.T("+ 生成一期"), accent: true, p, tint);
             brewBtn.Click += async (_, _) => await ShowStudioSheetAsync();
             string meta = studioAll.Length == 0 ? L10n.T("由你的书架生成") : $"{studioAll.Length} 期 · 防剧透锁";
-            sections.Add(("studio", L10n.T("书房电台"), meta, brewBtn, studioAll, studioAll.Length == 0, false, null));
+            sections.Add(("studio", L10n.T("书房电台"), meta, brewBtn, studioAll, studioAll.Length == 0, false, null, null));
         }
         else
         {
@@ -1360,50 +1411,106 @@ public sealed partial class PodcastWorkspaceBuilder : IDisposable
             var matchedChannel = matchedShow?.ChannelId is { Length: > 0 } cid
                 ? channels.FirstOrDefault(c => c.Id == cid)
                 : channels.FirstOrDefault(c => string.Equals(c.Title, showName, StringComparison.OrdinalIgnoreCase));
-            var allViewBtn = MakePaperPill(L10n.T("全部节目"), accent: false, p, tint);
-            allViewBtn.Click += (_, _) => { _selectedShowKey = "all"; _shelf.RefreshCurrentSubPage(); };
-            sections.Add((_selectedShowKey, showName, $"{list.Length} 期", allViewBtn, list, false, false, matchedChannel));
+            sections.Add((_selectedShowKey, showName, $"{list.Length} 期", null, list, false, false, null, matchedChannel));
         }
 
         bool showDiscovery = _selectedShowKey == "all" && externalShows.Count == 0;
         var allGroupIds = sections.Select(s => s.Id).Concat(showDiscovery ? ["discovery"] : []).ToArray();
         _allCollapsed = allGroupIds.Length > 0 && allGroupIds.All(id => _collapsedGroups.Contains(id));
 
+        bool isSingleShowView = _selectedShowKey != "all" && _selectedShowKey != "studio";
         var leftHead = new Grid { Height = 28 };
-        var lhSp = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 9, VerticalAlignment = VerticalAlignment.Center };
-        string stationTitle = _selectedShowKey switch
+        if (isSingleShowView)
         {
-            "studio" => L10n.T("书房电台"),
-            "all" => L10n.T("收听台"),
-            _ => externalShows.FirstOrDefault(s => s.Key == _selectedShowKey)?.Title ?? L10n.T("收听台"),
-        };
-        lhSp.Children.Add(new TextBlock { Text = stationTitle, FontFamily = serif, FontSize = 16.5, FontWeight = FontWeights.SemiBold, Foreground = ThemeHelper.Brush(p.T1) });
-        lhSp.Children.Add(new TextBlock { Text = $"{allGroupIds.Length} 组 · {allIssues.Count} 期", FontSize = 11.5, Foreground = ThemeHelper.Brush(p.T3), VerticalAlignment = VerticalAlignment.Center });
-        leftHead.Children.Add(lhSp);
+            var matchedShow = externalShows.FirstOrDefault(s => s.Key == _selectedShowKey);
+            string showName = matchedShow?.Title ?? L10n.T("收听台");
+            var matchedChannel = matchedShow?.ChannelId is { Length: > 0 } cid
+                ? channels.FirstOrDefault(c => c.Id == cid)
+                : channels.FirstOrDefault(c => string.Equals(c.Title, showName, StringComparison.OrdinalIgnoreCase));
 
-        var foldSp = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
-        foldSp.Children.Add(YYIcons.Make(_allCollapsed ? "chevron-right" : "chevron-down", 9.5, ThemeHelper.Brush(p.T2)));
-        foldSp.Children.Add(new TextBlock { Text = _allCollapsed ? L10n.T("全部展开") : L10n.T("全部折叠"), FontSize = 11, Foreground = ThemeHelper.Brush(p.T2) });
-        var foldBtn = new Button
+            var backSp = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
+            backSp.Children.Add(YYIcons.Make("arrow-left", 10.5, ThemeHelper.Brush(p.T2)));
+            backSp.Children.Add(new TextBlock { Text = L10n.T("返回收听台"), FontSize = 11.5, Foreground = ThemeHelper.Brush(p.T1) });
+            var backBtn = new Button
+            {
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Height = 26,
+                MinHeight = 26,
+                Padding = new Thickness(10, 0, 10, 0),
+                CornerRadius = new CornerRadius(8),
+                Background = ThemeHelper.Brush(p.Card),
+                BorderBrush = ThemeHelper.Brush(p.Line),
+                BorderThickness = new Thickness(1),
+                UseSystemFocusVisuals = false,
+                Content = backSp,
+            };
+            backBtn.Click += (_, _) => { _selectedShowKey = "all"; _shelf.RefreshCurrentSubPage(); };
+            leftHead.Children.Add(backBtn);
+
+            if (matchedChannel is not null)
+            {
+                var subSp = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+                subSp.Children.Add(new TextBlock { Text = L10n.T("已订阅"), FontSize = 11, Foreground = ThemeHelper.Brush(p.T1) });
+                subSp.Children.Add(YYIcons.Make("chevron-down", 9.5, ThemeHelper.Brush(p.T3)));
+                var subBtn = new Button
+                {
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    Height = 24,
+                    MinHeight = 24,
+                    Padding = new Thickness(9, 0, 9, 0),
+                    CornerRadius = new CornerRadius(8),
+                    Background = ThemeHelper.Brush(p.Card),
+                    BorderBrush = ThemeHelper.Brush(p.Line),
+                    BorderThickness = new Thickness(1),
+                    UseSystemFocusVisuals = false,
+                    Content = subSp,
+                    Flyout = BuildChannelContextMenu(matchedChannel),
+                };
+                ToolTipService.SetToolTip(subBtn, L10n.T("频道操作"));
+                AutomationProperties.SetAutomationId(subBtn, $"yy.podcast.channelMenu.{matchedChannel.Id}");
+                leftHead.Children.Add(subBtn);
+            }
+        }
+        else
         {
-            HorizontalAlignment = HorizontalAlignment.Right,
-            Content = foldSp,
-            Height = 28,
-            MinHeight = 28,
-            Padding = new Thickness(10, 0, 10, 0),
-            CornerRadius = new CornerRadius(6),
-            Background = ThemeHelper.Brush(p.Card),
-            BorderBrush = ThemeHelper.Brush(p.Line),
-            BorderThickness = new Thickness(1),
-            UseSystemFocusVisuals = false,
-        };
-        foldBtn.Click += (_, _) =>
-        {
-            if (_allCollapsed) _collapsedGroups.Clear();
-            else foreach (var gid in allGroupIds) _collapsedGroups.Add(gid);
-            _shelf.RefreshCurrentSubPage();
-        };
-        leftHead.Children.Add(foldBtn);
+            var lhSp = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 9, VerticalAlignment = VerticalAlignment.Center };
+            string stationTitle = _selectedShowKey == "studio" ? L10n.T("书房电台") : L10n.T("收听台");
+            lhSp.Children.Add(new TextBlock { Text = stationTitle, FontFamily = serif, FontSize = 16.5, FontWeight = FontWeights.SemiBold, Foreground = ThemeHelper.Brush(p.T1) });
+            lhSp.Children.Add(new TextBlock { Text = $"{allGroupIds.Length} 组 · {allIssues.Count} 期", FontSize = 11.5, Foreground = ThemeHelper.Brush(p.T3), VerticalAlignment = VerticalAlignment.Center });
+            leftHead.Children.Add(lhSp);
+
+            var headRight = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+            if (_selectedShowKey == "all" && channels.Count > 0)
+            {
+                var mgrBtn = MakePaperPill(L10n.T("管理订阅"), accent: false, p, tint);
+                mgrBtn.Height = 26;
+                mgrBtn.Flyout = BuildAllSubscriptionsFlyout(channels, allIssues, p, tint, dark);
+                headRight.Children.Add(mgrBtn);
+            }
+            var foldSp = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
+            foldSp.Children.Add(YYIcons.Make(_allCollapsed ? "chevron-right" : "chevron-down", 9.5, ThemeHelper.Brush(p.T2)));
+            foldSp.Children.Add(new TextBlock { Text = _allCollapsed ? L10n.T("全部展开") : L10n.T("全部折叠"), FontSize = 11, Foreground = ThemeHelper.Brush(p.T2) });
+            var foldBtn = new Button
+            {
+                Content = foldSp,
+                Height = 26,
+                MinHeight = 26,
+                Padding = new Thickness(10, 0, 10, 0),
+                CornerRadius = new CornerRadius(8),
+                Background = ThemeHelper.Brush(p.Card),
+                BorderBrush = ThemeHelper.Brush(p.Line),
+                BorderThickness = new Thickness(1),
+                UseSystemFocusVisuals = false,
+            };
+            foldBtn.Click += (_, _) =>
+            {
+                if (_allCollapsed) _collapsedGroups.Clear();
+                else foreach (var gid in allGroupIds) _collapsedGroups.Add(gid);
+                _shelf.RefreshCurrentSubPage();
+            };
+            headRight.Children.Add(foldBtn);
+            leftHead.Children.Add(headRight);
+        }
         leftCol.Children.Add(leftHead);
 
         foreach (var sec in sections)
@@ -1414,7 +1521,7 @@ public sealed partial class PodcastWorkspaceBuilder : IDisposable
             }
             else
             {
-                leftCol.Children.Add(BuildStationGroupCard(sec.Id, sec.Title, sec.Meta, sec.ActionPill, sec.Issues, sec.IsPlayingGroup, sec.LoadMoreChannel, p, tint, serif));
+                leftCol.Children.Add(BuildStationGroupCard(sec.Id, sec.Title, sec.Meta, sec.ActionPill, sec.Issues, sec.IsPlayingGroup, sec.Channel, sec.LoadMoreChannel, p, tint, serif));
             }
         }
 
@@ -2982,6 +3089,7 @@ public sealed partial class PodcastWorkspaceBuilder : IDisposable
         Button? actionPill,
         PodcastIssue[] issues,
         bool isPlayingGroup,
+        PodcastChannel? channel,
         PodcastChannel? loadMoreChannel,
         YYPalette p,
         YYTintColors tint,
@@ -2989,7 +3097,8 @@ public sealed partial class PodcastWorkspaceBuilder : IDisposable
     {
         bool collapsed = _collapsedGroups.Contains(groupKey);
         var stack = new StackPanel { Spacing = 0 };
-        stack.Children.Add(BuildGroupHeader(groupKey, title, sub, actionPill, collapsed, p, serif));
+        bool isSingleShow = _selectedShowKey != "all" && _selectedShowKey != "studio";
+        stack.Children.Add(BuildGroupHeader(groupKey, title, sub, actionPill, collapsed, p, serif, channel, isSingleShow));
 
         if (!collapsed && issues.Length > 0)
         {
@@ -3058,7 +3167,16 @@ public sealed partial class PodcastWorkspaceBuilder : IDisposable
         };
     }
 
-    private FrameworkElement BuildGroupHeader(string groupKey, string title, string sub, Button? rightBtn, bool collapsed, YYPalette p, FontFamily serif)
+    private FrameworkElement BuildGroupHeader(
+        string groupKey,
+        string title,
+        string sub,
+        Button? rightBtn,
+        bool collapsed,
+        YYPalette p,
+        FontFamily serif,
+        PodcastChannel? channel = null,
+        bool isSingleShow = false)
     {
         var g = new Grid { Padding = new Thickness(16, 12, 12, 10), ColumnSpacing = 8 };
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -3091,6 +3209,47 @@ public sealed partial class PodcastWorkspaceBuilder : IDisposable
 
         var rightSp = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
         if (rightBtn is not null) rightSp.Children.Add(rightBtn);
+        if (channel is not null)
+        {
+            var chMenu = BuildChannelContextMenu(channel);
+            Button chMenuBtn;
+            if (isSingleShow)
+            {
+                var subSp = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+                subSp.Children.Add(new TextBlock { Text = L10n.T("已订阅"), FontSize = 11, Foreground = ThemeHelper.Brush(p.T1) });
+                subSp.Children.Add(YYIcons.Make("chevron-down", 9.5, ThemeHelper.Brush(p.T3)));
+                chMenuBtn = new Button
+                {
+                    Height = 24,
+                    MinHeight = 24,
+                    Padding = new Thickness(9, 0, 9, 0),
+                    CornerRadius = new CornerRadius(8),
+                    Background = ThemeHelper.Brush(p.Card),
+                    BorderBrush = ThemeHelper.Brush(p.Line),
+                    BorderThickness = new Thickness(1),
+                    UseSystemFocusVisuals = false,
+                    Content = subSp,
+                    Flyout = chMenu,
+                };
+            }
+            else
+            {
+                chMenuBtn = new Button
+                {
+                    Width = 24,
+                    Height = 24,
+                    Padding = new Thickness(0),
+                    Background = new SolidColorBrush(Colors.Transparent),
+                    BorderThickness = new Thickness(0),
+                    UseSystemFocusVisuals = false,
+                    Content = YYIcons.Make("more", 13, ThemeHelper.Brush(p.T3)),
+                    Flyout = chMenu,
+                };
+            }
+            ToolTipService.SetToolTip(chMenuBtn, L10n.T("频道操作"));
+            AutomationProperties.SetAutomationId(chMenuBtn, $"yy.podcast.channelMenu.{channel.Id}");
+            rightSp.Children.Add(chMenuBtn);
+        }
         var chevBtn = new Button
         {
             Width = 26,
@@ -10945,6 +11104,451 @@ public sealed partial class PodcastWorkspaceBuilder : IDisposable
         {
             await ShowPodcastExportDialogAsync(target.Issue, target.HasTranscript);
             await ShowPodcastDownloadsManagerDialogAsync();
+        }
+    }
+
+    private static string Tr3(string zhHans, string zhHant, string en)
+        => L10n.IsEnglish ? en : L10n.IsTraditional ? zhHant : zhHans;
+
+    private MenuFlyout BuildChannelContextMenu(PodcastChannel channel)
+    {
+        var ch = channel;
+        string showTitle = string.IsNullOrWhiteSpace(ch.Title) ? ch.Id : ch.Title;
+        return YYContextMenu.CreateLazy(
+            () => ThemeHelper.IsDark(_library.Prefs.ToElementTheme()),
+            () => _library.Prefs.Tint,
+            m =>
+            {
+                m.AddItem("立即刷新频道", "refresh", () =>
+                {
+                    _ = RefreshSingleChannelWithToastAsync(ch);
+                });
+                m.AddItem("复制 RSS 链接", "link-chain", () =>
+                {
+                    try
+                    {
+                        var dp = new DataPackage();
+                        dp.SetText(ch.FeedUrl);
+                        Clipboard.SetContent(dp);
+                        _shelf.ShowToast(
+                            Tr3($"已复制《{showTitle}》的 RSS 链接", $"已複製《{showTitle}》的 RSS 連結", $"Copied RSS link for \"{showTitle}\""),
+                            canUndo: false);
+                    }
+                    catch { }
+                });
+                m.AddSeparator();
+                m.AddItem("取消订阅", "trash", () =>
+                {
+                    _ = ShowUnsubscribeConfirmDialogAsync(ch);
+                }, danger: true);
+            });
+    }
+
+    private async Task RefreshSingleChannelWithToastAsync(PodcastChannel channel)
+    {
+        string showTitle = string.IsNullOrWhiteSpace(channel.Title) ? channel.Id : channel.Title;
+        try
+        {
+            await _library.Podcasts.AddUrlOrFeedAsync(channel.FeedUrl, putLatestOnDesk: false, isRefresh: true);
+            _exhaustedChannelIds.Remove(channel.Id);
+            _shelf.RefreshBooks();
+            _shelf.ShowToast(
+                Tr3($"已刷新《{showTitle}》", $"已重新整理《{showTitle}》", $"Refreshed \"{showTitle}\""),
+                canUndo: false);
+        }
+        catch (Exception ex)
+        {
+            _shelf.ShowToast(UserErrorFormatter.Format(ex, "刷新频道失败，请检查网络后重试"), canUndo: false);
+        }
+    }
+
+    private Flyout BuildAllSubscriptionsFlyout(
+        IReadOnlyList<PodcastChannel> channels,
+        IReadOnlyList<PodcastIssue> allIssues,
+        YYPalette p,
+        YYTintColors tint,
+        bool dark)
+    {
+        var flyout = new Flyout { Placement = FlyoutPlacementMode.BottomEdgeAlignedRight };
+        var serif = new FontFamily("Segoe UI Variable Text, Microsoft YaHei UI");
+        var root = new StackPanel { Width = 336, Spacing = 0 };
+
+        var header = new Grid { Padding = new Thickness(14, 11, 12, 9) };
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        header.Children.Add(new TextBlock
+        {
+            Text = Tr3($"已订阅频道（{channels.Count}）", $"已訂閱頻道（{channels.Count}）", $"Subscribed Shows ({channels.Count})"),
+            FontFamily = serif,
+            FontSize = 14.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = ThemeHelper.Brush(p.T1),
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        var refAllBtn = MakePaperPill(L10n.T("全部刷新"), accent: false, p, tint);
+        refAllBtn.Height = 24;
+        refAllBtn.Click += async (_, _) =>
+        {
+            flyout.Hide();
+            int ok = 0;
+            foreach (var c in channels)
+            {
+                try { await _library.Podcasts.AddUrlOrFeedAsync(c.FeedUrl, putLatestOnDesk: false, isRefresh: true); ok++; } catch { }
+            }
+            _exhaustedChannelIds.Clear();
+            _shelf.RefreshBooks();
+            _shelf.ShowToast(
+                Tr3($"已刷新 {ok} 档订阅", $"已重新整理 {ok} 檔訂閱", ok == 1 ? "Refreshed 1 show" : $"Refreshed {ok} shows"),
+                canUndo: false);
+        };
+        Grid.SetColumn(refAllBtn, 1);
+        header.Children.Add(refAllBtn);
+        root.Children.Add(header);
+        root.Children.Add(new Border { Height = 0.5, Background = ThemeHelper.Brush(p.Line) });
+
+        var listSp = new StackPanel { Spacing = 2, Padding = new Thickness(8, 4, 8, 8) };
+        for (int i = 0; i < channels.Count; i++)
+        {
+            var ch = channels[i];
+            string showTitle = string.IsNullOrWhiteSpace(ch.Title) ? L10n.T("播客频道") : ch.Title.Trim();
+            string showKey = "show:" + showTitle;
+            bool isActive = string.Equals(_selectedShowKey, showKey, StringComparison.OrdinalIgnoreCase);
+            int epCount = allIssues.Count(x => x.ChannelId == ch.Id);
+            string syncedText = Tr3($"已同步 {epCount} 期", $"已同步 {epCount} 期", epCount == 1 ? "1 episode synced" : $"{epCount} episodes synced");
+            string meta = string.IsNullOrWhiteSpace(ch.Author)
+                ? syncedText
+                : $"{ch.Author.Trim()} · {syncedText}";
+
+            var row = new Grid { ColumnSpacing = 6, Padding = new Thickness(8, 7, 8, 7) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var mainSp = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 9, VerticalAlignment = VerticalAlignment.Center };
+            mainSp.Children.Add(BuildShowMark(showTitle, ch.ArtworkUrl, isStudio: false, 26, p, tint));
+            var txtSp = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+            txtSp.Children.Add(new TextBlock
+            {
+                Text = showTitle,
+                FontSize = 12.5,
+                FontWeight = FontWeights.Medium,
+                Foreground = ThemeHelper.Brush(p.T1),
+                MaxLines = 1,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            });
+            txtSp.Children.Add(new TextBlock
+            {
+                Text = meta,
+                FontSize = 11,
+                Foreground = ThemeHelper.Brush(p.T3),
+                MaxLines = 1,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            });
+            mainSp.Children.Add(txtSp);
+
+            var selectBtn = new Button
+            {
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Left,
+                Background = new SolidColorBrush(Colors.Transparent),
+                BorderThickness = new Thickness(0),
+                Padding = new Thickness(0),
+                UseSystemFocusVisuals = false,
+                Content = mainSp,
+            };
+            selectBtn.Click += (_, _) =>
+            {
+                flyout.Hide();
+                _selectedShowKey = showKey;
+                _shelf.RefreshCurrentSubPage();
+            };
+            row.Children.Add(selectBtn);
+
+            var viewBtn = new Button
+            {
+                Height = 23,
+                MinHeight = 23,
+                Padding = new Thickness(8.5, 0, 8.5, 0),
+                CornerRadius = new CornerRadius(7),
+                Background = ThemeHelper.Brush(p.Card),
+                BorderBrush = ThemeHelper.Brush(p.Line),
+                BorderThickness = new Thickness(1),
+                UseSystemFocusVisuals = false,
+                Content = new TextBlock { Text = L10n.T("查看"), FontSize = 11, Foreground = ThemeHelper.Brush(p.T1) },
+            };
+            viewBtn.Click += (_, _) =>
+            {
+                flyout.Hide();
+                _selectedShowKey = showKey;
+                _shelf.RefreshCurrentSubPage();
+            };
+            Grid.SetColumn(viewBtn, 1);
+            row.Children.Add(viewBtn);
+
+            var unsubBtn = new Button
+            {
+                Height = 23,
+                MinHeight = 23,
+                Padding = new Thickness(8.5, 0, 8.5, 0),
+                CornerRadius = new CornerRadius(7),
+                Background = new SolidColorBrush(Colors.Transparent),
+                BorderBrush = ThemeHelper.Brush(p.Line),
+                BorderThickness = new Thickness(1),
+                UseSystemFocusVisuals = false,
+                Content = new TextBlock { Text = L10n.T("退订"), FontSize = 11, Foreground = ThemeHelper.Brush(p.T2) },
+            };
+            AutomationProperties.SetAutomationId(unsubBtn, $"yy.podcast.unsubscribe.{ch.Id}");
+            unsubBtn.Click += (_, _) =>
+            {
+                flyout.Hide();
+                _ = ShowUnsubscribeConfirmDialogAsync(ch);
+            };
+            Grid.SetColumn(unsubBtn, 2);
+            row.Children.Add(unsubBtn);
+
+            listSp.Children.Add(new Border
+            {
+                CornerRadius = new CornerRadius(8),
+                Background = isActive ? ThemeHelper.Brush(p.Inset) : new SolidColorBrush(Colors.Transparent),
+                Child = row,
+            });
+        }
+
+        root.Children.Add(new ScrollViewer
+        {
+            MaxHeight = 320,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Content = listSp,
+        });
+
+        flyout.Content = new Border
+        {
+            Background = ThemeHelper.Brush(p.Card),
+            CornerRadius = new CornerRadius(10),
+            Child = root,
+        };
+        return flyout;
+    }
+
+    private static string BuildUnsubscribeImpactText(PodcastUnsubscribeImpact impact)
+    {
+        uint removable = impact.RemovableEpisodes;
+        uint clips = impact.PreservedClips;
+        if (removable > 0 && clips > 0)
+            return Tr3(
+                $"取消订阅后，不再自动获取该频道的新节目，并从「收听台」移除 {removable} 期未收听的单集。已保存的 {clips} 条「原声书摘」将始终保留。",
+                $"取消訂閱後，不再自動取得該頻道的新節目，並從「收聽台」移除 {removable} 期未收聽的單集。已儲存的 {clips} 則「原聲書摘」將始終保留。",
+                $"New episodes will no longer sync automatically, and {removable} unplayed {(removable == 1 ? "episode" : "episodes")} will be removed from Listening Desk. Your {clips} saved {(clips == 1 ? "Audio Clip" : "Audio Clips")} will always be kept.");
+        if (removable > 0)
+            return Tr3(
+                $"取消订阅后，不再自动获取该频道的新节目，并从「收听台」移除 {removable} 期未收听的单集。",
+                $"取消訂閱後，不再自動取得該頻道的新節目，並從「收聽台」移除 {removable} 期未收聽的單集。",
+                $"New episodes will no longer sync automatically, and {removable} unplayed {(removable == 1 ? "episode" : "episodes")} will be removed from Listening Desk.");
+        if (clips > 0)
+            return Tr3(
+                $"取消订阅后，不再自动获取该频道的新节目。已保存的 {clips} 条「原声书摘」将始终保留。",
+                $"取消訂閱後，不再自動取得該頻道的新節目。已儲存的 {clips} 則「原聲書摘」將始終保留。",
+                $"New episodes will no longer sync automatically. Your {clips} saved {(clips == 1 ? "Audio Clip" : "Audio Clips")} will always be kept.");
+        return L10n.T("取消订阅后，不再自动获取该频道的新节目。");
+    }
+
+    private static string BuildUnsubscribeToastDetail(PodcastUnsubscribeReceipt receipt)
+    {
+        uint clips = receipt.PreservedClipCount;
+        uint kept = receipt.KeptEpisodeCount;
+        if (clips > 0 && kept > 0)
+            return Tr3(
+                $"已保留 {clips} 条原声书摘与 {kept} 期已存单集",
+                $"已保留 {clips} 則原聲書摘與 {kept} 期已存單集",
+                $"Kept {clips} audio {(clips == 1 ? "clip" : "clips")} and {kept} saved {(kept == 1 ? "episode" : "episodes")}");
+        if (clips > 0)
+            return Tr3(
+                $"已保留 {clips} 条原声书摘",
+                $"已保留 {clips} 則原聲書摘",
+                $"Kept {clips} audio {(clips == 1 ? "clip" : "clips")}");
+        if (kept > 0)
+            return Tr3(
+                $"已保留 {kept} 期已存单集",
+                $"已保留 {kept} 期已存單集",
+                $"Kept {kept} saved {(kept == 1 ? "episode" : "episodes")}");
+        return "";
+    }
+
+    private async Task ShowUnsubscribeConfirmDialogAsync(PodcastChannel channel)
+    {
+        if (_shelf.WindowXamlRoot is not { } xr) return;
+        bool dark = ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
+        var p = ThemeHelper.Palette(dark);
+        var tint = ThemeHelper.TintColors(_library.Prefs.Tint, dark);
+        var serif = new FontFamily("Segoe UI Variable Text, Microsoft YaHei UI");
+        var impact = _library.Podcasts.GetUnsubscribeImpact(channel.Id);
+        string showTitle = string.IsNullOrWhiteSpace(channel.Title) ? channel.Id : channel.Title.Trim();
+        string syncedSub = Tr3(
+            $"已同步 {impact.TotalEpisodes} 期",
+            $"已同步 {impact.TotalEpisodes} 期",
+            impact.TotalEpisodes == 1 ? "1 episode synced" : $"{impact.TotalEpisodes} episodes synced");
+        string subtitle = string.IsNullOrWhiteSpace(channel.Author)
+            ? syncedSub
+            : $"{channel.Author.Trim()} · {syncedSub}";
+
+        ContentDialog? dlgRef = null;
+        bool confirmed = false;
+        bool keepSaved = true;
+
+        var body = new StackPanel { Spacing = 12, Padding = new Thickness(20, 18, 20, 16) };
+
+        var headRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, VerticalAlignment = VerticalAlignment.Center };
+        headRow.Children.Add(BuildShowMark(showTitle, channel.ArtworkUrl, isStudio: false, 38, p, tint));
+        var headMeta = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        headMeta.Children.Add(new TextBlock
+        {
+            Text = Tr3($"取消订阅《{showTitle}》", $"取消訂閱《{showTitle}》", $"Unsubscribe from \"{showTitle}\""),
+            FontFamily = serif,
+            FontSize = 16.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = ThemeHelper.Brush(p.T1),
+            TextWrapping = TextWrapping.Wrap,
+            MaxLines = 2,
+        });
+        headMeta.Children.Add(new TextBlock
+        {
+            Text = subtitle,
+            FontSize = 11.5,
+            Foreground = ThemeHelper.Brush(p.T3),
+            MaxLines = 1,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        });
+        headRow.Children.Add(headMeta);
+        body.Children.Add(headRow);
+
+        body.Children.Add(new TextBlock
+        {
+            Text = BuildUnsubscribeImpactText(impact),
+            FontSize = 12.5,
+            LineHeight = 20,
+            Foreground = ThemeHelper.Brush(p.T2),
+            TextWrapping = TextWrapping.Wrap,
+        });
+
+        var keepLabelSp = new StackPanel { Spacing = 2 };
+        keepLabelSp.Children.Add(new TextBlock
+        {
+            Text = L10n.T("保留已下载音频、有进度及「稍后听」单集"),
+            FontSize = 12.5,
+            FontWeight = FontWeights.Medium,
+            Foreground = ThemeHelper.Brush(p.T1),
+            TextWrapping = TextWrapping.Wrap,
+        });
+        keepLabelSp.Children.Add(new TextBlock
+        {
+            Text = impact.KeptSavedEpisodes > 0
+                ? Tr3(
+                    $"当前有 {impact.KeptSavedEpisodes} 期符合条件，取消订阅后仍可在本地继续收听",
+                    $"目前有 {impact.KeptSavedEpisodes} 期符合條件，取消訂閱後仍可在本機繼續收聽",
+                    $"{impact.KeptSavedEpisodes} {(impact.KeptSavedEpisodes == 1 ? "episode matches" : "episodes match")} and will remain playable locally")
+                : L10n.T("当前暂无已下载或「稍后听」单集"),
+            FontSize = 11.5,
+            Foreground = ThemeHelper.Brush(p.T3),
+            TextWrapping = TextWrapping.Wrap,
+        });
+        var keepCheck = new CheckBox
+        {
+            IsChecked = true,
+            Content = keepLabelSp,
+            VerticalAlignment = VerticalAlignment.Top,
+        };
+        AutomationProperties.SetAutomationId(keepCheck, "yy.podcast.unsubscribe.keepSaved");
+        keepCheck.Checked += (_, _) => keepSaved = true;
+        keepCheck.Unchecked += (_, _) => keepSaved = false;
+
+        body.Children.Add(new Border
+        {
+            CornerRadius = new CornerRadius(10),
+            Background = ThemeHelper.Brush(p.Inset),
+            BorderBrush = ThemeHelper.Brush(p.Line),
+            BorderThickness = new Thickness(0.5),
+            Padding = new Thickness(12, 10, 12, 10),
+            Child = keepCheck,
+        });
+
+        var btnRow = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Spacing = 8,
+            Margin = new Thickness(0, 4, 0, 0),
+        };
+        var cancelBtn = YYChrome.MakeDialogButton("取消", () => dlgRef?.Hide(), dark, _library.Prefs.Tint, "secondary", height: 32, horizontalPadding: 16);
+        var confirmBtn = new Button
+        {
+            Height = 32,
+            MinHeight = 32,
+            Padding = new Thickness(16, 0, 16, 0),
+            CornerRadius = new CornerRadius(8),
+            Background = ThemeHelper.Brush(p.Danger),
+            BorderThickness = new Thickness(0),
+            UseSystemFocusVisuals = false,
+            Content = new TextBlock { Text = L10n.T("取消订阅"), FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = ThemeHelper.Brush(Colors.White) },
+        };
+        AutomationProperties.SetAutomationId(confirmBtn, "yy.podcast.unsubscribe.confirm");
+        confirmBtn.Click += (_, _) => { confirmed = true; dlgRef?.Hide(); };
+        btnRow.Children.Add(cancelBtn);
+        btnRow.Children.Add(confirmBtn);
+        body.Children.Add(btnRow);
+
+        dlgRef = YYChrome.CreateFluentDialog(xr, dark, 424, body, tint: _library.Prefs.Tint);
+        await dlgRef.ShowSafeAsync(_library.Prefs.Tint);
+        if (!confirmed) return;
+
+        string prevShowKey = _selectedShowKey;
+        string removedShowKey = "show:" + showTitle;
+        try
+        {
+            var receipt = _library.Podcasts.UnsubscribeChannel(channel.Id, keepSaved);
+            var removedSet = new HashSet<string>(receipt.RemovedIssueIds, StringComparer.Ordinal);
+            if (_playingIssueId is not null && removedSet.Contains(_playingIssueId))
+            {
+                StopPlayback();
+                _playingIssueId = null;
+            }
+            if (OpenIssueId is not null && removedSet.Contains(OpenIssueId))
+            {
+                OpenIssueId = null;
+            }
+            if (string.Equals(_selectedShowKey, removedShowKey, StringComparison.OrdinalIgnoreCase))
+            {
+                _selectedShowKey = "all";
+            }
+            _exhaustedChannelIds.Remove(channel.Id);
+            _loadingMoreChannelIds.Remove(channel.Id);
+            _shelf.RefreshBooks();
+
+            string detail = BuildUnsubscribeToastDetail(receipt);
+            _shelf.ShowToast(
+                Tr3($"已取消订阅《{receipt.ChannelTitle}》", $"已取消訂閱《{receipt.ChannelTitle}》", $"Unsubscribed from \"{receipt.ChannelTitle}\""),
+                canUndo: true,
+                isDelete: true,
+                undo: () =>
+                {
+                    try
+                    {
+                        _library.Podcasts.RestoreChannel(receipt.ChannelId, receipt.RemovedIssueIds);
+                        if (string.Equals(prevShowKey, removedShowKey, StringComparison.OrdinalIgnoreCase))
+                        {
+                            _selectedShowKey = prevShowKey;
+                        }
+                        _shelf.RefreshBooks();
+                        _shelf.ShowToast(
+                            Tr3($"已恢复订阅《{receipt.ChannelTitle}》", $"已恢復訂閱《{receipt.ChannelTitle}》", $"Resubscribed to \"{receipt.ChannelTitle}\""),
+                            canUndo: false);
+                    }
+                    catch { }
+                },
+                detail: string.IsNullOrEmpty(detail) ? null : detail);
+        }
+        catch (Exception ex)
+        {
+            _shelf.ShowToast(UserErrorFormatter.Format(ex, "取消订阅失败，请稍后重试"), canUndo: false);
         }
     }
 
