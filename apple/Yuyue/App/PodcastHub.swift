@@ -118,6 +118,32 @@ final class PodcastHub {
     // MARK: Async task states
     private(set) var isGeneratingStudio = false
     private(set) var studioStatus: String?
+    /// Episode IDs currently downloading audio to offline cache (`podcast_hub/cache/`).
+    private(set) var downloadingAudioIDs: Set<String> = []
+    /// Fractional download progress (`0...1`) keyed by episode ID.
+    private(set) var audioDownloadProgress: [String: Double] = [:]
+    /// Bumped whenever an offline podcast audio file is cached or removed so views refresh.
+    private(set) var downloadedCacheRevision: Int = 0
+    @ObservationIgnored private var audioDownloadTasks: [String: Task<URL, Error>] = [:]
+
+    struct DownloadedEpisode: Identifiable, Equatable, Sendable {
+        let issueID: String
+        let title: String
+        let showTitle: String
+        /// Local offline audio file (`podcast_hub/cache/` or local imported file), or `nil` when transcript-only.
+        let url: URL?
+        /// True when `url` lives in `podcast_hub/cache/` and can be safely removed via `removeDownloadedAudio`.
+        let isCachedAudio: Bool
+        let fileSize: Int64
+        let modifiedAt: Date
+        let hasRemoteAudio: Bool
+        let hasTranscript: Bool
+        let issue: PodcastIssue?
+
+        var id: String { issueID }
+        var hasOfflineAudio: Bool { url != nil }
+        var hasAudio: Bool { url != nil || hasRemoteAudio }
+    }
     private(set) var isTranscribingIssueID: String?
     private(set) var transcribeStatus: String?
     private(set) var fetchingTranscriptIssueID: String?
@@ -1055,7 +1081,372 @@ final class PodcastHub {
         }
         try? FileManager.default.removeItem(at: dest)
         try FileManager.default.moveItem(at: tmpURL, to: dest)
+        downloadedCacheRevision &+= 1
         return dest
+    }
+
+    // MARK: - Offline Audio Cache & LRC Export (#208)
+
+    var audioCacheDir: URL {
+        dataDir.appending(path: "podcast_hub/cache", directoryHint: .isDirectory)
+    }
+
+    /// Returns the locally cached offline audio file under `podcast_hub/cache/<issue_id>.<ext>`, if present.
+    func downloadedAudioURL(for issueID: String) -> URL? {
+        _ = downloadedCacheRevision
+        let fm = FileManager.default
+        let dir = audioCacheDir
+        guard let entries = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.fileSizeKey], options: [.skipsHiddenFiles]) else {
+            return nil
+        }
+        let prefix = "\(issueID)."
+        for url in entries {
+            let name = url.lastPathComponent
+            guard name.hasPrefix(prefix), !name.hasSuffix(".part") else { continue }
+            let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            if size > 1024 {
+                return url
+            }
+        }
+        return nil
+    }
+
+    func isAudioDownloaded(for issue: PodcastIssue) -> Bool {
+        if let local = issue.localAudioPath, !local.isEmpty, FileManager.default.fileExists(atPath: local) {
+            return true
+        }
+        return downloadedAudioURL(for: issue.id) != nil
+    }
+
+    func canRemoveDownloadedAudio(for issueID: String) -> Bool {
+        downloadedAudioURL(for: issueID) != nil
+    }
+
+    /// Explicitly downloads a remote podcast episode's audio into `podcast_hub/cache/<issue_id>.<ext>` with progress reporting.
+    @discardableResult
+    func downloadEpisodeAudio(_ issue: PodcastIssue) async throws -> URL {
+        if let cached = downloadedAudioURL(for: issue.id) {
+            return cached
+        }
+        if let existing = audioDownloadTasks[issue.id] {
+            return try await existing.value
+        }
+        guard let remoteStr = issue.audioUrl, let remoteURL = URL(string: remoteStr) else {
+            throw NSError(
+                domain: "YuyuePodcast",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: String(localized: "这期节目没有可用的音频文件或直链")]
+            )
+        }
+        let cacheDir = audioCacheDir
+        let rawExt = remoteURL.pathExtension.lowercased()
+        let ext = (rawExt.isEmpty || rawExt.count > 5) ? "mp3" : rawExt
+        let dest = cacheDir.appending(path: "\(issue.id).\(ext)")
+        let partURL = cacheDir.appending(path: "\(issue.id).\(ext).part")
+        let issueID = issue.id
+
+        downloadingAudioIDs.insert(issueID)
+        audioDownloadProgress[issueID] = 0
+
+        let reportProgress: @Sendable (Double) -> Void = { [weak self] fraction in
+            Task { @MainActor [weak self] in
+                self?.audioDownloadProgress[issueID] = fraction
+            }
+        }
+        let finishCleanup: @Sendable () -> Void = { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.downloadingAudioIDs.remove(issueID)
+                self?.audioDownloadProgress.removeValue(forKey: issueID)
+                self?.audioDownloadTasks.removeValue(forKey: issueID)
+            }
+        }
+        let markUpdated: @Sendable () -> Void = { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.downloadedCacheRevision &+= 1
+            }
+        }
+        let task = Task<URL, Error> {
+            defer { finishCleanup() }
+            let url = try await Self.streamDownloadAudio(
+                from: remoteURL,
+                to: dest,
+                partURL: partURL,
+                cacheDir: cacheDir,
+                onProgress: reportProgress
+            )
+            markUpdated()
+            return url
+        }
+        audioDownloadTasks[issueID] = task
+        return try await task.value
+    }
+
+    @concurrent nonisolated private static func streamDownloadAudio(
+        from remoteURL: URL,
+        to dest: URL,
+        partURL: URL,
+        cacheDir: URL,
+        onProgress: @Sendable (Double) -> Void
+    ) async throws -> URL {
+        let fm = FileManager.default
+        try fm.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+        var req = URLRequest(url: remoteURL)
+        req.timeoutInterval = 300
+        req.setValue("YuyuePodcast/1.0", forHTTPHeaderField: "User-Agent")
+        let (bytes, resp) = try await URLSession.shared.bytes(for: req)
+        if let http = resp as? HTTPURLResponse, !(200 ... 299).contains(http.statusCode) {
+            throw NSError(
+                domain: "YuyuePodcast",
+                code: http.statusCode,
+                userInfo: [NSLocalizedDescriptionKey: String(localized: "音频下载失败（HTTP \(http.statusCode)）")]
+            )
+        }
+        let expected = resp.expectedContentLength
+        try? fm.removeItem(at: partURL)
+        fm.createFile(atPath: partURL.path(percentEncoded: false), contents: nil)
+        let handle = try FileHandle(forWritingTo: partURL)
+        var chunk = Data()
+        chunk.reserveCapacity(65_536)
+        var received: Int64 = 0
+        var lastReported: Double = -1
+        do {
+            for try await byte in bytes {
+                try Task.checkCancellation()
+                chunk.append(byte)
+                if chunk.count >= 65_536 {
+                    try handle.write(contentsOf: chunk)
+                    received += Int64(chunk.count)
+                    chunk.removeAll(keepingCapacity: true)
+                    if expected > 0 {
+                        let frac = min(1.0, Double(received) / Double(expected))
+                        if frac - lastReported >= 0.02 {
+                            lastReported = frac
+                            onProgress(frac)
+                        }
+                    }
+                }
+            }
+            if !chunk.isEmpty {
+                try handle.write(contentsOf: chunk)
+                received += Int64(chunk.count)
+            }
+            try handle.close()
+        } catch {
+            try? handle.close()
+            try? fm.removeItem(at: partURL)
+            throw error
+        }
+        try? fm.removeItem(at: dest)
+        try fm.moveItem(at: partURL, to: dest)
+        onProgress(1.0)
+        return dest
+    }
+
+    func removeDownloadedAudio(_ issueID: String) {
+        audioDownloadTasks[issueID]?.cancel()
+        audioDownloadTasks.removeValue(forKey: issueID)
+        downloadingAudioIDs.remove(issueID)
+        audioDownloadProgress.removeValue(forKey: issueID)
+        let fm = FileManager.default
+        let dir = audioCacheDir
+        if let entries = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) {
+            let prefix = "\(issueID)."
+            for url in entries where url.lastPathComponent.hasPrefix(prefix) {
+                try? fm.removeItem(at: url)
+            }
+        }
+        downloadedCacheRevision &+= 1
+    }
+
+    /// Non-mutating check whether an episode has a saved transcript (safe to call inside SwiftUI `body`).
+    func hasSavedTranscript(for issueID: String) -> Bool {
+        if let cached = transcripts[issueID] {
+            return !cached.isEmpty
+        }
+        return !core.podcastTranscript(issueId: issueID).isEmpty
+    }
+
+    static func managedEpisodesSummary(_ episodes: [DownloadedEpisode]) -> String {
+        let audioEpisodes = episodes.filter(\.hasOfflineAudio)
+        let subCount = episodes.filter(\.hasTranscript).count
+        let totalBytes = audioEpisodes.reduce(Int64(0)) { $0 + $1.fileSize }
+        let sizeStr = ByteCountFormatter.string(fromByteCount: totalBytes, countStyle: .file)
+        if !audioEpisodes.isEmpty && subCount > 0 {
+            return String(localized: "已下载 \(audioEpisodes.count) 期（\(sizeStr)）· 字幕 \(subCount) 期")
+        }
+        if !audioEpisodes.isEmpty {
+            return String(localized: "已下载 \(audioEpisodes.count) 期（\(sizeStr)）")
+        }
+        if subCount > 0 {
+            return String(localized: "字幕 \(subCount) 期")
+        }
+        return String(localized: "暂无已下载音频或转写字幕")
+    }
+
+    func listDownloadedEpisodes() -> [DownloadedEpisode] {
+        _ = downloadedCacheRevision
+        _ = transcripts.count
+        _ = deskIssues.count
+        _ = newsstandIssues.count
+        _ = archiveIssues.count
+        let fm = FileManager.default
+        let dir = audioCacheDir
+        var byID: [String: DownloadedEpisode] = [:]
+
+        // 1. Offline cached audio files in `podcast_hub/cache/`.
+        if let entries = try? fm.contentsOfDirectory(
+            at: dir,
+            includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        ) {
+            for url in entries {
+                let name = url.lastPathComponent
+                guard !name.hasSuffix(".part") else { continue }
+                let issueID = url.deletingPathExtension().lastPathComponent
+                guard !issueID.isEmpty else { continue }
+                let vals = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+                let size = Int64(vals?.fileSize ?? 0)
+                guard size > 1024 else { continue }
+                let iss = issue(issueID)
+                let hasRemote = iss?.audioUrl?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+                let hasSub = hasSavedTranscript(for: issueID)
+                byID[issueID] = DownloadedEpisode(
+                    issueID: issueID,
+                    title: iss?.title ?? issueID,
+                    showTitle: iss?.showTitle ?? String(localized: "播客"),
+                    url: url,
+                    isCachedAudio: true,
+                    fileSize: size,
+                    modifiedAt: vals?.contentModificationDate ?? .distantPast,
+                    hasRemoteAudio: hasRemote,
+                    hasTranscript: hasSub,
+                    issue: iss
+                )
+            }
+        }
+
+        // 2. Union with episodes that have a local imported audio file OR a saved transcript (even without downloaded audio).
+        for iss in allIssues where byID[iss.id] == nil {
+            var localURL: URL? = nil
+            var localSize: Int64 = 0
+            var localMTime: Date? = nil
+            if let localPath = iss.localAudioPath, !localPath.isEmpty {
+                let candidate = URL(filePath: localPath)
+                if let vals = try? candidate.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]),
+                   let size = vals.fileSize, size > 1024 {
+                    localURL = candidate
+                    localSize = Int64(size)
+                    localMTime = vals.contentModificationDate
+                }
+            }
+            let hasSub = hasSavedTranscript(for: iss.id)
+            guard localURL != nil || hasSub else { continue }
+            let hasRemote = iss.audioUrl?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            let fallbackTsMs = max(iss.lastPlayedAt ?? 0, max(iss.addedAt, iss.publishedAt))
+            let modified = localMTime ?? (fallbackTsMs > 0 ? Date(timeIntervalSince1970: Double(fallbackTsMs) / 1000.0) : .distantPast)
+            byID[iss.id] = DownloadedEpisode(
+                issueID: iss.id,
+                title: iss.title,
+                showTitle: iss.showTitle.isEmpty ? String(localized: "播客") : iss.showTitle,
+                url: localURL,
+                isCachedAudio: false,
+                fileSize: localSize,
+                modifiedAt: modified,
+                hasRemoteAudio: hasRemote,
+                hasTranscript: hasSub,
+                issue: iss
+            )
+        }
+
+        // 3. Include any cached in-memory transcript whose issue isn't currently in desk/newsstand/archive.
+        for (issueID, sents) in transcripts where !sents.isEmpty && byID[issueID] == nil {
+            let iss = issue(issueID)
+            let hasRemote = iss?.audioUrl?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            let fallbackTsMs = max(iss?.lastPlayedAt ?? 0, max(iss?.addedAt ?? 0, iss?.publishedAt ?? 0))
+            let modified = fallbackTsMs > 0 ? Date(timeIntervalSince1970: Double(fallbackTsMs) / 1000.0) : .distantPast
+            byID[issueID] = DownloadedEpisode(
+                issueID: issueID,
+                title: iss?.title ?? issueID,
+                showTitle: iss?.showTitle ?? String(localized: "播客"),
+                url: nil,
+                isCachedAudio: false,
+                fileSize: 0,
+                modifiedAt: modified,
+                hasRemoteAudio: hasRemote,
+                hasTranscript: true,
+                issue: iss
+            )
+        }
+
+        return byID.values.sorted { lhs, rhs in
+            if lhs.modifiedAt != rhs.modifiedAt { return lhs.modifiedAt > rhs.modifiedAt }
+            return lhs.title < rhs.title
+        }
+    }
+
+    func exportEpisodeLRC(
+        issueID: String,
+        includeSpeaker: Bool = true,
+        includeTranslation: Bool = true,
+        enhanced: Bool = false
+    ) throws -> String {
+        try core.podcastExportLrc(
+            issueId: issueID,
+            includeSpeaker: includeSpeaker,
+            includeTranslation: includeTranslation,
+            enhanced: enhanced
+        )
+    }
+
+    /// Ensures the episode has a local audio file ready for export (using local file, cache, or downloading).
+    func localAudioFileForExport(issue: PodcastIssue) async throws -> URL {
+        if let local = issue.localAudioPath, !local.isEmpty, FileManager.default.fileExists(atPath: local) {
+            return URL(filePath: local)
+        }
+        if let cached = downloadedAudioURL(for: issue.id) {
+            return cached
+        }
+        return try await downloadEpisodeAudio(issue)
+    }
+
+    /// Stages audio and/or LRC files into a clean temporary directory with sanitized filenames for export/sharing.
+    func stageExportFiles(issue: PodcastIssue, includeAudio: Bool, includeLRC: Bool) async throws -> [URL] {
+        let localAudio = includeAudio ? try await localAudioFileForExport(issue: issue) : nil
+        return try stageExportFiles(
+            issueID: issue.id,
+            title: issue.title,
+            localAudioURL: localAudio,
+            includeAudio: includeAudio,
+            includeLRC: includeLRC
+        )
+    }
+
+    func stageExportFiles(
+        issueID: String,
+        title: String,
+        localAudioURL: URL?,
+        includeAudio: Bool,
+        includeLRC: Bool
+    ) throws -> [URL] {
+        let fm = FileManager.default
+        let staging = fm.temporaryDirectory.appending(path: "yuyue-podcast-export-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try fm.createDirectory(at: staging, withIntermediateDirectories: true)
+        let base = ChapterAudioExporter.sanitize(title).isEmpty ? issueID : ChapterAudioExporter.sanitize(title)
+        var urls: [URL] = []
+        if includeAudio, let src = localAudioURL {
+            let ext = src.pathExtension.isEmpty ? "mp3" : src.pathExtension
+            let dest = staging.appending(path: "\(base).\(ext)")
+            try? fm.removeItem(at: dest)
+            try fm.copyItem(at: src, to: dest)
+            urls.append(dest)
+        }
+        if includeLRC {
+            let lrc = try exportEpisodeLRC(issueID: issueID)
+            let dest = staging.appending(path: "\(base).lrc")
+            try Data(lrc.utf8).write(to: dest, options: .atomic)
+            urls.append(dest)
+        }
+        return urls
     }
 
     /// On-device word-timestamped subtitle generation using Yuyue's `Transcriber`
@@ -2021,9 +2412,12 @@ final class PodcastHub {
         }
     }
 
-    private func resolvedAudioURL(for issue: PodcastIssue) -> URL? {
+    func resolvedAudioURL(for issue: PodcastIssue) -> URL? {
         if let local = issue.localAudioPath, !local.isEmpty, FileManager.default.fileExists(atPath: local) {
             return URL(filePath: local)
+        }
+        if let cached = downloadedAudioURL(for: issue.id) {
+            return cached
         }
         if let remote = issue.audioUrl, !remote.isEmpty, let url = URL(string: remote) {
             return url

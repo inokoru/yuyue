@@ -47,8 +47,224 @@ public sealed class PodcastService
             DownloadHttp.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Yuyue/0.1");
     }
 
-    public string CacheDir => Path.Combine(_library.DataDir, "podcast-cache");
+    public string CacheDir => Path.Combine(_library.DataDir, "podcast_hub", "cache");
+    public string LegacyCacheDir => Path.Combine(_library.DataDir, "podcast-cache");
+    private static readonly string[] KnownAudioExts = [".mp3", ".m4a", ".wav", ".ogg", ".opus", ".flac", ".aac"];
     private string ClipThoughtsPath => Path.Combine(_library.DataDir, "podcast-clip-thoughts.json");
+
+    public sealed record DownloadedPodcastEpisode(
+        PodcastIssue Issue,
+        string? AudioPath,
+        long Bytes,
+        bool HasTranscript,
+        bool IsCachedCopy,
+        bool HasRemoteAudio)
+    {
+        public bool HasAudio => !string.IsNullOrEmpty(AudioPath);
+    }
+
+    public string? GetDownloadedAudioPath(PodcastIssue issue)
+    {
+        if (!string.IsNullOrWhiteSpace(issue.LocalAudioPath) && File.Exists(issue.LocalAudioPath))
+            return issue.LocalAudioPath;
+
+        return FindCachedAudioFile(issue.Id);
+    }
+
+    public string? FindCachedAudioFile(string issueId)
+    {
+        if (string.IsNullOrWhiteSpace(issueId)) return null;
+        foreach (string dir in new[] { CacheDir, LegacyCacheDir })
+        {
+            if (!Directory.Exists(dir)) continue;
+            foreach (string ext in KnownAudioExts)
+            {
+                string cand = Path.Combine(dir, issueId + ext);
+                if (File.Exists(cand) && new FileInfo(cand).Length > 1024)
+                    return cand;
+            }
+        }
+        return null;
+    }
+
+    public bool IsAudioDownloaded(PodcastIssue issue) => GetDownloadedAudioPath(issue) is not null;
+
+    public bool HasCachedAudioCopy(string issueId) => FindCachedAudioFile(issueId) is not null;
+
+    public bool RemoveDownloadedAudio(string issueId)
+    {
+        if (string.IsNullOrWhiteSpace(issueId)) return false;
+        bool removed = false;
+        foreach (string dir in new[] { CacheDir, LegacyCacheDir })
+        {
+            if (!Directory.Exists(dir)) continue;
+            foreach (string ext in KnownAudioExts)
+            {
+                string cand = Path.Combine(dir, issueId + ext);
+                if (File.Exists(cand))
+                {
+                    try { File.Delete(cand); removed = true; } catch { }
+                }
+            }
+            string partPrefix = issueId + ".";
+            try
+            {
+                foreach (string f in Directory.EnumerateFiles(dir, partPrefix + "*.part"))
+                {
+                    try { File.Delete(f); } catch { }
+                }
+            }
+            catch { }
+        }
+        return removed;
+    }
+
+    public async Task<string> DownloadEpisodeAudioAsync(
+        PodcastIssue issue,
+        IProgress<double>? progress = null,
+        CancellationToken ct = default)
+    {
+        if (GetDownloadedAudioPath(issue) is { } existing)
+        {
+            progress?.Report(1.0);
+            return existing;
+        }
+        if (string.IsNullOrWhiteSpace(issue.AudioUrl))
+            throw new UserFacingException("该单集没有可下载的音频链接");
+
+        Directory.CreateDirectory(CacheDir);
+        string ext = GuessAudioExtension(issue.AudioUrl);
+        string cachedPath = Path.Combine(CacheDir, $"{issue.Id}{ext}");
+        string tmp = cachedPath + $".{Guid.NewGuid():N}.part";
+        try
+        {
+            using var resp = await DownloadHttp.GetAsync(issue.AudioUrl, HttpCompletionOption.ResponseHeadersRead, ct);
+            resp.EnsureSuccessStatusCode();
+            long? totalBytes = resp.Content.Headers.ContentLength;
+            await using (var src = await resp.Content.ReadAsStreamAsync(ct))
+            await using (var dst = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                byte[] buf = new byte[64 * 1024];
+                long copied = 0;
+                int n;
+                while ((n = await src.ReadAsync(buf, ct)) > 0)
+                {
+                    await dst.WriteAsync(buf.AsMemory(0, n), ct);
+                    copied += n;
+                    if (totalBytes is > 0)
+                        progress?.Report(Math.Clamp((double)copied / totalBytes.Value, 0.0, 1.0));
+                }
+            }
+            if (File.Exists(cachedPath)) File.Delete(cachedPath);
+            File.Move(tmp, cachedPath);
+            progress?.Report(1.0);
+            return cachedPath;
+        }
+        catch
+        {
+            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+            throw;
+        }
+    }
+
+    public IReadOnlyList<DownloadedPodcastEpisode> ListDownloadedEpisodes()
+    {
+        var list = new List<DownloadedPodcastEpisode>();
+        foreach (var issue in GetIssues())
+        {
+            string? path = GetDownloadedAudioPath(issue);
+            bool hasAudio = !string.IsNullOrEmpty(path) && File.Exists(path);
+            bool hasTranscript = false;
+            try { hasTranscript = _library.Core.PodcastTranscript(issue.Id).Length > 0; } catch { }
+            if (!hasAudio && !hasTranscript) continue;
+
+            long size = 0;
+            bool isCached = false;
+            if (hasAudio && path is not null)
+            {
+                try { size = new FileInfo(path).Length; } catch { }
+                isCached = path.StartsWith(CacheDir, StringComparison.OrdinalIgnoreCase)
+                    || path.StartsWith(LegacyCacheDir, StringComparison.OrdinalIgnoreCase);
+            }
+            bool hasRemoteAudio = !string.IsNullOrWhiteSpace(issue.AudioUrl);
+            list.Add(new DownloadedPodcastEpisode(
+                issue,
+                hasAudio ? path : null,
+                size,
+                hasTranscript,
+                isCached,
+                hasRemoteAudio));
+        }
+        return list
+            .OrderByDescending(x => x.HasAudio)
+            .ThenByDescending(x => x.Bytes)
+            .ThenByDescending(x => x.Issue.AddedAt)
+            .ToArray();
+    }
+
+    public string ResolveAudioExtension(PodcastIssue issue)
+    {
+        if (GetDownloadedAudioPath(issue) is { } local)
+        {
+            string ext = Path.GetExtension(local).ToLowerInvariant();
+            if (!string.IsNullOrWhiteSpace(ext)) return ext;
+        }
+        return GuessAudioExtension(issue.AudioUrl);
+    }
+
+    public string ExportEpisodeLrc(
+        string issueId,
+        bool includeSpeaker = true,
+        bool includeTranslation = true,
+        bool enhanced = false) =>
+        _library.Core.PodcastExportLrc(issueId, includeSpeaker, includeTranslation, enhanced);
+
+    public async Task<(string? AudioPath, string? LrcPath)> ExportEpisodeToFolderAsync(
+        PodcastIssue issue,
+        string folder,
+        bool exportAudio,
+        bool exportLrc,
+        bool includeSpeaker = true,
+        bool includeTranslation = true,
+        bool enhanced = false,
+        IProgress<double>? downloadProgress = null,
+        CancellationToken ct = default)
+    {
+        Directory.CreateDirectory(folder);
+        string baseName = ChapterAudioExporter.SanitizeFileName(issue.Title, issue.Id);
+        string? outAudio = null;
+        string? outLrc = null;
+
+        if (exportAudio)
+        {
+            string localSrc = GetDownloadedAudioPath(issue) ?? await DownloadEpisodeAudioAsync(issue, downloadProgress, ct);
+            string ext = Path.GetExtension(localSrc);
+            if (string.IsNullOrWhiteSpace(ext)) ext = ".mp3";
+            outAudio = Path.Combine(folder, baseName + ext);
+            await Task.Run(() => File.Copy(localSrc, outAudio, overwrite: true), ct);
+        }
+
+        if (exportLrc)
+        {
+            string lrc = await Task.Run(() => ExportEpisodeLrc(issue.Id, includeSpeaker, includeTranslation, enhanced), ct);
+            outLrc = Path.Combine(folder, baseName + ".lrc");
+            await File.WriteAllTextAsync(outLrc, lrc, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), ct);
+        }
+
+        return (outAudio, outLrc);
+    }
+
+    private static string GuessAudioExtension(string? audioUrl)
+    {
+        if (!string.IsNullOrWhiteSpace(audioUrl))
+        {
+            string urlPath = audioUrl.Split('?')[0];
+            string cand = Path.GetExtension(urlPath).ToLowerInvariant();
+            if (KnownAudioExts.Contains(cand, StringComparer.OrdinalIgnoreCase))
+                return cand;
+        }
+        return ".mp3";
+    }
 
     /// <summary>
     /// Returns the non-destructively edited clip thought if present, falling back to <see cref="PodcastClip.Thought"/>.
@@ -555,34 +771,11 @@ public sealed class PodcastService
     /// </summary>
     public async Task<string?> EnsureLocalAudioPathAsync(PodcastIssue issue, bool downloadIfRemote, CancellationToken ct)
     {
-        if (!string.IsNullOrWhiteSpace(issue.LocalAudioPath) && File.Exists(issue.LocalAudioPath))
-            return issue.LocalAudioPath;
-
-        Directory.CreateDirectory(CacheDir);
-        string ext = ".mp3";
-        if (!string.IsNullOrWhiteSpace(issue.AudioUrl))
-        {
-            string urlPath = issue.AudioUrl.Split('?')[0];
-            string cand = Path.GetExtension(urlPath).ToLowerInvariant();
-            if (cand is ".mp3" or ".m4a" or ".wav" or ".ogg" or ".opus" or ".flac") ext = cand;
-        }
-        string cachedPath = Path.Combine(CacheDir, $"{issue.Id}{ext}");
-        if (File.Exists(cachedPath) && new FileInfo(cachedPath).Length > 1024)
-            return cachedPath;
+        if (GetDownloadedAudioPath(issue) is { } existing)
+            return existing;
 
         if (!downloadIfRemote || string.IsNullOrWhiteSpace(issue.AudioUrl)) return null;
-
-        string tmp = cachedPath + ".part";
-        using var resp = await DownloadHttp.GetAsync(issue.AudioUrl, HttpCompletionOption.ResponseHeadersRead, ct);
-        resp.EnsureSuccessStatusCode();
-        await using (var src = await resp.Content.ReadAsStreamAsync(ct))
-        await using (var dst = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
-        {
-            await src.CopyToAsync(dst, ct);
-        }
-        if (File.Exists(cachedPath)) File.Delete(cachedPath);
-        File.Move(tmp, cachedPath);
-        return cachedPath;
+        return await DownloadEpisodeAudioAsync(issue, null, ct);
     }
 
     /// <summary>

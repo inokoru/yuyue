@@ -864,6 +864,58 @@ public sealed partial class PodcastWorkspaceBuilder : IDisposable
                 subBtn.Flyout = subMenu;
                 rightHost.Children.Add(subBtn);
 
+                bool hasDownloadedAudio = _library.Podcasts.IsAudioDownloaded(curIssue);
+                bool hasCachedCopy = _library.Podcasts.HasCachedAudioCopy(curIssue.Id);
+                bool hasTranscriptNow = cachedSents is { Length: > 0 };
+                bool isDownloadingThis = string.Equals(_downloadingAudioIssueId, curIssue.Id, StringComparison.Ordinal);
+                if (hasAudio || hasTranscriptNow)
+                {
+                    var audioExportMenu = new MenuFlyout();
+                    var issueRef = curIssue;
+                    if (!hasDownloadedAudio && !string.IsNullOrWhiteSpace(curIssue.AudioUrl))
+                    {
+                        var dlMi = new MenuFlyoutItem { Text = L10n.T("下载音频"), IsEnabled = !isDownloadingThis };
+                        dlMi.Click += async (_, _) => await DownloadIssueAudioWithToastAsync(issueRef);
+                        audioExportMenu.Items.Add(dlMi);
+                    }
+                    else if (hasDownloadedAudio)
+                    {
+                        audioExportMenu.Items.Add(new MenuFlyoutItem { Text = L10n.T("已下载离线音频"), IsEnabled = false });
+                        if (hasCachedCopy)
+                        {
+                            var rmMi = new MenuFlyoutItem { Text = L10n.T("移除离线音频") };
+                            rmMi.Click += (_, _) =>
+                            {
+                                _library.Podcasts.RemoveDownloadedAudio(issueRef.Id);
+                                _shelf.ShowToast(L10n.T("已移除离线音频"), canUndo: false);
+                                _shelf.RefreshCurrentSubPage();
+                            };
+                            audioExportMenu.Items.Add(rmMi);
+                        }
+                    }
+
+                    if (audioExportMenu.Items.Count > 0)
+                        audioExportMenu.Items.Add(new MenuFlyoutSeparator());
+
+                    bool hasTranscriptCap = hasTranscriptNow;
+                    var exportMi = new MenuFlyoutItem { Text = L10n.T("导出音频与字幕") };
+                    exportMi.Click += async (_, _) => await ShowPodcastExportDialogAsync(issueRef, hasTranscriptCap);
+                    audioExportMenu.Items.Add(exportMi);
+
+                    audioExportMenu.Items.Add(new MenuFlyoutSeparator());
+                    var mgrMi = new MenuFlyoutItem { Text = L10n.T("下载与字幕管理") };
+                    mgrMi.Click += async (_, _) => await ShowPodcastDownloadsManagerDialogAsync();
+                    audioExportMenu.Items.Add(mgrMi);
+
+                    string audioPillLabel = isDownloadingThis
+                        ? L10n.T("正在下载…")
+                        : (hasDownloadedAudio ? L10n.T("已下载离线音频") : L10n.T("下载音频"));
+                    var audioExpBtn = MakePaperPill(audioPillLabel, accent: hasDownloadedAudio || isDownloadingThis, p, tint);
+                    audioExpBtn.Height = 28;
+                    audioExpBtn.Flyout = audioExportMenu;
+                    rightHost.Children.Add(audioExpBtn);
+                }
+
                 bool inLater = curIssue.Placement == PodcastPlacement.Archive;
                 var laterBtn = MakePaperPill(inLater ? L10n.T("✓ 稍后听") : L10n.T("稍后听"), accent: inLater, p, tint);
                 laterBtn.Height = 28;
@@ -999,6 +1051,10 @@ public sealed partial class PodcastWorkspaceBuilder : IDisposable
             };
             rightHost.Children.Add(refBtn);
         }
+
+        var downloadsMgrBtn = MakeCircleIconButton("drive", L10n.T("下载与字幕管理"), p);
+        downloadsMgrBtn.Click += async (_, _) => await ShowPodcastDownloadsManagerDialogAsync();
+        rightHost.Children.Add(downloadsMgrBtn);
 
         var addShowBtn = MakeCircleIconButton("plus", L10n.T("添加节目 · 粘贴链接 / OPML / 本地音频"), p);
         addShowBtn.Click += async (_, _) => await ShowAddPodcastSheetAsync();
@@ -6940,7 +6996,7 @@ public sealed partial class PodcastWorkspaceBuilder : IDisposable
         if (_playing && _playingIssueId == issueId && issue is not null)
         {
             var sents = _playingSentences.Length > 0 ? _playingSentences : LoadOrSynthesizeTranscript(issue);
-            bool hasAudioStream = (!string.IsNullOrEmpty(issue.LocalAudioPath) && File.Exists(issue.LocalAudioPath))
+            bool hasAudioStream = _library.Podcasts.IsAudioDownloaded(issue)
                 || !string.IsNullOrEmpty(issue.AudioUrl);
             bool prevUsedStream = prevTr != PodcastTrack.Dub && hasAudioStream;
             bool nextUsesStream = nextTr != PodcastTrack.Dub && hasAudioStream;
@@ -7289,7 +7345,8 @@ public sealed partial class PodcastWorkspaceBuilder : IDisposable
         App.CurrentApp?.ClearActiveMiniPlayerSource(null);
         UpdateSmtcState(issue, playing: true);
 
-        bool hasAudioStream = (!string.IsNullOrEmpty(issue.LocalAudioPath) && File.Exists(issue.LocalAudioPath))
+        string? cachedLocalPath = _library.Podcasts.GetDownloadedAudioPath(issue);
+        bool hasAudioStream = !string.IsNullOrEmpty(cachedLocalPath)
             || !string.IsNullOrEmpty(issue.AudioUrl);
         // 1:1 PodcastHub.swift:203-206: Coach ("双语助教") keeps playing the real human podcast audio stream!
         // Only PodcastTrack.Dub ("原声线中文") switches to synthesized translated narration.
@@ -7300,8 +7357,8 @@ public sealed partial class PodcastWorkspaceBuilder : IDisposable
             try
             {
                 _ttsPlayer.Stop();
-                string src = !string.IsNullOrEmpty(issue.LocalAudioPath) && File.Exists(issue.LocalAudioPath)
-                    ? issue.LocalAudioPath
+                string src = !string.IsNullOrEmpty(cachedLocalPath)
+                    ? cachedLocalPath
                     : issue.AudioUrl!;
                 double seekSec = exactSeekSec is double es && es >= 0
                     ? es
@@ -10219,6 +10276,677 @@ public sealed partial class PodcastWorkspaceBuilder : IDisposable
         BorderThickness = new Thickness(1),
         UseSystemFocusVisuals = false,
     };
+
+    private string? _downloadingAudioIssueId;
+
+    private async Task DownloadIssueAudioWithToastAsync(PodcastIssue issue)
+    {
+        if (string.Equals(_downloadingAudioIssueId, issue.Id, StringComparison.Ordinal)) return;
+        _downloadingAudioIssueId = issue.Id;
+        _shelf.RefreshCurrentSubPage();
+        try
+        {
+            await _library.Podcasts.DownloadEpisodeAudioAsync(issue);
+            _shelf.ShowToast(L10n.T("已下载离线音频"), canUndo: false);
+        }
+        catch (Exception ex)
+        {
+            _shelf.ShowToast(UserErrorFormatter.Format(ex, "下载音频失败，请检查网络后重试"), canUndo: false);
+        }
+        finally
+        {
+            if (string.Equals(_downloadingAudioIssueId, issue.Id, StringComparison.Ordinal))
+                _downloadingAudioIssueId = null;
+            _shelf.RefreshCurrentSubPage();
+        }
+    }
+
+    private async Task ShowPodcastExportDialogAsync(PodcastIssue issue, bool hasTranscriptHint)
+    {
+        if (_shelf.WindowXamlRoot is not { } xr) return;
+        bool hasDownloadedAudio = _library.Podcasts.IsAudioDownloaded(issue);
+        bool hasAudio = hasDownloadedAudio || !string.IsNullOrWhiteSpace(issue.AudioUrl);
+        bool hasSub = hasTranscriptHint;
+        if (!hasSub)
+        {
+            try { hasSub = _library.Core.PodcastTranscript(issue.Id).Length > 0; } catch { }
+        }
+        if (!hasAudio && !hasSub) return;
+
+        bool audioNeedsDownload = hasAudio && !hasDownloadedAudio;
+        bool canBoth = hasAudio && hasSub;
+        bool canAudioOnly = hasAudio;
+        bool canLrcOnly = hasSub;
+
+        bool dark = ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
+        var p = ThemeHelper.Palette(dark);
+        var uiQueue = _shelf.OwnerWindow.DispatcherQueue;
+
+        Color jadeFg = dark ? Color.FromArgb(255, 110, 208, 154) : Color.FromArgb(255, 45, 130, 86);
+        Color jadeBg = dark ? Color.FromArgb(41, 93, 187, 136) : Color.FromArgb(255, 234, 245, 239);
+        Color jadeBorder = Color.FromArgb(115, jadeFg.R, jadeFg.G, jadeFg.B);
+        Color ringIdleColor = Color.FromArgb(115, p.T3.R, p.T3.G, p.T3.B);
+
+        using var cts = new CancellationTokenSource();
+        ContentDialog? dlgRef = null;
+        Task<(string? AudioPath, string? LrcPath)>? exportTask = null;
+        bool exportFinished = false;
+
+        ChapterExportContent selectedContent = canBoth
+            ? ChapterExportContent.AudioAndLrc
+            : (canAudioOnly ? ChapterExportContent.AudioOnly : ChapterExportContent.LrcOnly);
+
+        string audioExt = _library.Podcasts.ResolveAudioExtension(issue);
+        string audioBadge = audioExt.TrimStart('.').ToUpperInvariant();
+        if (string.IsNullOrWhiteSpace(audioBadge)) audioBadge = "MP3";
+        string previewBase = ChapterAudioExporter.SanitizeFileName(issue.Title, issue.Id);
+
+        string FormatPreviewNames(ChapterExportContent c) => c switch
+        {
+            ChapterExportContent.AudioOnly => previewBase + audioExt,
+            ChapterExportContent.LrcOnly => previewBase + ".lrc",
+            _ => $"{previewBase}{audioExt} · {previewBase}.lrc",
+        };
+
+        var previewFilesTb = new TextBlock
+        {
+            Text = FormatPreviewNames(selectedContent),
+            FontSize = 11,
+            FontFamily = new FontFamily("Consolas"),
+            Foreground = ThemeHelper.Brush(p.T2),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            HorizontalAlignment = HorizontalAlignment.Right,
+        };
+
+        var optionSpecs = new (ChapterExportContent Kind, string Title, string Summary, bool Enabled, bool HasAudioBadge, bool HasLrcBadge)[]
+        {
+            (
+                ChapterExportContent.AudioAndLrc,
+                L10n.T("音频与字幕"),
+                !canBoth
+                    ? L10n.T("需同时有音频与字幕")
+                    : (audioNeedsDownload ? L10n.T("将先下载音频后导出") : L10n.T("同时导出离线音频与同步字幕")),
+                canBoth,
+                true,
+                true),
+            (
+                ChapterExportContent.AudioOnly,
+                L10n.T("仅音频"),
+                !canAudioOnly
+                    ? L10n.T("该单集暂无音频")
+                    : (audioNeedsDownload ? L10n.T("将先下载音频后导出") : L10n.T("仅导出本集音频文件")),
+                canAudioOnly,
+                true,
+                false),
+            (
+                ChapterExportContent.LrcOnly,
+                L10n.T("仅字幕"),
+                !canLrcOnly ? L10n.T("尚无字幕") : L10n.T("仅导出带时间轴的同步字幕"),
+                canLrcOnly,
+                false,
+                true),
+        };
+
+        var optionCards = new List<(ChapterExportContent Kind, Border Card, Border Radio, UIElement CheckIcon, List<TextBlock> BadgeTexts)>();
+
+        void RefreshOptionCards()
+        {
+            foreach (var item in optionCards)
+            {
+                bool on = item.Kind == selectedContent;
+                item.Card.Background = ThemeHelper.Brush(on ? jadeBg : p.Card);
+                item.Card.BorderBrush = ThemeHelper.Brush(on ? jadeBorder : p.Line);
+                item.Card.BorderThickness = new Thickness(on ? 1.0 : 0.5);
+                item.Radio.Background = on ? ThemeHelper.Brush(jadeFg) : new SolidColorBrush(Colors.Transparent);
+                item.Radio.BorderBrush = ThemeHelper.Brush(on ? jadeFg : ringIdleColor);
+                item.CheckIcon.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+                foreach (var bt in item.BadgeTexts)
+                    bt.Foreground = ThemeHelper.Brush(on ? jadeFg : p.T2);
+            }
+            previewFilesTb.Text = FormatPreviewNames(selectedContent);
+        }
+
+        var optionsStack = new StackPanel { Spacing = 8 };
+        foreach (var spec in optionSpecs)
+        {
+            var checkGlyph = YYIcons.Make("checkmark", 10, new SolidColorBrush(Colors.White));
+            checkGlyph.HorizontalAlignment = HorizontalAlignment.Center;
+            checkGlyph.VerticalAlignment = VerticalAlignment.Center;
+            var radioCircle = new Border
+            {
+                Width = 17,
+                Height = 17,
+                CornerRadius = new CornerRadius(9),
+                BorderThickness = new Thickness(1.25),
+                Child = checkGlyph,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+
+            var textCol = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+            textCol.Children.Add(new TextBlock
+            {
+                Text = spec.Title,
+                FontSize = 12.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ThemeHelper.Brush(p.T1),
+            });
+            textCol.Children.Add(new TextBlock
+            {
+                Text = spec.Summary,
+                FontSize = 11,
+                Foreground = ThemeHelper.Brush(p.T2),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            });
+
+            var badgesPanel = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 4,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            var badgeTexts = new List<TextBlock>();
+            if (spec.HasAudioBadge)
+            {
+                var abTb = new TextBlock
+                {
+                    Text = audioBadge,
+                    FontSize = 10,
+                    FontFamily = new FontFamily("Consolas"),
+                    FontWeight = FontWeights.Medium,
+                    Foreground = ThemeHelper.Brush(p.T2),
+                };
+                badgeTexts.Add(abTb);
+                badgesPanel.Children.Add(new Border
+                {
+                    Background = ThemeHelper.Brush(p.Inset),
+                    CornerRadius = new CornerRadius(5),
+                    Padding = new Thickness(6, 2, 6, 2),
+                    Child = abTb,
+                });
+            }
+            if (spec.HasLrcBadge)
+            {
+                var lrcTb = new TextBlock
+                {
+                    Text = "LRC",
+                    FontSize = 10,
+                    FontFamily = new FontFamily("Consolas"),
+                    FontWeight = FontWeights.Medium,
+                    Foreground = ThemeHelper.Brush(p.T2),
+                };
+                badgeTexts.Add(lrcTb);
+                badgesPanel.Children.Add(new Border
+                {
+                    Background = ThemeHelper.Brush(p.Inset),
+                    CornerRadius = new CornerRadius(5),
+                    Padding = new Thickness(6, 2, 6, 2),
+                    Child = lrcTb,
+                });
+            }
+
+            var rowGrid = new Grid { ColumnSpacing = 10 };
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            Grid.SetColumn(radioCircle, 0);
+            Grid.SetColumn(textCol, 1);
+            Grid.SetColumn(badgesPanel, 2);
+            rowGrid.Children.Add(radioCircle);
+            rowGrid.Children.Add(textCol);
+            rowGrid.Children.Add(badgesPanel);
+
+            var cardBorder = new Border
+            {
+                Background = ThemeHelper.Brush(p.Card),
+                CornerRadius = new CornerRadius(11),
+                Padding = new Thickness(12, 10, 12, 10),
+                Opacity = spec.Enabled ? 1.0 : 0.45,
+                Child = rowGrid,
+            };
+
+            var capturedKind = spec.Kind;
+            var cardBtn = new Button
+            {
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Padding = new Thickness(0),
+                Background = new SolidColorBrush(Colors.Transparent),
+                BorderThickness = new Thickness(0),
+                IsEnabled = spec.Enabled,
+                UseSystemFocusVisuals = false,
+                Content = cardBorder,
+            };
+            cardBtn.Click += (_, _) =>
+            {
+                selectedContent = capturedKind;
+                RefreshOptionCards();
+            };
+
+            optionCards.Add((spec.Kind, cardBorder, radioCircle, checkGlyph, badgeTexts));
+            optionsStack.Children.Add(cardBtn);
+        }
+        RefreshOptionCards();
+
+        var previewRowGrid = new Grid { ColumnSpacing = 8, Margin = new Thickness(2, 0, 2, 0) };
+        previewRowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        previewRowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var previewLabelTb = new TextBlock
+        {
+            Text = L10n.T("将保存为"),
+            FontSize = 11,
+            Foreground = ThemeHelper.Brush(p.T3),
+        };
+        Grid.SetColumn(previewLabelTb, 0);
+        Grid.SetColumn(previewFilesTb, 1);
+        previewRowGrid.Children.Add(previewLabelTb);
+        previewRowGrid.Children.Add(previewFilesTb);
+
+        var statusTb = new TextBlock
+        {
+            Text = L10n.T("正在导出…"),
+            FontSize = 12.5,
+            FontWeight = FontWeights.Medium,
+            Foreground = ThemeHelper.Brush(p.T1),
+            TextWrapping = TextWrapping.Wrap,
+        };
+        var bar = new ProgressBar
+        {
+            Minimum = 0,
+            Maximum = 100,
+            Value = 0,
+            IsIndeterminate = true,
+            Foreground = ThemeHelper.Brush(jadeFg),
+            Background = ThemeHelper.Brush(p.Inset),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+
+        var setupPanel = new StackPanel { Spacing = 12 };
+        var progressPanel = new StackPanel { Spacing = 12, Visibility = Visibility.Collapsed };
+
+        var setupCancelBtn = YYChrome.MakeDialogButton("取消", () =>
+        {
+            dlgRef?.Hide();
+        }, dark, _library.Prefs.Tint, "secondary", height: 32, horizontalPadding: 16);
+
+        Button? startExportBtn = null;
+        async Task BeginPickAndExportAsync()
+        {
+            if (startExportBtn is not null) startExportBtn.IsEnabled = false;
+            try
+            {
+                string? folder = await NativePickerHelper.PickSingleFolderAsync(_shelf.OwnerWindow);
+                if (string.IsNullOrWhiteSpace(folder) || cts.IsCancellationRequested)
+                {
+                    if (startExportBtn is not null) startExportBtn.IsEnabled = true;
+                    return;
+                }
+
+                ChapterExportContent chosen = selectedContent;
+                bool doAudio = chosen != ChapterExportContent.LrcOnly;
+                bool doLrc = chosen != ChapterExportContent.AudioOnly;
+                bool willDownload = doAudio && audioNeedsDownload;
+
+                statusTb.Text = willDownload
+                    ? L10n.T("正在下载并导出音频…")
+                    : L10n.T("正在导出…");
+                bar.IsIndeterminate = true;
+                bar.Value = 0;
+                setupPanel.Visibility = Visibility.Collapsed;
+                progressPanel.Visibility = Visibility.Visible;
+
+                IProgress<double>? dlProgress = willDownload
+                    ? new Progress<double>(frac =>
+                    {
+                        uiQueue?.TryEnqueue(() =>
+                        {
+                            int pct = Math.Clamp((int)Math.Round(frac * 100), 0, 100);
+                            statusTb.Text = L10n.Tr($"正在下载音频（{pct}%）…", $"Downloading audio ({pct}%)…");
+                            bar.IsIndeterminate = false;
+                            bar.Value = pct;
+                        });
+                    })
+                    : null;
+
+                exportTask = _library.Podcasts.ExportEpisodeToFolderAsync(
+                    issue,
+                    folder,
+                    exportAudio: doAudio,
+                    exportLrc: doLrc,
+                    includeSpeaker: true,
+                    includeTranslation: true,
+                    enhanced: false,
+                    downloadProgress: dlProgress,
+                    ct: cts.Token);
+
+                _ = exportTask.ContinueWith(t =>
+                {
+                    uiQueue?.TryEnqueue(() =>
+                    {
+                        exportFinished = true;
+                        bool canceled = t.IsCanceled || cts.IsCancellationRequested;
+                        try { dlgRef?.Hide(); } catch { }
+                        if (canceled) return;
+                        if (t.IsFaulted)
+                        {
+                            var ex = t.Exception?.GetBaseException() ?? t.Exception;
+                            _shelf.ShowToast(UserErrorFormatter.Format(ex ?? new Exception(), "导出失败，请稍后重试"), canUndo: false);
+                        }
+                        else
+                        {
+                            string toast = chosen switch
+                            {
+                                ChapterExportContent.AudioOnly => L10n.T("已导出音频"),
+                                ChapterExportContent.LrcOnly => L10n.T("已导出 LRC 字幕"),
+                                _ => L10n.T("已导出音频与 LRC 字幕"),
+                            };
+                            _shelf.ShowToast(toast, canUndo: false);
+                            if (willDownload)
+                                _shelf.RefreshCurrentSubPage();
+                        }
+                    });
+                }, TaskScheduler.Default);
+            }
+            catch (Exception ex)
+            {
+                if (startExportBtn is not null) startExportBtn.IsEnabled = true;
+                _shelf.ShowToast(UserErrorFormatter.Format(ex, "导出失败，请稍后重试"), canUndo: false);
+            }
+        }
+
+        startExportBtn = YYChrome.MakeDialogButton("选择文件夹并导出", () =>
+        {
+            _ = BeginPickAndExportAsync();
+        }, dark, _library.Prefs.Tint, "primary", height: 32, horizontalPadding: 16);
+
+        setupPanel.Children.Add(optionsStack);
+        setupPanel.Children.Add(previewRowGrid);
+        setupPanel.Children.Add(new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(0, 4, 0, 0),
+            Children = { setupCancelBtn, startExportBtn },
+        });
+
+        var progressCancelBtn = YYChrome.MakeDialogButton("取消", () =>
+        {
+            try { cts.Cancel(); } catch { }
+            dlgRef?.Hide();
+        }, dark, _library.Prefs.Tint, "secondary", height: 32, horizontalPadding: 18);
+
+        progressPanel.Children.Add(statusTb);
+        progressPanel.Children.Add(bar);
+        progressPanel.Children.Add(new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Children = { progressCancelBtn },
+        });
+
+        var body = new StackPanel { Spacing = 12, Padding = new Thickness(20, 16, 20, 16) };
+        body.Children.Add(YYChrome.MakeDialogHeader("导出音频与字幕", issue.Title, () =>
+        {
+            if (!exportFinished)
+                try { cts.Cancel(); } catch { }
+            dlgRef?.Hide();
+        }, dark, titleSize: 15));
+        body.Children.Add(setupPanel);
+        body.Children.Add(progressPanel);
+
+        dlgRef = YYChrome.CreateFluentDialog(xr, dark, 440, body, tint: _library.Prefs.Tint);
+        dlgRef.Closed += (_, _) =>
+        {
+            if (!exportFinished)
+                try { cts.Cancel(); } catch { }
+        };
+
+        await dlgRef.ShowSafeAsync(_library.Prefs.Tint);
+        if (exportTask is not null)
+        {
+            try { await exportTask; } catch { }
+        }
+    }
+
+    private static string FormatBytesBrief(long bytes)
+    {
+        if (bytes < 1024) return $"{bytes} B";
+        if (bytes < 1024 * 1024) return $"{bytes / 1024.0:0.0} KB";
+        if (bytes < 1024L * 1024 * 1024) return $"{bytes / (1024.0 * 1024):0.1} MB";
+        return $"{bytes / (1024.0 * 1024 * 1024):0.2} GB";
+    }
+
+    private async Task ShowPodcastDownloadsManagerDialogAsync()
+    {
+        if (_shelf.WindowXamlRoot is not { } xr) return;
+        bool dark = ThemeHelper.IsDark(_library.Prefs.ToElementTheme());
+        var p = ThemeHelper.Palette(dark);
+        Color jadeFg = dark ? Color.FromArgb(255, 110, 208, 154) : Color.FromArgb(255, 45, 130, 86);
+        Color jadeBg = dark ? Color.FromArgb(41, 93, 187, 136) : Color.FromArgb(255, 234, 245, 239);
+        ContentDialog? dlgRef = null;
+        (PodcastIssue Issue, bool HasTranscript)? exportAfterClose = null;
+
+        var listHost = new StackPanel { Spacing = 8 };
+        var summaryTb = new TextBlock { FontSize = 11.5, Foreground = ThemeHelper.Brush(p.T3) };
+
+        void RebuildList()
+        {
+            listHost.Children.Clear();
+            var items = _library.Podcasts.ListDownloadedEpisodes();
+            int audioCount = items.Count(x => x.HasAudio);
+            long totalBytes = items.Where(x => x.HasAudio).Sum(x => x.Bytes);
+            int transcriptCount = items.Count(x => x.HasTranscript);
+
+            if (items.Count == 0)
+            {
+                summaryTb.Text = L10n.T("暂无已下载音频或转写字幕");
+                listHost.Children.Add(new TextBlock
+                {
+                    Text = L10n.T("暂无已下载音频或转写字幕"),
+                    FontSize = 13,
+                    Foreground = ThemeHelper.Brush(p.T3),
+                    Margin = new Thickness(0, 12, 0, 12),
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                });
+                return;
+            }
+
+            var summaryParts = new List<string>(2);
+            if (audioCount > 0)
+                summaryParts.Add(L10n.Tr($"{audioCount} 集离线音频 · 共 {FormatBytesBrief(totalBytes)}", $"{audioCount} offline audio · {FormatBytesBrief(totalBytes)}"));
+            if (transcriptCount > 0)
+                summaryParts.Add(L10n.Tr($"{transcriptCount} 集转写字幕", $"{transcriptCount} transcripts"));
+            summaryTb.Text = string.Join(" · ", summaryParts);
+
+            foreach (var ep in items)
+            {
+                var card = new Border
+                {
+                    CornerRadius = new CornerRadius(10),
+                    Background = ThemeHelper.Brush(p.Inset),
+                    BorderBrush = ThemeHelper.Brush(p.Line),
+                    BorderThickness = new Thickness(1),
+                    Padding = new Thickness(12, 10, 12, 10),
+                };
+                var col = new StackPanel { Spacing = 6 };
+                col.Children.Add(L10n.Skip(new TextBlock
+                {
+                    Text = ep.Issue.Title,
+                    FontSize = 13,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = ThemeHelper.Brush(p.T1),
+                    MaxLines = 2,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                }));
+
+                var pillsStack = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+                if (ep.HasAudio)
+                {
+                    pillsStack.Children.Add(new Border
+                    {
+                        Background = ThemeHelper.Brush(jadeBg),
+                        CornerRadius = new CornerRadius(5),
+                        Padding = new Thickness(6, 2, 6, 2),
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Child = L10n.Skip(new TextBlock
+                        {
+                            Text = L10n.Tr($"离线音频 · {FormatBytesBrief(ep.Bytes)}", $"Offline audio · {FormatBytesBrief(ep.Bytes)}"),
+                            FontSize = 10.5,
+                            FontWeight = FontWeights.Medium,
+                            Foreground = ThemeHelper.Brush(jadeFg),
+                        }),
+                    });
+                }
+                if (ep.HasTranscript)
+                {
+                    pillsStack.Children.Add(new Border
+                    {
+                        Background = ThemeHelper.Brush(p.Card),
+                        BorderBrush = ThemeHelper.Brush(p.Line),
+                        BorderThickness = new Thickness(0.5),
+                        CornerRadius = new CornerRadius(5),
+                        Padding = new Thickness(6, 2, 6, 2),
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Child = L10n.Skip(new TextBlock
+                        {
+                            Text = $"LRC · {L10n.T("已有字幕")}",
+                            FontSize = 10.5,
+                            Foreground = ThemeHelper.Brush(p.T2),
+                        }),
+                    });
+                }
+                if (!string.IsNullOrWhiteSpace(ep.Issue.ShowTitle))
+                {
+                    var metaGrid = new Grid { ColumnSpacing = 8 };
+                    metaGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    metaGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    var showTb = L10n.Skip(new TextBlock
+                    {
+                        Text = ep.Issue.ShowTitle,
+                        FontSize = 11.5,
+                        Foreground = ThemeHelper.Brush(p.T3),
+                        MaxLines = 1,
+                        TextTrimming = TextTrimming.CharacterEllipsis,
+                        VerticalAlignment = VerticalAlignment.Center,
+                    });
+                    Grid.SetColumn(showTb, 0);
+                    Grid.SetColumn(pillsStack, 1);
+                    metaGrid.Children.Add(showTb);
+                    metaGrid.Children.Add(pillsStack);
+                    col.Children.Add(metaGrid);
+                }
+                else
+                {
+                    col.Children.Add(pillsStack);
+                }
+
+                var acts = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+                var issueCap = ep.Issue;
+                bool hasTranscriptCap = ep.HasTranscript;
+
+                var exportBtn = new Button
+                {
+                    Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
+                    Content = L10n.T("导出"),
+                    Height = 26,
+                    MinHeight = 26,
+                    Padding = new Thickness(10, 0, 10, 0),
+                    FontSize = 11.5,
+                };
+                exportBtn.Click += (_, _) =>
+                {
+                    exportAfterClose = (issueCap, hasTranscriptCap);
+                    dlgRef?.Hide();
+                };
+                acts.Children.Add(exportBtn);
+
+                if (!ep.HasAudio && ep.HasRemoteAudio)
+                {
+                    var dlBtn = new Button
+                    {
+                        Style = (Style)Application.Current.Resources["YYFluentButtonStyle"],
+                        Content = L10n.T("下载音频"),
+                        Height = 26,
+                        MinHeight = 26,
+                        Padding = new Thickness(10, 0, 10, 0),
+                        FontSize = 11.5,
+                    };
+                    dlBtn.Click += async (_, _) =>
+                    {
+                        dlBtn.IsEnabled = false;
+                        dlBtn.Content = L10n.T("正在下载…");
+                        try
+                        {
+                            await _library.Podcasts.DownloadEpisodeAudioAsync(issueCap);
+                            _shelf.ShowToast(L10n.T("已下载离线音频"), canUndo: false);
+                            RebuildList();
+                            _shelf.RefreshCurrentSubPage();
+                        }
+                        catch (Exception ex)
+                        {
+                            dlBtn.IsEnabled = true;
+                            dlBtn.Content = L10n.T("下载音频");
+                            _shelf.ShowToast(UserErrorFormatter.Format(ex, "下载音频失败，请检查网络后重试"), canUndo: false);
+                        }
+                    };
+                    acts.Children.Add(dlBtn);
+                }
+
+                if (ep.IsCachedCopy)
+                {
+                    var rmBtn = new Button
+                    {
+                        Style = (Style)Application.Current.Resources["YYTextActionButtonStyle"],
+                        Content = L10n.T("移除离线音频"),
+                        Foreground = ThemeHelper.Brush(p.Danger),
+                        Height = 26,
+                        MinHeight = 26,
+                        Padding = new Thickness(8, 0, 8, 0),
+                        FontSize = 11.5,
+                    };
+                    rmBtn.Click += (_, _) =>
+                    {
+                        _library.Podcasts.RemoveDownloadedAudio(issueCap.Id);
+                        RebuildList();
+                        _shelf.RefreshCurrentSubPage();
+                    };
+                    acts.Children.Add(rmBtn);
+                }
+
+                col.Children.Add(acts);
+                card.Child = col;
+                listHost.Children.Add(card);
+            }
+        }
+
+        RebuildList();
+
+        var body = new StackPanel { Spacing = 10, Padding = new Thickness(20, 16, 20, 16) };
+        body.Children.Add(YYChrome.MakeDialogHeader("下载与字幕管理", null, () => dlgRef?.Hide(), dark, titleSize: 16));
+        body.Children.Add(summaryTb);
+        body.Children.Add(new ScrollViewer
+        {
+            MaxHeight = 420,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Content = listHost,
+        });
+        body.Children.Add(new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Children = { YYChrome.MakeDialogButton("完成", () => dlgRef?.Hide(), dark, _library.Prefs.Tint, "secondary", height: 32, horizontalPadding: 18) },
+        });
+
+        dlgRef = YYChrome.CreateFluentDialog(xr, dark, 540, body, tint: _library.Prefs.Tint);
+        await dlgRef.ShowSafeAsync(_library.Prefs.Tint);
+
+        if (exportAfterClose is { } target)
+        {
+            await ShowPodcastExportDialogAsync(target.Issue, target.HasTranscript);
+            await ShowPodcastDownloadsManagerDialogAsync();
+        }
+    }
 
     private static string FormatClock(double sec)
     {

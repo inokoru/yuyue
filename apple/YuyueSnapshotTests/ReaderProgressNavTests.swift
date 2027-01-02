@@ -242,7 +242,7 @@ struct ReaderProgressNavTests {
         #expect(summary.displayedProgress == 0.99)
     }
 
-    @Test func `Custom TTS advanced params signature and JSON object validation`() {
+    @Test func `Custom TTS advanced params signature and Edge multilingual fallback`() {
         let def = CloudVoice.LocalAdvancedParams()
         #expect(def.isDefault)
         #expect(def.cacheSignature.isEmpty)
@@ -258,6 +258,10 @@ struct ReaderProgressNavTests {
         #expect(CloudVoice.parseJSONObject(custom.extraBodyJSON) != nil)
         #expect(CloudVoice.parseJSONObject("not-json") == nil)
         #expect(CloudVoice.parseJSONObject("[1, 2]") == nil)
+
+        for lang in ["de-DE", "es-ES", "ko-KR", "it-IT", "pt-BR", "ru-RU", "fr-CA"] {
+            #expect(CloudVoice.edgeVoices.contains { $0.lang == lang })
+        }
 
         let wav = ChapterAudioExporter.wrapWaveHeader(pcm16: Data(repeating: 0, count: 16), sampleRate: 48_000, channels: 1)
         #expect(wav.count == 60)

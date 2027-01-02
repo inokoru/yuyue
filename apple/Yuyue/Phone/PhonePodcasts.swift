@@ -33,6 +33,7 @@ struct PhonePodcasts: View {
     @State private var drawerPresented = false
     @State private var drawerTab: PodcastDrawerTab = .clips
     @State private var hasNewClipDot = false
+    @State private var downloadsManagerShown = false
 
     @Environment(\.colorScheme) private var scheme
     @AppStorage("appearance.tint") private var tintID = YYTint.byDefault.id
@@ -130,6 +131,14 @@ struct PhonePodcasts: View {
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
             .presentationBackground(YYColor.card)
+        }
+        .sheet(isPresented: $downloadsManagerShown) {
+            PodcastDownloadsManagerSheet(hub: hub) {
+                downloadsManagerShown = false
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+            .presentationBackground(YYColor.bg)
         }
         .fullScreenCover(item: Binding(
             get: { (externalOpenedIssueID?.wrappedValue ?? openedIssueID).map { IssueIDBox(id: $0) } },
@@ -234,6 +243,11 @@ struct PhonePodcasts: View {
                     drawerPresented = true
                 } label: {
                     Label(String(localized: "声音卡与本机状态"), systemImage: "waveform")
+                }
+                Button {
+                    downloadsManagerShown = true
+                } label: {
+                    Label(String(localized: "下载与字幕管理"), systemImage: "folder")
                 }
                 if !library.podcastHub.channels.isEmpty {
                     Divider()

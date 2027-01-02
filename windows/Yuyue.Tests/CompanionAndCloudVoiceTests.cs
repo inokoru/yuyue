@@ -633,7 +633,15 @@ public sealed class CompanionAndCloudVoiceTests : IDisposable
         Assert.Equal(
             "Microsoft Server Speech Text to Speech Voice (zh-CN-liaoning, XiaobeiNeural)",
             EdgeTtsClient.FormatVoiceName("zh-CN-liaoning-XiaobeiNeural"));
-        Assert.Equal(22, CloudVoiceService.EdgeBuiltinVoices.Length);
+        Assert.Equal(38, CloudVoiceService.EdgeBuiltinVoices.Length);
+        Assert.Equal(2, CloudVoiceService.EdgeBuiltinVoices.Count(v => v.Locale == "fr-FR"));
+        Assert.Equal(2, CloudVoiceService.EdgeBuiltinVoices.Count(v => v.Locale == "fr-CA"));
+        Assert.Equal(2, CloudVoiceService.EdgeBuiltinVoices.Count(v => v.Locale == "de-DE"));
+        Assert.Equal(2, CloudVoiceService.EdgeBuiltinVoices.Count(v => v.Locale == "es-ES"));
+        Assert.Equal(2, CloudVoiceService.EdgeBuiltinVoices.Count(v => v.Locale == "ko-KR"));
+        Assert.Equal(2, CloudVoiceService.EdgeBuiltinVoices.Count(v => v.Locale == "it-IT"));
+        Assert.Equal(2, CloudVoiceService.EdgeBuiltinVoices.Count(v => v.Locale == "pt-BR"));
+        Assert.Equal(2, CloudVoiceService.EdgeBuiltinVoices.Count(v => v.Locale == "ru-RU"));
     }
 
     [Fact]

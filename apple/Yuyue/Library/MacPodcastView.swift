@@ -48,6 +48,8 @@ struct MacPodcastView: View {
     @State private var refreshing = false
     @State private var importingOPML = false
     @State private var importingAudio = false
+    @State private var downloadsManagerShown = false
+    @State private var exportTarget: PodcastExportTarget?
 
     // Right desk command search / paste-link state
     @State private var searchQuery = ""
@@ -127,6 +129,21 @@ struct MacPodcastView: View {
                     openedIssueID = issue.id
                 },
                 onClose: { studioSheet = nil }
+            )
+            .paperWindow()
+        }
+        .sheet(isPresented: $downloadsManagerShown) {
+            PodcastDownloadsManagerSheet(hub: hub) {
+                downloadsManagerShown = false
+            }
+            .paperWindow()
+        }
+        .sheet(item: $exportTarget) { target in
+            PodcastEpisodeExportSheet(
+                hub: hub,
+                target: target,
+                onToast: { showToast($0) },
+                onClose: { exportTarget = nil }
             )
             .paperWindow()
         }
@@ -836,6 +853,33 @@ struct MacPodcastView: View {
                 Button(isPlaying ? String(localized: "暂停") : String(localized: "播放")) { hub.selectAndPlay(issue) }
                 Button(isSavedLater ? String(localized: "移回在听") : String(localized: "存入稍后听")) { hub.toggleSavedLater(issue) }
                 Divider()
+                let hasAudio = (issue.localAudioPath?.isEmpty == false) || (issue.audioUrl?.isEmpty == false)
+                let isDownloaded = hub.isAudioDownloaded(for: issue)
+                let canRemoveCache = hub.canRemoveDownloadedAudio(for: issue.id)
+                if hasAudio && !isDownloaded {
+                    Button(String(localized: "下载音频")) {
+                        Task {
+                            do {
+                                _ = try await hub.downloadEpisodeAudio(issue)
+                                showToast(String(localized: "已下载离线音频"))
+                            } catch {
+                                showToast(Library.userMessage(for: error, fallback: String(localized: "下载音频失败，请重试")))
+                            }
+                        }
+                    }
+                } else if canRemoveCache {
+                    Button(String(localized: "移除离线音频")) {
+                        hub.removeDownloadedAudio(issue.id)
+                        showToast(String(localized: "已移除离线音频"))
+                    }
+                }
+                let hasSub = hub.hasSavedTranscript(for: issue.id)
+                if hasAudio || hasSub {
+                    Button(String(localized: "导出音频与字幕")) {
+                        exportTarget = PodcastExportTarget(hub: hub, issue: issue, hasTranscript: hasSub)
+                    }
+                }
+                Divider()
                 Button(String(localized: "删除"), role: .destructive) { hub.delete(issue) }
             }
         }
@@ -1240,6 +1284,16 @@ struct MacPodcastView: View {
                     ) {
                         dismissSearch()
                         importingOPML = true
+                    }
+                    let managed = hub.listDownloadedEpisodes()
+                    dropdownActionRow(
+                        symbol: "folder",
+                        title: String(localized: "下载与字幕管理"),
+                        subtitle: PodcastHub.managedEpisodesSummary(managed),
+                        trailing: String(localized: "管理")
+                    ) {
+                        dismissSearch()
+                        downloadsManagerShown = true
                     }
                 } else if looksLikeURL {
                     Text("识别到链接")

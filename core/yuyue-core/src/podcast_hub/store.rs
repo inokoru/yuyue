@@ -856,6 +856,80 @@ impl YuyueCore {
         self.load_transcript_file(&issue_id).highlight_ids
     }
 
+    /// Exports an episode's transcript as standard or word-timed Enhanced `.lrc` text.
+    pub fn podcast_export_lrc(
+        &self,
+        issue_id: String,
+        include_speaker: bool,
+        include_translation: bool,
+        enhanced: bool,
+    ) -> Result<String> {
+        let issue = self.podcast_issue(issue_id.clone())?;
+        let sentences = self.podcast_transcript(issue_id);
+        if sentences.is_empty() {
+            return Err(CoreError::not_found("transcript"));
+        }
+        let lines: Vec<crate::lrc::LrcLine> = sentences
+            .into_iter()
+            .filter(|s| s.skip_reason.is_none() && !s.text_orig.trim().is_empty())
+            .map(|s| {
+                let start_ms = (s.t0.max(0.0) * 1000.0).round() as u64;
+                let end_ms = (s.t1.max(s.t0).max(0.0) * 1000.0).round() as u64;
+                let speaker_prefix = if include_speaker {
+                    s.speaker
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|sp| !sp.is_empty())
+                        .map(|sp| format!("{sp}: "))
+                } else {
+                    None
+                };
+                let text = match &speaker_prefix {
+                    Some(pref) => format!("{pref}{}", s.text_orig.trim()),
+                    None => s.text_orig.trim().to_string(),
+                };
+                let translation = if include_translation {
+                    s.text_trans.as_deref().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string)
+                } else {
+                    None
+                };
+                let words = if enhanced && !s.words.is_empty() {
+                    let utf16: Vec<u16> = s.text_orig.encode_utf16().collect();
+                    let mut out = Vec::with_capacity(s.words.len() + usize::from(speaker_prefix.is_some()));
+                    if let Some(pref) = speaker_prefix {
+                        out.push(crate::lrc::LrcWord { text: pref.trim().to_string(), start_ms });
+                    }
+                    for w in s.words {
+                        let a = (w.start_u16 as usize).min(utf16.len());
+                        let b = (w.end_u16 as usize).min(utf16.len());
+                        if b > a {
+                            let piece = String::from_utf16_lossy(&utf16[a..b]).trim().to_string();
+                            if !piece.is_empty() {
+                                out.push(crate::lrc::LrcWord {
+                                    text: piece,
+                                    start_ms: (w.t0.max(0.0) * 1000.0).round() as u64,
+                                });
+                            }
+                        }
+                    }
+                    out
+                } else {
+                    Vec::new()
+                };
+                crate::lrc::LrcLine { start_ms, end_ms, text, translation, words }
+            })
+            .collect();
+        if lines.is_empty() {
+            return Err(CoreError::not_found("transcript"));
+        }
+        let meta = crate::lrc::LrcMeta {
+            title: Some(issue.title),
+            artist: (!issue.show_title.trim().is_empty()).then_some(issue.show_title),
+            album: None,
+        };
+        Ok(crate::lrc::format_lrc(lines, meta, enhanced))
+    }
+
     /// Saves a highlight / audio micro-clip ("记这句 H" / "原声摘").
     #[allow(clippy::too_many_arguments)]
     pub fn podcast_add_clip(
@@ -1274,6 +1348,13 @@ mod tests {
         assert_eq!(loaded[0].words.len(), 3);
         assert!((loaded[0].words[1].t0 - 0.4).abs() < 1e-6);
         assert!(!loaded[1].words.is_empty());
+
+        let exported_std = core.podcast_export_lrc(local.id.clone(), true, true, false).expect("export lrc");
+        assert!(exported_std.contains("[ti:Local Ep]"));
+        assert!(exported_std.contains("[00:00.00]早上好。"));
+        assert!(exported_std.contains("[00:02.00]今天聊聊播客字幕。"));
+        let exported_enh = core.podcast_export_lrc(local.id.clone(), false, false, true).expect("export enhanced lrc");
+        assert!(exported_enh.contains("<00:00.40>上"));
 
         // Legacy JSON on disk without `words` still gets estimated word timings on load.
         let legacy_path = core.issue_transcript_path(&local.id).expect("issue id");

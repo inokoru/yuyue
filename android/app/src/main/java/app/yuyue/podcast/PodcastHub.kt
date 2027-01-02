@@ -443,7 +443,21 @@ class PodcastHub(
     private val transcriptCache = mutableMapOf<String, List<MagazineSentence>>()
     private val highlightCache = mutableMapOf<String, Set<String>>()
     private val interruptCache = mutableMapOf<String, List<PodcastInterrupt>>()
-    private var cacheVersion by mutableStateOf(0)
+    internal var cacheVersion by mutableStateOf(0)
+        private set
+    var audioCacheVersion by mutableStateOf(0)
+        private set
+    var downloadingAudioIds by mutableStateOf<Set<String>>(emptySet())
+        private set
+
+    data class DownloadedEpisode(
+        val issueId: String,
+        val issue: PodcastIssue?,
+        val file: File?,
+        val sizeBytes: Long,
+        val hasTranscript: Boolean,
+        val hasRemoteAudio: Boolean = false,
+    )
 
     private val http = OkHttpClient.Builder()
         .connectTimeout(18, TimeUnit.SECONDS)
@@ -884,7 +898,7 @@ class PodcastHub(
     }
 
     private fun startExo(issue: PodcastIssue, fromSec: Double) {
-        val uri = issue.localAudioPath?.takeIf { File(it).isFile }?.let { Uri.fromFile(File(it)) }
+        val uri = downloadedAudioFile(issue.id)?.let { Uri.fromFile(it) }
             ?: issue.audioUrl?.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
         if (uri == null) {
             lastNotice = t("这期节目没有可播放的音频源")
@@ -2244,13 +2258,203 @@ class PodcastHub(
         transcribeStatus = null
     }
 
+    private fun podcastAudioCacheDir(): File =
+        File(File(core.podcastClipsDir()).parentFile, "cache").apply { mkdirs() }
+
+    private val cachedAudioExts = listOf("mp3", "m4a", "aac", "ogg", "opus", "wav", "flac")
+
+    fun cachedAudioFile(issueId: String): File? {
+        val dir = runCatching { podcastAudioCacheDir() }.getOrNull() ?: return null
+        for (ext in cachedAudioExts) {
+            val f = File(dir, "$issueId.$ext")
+            if (f.isFile && f.length() > 1024) return f
+        }
+        return null
+    }
+
+    fun downloadedAudioFile(issueId: String): File? {
+        issue(issueId)?.localAudioPath?.let(::File)?.takeIf { it.isFile && it.length() > 1024 }?.let { return it }
+        return cachedAudioFile(issueId)
+    }
+
+    fun hasOfflineAudio(issueId: String): Boolean {
+        @Suppress("UNUSED_EXPRESSION") audioCacheVersion
+        return downloadedAudioFile(issueId) != null
+    }
+
+    suspend fun downloadEpisodeAudio(issue: PodcastIssue): File? {
+        downloadedAudioFile(issue.id)?.let { return it }
+        val remoteUrl = issue.audioUrl?.takeIf { it.isNotBlank() } ?: return null
+        if (issue.id in downloadingAudioIds) return null
+        downloadingAudioIds = downloadingAudioIds + issue.id
+        return try {
+            val file = withContext(Dispatchers.IO) {
+                val cacheDir = podcastAudioCacheDir()
+                val rawPath = remoteUrl.substringBefore('?')
+                val ext = rawPath.substringAfterLast('.', "mp3").lowercase().takeIf { it in cachedAudioExts } ?: "mp3"
+                val dest = File(cacheDir, "${issue.id}.$ext")
+                if (dest.isFile && dest.length() > 1024) return@withContext dest
+                val tmp = File(cacheDir, "${issue.id}.$ext.part")
+                try {
+                    http.newCall(Request.Builder().url(remoteUrl).header("User-Agent", "YuyuePodcast/1.0").build()).execute().use { r ->
+                        if (!r.isSuccessful) throw java.io.IOException("HTTP ${r.code}")
+                        val stream = r.body?.byteStream() ?: throw java.io.IOException("empty audio body")
+                        tmp.outputStream().use { out -> stream.copyTo(out) }
+                    }
+                    if (dest.exists()) dest.delete()
+                    if (!tmp.renameTo(dest)) {
+                        tmp.copyTo(dest, overwrite = true)
+                        tmp.delete()
+                    }
+                    dest
+                } catch (e: Throwable) {
+                    tmp.delete()
+                    throw e
+                }
+            }
+            audioCacheVersion++
+            lastNotice = t("已下载离线音频")
+            file
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            lastNotice = t("下载音频失败，请检查网络后重试")
+            null
+        } finally {
+            downloadingAudioIds = downloadingAudioIds - issue.id
+        }
+    }
+
+    fun removeDownloadedAudio(issueId: String): Boolean {
+        val dir = runCatching { podcastAudioCacheDir() }.getOrNull() ?: return false
+        var removed = false
+        for (ext in cachedAudioExts) {
+            val f = File(dir, "$issueId.$ext")
+            if (f.isFile && f.delete()) removed = true
+            val part = File(dir, "$issueId.$ext.part")
+            if (part.isFile) part.delete()
+        }
+        if (removed) audioCacheVersion++
+        return removed
+    }
+
+    fun listDownloadedEpisodes(): List<DownloadedEpisode> {
+        @Suppress("UNUSED_EXPRESSION") audioCacheVersion
+        @Suppress("UNUSED_EXPRESSION") cacheVersion
+        val cacheById = LinkedHashMap<String, File>()
+        val dir = runCatching { podcastAudioCacheDir() }.getOrNull()
+        dir?.listFiles()
+            ?.filter { it.isFile && it.length() > 1024 && !it.name.endsWith(".part") }
+            ?.forEach { file -> cacheById[file.nameWithoutExtension] = file }
+
+        val all = allIssues
+        val issueById = LinkedHashMap<String, PodcastIssue>(all.size)
+        val orderedIds = LinkedHashSet<String>()
+        for (item in all) {
+            issueById[item.id] = item
+            val localFile = item.localAudioPath?.let(::File)?.takeIf { it.isFile && it.length() > 1024 }
+            if (localFile != null && item.id !in cacheById) {
+                cacheById[item.id] = localFile
+            }
+            val hasAudio = item.id in cacheById
+            val hasSub = sentences(item.id).isNotEmpty()
+            if (hasAudio || hasSub) orderedIds += item.id
+        }
+        for (id in cacheById.keys) {
+            orderedIds += id
+        }
+
+        return orderedIds.map { id ->
+            val found = issueById[id] ?: issue(id)
+            val audioFile = cacheById[id] ?: downloadedAudioFile(id)
+            val hasSub = sentences(id).isNotEmpty()
+            val hasRemote = !found?.audioUrl.isNullOrBlank()
+            DownloadedEpisode(
+                issueId = id,
+                issue = found,
+                file = audioFile,
+                sizeBytes = audioFile?.length() ?: 0L,
+                hasTranscript = hasSub,
+                hasRemoteAudio = hasRemote,
+            )
+        }.sortedWith(
+            compareByDescending<DownloadedEpisode> { it.file != null }
+                .thenByDescending { it.file?.lastModified() ?: ((it.issue?.lastPlayedAt ?: it.issue?.addedAt ?: 0L) * 1000L) },
+        )
+    }
+
+    fun exportAudioExtension(issueId: String, target: PodcastIssue? = issue(issueId)): String {
+        downloadedAudioFile(issueId)?.extension?.lowercase()?.takeIf { it.isNotEmpty() }?.let { return it }
+        val rawPath = target?.audioUrl?.substringBefore('?')?.trim().orEmpty()
+        return rawPath.substringAfterLast('.', "mp3").lowercase().takeIf { it in cachedAudioExts } ?: "mp3"
+    }
+
+    fun exportFileStem(issueId: String, target: PodcastIssue? = issue(issueId)): String =
+        app.yuyue.speech.ChapterAudioExport.sanitizeFilename(
+            listOfNotNull(target?.showTitle?.takeIf { it.isNotBlank() }, target?.title?.takeIf { it.isNotBlank() })
+                .joinToString(" - "),
+            issueId,
+        )
+
+    fun exportEpisodeLrc(
+        issueId: String,
+        includeSpeaker: Boolean = true,
+        includeTranslation: Boolean = true,
+        enhanced: Boolean = false,
+    ): String = core.podcastExportLrc(issueId, includeSpeaker, includeTranslation, enhanced)
+
+    suspend fun prepareExportFiles(
+        issueId: String,
+        includeAudio: Boolean,
+        includeLrc: Boolean,
+    ): List<Pair<File, String>> {
+        val target = issue(issueId)
+        var audioSrc: File? = if (includeAudio) downloadedAudioFile(issueId) else null
+        if (includeAudio && (audioSrc == null || !audioSrc.isFile)) {
+            if (target != null && !target.audioUrl.isNullOrBlank()) {
+                audioSrc = downloadEpisodeAudio(target)
+            }
+        }
+        return withContext(Dispatchers.IO) {
+            val stem = exportFileStem(issueId, target)
+            val outDir = File(context.cacheDir, "export/podcast").apply { mkdirs() }
+            val result = mutableListOf<Pair<File, String>>()
+            if (includeAudio) {
+                val src = audioSrc
+                if (src != null && src.isFile) {
+                    val ext = src.extension.lowercase().ifEmpty { "mp3" }
+                    val dest = File(outDir, "$stem.$ext")
+                    src.copyTo(dest, overwrite = true)
+                    val mime = when (ext) {
+                        "mp3" -> "audio/mpeg"
+                        "m4a", "aac" -> "audio/mp4"
+                        "wav" -> "audio/wav"
+                        "ogg", "opus" -> "audio/ogg"
+                        "flac" -> "audio/flac"
+                        else -> "audio/*"
+                    }
+                    result += dest to mime
+                }
+            }
+            if (includeLrc) {
+                val lrc = runCatching { exportEpisodeLrc(issueId) }.getOrNull()?.takeIf { it.isNotBlank() }
+                if (lrc != null) {
+                    val dest = File(outDir, "$stem.lrc")
+                    dest.writeText(lrc, Charsets.UTF_8)
+                    result += dest to "text/plain"
+                }
+            }
+            result
+        }
+    }
+
     private suspend fun ensureLocalAudioFile(target: PodcastIssue): File? {
-        target.localAudioPath?.let { File(it) }?.takeIf { it.isFile && it.length() > 1024 }?.let { return it }
+        downloadedAudioFile(target.id)?.let { return it }
         val remoteUrl = target.audioUrl?.takeIf { it.isNotBlank() } ?: return null
-        val cacheDir = File(File(core.podcastClipsDir()).parentFile, "cache").apply { mkdirs() }
+        val cacheDir = podcastAudioCacheDir()
         val rawPath = remoteUrl.substringBefore('?')
         val ext = rawPath.substringAfterLast('.', "mp3").lowercase().takeIf {
-            it in setOf("mp3", "m4a", "aac", "ogg", "opus", "wav", "flac")
+            it in cachedAudioExts
         } ?: "mp3"
         val cached = File(cacheDir, "${target.id}.$ext")
         if (cached.isFile && cached.length() > 1024) return cached
@@ -2269,6 +2473,7 @@ class PodcastHub(
                 tmp.copyTo(cached, overwrite = true)
                 tmp.delete()
             }
+            withContext(Dispatchers.Main) { audioCacheVersion++ }
             cached
         }
     }

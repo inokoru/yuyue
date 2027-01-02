@@ -2485,6 +2485,22 @@ public sealed class CloudVoiceService
         ("en-GB-RyanNeural", "Ryan · British Male", "en-GB", "male", "middle_aged"),
         ("ja-JP-NanamiNeural", "七海 · 自然日本語女声", "ja-JP", "female", "young"),
         ("ja-JP-KeitaNeural", "圭太 · 自然日本語男声", "ja-JP", "male", "young"),
+        ("fr-FR-DeniseNeural", "Denise · Français", "fr-FR", "female", "young"),
+        ("fr-FR-HenriNeural", "Henri · Français", "fr-FR", "male", "young"),
+        ("fr-CA-SylvieNeural", "Sylvie · Français (Canada)", "fr-CA", "female", "young"),
+        ("fr-CA-JeanNeural", "Jean · Français (Canada)", "fr-CA", "male", "middle_aged"),
+        ("de-DE-KatjaNeural", "Katja · Deutsch", "de-DE", "female", "young"),
+        ("de-DE-ConradNeural", "Conrad · Deutsch", "de-DE", "male", "middle_aged"),
+        ("es-ES-ElviraNeural", "Elvira · Español", "es-ES", "female", "young"),
+        ("es-ES-AlvaroNeural", "Alvaro · Español", "es-ES", "male", "middle_aged"),
+        ("ko-KR-SunHiNeural", "선희 · 한국어", "ko-KR", "female", "young"),
+        ("ko-KR-InJoonNeural", "인준 · 한국어", "ko-KR", "male", "young"),
+        ("it-IT-ElsaNeural", "Elsa · Italiano", "it-IT", "female", "young"),
+        ("it-IT-DiegoNeural", "Diego · Italiano", "it-IT", "male", "middle_aged"),
+        ("pt-BR-FranciscaNeural", "Francisca · Português", "pt-BR", "female", "young"),
+        ("pt-BR-AntonioNeural", "Antônio · Português", "pt-BR", "male", "middle_aged"),
+        ("ru-RU-SvetlanaNeural", "Светлана · Русский", "ru-RU", "female", "young"),
+        ("ru-RU-DmitryNeural", "Дмитрий · Русский", "ru-RU", "male", "middle_aged"),
     ];
 
     public static readonly (string Id, string Name, string Locale, string Gender)[] FreeBuiltinVoices =
@@ -2726,9 +2742,21 @@ public sealed class CloudVoiceService
         switch (provider)
         {
             case CloudTtsProvider.Edge:
-                return EdgeBuiltinVoices
-                    .Select(v => new CloudVoiceEntry(provider, v.Id, v.Name, v.Locale, v.Gender, v.Age))
-                    .ToArray();
+            {
+                var merged = new List<CloudVoiceEntry>(EdgeBuiltinVoices.Length + 64);
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var v in EdgeBuiltinVoices)
+                {
+                    if (seen.Add(v.Id))
+                        merged.Add(new CloudVoiceEntry(provider, v.Id, v.Name, v.Locale, v.Gender, v.Age));
+                }
+                foreach (var cached in SavedTuples(provider, pKey))
+                {
+                    if (seen.Add(cached.VoiceId))
+                        merged.Add(cached);
+                }
+                return merged;
+            }
 
             case CloudTtsProvider.Free:
                 return FreeBuiltinVoices
@@ -2908,10 +2936,50 @@ public sealed class CloudVoiceService
                 case CloudTtsProvider.Edge:
                 {
                     _library.Secrets.Set("tts.edge.dismissed", "");
+                    try
+                    {
+                        using var listReq = new HttpRequestMessage(
+                            HttpMethod.Get,
+                            "https://speech.platform.bing.com/consumer/speech/synthesize/readaloud/voices/list?trustedclienttoken=6A5AA1D4EAFF4E9FB37E23D68491D6F4");
+                        listReq.Headers.TryAddWithoutValidation(
+                            "User-Agent",
+                            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0");
+                        using var listResp = await Http.SendAsync(listReq, ct);
+                        if (listResp.IsSuccessStatusCode)
+                        {
+                            string json = await listResp.Content.ReadAsStringAsync(ct);
+                            using var doc = JsonDocument.Parse(json);
+                            if (doc.RootElement.ValueKind == JsonValueKind.Array)
+                            {
+                                var rows = new List<string[]>();
+                                foreach (var el in doc.RootElement.EnumerateArray())
+                                {
+                                    string shortName = el.TryGetProperty("ShortName", out var sp) ? (sp.GetString() ?? "").Trim() : "";
+                                    if (string.IsNullOrEmpty(shortName)) continue;
+                                    string locale = el.TryGetProperty("Locale", out var lp) ? (lp.GetString() ?? "").Trim() : "";
+                                    string localName = el.TryGetProperty("LocalName", out var lnp) ? (lnp.GetString() ?? "").Trim() : "";
+                                    string friendlyName = el.TryGetProperty("FriendlyName", out var fnp) ? (fnp.GetString() ?? "").Trim() : "";
+                                    string gender = el.TryGetProperty("Gender", out var gp) ? (gp.GetString() ?? "").Trim().ToLowerInvariant() : "";
+                                    string label = !string.IsNullOrEmpty(localName)
+                                        ? (string.IsNullOrEmpty(locale) ? localName : $"{localName} ({locale})")
+                                        : (!string.IsNullOrEmpty(friendlyName) ? friendlyName : shortName);
+                                    rows.Add([shortName, label, locale, gender, ""]);
+                                }
+                                if (rows.Count > 0)
+                                {
+                                    _library.Prefs.CachedCloudVoices[pKey] = rows;
+                                    _library.SavePrefs();
+                                }
+                            }
+                        }
+                    }
+                    catch { /* Fallback to curated EdgeBuiltinVoices if public catalog list is temporarily unreachable */ }
+
                     byte[] mp3 = await FetchEdgeAudioAsync("zh-CN-XiaoxiaoNeural", "你好，我来给你读这本书。", "zh-CN", ct);
                     if (mp3.Length < 128)
                         return (false, 0, "微软 Edge 语音线路当前繁忙，请稍后再试");
-                    return (true, EdgeBuiltinVoices.Length, $"已连通微软 Edge 神经语音（{EdgeBuiltinVoices.Length} 个音色可用）");
+                    int total = GetVoices(CloudTtsProvider.Edge).Count;
+                    return (true, total, $"已连通微软 Edge 神经语音（{total} 个音色可用）");
                 }
 
                 case CloudTtsProvider.Free:
@@ -3070,11 +3138,6 @@ public sealed class CloudVoiceService
                     foreach (var el in doc.RootElement.EnumerateArray())
                     {
                         string locale = el.TryGetProperty("Locale", out var lp) ? lp.GetString() ?? "" : "";
-                        if (!locale.StartsWith("zh", StringComparison.OrdinalIgnoreCase) &&
-                            !locale.StartsWith("en", StringComparison.OrdinalIgnoreCase) &&
-                            !locale.StartsWith("ja", StringComparison.OrdinalIgnoreCase))
-                            continue;
-
                         string shortName = el.TryGetProperty("ShortName", out var sp) ? sp.GetString() ?? "" : "";
                         if (string.IsNullOrEmpty(shortName)) continue;
                         string localName = el.TryGetProperty("LocalName", out var lnp) ? lnp.GetString() ?? shortName : shortName;
@@ -3083,7 +3146,7 @@ public sealed class CloudVoiceService
                     }
                     _library.Prefs.CachedCloudVoices[pKey] = rows;
                     _library.SavePrefs();
-                    return (true, rows.Count, $"已连通 Azure 语音服务（共拉取 {rows.Count} 个中英日音色）");
+                    return (true, rows.Count, $"已连通 Azure 语音服务（共拉取 {rows.Count} 个音色）");
                 }
 
                 case CloudTtsProvider.ElevenLabs:

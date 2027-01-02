@@ -1,6 +1,10 @@
 import AVFoundation
 import SwiftUI
+import UniformTypeIdentifiers
 import YuyueCore
+#if os(macOS)
+import AppKit
+#endif
 
 /// Shared visual primitives for Yuyue's warm-paper Podcast interface:
 /// - Warm-paper surfaces (`#EFECE4` typographic covers, `#E2DCD2` hairline rules, pure `#FFFFFF` cards
@@ -516,6 +520,7 @@ struct PodcastDrawerContentView: View {
     @State private var clipNotes: [String: String] = [:]
     @State private var playingVoiceID: String?
     @State private var auditionTask: Task<Void, Never>?
+    @State private var downloadsManagerShown = false
 
     private var hub: PodcastHub { library.podcastHub }
 
@@ -913,6 +918,42 @@ struct PodcastDrawerContentView: View {
                 title: String(localized: "本机播客书库"),
                 detail: String(localized: "已订阅 \(hub.channels.count) 档频道 · 收听台 \(hub.deskIssues.count) 期 · 原声书摘 \(hub.clips.count) 条")
             )
+            let managed = hub.listDownloadedEpisodes()
+            Button {
+                downloadsManagerShown = true
+            } label: {
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("下载与字幕管理")
+                            .font(.yy(size: 13, weight: .medium))
+                            .foregroundStyle(YYColor.t1)
+                        Text(PodcastHub.managedEpisodesSummary(managed))
+                            .font(.yy(size: 11.5))
+                            .foregroundStyle(YYColor.t3)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.yy(size: 10, weight: .semibold))
+                        .foregroundStyle(YYColor.t3)
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(PodcastStyle.leafSurface(scheme), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(YYColor.line, lineWidth: 0.5))
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .sheet(isPresented: $downloadsManagerShown) {
+                PodcastDownloadsManagerSheet(hub: hub) {
+                    downloadsManagerShown = false
+                }
+                #if os(macOS)
+                .paperWindow()
+                #else
+                .presentationDetents([.medium, .large])
+                .presentationBackground(YYColor.bg)
+                #endif
+            }
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
                     Text(KokoroModel.isInstalled
@@ -984,5 +1025,631 @@ private nonisolated struct PodcastDashedRule: Shape {
         p.move(to: CGPoint(x: rect.minX, y: rect.midY))
         p.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
         return p
+    }
+}
+
+// MARK: - Podcast Episode 3-Card Paper Export Modal & Managed Downloads/Subtitles Sheet
+
+struct PodcastExportTarget: Identifiable, Equatable, Sendable {
+    let issueID: String
+    let title: String
+    let audioURL: URL?
+    let hasAudio: Bool
+    let isAudioDownloaded: Bool
+    let hasTranscript: Bool
+    let issue: PodcastIssue?
+
+    var id: String { issueID }
+
+    var audioExtension: String {
+        if let local = audioURL, !local.pathExtension.isEmpty {
+            return local.pathExtension.lowercased()
+        }
+        if let localPath = issue?.localAudioPath, !localPath.isEmpty {
+            let ext = URL(filePath: localPath).pathExtension.lowercased()
+            if !ext.isEmpty { return ext }
+        }
+        if let remoteStr = issue?.audioUrl, let remote = URL(string: remoteStr) {
+            let ext = remote.pathExtension.lowercased()
+            if !ext.isEmpty && ext.count <= 5 { return ext }
+        }
+        return "mp3"
+    }
+
+    var audioFormatBadge: String {
+        audioExtension.uppercased()
+    }
+
+    @MainActor
+    init(hub: PodcastHub, issue: PodcastIssue, hasTranscript: Bool? = nil) {
+        let localURL: URL? = {
+            if let local = issue.localAudioPath, !local.isEmpty, FileManager.default.fileExists(atPath: local) {
+                return URL(filePath: local)
+            }
+            return hub.downloadedAudioURL(for: issue.id)
+        }()
+        let hasRemote = issue.audioUrl?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+        self.issueID = issue.id
+        self.title = issue.title
+        self.audioURL = localURL
+        self.hasAudio = localURL != nil || hasRemote
+        self.isAudioDownloaded = localURL != nil
+        self.hasTranscript = hasTranscript ?? hub.hasSavedTranscript(for: issue.id)
+        self.issue = issue
+    }
+
+    init(episode: PodcastHub.DownloadedEpisode) {
+        self.issueID = episode.issueID
+        self.title = episode.title
+        self.audioURL = episode.url
+        self.hasAudio = episode.hasAudio
+        self.isAudioDownloaded = episode.hasOfflineAudio
+        self.hasTranscript = episode.hasTranscript
+        self.issue = episode.issue
+    }
+}
+
+/// 3-card paper export modal for podcast episodes, visually matching `ChapterAudioExportSheet` 1:1.
+struct PodcastEpisodeExportSheet: View {
+    enum ExportContent: String, CaseIterable, Hashable, Sendable {
+        case audioAndLrc
+        case audioOnly
+        case lrcOnly
+
+        var title: String {
+            switch self {
+            case .audioAndLrc: String(localized: "音频与字幕")
+            case .audioOnly: String(localized: "仅音频")
+            case .lrcOnly: String(localized: "仅字幕")
+            }
+        }
+    }
+
+    let hub: PodcastHub
+    let target: PodcastExportTarget
+    var onToast: ((String) -> Void)? = nil
+    let onClose: () -> Void
+
+    @State private var content: ExportContent
+    @State private var isExporting = false
+    @State private var errorMessage: String?
+    @State private var exportTask: Task<Void, Never>?
+    #if os(iOS)
+    @State private var shareURLs: [URL]?
+    #endif
+
+    @MainActor
+    init(
+        hub: PodcastHub,
+        issue: PodcastIssue,
+        hasTranscript: Bool? = nil,
+        onToast: ((String) -> Void)? = nil,
+        onClose: @escaping () -> Void
+    ) {
+        let resolved = PodcastExportTarget(hub: hub, issue: issue, hasTranscript: hasTranscript)
+        self.hub = hub
+        self.target = resolved
+        self.onToast = onToast
+        self.onClose = onClose
+        _content = State(initialValue: Self.defaultSelection(for: resolved))
+    }
+
+    init(
+        hub: PodcastHub,
+        target: PodcastExportTarget,
+        onToast: ((String) -> Void)? = nil,
+        onClose: @escaping () -> Void
+    ) {
+        self.hub = hub
+        self.target = target
+        self.onToast = onToast
+        self.onClose = onClose
+        _content = State(initialValue: Self.defaultSelection(for: target))
+    }
+
+    private static func defaultSelection(for target: PodcastExportTarget) -> ExportContent {
+        if target.hasAudio && target.hasTranscript { return .audioAndLrc }
+        if target.hasAudio { return .audioOnly }
+        return .lrcOnly
+    }
+
+    private func isEnabled(_ item: ExportContent) -> Bool {
+        switch item {
+        case .audioAndLrc: target.hasAudio && target.hasTranscript
+        case .audioOnly: target.hasAudio
+        case .lrcOnly: target.hasTranscript
+        }
+    }
+
+    private var previewFileNames: [String] {
+        let base = ChapterAudioExporter.sanitize(target.title).isEmpty ? target.issueID : ChapterAudioExporter.sanitize(target.title)
+        switch content {
+        case .audioAndLrc: return ["\(base).\(target.audioExtension)", "\(base).lrc"]
+        case .audioOnly: return ["\(base).\(target.audioExtension)"]
+        case .lrcOnly: return ["\(base).lrc"]
+        }
+    }
+
+    private func optionSummary(for item: ExportContent) -> String {
+        switch item {
+        case .audioAndLrc:
+            if !target.hasAudio || !target.hasTranscript {
+                return String(localized: "需同时有音频与字幕")
+            }
+            return String(localized: "同时导出音频文件与同步字幕")
+        case .audioOnly:
+            if !target.hasAudio {
+                return String(localized: "暂无可导出的音频")
+            }
+            return target.isAudioDownloaded
+                ? String(localized: "仅导出本集完整音频文件")
+                : String(localized: "将先下载音频后导出")
+        case .lrcOnly:
+            return target.hasTranscript
+                ? String(localized: "仅导出带时间轴的同步字幕")
+                : String(localized: "尚无字幕")
+        }
+    }
+
+    private func optionBadges(for item: ExportContent) -> [String] {
+        switch item {
+        case .audioAndLrc: [target.audioFormatBadge, "LRC"]
+        case .audioOnly: [target.audioFormatBadge]
+        case .lrcOnly: ["LRC"]
+        }
+    }
+
+    private var finishedToast: String {
+        switch content {
+        case .audioAndLrc: String(localized: "已导出音频与 LRC 字幕")
+        case .audioOnly: String(localized: "已导出音频")
+        case .lrcOnly: String(localized: "已导出 LRC 字幕")
+        }
+    }
+
+    var body: some View {
+        #if os(macOS)
+        VStack(alignment: .leading, spacing: 12) {
+            YYSheetHeader(
+                title: String(localized: "导出音频与字幕"),
+                subtitle: target.title,
+                close: closeSheet
+            )
+
+            contentBody
+
+            Spacer(minLength: 4)
+
+            VStack(alignment: .leading, spacing: 10) {
+                Rectangle()
+                    .fill(YYColor.line)
+                    .frame(height: 0.5)
+                HStack(spacing: 8) {
+                    Spacer(minLength: 8)
+                    Button("取消", action: closeSheet)
+                        .buttonStyle(YYButtonStyle(kind: .ghost, size: .regular))
+                        .keyboardShortcut(.cancelAction)
+                    Button("选择文件夹并导出", action: pickFolderAndExportOnMac)
+                        .buttonStyle(YYButtonStyle(kind: .main, size: .regular))
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(isExporting || !isEnabled(content))
+                }
+            }
+        }
+        .padding(.horizontal, YYUI.s(18))
+        .padding(.top, YYUI.sheetGrabberTop)
+        .padding(.bottom, YYUI.s(14))
+        .frame(width: 440, height: 360, alignment: .topLeading)
+        .background(YYColor.bg)
+        .onDisappear { exportTask?.cancel() }
+        #else
+        NavigationStack {
+            YYPage {
+                VStack(alignment: .leading, spacing: 12) {
+                    contentBody
+                    Button("导出", action: startIOSExport)
+                        .buttonStyle(YYButtonStyle(kind: .main, size: .large, wide: true))
+                        .disabled(isExporting || !isEnabled(content))
+                }
+                .padding(.top, YYUI.s(10))
+            }
+            .navigationTitle(String(localized: "导出音频与字幕"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭", action: closeSheet)
+                }
+            }
+        }
+        .presentationDetents([.medium])
+        .presentationDragIndicator(.visible)
+        .onDisappear { exportTask?.cancel() }
+        .sheet(isPresented: Binding(
+            get: { shareURLs != nil },
+            set: { if !$0 { shareURLs = nil } }
+        )) {
+            if let urls = shareURLs {
+                ActivitySheet(items: urls)
+            }
+        }
+        #endif
+    }
+
+    @ViewBuilder
+    private var contentBody: some View {
+        if isExporting {
+            exportOptionCard(content)
+                .disabled(true)
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text(content != .lrcOnly && !target.isAudioDownloaded
+                     ? String(localized: "正在下载音频并准备导出…")
+                     : String(localized: "正在导出…"))
+                    .font(.yy(size: PanelScale.k * 12, weight: .medium))
+                    .foregroundStyle(YYColor.t1)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(YYColor.card, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .strokeBorder(YYColor.line, lineWidth: 0.5)
+            )
+        } else {
+            VStack(spacing: 8) {
+                ForEach(ExportContent.allCases, id: \.self) { item in
+                    exportOptionCard(item)
+                }
+            }
+
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("将保存为")
+                    .font(.yy(size: PanelScale.k * 11))
+                    .foregroundStyle(YYColor.t3)
+                    .fixedSize()
+                Spacer(minLength: 4)
+                Text(previewFileNames.joined(separator: " · "))
+                    .font(.yy(size: PanelScale.k * 11, design: .monospaced))
+                    .foregroundStyle(YYColor.t2)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .padding(.horizontal, 2)
+
+            if let errorMessage {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.yy(size: PanelScale.k * 12))
+                        .foregroundStyle(YYColor.danger)
+                    Text(errorMessage)
+                        .font(.yy(size: PanelScale.k * 11))
+                        .foregroundStyle(YYColor.danger)
+                        .lineLimit(2)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(YYColor.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(YYColor.danger.opacity(0.32), lineWidth: 0.75)
+                )
+            }
+        }
+    }
+
+    private func exportOptionCard(_ item: ExportContent) -> some View {
+        let enabled = isEnabled(item)
+        let selected = content == item && enabled
+        return Button {
+            guard enabled else { return }
+            withAnimation(YYMotion.quick) {
+                content = item
+                errorMessage = nil
+            }
+        } label: {
+            HStack(spacing: 10) {
+                ZStack {
+                    if selected {
+                        Circle()
+                            .fill(YYColor.ok)
+                            .frame(width: 17, height: 17)
+                        Image(systemName: "checkmark")
+                            .font(.yy(size: 9.5, weight: .bold))
+                            .foregroundStyle(.white)
+                    } else {
+                        Circle()
+                            .strokeBorder(YYColor.t3.opacity(0.45), lineWidth: 1.25)
+                            .frame(width: 17, height: 17)
+                    }
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.title)
+                        .font(.yy(size: PanelScale.k * 12.5, weight: .semibold))
+                        .foregroundStyle(YYColor.t1)
+                    Text(optionSummary(for: item))
+                        .font(.yy(size: PanelScale.k * 11))
+                        .foregroundStyle(YYColor.t2)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 6)
+                HStack(spacing: 4) {
+                    ForEach(optionBadges(for: item), id: \.self) { badge in
+                        Text(badge)
+                            .font(.yy(size: PanelScale.k * 10, weight: .medium, design: .monospaced))
+                            .foregroundStyle(selected ? YYColor.t1 : YYColor.t2)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2.5)
+                            .background(YYColor.inset, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    }
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(YYColor.card, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .strokeBorder(selected ? YYColor.ok.opacity(0.45) : YYColor.line, lineWidth: selected ? 1 : 0.5)
+            )
+            .opacity(enabled ? 1 : 0.48)
+            .contentShape(.rect)
+        }
+        .buttonStyle(YYPressStyle(scale: 0.985))
+        .disabled(!enabled)
+    }
+
+    private func stageSelectedFiles() async throws -> [URL] {
+        let includeAudio = content != .lrcOnly
+        let includeLRC = content != .audioOnly
+        if includeAudio && target.audioURL == nil, let issue = target.issue {
+            return try await hub.stageExportFiles(issue: issue, includeAudio: true, includeLRC: includeLRC)
+        }
+        return try hub.stageExportFiles(
+            issueID: target.issueID,
+            title: target.title,
+            localAudioURL: target.audioURL,
+            includeAudio: includeAudio,
+            includeLRC: includeLRC
+        )
+    }
+
+    #if os(macOS)
+    private func pickFolderAndExportOnMac() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.prompt = String(localized: "导出")
+        panel.message = String(localized: "选择保存音频与 LRC 字幕的文件夹")
+        guard panel.runModal() == .OK, let dir = panel.url else { return }
+
+        isExporting = true
+        errorMessage = nil
+        exportTask?.cancel()
+        exportTask = Task {
+            do {
+                let staged = try await stageSelectedFiles()
+                try Task.checkCancellation()
+                let fm = FileManager.default
+                var saved: [URL] = []
+                for src in staged {
+                    let dst = dir.appending(path: src.lastPathComponent)
+                    try? fm.removeItem(at: dst)
+                    try fm.copyItem(at: src, to: dst)
+                    saved.append(dst)
+                }
+                if let stagingDir = staged.first?.deletingLastPathComponent() {
+                    try? fm.removeItem(at: stagingDir)
+                }
+                isExporting = false
+                if !saved.isEmpty {
+                    NSWorkspace.shared.activateFileViewerSelecting(saved)
+                }
+                onToast?(finishedToast)
+                onClose()
+            } catch is CancellationError {
+                isExporting = false
+            } catch {
+                isExporting = false
+                errorMessage = Library.userMessage(for: error, fallback: String(localized: "导出失败，请重试"))
+            }
+        }
+    }
+    #else
+    private func startIOSExport() {
+        isExporting = true
+        errorMessage = nil
+        exportTask?.cancel()
+        exportTask = Task {
+            do {
+                let staged = try await stageSelectedFiles()
+                try Task.checkCancellation()
+                isExporting = false
+                shareURLs = staged
+            } catch is CancellationError {
+                isExporting = false
+            } catch {
+                isExporting = false
+                errorMessage = Library.userMessage(for: error, fallback: String(localized: "导出失败，请重试"))
+            }
+        }
+    }
+    #endif
+
+    private func closeSheet() {
+        exportTask?.cancel()
+        onClose()
+    }
+}
+
+/// Shared podcast offline audio & LRC transcript management sheet (macOS + iOS).
+struct PodcastDownloadsManagerSheet: View {
+    let hub: PodcastHub
+    let onClose: () -> Void
+
+    @Environment(\.colorScheme) private var scheme
+    @State private var notice: String?
+    @State private var exportTarget: PodcastExportTarget?
+
+    var body: some View {
+        let episodes = hub.listDownloadedEpisodes()
+        VStack(spacing: 0) {
+            YYSheetHeader(
+                title: String(localized: "下载与字幕管理"),
+                subtitle: episodes.isEmpty ? nil : PodcastHub.managedEpisodesSummary(episodes),
+                close: onClose
+            )
+            .padding(.horizontal, YYUI.s(18))
+            .padding(.top, YYUI.sheetTop)
+            .padding(.bottom, YYUI.s(8))
+
+            if let notice {
+                Text(notice)
+                    .font(.yy(size: 11.5))
+                    .foregroundStyle(YYColor.t2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, YYUI.s(18))
+                    .padding(.bottom, YYUI.s(8))
+            }
+
+            if episodes.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "arrow.down.circle")
+                        .font(.system(size: 26, weight: .light))
+                        .foregroundStyle(YYColor.t3)
+                    Text("暂无已下载音频或转写字幕")
+                        .font(.yy(size: 13))
+                        .foregroundStyle(YYColor.t3)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.vertical, 48)
+            } else {
+                ScrollView {
+                    VStack(spacing: 8) {
+                        ForEach(episodes) { ep in
+                            episodeCard(ep)
+                        }
+                    }
+                    .padding(.horizontal, YYUI.s(16))
+                    .padding(.bottom, YYUI.s(18))
+                }
+            }
+        }
+        #if os(macOS)
+        .frame(width: 520, height: 460)
+        #endif
+        .background(YYColor.bg)
+        .sheet(item: $exportTarget) { target in
+            PodcastEpisodeExportSheet(
+                hub: hub,
+                target: target,
+                onToast: { msg in notice = msg },
+                onClose: { exportTarget = nil }
+            )
+            #if os(macOS)
+            .paperWindow()
+            #else
+            .presentationDetents([.medium])
+            .presentationBackground(YYColor.bg)
+            #endif
+        }
+    }
+
+    private func episodeCard(_ ep: PodcastHub.DownloadedEpisode) -> some View {
+        let sizeText = ByteCountFormatter.string(fromByteCount: ep.fileSize, countStyle: .file)
+        let isDownloading = hub.downloadingAudioIDs.contains(ep.issueID)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(ep.title)
+                        .font(.yy(size: 13, weight: .semibold))
+                        .foregroundStyle(YYColor.t1)
+                        .lineLimit(2)
+                    HStack(spacing: 6) {
+                        Text(ep.showTitle)
+                            .lineLimit(1)
+                        if ep.hasOfflineAudio {
+                            SettingsPill(String(localized: "离线音频 · \(sizeText)"), tone: .ok)
+                        }
+                        if ep.hasTranscript {
+                            SettingsPill("LRC", tone: .quiet)
+                        }
+                    }
+                    .font(.yy(size: 10.5))
+                    .foregroundStyle(YYColor.t3)
+                }
+                Spacer(minLength: 6)
+                if ep.isCachedAudio {
+                    Button {
+                        hub.removeDownloadedAudio(ep.issueID)
+                        notice = String(localized: "已移除离线音频")
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.yy(size: 12))
+                            .foregroundStyle(YYColor.danger)
+                            .frame(width: 28, height: 28)
+                            .background(YYColor.inset, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(String(localized: "移除离线音频"))
+                    .accessibilityLabel(String(localized: "移除离线音频"))
+                }
+            }
+
+            HStack(spacing: 8) {
+                Button {
+                    exportTarget = PodcastExportTarget(episode: ep)
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "square.and.arrow.up")
+                            .font(.yy(size: 10.5, weight: .medium))
+                        Text("导出…")
+                    }
+                    .font(.yy(size: 11, weight: .medium))
+                    .foregroundStyle(YYColor.t1)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(YYColor.inset, in: Capsule())
+                }
+                .buttonStyle(.plain)
+
+                if !ep.hasOfflineAudio, ep.hasRemoteAudio, let issue = ep.issue {
+                    Button {
+                        guard !isDownloading else { return }
+                        Task {
+                            do {
+                                _ = try await hub.downloadEpisodeAudio(issue)
+                                notice = String(localized: "已下载离线音频")
+                            } catch {
+                                notice = Library.userMessage(for: error, fallback: String(localized: "下载音频失败，请重试"))
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            if isDownloading {
+                                ProgressView().controlSize(.mini)
+                            } else {
+                                Image(systemName: "arrow.down.circle")
+                                    .font(.yy(size: 10.5, weight: .medium))
+                            }
+                            Text(isDownloading ? String(localized: "正在下载音频…") : String(localized: "下载音频"))
+                        }
+                        .font(.yy(size: 11, weight: .medium))
+                        .foregroundStyle(YYColor.t2)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(YYColor.inset, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isDownloading)
+                }
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(12)
+        .background(PodcastStyle.leafSurface(scheme), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(YYColor.line, lineWidth: 0.5))
     }
 }

@@ -2831,7 +2831,26 @@ class CloudVoice(
             PresetVoice("en-GB-RyanNeural", "Ryan · British Male", "en-GB", "male", "middle_aged"),
             PresetVoice("ja-JP-NanamiNeural", "七海 · 自然日本語女声", "ja-JP", "female", "young"),
             PresetVoice("ja-JP-KeitaNeural", "圭太 · 自然日本語男声", "ja-JP", "male", "young"),
+            PresetVoice("fr-FR-DeniseNeural", "Denise · Français", "fr-FR", "female", "young"),
+            PresetVoice("fr-FR-HenriNeural", "Henri · Français", "fr-FR", "male", "young"),
+            PresetVoice("fr-CA-SylvieNeural", "Sylvie · Français (Canada)", "fr-CA", "female", "young"),
+            PresetVoice("fr-CA-JeanNeural", "Jean · Français (Canada)", "fr-CA", "male", "middle_aged"),
+            PresetVoice("de-DE-KatjaNeural", "Katja · Deutsch", "de-DE", "female", "young"),
+            PresetVoice("de-DE-ConradNeural", "Conrad · Deutsch", "de-DE", "male", "middle_aged"),
+            PresetVoice("es-ES-ElviraNeural", "Elvira · Español", "es-ES", "female", "young"),
+            PresetVoice("es-ES-AlvaroNeural", "Alvaro · Español", "es-ES", "male", "middle_aged"),
+            PresetVoice("ko-KR-SunHiNeural", "선희 · 한국어", "ko-KR", "female", "young"),
+            PresetVoice("ko-KR-InJoonNeural", "인준 · 한국어", "ko-KR", "male", "young"),
+            PresetVoice("it-IT-ElsaNeural", "Elsa · Italiano", "it-IT", "female", "young"),
+            PresetVoice("it-IT-DiegoNeural", "Diego · Italiano", "it-IT", "male", "middle_aged"),
+            PresetVoice("pt-BR-FranciscaNeural", "Francisca · Português", "pt-BR", "female", "young"),
+            PresetVoice("pt-BR-AntonioNeural", "Antonio · Português", "pt-BR", "male", "middle_aged"),
+            PresetVoice("ru-RU-SvetlanaNeural", "Светлана · Русский", "ru-RU", "female", "young"),
+            PresetVoice("ru-RU-DmitryNeural", "Дмитрий · Русский", "ru-RU", "male", "middle_aged"),
         )
+
+        private const val EDGE_VOICES_LIST_URL =
+            "https://speech.platform.bing.com/consumer/speech/synthesize/readaloud/voices/list?trustedclienttoken=6A5AA1D4EAFF4E9FB37E23D68491D6F4"
 
         val freeOnlineVoices = listOf(
             PresetVoice("zh_baidu", "知声 · 清晰播报", "zh-CN", "female", "middle_aged"),
@@ -3145,6 +3164,18 @@ class CloudVoice(
                 }
             }
 
+        private fun edgeVoicesForProvider(): List<CloudVoice> {
+            val out = ArrayList<CloudVoice>()
+            val seen = HashSet<String>()
+            for (v in edgeVoices) {
+                if (seen.add(v.id)) out += CloudVoice(Provider.Edge, v.id, v.name, v.lang, v.gender, v.age)
+            }
+            for (v in savedTuples(Provider.Edge)) {
+                if (seen.add(v.voiceID)) out += v
+            }
+            return out
+        }
+
         private fun mergeCustomVoices(p: Provider, base: List<CloudVoice>): List<CloudVoice> {
             val custom = customLocalVoices(p)
             if (custom.isEmpty()) return base
@@ -3171,7 +3202,7 @@ class CloudVoice(
 
         fun all(): List<CloudVoice> = Provider.entries.filter { it.isSetUp }.flatMap { p ->
             when (p) {
-                Provider.Edge -> edgeVoices.map { CloudVoice(p, it.id, it.name, it.lang, it.gender, it.age) }
+                Provider.Edge -> edgeVoicesForProvider()
                 Provider.Free -> freeOnlineVoices.map { CloudVoice(p, it.id, it.name, it.lang, it.gender, it.age) }
                 Provider.Volcengine -> mergeCustomVoices(p, volcengineVoices.map { CloudVoice(p, it.id, it.name, it.lang, it.gender, it.age) })
                 Provider.Fish -> fishVoicesForProvider(p)
@@ -3333,8 +3364,29 @@ class CloudVoice(
             }
             when (p) {
                 Provider.Edge -> {
-                    fetchEdge("zh-CN-XiaoxiaoNeural", "你好，我来给你读这本书。", "zh-CN")
-                    edgeVoices.size
+                    val fetched = runCatching {
+                        val list = JSONArray(get(EDGE_VOICES_LIST_URL))
+                        val keep = JSONArray()
+                        for (i in 0 until list.length()) {
+                            val v = list.getJSONObject(i)
+                            val shortName = v.optString("ShortName").trim()
+                            val locale = v.optString("Locale").trim()
+                            if (shortName.isEmpty() || locale.isEmpty()) continue
+                            val friendly = v.optString("FriendlyName")
+                                .removePrefix("Microsoft ")
+                                .substringBefore(" Online")
+                                .trim()
+                                .ifEmpty { v.optString("LocalName").trim().ifEmpty { shortName } }
+                            val gender = v.optString("Gender").lowercase()
+                            keep.put(JSONArray().put(shortName).put("$friendly · $locale").put(locale).put(gender).put(""))
+                        }
+                        if (keep.length() > 0) Prefs.set(p.voicesName, keep.toString())
+                        keep.length()
+                    }.getOrDefault(0)
+                    if (fetched == 0) {
+                        fetchEdge("zh-CN-XiaoxiaoNeural", "你好，我来给你读这本书。", "zh-CN")
+                    }
+                    edgeVoicesForProvider().size
                 }
                 Provider.Free -> {
                     fetchFreeOnline("zh_baidu", "你好，我来给你读这本书。", "zh-CN")
@@ -3439,10 +3491,10 @@ class CloudVoice(
                     val keep = JSONArray()
                     for (i in 0 until list.length()) {
                         val v = list.getJSONObject(i)
-                        val locale = v.optString("Locale")
-                        if (locale.startsWith("zh") || locale.startsWith("en") || locale.startsWith("ja")) {
-                            keep.put(JSONArray().put(v.optString("ShortName")).put(v.optString("LocalName")).put(locale).put(v.optString("Gender").lowercase()))
-                        }
+                        val shortName = v.optString("ShortName").trim()
+                        val locale = v.optString("Locale").trim()
+                        if (shortName.isEmpty() || locale.isEmpty()) continue
+                        keep.put(JSONArray().put(shortName).put(v.optString("LocalName").ifEmpty { shortName }).put(locale).put(v.optString("Gender").lowercase()))
                     }
                     Prefs.set(p.voicesName, keep.toString())
                     keep.length()

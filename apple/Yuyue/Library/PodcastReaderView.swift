@@ -80,6 +80,8 @@ struct PodcastReaderView: View {
     @State private var moreShown = false
     @State private var listenOnly = false
     @State private var importingSubtitle = false
+    @State private var downloadsManagerShown = false
+    @State private var exportTarget: PodcastExportTarget?
     @State private var subtitleRequest: Task<Void, Never>?
     @State private var readHighlightStyle: ReadHighlightStyle = .text
     @State private var readHighlightColor: String?
@@ -621,6 +623,31 @@ struct PodcastReaderView: View {
                     .paperWindow()
                 }
                 #endif
+                .sheet(isPresented: $downloadsManagerShown) {
+                    PodcastDownloadsManagerSheet(hub: hub) {
+                        downloadsManagerShown = false
+                    }
+                    #if os(macOS)
+                    .paperWindow()
+                    #else
+                    .presentationDetents([.medium, .large])
+                    .presentationBackground(YYColor.bg)
+                    #endif
+                }
+                .sheet(item: $exportTarget) { target in
+                    PodcastEpisodeExportSheet(
+                        hub: hub,
+                        target: target,
+                        onToast: { showToast($0) },
+                        onClose: { exportTarget = nil }
+                    )
+                    #if os(macOS)
+                    .paperWindow()
+                    #else
+                    .presentationDetents([.medium])
+                    .presentationBackground(YYColor.bg)
+                    #endif
+                }
                 .yySystemTranslationRunner(readerController.translator)
                 #if !os(macOS)
                 .sheet(item: $multiTranslate) { req in
@@ -1410,6 +1437,41 @@ struct PodcastReaderView: View {
                         }
                     }
                     Divider()
+                    let isDownloaded = hub.isAudioDownloaded(for: issue)
+                    let canRemoveCache = hub.canRemoveDownloadedAudio(for: issue.id)
+                    let isDownloadingAudio = hub.downloadingAudioIDs.contains(issue.id)
+                    let hasAudio = (issue.localAudioPath?.isEmpty == false) || (issue.audioUrl?.isEmpty == false)
+                    if hasAudio && !isDownloaded {
+                        Button {
+                            downloadPodcastAudio(issue)
+                        } label: {
+                            Label(
+                                isDownloadingAudio ? String(localized: "正在下载音频…") : String(localized: "下载音频"),
+                                systemImage: "arrow.down.circle"
+                            )
+                        }
+                        .disabled(isDownloadingAudio)
+                    } else if canRemoveCache {
+                        Button(role: .destructive) {
+                            hub.removeDownloadedAudio(issue.id)
+                            showToast(String(localized: "已移除离线音频"))
+                        } label: {
+                            Label(String(localized: "移除离线音频"), systemImage: "trash")
+                        }
+                    }
+                    if hasAudio || !shownSentences.isEmpty {
+                        Button {
+                            exportTarget = PodcastExportTarget(hub: hub, issue: issue, hasTranscript: !shownSentences.isEmpty)
+                        } label: {
+                            Label(String(localized: "导出音频与字幕"), systemImage: "square.and.arrow.up")
+                        }
+                    }
+                    Button {
+                        downloadsManagerShown = true
+                    } label: {
+                        Label(String(localized: "下载与字幕管理"), systemImage: "folder")
+                    }
+                    Divider()
                     Button {
                         stopPodcastShadowingPlayback()
                         shadowingRequest = nil
@@ -2000,6 +2062,94 @@ struct PodcastReaderView: View {
                 importingSubtitle = true
             }
 
+            let isDownloaded = hub.isAudioDownloaded(for: issue)
+            let canRemoveCache = hub.canRemoveDownloadedAudio(for: issue.id)
+            let isDownloadingAudio = hub.downloadingAudioIDs.contains(issue.id)
+            if hasAudio && !isDownloaded {
+                MacPopoverActionRow(
+                    icon: "arrow.down.circle",
+                    iconColor: pal.ink2,
+                    title: String(localized: "下载音频"),
+                    ink: pal.ink,
+                    hoverBg: pal.rowHover
+                ) {
+                    if isDownloadingAudio {
+                        let pct = Int(((hub.audioDownloadProgress[issue.id] ?? 0) * 100).rounded())
+                        Text("\(pct)%")
+                            .font(.yy(size: 10.5))
+                            .monospacedDigit()
+                            .foregroundStyle(pal.ink3)
+                    }
+                } action: {
+                    moreShown = false
+                    downloadPodcastAudio(issue)
+                }
+            } else if isDownloaded {
+                MacPopoverActionRow(
+                    icon: canRemoveCache ? "trash" : "checkmark.circle",
+                    iconColor: canRemoveCache ? YYColor.danger : YYColor.ok,
+                    title: canRemoveCache ? String(localized: "移除离线音频") : String(localized: "已下载离线音频"),
+                    ink: canRemoveCache ? YYColor.danger : pal.ink,
+                    hoverBg: pal.rowHover
+                ) {
+                    if canRemoveCache {
+                        Text("已下载离线音频")
+                            .font(.yy(size: 10))
+                            .foregroundStyle(YYColor.ok)
+                    }
+                } action: {
+                    moreShown = false
+                    if canRemoveCache {
+                        hub.removeDownloadedAudio(issue.id)
+                        showToast(String(localized: "已移除离线音频"))
+                    }
+                }
+            }
+
+            let hasSub = !shownSentences.isEmpty
+            if hasAudio || hasSub {
+                let target = PodcastExportTarget(hub: hub, issue: issue, hasTranscript: hasSub)
+                let trailingHint: String = if hasAudio && hasSub {
+                    "\(target.audioFormatBadge) / LRC"
+                } else if hasAudio {
+                    target.audioFormatBadge
+                } else {
+                    "LRC"
+                }
+                MacPopoverActionRow(
+                    icon: "square.and.arrow.up",
+                    iconColor: pal.ink2,
+                    title: String(localized: "导出音频与字幕"),
+                    ink: pal.ink,
+                    hoverBg: pal.rowHover
+                ) {
+                    HStack(spacing: 4) {
+                        Text(trailingHint)
+                            .font(.yy(size: 11))
+                            .foregroundStyle(pal.ink3)
+                        Image(systemName: "chevron.right")
+                            .font(.yy(size: 9.5, weight: .semibold))
+                            .foregroundStyle(pal.ink3)
+                    }
+                } action: {
+                    moreShown = false
+                    exportTarget = target
+                }
+            }
+
+            MacPopoverActionRow(
+                icon: "folder",
+                iconColor: pal.ink2,
+                title: String(localized: "下载与字幕管理"),
+                ink: pal.ink,
+                hoverBg: pal.rowHover
+            ) {
+                EmptyView()
+            } action: {
+                moreShown = false
+                downloadsManagerShown = true
+            }
+
             MacPopoverActionRow(
                 icon: "mic",
                 iconColor: interrupting ? paperAccent : pal.ink2,
@@ -2019,6 +2169,17 @@ struct PodcastReaderView: View {
         }
     }
     #endif
+
+    private func downloadPodcastAudio(_ issue: PodcastIssue) {
+        Task {
+            do {
+                _ = try await hub.downloadEpisodeAudio(issue)
+                showToast(String(localized: "已下载离线音频"))
+            } catch {
+                showToast(Library.userMessage(for: error, fallback: String(localized: "下载音频失败，请重试")))
+            }
+        }
+    }
 
     private func toggleBlindListen() {
         withAnimation(YYMotion.quick) {

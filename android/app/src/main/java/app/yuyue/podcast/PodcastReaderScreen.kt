@@ -503,6 +503,7 @@ fun PodcastReaderScreen(
                         showToast(t("已取消生成字幕"))
                     },
                     onOpenDrawer = { drawerTab = PodcastDrawerTab.Clips },
+                    onMessage = ::showToast,
                     onClose = onClose,
                 )
 

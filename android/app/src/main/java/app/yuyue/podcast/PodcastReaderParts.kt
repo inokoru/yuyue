@@ -316,9 +316,12 @@ internal fun PodcastReaderTopBar(
     onImportSubtitle: () -> Unit,
     onCancelTranscribe: () -> Unit,
     onOpenDrawer: () -> Unit,
+    onMessage: (String) -> Unit = {},
     onClose: () -> Unit,
 ) {
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     var subtitleMenuOpen by remember { mutableStateOf(false) }
+    var exportSheetOpen by remember { mutableStateOf(false) }
     val subBusy = hub.isTranscribingIssueID == issue.id || hub.fetchingTranscriptIssueID == issue.id
     val hasAudio = !issue.localAudioPath.isNullOrBlank() || !issue.audioUrl.isNullOrBlank()
 
@@ -416,7 +419,28 @@ internal fun PodcastReaderTopBar(
                         onImportSubtitle()
                     },
                 )
+                HorizontalDivider(color = YY.c.line, thickness = 0.5.dp)
+                PodcastAudioExportMenuItems(
+                    issue = issue,
+                    hub = hub,
+                    hasSentences = hasSentences,
+                    scope = scope,
+                    onDismissMenu = { subtitleMenuOpen = false },
+                    onOpenExport = { exportSheetOpen = true },
+                    onMessage = onMessage,
+                )
             }
+        }
+
+        if (exportSheetOpen) {
+            PodcastEpisodeExportSheet(
+                issueId = issue.id,
+                issue = issue,
+                hub = hub,
+                hasSentences = hasSentences,
+                onMessage = onMessage,
+                dismiss = { exportSheetOpen = false },
+            )
         }
 
         PodcastCircleIconButton(

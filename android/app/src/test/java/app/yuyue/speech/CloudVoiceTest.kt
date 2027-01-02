@@ -122,7 +122,10 @@ class CloudVoiceTest {
             "Microsoft Server Speech Text to Speech Voice (zh-CN-liaoning, XiaobeiNeural)",
             EdgeTTS.formatVoiceName("zh-CN-liaoning-XiaobeiNeural"),
         )
-        assertEquals(22, CloudVoice.edgeVoices.size)
+        assertEquals(38, CloudVoice.edgeVoices.size)
+        for (locale in listOf("fr-FR", "fr-CA", "de-DE", "es-ES", "ko-KR", "it-IT", "pt-BR", "ru-RU")) {
+            assertEquals("Expected 2 curated voices for $locale", 2, CloudVoice.edgeVoices.count { it.lang == locale })
+        }
         assertTrue(CloudVoice.edgeVoices.any { it.id == "zh-CN-XiaoxiaoNeural" && it.lang == "zh-CN" })
         assertTrue(CloudVoice.edgeVoices.any { it.id == "en-US-AvaMultilingualNeural" && it.lang == "en-US" })
     }

@@ -338,6 +338,7 @@ fun PodcastShelfContent(
     var addInitialQuery by remember { mutableStateOf("") }
     var studioKind by remember { mutableStateOf<StudioKind?>(null) }
     var drawerTab by remember { mutableStateOf<PodcastDrawerTab?>(null) }
+    var downloadsOpen by remember { mutableStateOf(false) }
     var hasNewClipDot by remember { mutableStateOf(false) }
     var plusMenu by remember { mutableStateOf(false) }
 
@@ -475,6 +476,11 @@ fun PodcastShelfContent(
                         text = { Text(t("声音卡与本机状态"), color = YY.c.t1) },
                         leadingIcon = { Icon(Icons.waveform, null, tint = YY.c.t2, modifier = Modifier.size(18.dp)) },
                         onClick = { plusMenu = false; drawerTab = PodcastDrawerTab.Voices },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(t("下载与字幕管理"), color = YY.c.t1) },
+                        leadingIcon = { Icon(Icons.download, null, tint = YY.c.t2, modifier = Modifier.size(18.dp)) },
+                        onClick = { plusMenu = false; downloadsOpen = true },
                     )
                     if (hub.channels.isNotEmpty()) {
                         HorizontalDivider(color = YY.c.line, thickness = 0.5.dp)
@@ -694,6 +700,10 @@ fun PodcastShelfContent(
             },
             onDismiss = { studioKind = null },
         )
+    }
+
+    if (downloadsOpen) {
+        PodcastDownloadsSheet(hub = hub) { downloadsOpen = false }
     }
 
     drawerTab?.let { initialTab ->
@@ -1105,6 +1115,9 @@ private fun EpisodeRow(
             }
         }
 
+        val scope = rememberCoroutineScope()
+        val hasSentences = remember(item.id, hub.sentences(item.id).size) { hub.sentences(item.id).isNotEmpty() }
+        var exportSheetOpen by remember { mutableStateOf(false) }
         DropdownMenu(menu, { menu = false }, containerColor = YY.c.card, shape = RoundedCornerShape(14.dp)) {
             DropdownMenuItem(
                 text = { Text(t("打开访谈书页"), color = YY.c.t1) },
@@ -1133,10 +1146,30 @@ private fun EpisodeRow(
                 )
             }
             HorizontalDivider(color = YY.c.line, thickness = 0.5.dp)
+            PodcastAudioExportMenuItems(
+                issue = item,
+                hub = hub,
+                hasSentences = hasSentences,
+                scope = scope,
+                onDismissMenu = { menu = false },
+                onOpenExport = { exportSheetOpen = true },
+                onMessage = { hub.lastNotice = it },
+            )
+            HorizontalDivider(color = YY.c.line, thickness = 0.5.dp)
             DropdownMenuItem(
                 text = { Text(t("删除"), color = YY.c.danger) },
                 leadingIcon = { Icon(Icons.delete, null, tint = YY.c.danger) },
                 onClick = { menu = false; hub.deleteIssue(item.id) },
+            )
+        }
+        if (exportSheetOpen) {
+            PodcastEpisodeExportSheet(
+                issueId = item.id,
+                issue = item,
+                hub = hub,
+                hasSentences = hasSentences,
+                onMessage = { hub.lastNotice = it },
+                dismiss = { exportSheetOpen = false },
             )
         }
     }

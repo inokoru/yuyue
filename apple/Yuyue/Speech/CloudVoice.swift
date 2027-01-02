@@ -3073,6 +3073,22 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
         ("en-GB-RyanNeural", "Ryan · British Male", "en-GB", "male", "middle_aged"),
         ("ja-JP-NanamiNeural", "七海 · 自然日本語女声", "ja-JP", "female", "young"),
         ("ja-JP-KeitaNeural", "圭太 · 自然日本語男声", "ja-JP", "male", "young"),
+        ("fr-FR-DeniseNeural", "Denise · Français", "fr-FR", "female", "young"),
+        ("fr-FR-HenriNeural", "Henri · Français", "fr-FR", "male", "young"),
+        ("fr-CA-SylvieNeural", "Sylvie · Français (Canada)", "fr-CA", "female", "young"),
+        ("fr-CA-JeanNeural", "Jean · Français (Canada)", "fr-CA", "male", "middle_aged"),
+        ("de-DE-KatjaNeural", "Katja · Deutsch", "de-DE", "female", "young"),
+        ("de-DE-ConradNeural", "Conrad · Deutsch", "de-DE", "male", "middle_aged"),
+        ("es-ES-ElviraNeural", "Elvira · Español", "es-ES", "female", "young"),
+        ("es-ES-AlvaroNeural", "Alvaro · Español", "es-ES", "male", "middle_aged"),
+        ("ko-KR-SunHiNeural", "선희 · 한국어", "ko-KR", "female", "young"),
+        ("ko-KR-InJoonNeural", "인준 · 한국어", "ko-KR", "male", "middle_aged"),
+        ("it-IT-ElsaNeural", "Elsa · Italiano", "it-IT", "female", "young"),
+        ("it-IT-DiegoNeural", "Diego · Italiano", "it-IT", "male", "middle_aged"),
+        ("pt-BR-FranciscaNeural", "Francisca · Português", "pt-BR", "female", "young"),
+        ("pt-BR-AntonioNeural", "Antonio · Português", "pt-BR", "male", "middle_aged"),
+        ("ru-RU-SvetlanaNeural", "Светлана · Русский", "ru-RU", "female", "young"),
+        ("ru-RU-DmitryNeural", "Дмитрий · Русский", "ru-RU", "male", "middle_aged"),
     ]
 
     static let freeOnlineVoices: [(id: String, name: String, lang: String, gender: String, age: String)] = [
@@ -3197,7 +3213,11 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
         Provider.allCases.filter(\.isSetUp).flatMap { p -> [CloudVoice] in
             switch p {
             case .edge:
-                return edgeVoices.map { CloudVoice(provider: p, voiceID: $0.id, name: $0.name, language: $0.lang, gender: $0.gender, age: $0.age) }
+                let curated = edgeVoices.map { CloudVoice(provider: p, voiceID: $0.id, name: $0.name, language: $0.lang, gender: $0.gender, age: $0.age) }
+                let cached = savedTuples(for: p)
+                if cached.isEmpty { return curated }
+                var seen = Set(curated.map(\.voiceID))
+                return curated + cached.filter { seen.insert($0.voiceID).inserted }
             case .free:
                 return freeOnlineVoices.map { CloudVoice(provider: p, voiceID: $0.id, name: $0.name, language: $0.lang, gender: $0.gender, age: $0.age) }
             case .volcengine:
@@ -3259,8 +3279,35 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
     static func refresh(_ p: Provider) async throws -> Int {
         switch p {
         case .edge:
+            var fetchedCount = 0
+            if let listURL = URL(string: "https://speech.platform.bing.com/consumer/speech/synthesize/readaloud/voices/list?trustedclienttoken=6A5AA1D4EAFF4E9FB37E23D68491D6F4") {
+                var req = URLRequest(url: listURL)
+                req.timeoutInterval = 15
+                req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0", forHTTPHeaderField: "User-Agent")
+                if let (data, resp) = try? await URLSession.shared.data(for: req),
+                   let code = (resp as? HTTPURLResponse)?.statusCode, (200 ..< 300).contains(code),
+                   let list = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] {
+                    let parsed: [[String]] = list.compactMap { v in
+                        guard let short = v["ShortName"] as? String, !short.isEmpty,
+                              let locale = v["Locale"] as? String, !locale.isEmpty else { return nil }
+                        let friendly = (v["FriendlyName"] as? String)
+                            .flatMap { s -> String? in
+                                let cleaned = s.replacingOccurrences(of: "Microsoft ", with: "")
+                                    .replacingOccurrences(of: " Online (Natural)", with: "")
+                                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                                return cleaned.isEmpty ? nil : cleaned
+                            } ?? (v["LocalName"] as? String ?? short)
+                        let gender = (v["Gender"] as? String ?? "").lowercased()
+                        return [short, friendly, locale, gender, ""]
+                    }
+                    if !parsed.isEmpty {
+                        UserDefaults.standard.set(parsed, forKey: p.voicesName)
+                        fetchedCount = parsed.count
+                    }
+                }
+            }
             _ = try await fetchEdge(text: "你好，我来给你读这本书。", voiceID: "zh-CN-XiaoxiaoNeural", language: "zh-CN")
-            return edgeVoices.count
+            return max(edgeVoices.count, fetchedCount)
 
         case .free:
             _ = try await fetchFreeOnline(text: "你好，我来给你读这本书。", voiceID: "zh_baidu", language: "zh-CN")
@@ -3414,8 +3461,8 @@ nonisolated final class CloudVoice: Voice, @unchecked Sendable {
             guard (200 ..< 300).contains(code) else { throw failure(p, code, data) }
             let list = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] ?? []
             let voices: [[String]] = list.compactMap { v in
-                guard let short = v["ShortName"] as? String, let locale = v["Locale"] as? String,
-                      locale.hasPrefix("zh") || locale.hasPrefix("en") || locale.hasPrefix("ja") else { return nil }
+                guard let short = v["ShortName"] as? String, !short.isEmpty,
+                      let locale = v["Locale"] as? String, !locale.isEmpty else { return nil }
                 return [short, (v["LocalName"] as? String ?? short), locale, (v["Gender"] as? String ?? "").lowercased()]
             }
             UserDefaults.standard.set(voices, forKey: p.voicesName)
