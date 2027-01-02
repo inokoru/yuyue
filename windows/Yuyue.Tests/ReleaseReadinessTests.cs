@@ -155,4 +155,82 @@ public sealed class ReleaseReadinessTests : IDisposable
         Assert.Equal("Access is denied. (0x80070005)", formatted);
         Assert.Contains("131.0.2903.51", ReaderWebViewHost.FormatInitFailureDetail(null, "131.0.2903.51"));
     }
+
+    [Fact]
+    public void StartupFailure_ClassifiesMissingNativeRuntimeAndFormatsActionableMessages()
+    {
+        Assert.Equal(
+            StartupFailureKind.MissingNativeRuntime,
+            Program.ClassifyStartupFailure(new DllNotFoundException("Unable to load DLL 'yuyue_core.dll'")));
+        Assert.Equal(
+            StartupFailureKind.MissingNativeRuntime,
+            Program.ClassifyStartupFailure(new TypeInitializationException(
+                "Yuyue.Core._UniFFILib",
+                new DllNotFoundException("Unable to load DLL 'yuyue_core.dll'"))));
+        Assert.Equal(
+            StartupFailureKind.MissingNativeRuntime,
+            Program.ClassifyStartupFailure(new AggregateException(
+                new COMException("The specified module could not be found.", unchecked((int)0x8007007E)))));
+        Assert.Equal(
+            StartupFailureKind.MissingNativeRuntime,
+            Program.ClassifyStartupFailure(new COMException("The specified procedure could not be found.", unchecked((int)0x8007007F))));
+        Assert.Equal(
+            StartupFailureKind.Generic,
+            Program.ClassifyStartupFailure(new InvalidOperationException("generic startup error")));
+        Assert.Equal(
+            StartupFailureKind.Generic,
+            Program.ClassifyStartupFailure(null));
+
+        const string sampleLog = @"C:\Users\alice\AppData\Local\Yuyue\yuyue.log";
+        bool prevEn = L10n.IsEnglish;
+        bool prevHant = L10n.IsTraditional;
+        try
+        {
+            L10n.IsEnglish = false;
+            L10n.IsTraditional = false;
+            string zhMissing = Program.FormatStartupFailureMessage(StartupFailureKind.MissingNativeRuntime, sampleLog);
+            Assert.Contains("Microsoft Visual C++", zhMissing);
+            Assert.Contains(sampleLog, zhMissing);
+            string zhGeneric = Program.FormatStartupFailureMessage(StartupFailureKind.Generic, sampleLog);
+            Assert.Contains(sampleLog, zhGeneric);
+
+            L10n.IsEnglish = true;
+            L10n.IsTraditional = false;
+            string enMissing = Program.FormatStartupFailureMessage(StartupFailureKind.MissingNativeRuntime, sampleLog);
+            Assert.Contains("Microsoft Visual C++ Redistributable", enMissing);
+            Assert.Contains(sampleLog, enMissing);
+            string enGeneric = Program.FormatStartupFailureMessage(StartupFailureKind.Generic, sampleLog);
+            Assert.Contains("Yuyue failed to start", enGeneric);
+            Assert.Contains(sampleLog, enGeneric);
+
+            L10n.IsEnglish = false;
+            L10n.IsTraditional = true;
+            string hantMissing = Program.FormatStartupFailureMessage(StartupFailureKind.MissingNativeRuntime, sampleLog);
+            Assert.Contains("Microsoft Visual C++", hantMissing);
+            Assert.Contains("執行元件", hantMissing);
+            Assert.Contains(sampleLog, hantMissing);
+        }
+        finally
+        {
+            L10n.IsEnglish = prevEn;
+            L10n.IsTraditional = prevHant;
+        }
+    }
+
+    [Fact]
+    public void WindowsReleasePackaging_EnforcesWin10FloorManifestAndVcCrtBundling()
+    {
+        string installerText = File.ReadAllText(Path.Combine(TestPaths.RepoRoot, "windows", "installer.iss"), Encoding.UTF8);
+        Assert.Contains("MinVersion=10.0.17763", installerText);
+
+        string manifestText = File.ReadAllText(Path.Combine(TestPaths.RepoRoot, "windows", "Yuyue", "app.manifest"), Encoding.UTF8);
+        Assert.Contains("<maxversiontested Id=\"10.0.22621.0\" />", manifestText);
+        Assert.Contains("<supportedOS Id=\"{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}\" />", manifestText);
+
+        string pkgScript = File.ReadAllText(Path.Combine(TestPaths.RepoRoot, "windows", "package-release.ps1"), Encoding.UTF8);
+        Assert.Contains("vcruntime140.dll", pkgScript);
+        Assert.Contains("vcruntime140_1.dll", pkgScript);
+        Assert.Contains("msvcp140.dll", pkgScript);
+        Assert.Contains("msvcp140_1.dll", pkgScript);
+    }
 }

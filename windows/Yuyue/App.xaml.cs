@@ -41,6 +41,7 @@ public partial class App : Application
     private Action? _pauseActiveAudio;
     private readonly ConditionalWeakTable<object, object> _claimOwners = new();
     private bool _exitingApp;
+    private bool _startupCompleted;
     private bool _isHiddenInTray;
     private IMiniPlayerSource? _captionSubscribedSource;
     private bool _captionLocallyHidden;
@@ -336,6 +337,20 @@ public partial class App : Application
     }
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
+    {
+        try
+        {
+            OnLaunchedCore(args);
+            _startupCompleted = true;
+        }
+        catch (Exception ex)
+        {
+            Program.ReportStartupFatal(ex, Library?.DataDir, "STARTUP_LAUNCH");
+            Environment.Exit(1);
+        }
+    }
+
+    private void OnLaunchedCore(LaunchActivatedEventArgs args)
     {
         Library = new LibraryService();
         ApplyUiTypography();
@@ -1589,6 +1604,11 @@ public partial class App : Application
     private void OnUnhandledException(object sender, Microsoft.UI.Xaml.UnhandledExceptionEventArgs e)
     {
         System.Diagnostics.Debug.WriteLine($"[Yuyue Unhandled] {e.Exception}");
+        if (!_startupCompleted)
+        {
+            Program.ReportStartupFatal(e.Exception, Library?.DataDir, "STARTUP_UNHANDLED", e.Message);
+            return;
+        }
         AppendCrashLog(Library?.DataDir, "UNHANDLED", e.Message, e.Exception);
     }
 }

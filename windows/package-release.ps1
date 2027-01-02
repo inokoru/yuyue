@@ -62,6 +62,71 @@ function Invoke-OptionalCodeSign([string]$targetFile) {
     if ($LASTEXITCODE -ne 0) { throw "signtool.exe failed on $targetFile" }
 }
 
+function Resolve-VcCrtRedistDir([string]$TargetArch) {
+    $candidates = [System.Collections.Generic.List[string]]::new()
+
+    if (-not [string]::IsNullOrWhiteSpace($env:VCToolsRedistDir) -and (Test-Path $env:VCToolsRedistDir)) {
+        $envArchDir = Join-Path $env:VCToolsRedistDir $TargetArch
+        if (Test-Path $envArchDir) {
+            foreach ($crtDir in (Get-ChildItem -Path $envArchDir -Directory -Filter "Microsoft.VC*.CRT" -ErrorAction SilentlyContinue | Sort-Object Name -Descending)) {
+                $candidates.Add($crtDir.FullName)
+            }
+        }
+    }
+
+    $vsRoots = [System.Collections.Generic.List[string]]::new()
+    $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+    if (Test-Path $vswhere) {
+        foreach ($line in (& $vswhere -all -products * -property installationPath 2>$null)) {
+            $trimmed = "$line".Trim()
+            if (-not [string]::IsNullOrWhiteSpace($trimmed) -and (Test-Path $trimmed) -and ($vsRoots -notcontains $trimmed)) {
+                $vsRoots.Add($trimmed)
+            }
+        }
+    }
+    foreach ($progRoot in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) {
+        if ([string]::IsNullOrWhiteSpace($progRoot)) { continue }
+        $vsBase = Join-Path $progRoot "Microsoft Visual Studio"
+        if (-not (Test-Path $vsBase)) { continue }
+        foreach ($yearDir in (Get-ChildItem -Path $vsBase -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending)) {
+            foreach ($editionDir in (Get-ChildItem -Path $yearDir.FullName -Directory -ErrorAction SilentlyContinue)) {
+                if ($vsRoots -notcontains $editionDir.FullName) { $vsRoots.Add($editionDir.FullName) }
+            }
+        }
+    }
+
+    foreach ($vsRoot in $vsRoots) {
+        $redistRoot = Join-Path $vsRoot "VC\Redist\MSVC"
+        if (-not (Test-Path $redistRoot)) { continue }
+        $allVerDirs = @(Get-ChildItem -Path $redistRoot -Directory -ErrorAction SilentlyContinue)
+        $numericVerDirs = @($allVerDirs | Where-Object { $_.Name -match '^\d+\.\d+(\.\d+)*$' } | Sort-Object { try { [version]$_.Name } catch { [version]"0.0" } } -Descending)
+        $otherVerDirs = @($allVerDirs | Where-Object { $_.Name -notmatch '^\d+\.\d+(\.\d+)*$' } | Sort-Object Name -Descending)
+        foreach ($verDir in ($numericVerDirs + $otherVerDirs)) {
+            $archDir = Join-Path $verDir.FullName $TargetArch
+            if (-not (Test-Path $archDir)) { continue }
+            foreach ($crtDir in (Get-ChildItem -Path $archDir -Directory -Filter "Microsoft.VC*.CRT" -ErrorAction SilentlyContinue | Sort-Object Name -Descending)) {
+                if ($candidates -notcontains $crtDir.FullName) { $candidates.Add($crtDir.FullName) }
+            }
+        }
+    }
+
+    foreach ($dir in $candidates) {
+        if ((Test-Path (Join-Path $dir "vcruntime140.dll")) -and (Test-Path (Join-Path $dir "msvcp140.dll"))) {
+            return $dir
+        }
+    }
+
+    # Local fallback when packaging x64 on a machine with VC++ Redistributable installed in System32
+    if ($TargetArch -eq "x64" -and [System.Environment]::Is64BitOperatingSystem) {
+        $sys32 = Join-Path $env:SystemRoot "System32"
+        if ((Test-Path (Join-Path $sys32 "vcruntime140.dll")) -and (Test-Path (Join-Path $sys32 "msvcp140.dll"))) {
+            return $sys32
+        }
+    }
+
+    return $null
+}
+
 if (-not $SkipCoreBuild) {
     Write-Host "[1/6] Building Rust core + reader bundle ($Arch Release)..."
     & (Join-Path $WinDir "build-core.ps1") -Arch $Arch -SkipTokens
@@ -117,10 +182,45 @@ if (-not $KeepAllLocales) {
     Write-Host "      Trimmed $removed unused satellite locale folders (kept zh/en)."
 }
 
+# Bundle MSVC C/C++ runtime DLLs app-locally beside Yuyue.exe so clean Windows 10/11
+# machines without Visual C++ 2015-2022 Redistributable can load yuyue_core.dll,
+# onnxruntime.dll, and transcribe/ggml DLLs cleanly (both Setup and portable ZIP).
+$vcCrtDir = Resolve-VcCrtRedistDir $Arch
+if (-not $vcCrtDir) {
+    throw "Could not locate MSVC CRT redistributable DLLs (vcruntime140.dll / msvcp140.dll) for $Arch. Install Visual Studio C++ Redistributable tools."
+}
+$vcRequiredDlls = if ($Arch -eq "x64") {
+    @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "msvcp140_1.dll")
+} else {
+    @("vcruntime140.dll", "msvcp140.dll", "msvcp140_1.dll")
+}
+$vcOptionalDlls = @("vcruntime140_1.dll", "msvcp140_2.dll", "msvcp140_atomic_wait.dll", "concrt140.dll")
+$copiedVcDlls = [System.Collections.Generic.List[string]]::new()
+foreach ($dll in $vcRequiredDlls) {
+    $src = Join-Path $vcCrtDir $dll
+    if (-not (Test-Path $src)) {
+        throw "Required MSVC CRT redistributable DLL '$dll' not found in '$vcCrtDir'."
+    }
+    Copy-Item $src (Join-Path $StageDir $dll) -Force
+    $copiedVcDlls.Add($dll)
+}
+foreach ($dll in $vcOptionalDlls) {
+    if ($copiedVcDlls -contains $dll) { continue }
+    $src = Join-Path $vcCrtDir $dll
+    if (Test-Path $src) {
+        Copy-Item $src (Join-Path $StageDir $dll) -Force
+        $copiedVcDlls.Add($dll)
+    }
+}
+Write-Host "      Bundled MSVC CRT DLLs from $vcCrtDir : $($copiedVcDlls -join ', ')"
+
 Write-Host "[4/6] Verifying required release manifest files..."
 $requiredFiles = @(
     "Yuyue.exe",
     "yuyue_core.dll",
+    "vcruntime140.dll",
+    "msvcp140.dll",
+    "msvcp140_1.dll",
     "onnxruntime.dll",
     "WebView2Loader.dll",
     "Assets\AppIcon.ico",
@@ -149,6 +249,7 @@ $requiredFiles = @(
 )
 if ($Arch -eq "x64") {
     $requiredFiles += @(
+        "vcruntime140_1.dll",
         "transcribe.dll",
         "ggml.dll",
         "ggml-base.dll",
