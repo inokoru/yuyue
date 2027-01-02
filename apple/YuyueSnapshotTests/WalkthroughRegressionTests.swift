@@ -1494,6 +1494,56 @@ struct WalkthroughRegressionTests {
         ))
     }
 
+    @Test func macOSTrafficLightsCenteredLayoutAndWindowAlignment() async throws {
+        // Vertical centering adapts to whatever unified titlebar height AppKit assigns (52pt or 58pt).
+        #expect(TrafficLightsLayout.targetMidY(requestedY: nil, barHeight: 52, isFlipped: false) == 26)
+        #expect(TrafficLightsLayout.targetMidY(requestedY: nil, barHeight: 58, isFlipped: false) == 29)
+        #expect(TrafficLightsLayout.targetMidY(requestedY: 20, barHeight: 52, isFlipped: false) == 32)
+        #expect(TrafficLightsLayout.targetMidY(requestedY: 20, barHeight: 52, isFlipped: true) == 20)
+
+        let sizes = Array(repeating: CGSize(width: 14, height: 14), count: 3)
+        let origins = TrafficLightsLayout.origins(closeMidX: 24, midY: 26, step: 23, sizes: sizes)
+        #expect(origins == [NSPoint(x: 17, y: 19), NSPoint(x: 40, y: 19), NSPoint(x: 63, y: 19)])
+
+        // Real NSWindow regression check (#224): attaching a unified toolbar triggers sequential
+        // AppKit frameDidChange notifications on close/miniaturize/zoom; all three buttons must
+        // settle on the exact same vertical center with equal horizontal spacing.
+        try await MainActor.run {
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 900, height: 600),
+                styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                backing: .buffered,
+                defer: false
+            )
+            window.toolbarStyle = .unified
+            let host = NSHostingView(rootView: Color.clear.frame(width: 900, height: 600).trafficLights(x: 24))
+            window.contentView = host
+            window.layoutIfNeeded()
+
+            let toolbar = NSToolbar(identifier: "yy.test.trafficLights")
+            toolbar.showsBaselineSeparator = false
+            window.toolbar = toolbar
+            window.layoutIfNeeded()
+
+            RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+
+            let buttons = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton]
+                .compactMap { window.standardWindowButton($0) }
+            #expect(buttons.count == 3)
+            let bar = try #require(buttons[0].superview)
+            let expectedMidY = bar.bounds.height / 2
+            for b in buttons {
+                #expect(abs(b.frame.midY - expectedMidY) <= 1.0)
+            }
+            #expect(buttons[0].frame.minY == buttons[1].frame.minY)
+            #expect(buttons[1].frame.minY == buttons[2].frame.minY)
+            let d01 = buttons[1].frame.minX - buttons[0].frame.minX
+            let d12 = buttons[2].frame.minX - buttons[1].frame.minX
+            #expect(abs(d01 - d12) <= 1.0)
+            window.close()
+        }
+    }
+
     @Test func `Beneath lookup card stays inside viewport and respects bottom insets`() {
         let viewport = CGSize(width: 900, height: 680)
         let card = CGSize(width: 330, height: 180)

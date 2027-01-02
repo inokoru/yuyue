@@ -67,7 +67,8 @@ struct MacReaderView: View {
     @State private var peek = false
     @State private var bottomEdgeHovered = false
     @State private var capsuleHovered = false
-    @State private var hoverPin = false
+    @State private var hoverPrev = false
+    @State private var hoverNext = false
     @State private var enterPeekTask: Task<Void, Never>?
     @State private var unpeekTask: Task<Void, Never>?
     @State private var briefPeekTask: Task<Void, Never>?
@@ -310,8 +311,8 @@ struct MacReaderView: View {
             .toolbar { toolbar }
             .toolbar(model.immersive ? .hidden : .visible, for: .windowToolbar)
             .yyHideWindowToolbarChrome()
-            // 18 in, in the middle of the 58-high bar.
-            .trafficLights(CGPoint(x: 24, y: 29))
+            // 24 in, vertically centered with the unified toolbar pills.
+            .trafficLights(x: 24)
             .navigationTitle(model.detail?.summary.title ?? String(localized: "读书"))
             .focusedSceneValue(\.reader, model)
             .onChange(of: model.searchFieldWanted) { focusSearch() }
@@ -1403,11 +1404,12 @@ struct MacReaderView: View {
 
     private var capsule: some View {
         let reading = model.player?.spot != nil
+        let accent = paper.isEink ? paper.ink : tint.accent
         let width: CGFloat = switch model.capsuleMode {
-        case .idle: 392
+        case .idle: 364
         case .rewound: 396
         }
-        let shape = RoundedRectangle(cornerRadius: 25, style: .continuous)
+        let shape = Capsule()
         let morphAnim = CapsuleMorph.animation(expanding: model.capsuleMode != .idle)
         let morphTransition = CapsuleMorphTransition(reduced: YYMotion.reduce)
 
@@ -1415,7 +1417,7 @@ struct MacReaderView: View {
             switch model.capsuleMode {
             case .idle:
                 idleCapsuleContent(reading: reading)
-                    .frame(width: 392)
+                    .frame(width: 364, height: 48)
                     .transition(morphTransition)
 
             case .rewound:
@@ -1424,37 +1426,53 @@ struct MacReaderView: View {
                     paper: paper,
                     compact: false
                 )
-                .frame(width: 396)
+                .frame(width: 396, height: 48)
                 .transition(morphTransition)
             }
         }
-        .frame(width: width)
+        .frame(width: width, height: 48)
         .clipShape(shape)
         .yyGlass(shape, fill: paper.glass, shadow: paper.isDark ? 0.42 : 0.09, liquid: !paper.isEink)
         .overlay(alignment: .bottom) {
             if model.capsuleMode == .idle {
-                // How far into this chapter.
+                // How far into this chapter, inset safely inside the flat bottom rim.
                 GeometryReader { g in
-                    Capsule().fill(paper.line)
-                    Capsule().fill(paper.ink).frame(width: g.size.width * model.chapterProgress)
+                    Capsule().fill(paper.isEink ? paper.line : paper.ink.opacity(paper.isDark ? 0.12 : 0.08))
+                    Capsule()
+                        .fill(paper.isEink ? paper.ink : accent.opacity(0.76))
+                        .frame(width: g.size.width * min(1, max(0, model.chapterProgress)))
                         .animation(YYMotion.standard, value: model.chapterProgress)
                 }
                 .frame(height: 2)
-                .padding(.horizontal, 22)
-                .padding(.bottom, 1)
+                .padding(.horizontal, 28)
+                .padding(.bottom, 2)
                 .transition(.opacity)
             }
         }
-        .overlay(shape.strokeBorder(paper.line, lineWidth: 0.5))
+        .overlay(shape.strokeBorder(paper.line, lineWidth: paper.isEink ? 1 : 0.5))
         .animation(morphAnim, value: model.capsuleMode)
+        .contextMenu {
+            if reading {
+                Button(String(localized: "停止朗读"), systemImage: "stop.fill") {
+                    model.stopListening()
+                }
+            }
+            Button(
+                capsulePinned ? String(localized: "移开自动隐藏") : String(localized: "锁定常驻"),
+                systemImage: capsulePinned ? "pin.slash" : "pin"
+            ) {
+                capsulePinned.toggle()
+            }
+        }
     }
 
     private func idleCapsuleContent(reading: Bool) -> some View {
         let accent = paper.isEink ? paper.ink : tint.accent
+        let hoverCircleFill = paper.ink.opacity(paper.isDark ? 0.12 : 0.07)
         let tocFill: Color = if tocPopoverShown {
             paper.isEink ? paper.ink.opacity(0.12) : tint.accentSoft
         } else if hoverToc {
-            paper.ink.opacity(paper.isDark ? 0.12 : 0.07)
+            hoverCircleFill
         } else {
             .clear
         }
@@ -1464,12 +1482,11 @@ struct MacReaderView: View {
                 tocPopoverShown.toggle()
             } label: {
                 Image(systemName: "list.bullet")
-                    .font(.yy(size: 13, weight: .medium))
-                    .foregroundStyle(tocPopoverShown ? accent : (hoverToc ? paper.ink : paper.ink2))
+                    .font(.yy(size: 12.5, weight: .medium))
+                    .foregroundStyle(tocPopoverShown ? accent : (hoverToc ? paper.ink : paper.ink2.opacity(0.9)))
                     .frame(width: 28, height: 28)
                     .background(tocFill, in: .circle)
-                    .frame(width: 32, height: 36)
-                    .contentShape(.rect)
+                    .contentShape(.circle)
             }
             .onHover { hoverToc = $0 }
             .animation(YYMotion.quick, value: hoverToc)
@@ -1487,13 +1504,13 @@ struct MacReaderView: View {
             } label: {
                 let hasAlert = model.capsuleAlert != nil
                 let fill: Color = if hasAlert {
-                    paper.isEink ? paper.bg : tint.accentSoft
+                    paper.isEink ? .clear : tint.accentSoft
                 } else if listenShown {
-                    paper.line.opacity(0.85)
+                    paper.ink.opacity(paper.isDark ? 0.12 : 0.075)
                 } else if hoverListen {
-                    paper.ink.opacity(paper.isDark ? 0.13 : 0.085)
+                    paper.ink.opacity(paper.isDark ? 0.09 : 0.05)
                 } else {
-                    paper.isEink ? paper.bg : paper.ink.opacity(paper.isDark ? 0.07 : 0.045)
+                    .clear
                 }
                 let activeBubble = (!hasAlert && (model.isPlaying || reading)) ? model.activeSpeakingBubble : nil
                 HStack(spacing: 6) {
@@ -1505,24 +1522,20 @@ struct MacReaderView: View {
                             active: false
                         )
                     }
-                    VStack(alignment: .leading, spacing: 1) {
-                        HStack(spacing: 4) {
+                    VStack(alignment: .leading, spacing: 1.5) {
+                        HStack(spacing: 5) {
                             if hasAlert {
                                 Image(systemName: "exclamationmark.circle.fill")
-                                    .font(.yy(size: 10, weight: .semibold))
+                                    .font(.yy(size: 10.5, weight: .semibold))
                                     .foregroundStyle(accent)
                             } else if activeBubble != nil {
                                 EmptyView()
                             } else if model.isPlaying || reading {
                                 SpeakingBars(paused: !model.isPlaying)
                                     .frame(width: 11, height: 10)
-                            } else {
-                                Image(systemName: "headphones")
-                                    .font(.yy(size: 10, weight: .semibold))
-                                    .foregroundStyle(paper.ink2)
                             }
                             Text(model.capsuleAlert?.title ?? activeBubble?.who ?? (reading && model.sentenceCount > 0 ? String(localized: "第 \(min(model.sentence + 1, model.sentenceCount)) / \(model.sentenceCount) 句") : (model.chapterTitle ?? model.detail?.summary.title ?? "")))
-                                .font(.yy(size: 12, weight: .semibold))
+                                .font(.yy(size: 12.5, weight: .semibold))
                                 .foregroundStyle(paper.ink)
                                 // The sentence number rolls on as the voice reads.
                                 .contentTransition(.numericText(value: Double(model.sentence)))
@@ -1530,16 +1543,16 @@ struct MacReaderView: View {
                         }
                         if let alert = model.capsuleAlert {
                             Text(alert.note)
-                                .font(.yy(size: 10, weight: .semibold))
+                                .font(.yy(size: 10.5, weight: .semibold))
                                 .foregroundStyle(tint.accent)
                         } else if let spk = activeBubble, !spk.direction.isEmpty {
                             Text(spk.direction)
-                                .font(.yy(size: 10))
-                                .foregroundStyle(paper.ink2)
+                                .font(.yy(size: 10.5))
+                                .foregroundStyle(paper.ink2.opacity(0.88))
                         } else {
                             Text(model.capsuleNote)
-                                .font(.yy(size: 10))
-                                .foregroundStyle(paper.ink2)
+                                .font(.yy(size: 10.5))
+                                .foregroundStyle(paper.ink2.opacity(0.88))
                         }
                     }
                     .monospacedDigit()
@@ -1547,26 +1560,20 @@ struct MacReaderView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
 
                     Image(systemName: hasAlert ? "chevron.right" : "chevron.up")
-                        .font(.yy(size: 9.5, weight: .semibold))
-                        .foregroundStyle(hasAlert ? accent : paper.ink2.opacity(0.85))
+                        .font(.yy(size: 8.5, weight: .semibold))
+                        .foregroundStyle(hasAlert ? accent : paper.ink2.opacity(hoverListen || listenShown ? 0.85 : 0.45))
                         .rotationEffect(.degrees(!hasAlert && listenShown ? 180 : 0))
                         .animation(YYMotion.quick, value: listenShown)
                 }
-                .padding(.horizontal, 9)
-                .frame(height: 36)
+                .padding(.horizontal, 8)
+                .frame(height: 34)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(
-                            hasAlert ? accent.opacity(0.3) : (paper.isEink ? paper.line : paper.ink.opacity(paper.isDark ? 0.1 : 0.06)),
-                            lineWidth: 0.5
-                        )
-                )
-                .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .background(fill, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
             }
             .onHover { hoverListen = $0 }
             .animation(YYMotion.quick, value: hoverListen)
+            .animation(YYMotion.quick, value: listenShown)
             .help(model.capsuleAlert?.note ?? String(localized: "听书：声音、速度、睡眠定时"))
             .popover(isPresented: $listenShown, arrowEdge: .top) {
                 ListenCard(
@@ -1595,62 +1602,61 @@ struct MacReaderView: View {
                 .presentationBackground(YYColor.card)
             }
 
-            Button { step(forward: false) } label: {
-                Image(systemName: "chevron.left").font(.yy(size: 13, weight: .semibold)).frame(width: 30, height: 36)
+            Rectangle()
+                .fill(paper.line)
+                .frame(width: 1, height: 16)
+                .padding(.horizontal, 3)
+                .accessibilityHidden(true)
+
+            HStack(spacing: 2) {
+                Button { step(forward: false) } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.yy(size: 12, weight: .semibold))
+                        .foregroundStyle(hoverPrev ? paper.ink : paper.ink.opacity(0.76))
+                        .frame(width: 28, height: 28)
+                        .background(hoverPrev ? hoverCircleFill : .clear, in: .circle)
+                        .contentShape(.circle)
+                }
+                .onHover { hoverPrev = $0 }
+                .animation(YYMotion.quick, value: hoverPrev)
+                .help(reading ? String(localized: "上一句 ⌘[") : String(localized: "上一页 ←"))
+                .accessibilityLabel(reading ? Text("上一句") : Text("上一页"))
+
+                Button { model.togglePlay() } label: {
+                    Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
+                        // ▶ and ❚❚ turn into each other.
+                        .contentTransition(.symbolEffect(.replace))
+                        .animation(YYMotion.quick, value: model.isPlaying)
+                        .font(.yy(size: 12.5, weight: .semibold))
+                        .foregroundStyle(paper.onMain)
+                        .offset(x: model.isPlaying ? 0 : 0.75)
+                        .frame(width: 32, height: 32)
+                        // The theme colour on every paper but e-ink, as the other play buttons.
+                        .background(tint.play(on: paper), in: .circle)
+                        .contentShape(.circle)
+                }
+                .buttonStyle(YYPressStyle(scale: 0.94))
+                .help(model.isPlaying ? String(localized: "暂停 空格") : String(localized: "朗读 空格"))
+                .accessibilityLabel(model.isPlaying ? Text("暂停") : Text("朗读"))
+
+                Button { step(forward: true) } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.yy(size: 12, weight: .semibold))
+                        .foregroundStyle(hoverNext ? paper.ink : paper.ink.opacity(0.76))
+                        .frame(width: 28, height: 28)
+                        .background(hoverNext ? hoverCircleFill : .clear, in: .circle)
+                        .contentShape(.circle)
+                }
+                .onHover { hoverNext = $0 }
+                .animation(YYMotion.quick, value: hoverNext)
+                .help(reading ? String(localized: "下一句 ⌘]") : String(localized: "下一页 →"))
+                .accessibilityLabel(reading ? Text("下一句") : Text("下一页"))
             }
-            .help(reading ? String(localized: "上一句 ⌘[") : String(localized: "上一页 ←"))
-            .accessibilityLabel(reading ? Text("上一句") : Text("上一页"))
-            Button { model.togglePlay() } label: {
-                Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
-                    // ▶ and ❚❚ turn into each other.
-                    .contentTransition(.symbolEffect(.replace))
-                    .animation(YYMotion.quick, value: model.isPlaying)
-                    .font(.yy(size: 14, weight: .semibold))
-                    .foregroundStyle(paper.onMain)
-                    .frame(width: 36, height: 36)
-                    // The theme colour on every paper but e-ink, as the other play buttons.
-                    .background(tint.play(on: paper), in: .circle)
-            }
-            .help(model.isPlaying ? String(localized: "暂停 空格") : String(localized: "朗读 空格"))
-            .accessibilityLabel(model.isPlaying ? Text("暂停") : Text("朗读"))
-            Button { step(forward: true) } label: {
-                Image(systemName: "chevron.right").font(.yy(size: 13, weight: .semibold)).frame(width: 30, height: 36)
-            }
-            .help(reading ? String(localized: "下一句 ⌘]") : String(localized: "下一页 →"))
-            .accessibilityLabel(reading ? Text("下一句") : Text("下一页"))
-            capsulePinButton(accent: accent)
         }
         .buttonStyle(.plain)
         .foregroundStyle(paper.ink)
-        .padding(.horizontal, 6)
-        .padding(.vertical, 5)
-    }
-
-    private func capsulePinButton(accent: Color) -> some View {
-        let pinFill: Color = if capsulePinned {
-            paper.isEink ? paper.ink.opacity(0.12) : tint.accentSoft
-        } else if hoverPin {
-            paper.ink.opacity(paper.isDark ? 0.12 : 0.07)
-        } else {
-            .clear
-        }
-        return Button {
-            capsulePinned.toggle()
-        } label: {
-            Image(systemName: capsulePinned ? "pin.fill" : "pin")
-                .font(.yy(size: 11.5, weight: .semibold))
-                .foregroundStyle(capsulePinned ? accent : (hoverPin ? paper.ink : paper.ink2))
-                .rotationEffect(.degrees(capsulePinned ? 0 : 35))
-                .frame(width: 28, height: 28)
-                .background(pinFill, in: .circle)
-                .frame(width: 30, height: 36)
-                .contentShape(.rect)
-        }
-        .onHover { hoverPin = $0 }
-        .animation(YYMotion.quick, value: capsulePinned)
-        .animation(YYMotion.quick, value: hoverPin)
-        .help(capsulePinned ? String(localized: "取消锁定：移开鼠标自动隐藏") : String(localized: "锁定胶囊：常驻显示"))
-        .accessibilityLabel(capsulePinned ? Text("取消锁定胶囊") : Text("锁定底部胶囊"))
+        .padding(.horizontal, 10)
+        .padding(.bottom, 1)
     }
 
     private func cancelCapsuleHoverTasks() {

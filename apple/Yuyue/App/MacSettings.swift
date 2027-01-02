@@ -643,20 +643,52 @@ extension View {
     /// system's spacing. AppKit lays them out again whenever it likes, so they are
     /// put back on every window update.
     func trafficLights(_ close: CGPoint, hidden: Bool = false) -> some View {
-        background(TrafficLights(close: close, hidden: hidden))
+        trafficLights(x: close.x, y: close.y, hidden: hidden)
+    }
+
+    /// Puts the window's traffic lights at horizontal midpoint `x` from the window's leading edge.
+    /// When `y` is `nil`, the buttons center vertically in the titlebar (`bar.bounds.height / 2`)
+    /// so they stay level with unified toolbar pills regardless of titlebar height.
+    func trafficLights(x: CGFloat, y: CGFloat? = nil, hidden: Bool = false) -> some View {
+        background(TrafficLights(closeX: x, closeY: y, hidden: hidden))
+    }
+}
+
+/// Pure geometry helper for `TrafficLights` placement, extracted for unit testing.
+enum TrafficLightsLayout {
+    nonisolated static func targetMidY(requestedY: CGFloat?, barHeight: CGFloat, isFlipped: Bool) -> CGFloat {
+        let fromTop = requestedY ?? (barHeight / 2)
+        return isFlipped ? fromTop : (barHeight - fromTop)
+    }
+
+    nonisolated static func origins(
+        closeMidX: CGFloat,
+        midY: CGFloat,
+        step: CGFloat,
+        sizes: [CGSize]
+    ) -> [NSPoint] {
+        sizes.enumerated().map { i, size in
+            NSPoint(
+                x: (closeMidX + CGFloat(i) * step - size.width / 2).rounded(),
+                y: (midY - size.height / 2).rounded()
+            )
+        }
     }
 }
 
 private struct TrafficLights: NSViewRepresentable {
-    let close: CGPoint
+    let closeX: CGFloat
+    let closeY: CGFloat?
     /// Faded away, as the shelf's are while its sidebar is put away; they fade back with it.
     var hidden = false
 
     final class Host: NSView {
-        var close = CGPoint.zero
+        var closeX: CGFloat = 0
+        var closeY: CGFloat?
         var lightsHidden = false
         private var shownHidden: Bool?
         private var isPlacing = false
+        private var deferredPlacePending = false
         private var step: CGFloat?
         private weak var observedBar: NSView?
         nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
@@ -670,6 +702,7 @@ private struct TrafficLights: NSViewRepresentable {
             barObserver = nil
             observedBar = nil
             step = nil
+            deferredPlacePending = false
             guard let window else { return }
             for name in [NSWindow.didResizeNotification, NSWindow.didExitFullScreenNotification, NSWindow.didBecomeKeyNotification, NSWindow.didChangeScreenNotification] {
                 observers.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: nil) { [weak self] note in
@@ -716,26 +749,53 @@ private struct TrafficLights: NSViewRepresentable {
             }
         }
 
-        func place(in window: NSWindow) {
+        private func scheduleDeferredPlace(in window: NSWindow) {
+            guard !deferredPlacePending else { return }
+            deferredPlacePending = true
+            DispatchQueue.main.async { [weak self, weak window] in
+                guard let self else { return }
+                self.deferredPlacePending = false
+                guard let window, self.window === window else { return }
+                self.place(in: window, allowDefer: false)
+            }
+        }
+
+        func place(in window: NSWindow, allowDefer: Bool = true) {
             guard !isPlacing, !window.styleMask.contains(.fullScreen) else { return }
             let buttons = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].compactMap { window.standardWindowButton($0) }
             guard buttons.count == 3, let bar = buttons[0].superview else { return }
             observeBar(bar, in: window)
             captureStep(buttons)
+            let fromTop = closeY ?? (bar.bounds.height / 2)
             // A button below the title bar shows but can't be clicked: such a window needs a
             // toolbar, which makes the bar 52 high (SwiftUI owns it, so it isn't added here).
-            guard bar.bounds.height >= close.y + buttons[0].frame.height / 2 else { return }
+            guard bar.bounds.height >= fromTop + buttons[0].frame.height / 2 else { return }
             let step = self.step ?? max(20, buttons[1].frame.minX - buttons[0].frame.minX)
             // The middle of the close button, in the bar's own coordinates (height-relative so
             // live resizes never jump before AppKit repositions the title bar container).
-            let midX = bar.convert(NSPoint(x: close.x, y: 0), from: nil).x
-            let midY = bar.isFlipped ? close.y : bar.bounds.height - close.y
+            let midX = bar.convert(NSPoint(x: closeX, y: 0), from: nil).x
+            let midY = TrafficLightsLayout.targetMidY(requestedY: closeY, barHeight: bar.bounds.height, isFlipped: bar.isFlipped)
+            let targets = TrafficLightsLayout.origins(
+                closeMidX: midX,
+                midY: midY,
+                step: step,
+                sizes: buttons.map { $0.frame.size }
+            )
             isPlacing = true
-            defer { isPlacing = false }
-            for (i, b) in buttons.enumerated() {
-                let origin = NSPoint(x: (midX + CGFloat(i) * step - b.frame.width / 2).rounded(),
-                                     y: (midY - b.frame.height / 2).rounded())
-                if b.frame.origin != origin { b.setFrameOrigin(origin) }
+            var anyDropped = false
+            for (b, origin) in zip(buttons, targets) {
+                if b.frame.origin != origin {
+                    b.setFrameOrigin(origin)
+                    // AppKit silently drops re-entrant setFrameOrigin() on a button that is
+                    // currently posting NSView.frameDidChangeNotification (leaving the last
+                    // button — zoom/green — stranded until the next resize). Detect that and
+                    // re-apply once AppKit finishes its layout pass.
+                    if b.frame.origin != origin { anyDropped = true }
+                }
+            }
+            isPlacing = false
+            if anyDropped, allowDefer {
+                scheduleDeferredPlace(in: window)
             }
             fade(buttons)
         }
@@ -765,17 +825,19 @@ private struct TrafficLights: NSViewRepresentable {
 
     func makeNSView(context: Context) -> Host {
         let host = Host()
-        host.close = close
+        host.closeX = closeX
+        host.closeY = closeY
         host.lightsHidden = hidden
         return host
     }
 
     func updateNSView(_ host: Host, context: Context) {
-        let changed = host.close != close || host.lightsHidden != hidden
-        host.close = close
+        let changed = host.closeX != closeX || host.closeY != closeY || host.lightsHidden != hidden
+        host.closeX = closeX
+        host.closeY = closeY
         host.lightsHidden = hidden
-        if changed {
-            host.window.map(host.place)
+        if changed, let window = host.window {
+            host.place(in: window)
         }
     }
 }

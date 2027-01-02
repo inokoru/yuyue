@@ -804,7 +804,7 @@ struct AudiobookScreen: View {
         .navigationTitle(player.summary.title)
         .toolbar { macToolbar }
         .yyHideWindowToolbarChrome()
-        .trafficLights(CGPoint(x: 24, y: 29))
+        .trafficLights(x: 24)
         .audiobookSheets(library)
         .sheet(isPresented: $settingsShown) {
             VStack(alignment: .leading, spacing: 12) {
@@ -1411,7 +1411,6 @@ struct AudiobookScreen: View {
             nextHelp: player.hasMap ? String(localized: "下一句 →") : String(localized: "前进 30 秒 →"),
             tocPopoverShown: $tocPopoverShown,
             popoverShown: $listenPopoverShown,
-            capsulePinned: $capsulePinned,
             onPrev: {
                 if player.hasMap { player.step(forward: false) }
                 else { player.skip(-AudiobookPlayer.back) }
@@ -1453,6 +1452,14 @@ struct AudiobookScreen: View {
                     }
                 }
             )
+        }
+        .contextMenu {
+            Button(
+                capsulePinned ? String(localized: "移开自动隐藏") : String(localized: "锁定常驻"),
+                systemImage: capsulePinned ? "pin.slash" : "pin"
+            ) {
+                capsulePinned.toggle()
+            }
         }
     }
 

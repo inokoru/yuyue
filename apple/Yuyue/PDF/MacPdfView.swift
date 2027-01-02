@@ -171,7 +171,7 @@ struct MacPdfView: View {
             .toolbar { toolbar }
             .toolbar(immersive ? .hidden : .visible, for: .windowToolbar)
             .yyHideWindowToolbarChrome()
-            .trafficLights(CGPoint(x: 24, y: 29))
+            .trafficLights(x: 24)
             .navigationTitle(pdf.title)
             .focusedSceneValue(\.reader, isReflow ? reflow : nil)
     }
@@ -1255,7 +1255,6 @@ struct MacPdfView: View {
             nextHelp: speaking ? String(localized: "下一句 ⌘]") : String(localized: "下一页 →"),
             tocPopoverShown: $tocPopoverShown,
             popoverShown: $listenShown,
-            capsulePinned: $capsulePinned,
             onPrev: { step(forward: false) },
             onTogglePlay: { session.togglePlay() },
             onNext: { step(forward: true) }

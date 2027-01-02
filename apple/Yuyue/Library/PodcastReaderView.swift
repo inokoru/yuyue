@@ -3507,7 +3507,6 @@ struct PodcastReaderView: View {
                                 nextHelp: hub.stepMode && !shownSentences.isEmpty ? String(localized: "下一句 ↓") : String(localized: "前进 15 秒"),
                                 tocPopoverShown: $tocPopoverShown,
                                 popoverShown: $listenCardOpen,
-                                capsulePinned: $capsulePinned,
                                 onPrev: {
                                     if hub.stepMode && !shownSentences.isEmpty {
                                         hub.handleStepControl(.previous, for: issue)
@@ -3559,6 +3558,14 @@ struct PodcastReaderView: View {
                                         openPodcastShadowing(issue)
                                     }
                                 )
+                            }
+                            .contextMenu {
+                                Button(
+                                    capsulePinned ? String(localized: "移开自动隐藏") : String(localized: "锁定常驻"),
+                                    systemImage: capsulePinned ? "pin.slash" : "pin"
+                                ) {
+                                    capsulePinned.toggle()
+                                }
                             }
                             .onHover { over in
                                 capsuleHovered = over
