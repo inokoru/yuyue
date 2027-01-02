@@ -51,6 +51,17 @@ nonisolated final class MarkedPage: PDFPage {
     override func draw(with box: PDFDisplayBox, to context: CGContext) {
         super.draw(with: box, to: context)
         let night = isNight
+        #if os(macOS)
+        // Subtle hairline page frame so printed pages rest cleanly on any paper desk color.
+        if !night {
+            let r = bounds(for: box)
+            context.saveGState()
+            context.setStrokeColor(CGColor(gray: 0, alpha: 0.085))
+            context.setLineWidth(max(0.5, min(r.width, r.height) * 0.0009))
+            context.stroke(r.insetBy(dx: 0.25, dy: 0.25))
+            context.restoreGState()
+        }
+        #else
         // Pages run edge to edge on white: a hairline at the foot of each is where one ends.
         if !night, let doc = document, doc.index(for: self) < doc.pageCount - 1 {
             let r = bounds(for: box)
@@ -59,6 +70,7 @@ nonisolated final class MarkedPage: PDFPage {
             context.fill(CGRect(x: r.minX, y: r.minY, width: r.width, height: max(0.5, r.height * 0.0008)))
             context.restoreGState()
         }
+        #endif
         let fills = self.fills
         if !fills.isEmpty {
             context.saveGState()

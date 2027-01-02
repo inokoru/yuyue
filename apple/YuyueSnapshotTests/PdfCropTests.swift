@@ -2,6 +2,7 @@ import CoreGraphics
 import Foundation
 import PDFKit
 import Testing
+import YuyueCore
 @testable import Yuyue
 
 struct PdfCropTests {
@@ -181,4 +182,96 @@ struct PdfCropTests {
         let textBounds = sel.bounds(for: page0)
         #expect(croppedBox.insetBy(dx: -2, dy: -2).contains(textBounds))
     }
+
+    @Test func pdfReflowRoundTripAndUnifiedNotes() throws {
+        let pdfURL = Self.repoRoot().appending(path: "fixtures/books/sample.pdf")
+        try #require(FileManager.default.fileExists(atPath: pdfURL.path))
+
+        let tmp = FileManager.default.temporaryDirectory
+            .appending(path: "yuyue-pdf-reflow-swift-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let core = try YuyueCore.open(dataDir: tmp.path, deviceName: "Mac", platform: "macos")
+        let pdf = try core.importBook(path: pdfURL.path)
+        let res = try core.preparePdfReflow(pdfBookId: pdf.id, sourcePath: nil)
+        #expect(res.state == .ready)
+        #expect(!res.reflowBookId.isEmpty)
+        #expect(res.totalPages == 5)
+        #expect(res.textPages == 5)
+
+        // Shelf shows only the parent PDF, never the hidden reflow derivative.
+        let books = try core.books()
+        #expect(books.count == 1)
+        #expect(books[0].id == pdf.id)
+
+        // Page <-> reflow position mapping round-trips monotonically and mirrors progress.
+        let pos3 = try core.pdfReflowPositionForPage(pdfBookId: pdf.id, page: 3)
+        let pageBack = try core.pdfPageForReflowPosition(pdfBookId: pdf.id, section: pos3.section, sentence: pos3.sentence)
+        #expect(pageBack >= 2 && pageBack <= 4)
+        try core.saveProgress(bookId: res.reflowBookId, position: pos3)
+        let parentProg = try #require(try core.progress(bookId: pdf.id))
+        #expect(parentProg.position.sentence == pageBack)
+
+        // Reflow marks stay isolated in per-view `marks()` yet unify under parent PDF in `mark_index`.
+        _ = try core.rebuildMarkIndex()
+        let reflowMark = try core.addMark(
+            book: res.reflowBookId,
+            section: pos3.section,
+            start: TextPoint(sentence: pos3.sentence, offset: 0),
+            end: TextPoint(sentence: pos3.sentence, offset: 4),
+            text: "情郁于中",
+            style: .yellow,
+            note: "重排笔记"
+        )
+        #expect(try core.marks(book: pdf.id).isEmpty)
+        #expect(try core.marks(book: res.reflowBookId).count == 1)
+        let indexed = try core.queryMarkIndex(filter: MarkIndexFilter(bookId: pdf.id, sort: .readingOrder))
+        #expect(indexed.items.count == 1)
+        #expect(indexed.items[0].mark.id == reflowMark.id)
+    }
+
+    #if os(macOS)
+    @MainActor @Test func macOSMarkingPDFViewFitPageConvergesWithoutZoomFeedback() throws {
+        let pdfURL = Self.repoRoot().appending(path: "fixtures/books/sample.pdf")
+        try #require(FileManager.default.fileExists(atPath: pdfURL.path))
+        let doc = try #require(PDFDocument(url: pdfURL))
+
+        let view = MarkingPDFView(frame: NSRect(x: 0, y: 0, width: 1040, height: 660))
+        view.document = doc
+        view.displayMode = .singlePageContinuous
+        view.displayDirection = .vertical
+        view.displaysPageBreaks = true
+        view.pageBreakMargins = NSEdgeInsets(top: 12, left: 24, bottom: 16, right: 24)
+        view.layoutSubtreeIfNeeded()
+
+        view.configureScrollChrome()
+        view.fitPage(.page)
+        let wideScale = view.scaleFactor
+        #expect(wideScale > 0.3 && wideScale < 1.5)
+
+        // Repeated layout / fitPage passes must stay idempotent (no zoom blow-up loop).
+        for _ in 0..<5 {
+            view.layout()
+            view.fitPage(.page)
+        }
+        #expect(abs(view.scaleFactor - wideScale) < 0.002)
+
+        // Narrowing viewport (opening right side panel) shrinks scale cleanly with no scrollers.
+        view.frame = NSRect(x: 0, y: 0, width: 480, height: 660)
+        view.layoutSubtreeIfNeeded()
+        view.fitPage(.page)
+        let narrowScale = view.scaleFactor
+        #expect(narrowScale > 0.3 && narrowScale < wideScale)
+        for _ in 0..<5 {
+            view.layout()
+            view.fitPage(.page)
+        }
+        #expect(abs(view.scaleFactor - narrowScale) < 0.002)
+
+        if let scrollView = view.documentView?.enclosingScrollView {
+            #expect(!scrollView.hasVerticalScroller)
+            #expect(!scrollView.hasHorizontalScroller)
+        }
+    }
+    #endif
 }

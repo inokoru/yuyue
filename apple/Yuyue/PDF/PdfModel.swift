@@ -2,6 +2,7 @@ import Foundation
 import NaturalLanguage
 import Observation
 import PDFKit
+import SwiftUI
 import YuyueCore
 #if os(iOS)
 import UIKit
@@ -76,7 +77,14 @@ final class PdfModel {
     }
     private var preferredFit: PdfFit?
     var fit: PdfFit {
-        get { preferredFit ?? (layout == .scroll ? .width : .page) }
+        get {
+            if let preferredFit { return preferredFit }
+            #if os(macOS)
+            return .page
+            #else
+            return layout == .scroll ? .width : .page
+            #endif
+        }
         set {
             preferredFit = newValue
             UserDefaults.standard.set(newValue.rawValue, forKey: "pdf.fit.\(bookID)")
@@ -86,6 +94,10 @@ final class PdfModel {
     var night: Bool {
         didSet { UserDefaults.standard.set(night, forKey: "pdf.night.\(bookID)") }
     }
+    @ObservationIgnored var hasSavedNightPreference: Bool {
+        UserDefaults.standard.object(forKey: "pdf.night.\(bookID)") != nil
+    }
+    var libraryRef: Library? { library }
     /// 自动切白边: trim outer paper margins so content fills the viewport.
     var cropMargins: Bool {
         didSet {
@@ -144,7 +156,7 @@ final class PdfModel {
     @ObservationIgnored private var terminationObserver: NSObjectProtocol?
     @ObservationIgnored private let documentKey: ObjectIdentifier?
 
-    init(library: Library, bookID: String) {
+    init(library: Library, bookID: String, initialPage: Int? = nil) {
         core = library.core
         self.library = library
         self.bookID = bookID
@@ -206,8 +218,12 @@ final class PdfModel {
         var position = mine?.position ?? latest?.position
         if intent == .listenFromStart { position = nil }
         if case .at(let there, _, _) = intent { position = there }
-        if let position { page = min(Int(position.sentence), max(0, pageCount - 1)) }
-        if intent == nil {
+        if let initialPage {
+            page = min(max(0, initialPage), max(0, pageCount - 1))
+        } else if let position {
+            page = min(Int(position.sentence), max(0, pageCount - 1))
+        }
+        if intent == nil, initialPage == nil {
             updateElsewhere(mine: mine, latest: latest)
         }
         marks = (try? core.marks(book: bookID)) ?? []
@@ -268,6 +284,87 @@ final class PdfModel {
 
     /// The chapter the page is in.
     var chapter: Chapter? { chapters.last { $0.page <= page } }
+
+    /// 0–1 whole-PDF reading fraction (0 on page 1, 1 on last page).
+    var bookFraction: Double {
+        guard pageCount > 1 else { return pageCount == 1 ? 1 : 0 }
+        return min(1, max(0, Double(page) / Double(pageCount - 1)))
+    }
+
+    /// Segmented scrubber spans built from PDF outline chapters (or a single whole-book span).
+    var progressSegments: [ProgressSegment] {
+        guard pageCount > 1, !chapters.isEmpty else {
+            return [ProgressSegment(id: 0, title: title, startFraction: 0, endFraction: 1, weight: 1)]
+        }
+        let denom = Double(max(1, pageCount - 1))
+        let sorted = chapters.sorted { $0.page < $1.page }
+        var spans: [ReaderProgressNav.ChapterSpan] = []
+        spans.reserveCapacity(sorted.count)
+        for i in sorted.indices {
+            let start = min(1, max(0, Double(sorted[i].page) / denom))
+            let end = i + 1 < sorted.count
+                ? min(1, max(start, Double(sorted[i + 1].page) / denom))
+                : 1.0
+            spans.append(ReaderProgressNav.ChapterSpan(id: sorted[i].id, title: sorted[i].title, startFraction: start, endFraction: end))
+        }
+        return ReaderProgressNav.buildSegments(chapters: spans)
+    }
+
+    func pageIndex(atFraction fraction: Double) -> Int {
+        guard pageCount > 1 else { return 0 }
+        let clamped = min(1, max(0, fraction))
+        return min(pageCount - 1, max(0, Int((clamped * Double(pageCount - 1)).rounded())))
+    }
+
+    func chapter(atFraction fraction: Double) -> Chapter? {
+        let targetPage = pageIndex(atFraction: fraction)
+        return chapters.last { $0.page <= targetPage }
+    }
+
+    func seek(toFraction fraction: Double) {
+        go(to: pageIndex(atFraction: fraction))
+    }
+
+    func stepChapter(forward: Bool) {
+        guard !chapters.isEmpty else {
+            _ = turn(forward: forward)
+            return
+        }
+        if forward {
+            if let next = chapters.first(where: { $0.page > page }) {
+                go(to: next.page)
+            } else if page < pageCount - 1 {
+                go(to: pageCount - 1)
+            }
+        } else {
+            if let cur = chapters.last(where: { $0.page <= page }) {
+                if page > cur.page {
+                    go(to: cur.page)
+                } else if let prev = chapters.last(where: { $0.page < cur.page }) {
+                    go(to: prev.page)
+                } else {
+                    go(to: 0)
+                }
+            } else {
+                go(to: 0)
+            }
+        }
+    }
+
+    func applyJump(_ resolution: ProgressJumpResolution) {
+        switch resolution {
+        case .page(let p, _):
+            go(to: min(max(0, p - 1), max(0, pageCount - 1)))
+        case .percent(_, let f):
+            seek(toFraction: f)
+        case .chapter(let idx):
+            if chapters.indices.contains(idx) {
+                go(to: chapters[idx].page)
+            }
+        case .empty, .invalid:
+            break
+        }
+    }
 
     private static func flatten(_ node: PDFOutline, in doc: PDFDocument, depth: Int = 0) -> [Chapter] {
         var out: [Chapter] = []
@@ -1008,4 +1105,508 @@ final class PdfModel {
         heard(Player.Spot(section: p + 1, sentence: 2), playing: false)
     }
     #endif
+}
+
+// MARK: - Unified PDF Reading Session (Single Shell for Original PDF ⇄ Text Reflow)
+
+/// Coordinates one open PDF book inside a single persistent reader shell so switching between
+/// original PDF pages (`pdf`) and reflowable text (`reflow`) only swaps the center stage while
+/// keeping toolbar, side panels, companion, notes, and bottom controls completely stationary.
+@MainActor
+@Observable
+final class PdfReaderSession {
+    enum Mode: String, Equatable {
+        case original
+        case reflow
+    }
+
+    struct UnifiedMark: Identifiable {
+        enum Source: String, Equatable {
+            case original
+            case reflow
+        }
+        let mark: Mark
+        let source: Source
+        let pageIndex: Int
+        var id: String { "\(source.rawValue)-\(mark.id)" }
+    }
+
+    let library: Library
+    let bookID: String
+    let pdf: PdfModel
+    var reflow: ReaderModel?
+    var mode: Mode
+    var preparingReflow = false
+    var preparingCompanion = false
+    var scannedOnly = false
+    var companionError: String?
+
+    @ObservationIgnored private var reflowTask: Task<Void, Never>?
+    @ObservationIgnored private var companionTask: Task<Void, Never>?
+    @ObservationIgnored private var closed = false
+    @ObservationIgnored private var cachedReflowMarkPages: [String: Int] = [:]
+    @ObservationIgnored lazy var noteSender: NoteSender = NoteSender(core: library.core) { [weak self] toast in
+        guard let self else { return }
+        if self.isReflow, let reflow = self.reflow {
+            reflow.show(toast)
+        } else {
+            self.pdf.show(toast)
+        }
+    }
+
+    static func reflowPrefKey(_ id: String) -> String { "pdf.reflow.\(id)" }
+    static func prefersReflow(_ id: String) -> Bool { UserDefaults.standard.bool(forKey: reflowPrefKey(id)) }
+
+    init(
+        library: Library,
+        bookID: String,
+        adoptedPdf: PdfModel? = nil,
+        adoptedReflow: ReaderModel? = nil
+    ) {
+        self.library = library
+        self.bookID = bookID
+        let pdfModel = adoptedPdf ?? PdfModel(library: library, bookID: bookID)
+        self.pdf = pdfModel
+        library.openPdfs.add(pdfModel)
+
+        if let adoptedReflow {
+            self.reflow = adoptedReflow
+            self.mode = .reflow
+            library.openModels.add(adoptedReflow)
+            wireReflowHooks(adoptedReflow)
+        } else {
+            self.mode = .original
+            if adoptedPdf == nil, pdfModel.opened {
+                AirTraffic.trackReadingOpened(format: "pdf", paperTheme: pdfModel.night ? "dark" : "plain")
+                if Self.prefersReflow(bookID) {
+                    switchToReflow(fromPage: pdfModel.page, fallbackSilently: true)
+                }
+            }
+        }
+    }
+
+    var isReflow: Bool { mode == .reflow && reflow != nil }
+
+    var activePlayer: Player? {
+        if mode == .reflow, let reflow { return reflow.player }
+        return pdf.player
+    }
+
+    var activeIsPlaying: Bool {
+        if mode == .reflow, let reflow { return reflow.isPlaying }
+        return pdf.isPlaying
+    }
+
+    func togglePlay() {
+        if mode == .reflow, let reflow {
+            reflow.togglePlay()
+        } else {
+            pdf.togglePlay()
+        }
+    }
+
+    func toggleMode() {
+        if mode == .reflow {
+            switchToOriginal()
+        } else {
+            switchToReflow(fromPage: pdf.page, fallbackSilently: false)
+        }
+    }
+
+    func switchToReflow(
+        fromPage: Int? = nil,
+        enableTranslate: TranslateMode? = nil,
+        targetLang: String? = nil,
+        engineID: String? = nil,
+        fallbackSilently: Bool = false
+    ) {
+        let sourcePage = fromPage ?? pdf.page
+        let targetPos = try? library.core.pdfReflowPositionForPage(
+            pdfBookId: bookID,
+            page: UInt32(max(0, sourcePage))
+        )
+
+        if let existing = reflow {
+            if pdf.isPlaying { pdf.player?.pause() }
+            if let targetPos {
+                existing.jump(section: targetPos.section, sentence: Int(targetPos.sentence))
+            }
+            if let targetLang { existing.selectTranslateTargetLang(targetLang) }
+            if let engineID { existing.selectBilingualEngine(engineID) }
+            if let enableTranslate { existing.setTranslateMode(enableTranslate) }
+            UserDefaults.standard.set(true, forKey: Self.reflowPrefKey(bookID))
+            withAnimation(YYMotion.standard) { mode = .reflow }
+            return
+        }
+
+        guard !preparingReflow else { return }
+        reflowTask?.cancel()
+        preparingReflow = true
+        let core = library.core
+        let id = bookID
+        reflowTask = Task { [weak self] in
+            do {
+                let result = try await Self.preparePdfReflow(core, bookID: id)
+                guard !Task.isCancelled, let self, !self.closed else { return }
+                self.preparingReflow = false
+                switch result.state {
+                case .ready:
+                    let mappedPos = try? core.pdfReflowPositionForPage(
+                        pdfBookId: id,
+                        page: UInt32(max(0, sourcePage))
+                    )
+                    if self.pdf.isPlaying { self.pdf.player?.pause() }
+                    let opened = self.reflow ?? ReaderModel(
+                        library: self.library,
+                        bookID: result.reflowBookId,
+                        parentPdfID: id,
+                        initialPosition: mappedPos
+                    )
+                    if self.reflow == nil {
+                        self.reflow = opened
+                        self.library.openModels.add(opened)
+                        self.wireReflowHooks(opened)
+                    } else if let mappedPos {
+                        opened.jump(section: mappedPos.section, sentence: Int(mappedPos.sentence))
+                    }
+                    if let targetLang { opened.selectTranslateTargetLang(targetLang) }
+                    if let engineID { opened.selectBilingualEngine(engineID) }
+                    if let enableTranslate { opened.setTranslateMode(enableTranslate) }
+                    UserDefaults.standard.set(true, forKey: Self.reflowPrefKey(id))
+                    withAnimation(YYMotion.standard) { self.mode = .reflow }
+                case .scannedOnly:
+                    self.scannedOnly = true
+                    self.companionError = String(localized: "此 PDF 为图片扫描版，暂无可提取的文字内容")
+                    UserDefaults.standard.set(false, forKey: Self.reflowPrefKey(id))
+                    if !fallbackSilently {
+                        self.pdf.show(Library.Toast(
+                            icon: "doc.viewfinder",
+                            title: String(localized: "无法生成文本重排"),
+                            detail: String(localized: "此 PDF 为图片扫描版，暂无可提取的文字内容")
+                        ))
+                    }
+                }
+            } catch {
+                guard !Task.isCancelled, let self, !self.closed else { return }
+                self.preparingReflow = false
+                UserDefaults.standard.set(false, forKey: Self.reflowPrefKey(id))
+                if !fallbackSilently {
+                    self.pdf.show(Library.Toast(
+                        icon: "exclamationmark.triangle",
+                        danger: true,
+                        title: String(localized: "无法生成文本重排"),
+                        detail: Library.message(for: error)
+                    ))
+                }
+            }
+        }
+    }
+
+    func switchToOriginal() {
+        reflowTask?.cancel()
+        reflowTask = nil
+        preparingReflow = false
+        if let current = reflow {
+            let pos = current.pager.position
+                ?? (try? library.core.progress(bookId: current.bookID))?.position
+                ?? Position(section: current.section ?? 0, sentence: UInt32(max(0, current.sentence)))
+            if let mapped = try? library.core.pdfPageForReflowPosition(
+                pdfBookId: bookID,
+                section: pos.section,
+                sentence: pos.sentence
+            ) {
+                pdf.go(to: Int(mapped))
+            }
+            if current.isPlaying { current.player?.pause() }
+            current.flush()
+        }
+        UserDefaults.standard.set(false, forKey: Self.reflowPrefKey(bookID))
+        withAnimation(YYMotion.standard) { mode = .original }
+    }
+
+    /// Prepares the hidden reflow text layer in the background so 书伴 AI works right beside
+    /// original PDF pages without forcing a mode switch.
+    func ensureReflowForCompanion(quote: String? = nil) {
+        if let existing = reflow {
+            if mode == .original {
+                syncReflowAnchorToCurrentPdfPage()
+            }
+            if let quote {
+                existing.companionQuote = quote
+            }
+            return
+        }
+        if scannedOnly {
+            companionError = String(localized: "此 PDF 为图片扫描版，暂无可提取的文字内容")
+            return
+        }
+        guard !preparingCompanion else { return }
+        companionError = nil
+        preparingCompanion = true
+        let core = library.core
+        let id = bookID
+        let startPage = pdf.page
+        companionTask?.cancel()
+        companionTask = Task { [weak self] in
+            do {
+                let result = try await Self.preparePdfReflow(core, bookID: id)
+                guard !Task.isCancelled, let self, !self.closed else { return }
+                self.preparingCompanion = false
+                switch result.state {
+                case .ready:
+                    let mappedPos = try? core.pdfReflowPositionForPage(
+                        pdfBookId: id,
+                        page: UInt32(max(0, startPage))
+                    )
+                    if self.reflow == nil {
+                        let opened = ReaderModel(
+                            library: self.library,
+                            bookID: result.reflowBookId,
+                            parentPdfID: id,
+                            initialPosition: mappedPos
+                        )
+                        self.reflow = opened
+                        self.library.openModels.add(opened)
+                        self.wireReflowHooks(opened)
+                    }
+                    if let quote {
+                        self.reflow?.companionQuote = quote
+                    }
+                case .scannedOnly:
+                    self.scannedOnly = true
+                    self.companionError = String(localized: "此 PDF 为图片扫描版，暂无可提取的文字内容")
+                }
+            } catch {
+                guard !Task.isCancelled, let self, !self.closed else { return }
+                self.preparingCompanion = false
+                self.companionError = Library.message(for: error)
+            }
+        }
+    }
+
+    private func wireReflowHooks(_ model: ReaderModel) {
+        model.onJumpToCompanionSource = { [weak self] pos in
+            guard let self, self.mode == .original else { return false }
+            if let mapped = try? self.library.core.pdfPageForReflowPosition(
+                pdfBookId: self.bookID,
+                section: pos.section,
+                sentence: pos.sentence
+            ) {
+                self.pdf.go(to: Int(mapped))
+                return true
+            }
+            return false
+        }
+        model.onPlayFromCompanionSource = { [weak self] pos in
+            guard let self, self.mode == .original else { return false }
+            if let mapped = try? self.library.core.pdfPageForReflowPosition(
+                pdfBookId: self.bookID,
+                section: pos.section,
+                sentence: pos.sentence
+            ) {
+                self.pdf.read(from: Int(mapped), sentence: 0)
+                return true
+            }
+            return false
+        }
+    }
+
+    var shelfBookSummary: BookSummary? {
+        library.books.first { $0.id == bookID }
+    }
+
+    var unifiedExportBook: NoteExport.Book? {
+        let items = unifiedMarks
+        guard !items.isEmpty else { return nil }
+        var chapters: [(String, [Mark])] = []
+        for entry in items {
+            let title = pdf.chapters.last { $0.page <= entry.pageIndex }?.title
+                ?? String(localized: "第 \(pdf.label(of: entry.pageIndex)) 页")
+            if chapters.last?.0 == title {
+                chapters[chapters.count - 1].1.append(entry.mark)
+            } else {
+                chapters.append((title, [entry.mark]))
+            }
+        }
+        return NoteExport.Book(id: bookID, title: pdf.title, author: pdf.author, chapters: chapters)
+    }
+
+    var unifiedNotesMarkdown: String {
+        var out = String(localized: "# 《\(pdf.title)》笔记\n")
+        for (chapter, list) in unifiedExportBook?.chapters ?? [] {
+            out += "\n## \(chapter)\n"
+            for m in list {
+                out += "\n> \(m.text)\n"
+                if let note = m.note, !note.isEmpty {
+                    out += "\n\(note)\n"
+                }
+            }
+        }
+        return out
+    }
+
+    /// Keeps companion reading context aligned with the active original PDF page.
+    func syncReflowAnchorToCurrentPdfPage() {
+        guard mode == .original, let reflow else { return }
+        if let pos = try? library.core.pdfReflowPositionForPage(
+            pdfBookId: bookID,
+            page: UInt32(max(0, pdf.page))
+        ) {
+            reflow.jump(section: pos.section, sentence: Int(pos.sentence))
+        }
+    }
+
+    // MARK: Unified Notes (Original PDF + Reflow)
+
+    var unifiedMarks: [UnifiedMark] {
+        var list: [UnifiedMark] = pdf.marks.map {
+            UnifiedMark(mark: $0, source: .original, pageIndex: Int($0.start.sentence))
+        }
+        if let reflow {
+            for m in reflow.marks {
+                let p: Int
+                if let cached = cachedReflowMarkPages[m.id] {
+                    p = cached
+                } else {
+                    let resolved = (try? library.core.pdfPageForReflowPosition(
+                        pdfBookId: bookID,
+                        section: m.section,
+                        sentence: m.start.sentence
+                    )).map(Int.init) ?? 0
+                    cachedReflowMarkPages[m.id] = resolved
+                    p = resolved
+                }
+                list.append(UnifiedMark(mark: m, source: .reflow, pageIndex: p))
+            }
+        }
+        list.sort { a, b in
+            if a.pageIndex != b.pageIndex { return a.pageIndex < b.pageIndex }
+            if a.mark.start.sentence != b.mark.start.sentence { return a.mark.start.sentence < b.mark.start.sentence }
+            return a.mark.start.offset < b.mark.start.offset
+        }
+        return list
+    }
+
+    func jump(to item: UnifiedMark) {
+        switch (mode, item.source) {
+        case (.original, .original):
+            pdf.go(to: item.mark)
+        case (.original, .reflow):
+            pdf.go(to: item.pageIndex)
+        case (.reflow, .reflow):
+            reflow?.jump(section: item.mark.section, sentence: Int(item.mark.start.sentence))
+        case (.reflow, .original):
+            if let pos = try? library.core.pdfReflowPositionForPage(
+                pdfBookId: bookID,
+                page: UInt32(max(0, item.pageIndex))
+            ) {
+                reflow?.jump(section: pos.section, sentence: Int(pos.sentence))
+            }
+        }
+    }
+
+    func setNote(_ text: String?, for item: UnifiedMark) {
+        switch item.source {
+        case .original: pdf.setNote(text, of: item.mark)
+        case .reflow: reflow?.setNote(text, of: item.mark)
+        }
+    }
+
+    func setStyle(_ style: MarkStyle, for item: UnifiedMark) {
+        switch item.source {
+        case .original: pdf.setStyle(style, of: item.mark)
+        case .reflow: reflow?.setStyle(style, of: item.mark)
+        }
+    }
+
+    func delete(_ item: UnifiedMark) {
+        switch item.source {
+        case .original: pdf.deleteMark(item.mark)
+        case .reflow: reflow?.deleteMark(item.mark)
+        }
+    }
+
+    func readFrom(_ item: UnifiedMark) {
+        switch (mode, item.source) {
+        case (.original, .original):
+            let p = Int(item.mark.start.sentence)
+            let i = pdf.sentences(on: p).lastIndex { $0.start <= item.mark.start.offset } ?? 0
+            pdf.read(from: p, sentence: i)
+        case (.original, .reflow):
+            pdf.read(from: item.pageIndex, sentence: 0)
+        case (.reflow, .reflow):
+            reflow?.read(from: item.mark.section, sentence: Int(item.mark.start.sentence))
+        case (.reflow, .original):
+            if let pos = try? library.core.pdfReflowPositionForPage(
+                pdfBookId: bookID,
+                page: UInt32(max(0, item.pageIndex))
+            ) {
+                reflow?.read(from: pos.section, sentence: Int(pos.sentence))
+            }
+        }
+    }
+
+    func copy(_ item: UnifiedMark) {
+        switch item.source {
+        case .original: pdf.copy(item.mark.text)
+        case .reflow: reflow?.copyText(item.mark.text)
+        }
+    }
+
+    // MARK: Lifecycle
+
+    func handleDisappear() {
+        reflowTask?.cancel()
+        reflowTask = nil
+        companionTask?.cancel()
+        companionTask = nil
+        preparingReflow = false
+        preparingCompanion = false
+        closed = true
+
+        library.openPdfs.remove(pdf)
+        if let reflow { library.openModels.remove(reflow) }
+
+        #if os(iOS)
+        if let reflow, reflow.isPlaying {
+            reflow.flush()
+            library.nowPlaying = reflow
+            pdf.close()
+        } else if pdf.isPlaying {
+            pdf.flush()
+            library.nowPlaying = pdf
+            reflow?.close()
+        } else {
+            pdf.close()
+            reflow?.close()
+        }
+        #else
+        if let reflow, library.nowPlaying === reflow {
+            reflow.flush()
+        } else {
+            reflow?.close()
+        }
+        if library.nowPlaying === pdf {
+            pdf.flush()
+        } else {
+            pdf.close()
+        }
+        #endif
+    }
+
+    func abandon() {
+        reflowTask?.cancel()
+        reflowTask = nil
+        companionTask?.cancel()
+        companionTask = nil
+        closed = true
+        library.openPdfs.remove(pdf)
+        if let reflow { library.openModels.remove(reflow) }
+        pdf.abandon()
+        reflow?.abandon()
+    }
+
+    @concurrent nonisolated private static func preparePdfReflow(_ core: YuyueCore, bookID: String) async throws -> PdfReflowResult {
+        try core.preparePdfReflow(pdfBookId: bookID, sourcePath: nil)
+    }
 }

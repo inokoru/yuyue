@@ -2,179 +2,1176 @@
 import PDFKit
 import QuartzCore
 import SwiftUI
+import UIKit
 import YuyueCore
 
-/// A PDF on the phone: the pages edge to edge, scrolled down or turned like a book; a tap brings
-/// the bars — 关闭, the title, 目录, 显示, and 听 — and the page under them. Selected words get
-/// a bar to mark them up; a tap on a highlight offers what can be done with it.
+/// Unified PDF reader on iOS sharing the exact floating glass chrome of `PhoneReaderChrome`:
+/// - Top floating glass bar (`<`, clickable title + progress jump, right tool capsule with fixed
+///   `文本重排` toggle, search, and `更多`)
+/// - Bottom floating `PhoneReaderCapsule` (`目录`, listening pill, `‹ ▶ ›`, `Aa`) + quiet footer
+/// - Swappable center stage between original `PDFKit` pages and reflowable `ReaderPager` text
 struct PhonePdfView: View {
-    @Bindable var model: PdfModel
+    @Bindable var session: PdfReaderSession
     @Environment(\.dismiss) private var dismiss
-    @State private var chrome = true
-    @AppStorage(ImmersivePrefs.statusKey) private var hidesStatusBar = true
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.scenePhase) private var scenePhase
+
+    @State private var appearance: ReaderMediaAppearance
+    @State private var chromeShown = true
+    @State private var chromeActivity = 0
     @State private var lockLandscape = false
+    @State private var progressJumpShown = false
+    @State private var progressJumpEditing = false
     @State private var tocShown = false
+    @State private var tocInitialTab = 0
     @State private var searchShown = false
+    @State private var layoutShown = false
+    @State private var listenShown = false
+    @State private var moreShown = false
+    @State private var companionShown = false
+    @State private var infoShown = false
+    @State private var immersiveShown = false
+    @State private var timerDirectShown = false
+    @State private var toolbarSettingsShown = false
+    @State private var translateSettingsShown = false
+    @State private var castShown = false
+    @State private var theatreShown = false
+    @State private var chapterExportShown = false
+    @State private var hitsShown = false
+    @State private var pendingMoreAction: (() -> Void)?
+    @State private var spacingOriginal: ReaderSettings?
+    @State private var pendingSpacingOriginal: ReaderSettings?
+    @State private var spacingFocused = false
+    @State private var reopenTypeset = false
+    @State private var playerTucked = false
+    @State private var playerTuckOnRight = true
+    @State private var immersive = false
     @State private var selection: PDFSelection?
     @State private var tappedMark: Mark?
-    @State private var clear = 0
+    @State private var editingUnifiedMark: PdfReaderSession.UnifiedMark?
+    @State private var exportedNotesURL: URL?
+    @State private var clearSelectionToken = 0
+    @FocusState private var searchTyping: Bool
+    @Namespace private var listenTuck
 
-    var body: some View {
-        PdfPhonePages(model: model, lockLandscape: $lockLandscape, clear: clear, selected: { selection = $0 }, tappedMark: { tappedMark = $0 }) { chrome.toggle() }
-            .ignoresSafeArea(edges: hidesStatusBar ? .vertical : .bottom)
-            .background((model.night ? Color(white: 0.12) : PdfDesk.color).ignoresSafeArea())
-            .overlay {
-                if chrome { bars.transition(.opacity) }
-            }
-            .overlay(alignment: .bottom) {
-                VStack(spacing: 10) {
-                    if let selection { selectionBar(selection) }
-                }
-                .padding(.bottom, chrome ? 64 : 24)
-                // Selecting words comes from PDFKit, outside any transaction: the bar rises on its own.
-                .animation(YYMotion.standard, value: selection != nil)
-            }
-            .overlay(alignment: .top) {
-                VStack(spacing: 8) {
-                    if let toast = model.toast {
-                        UndoToast(toast: toast) { model.undoToast() }
-                            .transition(UndoToast.transition)
-                            .id(toast.id)
-                    }
-                    if let e = model.elsewhere {
-                        ElsewhereCard(elsewhere: e, tint: .standard, stay: { model.elsewhere = nil }, jump: { model.jumpElsewhere() })
-                            .transition(.move(edge: .top).combined(with: .opacity))
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, chrome ? 52 : 6)
-                .animation(YYMotion.standard, value: model.elsewhere != nil)
-            }
-            .yyToastMotion(value: model.toast?.id)
-            .confirmationDialog(tappedMark.map { "“\($0.text.prefix(24))”" } ?? "", isPresented: Binding(get: { tappedMark != nil }, set: { if !$0 { tappedMark = nil } }), titleVisibility: .visible) {
-                if let mark = tappedMark {
-                    Button(mark.note == nil ? String(localized: "写想法") : String(localized: "编辑想法")) { model.writing = mark }
-                    ForEach(MarkStyle.colours + MarkStyle.lines, id: \.self) { style in
-                        if style != mark.style { Button("换成\(style.name)") { model.setStyle(style, of: mark) } }
-                    }
-                    Button("复制") { model.copy(mark.text) }
-                    Button("删除划线", role: .destructive) { model.deleteMark(mark) }
-                }
-            }
-            .sheet(item: $model.writing) { mark in
-                PhoneThoughtSheet(mark: mark) { text in
-                    model.setNote(text, of: mark)
-                    model.writing = nil
-                } cancel: {
-                    model.writing = nil
-                }
-            }
-            .animation(YYMotion.standard, value: chrome)
-            .statusBarHidden(chrome ? false : hidesStatusBar)
-            .persistentSystemOverlays(chrome ? .automatic : .hidden)
-            .preferredColorScheme(model.night ? .dark : nil)
-            .sheet(isPresented: $tocShown) {
-                PhonePdfToc(model: model) { tocShown = false }
-                    .presentationDetents([.medium, .large])
-                    .presentationDragIndicator(.visible)
-            }
-            .sheet(isPresented: $searchShown) {
-                PhonePdfSearch(model: model) { searchShown = false }
-                    .presentationDetents([.medium, .large])
-                    .presentationDragIndicator(.visible)
-            }
-            .bookFailure($model.failure, opened: model.opened)
-            .yyPlayerFailureNotice(model.player)
+    @AppStorage(ImmersivePrefs.statusKey) private var hidesStatusBar = true
+    @AppStorage(ImmersivePrefs.footerKey) private var hidesFooter = false
+    @AppStorage(ReaderFooterMode.storageKey) private var footerModeRaw = ReaderFooterMode.bookPage.rawValue
+    @AppStorage(ReaderBrightness.followKey) private var brightnessFollow = true
+    @AppStorage(ReaderBrightness.valueKey) private var readerBrightness = 0.6
+    @AppStorage(ReaderBrightness.eyeCareKey) private var eyeCare = false
+    @State private var savedSystemBrightness: CGFloat?
+
+    init(session: PdfReaderSession) {
+        self.session = session
+        _appearance = State(initialValue: ReaderMediaAppearance(core: session.library.core))
     }
 
-    private var bars: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Button("关闭", systemImage: "xmark") { dismiss() }
-                    .frame(width: 44, height: 44)
-                Text(model.title)
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity)
-                Button("书内搜索", systemImage: "magnifyingglass") { searchShown = true }
-                    .frame(width: 44, height: 44)
-                Button("目录", systemImage: "list.bullet") { tocShown = true }
-                    .frame(width: 44, height: 44)
-            }
-            .padding(.horizontal, 6)
-            .background(.bar)
+    private var pdf: PdfModel { session.pdf }
+    private var reflow: ReaderModel? { session.reflow }
+    private var isReflow: Bool { session.isReflow }
 
-            Spacer(minLength: 0)
-
-            HStack {
-                Text(model.chapter?.title ?? "").lineLimit(1)
-                Spacer(minLength: 12)
-                Text(pageText).monospacedDigit()
-                if model.player != nil {
-                    Button(model.isPlaying ? String(localized: "暂停") : String(localized: "朗读"), systemImage: model.isPlaying ? "pause.fill" : "play.fill") { model.togglePlay() }
-                        .contentTransition(.symbolEffect(.replace))
-                        .animation(YYMotion.quick, value: model.isPlaying)
-                        .frame(width: 44, height: 44)
-                    Menu {
-                        let marks: [Float] = [0.8, 1.0, 1.2, 1.5, 2.0, 2.5, 3.0]
-                        let choices = marks.contains(model.rate) ? marks : (marks + [model.rate]).sorted()
-                        Picker("速度", selection: $model.rate) {
-                            ForEach(choices, id: \.self) { r in
-                                Text(r.formatted(.number.precision(.fractionLength(1))) + "×").tag(r)
-                            }
-                        }
-                        if model.player?.spot != nil {
-                            Button("下一句", systemImage: "forward.fill") { model.player?.skip(forward: true) }
-                            Button("上一句", systemImage: "backward.fill") { model.player?.skip(forward: false) }
-                            Button("停止", systemImage: "stop.fill") { model.player?.stop() }
-                        }
-                    } label: {
-                        Image(systemName: "headphones").frame(width: 44, height: 44)
-                    }
-                    .accessibilityLabel(Text("朗读"))
-                }
-                Menu {
-                    Picker("显示", selection: $model.layout) {
-                        ForEach(PdfModel.Layout.allCases, id: \.self) { l in
-                            Label(l.name, systemImage: l.symbol).tag(l)
-                        }
-                    }
-                    Picker("页面缩放", selection: $model.fit) {
-                        ForEach(PdfFit.allCases, id: \.self) { fit in Text(fit.name).tag(fit) }
-                    }
-                    Toggle("锁定横屏", systemImage: "rectangle.landscape.rotate", isOn: $lockLandscape)
-                    Toggle("自动切白边", systemImage: "crop", isOn: $model.cropMargins)
-                    Toggle("夜间", systemImage: "moon", isOn: $model.night)
-                    Toggle("隐藏状态栏", systemImage: "rectangle.topthird.inset.filled", isOn: $hidesStatusBar)
-                } label: {
-                    Image(systemName: "textformat.size").frame(width: 44, height: 44)
-                }
-                .accessibilityLabel(Text("版式和夜间"))
-            }
-            .font(.caption)
-            .padding(.leading, 20)
-            .padding(.trailing, 6)
-            .background(.bar)
+    private var paper: YYPaper {
+        if isReflow, let reflow {
+            return reflow.paperTokens
         }
-        .labelStyle(.iconOnly)
+        if pdf.night, !appearance.paper.isDark, !appearance.paper.isEink {
+            return YYPaper.dark
+        }
+        return appearance.paper
+    }
+
+    private var paperAccent: Color {
+        ReaderMediaPalette.accent(for: paper, tint: .standard)
+    }
+
+    private var activeToast: Library.Toast? {
+        if isReflow, let t = reflow?.toast { return t }
+        return pdf.toast
+    }
+
+    private var chromeBusy: Bool {
+        progressJumpShown || tocShown || searchShown || layoutShown || listenShown || moreShown
+            || companionShown || infoShown || immersiveShown || timerDirectShown
+            || toolbarSettingsShown || translateSettingsShown || castShown || theatreShown
+            || chapterExportShown || hitsShown || spacingOriginal != nil || pendingSpacingOriginal != nil
+            || (reflow?.settingsShown == true) || (reflow?.rulesShown == true)
+            || (reflow?.colorRulesShown == true) || (reflow?.quickColorSelection != nil)
+            || (reflow?.openImage != nil) || (reflow?.lookup != nil)
+    }
+
+    private static var barMotion: Animation {
+        YYMotion.reduce ? .easeOut(duration: 0.14) : .spring(duration: YYDuration.standard, bounce: 0)
+    }
+    private static var tuckMotion: Animation {
+        YYMotion.reduce ? .easeOut(duration: 0.16) : .spring(duration: YYDuration.layout, bounce: 0.06)
+    }
+    private static func slide(_ edge: Edge) -> AnyTransition { YYMotion.slideTransition(edge: edge) }
+
+    private struct AutoHideKey: Equatable {
+        let shown: Bool
+        let busy: Bool
+        let immersive: Bool
+        let activity: Int
+    }
+
+    var body: some View {
+        applyReflowSheets(
+            to: applySecondarySheets(
+                to: applyPrimarySheets(
+                    to: applyObservers(
+                        to: applyOverlays(to: stageContent)
+                    )
+                )
+            )
+        )
+    }
+
+    private var stageContent: some View {
+        ZStack {
+            if isReflow, let reflow {
+                PhoneReflowStage(model: reflow) {
+                    companionShown = true
+                }
+                .transition(.opacity)
+            } else {
+                PdfPhonePages(
+                    model: pdf,
+                    deskColor: paper.bg,
+                    lockLandscape: $lockLandscape,
+                    clear: clearSelectionToken,
+                    selected: { selection = $0 },
+                    tappedMark: { tappedMark = $0 }
+                ) {
+                    withAnimation(Self.barMotion) {
+                        chromeShown.toggle()
+                        if chromeShown { chromeActivity &+= 1 }
+                    }
+                }
+                .ignoresSafeArea(edges: hidesStatusBar ? .vertical : .bottom)
+                .transition(.opacity)
+            }
+        }
+        .animation(YYMotion.standard, value: isReflow)
+        .background(paper.bg.ignoresSafeArea())
+        .foregroundStyle(paper.ink)
         .buttonStyle(.plain)
     }
 
-    private var pageText: String {
-        if let r = model.reading { return String(localized: "第 \(model.label(of: r.page)) 页 · \(r.sentence + 1)/\(r.count) 句") }
-        return String(localized: "第 \(model.label(of: model.page)) / \(model.pageCount) 页")
+    private func applyOverlays<V: View>(to content: V) -> some View {
+        content
+            .overlay {
+                if eyeCare, !paper.isEink {
+                    Color(hex: "#F5A63B")
+                        .opacity(paper.isDark ? 0.08 : 0.12)
+                        .ignoresSafeArea()
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                }
+            }
+            .animation(YYMotion.standard, value: eyeCare)
+            .overlay { chromeOverlay }
+            .overlay { progressJumpOverlay }
+            .overlay { spacingOverlay }
+            .overlay(alignment: .bottom) {
+                if !isReflow, let selection {
+                    selectionBar(selection)
+                        .padding(.bottom, chromeShown ? 76 : 24)
+                }
+            }
+            .animation(YYMotion.standard, value: selection != nil)
+            .overlay(alignment: .top) { toastAndElsewhereOverlay }
+            .yyToastMotion(value: activeToast?.id)
+            .confirmationDialog(
+                tappedMark.map { "「\($0.text.prefix(24))」" } ?? "",
+                isPresented: Binding(get: { tappedMark != nil }, set: { if !$0 { tappedMark = nil } }),
+                titleVisibility: .visible
+            ) {
+                if let mark = tappedMark {
+                    Button(mark.note == nil ? String(localized: "写想法") : String(localized: "编辑想法")) { pdf.writing = mark }
+                    ForEach(MarkStyle.colours + MarkStyle.lines, id: \.self) { style in
+                        if style != mark.style { Button("换成\(style.name)") { pdf.setStyle(style, of: mark) } }
+                    }
+                    Button("问书伴") {
+                        companionShown = true
+                        session.ensureReflowForCompanion(quote: mark.text)
+                    }
+                    Button("复制") { pdf.copy(mark.text) }
+                    Button("删除划线", role: .destructive) { pdf.deleteMark(mark) }
+                }
+            }
+            .statusBarHidden(chromeShown ? false : (immersive || hidesStatusBar))
+            .persistentSystemOverlays((chromeShown || !immersive) ? .automatic : .hidden)
+            .preferredColorScheme(paper.isDark ? .dark : .light)
     }
 
-    /// What can be done with the selected words.
+    private var toastAndElsewhereOverlay: some View {
+        VStack(spacing: 8) {
+            if let toast = activeToast {
+                UndoToast(
+                    toast: toast,
+                    undo: {
+                        if isReflow, reflow?.toast != nil { reflow?.undoToast() } else { pdf.undoToast() }
+                    },
+                    dismiss: {
+                        if isReflow, reflow?.toast != nil { reflow?.toast = nil } else { pdf.toast = nil }
+                    }
+                )
+                .transition(UndoToast.transition)
+                .id(toast.id)
+            }
+            if !isReflow, let e = pdf.elsewhere {
+                ElsewhereCard(elsewhere: e, tint: .standard, stay: { pdf.elsewhere = nil }, jump: { pdf.jumpElsewhere() })
+                    .transition(Self.slide(.top))
+            } else if isReflow, let reflow, let e = reflow.elsewhere {
+                ElsewhereCard(elsewhere: e, tint: .standard, stay: { reflow.elsewhere = nil }, jump: { reflow.jumpElsewhere() })
+                    .transition(Self.slide(.top))
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, chromeShown || (isReflow && searchShown) ? 56 : 8)
+        .animation(Self.barMotion, value: chromeShown)
+    }
+
+    private func applyObservers<V: View>(to content: V) -> some View {
+        content
+            .onAppear {
+                if !pdf.hasSavedNightPreference, pdf.night != appearance.paper.isDark {
+                    pdf.night = appearance.paper.isDark
+                }
+                applyBrightness()
+            }
+            .onDisappear { restoreSystemBrightness() }
+            .onChange(of: brightnessFollow) { _, _ in applyBrightness() }
+            .onChange(of: readerBrightness) { _, _ in applyBrightness() }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { applyBrightness() } else { restoreSystemBrightness() }
+            }
+            .onChange(of: appearance.paper.isDark) { _, isDark in
+                if pdf.night != isDark { pdf.night = isDark }
+            }
+            .onChange(of: reflow?.chromeShown) { _, shown in
+                if let shown, isReflow, shown != chromeShown {
+                    withAnimation(Self.barMotion) {
+                        chromeShown = shown
+                        if shown { chromeActivity &+= 1 }
+                    }
+                }
+            }
+            .onChange(of: chromeShown) { _, shown in
+                if isReflow, let reflow, reflow.chromeShown != shown {
+                    reflow.chromeShown = shown
+                }
+                if shown { reflow?.dismissCards() }
+            }
+            .onChange(of: reflow?.panel) { _, p in
+                if p == .companion {
+                    reflow?.panel = nil
+                    companionShown = true
+                }
+            }
+            .onChange(of: reflow?.tocShown) { _, shown in
+                if let shown, shown {
+                    tocInitialTab = reflow?.tocInitialTab ?? 0
+                    reflow?.tocShown = false
+                    tocShown = true
+                }
+            }
+            .onChange(of: session.mode) { _, nextMode in
+                selection = nil
+                tappedMark = nil
+                progressJumpShown = false
+                moreShown = false
+                if nextMode == .reflow, let reflow {
+                    reflow.chromeShown = chromeShown
+                }
+            }
+            .onChange(of: pdf.page) { _, _ in
+                if !isReflow, companionShown { session.syncReflowAnchorToCurrentPdfPage() }
+            }
+            .task(id: AutoHideKey(shown: chromeShown, busy: chromeBusy, immersive: immersive, activity: chromeActivity)) {
+                guard chromeShown, !chromeBusy else { return }
+                try? await Task.sleep(for: .seconds(immersive ? 4 : 5))
+                if !Task.isCancelled, chromeShown, !chromeBusy {
+                    withAnimation(Self.barMotion) { chromeShown = false }
+                }
+            }
+    }
+
+    private func applyPrimarySheets<V: View>(to content: V) -> some View {
+        content
+            .sheet(item: Binding(get: { pdf.writing }, set: { pdf.writing = $0 })) { mark in
+                PhoneThoughtSheet(mark: mark, onCopy: { pdf.copy($0) }, onStyleChange: { pdf.setStyle($0, of: mark) }) { text in
+                    pdf.setNote(text, of: mark)
+                    pdf.writing = nil
+                } cancel: {
+                    pdf.writing = nil
+                }
+            }
+            .sheet(item: $editingUnifiedMark) { entry in
+                PhoneThoughtSheet(
+                    mark: entry.mark,
+                    onCopy: { _ in session.copy(entry) },
+                    onStyleChange: { session.setStyle($0, for: entry) }
+                ) { text in
+                    session.setNote(text, for: entry)
+                    editingUnifiedMark = nil
+                } cancel: {
+                    editingUnifiedMark = nil
+                }
+            }
+            .sheet(isPresented: $tocShown) {
+                if isReflow, let reflow {
+                    TocList(model: reflow, initialTab: tocInitialTab)
+                        .presentationDetents([.large])
+                } else {
+                    PhonePdfToc(
+                        session: session,
+                        initialTab: tocInitialTab == 2 ? 1 : 0,
+                        onEditThought: { entry in
+                            tocShown = false
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                                editingUnifiedMark = entry
+                            }
+                        }
+                    ) { tocShown = false }
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+                }
+            }
+            .sheet(isPresented: Binding(get: { !isReflow && searchShown }, set: { if !$0 { searchShown = false } })) {
+                PhonePdfSearch(model: pdf) { searchShown = false }
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+            }
+            .sheet(isPresented: $layoutShown, onDismiss: {
+                if let original = pendingSpacingOriginal {
+                    pendingSpacingOriginal = nil
+                    withAnimation(Self.barMotion) { spacingOriginal = original }
+                } else if reflow?.rulesFromSettings == true {
+                    reflow?.rulesShown = true
+                }
+            }) {
+                PhonePdfTypesetSheet(
+                    session: session,
+                    appearance: appearance,
+                    lockLandscape: $lockLandscape,
+                    openSpacing: { reflow in
+                        pendingSpacingOriginal = reflow.settings
+                        layoutShown = false
+                    }
+                )
+            }
+            .sheet(isPresented: $listenShown) { listenSheetBody }
+            .sheet(isPresented: $moreShown, onDismiss: {
+                if let action = pendingMoreAction {
+                    pendingMoreAction = nil
+                    action()
+                }
+            }) { moreSheetBody }
+    }
+
+    private func applySecondarySheets<V: View>(to content: V) -> some View {
+        content
+            .sheet(isPresented: $companionShown) {
+                companionSheet
+                    .presentationDetents([.medium, .large])
+                    .presentationBackgroundInteraction(.enabled(upThrough: .medium))
+            }
+            .sheet(isPresented: $infoShown) {
+                if let book = session.library.books.first(where: { $0.id == session.bookID }) {
+                    NavigationStack {
+                        PhoneBookInfo(library: session.library, book: book)
+                    }
+                }
+            }
+            .sheet(isPresented: $immersiveShown) {
+                PhoneImmersiveSheet(model: reflow)
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+            }
+            .sheet(isPresented: $timerDirectShown) {
+                ScrollView {
+                    ReaderTimerView(
+                        player: session.activePlayer,
+                        unit: isReflow ? String(localized: "章") : String(localized: "页"),
+                        chapterMinutesLeft: isReflow ? (reflow?.chapterMinutesLeft ?? 1) : pdf.minutesLeftOnPage,
+                        initialTab: ReaderTimerSummary.defaultTabForDirectOpen(player: session.activePlayer)
+                    )
+                    .padding(.horizontal, 16)
+                    .padding(.top, 20)
+                    .padding(.bottom, 18)
+                }
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+                .presentationBackground(YYColor.card)
+            }
+            .sheet(isPresented: $toolbarSettingsShown) {
+                PhoneReaderToolbarSheet(previewPaper: paper)
+            }
+            .sheet(isPresented: $translateSettingsShown) {
+                NavigationStack {
+                    PhoneTranslateSettings(core: session.library.core)
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("完成") { translateSettingsShown = false }
+                            }
+                        }
+                }
+                .preferredColorScheme(nil)
+            }
+            .sheet(isPresented: Binding(get: { reflow?.askingFinished == true }, set: { if !$0 { reflow?.askingFinished = false } })) {
+                FinishedSheet(library: session.library, bookID: session.bookID) {
+                    reflow?.askingFinished = false
+                }
+                .presentationDetents([.height(380)])
+                .presentationBackground(YYColor.bg)
+            }
+            .sheet(item: Binding(
+                get: { exportedNotesURL.map(ExportedFileItem.init) },
+                set: { if $0 == nil { exportedNotesURL = nil } }
+            )) { item in
+                ActivitySheet(items: [item.url])
+            }
+    }
+
+    private func applyReflowSheets<V: View>(to content: V) -> some View {
+        content
+            .sheet(isPresented: $castShown) {
+                if let reflow {
+                    let sec = reflow.player?.spot?.section ?? reflow.section ?? 0
+                    let lang = reflow.player?.language ?? reflow.detail?.summary.language ?? "zh-Hans"
+                    CastStudioSheet(
+                        core: reflow.core,
+                        dataDir: session.library.dataDir,
+                        bookID: reflow.bookID,
+                        bookTitle: pdf.title,
+                        section: sec,
+                        chapterTitle: reflow.chapterTitle ?? "",
+                        language: lang,
+                        player: reflow.player,
+                        onClose: { castShown = false }
+                    )
+                }
+            }
+            .sheet(isPresented: $theatreShown) {
+                if let reflow {
+                    let sec = reflow.player?.spot?.section
+                        ?? reflow.section
+                        ?? (try? reflow.core.progress(bookId: reflow.bookID))?.position.section
+                        ?? 0
+                    let lang = reflow.player?.language ?? reflow.detail?.summary.language ?? "zh-Hans"
+                    TheatreRootSheet(
+                        core: reflow.core,
+                        dataDir: session.library.dataDir,
+                        bookID: reflow.bookID,
+                        bookTitle: pdf.title,
+                        coverURL: session.library.books.first(where: { $0.id == session.bookID })?.coverPath.map { URL(filePath: $0) },
+                        sections: reflow.detail?.sections ?? [],
+                        toc: reflow.detail?.toc ?? [],
+                        currentSection: sec,
+                        language: lang,
+                        player: reflow.player,
+                        onJumpToProse: { s, sent in reflow.jumpToSectionSentence(section: s, sentence: sent) },
+                        onClose: { theatreShown = false }
+                    )
+                }
+            }
+            .sheet(isPresented: $chapterExportShown) {
+                if let reflow,
+                   let player = reflow.player,
+                   let section = player.spot?.section ?? reflow.section,
+                   let voice = player.currentVoice(for: player.language)
+                {
+                    ChapterAudioExportSheet(
+                        core: reflow.core,
+                        bookID: reflow.bookID,
+                        section: section,
+                        bookTitle: pdf.title,
+                        chapterTitle: reflow.chapterTitle ?? "",
+                        language: player.language,
+                        voice: voice,
+                        onClose: { chapterExportShown = false }
+                    )
+                    .paperWindow()
+                }
+            }
+            .sheet(isPresented: $hitsShown) { hitsSheetBody }
+            .sheet(isPresented: Binding(get: { reflow?.rulesShown == true }, set: { if !$0 { reflow?.rulesShown = false } }), onDismiss: {
+                reflow?.rulesFromSettings = false
+                if reopenTypeset {
+                    reopenTypeset = false
+                    layoutShown = true
+                }
+            }) {
+                if let reflow {
+                    ReplaceRulesView(
+                        core: reflow.core,
+                        bookID: reflow.bookID,
+                        bookTitle: pdf.title,
+                        back: reflow.rulesFromSettings ? {
+                            reopenTypeset = true
+                            reflow.rulesShown = false
+                        } : nil,
+                        done: { reflow.rulesShown = false }
+                    )
+                    .presentationDetents([.large])
+                }
+            }
+            .sheet(item: Binding(get: { reflow?.quickColorSelection }, set: { reflow?.quickColorSelection = $0 }), onDismiss: {
+                if reflow?.pendingColorRuleDraft != nil { reflow?.colorRulesShown = true }
+            }) { picked in
+                if let reflow {
+                    SelectionColorRuleSheet(
+                        core: reflow.core,
+                        bookID: reflow.bookID,
+                        bookTitle: pdf.title,
+                        rawText: picked.text,
+                        onApplied: { toast in reflow.show(toast) },
+                        onOpenFullEditor: { draft in
+                            reflow.pendingColorRuleDraft = draft
+                            reflow.quickColorSelection = nil
+                        },
+                        done: { reflow.quickColorSelection = nil }
+                    )
+                }
+            }
+            .sheet(isPresented: Binding(get: { reflow?.colorRulesShown == true }, set: { if !$0 { reflow?.colorRulesShown = false } }), onDismiss: {
+                reflow?.pendingColorRuleDraft = nil
+            }) {
+                if let reflow {
+                    ColorRulesView(
+                        core: reflow.core,
+                        bookID: reflow.bookID,
+                        bookTitle: pdf.title,
+                        initialDraft: reflow.pendingColorRuleDraft,
+                        done: { reflow.colorRulesShown = false }
+                    )
+                    .presentationDetents([.large])
+                }
+            }
+            .bookFailure(Binding(get: { pdf.failure }, set: { pdf.failure = $0 }), opened: pdf.opened)
+            .yyPlayerFailureNotice(session.activePlayer)
+    }
+
+    private var listenSheetBody: some View {
+        ScrollView {
+            if isReflow, let reflow {
+                ListenCard(
+                    model: reflow,
+                    openShadowing: {
+                        listenShown = false
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                            reflow.openBookShadowingStream()
+                        }
+                    },
+                    openCast: {
+                        listenShown = false
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { castShown = true }
+                    },
+                    openTheatre: {
+                        listenShown = false
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { theatreShown = true }
+                    },
+                    openChapterExport: {
+                        listenShown = false
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { chapterExportShown = true }
+                    }
+                )
+            } else {
+                ListenCard(
+                    player: pdf.player,
+                    rate: Binding(get: { pdf.rate }, set: { pdf.rate = $0 }),
+                    minutesLeft: pdf.minutesLeftOnPage,
+                    unit: String(localized: "页"),
+                    onTogglePlay: { pdf.togglePlay() }
+                )
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .presentationBackground(YYColor.card)
+    }
+
+    @ViewBuilder
+    private var moreSheetBody: some View {
+        if isReflow, let reflow {
+            PhoneReaderMoreSheet(
+                model: reflow,
+                openNotes: {
+                    pendingMoreAction = {
+                        tocInitialTab = 2
+                        tocShown = true
+                    }
+                },
+                openInfo: { pendingMoreAction = { infoShown = true } },
+                openImmersiveSettings: { pendingMoreAction = { immersiveShown = true } },
+                openCompanion: {
+                    pendingMoreAction = {
+                        chromeShown = false
+                        companionShown = true
+                    }
+                },
+                openRules: {
+                    pendingMoreAction = {
+                        reflow.rulesFromSettings = false
+                        reflow.rulesShown = true
+                    }
+                },
+                openColorRules: { pendingMoreAction = { reflow.colorRulesShown = true } },
+                openTxtLayout: {},
+                exportMarkdown: { pendingMoreAction = { exportUnifiedNotes() } },
+                openSearch: { pendingMoreAction = { startSearch() } },
+                openToolbarSettings: { pendingMoreAction = { toolbarSettingsShown = true } },
+                openTranslateSettings: { pendingMoreAction = { translateSettingsShown = true } },
+                dismiss: { moreShown = false }
+            )
+        } else {
+            PhonePdfMoreSheet(
+                session: session,
+                appearance: appearance,
+                immersive: $immersive,
+                lockLandscape: $lockLandscape,
+                hidesStatusBar: $hidesStatusBar,
+                openNotes: {
+                    pendingMoreAction = {
+                        tocInitialTab = 2
+                        tocShown = true
+                    }
+                },
+                openCompanion: {
+                    pendingMoreAction = {
+                        chromeShown = false
+                        companionShown = true
+                    }
+                },
+                openTimer: { pendingMoreAction = { timerDirectShown = true } },
+                openInfo: { pendingMoreAction = { infoShown = true } },
+                exportMarkdown: { pendingMoreAction = { exportUnifiedNotes() } },
+                dismiss: { moreShown = false }
+            )
+        }
+    }
+
+    @ViewBuilder
+    private var hitsSheetBody: some View {
+        if let reflow {
+            NavigationStack {
+                List(Array(reflow.hits.enumerated()), id: \.offset) { idx, hit in
+                    Button {
+                        reflow.show(hit: idx)
+                        hitsShown = false
+                    } label: {
+                        let text = hit.before + hit.matched + hit.after
+                        Text(text)
+                            .font(.yy(size: 13.5))
+                            .foregroundStyle(YYColor.t1)
+                            .lineLimit(2)
+                    }
+                }
+                .navigationTitle(String(localized: "全部结果"))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("关闭") { hitsShown = false }
+                    }
+                }
+            }
+            .presentationDetents([.medium, .large])
+        }
+    }
+
+    // MARK: Floating Chrome Overlay
+
+    private var chromeOverlay: some View {
+        VStack(spacing: 0) {
+            if isReflow && searchShown {
+                reflowSearchField
+                    .padding(.horizontal, 12)
+                    .transition(Self.slide(.top))
+            } else if chromeShown || progressJumpShown {
+                topBar
+                    .padding(.horizontal, 12)
+                    .transition(Self.slide(.top))
+            }
+
+            if ReaderTimerSummary.isAnyActive(player: session.activePlayer), chromeShown, !(isReflow && searchShown) {
+                ReaderTimerStatusPill(
+                    player: session.activePlayer,
+                    unit: isReflow ? String(localized: "章") : String(localized: "页"),
+                    paper: paper,
+                    tint: .standard
+                ) {
+                    chromeActivity &+= 1
+                    timerDirectShown = true
+                }
+                .padding(.top, 6)
+                .transition(.opacity)
+            }
+
+            Spacer(minLength: 0)
+
+            if spacingOriginal == nil {
+                if isReflow && searchShown {
+                    reflowSearchCapsule
+                        .padding(.horizontal, 12)
+                        .frame(maxWidth: 560)
+                        .transition(Self.slide(.bottom))
+                } else if chromeShown || (isReflow && reflow?.listenOnly == true) {
+                    bottomCapsule
+                        .matchedGeometryEffect(id: "pdfListenDock", in: listenTuck)
+                        .padding(.horizontal, 12)
+                        .frame(maxWidth: 560)
+                        .transition(.opacity)
+                } else if playerTucked || session.activeIsPlaying {
+                    HStack {
+                        if playerTuckOnRight { Spacer(minLength: 0) }
+                        PhoneMiniListenOrb(
+                            paper: paper,
+                            progress: activeProgress,
+                            onExpand: {
+                                chromeActivity &+= 1
+                                withAnimation(Self.tuckMotion) {
+                                    playerTucked = false
+                                    chromeShown = true
+                                }
+                            }
+                        )
+                        .matchedGeometryEffect(id: "pdfListenDock", in: listenTuck)
+                        if !playerTuckOnRight { Spacer(minLength: 0) }
+                    }
+                    .padding(.horizontal, 12)
+                    .transition(.opacity)
+                } else if !immersive && !hidesFooter {
+                    quietFooter
+                        .padding(.horizontal, 18)
+                        .transition(.opacity)
+                }
+            }
+        }
+        .padding(.bottom, 4)
+        .opacity(spacingFocused ? 0 : 1)
+        .allowsHitTesting(!spacingFocused)
+        .animation(Self.barMotion, value: chromeShown)
+        .animation(Self.barMotion, value: searchShown)
+        .animation(Self.barMotion, value: progressJumpShown)
+        .animation(Self.tuckMotion, value: playerTucked)
+    }
+
+    private var topBar: some View {
+        let pct = activePercent
+        return HStack(spacing: 8) {
+            Button { dismiss() } label: {
+                Image(systemName: "chevron.left")
+                    .font(.yy(size: 15, weight: .semibold))
+                    .frame(width: 40, height: 40)
+                    .glass(paper, in: Circle())
+                    .contentShape(Circle().inset(by: -2))
+            }
+            .buttonStyle(YYPressStyle(scale: 0.92))
+            .accessibilityLabel("返回书架")
+
+            Button {
+                chromeActivity &+= 1
+                progressJumpEditing = false
+                withAnimation(Self.barMotion) {
+                    progressJumpShown.toggle()
+                }
+            } label: {
+                VStack(spacing: 1) {
+                    Text(pdf.title)
+                        .font(.yy(size: 13, weight: .semibold))
+                        .lineLimit(1)
+                    HStack(spacing: 4) {
+                        Text(whereLine)
+                            .foregroundStyle(paper.ink2)
+                            .lineLimit(1)
+                        Text("·").foregroundStyle(paper.ink2.opacity(0.6))
+                        Text("\(pct)%")
+                            .foregroundStyle(paperAccent)
+                            .fontWeight(.semibold)
+                            .contentTransition(.numericText(value: Double(pct)))
+                        Image(systemName: "chevron.down")
+                            .font(.yy(size: 8.5, weight: .semibold))
+                            .foregroundStyle(paper.ink2.opacity(0.65))
+                            .rotationEffect(.degrees(progressJumpShown ? 180 : 0))
+                    }
+                    .font(.yy(size: 11))
+                    .monospacedDigit()
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 4)
+                .frame(maxWidth: .infinity)
+                .frame(minHeight: 40)
+                .glass(paper, in: Capsule())
+            }
+            .buttonStyle(YYPressStyle(scale: 0.97))
+            .accessibilityLabel(String(localized: "调节进度或跳页"))
+
+            HStack(spacing: 0) {
+                Button { startSearch() } label: {
+                    readerIcon("magnifyingglass")
+                        .foregroundStyle(paper.ink)
+                }
+                .buttonStyle(YYPressStyle(scale: 0.92))
+                .accessibilityLabel("书内搜索")
+
+                if isReflow, let reflow {
+                    let marked = reflow.bookmarkHere != nil
+                    Button {
+                        chromeActivity &+= 1
+                        reflow.toggleBookmark()
+                    } label: {
+                        readerIcon(marked ? "bookmark.fill" : "bookmark")
+                            .foregroundStyle(marked ? paperAccent : paper.ink)
+                            .contentTransition(.symbolEffect(.replace))
+                            .animation(YYMotion.quick, value: marked)
+                    }
+                    .buttonStyle(YYPressStyle(scale: 0.92))
+                    .accessibilityLabel(marked ? String(localized: "取消书签") : String(localized: "加书签"))
+                }
+
+                Button { moreShown = true } label: {
+                    readerIcon("ellipsis")
+                        .background(paper.ink.opacity(0.09), in: .circle)
+                }
+                .buttonStyle(YYPressStyle(scale: 0.92))
+                .accessibilityLabel("更多")
+                .accessibilityIdentifier("yy.reader.more")
+            }
+            .padding(.horizontal, 3)
+            .frame(height: 40)
+            .glass(paper, in: Capsule())
+        }
+        .padding(.top, 4)
+    }
+
+    private var bottomCapsule: some View {
+        let reading = session.activePlayer?.spot != nil
+        let title: String
+        let note: String
+        if isReflow, let reflow {
+            let n = reflow.sentenceCount
+            title = (reading && n > 0)
+                ? String(localized: "第 \(min(reflow.sentence + 1, n)) / \(n) 句")
+                : (reflow.chapterTitle ?? pdf.title)
+            note = reflow.capsuleNote
+        } else {
+            title = if let r = pdf.reading {
+                String(localized: "第 \(pdf.label(of: r.page)) 页 · \(r.sentence + 1)/\(r.count) 句")
+            } else {
+                String(localized: "第 \(pdf.label(of: pdf.page)) / \(max(1, pdf.pageCount)) 页")
+            }
+            let rateText = pdf.rate.formatted(.number.precision(.fractionLength(1)))
+            note = reading
+                ? String(localized: "这一页还剩 \(pdf.minutesLeftOnPage) 分钟 · \(rateText)×")
+                : String(localized: "点播放从这一页读起")
+        }
+
+        return PhoneReaderCapsule(
+            paper: paper,
+            title: title,
+            note: note,
+            noteAccent: false,
+            centerHint: String(localized: "听书：声音、速度、睡眠定时"),
+            playing: session.activeIsPlaying,
+            progress: activeProgress,
+            playEnabled: session.activePlayer != nil,
+            sentenceStep: reading,
+            onToc: {
+                tocInitialTab = 0
+                tocShown = true
+            },
+            onCenter: { listenShown = true },
+            onPrevious: {
+                chromeActivity &+= 1
+                step(forward: false)
+            },
+            onPlay: {
+                chromeActivity &+= 1
+                session.togglePlay()
+            },
+            onNext: {
+                chromeActivity &+= 1
+                step(forward: true)
+            },
+            onTypeset: { layoutShown = true },
+            onCollapse: { toRight in
+                withAnimation(Self.tuckMotion) {
+                    playerTuckOnRight = toRight
+                    playerTucked = true
+                    chromeShown = false
+                }
+            }
+        )
+    }
+
+    private var quietFooter: some View {
+        let leftText = isReflow ? (reflow?.chapterTitle ?? pdf.title) : (pdf.chapter?.title ?? pdf.title)
+        let rightText = isReflow
+            ? (reflow?.footerProgressText(mode: ReaderFooterMode.of(footerModeRaw)) ?? "")
+            : String(localized: "第 \(pdf.label(of: pdf.page)) / \(max(1, pdf.pageCount)) 页 · \(activePercent)%")
+        return HStack(spacing: 12) {
+            Text(leftText)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 8)
+            Text(rightText)
+                .monospacedDigit()
+                .lineLimit(1)
+        }
+        .font(.yy(size: 11))
+        .foregroundStyle(paper.ink2.opacity(0.8))
+        .padding(.bottom, 4)
+        .allowsHitTesting(false)
+    }
+
+    // MARK: Progress Jump & Spacing Overlays
+
+    @ViewBuilder
+    private var progressJumpOverlay: some View {
+        if progressJumpShown {
+            ZStack(alignment: .top) {
+                Color.black.opacity(0.001)
+                    .ignoresSafeArea()
+                    .contentShape(.rect)
+                    .onTapGesture {
+                        withAnimation(YYMotion.quick) {
+                            progressJumpShown = false
+                            progressJumpEditing = false
+                        }
+                    }
+                Group {
+                    if isReflow, let reflow {
+                        ProgressJumpCard(
+                            model: reflow,
+                            paper: paper,
+                            tint: .standard,
+                            initialEditing: progressJumpEditing
+                        ) {
+                            withAnimation(YYMotion.quick) {
+                                progressJumpShown = false
+                                progressJumpEditing = false
+                            }
+                        }
+                    } else {
+                        PdfProgressJumpCard(
+                            model: pdf,
+                            paper: paper,
+                            tint: .standard,
+                            initialEditing: progressJumpEditing
+                        ) {
+                            withAnimation(YYMotion.quick) {
+                                progressJumpShown = false
+                                progressJumpEditing = false
+                            }
+                        }
+                    }
+                }
+                .frame(maxWidth: 360)
+                .transition(YYMotion.popoverTransition(anchor: .top))
+                .padding(.horizontal, 16)
+                .padding(.top, 56)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var spacingOverlay: some View {
+        if let original = spacingOriginal, let reflow {
+            PhoneSpacingCard(
+                model: reflow,
+                original: original,
+                focused: $spacingFocused,
+                done: {
+                    withAnimation(Self.barMotion) {
+                        spacingFocused = false
+                        spacingOriginal = nil
+                    }
+                },
+                back: {
+                    withAnimation(Self.barMotion) {
+                        spacingFocused = false
+                        spacingOriginal = nil
+                    }
+                    layoutShown = true
+                }
+            )
+        }
+    }
+
+    // MARK: Reflow Inline Search Bars
+
+    private var reflowSearchField: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").font(.yy(size: 14, weight: .medium)).foregroundStyle(paper.ink2)
+                TextField(
+                    "",
+                    text: Binding(
+                        get: { reflow?.query ?? "" },
+                        set: { reflow?.query = $0; reflow?.search() }
+                    ),
+                    prompt: Text("搜这本书").foregroundStyle(paper.ink2)
+                )
+                .font(.yy(size: 15))
+                .focused($searchTyping)
+                .submitLabel(.search)
+                if !(reflow?.query ?? "").isEmpty {
+                    Button { reflow?.query = ""; reflow?.search() } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(paper.ink2)
+                            .frame(width: 36, height: 36)
+                    }
+                    .buttonStyle(YYPressStyle(scale: 0.92))
+                    .accessibilityLabel("清空")
+                }
+            }
+            .padding(.leading, 12)
+            .padding(.trailing, (reflow?.query ?? "").isEmpty ? 12 : 4)
+            .frame(height: 40)
+            .glass(paper, in: Capsule())
+
+            Button {
+                searchShown = false
+                reflow?.endSearch()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.yy(size: 14, weight: .semibold))
+                    .frame(width: 40, height: 40)
+                    .glass(paper, in: Circle())
+            }
+            .buttonStyle(YYPressStyle(scale: 0.92))
+            .accessibilityLabel("结束搜索")
+        }
+        .padding(.top, 4)
+    }
+
+    @ViewBuilder
+    private var reflowSearchCapsule: some View {
+        if let reflow {
+            let q = reflow.query.trimmingCharacters(in: .whitespaces)
+            HStack(spacing: 2) {
+                Button { searchTyping = false; hitsShown = true } label: {
+                    Image(systemName: "list.bullet.rectangle")
+                        .font(.yy(size: 14, weight: .semibold))
+                        .frame(minWidth: 38, minHeight: 44)
+                }
+                .buttonStyle(YYPressStyle(scale: 0.92))
+                .disabled(reflow.hits.isEmpty && q.isEmpty)
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Group {
+                        if q.isEmpty {
+                            Text("输入要找的字")
+                        } else if reflow.hits.isEmpty {
+                            Text("未找到「\(q)」")
+                        } else if reflow.hitsCapped {
+                            Text("第 \((reflow.hitIndex ?? 0) + 1) / \(reflow.hits.count)+ 处")
+                        } else {
+                            Text("第 \((reflow.hitIndex ?? 0) + 1) / \(reflow.hits.count) 处")
+                        }
+                    }
+                    .font(.yy(size: 12, weight: .semibold))
+                    Text(q.isEmpty ? String(localized: "输完直接跳到第一处") : String(localized: "点击箭头切换匹配项"))
+                        .font(.yy(size: 10.5))
+                        .foregroundStyle(paper.ink2)
+                }
+                .monospacedDigit()
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                Button { reflow.nextHit(forward: false) } label: {
+                    Image(systemName: "chevron.left").font(.yy(size: 14, weight: .semibold)).frame(minWidth: 38, minHeight: 44)
+                }
+                .buttonStyle(YYPressStyle(scale: 0.92))
+                .disabled(reflow.hits.isEmpty)
+
+                Button { reflow.nextHit(forward: true) } label: {
+                    Image(systemName: "chevron.right").font(.yy(size: 14, weight: .semibold)).frame(minWidth: 38, minHeight: 44)
+                }
+                .buttonStyle(YYPressStyle(scale: 0.92))
+                .disabled(reflow.hits.isEmpty)
+            }
+            .padding(.horizontal, 8)
+            .glass(paper, in: Capsule())
+        }
+    }
+
+    // MARK: Companion Sheet
+
+    @ViewBuilder
+    private var companionSheet: some View {
+        if let reflow {
+            PhoneCompanion(model: reflow)
+        } else {
+            VStack(spacing: 14) {
+                HStack {
+                    Label(String(localized: "书伴"), systemImage: "sparkle")
+                        .font(YYUI.font(15, .bold))
+                        .foregroundStyle(YYColor.t1)
+                    Spacer()
+                    Button { companionShown = false } label: {
+                        Image(systemName: "xmark")
+                            .font(YYUI.font(11, .semibold))
+                            .foregroundStyle(YYColor.t1)
+                            .frame(width: 28, height: 28)
+                            .background(YYColor.inset, in: .circle)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 18)
+
+                Spacer()
+
+                if session.preparingCompanion {
+                    ProgressView()
+                    Text("正在提取 PDF 文本供书伴阅读…")
+                        .font(YYUI.font(13))
+                        .foregroundStyle(YYColor.t2)
+                } else {
+                    Image(systemName: "doc.viewfinder")
+                        .font(.system(size: 28))
+                        .foregroundStyle(YYColor.t3)
+                    Text(session.companionError ?? String(localized: "暂无法读取此 PDF 文本"))
+                        .font(YYUI.font(13))
+                        .foregroundStyle(YYColor.t2)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 28)
+                    if !session.scannedOnly {
+                        Button(String(localized: "重试")) {
+                            session.ensureReflowForCompanion()
+                        }
+                        .buttonStyle(YYButtonStyle(kind: .ghost, size: .small))
+                    }
+                }
+
+                Spacer()
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(YYColor.bg)
+            .onAppear { session.ensureReflowForCompanion() }
+        }
+    }
+
+    // MARK: Original PDF Selection Bar
+
     private func selectionBar(_ selection: PDFSelection) -> some View {
         HStack(spacing: 0) {
-            barButton(String(localized: "划线"), "highlighter") { model.mark(selection) }
-            barButton(String(localized: "写想法"), "pencil") { model.writeNote(on: selection) }
-            barButton(String(localized: "从此处朗读"), "speaker.wave.2") {
-                if let at = model.sentence(at: selection) { model.read(from: at.page, sentence: at.sentence) }
+            barButton(String(localized: "划线"), "highlighter") { pdf.mark(selection) }
+            barButton(String(localized: "写想法"), "pencil") { pdf.writeNote(on: selection) }
+            barButton(String(localized: "问书伴"), "sparkle") {
+                if let span = pdf.span(of: selection) {
+                    companionShown = true
+                    session.ensureReflowForCompanion(quote: span.text)
+                }
+            }
+            barButton(String(localized: "朗读"), "speaker.wave.2") {
+                if let at = pdf.sentence(at: selection) { pdf.read(from: at.page, sentence: at.sentence) }
             }
             barButton(String(localized: "复制"), "doc.on.doc") {
-                if let span = model.span(of: selection) { model.copy(span.text) }
+                if let span = pdf.span(of: selection) { pdf.copy(span.text) }
             }
         }
         .padding(.horizontal, 6)
@@ -186,18 +1183,551 @@ struct PhonePdfView: View {
         Button {
             action()
             selection = nil
-            clear += 1
+            clearSelectionToken += 1
         } label: {
             VStack(spacing: 3) {
-                Image(systemName: symbol).font(.yy(size: 16))
+                Image(systemName: symbol).font(.yy(size: 15))
                 Text(title).font(.caption2)
             }
-            .frame(width: 66, height: 52)
+            .frame(width: 60, height: 50)
             .contentShape(.rect)
         }
         .buttonStyle(YYPressStyle(scale: 0.96))
     }
+
+    // MARK: Helpers
+
+    private var activeProgress: Double {
+        if isReflow, let reflow { return reflow.chapterProgress }
+        return pdf.bookFraction
+    }
+
+    private var activePercent: Int {
+        if isReflow, let reflow { return Int((reflow.bookFraction * 100).rounded()) }
+        return Int((pdf.bookFraction * 100).rounded())
+    }
+
+    private var whereLine: String {
+        if isReflow, let reflow {
+            let parts = [
+                reflow.chapterTitle == pdf.title ? nil : reflow.chapterTitle,
+                reflow.bookPage.map { String(localized: "第 \($0) / \(reflow.totalEstimatedPages) 页") },
+            ].compactMap { $0 }
+            return parts.isEmpty ? String(localized: "文本重排") : parts.joined(separator: " · ")
+        }
+        let parts = [
+            pdf.chapter?.title,
+            String(localized: "第 \(pdf.label(of: pdf.page)) / \(max(1, pdf.pageCount)) 页"),
+        ].compactMap { $0 }
+        return parts.joined(separator: " · ")
+    }
+
+    private func startSearch() {
+        chromeShown = false
+        searchShown = true
+        if isReflow {
+            reflow?.startSearch()
+            searchTyping = true
+        }
+    }
+
+    private func step(forward: Bool) {
+        if isReflow, let reflow {
+            if reflow.player?.spot != nil {
+                reflow.stepSentence(forward: forward)
+            } else {
+                reflow.turn(forward: forward)
+            }
+            return
+        }
+        if let player = pdf.player, player.spot != nil {
+            player.skip(forward: forward)
+        } else if pdf.turn(forward: forward) {
+            PageTurnSound.shared.play()
+            PageTurnHaptics.shared.trigger()
+        }
+    }
+
+    private struct ExportedFileItem: Identifiable {
+        let url: URL
+        var id: URL { url }
+    }
+
+    private func exportUnifiedNotes() {
+        guard !session.unifiedMarks.isEmpty else {
+            let toast = Library.Toast(
+                icon: "highlighter",
+                title: String(localized: "本书暂无划线与想法"),
+                detail: String(localized: "选中文字点「划线」，即可记录在此")
+            )
+            if isReflow { reflow?.show(toast) } else { pdf.show(toast) }
+            return
+        }
+        let cleanTitle = pdf.title.replacingOccurrences(of: "/", with: "-")
+        let dir = FileManager.default.temporaryDirectory.appending(path: "export-\(UUID().uuidString)")
+        let url = dir.appending(path: String(localized: "\(cleanTitle) · 笔记.md"))
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try Data(session.unifiedNotesMarkdown.utf8).write(to: url)
+            exportedNotesURL = url
+        } catch {
+            pdf.failure = String(localized: "导出失败，请重试")
+        }
+    }
+
+    private func applyBrightness() {
+        guard let screen = ReaderBrightness.activeScreen else { return }
+        if brightnessFollow {
+            restoreSystemBrightness()
+        } else {
+            if savedSystemBrightness == nil { savedSystemBrightness = screen.brightness }
+            screen.brightness = CGFloat(min(max(readerBrightness, 0.05), 1.0))
+        }
+    }
+
+    private func restoreSystemBrightness() {
+        guard let saved = savedSystemBrightness, let screen = ReaderBrightness.activeScreen else { return }
+        screen.brightness = saved
+        savedSystemBrightness = nil
+    }
 }
+
+// MARK: - iOS Unified `Aa` Sheet (Top「原版 | 重排」Switch + Mode-Specific Controls)
+
+private struct PhonePdfTypesetSheet: View {
+    @Bindable var session: PdfReaderSession
+    @Bindable var appearance: ReaderMediaAppearance
+    @Binding var lockLandscape: Bool
+    let openSpacing: (ReaderModel) -> Void
+    @AppStorage(EInk.key) private var einkOn = false
+    @State private var measuredHeight: CGFloat = 0
+    @Namespace private var modeChip
+    @Namespace private var layoutChip
+    @Namespace private var fitChip
+
+    private var followAppearance: Binding<Bool> {
+        Binding(
+            get: { PaperAppearance.shared.follow },
+            set: { PaperAppearance.shared.setFollow($0, in: appearance.settings) { appearance.update($0) } }
+        )
+    }
+
+    private var sheetHeight: CGFloat {
+        measuredHeight > 0 ? measuredHeight : 500
+    }
+
+    var body: some View {
+        ScrollView(.vertical) {
+            VStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 6) {
+                    modeSwitchBar
+                    if session.scannedOnly {
+                        Text("此 PDF 为图片扫描版，暂仅支持原版阅读")
+                            .font(.yy(size: 11.5))
+                            .foregroundStyle(YYColor.t3)
+                            .padding(.horizontal, 2)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, YYUI.sheetGrabberTop)
+                .padding(.bottom, 12)
+
+                Rectangle()
+                    .fill(YYColor.line)
+                    .frame(height: 0.5)
+
+                Group {
+                    if session.isReflow, let reflow = session.reflow {
+                        TypesetCard(model: reflow) { openSpacing(reflow) }
+                            .transition(.opacity)
+                    } else {
+                        originalLayoutBody
+                            .transition(.opacity)
+                    }
+                }
+                .animation(YYMotion.standard, value: session.isReflow)
+            }
+            .frame(maxWidth: .infinity)
+            .onGeometryChange(for: CGFloat.self, of: \.size.height) { h in
+                let rounded = ceil(h)
+                if rounded > 0, abs(rounded - measuredHeight) > 0.5 {
+                    measuredHeight = rounded
+                }
+            }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .background(YYColor.card.ignoresSafeArea())
+        .presentationDetents([.height(sheetHeight)])
+        .presentationDragIndicator(.visible)
+        .presentationBackgroundInteraction(.enabled)
+        .presentationBackground(YYColor.card)
+    }
+
+    private var modeSwitchBar: some View {
+        let reflowActive = session.isReflow || session.preparingReflow
+        return HStack(spacing: 4) {
+            modeButton(
+                title: String(localized: "原版"),
+                symbol: "doc.richtext",
+                selected: !reflowActive,
+                loading: false
+            ) {
+                if session.mode != .original {
+                    session.switchToOriginal()
+                }
+            }
+            .accessibilityIdentifier("yy.pdf.original")
+
+            modeButton(
+                title: String(localized: "重排"),
+                symbol: "doc.plaintext",
+                selected: reflowActive,
+                loading: session.preparingReflow
+            ) {
+                guard !session.preparingReflow else { return }
+                if session.mode != .reflow {
+                    session.switchToReflow(fromPage: session.pdf.page, fallbackSilently: false)
+                }
+            }
+            .accessibilityIdentifier("yy.pdf.reflow")
+        }
+        .padding(3)
+        .background(YYColor.inset, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .animation(YYMotion.quick, value: reflowActive)
+    }
+
+    private func modeButton(
+        title: String,
+        symbol: String,
+        selected: Bool,
+        loading: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                if loading {
+                    ProgressView()
+                        .scaleEffect(0.72)
+                        .frame(width: 14, height: 14)
+                } else {
+                    Image(systemName: symbol)
+                        .font(.yy(size: 13, weight: selected ? .semibold : .regular))
+                }
+                Text(title)
+                    .font(.yy(size: 13, weight: selected ? .semibold : .medium))
+            }
+            .foregroundStyle(selected ? YYColor.t1 : YYColor.t2)
+            .frame(maxWidth: .infinity)
+            .frame(height: 34)
+            .background {
+                if selected {
+                    RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                        .fill(YYColor.card)
+                        .shadow(color: .black.opacity(0.08), radius: 2, y: 1)
+                        .matchedGeometryEffect(id: "phonePdfModeChip", in: modeChip)
+                }
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var originalLayoutBody: some View {
+        let model = session.pdf
+        let choice = appearance.resolvedPaper.choiceID
+        return VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("翻页").font(.yy(size: 11.5, weight: .semibold)).foregroundStyle(YYColor.t2)
+                HStack(spacing: 4) {
+                    ForEach(PdfModel.Layout.allCases, id: \.self) { l in
+                        let selected = model.layout == l
+                        Button { model.layout = l } label: {
+                            VStack(spacing: 5) {
+                                Image(systemName: l.symbol).font(.yy(size: 16, weight: selected ? .semibold : .regular))
+                                Text(l.name).font(.yy(size: 11.5, weight: selected ? .semibold : .medium))
+                            }
+                            .foregroundStyle(selected ? YYColor.t1 : YYColor.t2)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 54)
+                            .background {
+                                if selected {
+                                    RoundedRectangle(cornerRadius: 8.5, style: .continuous)
+                                        .fill(YYColor.card)
+                                        .shadow(color: .black.opacity(0.08), radius: 2, y: 1)
+                                        .matchedGeometryEffect(id: "phonePdfLayoutChip", in: layoutChip)
+                                }
+                            }
+                            .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(3)
+                .background(YYColor.inset, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .animation(YYMotion.quick, value: model.layout)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("缩放").font(.yy(size: 11.5, weight: .semibold)).foregroundStyle(YYColor.t2)
+                HStack(spacing: 4) {
+                    ForEach(PdfFit.allCases, id: \.self) { fit in
+                        let selected = model.fit == fit
+                        Button { model.fit = fit } label: {
+                            Text(fit.name)
+                                .font(.yy(size: 12, weight: selected ? .semibold : .medium))
+                                .foregroundStyle(selected ? YYColor.t1 : YYColor.t2)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 30)
+                                .background {
+                                    if selected {
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .fill(YYColor.card)
+                                            .shadow(color: .black.opacity(0.08), radius: 2, y: 1)
+                                            .matchedGeometryEffect(id: "phonePdfFitChip", in: fitChip)
+                                    }
+                                }
+                                .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(3)
+                .background(YYColor.inset, in: RoundedRectangle(cornerRadius: 10.5, style: .continuous))
+                .animation(YYMotion.quick, value: model.fit)
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("纸色").font(.yy(size: 11.5, weight: .semibold)).foregroundStyle(YYColor.t2)
+                    Spacer()
+                    Text("跟随外观").font(.yy(size: 11.5)).foregroundStyle(YYColor.t2)
+                    YYSwitch(isOn: followAppearance, label: String(localized: "跟随外观"))
+                }
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 6), spacing: 6) {
+                    ForEach(YYPaper.all) { p in
+                        PaperTile(paper: p, texture: p.hasNoiseTexture ? .grain : .none, name: p.name, selected: choice == p.id) {
+                            if let id = Paper(id: p.id) {
+                                PaperAppearance.shared.pick(preset: id, in: appearance.settings) { appearance.update($0) }
+                                model.night = p.isDark
+                            }
+                        }
+                    }
+                }
+            }
+            .opacity(einkOn ? 0.45 : 1)
+            .disabled(einkOn)
+
+            PhonePdfToggleCard {
+                PhonePdfToggleRow(
+                    title: String(localized: "自动切白边"),
+                    detail: String(localized: "裁去页边空白，放大正文"),
+                    isOn: Binding(get: { model.cropMargins }, set: { model.cropMargins = $0 })
+                )
+                Rectangle().fill(YYColor.line).frame(height: 0.5)
+                PhonePdfToggleRow(
+                    title: String(localized: "夜间反色"),
+                    detail: String(localized: "跟随深色纸自动开启，也可单独切换"),
+                    isOn: Binding(get: { model.night }, set: { model.night = $0 })
+                )
+                Rectangle().fill(YYColor.line).frame(height: 0.5)
+                PhonePdfToggleRow(
+                    title: String(localized: "锁定横屏"),
+                    detail: String(localized: "保持横屏阅读宽页 PDF"),
+                    isOn: $lockLandscape
+                )
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 14)
+        .padding(.bottom, 20)
+    }
+}
+
+// MARK: - iOS Original PDF More Sheet (Matches `PhoneReaderMoreSheet` Structure)
+
+private struct PhonePdfMoreSheet: View {
+    @Bindable var session: PdfReaderSession
+    @Bindable var appearance: ReaderMediaAppearance
+    @Binding var immersive: Bool
+    @Binding var lockLandscape: Bool
+    @Binding var hidesStatusBar: Bool
+    let openNotes: () -> Void
+    let openCompanion: () -> Void
+    let openTimer: () -> Void
+    let openInfo: () -> Void
+    let exportMarkdown: () -> Void
+    let dismiss: () -> Void
+
+    @AppStorage(ReaderBrightness.followKey) private var followSystem = true
+    @AppStorage(ReaderBrightness.valueKey) private var readerBrightness = 0.6
+    @AppStorage(ReaderBrightness.eyeCareKey) private var eyeCare = false
+    @AppStorage(EInk.key) private var einkOn = false
+
+    var body: some View {
+        let isDark = appearance.resolvedPaper.isDark || session.pdf.night
+        ScrollView {
+            VStack(spacing: 12) {
+                VStack(spacing: 8) {
+                    HStack {
+                        Text("屏幕亮度").font(.yy(size: 12, weight: .medium)).foregroundStyle(YYColor.t2)
+                        Spacer()
+                        Text("跟随系统").font(.yy(size: 11.5)).foregroundStyle(YYColor.t3)
+                        YYSwitch(isOn: $followSystem, label: String(localized: "跟随系统"))
+                    }
+                    if !followSystem {
+                        HStack(spacing: 10) {
+                            Image(systemName: "sun.min").foregroundStyle(YYColor.t3)
+                            Slider(value: $readerBrightness, in: 0.1 ... 1.0)
+                            Image(systemName: "sun.max").foregroundStyle(YYColor.t2)
+                        }
+                    }
+                    if !einkOn {
+                        HStack(spacing: 6) {
+                            ForEach([(String(localized: "日间"), "sun.max", false), (String(localized: "夜间"), "moon", true)], id: \.2) { label, icon, wantDark in
+                                let on = isDark == wantDark
+                                Button {
+                                    if appearance.resolvedPaper.isDark != wantDark {
+                                        PaperAppearance.shared.togglePolarity(in: appearance.settings) { appearance.update($0) }
+                                    }
+                                    session.pdf.night = wantDark
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: icon)
+                                        Text(label)
+                                    }
+                                    .font(.yy(size: 12.5, weight: on ? .semibold : .regular))
+                                    .foregroundStyle(on ? YYColor.t1 : YYColor.t2)
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: 36)
+                                    .background(on ? YYColor.card : .clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(3)
+                        .background(YYColor.inset, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                }
+                .padding(12)
+                .background(YYColor.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+                HStack(spacing: 10) {
+                    moreTile(icon: "sparkle", title: String(localized: "书伴")) {
+                        dismiss()
+                        openCompanion()
+                    }
+                    moreTile(icon: "doc.text", title: String(localized: "本书笔记")) {
+                        dismiss()
+                        openNotes()
+                    }
+                    moreTile(icon: "timer", title: String(localized: "定时")) {
+                        dismiss()
+                        openTimer()
+                    }
+                    moreTile(icon: "square.and.arrow.up", title: String(localized: "导出笔记")) {
+                        dismiss()
+                        exportMarkdown()
+                    }
+                    moreTile(icon: "info.circle", title: String(localized: "书籍信息")) {
+                        dismiss()
+                        openInfo()
+                    }
+                }
+
+                PhonePdfToggleCard {
+                    if !einkOn {
+                        PhonePdfToggleRow(
+                            title: String(localized: "护眼柔光"),
+                            detail: String(localized: "暖色滤蓝光开关"),
+                            isOn: $eyeCare
+                        )
+                        Rectangle().fill(YYColor.line).frame(height: 0.5)
+                    }
+                    PhonePdfToggleRow(
+                        title: String(localized: "沉浸阅读"),
+                        detail: String(localized: "隐藏栏位专注阅读"),
+                        isOn: $immersive
+                    )
+                    Rectangle().fill(YYColor.line).frame(height: 0.5)
+                    PhonePdfToggleRow(
+                        title: String(localized: "锁定横屏"),
+                        detail: String(localized: "保持横屏阅读宽页 PDF"),
+                        isOn: $lockLandscape
+                    )
+                    Rectangle().fill(YYColor.line).frame(height: 0.5)
+                    PhonePdfToggleRow(
+                        title: String(localized: "隐藏状态栏"),
+                        detail: String(localized: "阅读时收起顶部系统状态栏"),
+                        isOn: $hidesStatusBar
+                    )
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, YYUI.sheetGrabberTop)
+            .padding(.bottom, 20)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .background(YYColor.bg.ignoresSafeArea())
+        .presentationDetents([.medium])
+        .presentationDragIndicator(.visible)
+        .presentationBackground(YYColor.bg)
+    }
+
+    private func moreTile(icon: String, title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.yy(size: 16, weight: .medium))
+                    .foregroundStyle(YYColor.t1)
+                Text(title)
+                    .font(.yy(size: 11.5, weight: .medium))
+                    .foregroundStyle(YYColor.t2)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 60)
+            .background(YYColor.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(YYPressStyle(scale: 0.96))
+    }
+}
+
+private struct PhonePdfToggleCard<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(spacing: 0) {
+            content()
+        }
+        .padding(.horizontal, 14)
+        .background(YYColor.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(YYColor.line, lineWidth: 0.5))
+    }
+}
+
+private struct PhonePdfToggleRow: View {
+    let title: String
+    let detail: String
+    @Binding var isOn: Bool
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.yy(size: 13.5, weight: .medium))
+                    .foregroundStyle(YYColor.t1)
+                Text(detail)
+                    .font(.yy(size: 11.5))
+                    .foregroundStyle(YYColor.t3)
+            }
+            Spacer(minLength: 8)
+            YYSwitch(isOn: $isOn, label: title)
+        }
+        .padding(.vertical, 11)
+    }
+}
+
+// MARK: - Orientation Delegate & UIKit PDF Canvas
 
 /// Only the window displaying a PDF opts into landscape on iPhone.
 final class ReaderOrientationDelegate: NSObject, UIApplicationDelegate {
@@ -264,7 +1794,6 @@ private final class PhonePDFView: PDFView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        // Leave manual pinches alone until a page, viewport or display option changes.
         guard bounds.size != fittedSize, currentPage != nil else { return }
         fittedSize = bounds.size
         fitPage(fit)
@@ -273,6 +1802,7 @@ private final class PhonePDFView: PDFView {
 
 private struct PdfPhonePages: UIViewRepresentable {
     let model: PdfModel
+    let deskColor: Color
     @Binding var lockLandscape: Bool
     let clear: Int
     let selected: (PDFSelection?) -> Void
@@ -284,6 +1814,7 @@ private struct PdfPhonePages: UIViewRepresentable {
         var placed = false
         var layout: PdfModel.Layout?
         var night: Bool?
+        var deskColor: UIColor?
         var cropRevision = 0
         var clear = 0
         var reading: PdfModel.Reading?
@@ -301,7 +1832,6 @@ private struct PdfPhonePages: UIViewRepresentable {
             suppressPageFeedbackUntil = CACurrentMediaTime() + 0.35
         }
 
-        /// The words selected, or nil once nothing is.
         func selectionChanged(_ view: PDFView?) {
             let s = view?.currentSelection
             let words = s?.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -354,7 +1884,6 @@ private struct PdfPhonePages: UIViewRepresentable {
         }
 
         @objc func tap(_ gesture: UITapGestureRecognizer) {
-            // On a highlight: edit it; on a link: let PDFKit follow it; in paged mode: outer zones turn pages, center toggles bars.
             if let view = gesture.view as? PhonePDFView, let model {
                 let point = gesture.location(in: view)
                 if let page = view.page(for: point, nearest: false) {
@@ -407,7 +1936,6 @@ private struct PdfPhonePages: UIViewRepresentable {
         view.document = model.document
         view.pageBreakMargins = .zero
         view.displayDirection = .vertical
-        // The pages draw their own rounded edge; a square shadow behind would show at the corners.
         view.pageShadowsEnabled = false
         let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tap(_:)))
         tap.cancelsTouchesInView = false
@@ -505,13 +2033,15 @@ private struct PdfPhonePages: UIViewRepresentable {
                 Task { view.go(to: anchorPage) }
             }
         }
-        if c.night != model.night {
-            let redraw = c.night != nil
+        let resolvedDesk = UIColor(deskColor)
+        if c.night != model.night || c.deskColor != resolvedDesk {
+            let nightChanged = c.night != model.night
+            let redraw = c.night != nil && nightChanged
             c.night = model.night
+            c.deskColor = resolvedDesk
             MarkedPage.setNight(model.night, for: model.document)
-            view.backgroundColor = model.night ? UIColor(white: 0.08, alpha: 1) : UIColor(PdfDesk.color)
+            view.backgroundColor = model.night ? UIColor(white: 0.08, alpha: 1) : resolvedDesk
             if redraw, let doc = view.document, let page = view.currentPage {
-                // The pages are drawn again only when the document is put back.
                 c.suppressPageFeedback()
                 view.document = nil
                 view.document = doc
@@ -564,15 +2094,31 @@ private struct PdfPhonePages: UIViewRepresentable {
         }
     }
 }
-/// 目录 & 笔记 for a PDF on iOS: title and page position on top, segmented switch between outline
-/// and reading-order highlights/thoughts.
+
+// MARK: - iOS PDF TOC & Unified Notes Sheet
+
 private struct PhonePdfToc: View {
-    let model: PdfModel
+    let session: PdfReaderSession
+    let onEditThought: (PdfReaderSession.UnifiedMark) -> Void
     let close: () -> Void
     private let tint = YYTint.standard
-    @State private var tab: Tab = .toc
+    @State private var tab: Tab
 
     private enum Tab { case toc, notes }
+
+    init(
+        session: PdfReaderSession,
+        initialTab: Int = 0,
+        onEditThought: @escaping (PdfReaderSession.UnifiedMark) -> Void,
+        close: @escaping () -> Void
+    ) {
+        self.session = session
+        self.onEditThought = onEditThought
+        self.close = close
+        _tab = State(initialValue: initialTab == 1 ? .notes : .toc)
+    }
+
+    private var model: PdfModel { session.pdf }
 
     var body: some View {
         let current = model.chapter?.id
@@ -641,7 +2187,8 @@ private struct PhonePdfToc: View {
 
     @ViewBuilder
     private var notesBody: some View {
-        if model.marks.isEmpty {
+        let items = session.unifiedMarks
+        if items.isEmpty {
             VStack(spacing: YYUI.s(5)) {
                 Text("暂无划线").font(YYUI.font(12.5, .semibold)).foregroundStyle(YYColor.t2)
                 Text("选中文字即可划线或写想法").font(YYUI.font(10.5)).foregroundStyle(YYColor.t3)
@@ -650,8 +2197,8 @@ private struct PhonePdfToc: View {
         } else {
             ScrollView {
                 LazyVStack(spacing: YYUI.s(10)) {
-                    ForEach(model.marks, id: \.id) { mark in
-                        noteCard(mark)
+                    ForEach(items) { entry in
+                        noteCard(entry)
                     }
                 }
                 .padding(.horizontal, YYUI.s(16))
@@ -661,26 +2208,29 @@ private struct PhonePdfToc: View {
         }
     }
 
-    private func noteCard(_ mark: Mark) -> some View {
-        let p = Int(mark.start.sentence)
-        let here = p == model.page
+    private func noteCard(_ entry: PdfReaderSession.UnifiedMark) -> some View {
+        let here = entry.pageIndex == model.page
+        let pageLabel = model.label(of: entry.pageIndex)
+        let meta = here
+            ? String(localized: "第 \(pageLabel) 页 · 这一页")
+            : (entry.source == .reflow ? String(localized: "第 \(pageLabel) 页 · 文本重排") : String(localized: "第 \(pageLabel) 页"))
         return Button {
-            model.go(to: mark)
+            session.jump(to: entry)
             close()
         } label: {
             VStack(alignment: .leading, spacing: YYUI.s(7)) {
                 HStack {
-                    Text(here ? String(localized: "第 \(model.label(of: p)) 页 · 这一页") : String(localized: "第 \(model.label(of: p)) 页"))
+                    Text(meta)
                         .font(YYUI.font(10.5, here ? .semibold : .regular)).monospacedDigit()
                         .foregroundStyle(here ? tint.accent : YYColor.t3)
                     Spacer(minLength: 0)
                 }
-                MarkText(mark: mark)
+                MarkText(mark: entry.mark)
                     .font(YYUI.serif(13))
                     .foregroundStyle(YYColor.t1)
                     .lineSpacing(4)
                     .multilineTextAlignment(.leading)
-                if let note = mark.note, !note.isEmpty {
+                if let note = entry.mark.note, !note.isEmpty {
                     Text(note)
                         .font(.custom("Kaiti SC", size: 12.5).italic())
                         .foregroundStyle(YYColor.t1.opacity(0.92))
@@ -697,11 +2247,11 @@ private struct PhonePdfToc: View {
         }
         .buttonStyle(.plain)
         .contextMenu {
-            Button(mark.note == nil ? String(localized: "写想法") : String(localized: "编辑想法")) {
-                close()
-                model.writing = mark
+            Button(entry.mark.note == nil ? String(localized: "写想法") : String(localized: "编辑想法")) {
+                onEditThought(entry)
             }
-            Button("删除划线", role: .destructive) { model.deleteMark(mark) }
+            Button("复制") { session.copy(entry) }
+            Button("删除划线", role: .destructive) { session.delete(entry) }
         }
     }
 
@@ -729,8 +2279,7 @@ private struct PhonePdfToc: View {
     }
 }
 
-/// 书内搜索 for a PDF on iOS: debounced background search across pages with snippet previews
-/// and highlighted jump-to-match.
+/// 书内搜索 for Original PDF on iOS.
 private struct PhonePdfSearch: View {
     @Bindable var model: PdfModel
     let close: () -> Void

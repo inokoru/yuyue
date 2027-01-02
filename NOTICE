@@ -18,7 +18,8 @@ Third-party components keep their own licences:
   chardetng, zip, html5ever, roxmltree,
   ICU4X, blake3, percent-encoding, thiserror,
   aho-corasick, base64, flate2, getrandom,
-  lewton, markup5ever_rcdom, ripemd, sha2     MIT / Apache-2.0
+  lewton, markup5ever_rcdom, ripemd, sha2,
+  pdf_oxide                                   MIT / Apache-2.0
   rust-lzo1x, pulldown-cmark                  MIT
   foliate-js mobi.js (ported in mobi.rs,
     Copyright (c) 2022 John Factotum)         MIT

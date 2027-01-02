@@ -490,16 +490,19 @@ impl YuyueCore {
             };
 
             let mut live_books: HashMap<String, BTreeMap<String, Value>> = HashMap::new();
+            let mut reflow_to_parent: HashMap<String, String> = HashMap::new();
             for (entity, fields) in book_entities {
                 if !live(&fields) {
                     continue;
                 }
                 if let Some(id) = entity.strip_prefix("book/") {
+                    reflow_to_parent.insert(crate::pdf_reflow::pdf_reflow_id(id), id.to_string());
                     live_books.insert(id.to_string(), fields);
                 }
             }
 
-            let mut marks_by_book: HashMap<String, Vec<Mark>> = HashMap::new();
+            // (display_book_id, manifest_book_id) -> marks
+            let mut marks_by_source: HashMap<(String, String), Vec<Mark>> = HashMap::new();
             for (entity, fields) in mark_entities {
                 if !live(&fields) {
                     continue;
@@ -507,26 +510,45 @@ impl YuyueCore {
                 let Some((book_id, mark_id)) = entity.strip_prefix("mark/").and_then(|r| r.split_once('/')) else {
                     continue;
                 };
-                if !live_books.contains_key(book_id) {
+                let display_book_id = if live_books.contains_key(book_id) {
+                    book_id.to_string()
+                } else if let Some(parent_id) = reflow_to_parent.get(book_id) {
+                    parent_id.clone()
+                } else {
                     continue;
-                }
+                };
                 if let Some(mark) = mark_from(mark_id, &fields) {
-                    marks_by_book.entry(book_id.to_string()).or_default().push(mark);
+                    marks_by_source
+                        .entry((display_book_id, book_id.to_string()))
+                        .or_default()
+                        .push(mark);
                 }
             }
 
             let mut rows: Vec<MarkIndexRow> = Vec::new();
-            for (book_id, marks) in marks_by_book {
-                let Some(book_fields) = live_books.get(&book_id) else { continue };
+            for ((display_book_id, source_book_id), marks) in marks_by_source {
+                let Some(book_fields) = live_books.get(&display_book_id) else { continue };
                 let record = crate::tracking::is_record(book_fields);
-                let manifest: Option<Arc<Manifest>> = if record { None } else { self.manifest_for_shelf(&book_id).ok() };
-                let script = if manifest.is_some() { self.effective_script(&book_id).ok().flatten() } else { None };
-                let (book_title, book_authors) = resolve_book_meta(book_fields, manifest.as_deref());
+                let display_manifest: Option<Arc<Manifest>> =
+                    if record { None } else { self.manifest_for_shelf(&display_book_id).ok() };
+                let source_manifest: Option<Arc<Manifest>> = if source_book_id == display_book_id {
+                    display_manifest.clone()
+                } else if record {
+                    None
+                } else {
+                    self.manifest_for_shelf(&source_book_id).ok()
+                };
+                let script = if source_manifest.is_some() {
+                    self.effective_script(&source_book_id).ok().flatten()
+                } else {
+                    None
+                };
+                let (book_title, book_authors) = resolve_book_meta(book_fields, display_manifest.as_deref());
                 for mark in marks {
-                    let chapter = manifest
+                    let chapter = source_manifest
                         .as_deref()
                         .and_then(|m| chapter_title_for(m, mark.section, mark.start.sentence, script));
-                    rows.push(MarkIndexRow::new(&book_id, &book_title, &book_authors, chapter.as_deref(), &mark));
+                    rows.push(MarkIndexRow::new(&display_book_id, &book_title, &book_authors, chapter.as_deref(), &mark));
                 }
             }
 

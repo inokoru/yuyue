@@ -2315,14 +2315,14 @@ struct PhoneReaderChromeFixture: View {
 }
 #endif
 
-fileprivate func readerIcon(_ name: String) -> some View {
+func readerIcon(_ name: String) -> some View {
     Image(systemName: name)
         .font(.yy(size: 15, weight: .medium))
         .frame(width: 36, height: 36)
         .contentShape(Circle().inset(by: -4))
 }
 
-private extension View {
+extension View {
     /// The page's frosted glass, as on the capsule. On 墨水屏模式, no glass and no shadow:
     /// pure white with a black border and tighter corners.
     @ViewBuilder func glass(_ paper: YYPaper, in shape: some InsettableShape) -> some View {
@@ -2416,7 +2416,7 @@ private extension View {
 /// Self-sizing wrapper around `TypesetCard` on iOS so `只用于这本书` and `更多` are always visible
 /// immediately on open without dragging the sheet up, while smoothly resizing for `更多` and `调纸`
 /// and still scrolling when the viewport is compact or text scale is large.
-private struct PhoneTypesetSheet: View {
+struct PhoneTypesetSheet: View {
     let model: ReaderModel
     let openSpacing: () -> Void
     @AppStorage(EInk.key) private var einkOn = false

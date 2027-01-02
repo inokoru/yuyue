@@ -100,6 +100,7 @@ impl YuyueCore {
         self.invalidate_section_html_cache(&book);
         crate::companion::coverage::cancel_book_turns(self, &book, false);
         self.companion.clear_book_caches(&book);
+        self.cleanup_reflow_dir(&book);
         self.summary(&book)
     }
 

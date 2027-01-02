@@ -19,6 +19,7 @@ struct MacReaderMorePopover: View {
     let openInfo: () -> Void
     var openListen: () -> Void = {}
     var openChapterExport: (() -> Void)? = nil
+    var exportOverride: (book: NoteExport.Book?, markdown: String, summary: BookSummary?)? = nil
     let dismiss: () -> Void
 
     @Environment(\.colorScheme) private var scheme
@@ -411,10 +412,10 @@ struct MacReaderMorePopover: View {
 
             NoteExportMenu(
                 sender: model.noteSender,
-                markdown: notesMarkdown,
-                name: String(localized: "\(model.detail?.summary.title ?? "") 笔记.md"),
-                books: { exportBook.map { [$0] } ?? [] },
-                book: model.detail?.summary,
+                markdown: exportOverride?.markdown ?? notesMarkdown,
+                name: String(localized: "\(exportOverride?.summary?.title ?? model.detail?.summary.title ?? "") 笔记.md"),
+                books: { (exportOverride?.book ?? exportBook).map { [$0] } ?? [] },
+                book: exportOverride?.summary ?? model.detail?.summary,
                 fullWidth: true
             ) {
                 MacPopoverRowChrome(icon: "square.and.arrow.up", iconColor: ink2, title: String(localized: "导出笔记"), ink: ink, hoverBg: rowHover) {
@@ -609,7 +610,7 @@ struct MacPopoverActionRow<Trailing: View>: View {
     }
 }
 
-private struct MacPopoverRowChrome<Trailing: View>: View {
+struct MacPopoverRowChrome<Trailing: View>: View {
     var icon: String? = nil
     var asset: String? = nil
     let iconColor: Color

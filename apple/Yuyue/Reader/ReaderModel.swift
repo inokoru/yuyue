@@ -12,6 +12,10 @@ import AppKit
 @Observable
 final class ReaderModel {
     let bookID: String
+    /// Non-nil when this reader displays a PDF book's derived reflowable text layer.
+    let parentPdfID: String?
+    /// Shelf book ID (`parentPdfID` for PDF reflow sessions, otherwise `bookID`).
+    var shelfBookID: String { parentPdfID ?? bookID }
     private(set) var isOpening = true
     private(set) var detail: BookDetail? {
         didSet {
@@ -38,6 +42,10 @@ final class ReaderModel {
     var companionAnchor: CompanionAnchor?
     /// Return spot saved before jumping to a Book Companion citation so the reader can return cleanly.
     var companionReturnSpot: Position?
+    /// Optional interceptors used by `PdfReaderSession` so Companion citations jump/play the
+    /// visible original PDF page when the user stays in original PDF mode.
+    @ObservationIgnored var onJumpToCompanionSource: ((Position) -> Bool)?
+    @ObservationIgnored var onPlayFromCompanionSource: ((Position) -> Bool)?
     /// Returning can load another WebView asynchronously. Ignore confirmations from the outgoing page.
     @ObservationIgnored var pendingCoverageReturn: Position?
     /// Last sentence actually finished playing aloud (used as companion anchor when listening).
@@ -415,11 +423,12 @@ final class ReaderModel {
     @ObservationIgnored nonisolated(unsafe) private var rebuildObserver: NSObjectProtocol?
     @ObservationIgnored nonisolated(unsafe) private var terminationObserver: NSObjectProtocol?
 
-    init(library: Library, bookID: String) {
+    init(library: Library, bookID: String, parentPdfID: String? = nil, initialPosition: Position? = nil) {
         let core = library.core
         self.core = core
         self.library = library
         self.bookID = bookID
+        self.parentPdfID = parentPdfID
         var detail: BookDetail?
         var failure: String?
         var openBlocked: BlockedBook?
@@ -614,7 +623,7 @@ final class ReaderModel {
             },
             Task { [weak self] in
                 for await n in NotificationCenter.default.notifications(named: .readerJump) {
-                    guard let self, n.object as? String == self.bookID else { continue }
+                    guard let self, let target = n.object as? String, target == self.bookID || target == self.parentPdfID else { continue }
                     self.consumeIntent()
                 }
             },
@@ -641,11 +650,19 @@ final class ReaderModel {
         if let detail {
             // Pick up where this book was left, on whichever device that was; or from the
             // top when the shelf said 从头听.
-            let intent = library.takeIntent(for: bookID)
+            let intent = library.takeIntent(for: bookID) ?? parentPdfID.flatMap { library.takeIntent(for: $0) }
             let start = Position(section: detail.start, sentence: 0)
             let mine = try? core.progress(bookId: bookID)
             let latest = try? core.latestProgress(bookId: bookID)
             var position = intent == .listenFromStart ? start : mine?.position ?? latest?.position ?? start
+            if let initialPosition {
+                position = initialPosition
+            } else if intent == nil, let parentPdfID,
+                      let parentLatest = try? core.latestProgress(bookId: parentPdfID),
+                      parentLatest.at > (latest?.at ?? mine?.at ?? 0),
+                      let mapped = try? core.pdfReflowPositionForPage(pdfBookId: parentPdfID, page: parentLatest.position.sentence) {
+                position = mapped
+            }
             furthestSection = max((try? core.furthestSection(bookId: bookID)) ?? 0, position.section)
             if case .at(let there, let query, let hit) = intent {
                 position = there
@@ -657,7 +674,7 @@ final class ReaderModel {
             }
             if case .ask(let q) = intent { ask(q) }
             // 进度冲突: this device has its own place, but another read on later, elsewhere.
-            if intent == nil, let mine, let latest, !latest.thisDevice, latest.at > mine.at, latest.position != mine.position {
+            if intent == nil, initialPosition == nil, let mine, let latest, !latest.thisDevice, latest.at > mine.at, latest.position != mine.position {
                 let sentences = (try? core.sentences(bookId: bookID, section: latest.position.section)) ?? []
                 let i = Int(latest.position.sentence)
                 elsewhere = Elsewhere(progress: latest, here: mine.fraction,
@@ -707,7 +724,7 @@ final class ReaderModel {
 
     /// Consumes a pending intent when reusing an already-open reader model.
     func consumeIntent() {
-        guard let intent = library?.takeIntent(for: bookID) else { return }
+        guard let intent = library?.takeIntent(for: bookID) ?? parentPdfID.flatMap({ library?.takeIntent(for: $0) }) else { return }
         switch intent {
         case .at(let p, let query, let hit):
             jump(section: p.section, sentence: Int(p.sentence))
@@ -959,6 +976,7 @@ final class ReaderModel {
 
     /// Jumps to a verified companion evidence span without advancing read coverage, saving a return spot.
     func jumpToCompanionSource(_ position: Position, span: TextSpan?) {
+        if onJumpToCompanionSource?(position) == true { return }
         if companionReturnSpot == nil {
             guard let origin = pager.position ?? section.map({ Position(section: $0, sentence: UInt32(max(0, sentence))) }) else { return }
             companionReturnSpot = origin
@@ -968,6 +986,7 @@ final class ReaderModel {
     }
 
     func playFromCompanionSource(_ spot: Position) {
+        if onPlayFromCompanionSource?(spot) == true { return }
         player?.play(from: spot)
     }
 
@@ -1541,14 +1560,14 @@ final class ReaderModel {
                 self.pager.show(section: cur.section, target: .sentence(cur.sentence, align: .third), animated: true)
             }
             #if os(macOS)
-            if !OneWindowPerBook.bringToFront(self.bookID) {
-                CaptionEngine.shared.onOpenBook?(self.bookID)
+            if !OneWindowPerBook.bringToFront(self.shelfBookID) {
+                CaptionEngine.shared.onOpenBook?(self.shelfBookID)
             } else {
                 NSApp.activate(ignoringOtherApps: true)
             }
             #else
-            if self.library?.presented != self.bookID {
-                self.library?.presented = self.bookID
+            if self.library?.presented != self.shelfBookID {
+                self.library?.presented = self.shelfBookID
             }
             #endif
         }

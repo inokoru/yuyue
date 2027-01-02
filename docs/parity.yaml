@@ -322,6 +322,34 @@ features:
           - windows:Yuyue.Tests/PdfInfoReaderTests.cs::PdfInfoReaderTests
           - windows:Yuyue.Tests/PdfInfoReaderTests.cs::HorizontalPagingAndBookSpreadsAlignAcrossSingleAndTwoUp
 
+  - id: reading.pdf_reflow
+    title: PDF 文本重排阅读（pdf_oxide 本地提取、跨页无缝拼段、目录与插图保留、同书原版与重排切换及进度/笔记统一）
+    owner_layer: core+native
+    testing_ref: README.安静地读
+    platforms:
+      mac:
+        status: done
+        tests:
+          - rust:yuyue-core/src/pdf_reflow.rs::prepares_real_chinese_pdfs_and_maps_progress_and_marks
+          - rust:yuyue-core/src/pdf_reflow.rs::sample_pdf_reflows_without_cross_page_split
+          - apple:YuyueSnapshotTests/PdfCropTests.swift::pdfReflowRoundTripAndUnifiedNotes
+      ios:
+        status: done
+        tests:
+          - rust:yuyue-core/src/pdf_reflow.rs::prepares_real_chinese_pdfs_and_maps_progress_and_marks
+          - rust:yuyue-core/src/pdf_reflow.rs::sample_pdf_reflows_without_cross_page_split
+          - apple:YuyueSnapshotTests/PdfCropTests.swift::pdfReflowRoundTripAndUnifiedNotes
+      android:
+        status: planned
+        note: Stage B 跟进接入 Android PdfScreen 原版/重排切换入口
+        tests:
+          - rust:yuyue-core/src/pdf_reflow.rs::prepares_real_chinese_pdfs_and_maps_progress_and_marks
+      windows:
+        status: planned
+        note: Stage B 跟进接入 Windows PdfTabView 原版/重排切换入口
+        tests:
+          - rust:yuyue-core/src/pdf_reflow.rs::prepares_real_chinese_pdfs_and_maps_progress_and_marks
+
   - id: reading.replace_rules_script
     title: 正则替换规则、规则排序、TXT 排版诊断与简繁转换
     owner_layer: core+native

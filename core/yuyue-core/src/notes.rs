@@ -192,7 +192,8 @@ impl YuyueCore {
     pub fn marks(&self, book: String) -> Result<Vec<Mark>> {
         self.book_dir(&book)?;
         let store = self.read_store()?;
-        if store.mark_index_is_ready()? && store.get(&format!("book/{book}"), "deleted")? != Some(json!(true)) {
+        let bypass_index = self.pdf_reflow_parent_internal(&book).is_some() || self.has_pdf_reflow_dir(&book);
+        if !bypass_index && store.mark_index_is_ready()? && store.get(&format!("book/{book}"), "deleted")? != Some(json!(true)) {
             let mut stmt = store.conn().prepare_cached(
                 "SELECT mark_id, section, start_sentence, start_offset, end_sentence, end_offset, \
                  text, note, style, at, heard \
@@ -241,10 +242,20 @@ impl YuyueCore {
         const POINT: &str = "json_type(value, '$.s') = 'integer' AND json_extract(value, '$.s') >= 0 \
              AND json_type(value, '$.o') = 'integer' AND json_extract(value, '$.o') >= 0";
         let required = [("section", WHOLE), ("start", POINT), ("end", POINT)];
-        let entities = self.read_store()?.live_entities("mark/", &required)?;
+        let store = self.read_store()?;
+        let mut reflow_to_parent = std::collections::HashMap::new();
+        for (entity, fields) in store.entities("book/")? {
+            if live(&fields)
+                && let Some(id) = entity.strip_prefix("book/")
+            {
+                reflow_to_parent.insert(crate::pdf_reflow::pdf_reflow_id(id), id.to_string());
+            }
+        }
+        let entities = store.live_entities("mark/", &required)?;
         for entity in entities {
             if let Some((book, _)) = entity["mark/".len()..].split_once('/') {
-                *out.entry(book.to_string()).or_insert(0) += 1;
+                let target = reflow_to_parent.get(book).map(String::as_str).unwrap_or(book);
+                *out.entry(target.to_string()).or_insert(0) += 1;
             }
         }
         Ok(out)
@@ -275,12 +286,13 @@ impl YuyueCore {
     pub fn set_mark_style(&self, book: String, id: String, style: MarkStyle) -> Result<()> {
         self.book_dir(&book)?;
         check_id(&id)?;
+        let (storage_book, index_book) = self.resolve_mark_owner(&book, &id)?;
         let mut store = lock(&self.store);
         let was_ready = store.mark_index_is_ready()?;
-        let ent = format!("mark/{book}/{id}");
+        let ent = format!("mark/{storage_book}/{id}");
         store.set_many_then(&[(ent.as_str(), "style", json!(style.name()))], |tx| {
             if was_ready {
-                crate::mark_index::update_mark_style_in_tx(tx, &book, &id, style)?;
+                crate::mark_index::update_mark_style_in_tx(tx, &index_book, &id, style)?;
             }
             Ok(())
         })
@@ -290,14 +302,15 @@ impl YuyueCore {
     pub fn set_mark_note(&self, book: String, id: String, note: Option<String>) -> Result<()> {
         self.book_dir(&book)?;
         check_id(&id)?;
+        let (storage_book, index_book) = self.resolve_mark_owner(&book, &id)?;
         let note = clean_note(note);
         let mut store = lock(&self.store);
         let was_ready = store.mark_index_is_ready()?;
-        let ent = format!("mark/{book}/{id}");
+        let ent = format!("mark/{storage_book}/{id}");
         let val = note.as_ref().map_or(Value::Null, |n| json!(n));
         store.set_many_then(&[(ent.as_str(), "note", val)], |tx| {
             if was_ready {
-                crate::mark_index::update_mark_note_in_tx(tx, &book, &id, note.as_deref())?;
+                crate::mark_index::update_mark_note_in_tx(tx, &index_book, &id, note.as_deref())?;
             }
             Ok(())
         })
@@ -312,9 +325,10 @@ impl YuyueCore {
         if start == end || clean.is_empty() {
             return Err(CoreError::Invalid { detail: crate::i18n::tr("没有选中文字", "Nothing is selected") });
         }
-        let entity = format!("mark/{book}/{id}");
+        let (storage_book, index_book) = self.resolve_mark_owner(&book, &id)?;
+        let entity = format!("mark/{storage_book}/{id}");
         let section = lock(&self.store).get(&entity, "section")?.and_then(|v| v.as_u64()).map(|s| s as u32);
-        let chapter_title = section.and_then(|sec| self.resolve_mark_chapter_title(&book, sec, start.sentence));
+        let chapter_title = section.and_then(|sec| self.resolve_mark_chapter_title(&storage_book, sec, start.sentence));
         let mut store = lock(&self.store);
         let was_ready = store.mark_index_is_ready()?;
         let writes = [
@@ -326,7 +340,7 @@ impl YuyueCore {
             if was_ready {
                 crate::mark_index::update_mark_range_in_tx(
                     tx,
-                    &book,
+                    &index_book,
                     &id,
                     start,
                     end,
@@ -341,19 +355,23 @@ impl YuyueCore {
     pub fn delete_mark(&self, book: String, id: String) -> Result<()> {
         self.book_dir(&book)?;
         check_id(&id)?;
+        let (storage_book, index_book) = self.resolve_mark_owner(&book, &id)?;
         let mut store = lock(&self.store);
         let was_ready = store.mark_index_is_ready()?;
-        let ent = format!("mark/{book}/{id}");
+        let ent = format!("mark/{storage_book}/{id}");
         store.set_many_then(&[(ent.as_str(), "deleted", json!(true))], |tx| {
             if was_ready {
-                crate::mark_index::delete_mark_row_in_tx(tx, &book, &id)?;
+                crate::mark_index::delete_mark_row_in_tx(tx, &index_book, &id)?;
             }
             Ok(())
         })
     }
 
     pub fn restore_mark(&self, book: String, id: String) -> Result<()> {
-        self.set_deleted("mark", &book, &id, false)
+        self.book_dir(&book)?;
+        check_id(&id)?;
+        let (storage_book, _) = self.resolve_mark_owner(&book, &id)?;
+        self.set_deleted("mark", &storage_book, &id, false)
     }
 
     /// Soft-deletes multiple highlights in one atomic SQLite transaction (and removes them
@@ -363,13 +381,19 @@ impl YuyueCore {
         if unique.is_empty() {
             return Ok(0);
         }
-        let entities: Vec<String> = unique.iter().map(|r| format!("mark/{}/{}", r.book, r.id)).collect();
+        let mut entities = Vec::with_capacity(unique.len());
+        let mut index_refs = Vec::with_capacity(unique.len());
+        for r in &unique {
+            let (storage_book, index_book) = self.resolve_mark_owner(&r.book, &r.id)?;
+            entities.push(format!("mark/{storage_book}/{}", r.id));
+            index_refs.push(MarkRef { book: index_book, id: r.id.clone() });
+        }
         let writes: Vec<(&str, &str, Value)> = entities.iter().map(|e| (e.as_str(), "deleted", json!(true))).collect();
         let mut store = lock(&self.store);
         let was_ready = store.mark_index_is_ready()?;
         store.set_many_then(&writes, |tx| {
             if was_ready {
-                crate::mark_index::delete_mark_rows_in_tx(tx, &unique)?;
+                crate::mark_index::delete_mark_rows_in_tx(tx, &index_refs)?;
             }
             Ok(())
         })?;
@@ -382,7 +406,11 @@ impl YuyueCore {
         if unique.is_empty() {
             return Ok(0);
         }
-        let entities: Vec<String> = unique.iter().map(|r| format!("mark/{}/{}", r.book, r.id)).collect();
+        let mut entities = Vec::with_capacity(unique.len());
+        for r in &unique {
+            let (storage_book, _) = self.resolve_mark_owner(&r.book, &r.id)?;
+            entities.push(format!("mark/{storage_book}/{}", r.id));
+        }
         let writes: Vec<(&str, &str, Value)> = entities.iter().map(|e| (e.as_str(), "deleted", json!(false))).collect();
         lock(&self.store).set_many(&writes)?;
         Ok(unique.len().min(u32::MAX as usize) as u32)
@@ -395,13 +423,19 @@ impl YuyueCore {
             return Ok(0);
         }
         let style_name = style.name();
-        let entities: Vec<String> = unique.iter().map(|r| format!("mark/{}/{}", r.book, r.id)).collect();
+        let mut entities = Vec::with_capacity(unique.len());
+        let mut index_refs = Vec::with_capacity(unique.len());
+        for r in &unique {
+            let (storage_book, index_book) = self.resolve_mark_owner(&r.book, &r.id)?;
+            entities.push(format!("mark/{storage_book}/{}", r.id));
+            index_refs.push(MarkRef { book: index_book, id: r.id.clone() });
+        }
         let writes: Vec<(&str, &str, Value)> = entities.iter().map(|e| (e.as_str(), "style", json!(style_name))).collect();
         let mut store = lock(&self.store);
         let was_ready = store.mark_index_is_ready()?;
         store.set_many_then(&writes, |tx| {
             if was_ready {
-                crate::mark_index::update_marks_style_in_tx(tx, &unique, style)?;
+                crate::mark_index::update_marks_style_in_tx(tx, &index_refs, style)?;
             }
             Ok(())
         })?;
@@ -413,47 +447,55 @@ impl YuyueCore {
     /// looked at since then counts toward today's `count`. With `book`, only that book.
     pub fn review_today(&self, book: Option<String>, day_start: i64, count: u32) -> Result<ReviewDeck> {
         let store = self.read_store()?;
-        let gone: HashSet<String> = store
-            .entities("book/")?
-            .into_iter()
-            .filter(|(_, f)| !live(f))
-            .filter_map(|(e, _)| e.strip_prefix("book/").map(str::to_string))
-            .collect();
-        let prefix = match &book {
-            Some(b) => format!("mark/{b}/"),
-            None => "mark/".to_string(),
+        let mut gone: HashSet<String> = HashSet::new();
+        let mut reflow_to_parent: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+        for (entity, f) in store.entities("book/")? {
+            let Some(id) = entity.strip_prefix("book/") else { continue };
+            let rid = crate::pdf_reflow::pdf_reflow_id(id);
+            if !live(&f) {
+                gone.insert(id.to_string());
+                gone.insert(rid);
+            } else {
+                reflow_to_parent.insert(rid, id.to_string());
+            }
+        }
+        let prefixes: Vec<String> = match &book {
+            Some(b) => vec![format!("mark/{b}/"), format!("mark/{}/", crate::pdf_reflow::pdf_reflow_id(b))],
+            None => vec!["mark/".to_string()],
         };
         let now = now_ms();
         let mut done_today = 0u32;
         let mut due = BTreeMap::new();
         let limit = count as usize;
-        let upper = crate::store::prefix_upper(&prefix).unwrap();
-        store.visit_entities(&prefix, &upper, |entity, f| {
-            if !live(&f) { return; }
-            let Some((b, id)) = entity.strip_prefix("mark/").and_then(|r| r.split_once('/')) else { return };
-            if gone.contains(b) { return; }
-            let reviewed = int(&f, "reviewedAt");
-            if f.contains_key("reviewedAt") && reviewed >= day_start {
-                done_today += 1;
-                return;
-            }
-            let wait = match f.get("review").and_then(Value::as_str) {
-                Some("drop") => return,
-                Some(_) if now - reviewed < REVIEW_AGAIN_MS => return,
-                Some(_) => reviewed,
-                None => 0,
-            };
-            if done_today >= count { return; }
-            let at = int(&f, "at");
-            // Equal timestamps keep entity order, as in the original stable sort.
-            if due.len() >= limit && due.last_key_value().is_some_and(|((w, a, _), _)| (*w, *a) <= (wait, at)) {
-                return;
-            }
-            let Some(mark) = mark_from(id, &f) else { return };
-            let item = ReviewItem { book: b.to_string(), mark };
-            due.insert((wait, at, entity), item);
-            if due.len() > limit { due.pop_last(); }
-        })?;
+        for prefix in prefixes {
+            let upper = crate::store::prefix_upper(&prefix).unwrap();
+            store.visit_entities(&prefix, &upper, |entity, f| {
+                if !live(&f) { return; }
+                let Some((b, id)) = entity.strip_prefix("mark/").and_then(|r| r.split_once('/')) else { return };
+                if gone.contains(b) { return; }
+                let reviewed = int(&f, "reviewedAt");
+                if f.contains_key("reviewedAt") && reviewed >= day_start {
+                    done_today += 1;
+                    return;
+                }
+                let wait = match f.get("review").and_then(Value::as_str) {
+                    Some("drop") => return,
+                    Some(_) if now - reviewed < REVIEW_AGAIN_MS => return,
+                    Some(_) => reviewed,
+                    None => 0,
+                };
+                if done_today >= count { return; }
+                let at = int(&f, "at");
+                if due.len() >= limit && due.last_key_value().is_some_and(|((w, a, _), _)| (*w, *a) <= (wait, at)) {
+                    return;
+                }
+                let Some(mark) = mark_from(id, &f) else { return };
+                let display_book = reflow_to_parent.get(b).cloned().unwrap_or_else(|| b.to_string());
+                let item = ReviewItem { book: display_book, mark };
+                due.insert((wait, at, entity), item);
+                if due.len() > limit { due.pop_last(); }
+            })?;
+        }
         let left = count.saturating_sub(done_today) as usize;
         Ok(ReviewDeck { items: due.into_values().take(left).collect(), done_today })
     }
@@ -462,8 +504,9 @@ impl YuyueCore {
     pub fn set_mark_review(&self, book: String, id: String, keep: bool) -> Result<()> {
         self.book_dir(&book)?;
         check_id(&id)?;
+        let (storage_book, _) = self.resolve_mark_owner(&book, &id)?;
         lock(&self.store).set_fields(
-            &format!("mark/{book}/{id}"),
+            &format!("mark/{storage_book}/{id}"),
             &[("review", json!(if keep { "keep" } else { "drop" })), ("reviewedAt", json!(now_ms()))],
         )
     }
@@ -608,14 +651,15 @@ impl YuyueCore {
             let get = |k: &str| old.as_ref().and_then(|v| v.get(k)).and_then(Value::as_u64).unwrap_or(0);
             Ok(json!({ "read": get("read") + read_seconds as u64, "listen": get("listen") + listen_seconds as u64 }))
         };
+        let day_book = self.pdf_reflow_parent_internal(&book).unwrap_or_else(|| book.clone());
         let time_entity = format!("time/{book}/{device}");
         let time_field = format!("s{section}");
         let time_value = add(&store, &time_entity, &time_field)?;
         let day_entity = format!("days/{day}/{device}");
-        let day_value = add(&store, &day_entity, &book)?;
+        let day_value = add(&store, &day_entity, &day_book)?;
         store.set_many(&[
             (time_entity.as_str(), time_field.as_str(), time_value),
-            (day_entity.as_str(), book.as_str(), day_value),
+            (day_entity.as_str(), day_book.as_str(), day_value),
         ])
     }
 
@@ -705,22 +749,34 @@ impl YuyueCore {
         }
         let manifest = self.manifest(&book).ok();
         let script = self.effective_script(&book).ok().flatten();
+        let parent_pdf = self.pdf_reflow_parent_internal(&book);
+        let index_book = parent_pdf.as_deref().unwrap_or(&book);
+        let parent_manifest = parent_pdf.as_deref().and_then(|p| self.manifest_for_shelf(p).ok());
         let mark = Mark { id: id.clone(), section, start, end, text, style, note, at, heard };
         let mut store = lock(&self.store);
         let was_ready = store.mark_index_is_ready()?;
-        let book_fields = if was_ready { store.fields(&format!("book/{book}"))? } else { BTreeMap::new() };
+        let book_fields = if was_ready { store.fields(&format!("book/{index_book}"))? } else { BTreeMap::new() };
         let ent = format!("mark/{book}/{id}");
         let writes: Vec<(&str, &str, Value)> = fields.into_iter().map(|(f, v)| (ent.as_str(), f, v)).collect();
         store.set_many_then(&writes, |tx| {
             if was_ready && !book_fields.is_empty() && live(&book_fields) {
                 let record = crate::tracking::is_record(&book_fields);
-                let eff_manifest = if record { None } else { manifest.as_deref() };
-                let (book_title, book_authors) = crate::mark_index::resolve_book_meta(&book_fields, eff_manifest);
-                let chapter_title = eff_manifest
-                    .and_then(|m| crate::mark_index::chapter_title_for(m, section, start.sentence, script));
+                let meta_manifest = if record {
+                    None
+                } else {
+                    parent_manifest.as_deref().or(manifest.as_deref())
+                };
+                let (book_title, book_authors) = crate::mark_index::resolve_book_meta(&book_fields, meta_manifest);
+                let chapter_title = if record {
+                    None
+                } else {
+                    manifest
+                        .as_deref()
+                        .and_then(|m| crate::mark_index::chapter_title_for(m, section, start.sentence, script))
+                };
                 crate::mark_index::upsert_mark_row_in_tx(
                     tx,
-                    &book,
+                    index_book,
                     &book_title,
                     &book_authors,
                     chapter_title.as_deref(),
@@ -730,6 +786,23 @@ impl YuyueCore {
             Ok(())
         })?;
         Ok(mark)
+    }
+
+    /// Resolves `(storage_book_id, mark_index_book_id)` for a mark ID. Allows Global Notes
+    /// (keyed by parent PDF ID) to edit/delete/restore marks created inside a PDF's reflow book.
+    fn resolve_mark_owner(&self, book: &str, id: &str) -> Result<(String, String)> {
+        if let Some(parent) = self.pdf_reflow_parent_internal(book) {
+            return Ok((book.to_string(), parent));
+        }
+        let store = self.read_store()?;
+        if !store.fields(&format!("mark/{book}/{id}"))?.is_empty() {
+            return Ok((book.to_string(), book.to_string()));
+        }
+        let reflow = crate::pdf_reflow::pdf_reflow_id(book);
+        if !store.fields(&format!("mark/{reflow}/{id}"))?.is_empty() {
+            return Ok((reflow, book.to_string()));
+        }
+        Ok((book.to_string(), book.to_string()))
     }
 
     fn set_deleted(&self, kind: &str, book: &str, id: &str, deleted: bool) -> Result<()> {

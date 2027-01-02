@@ -1190,6 +1190,7 @@ struct MacReaderView: View {
         }
         .padding(.horizontal, MacToolbar.capsulePadX)
         .frame(height: MacToolbar.capsuleHeight)
+        .fixedSize(horizontal: true, vertical: false)
         .yyGlass(Capsule(), fill: paper.glass, line: paper.line, shadow: paper.isDark ? 0.3 : 0.06, radius: 7,
                  interactive: true, liquid: !paper.isEink)
         .accessibilityElement(children: .contain)
@@ -1220,7 +1221,7 @@ struct MacReaderView: View {
     // MARK: Search
 
     private var searchField: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             Image(systemName: "magnifyingglass")
                 .font(.yy(size: 13.5, weight: .medium))
                 .foregroundStyle(paper.ink2)
@@ -1228,7 +1229,7 @@ struct MacReaderView: View {
                 .textFieldStyle(.plain)
                 .font(.yy(size: 13, weight: .semibold))
                 .focused($searchFocused)
-                .frame(width: 140)
+                .frame(minWidth: 72, idealWidth: 96, maxWidth: 112)
                 .onSubmit { model.nextHit(forward: true) }
                 .onChange(of: model.query) { model.search() }
                 .onKeyPress(.escape) {
@@ -1263,7 +1264,7 @@ struct MacReaderView: View {
             .buttonStyle(.plain)
             .help("收起 Esc")
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 10)
         .frame(height: MacToolbar.capsuleHeight)
     }
 
@@ -2123,6 +2124,10 @@ struct MacReaderView: View {
     // MARK: Keys
 
     /// Keys the page hands over before turning pages.
+    static func handleKey(_ event: NSEvent, model: ReaderModel) -> Bool {
+        key(event, model: model)
+    }
+
     private static func key(_ event: NSEvent, model: ReaderModel) -> Bool {
         if model.openImage != nil {
             if event.keyCode == 53 { // esc
@@ -2708,7 +2713,7 @@ private struct PanelTabs<T: Hashable>: View {
 /// 目录: the book on top, then the chapters (read ones faded with the time spent, this one in
 /// the accent with how far, the rest with how long), with bookmarks beside. Notes live in their
 /// own dedicated toolbar panel (`NotesPanel`).
-private struct TocPanel: View {
+struct TocPanel: View {
     let model: ReaderModel
     @State private var tab = Tab.toc
     @State private var scrubbingFraction: Double?
@@ -3087,7 +3092,7 @@ private func empty(_ title: String, _ detail: String) -> some View {
 }
 
 /// 笔记: highlights and thoughts in the book's order; this page's in the accent.
-private struct NotesPanel: View {
+struct NotesPanel: View {
     let model: ReaderModel
     let edit: (Mark) -> Void
     let share: (Mark) -> Void
@@ -3957,7 +3962,7 @@ private struct NotePopRow: View {
 }
 
 /// 搜索结果: every hit with its context, by page; the current one filled.
-private struct SearchPanel: View {
+struct SearchPanel: View {
     let model: ReaderModel
     private let tint = YYTint.standard
 
@@ -4282,6 +4287,479 @@ private struct MacReaderBottomHoverSensor: NSViewRepresentable {
             isInside = next
             onHoverChange?(next)
         }
+    }
+}
+
+/// Reusable inner reflow reading stage for unified PDF reading on macOS so reflow mode shares
+/// full `ReaderModel` capabilities (pagination, selection cards, dictionary, translation,
+/// shadowing, rules, lightbox, context menu, keyboard shortcuts) inside `MacPdfView`'s shell.
+struct MacReflowStage: View {
+    @Bindable var model: ReaderModel
+    let paper: YYPaper
+    let tint: YYTint
+    let barAway: Bool
+    let onOpenCompanion: () -> Void
+    let onOpenSearch: () -> Void
+    let onOpenToc: () -> Void
+    let onOpenNotes: () -> Void
+    let onOpenCast: () -> Void
+    let onEditThought: (Mark) -> Void
+    let onShare: (String, String?, UInt32) -> Void
+
+    @Environment(\.openSettings) private var openSettings
+    @AppStorage(PageTurnPrefs.key) private var pageTurnRaw = PageTurn.slide.rawValue
+    @AppStorage("reader.twoColumns") private var twoColumns = true
+    @AppStorage("appearance.tint") private var tintID = YYTint.byDefault.id
+    @State private var multiTranslate: MultiTranslateRequest?
+    @State private var translatePinned = false
+    @State private var webSearchSheet: WebSearchRequest?
+    @State private var webSearchClipMark: Mark?
+
+    private var cardInsets: EdgeInsets {
+        EdgeInsets(top: 0, leading: 0, bottom: barAway ? 0 : 68, trailing: 0)
+    }
+
+    private var cardKind: Int {
+        if model.selection != nil { return 1 }
+        if model.openMark != nil { return 2 }
+        if model.speakerPick != nil { return 3 }
+        if model.lookup != nil { return 4 }
+        if model.sentenceTranslation != nil { return 5 }
+        return 0
+    }
+
+    var body: some View {
+        applyReflowSheets(to: applyReflowOverlays(to: stageCore))
+    }
+
+    private var stageCore: some View {
+        ZStack {
+            PagerView(pager: model.pager)
+            ZStack {
+                if model.listenOnly { ListenOnlyCover(model: model).transition(.opacity) }
+            }
+            .animation(YYMotion.standard, value: model.listenOnly)
+            ZStack { cards }
+                .animation(YYMotion.exit, value: cardKind)
+            ZStack { multiTranslateOverlay }
+                .animation(YYMotion.exit, value: multiTranslate?.id)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func applyReflowOverlays<V: View>(to content: V) -> some View {
+        content
+            .overlay(alignment: .trailing) {
+                if model.effectiveMode == .scrolled,
+                   !model.listenOnly,
+                   !model.searchShown {
+                    ScrolledEdgeScrubber(
+                        model: model,
+                        paper: paper,
+                        tint: tint,
+                        topInset: 14,
+                        bottomInset: barAway ? 26 : 86
+                    )
+                }
+            }
+            .overlay(alignment: .bottom) { reflowBottomCards }
+            .overlay {
+                if let img = model.openImage {
+                    ReaderImageLightbox(
+                        image: img,
+                        core: model.core,
+                        bookID: model.bookID,
+                        paper: paper
+                    ) {
+                        model.openImage = nil
+                    }
+                    .transition(YYMotion.popoverTransition(anchor: .center))
+                }
+            }
+            .animation(YYMotion.standard, value: model.openImage != nil)
+            .onAppear {
+                model.pager.pageTurn = PageTurn.of(pageTurnRaw)
+                model.pager.prefersTwoColumns = twoColumns
+                model.pager.menuItems = { menuItems() }
+                let box = model
+                model.pager.keyHandler = { [weak box] event in box.map { MacReaderView.handleKey(event, model: $0) } ?? false }
+            }
+            .onChange(of: pageTurnRaw) { _, raw in model.pager.pageTurn = PageTurn.of(raw) }
+            .onChange(of: twoColumns) { _, on in model.pager.prefersTwoColumns = on }
+            .onChange(of: tintID) { _, _ in model.applyCurrentTint() }
+            .task {
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(30))
+                    model.tick()
+                }
+            }
+    }
+
+    private var reflowBottomCards: some View {
+        VStack(spacing: 10) {
+            if let e = model.elsewhere {
+                ElsewhereCard(elsewhere: e, tint: tint, stay: { model.elsewhere = nil }, jump: { model.jumpElsewhere() })
+                    .frame(width: 396)
+                    .transition(YYMotion.slideTransition(edge: .bottom))
+            }
+            if let open = model.openNote {
+                FootnoteCard(open: open, bookTitle: model.detail?.summary.title ?? "", tint: tint,
+                             toNotes: { model.goToNotes() }, done: { model.openNote = nil })
+                    .frame(width: 440)
+                    .transition(YYMotion.slideTransition(edge: .bottom))
+            }
+            if let back = model.sleepReturn {
+                SleepReturnCard(when: back.when, place: "\(back.chapter) \(back.at)") { model.answerSleepReturn(go: $0) }
+                    .transition(YYMotion.slideTransition(edge: .bottom))
+            }
+            if let back = model.returnTo, !model.immersive {
+                ReturnPill(
+                    page: back.page,
+                    paper: paper,
+                    direction: model.returnDirection,
+                    dismiss: { model.dismissReturn() },
+                    action: { model.goBack() }
+                )
+                .transition(YYMotion.slideTransition(edge: .bottom))
+            }
+        }
+        .padding(.bottom, barAway ? 32 : 82)
+        .animation(YYMotion.standard, value: model.elsewhere == nil)
+        .animation(YYMotion.standard, value: model.returnTo == nil)
+        .animation(YYMotion.standard, value: model.openNote)
+        .animation(YYMotion.standard, value: model.sleepReturn)
+    }
+
+    private func applyReflowSheets<V: View>(to content: V) -> some View {
+        content
+            .modifier(SpeakerOthersSheet(model: model))
+            .sheet(isPresented: $model.rulesShown) {
+                ReplaceRulesView(core: model.core, bookID: model.bookID, bookTitle: model.detail?.summary.title ?? "", back: model.rulesFromSettings ? {
+                    model.rulesShown = false
+                    model.settingsShown = true
+                } : nil) {
+                    model.rulesShown = false
+                }
+            }
+            .sheet(item: $model.quickColorSelection, onDismiss: {
+                if model.pendingColorRuleDraft != nil { model.colorRulesShown = true }
+            }) { picked in
+                SelectionColorRuleSheet(
+                    core: model.core,
+                    bookID: model.bookID,
+                    bookTitle: model.detail?.summary.title ?? "",
+                    rawText: picked.text,
+                    onApplied: { toast in model.show(toast) },
+                    onOpenFullEditor: { draft in
+                        model.pendingColorRuleDraft = draft
+                        model.quickColorSelection = nil
+                    },
+                    done: { model.quickColorSelection = nil }
+                )
+            }
+            .sheet(isPresented: $model.colorRulesShown, onDismiss: {
+                model.pendingColorRuleDraft = nil
+            }) {
+                ColorRulesView(
+                    core: model.core,
+                    bookID: model.bookID,
+                    bookTitle: model.detail?.summary.title ?? "",
+                    initialDraft: model.pendingColorRuleDraft,
+                    done: { model.colorRulesShown = false }
+                )
+            }
+            .sheet(isPresented: $model.fontBookShown) {
+                FontBook(choose: { id in
+                    FontRow.add(id)
+                    model.update { FontShelf.shared.apply(id, to: &$0) }
+                    FontShelf.shared.ensure(id)
+                }, current: FontShelf.id(of: model.settings))
+                .paperWindow()
+            }
+            .sheet(item: $webSearchSheet, onDismiss: { webSearchClipMark = nil }) { req in
+                WebSearchSheetView(
+                    core: model.core,
+                    request: req,
+                    onClipToNote: { snippet in
+                        if var mark = webSearchClipMark {
+                            let merged = [mark.note, snippet].compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: "\n")
+                            model.setNote(merged, of: mark)
+                            mark.note = merged
+                            webSearchClipMark = mark
+                            model.show(Library.Toast(icon: "square.and.pencil", title: String(localized: "已摘录查词记录"), detail: req.query))
+                        } else {
+                            TranslatePrefs.copyToClipboard(snippet)
+                            model.show(Library.Toast(icon: "square.and.pencil", title: String(localized: "已复制查词链接"), detail: req.query))
+                        }
+                    },
+                    onClose: {
+                        webSearchClipMark = nil
+                        webSearchSheet = nil
+                    }
+                )
+                .paperWindow()
+            }
+            .yySystemTranslationRunner(model.translator)
+            .shadowingPracticeHost(request: Binding(get: { model.shadowingRequest }, set: { model.shadowingRequest = $0 }))
+    }
+
+    @ViewBuilder private var cards: some View {
+        if let selection = model.selection {
+            GeometryReader { g in
+                SelectionCard(
+                    model: model,
+                    current: nil,
+                    thought: { if let mark = model.mark() { onEditThought(mark) } },
+                    shadow: ShadowingFeature.enabled && !selection.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        ? { model.openSelectionShadowing(selection.text, section: selection.section) }
+                        : nil,
+                    translate: { translate(selection.text) },
+                    lookUp: WordLookup.query(fromSelection: selection.text) != nil
+                        ? { model.lookUp(selection: selection) }
+                        : nil,
+                    ask: { ask(selection.text) },
+                    colorRule: selection.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        ? nil
+                        : { model.openQuickColor(for: selection.text) },
+                    share: { onShare(selection.text, nil, selection.section) },
+                    webSearch: { engine, query in openWebSearch(engine, query: query) }
+                )
+                .fixedSize()
+                .modifier(Above(rect: selection.rect, in: g.size, insets: cardInsets))
+            }
+            .transition(.opacity)
+        } else if let open = model.openMark {
+            GeometryReader { g in
+                let anchor = open.rect ?? CGRect(x: open.at.x - 1, y: open.at.y - 12, width: 2, height: 24)
+                SelectionCard(
+                    model: model,
+                    current: open.mark,
+                    thought: { onEditThought(open.mark); model.dismissCards() },
+                    shadow: ShadowingFeature.enabled && !open.mark.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        ? { model.openSelectionShadowing(open.mark.text, section: open.mark.section) }
+                        : nil,
+                    translate: { translate(open.mark.text) },
+                    lookupWord: open.word.map { w in (text: w.text, run: { model.look(up: w) }) },
+                    lookUp: open.word == nil && WordLookup.query(fromSelection: open.mark.text) != nil
+                        ? { model.lookUp(mark: open.mark, anchorRect: anchor) }
+                        : nil,
+                    ask: { ask(open.mark.text) },
+                    share: { onShare(open.mark.text, open.mark.note, open.mark.section) },
+                    webSearch: { engine, query in openWebSearch(engine, query: query) }
+                )
+                .fixedSize()
+                .modifier(Above(rect: anchor, in: g.size, insets: cardInsets))
+                .opacity(model.markDragging ? 0 : 1)
+                .allowsHitTesting(!model.markDragging)
+                .animation(YYMotion.quick, value: model.markDragging)
+            }
+            .transition(.opacity)
+        } else if let pick = model.speakerPick {
+            GeometryReader { g in
+                let lang = model.player?.language ?? model.detail?.summary.language ?? "zh-Hans"
+                let cfg = (try? model.core.castConfig(bookId: model.bookID))
+                    ?? CastConfig(enabled: false, mode: .off, troupePreset: "cloud_director", narratorVoice: nil, dialogueVoice: nil, skipSpeechTags: false)
+                let resolvedVoice = CastVoiceHelper.resolvedVoice(
+                    for: pick.line.roleId ?? "nar",
+                    bookID: model.bookID,
+                    language: lang,
+                    config: cfg,
+                    characters: pick.characters,
+                    player: model.player
+                )
+                ZStack(alignment: .topLeading) {
+                    Color.clear.contentShape(.rect).onTapGesture { model.speakerPick = nil }
+                    SpeakerCard(
+                        pick: pick,
+                        voiceCapability: CastVoiceHelper.capability(for: resolvedVoice),
+                        voiceName: resolvedVoice.map(Voices.title) ?? String(localized: "默认声音"),
+                        choose: { model.setSpeaker($0, section: pick.section, line: pick.line) },
+                        onDelivery: { kind, mood, dir in
+                            model.setLineDelivery(section: pick.section, line: pick.line, kind: kind, mood: mood, direction: dir)
+                        },
+                        onPreview: {
+                            guard let v = resolvedVoice else { return }
+                            let sents = (try? model.core.sentences(bookId: model.bookID, section: pick.section)) ?? []
+                            let idx = Int(pick.line.first)
+                            let txt = (idx >= 0 && idx < sents.count) ? sents[idx] : String(localized: "你好，这一段由我来读。")
+                            let acting = VoiceActing(direction: pick.line.direction, mood: pick.line.mood, utteranceKind: pick.line.utteranceKind)
+                            Voices.preview(v, text: txt, language: lang, acting: acting)
+                        },
+                        onOpenCast: {
+                            model.speakerPick = nil
+                            onOpenCast()
+                        },
+                        onClose: { model.speakerPick = nil },
+                        others: { model.speakerOthers = pick; model.speakerPick = nil }
+                    )
+                    .modifier(AtPoint(point: pick.at, size: g.size))
+                }
+            }
+            .transition(.opacity)
+        } else if let lookup = model.lookup {
+            GeometryReader { g in
+                WordCard(model: model, lookup: lookup, readerHeight: g.size.height - cardInsets.top - cardInsets.bottom)
+                    .task(id: lookup.id) { await model.loadWordCount(for: lookup) }
+                    .fixedSize()
+                    .modifier(Beneath(rect: lookup.rect, in: g.size, insets: cardInsets))
+            }
+            .transition(.opacity)
+        } else if let item = model.sentenceTranslation {
+            GeometryReader { g in
+                SentenceCard(model: model, item: item)
+                    .fixedSize()
+                    .modifier(Beneath(rect: CGRect(x: item.at.x, y: item.at.y - 12, width: 2, height: 24), in: g.size, insets: cardInsets))
+            }
+            .transition(.opacity)
+        }
+    }
+
+    @ViewBuilder private var multiTranslateOverlay: some View {
+        if let req = multiTranslate {
+            ZStack(alignment: .topTrailing) {
+                if !translatePinned {
+                    Color.clear.contentShape(.rect).onTapGesture { multiTranslate = nil }
+                }
+                MultiTranslateView(
+                    core: model.core,
+                    initialText: req.text,
+                    bookLanguage: req.bookLanguage,
+                    isPhone: false,
+                    onSpeak: { model.say($0) },
+                    onSaveThought: { translated in
+                        TranslatePrefs.copyToClipboard(translated)
+                        model.show(Library.Toast(icon: "square.and.pencil", title: String(localized: "已复制译文"), detail: String(localized: "可直接粘贴至想法")))
+                    },
+                    onSaveVocab: { word, meaning in
+                        let sec = model.section ?? 0
+                        _ = try? model.core.addWord(word: word, phonetic: nil, meaning: meaning, book: model.bookID, section: sec, sentence: 0, context: req.text)
+                        NotificationCenter.default.post(name: .vocabChanged, object: nil)
+                    },
+                    onOpenSettings: {
+                        multiTranslate = nil
+                        ToolsFocus.shared.openTools(module: .translate) { openSettings() }
+                    },
+                    onClose: { multiTranslate = nil },
+                    pinned: $translatePinned
+                )
+                .id(req.id)
+                .frame(width: 392)
+                .clipShape(.rect(cornerRadius: 14))
+                .yyFloatCard(.rect(cornerRadius: 14), shadow: ForeignCardShadow.layers)
+                .transition(YYMotion.popoverTransition(anchor: .topTrailing))
+                .padding(.top, 56)
+                .padding(.trailing, 20)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+        }
+    }
+
+    private func translate(_ text: String) {
+        model.dismissCards()
+        multiTranslate = MultiTranslateRequest(text: text, bookLanguage: model.detail?.summary.language)
+    }
+
+    private func openWebSearch(_ engine: WebSearchEngine, query: String) {
+        let clipMark = model.openMark?.mark
+        model.dismissCards()
+        performWebSearch(engine: engine, query: query) { req in
+            webSearchClipMark = clipMark
+            webSearchSheet = req
+        }
+    }
+
+    private func ask(_ text: String) {
+        model.captureCompanionAnchor()
+        model.dismissCards()
+        onOpenCompanion()
+        if let auto = CompanionPrompts.resolvedSelectionPrompt() {
+            let anchor = model.companionAnchor
+            model.clearCompanionQuote()
+            model.companion.ask(
+                auto.question,
+                quote: text,
+                anchor: anchor,
+                action: auto.commandAction,
+                displayQuestion: auto.displayTitle
+            )
+        } else {
+            model.companionQuote = text
+        }
+    }
+
+    private func menuItems() -> [NSMenuItem] {
+        if let selection = model.selection {
+            var items: [NSMenuItem] = MarkStyle.colours.enumerated().map { i, style in
+                ActionMenuItem(String(localized: "划\(style.name)"), symbol: style == .wave ? "scribble" : "highlighter", key: "\(i + 1)") { model.mark(style) }
+            }
+            items.append(ActionMenuItem(String(localized: "划下划线"), symbol: "underline") { model.mark(.underline) })
+            items.append(.separator())
+            items.append(ActionMenuItem(String(localized: "想法…"), symbol: "square.and.pencil") { if let mark = model.mark() { onEditThought(mark) } })
+            items.append(ActionMenuItem(String(localized: "从此处朗读"), symbol: "speaker.wave.2") { model.readFromSelection() })
+            if ShadowingFeature.enabled && !selection.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                items.append(ActionMenuItem(String(localized: "跟读"), symbol: "waveform.and.mic") {
+                    model.openSelectionShadowing(selection.text, section: selection.section)
+                })
+            }
+            items.append(ActionMenuItem(String(localized: "问书伴"), symbol: "sparkle") { ask(selection.text) })
+            if WordLookup.query(fromSelection: selection.text) != nil {
+                items.append(ActionMenuItem(String(localized: "查词典"), symbol: "character.book.closed") { model.lookUp(selection: selection) })
+            }
+            items.append(ActionMenuItem(String(localized: "翻译"), symbol: "translate") { translate(selection.text) })
+            items.append(ActionMenuItem(String(localized: "复制"), symbol: "doc.on.doc", key: "c", modifiers: .command) { model.copySelection() })
+            items.append(ActionMenuItem(String(localized: "分享…"), symbol: "square.and.arrow.up") { onShare(selection.text, nil, selection.section) })
+            return items
+        }
+        if let targetMark = model.openMark?.mark ?? model.contextMark {
+            var items: [NSMenuItem] = []
+            let hitWord = model.contextWord ?? model.openMark?.word
+            if let w = hitWord {
+                items.append(ActionMenuItem(String(localized: "查词典「\(w.text)」"), symbol: "character.book.closed") { model.look(up: w) })
+                items.append(.separator())
+            } else if WordLookup.query(fromSelection: targetMark.text) != nil {
+                let anchor = model.openMark?.rect ?? CGRect(x: model.contextPoint.x - 1, y: model.contextPoint.y - 12, width: 2, height: 24)
+                items.append(ActionMenuItem(String(localized: "查词典"), symbol: "character.book.closed") { model.lookUp(mark: targetMark, anchorRect: anchor) })
+                items.append(.separator())
+            }
+            items.append(ActionMenuItem(targetMark.note == nil ? String(localized: "写想法…") : String(localized: "编辑想法…"), symbol: "pencil") { onEditThought(targetMark); model.dismissCards() })
+            if ShadowingFeature.enabled {
+                items.append(ActionMenuItem(String(localized: "跟读"), symbol: "waveform.and.mic") {
+                    model.openSelectionShadowing(targetMark.text, section: targetMark.section)
+                })
+            }
+            items.append(contentsOf: [
+                ActionMenuItem(String(localized: "复制"), symbol: "doc.on.doc") { model.dismissCards(); model.copyText(targetMark.text) },
+                ActionMenuItem(String(localized: "分享书摘…"), symbol: "square.and.arrow.up") { onShare(targetMark.text, targetMark.note, targetMark.section) },
+                .separator(),
+                ActionMenuItem(String(localized: "删除划线"), symbol: "trash") { model.deleteMark(targetMark) },
+            ])
+            return items
+        }
+        let marked = model.bookmarkHere != nil
+        var items: [NSMenuItem] = []
+        if let w = model.contextWord {
+            items.append(ActionMenuItem(String(localized: "查词典「\(w.text)」"), symbol: "character.book.closed") { model.look(up: w) })
+            items.append(.separator())
+        }
+        if let c = model.contextSentence {
+            items.append(ActionMenuItem(String(localized: "从此处朗读"), symbol: "headphones") { model.read(from: c.section, sentence: c.sentence) })
+            if model.isPlaying {
+                items.append(ActionMenuItem(String(localized: "暂停朗读"), symbol: "pause") { model.togglePlay() })
+            }
+        } else {
+            items.append(ActionMenuItem(model.isPlaying ? String(localized: "暂停朗读") : String(localized: "从这页读"), symbol: model.isPlaying ? "pause" : "headphones") { model.togglePlay() })
+        }
+        items.append(contentsOf: [
+            ActionMenuItem(marked ? String(localized: "取消书签") : String(localized: "加书签"), symbol: marked ? "bookmark.slash" : "bookmark", key: "d", modifiers: .command) { model.toggleBookmark() },
+            .separator(),
+            ActionMenuItem(model.translateShown ? String(localized: "收起译文") : String(localized: "译文对照"), symbol: "translate") {
+                model.setTranslateShown(!model.translateShown)
+            },
+            ActionMenuItem(String(localized: "书内搜索"), symbol: "magnifyingglass", key: "f", modifiers: .command) { onOpenSearch() },
+            ActionMenuItem(String(localized: "目录"), symbol: "list.bullet") { onOpenToc() },
+            ActionMenuItem(String(localized: "笔记"), symbol: "note.text") { onOpenNotes() },
+        ])
+        return items
     }
 }
 

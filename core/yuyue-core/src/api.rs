@@ -858,6 +858,9 @@ impl YuyueCore {
         self.book_dir(&id)?;
         crate::companion::coverage::invalidate_book_on_delete_internal(self, &id);
         self.invalidate_section_html_cache(&id);
+        let reflow_id = crate::pdf_reflow::pdf_reflow_id(&id);
+        crate::companion::coverage::invalidate_book_on_delete_internal(self, &reflow_id);
+        self.invalidate_section_html_cache(&reflow_id);
         lock(&self.store).set_fields(&format!("book/{id}"), &[("deleted", json!(true)), ("deletedAt", json!(now_ms()))])?;
         Ok(())
     }
@@ -926,6 +929,7 @@ impl YuyueCore {
                 std::fs::remove_dir_all(dir)?;
                 n += 1;
             }
+            self.cleanup_reflow_dir(&id);
         }
         Ok(n)
     }
@@ -1130,9 +1134,17 @@ impl YuyueCore {
         let m = self.manifest(&book_id)?;
         let fraction = fraction(&m, position);
         let now = now_ms();
+        let reflow_meta = self.pdf_reflow_meta_for_reflow(&book_id);
+        let parent_pdf_manifest = reflow_meta
+            .as_ref()
+            .and_then(|meta| self.manifest_for_shelf(&meta.parent_pdf).ok());
         let mut store = lock(&self.store);
-        let entity = format!("progress/{book_id}/{}", store.device());
-        let book = format!("book/{book_id}");
+        let device = store.device().to_string();
+        let entity = format!("progress/{book_id}/{device}");
+        let book_entity = match &reflow_meta {
+            Some(meta) => format!("book/{}", meta.parent_pdf),
+            None => format!("book/{book_id}"),
+        };
         // Retain the previous frontier when revisiting earlier pages. Legacy records
         // have only section/fraction, which are also the best available initial frontier.
         let prev_val = store.get(&entity, "position")?;
@@ -1155,12 +1167,40 @@ impl YuyueCore {
             "furthestSentence": furthest_sen,
             "furthestFraction": furthest_frac,
         });
-        let needs_started = store.get(&book, "startedAt")?.is_none_or(|v| v.is_null());
-        let mut writes: Vec<(&str, &str, Value)> = Vec::with_capacity(3);
+        let parent_progress_update = if let Some(meta) = &reflow_meta {
+            let pdf_page = meta.page_for_position(position.section, position.sentence);
+            let parent_ent = format!("progress/{}/{device}", meta.parent_pdf);
+            let prev_parent = store.get(&parent_ent, "position")?;
+            let (_, prev_pdf_page) = prev_parent.as_ref().map(progress_frontier_pos).unwrap_or((0, 0));
+            let prev_parent_frac = prev_parent.as_ref().map(progress_furthest_fraction).unwrap_or(0.0);
+            let parent_pos = Position { section: 0, sentence: pdf_page };
+            let pdf_frac = parent_pdf_manifest
+                .as_deref()
+                .map(|pm| super::api::fraction(pm, parent_pos))
+                .filter(|&f| f > 0.0 || pdf_page == 0)
+                .unwrap_or(fraction);
+            let parent_val = json!({
+                "section": 0,
+                "sentence": pdf_page,
+                "fraction": pdf_frac,
+                "at": now,
+                "furthestSection": 0,
+                "furthestSentence": prev_pdf_page.max(pdf_page),
+                "furthestFraction": prev_parent_frac.max(pdf_frac).clamp(0.0, 1.0),
+            });
+            Some((parent_ent, parent_val))
+        } else {
+            None
+        };
+        let needs_started = store.get(&book_entity, "startedAt")?.is_none_or(|v| v.is_null());
+        let mut writes: Vec<(&str, &str, Value)> = Vec::with_capacity(4);
         writes.push((entity.as_str(), "position", value));
-        writes.push((book.as_str(), "openedAt", json!(now)));
+        if let Some((ref parent_ent, ref parent_val)) = parent_progress_update {
+            writes.push((parent_ent.as_str(), "position", parent_val.clone()));
+        }
+        writes.push((book_entity.as_str(), "openedAt", json!(now)));
         if needs_started {
-            writes.push((book.as_str(), "startedAt", json!(now)));
+            writes.push((book_entity.as_str(), "startedAt", json!(now)));
         }
         store.set_many(&writes)?;
         Ok(())
@@ -1627,7 +1667,10 @@ impl YuyueCore {
         let mut m = book::load(&dir)?;
         // A recording has nothing the importer made, so nothing to make again.
         let mut rebuilt_on_disk = false;
-        if m.version != book::FORMAT_VERSION && !matches!(m.format, Format::Audio | Format::Podcast) {
+        if m.version != book::FORMAT_VERSION
+            && !matches!(m.format, Format::Audio | Format::Podcast)
+            && !crate::pdf_reflow::is_reflow_dir(&dir)
+        {
             m = book::reimport(&self.books_dir, id, None)?;
             rebuilt_on_disk = true;
         }
@@ -1816,10 +1859,12 @@ impl YuyueCore {
     }
 
     fn summary_inner(&self, id: &str, allow_reimport: bool) -> Result<BookSummary> {
+        let parent_pdf = self.pdf_reflow_parent_internal(id);
+        let meta_id = parent_pdf.as_deref().unwrap_or(id);
         let (fields, memberships, latest, furthest_progress, tags) = {
             let store = self.read_store()?;
-            let fields = store.fields(&format!("book/{id}"))?;
-            let memberships = crate::shelf::collections_by_book(&store, Some(id))?.remove(id).unwrap_or_default();
+            let fields = store.fields(&format!("book/{meta_id}"))?;
+            let memberships = crate::shelf::collections_by_book(&store, Some(meta_id))?.remove(meta_id).unwrap_or_default();
             let latest = self.all_progress_with(&store, id)?.into_iter().next();
             let mut furthest = 0.0_f64;
             store.visit_prefix_rows(&format!("progress/{id}/"), |_, field, val, _| {
@@ -1827,7 +1872,7 @@ impl YuyueCore {
                     furthest = furthest.max(progress_furthest_fraction(&val));
                 }
             })?;
-            let tags = crate::tracking::tags_of(&store, id)?;
+            let tags = crate::tracking::tags_of(&store, meta_id)?;
             (fields, memberships, latest, furthest, tags)
         };
         let record = crate::tracking::is_record(&fields);

@@ -7,7 +7,7 @@ struct ReaderScreen: View {
     let library: Library
     let bookID: String
     @State private var model: ReaderModel?
-    @State private var pdf: PdfModel?
+    @State private var pdfSession: PdfReaderSession?
     @State private var audio: AudiobookPlayer?
     #if os(macOS)
     /// 重新导入 from the card, when this window is the one the reader is looking at.
@@ -16,7 +16,7 @@ struct ReaderScreen: View {
 
     private var isOpeningBook: Bool {
         if let model { return model.detail != nil && model.isOpening }
-        if pdf != nil || audio != nil { return false }
+        if pdfSession != nil || audio != nil { return false }
         let format = library.books.first(where: { $0.id == bookID })?.format
         return format != .pdf && format != .audio
     }
@@ -43,23 +43,23 @@ struct ReaderScreen: View {
                         .background(ReaderWindowShape(kind: .book))
                         #endif
                 }
-            } else if let pdf {
-                if !pdf.opened {
+            } else if let pdfSession {
+                if !pdfSession.pdf.opened {
                     UnopenedBook(
                         library: library,
-                        blocked: pdf.openBlocked ?? BlockedBook(
+                        blocked: pdfSession.pdf.openBlocked ?? BlockedBook(
                             bookID: bookID,
                             title: String(localized: "无法打开此书"),
-                            message: pdf.failure ?? String(localized: "无法读取此书，文件可能已损坏"),
+                            message: pdfSession.pdf.failure ?? String(localized: "无法读取此书，文件可能已损坏"),
                             reimport: false
                         )
                     )
                 } else {
                     #if os(macOS)
-                    MacPdfView(model: pdf)
+                    MacPdfView(session: pdfSession)
                         .background(ReaderWindowShape(kind: .book))
                     #else
-                    PhonePdfView(model: pdf)
+                    PhonePdfView(session: pdfSession)
                     #endif
                 }
             } else if let audio {
@@ -90,27 +90,43 @@ struct ReaderScreen: View {
             #if os(macOS)
             OneWindowPerBook.rememberActive(bookID)
             #endif
-            guard model == nil, pdf == nil, audio == nil else { return }
+            guard model == nil, pdfSession == nil, audio == nil else { return }
+            let book = library.books.first(where: { $0.id == bookID })
+            let format = book?.format
             #if os(iOS)
             // Still being read aloud from the shelf: pick it up as it is.
-            if let held = library.nowPlaying, held.bookID == bookID {
-                if let held = held as? ReaderModel { model = held; held.consumeIntent() } else if let held = held as? PdfModel { pdf = held } else if let held = held as? AudiobookPlayer { audio = held }
+            if let held = library.nowPlaying, held.bookID == bookID || (held as? ReaderModel)?.parentPdfID == bookID {
+                if let held = held as? ReaderModel {
+                    held.consumeIntent()
+                    if held.parentPdfID == bookID {
+                        pdfSession = PdfReaderSession(library: library, bookID: bookID, adoptedReflow: held)
+                    } else {
+                        model = held
+                    }
+                } else if let held = held as? PdfModel {
+                    pdfSession = PdfReaderSession(library: library, bookID: bookID, adoptedPdf: held)
+                } else if let held = held as? AudiobookPlayer {
+                    audio = held
+                }
                 library.nowPlaying = nil
-                if model != nil || pdf != nil || audio != nil { return }
+                if model != nil || pdfSession != nil || audio != nil { return }
             }
             #else
             // Headless background playback (e.g. Desktop Book-Lyrics or Podcast 播放条): adopt the
             // live model cleanly so opening 原书 lands straight on the active voice without blanking.
-            if let held = library.nowPlaying, held.bookID == bookID {
+            if let held = library.nowPlaying, held.bookID == bookID || (held as? ReaderModel)?.parentPdfID == bookID {
                 if let held = held as? ReaderModel {
                     held.syncPagerToActivePlaybackIfNeeded()
                     held.consumeIntent()
-                    model = held
-                    library.openModels.add(held)
+                    if held.parentPdfID == bookID {
+                        pdfSession = PdfReaderSession(library: library, bookID: bookID, adoptedReflow: held)
+                    } else {
+                        model = held
+                        library.openModels.add(held)
+                    }
                     return
                 } else if let held = held as? PdfModel {
-                    pdf = held
-                    library.openPdfs.add(held)
+                    pdfSession = PdfReaderSession(library: library, bookID: bookID, adoptedPdf: held)
                     return
                 } else if let held = held as? AudiobookPlayer {
                     audio = held
@@ -118,8 +134,6 @@ struct ReaderScreen: View {
                 }
             }
             #endif
-            let book = library.books.first(where: { $0.id == bookID })
-            let format = book?.format
             if format == .audio, let book {
                 audio = AudiobookPlayer(library: library, book: book)
                 // 接着听 plays at once; opened from the shelf, it waits for ▶.
@@ -131,12 +145,7 @@ struct ReaderScreen: View {
                 default: break
                 }
             } else if format == .pdf {
-                let openedPdf = PdfModel(library: library, bookID: bookID)
-                pdf = openedPdf
-                library.openPdfs.add(openedPdf)
-                if openedPdf.opened {
-                    AirTraffic.trackReadingOpened(format: "pdf", paperTheme: openedPdf.night ? "dark" : "plain")
-                }
+                pdfSession = PdfReaderSession(library: library, bookID: bookID)
             } else {
                 let openedModel = ReaderModel(library: library, bookID: bookID)
                 model = openedModel
@@ -161,10 +170,9 @@ struct ReaderScreen: View {
         .onReceive(NotificationCenter.default.publisher(for: .bookRemoved)) { n in
             guard n.object as? String == bookID else { return }
             model?.abandon()
-            pdf?.abandon()
+            pdfSession?.abandon()
             audio?.abandon()
             if let model { library.openModels.remove(model) }
-            if let pdf { library.openPdfs.remove(pdf) }
             #if os(macOS)
             OneWindowPerBook.closeWindow(bookID)
             #else
@@ -174,37 +182,28 @@ struct ReaderScreen: View {
         .onDisappear {
             #if os(iOS)
             if let model { library.openModels.remove(model) }
-            if let pdf { library.openPdfs.remove(pdf) }
+            pdfSession?.handleDisappear()
             // Closing the pages doesn't stop the voice: the 播放条 over the tabs carries on with it.
             if let model, model.isPlaying {
                 model.flush()
                 library.nowPlaying = model
-            } else if let pdf, pdf.isPlaying {
-                pdf.flush()
-                library.nowPlaying = pdf
             } else if let audio, audio.isPlaying {
                 library.nowPlaying = audio
             } else {
                 model?.close()
-                pdf?.close()
                 audio?.close()
             }
             #else
             if let model { library.openModels.remove(model) }
-            if let pdf { library.openPdfs.remove(pdf) }
             if !AppDelegate.isTerminating {
                 OneWindowPerBook.windowDidDisappear(bookID)
             }
+            pdfSession?.handleDisappear()
             // An episode or background-playing book stays alive in `nowPlaying` without its window.
             if let model, library.nowPlaying === model {
                 model.flush()
             } else {
                 model?.close()
-            }
-            if let pdf, library.nowPlaying === pdf {
-                // Keep headless PDF listening active in the background.
-            } else {
-                pdf?.close()
             }
             if let audio, library.nowPlaying === audio {
                 // Keep headless audiobook playback active in the background.
@@ -907,6 +906,329 @@ private struct ReaderContent: View {
 }
 
 #if os(iOS)
+/// Reusable inner reflow reading stage for unified PDF reading on iOS (`PhonePdfView`).
+struct PhoneReflowStage: View {
+    @Bindable var model: ReaderModel
+    let onOpenCompanion: () -> Void
+
+    @AppStorage(PageTurnPrefs.key) private var pageTurnRaw = PageTurn.slide.rawValue
+    @AppStorage("reader.twoColumns") private var twoColumns = true
+    @AppStorage("appearance.tint") private var tintID = YYTint.byDefault.id
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var thought: Mark?
+    @State private var multiTranslate: MultiTranslateRequest?
+    @State private var webSearchSheet: WebSearchRequest?
+    @State private var webSearchClipMark: Mark?
+    @State private var translateSettingsShown = false
+    @State private var castSheetFromSpeaker = false
+    @State private var sharing: QuoteShare?
+
+    private var paper: YYPaper { model.paperTokens }
+
+    private var cardInsets: EdgeInsets {
+        let s = model.pager.safeAreaInsets
+        return EdgeInsets(top: s.top, leading: s.left, bottom: s.bottom, trailing: s.right)
+    }
+
+    var body: some View {
+        applyReflowSheets(to: applyReflowOverlays(to: pagerStage))
+    }
+
+    private var pagerStage: some View {
+        let wide = InnerDisplay.isOn(sizeClass)
+        return GeometryReader { g in
+            PagerView(pager: model.pager, spread: wide, fold: wide ? InnerDisplay.fold(in: g, layoutDirectionBehavior: .fixed) : nil)
+                .ignoresSafeArea()
+        }
+        .ignoresSafeArea()
+        .background(paper.bg.ignoresSafeArea())
+        .overlay { if wide { SpreadNumbers(model: model) } }
+        .overlay { if model.listenOnly { ListenOnlyCover(model: model) } }
+        .overlay { cards.ignoresSafeArea() }
+    }
+
+    private func applyReflowOverlays<V: View>(to content: V) -> some View {
+        content
+            .overlay(alignment: .bottom) {
+                if let lookup = model.lookup {
+                    GeometryReader { geometry in
+                        PhoneWordCard(model: model, lookup: lookup, readerHeight: geometry.size.height)
+                            .task(id: lookup.id) { await model.loadWordCount(for: lookup) }
+                            .padding(.horizontal, 12)
+                            .padding(.bottom, 12)
+                            .frame(maxHeight: .infinity, alignment: .bottom)
+                    }
+                    .transition(YYMotion.reduce ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                } else if let sentence = model.sentenceTranslation {
+                    PhoneSentenceCard(model: model, item: sentence)
+                        .modifier(SwipeDownDismiss(resetKey: "\(sentence.sentence)") { model.sentenceTranslation = nil })
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 12)
+                        .transition(YYMotion.reduce ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .overlay {
+                if let img = model.openImage {
+                    ReaderImageLightbox(image: img, core: model.core, bookID: model.bookID, paper: paper) {
+                        model.openImage = nil
+                    }
+                    .transition(.opacity)
+                }
+            }
+            .animation(YYMotion.quick, value: model.openImage != nil)
+            .animation(YYMotion.standard, value: model.lookup?.id)
+            .animation(YYMotion.standard, value: model.sentenceTranslation?.sentence)
+            .animation(YYMotion.quick, value: model.selection)
+            .animation(YYMotion.quick, value: model.openMark)
+            .onChange(of: pageTurnRaw, initial: true) { _, raw in model.pager.pageTurn = PageTurn.of(raw) }
+            .onChange(of: twoColumns, initial: true) { _, on in model.pager.prefersTwoColumns = on }
+            .onChange(of: tintID) { _, _ in model.applyCurrentTint() }
+            .onChange(of: scenePhase) { _, phase in if phase != .active { model.flush() } }
+    }
+
+    private func applyReflowSheets<V: View>(to content: V) -> some View {
+        content
+            .sheet(item: $thought) { mark in
+                PhoneThoughtSheet(mark: mark, onCopy: { model.copyText($0) }, onStyleChange: { model.setStyle($0, of: mark) }) { text in
+                    model.setNote(text, of: mark)
+                    thought = nil
+                } cancel: {
+                    thought = nil
+                }
+            }
+            .sheet(item: $multiTranslate) { req in
+                MultiTranslateView(
+                    core: model.core,
+                    initialText: req.text,
+                    bookLanguage: req.bookLanguage,
+                    isPhone: true,
+                    onSpeak: { model.say($0) },
+                    onSaveThought: { translated in
+                        TranslatePrefs.copyToClipboard(translated)
+                        model.show(Library.Toast(icon: "square.and.pencil", title: String(localized: "已复制译文"), detail: ""))
+                    },
+                    onSaveVocab: { word, meaning in
+                        let sec = model.section ?? 0
+                        _ = try? model.core.addWord(word: word, phonetic: nil, meaning: meaning, book: model.bookID, section: sec, sentence: 0, context: req.text)
+                        NotificationCenter.default.post(name: .vocabChanged, object: nil)
+                    },
+                    onOpenSettings: {
+                        multiTranslate = nil
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(250))
+                            translateSettingsShown = true
+                        }
+                    },
+                    onClose: { multiTranslate = nil },
+                    pinned: .constant(false)
+                )
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+                .presentationBackground(YYColor.card)
+            }
+            .sheet(isPresented: $translateSettingsShown) {
+                NavigationStack {
+                    PhoneTranslateSettings(core: model.core)
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("完成") { translateSettingsShown = false }
+                            }
+                        }
+                }
+                .preferredColorScheme(nil)
+            }
+            .sheet(item: $webSearchSheet, onDismiss: { webSearchClipMark = nil }) { req in
+                WebSearchSheetView(
+                    core: model.core,
+                    request: req,
+                    onClipToNote: { snippet in
+                        if var mark = webSearchClipMark {
+                            let merged = [mark.note, snippet].compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: "\n")
+                            model.setNote(merged, of: mark)
+                            mark.note = merged
+                            webSearchClipMark = mark
+                            model.show(Library.Toast(icon: "square.and.pencil", title: String(localized: "已摘录查词记录"), detail: req.query))
+                        } else {
+                            TranslatePrefs.copyToClipboard(snippet)
+                            model.show(Library.Toast(icon: "square.and.pencil", title: String(localized: "已复制查词链接"), detail: req.query))
+                        }
+                    },
+                    onClose: {
+                        webSearchClipMark = nil
+                        webSearchSheet = nil
+                    }
+                )
+                .presentationDetents([.medium, .large])
+            }
+            .sheet(item: $sharing) { PhoneQuoteShare(quote: $0) }
+            .modifier(SpeakerOthersSheet(model: model))
+            .sheet(isPresented: $castSheetFromSpeaker) {
+                if let dataDir = model.library?.dataDir {
+                    let sec = model.player?.spot?.section ?? model.section ?? 0
+                    let lang = model.player?.language ?? model.detail?.summary.language ?? "zh-Hans"
+                    CastStudioSheet(
+                        core: model.core,
+                        dataDir: dataDir,
+                        bookID: model.bookID,
+                        bookTitle: model.detail?.summary.title ?? "",
+                        section: sec,
+                        chapterTitle: model.chapterTitle ?? "",
+                        language: lang,
+                        player: model.player,
+                        onClose: { castSheetFromSpeaker = false }
+                    )
+                }
+            }
+            .yySystemTranslationRunner(model.translator)
+            .shadowingPracticeHost(request: Binding(get: { model.shadowingRequest }, set: { model.shadowingRequest = $0 }))
+    }
+
+    @ViewBuilder private var cards: some View {
+        if let selection = model.selection {
+            GeometryReader { g in
+                SelectionCard(
+                    model: model,
+                    current: nil,
+                    thought: { if let mark = model.mark() { thought = mark } },
+                    shadow: ShadowingFeature.enabled && !selection.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        ? { model.openSelectionShadowing(selection.text, section: selection.section) }
+                        : nil,
+                    translate: { translate(selection.text) },
+                    lookUp: WordLookup.query(fromSelection: selection.text) != nil
+                        ? { model.lookUp(selection: selection) }
+                        : nil,
+                    ask: { askCompanion(selection.text) },
+                    colorRule: selection.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        ? nil
+                        : { model.openQuickColor(for: selection.text) },
+                    share: { share(selection.text, note: nil, section: selection.section) },
+                    webSearch: { engine, query in openWebSearch(engine, query: query) }
+                )
+                .fixedSize()
+                .modifier(Above(rect: selection.rect, in: g.size, insets: cardInsets))
+            }
+            .transition(.opacity)
+        } else if let open = model.openMark {
+            GeometryReader { g in
+                let anchor = open.rect ?? CGRect(x: open.at.x - 1, y: open.at.y - 12, width: 2, height: 24)
+                SelectionCard(
+                    model: model,
+                    current: open.mark,
+                    thought: { thought = open.mark; model.dismissCards() },
+                    shadow: ShadowingFeature.enabled && !open.mark.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        ? { model.openSelectionShadowing(open.mark.text, section: open.mark.section) }
+                        : nil,
+                    translate: { translate(open.mark.text) },
+                    lookupWord: open.word.map { w in (text: w.text, run: { model.look(up: w) }) },
+                    lookUp: open.word == nil && WordLookup.query(fromSelection: open.mark.text) != nil
+                        ? { model.lookUp(mark: open.mark, anchorRect: anchor) }
+                        : nil,
+                    ask: { askCompanion(open.mark.text) },
+                    share: { share(open.mark.text, note: open.mark.note, section: open.mark.section) },
+                    webSearch: { engine, query in openWebSearch(engine, query: query) }
+                )
+                .fixedSize()
+                .modifier(Above(rect: anchor, in: g.size, insets: cardInsets))
+                .opacity(model.markDragging ? 0 : 1)
+                .allowsHitTesting(!model.markDragging)
+                .animation(YYMotion.quick, value: model.markDragging)
+            }
+            .transition(.opacity)
+        } else if let pick = model.speakerPick {
+            GeometryReader { g in
+                let lang = model.player?.language ?? model.detail?.summary.language ?? "zh-Hans"
+                let cfg = (try? model.core.castConfig(bookId: model.bookID))
+                    ?? CastConfig(enabled: false, mode: .off, troupePreset: "cloud_director", narratorVoice: nil, dialogueVoice: nil, skipSpeechTags: false)
+                let resolvedVoice = CastVoiceHelper.resolvedVoice(
+                    for: pick.line.roleId ?? "nar",
+                    bookID: model.bookID,
+                    language: lang,
+                    config: cfg,
+                    characters: pick.characters,
+                    player: model.player
+                )
+                ZStack(alignment: .topLeading) {
+                    Color.black.opacity(0.001).contentShape(.rect).onTapGesture { model.speakerPick = nil }
+                    SpeakerCard(
+                        pick: pick,
+                        voiceCapability: CastVoiceHelper.capability(for: resolvedVoice),
+                        voiceName: resolvedVoice.map(Voices.title) ?? String(localized: "默认声音"),
+                        choose: { model.setSpeaker($0, section: pick.section, line: pick.line) },
+                        onDelivery: { kind, mood, dir in
+                            model.setLineDelivery(section: pick.section, line: pick.line, kind: kind, mood: mood, direction: dir)
+                        },
+                        onPreview: {
+                            guard let v = resolvedVoice else { return }
+                            let sents = (try? model.core.sentences(bookId: model.bookID, section: pick.section)) ?? []
+                            let idx = Int(pick.line.first)
+                            let txt = (idx >= 0 && idx < sents.count) ? sents[idx] : String(localized: "你好，这一段由我来读。")
+                            let acting = VoiceActing(direction: pick.line.direction, mood: pick.line.mood, utteranceKind: pick.line.utteranceKind)
+                            Voices.preview(v, text: txt, language: lang, acting: acting)
+                        },
+                        onOpenCast: {
+                            model.speakerPick = nil
+                            castSheetFromSpeaker = true
+                        },
+                        onClose: { model.speakerPick = nil },
+                        others: { model.speakerOthers = pick; model.speakerPick = nil }
+                    )
+                    .modifier(AtPoint(point: pick.at, size: g.size))
+                }
+            }
+            .transition(.opacity)
+        }
+    }
+
+    private func translate(_ text: String) {
+        model.dismissCards()
+        multiTranslate = MultiTranslateRequest(text: text, bookLanguage: model.detail?.summary.language)
+    }
+
+    private func openWebSearch(_ engine: WebSearchEngine, query: String) {
+        let clipMark = model.openMark?.mark
+        model.dismissCards()
+        performWebSearch(engine: engine, query: query) { req in
+            webSearchClipMark = clipMark
+            webSearchSheet = req
+        }
+    }
+
+    private func askCompanion(_ quote: String) {
+        model.captureCompanionAnchor()
+        model.dismissCards()
+        model.chromeShown = false
+        onOpenCompanion()
+        if let auto = CompanionPrompts.resolvedSelectionPrompt() {
+            let anchor = model.companionAnchor
+            model.clearCompanionQuote()
+            model.companion.ask(
+                auto.question,
+                quote: quote,
+                anchor: anchor,
+                action: auto.commandAction,
+                displayQuestion: auto.displayTitle
+            )
+        } else {
+            model.companionQuote = quote
+        }
+    }
+
+    private func share(_ text: String, note: String?, section: UInt32) {
+        let summary = model.detail?.summary
+        let chapter = model.detail?.chapterTitle(for: section)
+        sharing = QuoteShare(
+            text: text,
+            note: note,
+            title: summary?.title ?? "",
+            author: summary?.authors.first,
+            chapter: chapter == summary?.title ? nil : chapter,
+            coverPath: summary?.coverPath
+        )
+        model.dismissCards()
+    }
+}
+
 struct PagerView: UIViewRepresentable {
     let pager: ReaderPager
     /// iPhone Duo's inner display: two pages side by side.
@@ -1009,7 +1331,7 @@ struct PagerView: NSViewRepresentable {
 /// 目录: the book on top, then 目录 · 书签 · 笔记. The chapter being read sits in
 /// the middle in the accent, with a line for how far into it; the ones read are faded; each says
 /// about how long it takes.
-private struct TocList: View {
+struct TocList: View {
     let model: ReaderModel
     @Environment(\.dismiss) private var dismiss
     @State private var tab: Tab

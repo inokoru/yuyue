@@ -106,6 +106,26 @@
       "missing": ["mac", "ios", "windows"],
       "reason": "Android SAF external-source local cache materialization target path."
     },
+    "pdf_page_for_reflow_position": {
+      "category": "tracked_gap",
+      "missing": ["android", "windows"],
+      "reason": "Stage A (pdf-reflow): PDF text reflow toggle and bidirectional page mapping are wired on macOS and iOS first; Android and Windows wiring follows in Stage B."
+    },
+    "pdf_reflow_parent": {
+      "category": "cli_or_internal",
+      "missing": ["mac", "ios", "android", "windows"],
+      "reason": "Parent PDF lookup helper exported for tests/diagnostics; native hosts track parentPdfID directly when switching modes."
+    },
+    "pdf_reflow_position_for_page": {
+      "category": "tracked_gap",
+      "missing": ["android", "windows"],
+      "reason": "Stage A (pdf-reflow): PDF text reflow toggle and bidirectional page mapping are wired on macOS and iOS first; Android and Windows wiring follows in Stage B."
+    },
+    "prepare_pdf_reflow": {
+      "category": "tracked_gap",
+      "missing": ["android", "windows"],
+      "reason": "Stage A (pdf-reflow): PDF text reflow preparation is wired on macOS and iOS first; Android and Windows wiring follows in Stage B."
+    },
     "record_read_spans": {
       "category": "cli_or_internal",
       "missing": ["mac", "ios", "android", "windows"],

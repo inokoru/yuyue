@@ -76,8 +76,17 @@ extension PDFView {
         guard let page = currentPage ?? document?.page(at: 0) else { return nil }
         let columns = displayMode == .twoUp || displayMode == .twoUpContinuous ? 2 : 1
         let m = pageBreakMargins
+        #if os(macOS)
+        // Use unscaled view coordinates (`scrollView.contentSize`, never `clipView.bounds.size`,
+        // which scales inversely with `scaleFactor` and would cause a zoom feedback loop).
+        let rawSize = documentView?.enclosingScrollView?.contentSize ?? bounds.size
+        let viewport = (rawSize.width > 0 && rawSize.height > 0) ? rawSize : bounds.size
+        let room = CGSize(width: viewport.width - (m.left + m.right) * CGFloat(columns) - 2,
+                          height: viewport.height - m.top - m.bottom - 2)
+        #else
         let room = CGSize(width: bounds.width - (m.left + m.right) * CGFloat(columns),
                           height: bounds.height - m.top - m.bottom)
+        #endif
         return fit.scale(page: page.bounds(for: displayBox).size, viewport: room,
                          rotation: page.rotation, columns: columns)
     }

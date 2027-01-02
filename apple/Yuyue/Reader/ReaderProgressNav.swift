@@ -1043,3 +1043,339 @@ struct ScrolledEdgeScrubber: View {
         }
     }
 }
+
+// MARK: - PDF Progress Jump Card (Identical 3-Row Card for Original PDF Mode)
+
+/// Mirrors `ProgressJumpCard` for original PDF reading: chapter/title + page & percent readout,
+/// segmented PDF outline scrubber, and prev/next step with inline page/% jump input.
+struct PdfProgressJumpCard: View {
+    let model: PdfModel
+    let paper: YYPaper
+    let tint: YYTint
+    var initialEditing: Bool = false
+    let onDismiss: () -> Void
+
+    @State private var scrubbingFraction: Double?
+    @State private var editing: Bool
+    @State private var inputText = ""
+    @State private var unit: ProgressJumpUnit = .page
+    @FocusState private var inputFocused: Bool
+
+    init(model: PdfModel, paper: YYPaper, tint: YYTint, initialEditing: Bool = false, onDismiss: @escaping () -> Void) {
+        self.model = model
+        self.paper = paper
+        self.tint = tint
+        self.initialEditing = initialEditing
+        self.onDismiss = onDismiss
+        _editing = State(initialValue: initialEditing)
+    }
+
+    private var accent: Color {
+        paper.isEink ? paper.ink : (paper.isDark ? tint.paperAccentDark : tint.paperAccentLight)
+    }
+
+    private var displayFraction: Double {
+        scrubbingFraction ?? model.bookFraction
+    }
+
+    private var totalPages: Int { max(1, model.pageCount) }
+
+    private var displayPageIndex: Int {
+        if let f = scrubbingFraction {
+            return model.pageIndex(atFraction: f)
+        }
+        return min(totalPages - 1, max(0, model.page))
+    }
+
+    private var displayPercent: Int {
+        Int((displayFraction * 100).rounded())
+    }
+
+    private var displayChapterTitle: String {
+        if let f = scrubbingFraction, let ch = model.chapter(atFraction: f) {
+            return ch.title
+        }
+        return model.chapter?.title ?? model.title
+    }
+
+    private var parsedInput: ProgressJumpResolution {
+        ReaderProgressNav.parseJump(
+            inputText,
+            unit: unit,
+            totalPages: totalPages,
+            chapterCount: model.chapters.count
+        )
+    }
+
+    private var canSubmit: Bool {
+        switch parsedInput {
+        case .page, .percent, .chapter: true
+        case .empty, .invalid: false
+        }
+    }
+
+    private var headerTitle: String {
+        guard editing else { return displayChapterTitle }
+        switch parsedInput {
+        case .page(let p, _):
+            return model.chapters.last(where: { $0.page <= max(0, p - 1) })?.title ?? displayChapterTitle
+        case .percent(_, let f):
+            return model.chapter(atFraction: f)?.title ?? displayChapterTitle
+        case .chapter(let idx):
+            return model.chapters.indices.contains(idx) ? model.chapters[idx].title : displayChapterTitle
+        case .empty, .invalid:
+            return displayChapterTitle
+        }
+    }
+
+    private var headerStat: String {
+        guard editing else {
+            return String(localized: "第 \(model.label(of: displayPageIndex)) / \(totalPages) 页 · \(displayPercent)%")
+        }
+        switch parsedInput {
+        case .page(let p, let f):
+            return String(localized: "→ 第 \(p) 页 · \(Int((f * 100).rounded()))%")
+        case .percent(let pct, let f):
+            let p = model.pageIndex(atFraction: f) + 1
+            return String(localized: "→ \(pct)% · 第 \(p) 页")
+        case .chapter(let idx):
+            let p = model.chapters.indices.contains(idx) ? model.chapters[idx].page : 0
+            let pct = totalPages > 1 ? Int((Double(p) / Double(totalPages - 1) * 100).rounded()) : 0
+            return String(localized: "→ 第 \(p + 1) 页 · \(pct)%")
+        case .empty:
+            return String(localized: "第 \(model.label(of: displayPageIndex)) / \(totalPages) 页 · \(displayPercent)%")
+        case .invalid(let err):
+            switch err {
+            case .pageOutOfRange(let maxP): return String(localized: "共 \(maxP) 页")
+            case .percentOutOfRange: return String(localized: "请输入 0–100%")
+            case .chapterOutOfRange(let maxC): return String(localized: "共 \(maxC) 章")
+            case .invalidFormat: return String(localized: "输入页码或 %")
+            }
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(headerTitle)
+                    .font(.yy(size: 13, weight: .semibold))
+                    .foregroundStyle(paper.ink)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 4)
+                Text(headerStat)
+                    .font(.yy(size: 11.5, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(accent)
+                    .lineLimit(1)
+                    .contentTransition(.numericText(value: Double(displayPercent)))
+            }
+
+            SegmentedBookProgressBar(
+                segments: model.progressSegments,
+                fraction: model.bookFraction,
+                originFraction: nil,
+                accent: accent,
+                trackColor: paper.ink.opacity(paper.isDark ? 0.14 : 0.11),
+                surfaceColor: paper.bg,
+                previewText: { f in
+                    let p = model.pageIndex(atFraction: f)
+                    let title = model.chapter(atFraction: f)?.title ?? model.title
+                    return (title, String(localized: "第 \(model.label(of: p)) 页 · \(Int((f * 100).rounded()))%"))
+                },
+                showPreviewPill: false,
+                onScrubbingChanged: { f in
+                    if f != nil, editing {
+                        editing = false
+                        inputFocused = false
+                    }
+                    scrubbingFraction = f
+                },
+                onCommit: { f in
+                    scrubbingFraction = nil
+                    model.seek(toFraction: f)
+                }
+            )
+
+            ZStack {
+                if editing {
+                    editRow
+                        .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                } else {
+                    navRow
+                        .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                }
+            }
+            .frame(height: 34)
+            .animation(YYMotion.quick, value: editing)
+        }
+        .padding(.horizontal, 15)
+        .padding(.top, 14)
+        .padding(.bottom, 12)
+        .yyGlass(
+            RoundedRectangle(cornerRadius: 20, style: .continuous),
+            fill: paper.glass,
+            line: paper.line,
+            shadow: paper.isDark ? 0.48 : 0.14,
+            radius: 20,
+            y: 8,
+            liquid: !paper.isEink
+        )
+        .onAppear {
+            if editing {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                    inputFocused = true
+                }
+            }
+        }
+    }
+
+    private var hasChapters: Bool { !model.chapters.isEmpty }
+
+    private var navRow: some View {
+        HStack(spacing: 8) {
+            Button {
+                model.stepChapter(forward: false)
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: "chevron.left")
+                        .font(.yy(size: 10.5, weight: .semibold))
+                    Text(hasChapters ? String(localized: "上一章") : String(localized: "上一页"))
+                        .font(.yy(size: 12, weight: .medium))
+                }
+                .foregroundStyle(paper.ink2)
+                .padding(.horizontal, 9)
+                .frame(height: 32)
+                .contentShape(.rect(cornerRadius: 10))
+            }
+            .buttonStyle(YYPressStyle(scale: 0.95))
+
+            Button {
+                inputText = ""
+                withAnimation(YYMotion.quick) { editing = true }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) {
+                    inputFocused = true
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Text("跳至")
+                        .font(.yy(size: 11))
+                        .foregroundStyle(paper.ink2)
+                    Text("\(displayPageIndex + 1) 页 · \(displayPercent)%")
+                        .font(.yy(size: 12, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(accent)
+                        .contentTransition(.numericText(value: Double(displayPageIndex + 1)))
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: 32)
+                .background(paper.ink.opacity(paper.isDark ? 0.08 : 0.05), in: Capsule())
+                .overlay(Capsule().strokeBorder(paper.ink.opacity(paper.isDark ? 0.10 : 0.07), lineWidth: 0.5))
+            }
+            .buttonStyle(YYPressStyle(scale: 0.97))
+
+            Button {
+                model.stepChapter(forward: true)
+            } label: {
+                HStack(spacing: 3) {
+                    Text(hasChapters ? String(localized: "下一章") : String(localized: "下一页"))
+                        .font(.yy(size: 12, weight: .medium))
+                    Image(systemName: "chevron.right")
+                        .font(.yy(size: 10.5, weight: .semibold))
+                }
+                .foregroundStyle(paper.ink2)
+                .padding(.horizontal, 9)
+                .frame(height: 32)
+                .contentShape(.rect(cornerRadius: 10))
+            }
+            .buttonStyle(YYPressStyle(scale: 0.95))
+        }
+    }
+
+    private var editRow: some View {
+        HStack(spacing: 5) {
+            TextField(
+                unit == .page ? String(localized: "输入 1–\(totalPages) 页") : String(localized: "输入 0–100%"),
+                text: $inputText
+            )
+            .textFieldStyle(.plain)
+            .font(.yy(size: 12.5, weight: .medium))
+            .monospacedDigit()
+            .foregroundStyle(paper.ink)
+            .focused($inputFocused)
+            #if os(iOS)
+            .keyboardType(.decimalPad)
+            #endif
+            .onSubmit { submitJump() }
+            .onKeyPress(.escape) {
+                cancelEdit()
+                return .handled
+            }
+
+            HStack(spacing: 2) {
+                unitChip(String(localized: "页"), target: .page)
+                unitChip("%", target: .percent)
+            }
+            .padding(2)
+            .background(paper.ink.opacity(paper.isDark ? 0.09 : 0.06), in: Capsule())
+
+            Button(action: submitJump) {
+                Image(systemName: "arrow.right")
+                    .font(.yy(size: 11, weight: .bold))
+                    .foregroundStyle(paper.onMain)
+                    .frame(width: 26, height: 26)
+                    .background(accent, in: Circle())
+                    .opacity(canSubmit ? 1 : 0.30)
+            }
+            .buttonStyle(YYPressStyle(scale: 0.92))
+            .disabled(!canSubmit)
+            .accessibilityLabel(String(localized: "前往"))
+
+            Button(action: cancelEdit) {
+                Image(systemName: "xmark")
+                    .font(.yy(size: 10, weight: .semibold))
+                    .foregroundStyle(paper.ink2)
+                    .frame(width: 24, height: 24)
+                    .contentShape(.circle)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(String(localized: "取消"))
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 4)
+        .frame(height: 34)
+        .background(paper.ink.opacity(paper.isDark ? 0.08 : 0.05), in: Capsule())
+        .overlay(Capsule().strokeBorder(accent.opacity(0.45), lineWidth: 1))
+    }
+
+    private func unitChip(_ label: String, target: ProgressJumpUnit) -> some View {
+        let on = unit == target
+        return Button {
+            unit = target
+        } label: {
+            Text(label)
+                .font(.yy(size: 11, weight: on ? .semibold : .medium))
+                .foregroundStyle(on ? paper.ink : paper.ink2)
+                .padding(.horizontal, 8)
+                .frame(height: 22)
+                .background(on ? paper.glass : .clear, in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func submitJump() {
+        guard canSubmit else { return }
+        let res = parsedInput
+        inputFocused = false
+        editing = false
+        inputText = ""
+        model.applyJump(res)
+        onDismiss()
+    }
+
+    private func cancelEdit() {
+        inputFocused = false
+        inputText = ""
+        withAnimation(YYMotion.quick) { editing = false }
+    }
+}

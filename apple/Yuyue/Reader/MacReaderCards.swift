@@ -838,6 +838,7 @@ struct ListenCard: View {
     var castBook: (core: YuyueCore, bookID: String, section: UInt32)?
     /// The open book, when this card is the reader's (used for the highlight-style subpage).
     private let reader: ReaderModel?
+    private let onTogglePlay: (() -> Void)?
     private let openVoicePicker: (() -> Void)?
     private let openShadowing: (() -> Void)?
     private let openCast: (() -> Void)?
@@ -861,6 +862,7 @@ struct ListenCard: View {
         openChapterExport: (() -> Void)? = nil
     ) {
         reader = model
+        onTogglePlay = nil
         player = model.player
         _rate = Binding(get: { model.rate }, set: { model.rate = $0 })
         minutesLeft = Self.minutesLeft(model)
@@ -873,8 +875,17 @@ struct ListenCard: View {
         self.openChapterExport = openChapterExport
     }
 
-    init(player: Player?, rate: Binding<Float>, minutesLeft: Int, unit: String, openVoicePicker: (() -> Void)? = nil, openShadowing: (() -> Void)? = nil) {
+    init(
+        player: Player?,
+        rate: Binding<Float>,
+        minutesLeft: Int,
+        unit: String,
+        openVoicePicker: (() -> Void)? = nil,
+        openShadowing: (() -> Void)? = nil,
+        onTogglePlay: (() -> Void)? = nil
+    ) {
         reader = nil
+        self.onTogglePlay = onTogglePlay
         self.player = player
         _rate = rate
         self.minutesLeft = minutesLeft
@@ -1014,10 +1025,10 @@ struct ListenCard: View {
             #if os(macOS)
             HStack(spacing: 6) {
                 Text(String(localized: "听书")).font(.yy(size: 13.5, weight: .bold)).foregroundStyle(YYColor.t1)
-                if let player, let reader {
+                if let player, (reader != nil || onTogglePlay != nil) {
                     if player.spot != nil {
                         Button {
-                            reader.stopListening()
+                            if let reader { reader.stopListening() } else { player.stop() }
                         } label: {
                             HStack(spacing: 4) {
                                 Image(systemName: "stop.fill")
@@ -1034,7 +1045,7 @@ struct ListenCard: View {
                         .help(String(localized: "停止朗读"))
                     } else {
                         Button {
-                            reader.togglePlay()
+                            if let reader { reader.togglePlay() } else { onTogglePlay?() }
                         } label: {
                             HStack(spacing: 4) {
                                 Image(systemName: "play.fill")
@@ -1085,10 +1096,10 @@ struct ListenCard: View {
                     Text(String(localized: "听书"))
                         .font(.yy(size: 15, weight: .bold))
                         .foregroundStyle(YYColor.t1)
-                    if let reader {
+                    if reader != nil || onTogglePlay != nil {
                         if player.spot != nil {
                             Button {
-                                reader.stopListening()
+                                if let reader { reader.stopListening() } else { player.stop() }
                             } label: {
                                 HStack(spacing: 4) {
                                     Image(systemName: "stop.fill")
@@ -1104,7 +1115,7 @@ struct ListenCard: View {
                             .buttonStyle(.plain)
                         } else {
                             Button {
-                                reader.togglePlay()
+                                if let reader { reader.togglePlay() } else { onTogglePlay?() }
                             } label: {
                                 HStack(spacing: 4) {
                                     Image(systemName: "play.fill")

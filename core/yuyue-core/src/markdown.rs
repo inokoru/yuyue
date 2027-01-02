@@ -367,6 +367,330 @@ pub(crate) fn build(
     )
 }
 
+/// One stitched page of Markdown produced from a PDF by `pdf_reflow`.
+pub(crate) struct PdfPageInput {
+    pub page: u32,
+    pub markdown: String,
+}
+
+/// A flattened outline entry from a PDF's bookmark tree.
+pub(crate) struct PdfOutlineSeed {
+    pub title: String,
+    pub depth: u16,
+    pub page: u32,
+}
+
+/// Output of building a derived reflowable Markdown book from PDF pages.
+pub(crate) struct PdfReflowBuilt {
+    pub manifest: Manifest,
+    /// Ordered `(page_zero_based, section, sentence)` anchors for bidirectional page/sentence mapping.
+    pub page_anchors: Vec<(u32, u32, u32)>,
+    pub image_count: u32,
+}
+
+/// Builds a derived reflowable `Format::Markdown` book from page-tagged PDF Markdown segments,
+/// preserving exact `page -> (section, sentence)` anchors, PDF outline TOC, extracted images,
+/// and parent PDF metadata/cover.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_pdf_reflow(
+    tmp: &Path,
+    id: &str,
+    pages: &[PdfPageInput],
+    fallback_title: &str,
+    authors: Vec<String>,
+    cover_file: Option<String>,
+    outline: &[PdfOutlineSeed],
+    resource_dir: Option<&Path>,
+) -> Result<PdfReflowBuilt> {
+    let r_dir = tmp.join("r");
+    let mut images = ImageStore::new(&r_dir, resource_dir, resource_dir, None)?;
+
+    let mut top_blocks: Vec<TopBlock> = Vec::new();
+    // Each entry: (block_index_in_top_blocks, pdf_page_zero_based, dom_anchor_id).
+    let mut page_markers: Vec<(usize, u32, String)> = Vec::new();
+    let mut full_markdown = String::new();
+    let mut sample = String::new();
+
+    for page_input in pages {
+        let trimmed = page_input.markdown.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if !full_markdown.is_empty() {
+            full_markdown.push_str("\n\n");
+        }
+        full_markdown.push_str(trimmed);
+        if sample.len() < 100_000 {
+            sample.push_str(trimmed);
+            sample.push('\n');
+        }
+        let start_idx = top_blocks.len();
+        let parsed = parse_blocks(trimmed, &mut images);
+        if parsed.is_empty() {
+            continue;
+        }
+        top_blocks.extend(parsed);
+        let anchor_id = format!("pdf-p-{}", page_input.page);
+        page_markers.push((start_idx, page_input.page, anchor_id));
+    }
+
+    if top_blocks.is_empty() {
+        return Err(CoreError::Empty);
+    }
+
+    // Pass 1: Assign stable public slugs & DOM IDs to headings, identically to `markdown::build`.
+    let mut used_slugs = HashSet::new();
+    for block in &mut top_blocks {
+        if let Some(h) = &mut block.top_heading {
+            let base = heading_slug(&h.visible_title);
+            let slug = claim_slug(&base, &mut used_slugs);
+            let dom_id = format!("{HEADING_ID_PREFIX}{slug}");
+            if let Node::Element(el) = &mut block.node {
+                el.set_attr("id", dom_id.clone());
+            }
+            h.slug = slug.clone();
+            h.dom_id = dom_id.clone();
+            block.all_headings.push((slug, dom_id));
+        }
+    }
+    for block in &mut top_blocks {
+        if block.top_heading.is_some() {
+            continue;
+        }
+        let mut nested = Vec::new();
+        assign_nested_heading_ids(&mut block.node, &mut used_slugs, &mut nested);
+        block.all_headings.extend(nested);
+    }
+
+    // Attach page anchor IDs to the first block of each page (reusing heading ID if already set).
+    for (block_idx, _page, anchor_id) in &mut page_markers {
+        if let Some(block) = top_blocks.get_mut(*block_idx)
+            && let Node::Element(el) = &mut block.node
+        {
+            if let Some(existing) = el.attr("id") {
+                *anchor_id = existing.to_string();
+            } else {
+                el.set_attr("id", anchor_id.clone());
+            }
+        }
+    }
+
+    let title = {
+        let trimmed = fallback_title.trim();
+        if !trimmed.is_empty() {
+            trimmed.to_string()
+        } else {
+            top_blocks
+                .first()
+                .and_then(|b| b.top_heading.as_ref())
+                .filter(|h| !h.visible_title.is_empty())
+                .map(|h| h.visible_title.clone())
+                .unwrap_or_else(|| "PDF".to_string())
+        }
+    };
+
+    let language = text::refine_language(None, &sample);
+
+    // Pass 2: Physical section partitioning (> 60k chars split at ~40k between complete blocks).
+    let section_ranges = split_sections(&top_blocks);
+
+    let mut slug_targets: HashMap<String, (u32, String)> = HashMap::new();
+    for (sec_idx, range) in section_ranges.iter().enumerate() {
+        for block in &top_blocks[range.clone()] {
+            for (slug, dom_id) in &block.all_headings {
+                slug_targets.entry(slug.clone()).or_insert((sec_idx as u32, dom_id.clone()));
+            }
+        }
+    }
+
+    // Map each page marker to its owning section index.
+    let mut markers_by_section: HashMap<u32, Vec<(u32, String)>> = HashMap::new();
+    for (block_idx, page, anchor_id) in &page_markers {
+        if let Some((sec_idx, _)) = section_ranges.iter().enumerate().find(|(_, r)| r.contains(block_idx)) {
+            markers_by_section
+                .entry(sec_idx as u32)
+                .or_default()
+                .push((*page, anchor_id.clone()));
+        }
+    }
+
+    // Build fallback heading TOC from detected Markdown headings.
+    let mut heading_toc: Vec<TocEntry> = Vec::new();
+    let mut toc_stack: Vec<(u8, u16)> = Vec::new();
+    for (sec_idx, range) in section_ranges.iter().enumerate() {
+        for block in &top_blocks[range.clone()] {
+            let Some(h) = &block.top_heading else { continue };
+            while toc_stack.last().is_some_and(|&(lvl, _)| lvl >= h.level) {
+                toc_stack.pop();
+            }
+            let depth = match toc_stack.last() {
+                None => 0,
+                Some(&(_, parent_depth)) => parent_depth + 1,
+            };
+            toc_stack.push((h.level, depth));
+            heading_toc.push(TocEntry {
+                title: h.visible_title.clone(),
+                depth,
+                section: sec_idx as u32,
+                anchor: Some(h.dom_id.clone()),
+                sentence: None,
+            });
+        }
+    }
+
+    // Pass 3: Normalize each physical section and resolve exact page & heading sentence indices.
+    let norm_opts = normalize::Options {
+        join_wrapped_lines: false,
+        detect_noterefs: false,
+        markdown_code_blocks: true,
+    };
+    let mut block_iter = top_blocks.into_iter();
+    let mut built: Vec<Built> = Vec::with_capacity(section_ranges.len());
+    let mut page_anchors: Vec<(u32, u32, u32)> = Vec::with_capacity(page_markers.len());
+    let mut page_anchor_ids: HashMap<u32, (u32, String, u32)> = HashMap::new();
+
+    for (sec_idx, range) in section_ranges.iter().enumerate() {
+        let count = range.end - range.start;
+        let mut body = Element::new("body");
+        let mut section_title: Option<String> = None;
+        for b in (&mut block_iter).take(count) {
+            if section_title.is_none()
+                && let Some(h) = &b.top_heading
+            {
+                section_title = Some(h.visible_title.clone());
+            }
+            body.children.push(b.node);
+        }
+
+        let resource = |src: &str| {
+            if src.starts_with("../r/") {
+                Some(src.to_string())
+            } else {
+                None
+            }
+        };
+        let link = |href: &str| resolve_link(href, &slug_targets);
+        let ctx = Context {
+            lang: &language,
+            resource: &resource,
+            link: &link,
+        };
+        let normalized = normalize::normalize_with(body, &ctx, &norm_opts);
+
+        for entry in &mut heading_toc {
+            if entry.section == sec_idx as u32 {
+                if let Some(anchor) = &entry.anchor {
+                    entry.sentence = find_anchor_sentence(&normalized.content, anchor);
+                } else {
+                    entry.sentence = Some(0);
+                }
+            }
+        }
+
+        if let Some(sec_markers) = markers_by_section.get(&(sec_idx as u32)) {
+            let max_sentence = normalized.sentences.len().saturating_sub(1) as u32;
+            for (page, anchor_id) in sec_markers {
+                let sentence = find_anchor_sentence(&normalized.content, anchor_id)
+                    .unwrap_or(0)
+                    .min(max_sentence);
+                page_anchors.push((*page, sec_idx as u32, sentence));
+                page_anchor_ids.insert(*page, (sec_idx as u32, anchor_id.clone(), sentence));
+            }
+        }
+
+        let stats = normalized.stats;
+        let spoken_stats = normalized.spoken_stats;
+        let speech_skip = normalized.speech_skip.clone();
+        let sentences = normalized.sentences.len() as u32;
+        built.push(Built {
+            info: SectionInfo {
+                title: if sec_idx == 0 {
+                    section_title.or_else(|| Some(title.clone()))
+                } else {
+                    section_title
+                },
+                lang: None,
+                styles: Vec::new(),
+                body_class: Some("yy-md".into()),
+                linear: true,
+                kind: Kind::Text,
+                continued: sec_idx > 0,
+                sentences,
+                units: stats.units(),
+                pages: 0,
+                ms: 0,
+                speech_skip,
+            },
+            normalized,
+            stats,
+            spoken_stats,
+        });
+    }
+
+    page_anchors.sort_by_key(|&(page, sec, sen)| (page, sec, sen));
+
+    // Prefer the PDF's own outline when it has real chapter entries; map each entry's target page
+    // through the resolved page anchors so TOC clicks land on the exact reflow sentence.
+    let mut toc: Vec<TocEntry> = Vec::new();
+    if outline.len() >= 2 || (!outline.is_empty() && heading_toc.is_empty()) {
+        for item in outline {
+            let resolved = page_anchor_ids.get(&item.page).cloned().or_else(|| {
+                page_anchors
+                    .iter()
+                    .find(|&&(p, _, _)| p >= item.page)
+                    .or_else(|| page_anchors.last())
+                    .and_then(|&(p, sec, sen)| {
+                        let anchor = page_anchor_ids.get(&p).map(|(_, a, _)| a.clone());
+                        Some((sec, anchor.unwrap_or_default(), sen))
+                    })
+            });
+            let Some((section, anchor, sentence)) = resolved else { continue };
+            toc.push(TocEntry {
+                title: item.title.clone(),
+                depth: item.depth,
+                section,
+                anchor: if anchor.is_empty() { None } else { Some(anchor) },
+                sentence: Some(sentence),
+            });
+        }
+    }
+    if toc.is_empty() {
+        toc = heading_toc;
+    }
+    if toc.is_empty() {
+        toc.push(TocEntry {
+            title: title.clone(),
+            depth: 0,
+            section: 0,
+            anchor: None,
+            sentence: Some(0),
+        });
+    }
+
+    // Persist the stitched Markdown as `original.md` for inspection/debugging and `images` map.
+    let _ = fs::write(tmp.join("original.md"), full_markdown.as_bytes());
+    let image_count = images.rel_map.len().min(u32::MAX as usize) as u32;
+    images.save_map(tmp)?;
+    let manifest = finish(
+        tmp,
+        id,
+        Format::Markdown,
+        title,
+        authors,
+        language,
+        None,
+        cover_file,
+        0,
+        built,
+        toc,
+    )?;
+    Ok(PdfReflowBuilt {
+        manifest,
+        page_anchors,
+        image_count,
+    })
+}
+
 fn split_sections(blocks: &[TopBlock]) -> Vec<std::ops::Range<usize>> {
     let total_chars: usize = blocks.iter().map(|b| b.char_count).sum();
     if total_chars <= MAX_SINGLE_SECTION_CHARS || blocks.len() <= 1 {

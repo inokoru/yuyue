@@ -1424,6 +1424,9 @@ fn rebuild_section_cache_in_place(books_dir: &Path, dir: &Path, manifest: &Manif
             (built, Some(source), None)
         }
         Format::Mobi | Format::Txt | Format::Markdown => {
+            if crate::pdf_reflow::is_reflow_dir(dir) {
+                return Err(CoreError::not_found("section"));
+            }
             let bytes = read_original_bytes(dir, manifest.format)?;
             if book_id_for(manifest.format, &bytes) != *id {
                 return Err(not_found_source_error());
