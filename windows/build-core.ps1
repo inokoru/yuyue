@@ -165,11 +165,11 @@ if ($Arch -eq "x64") {
     }
 }
 
-# Check uniffi-bindgen-cs (v0.12.0+v0.32.0 matches uniffi 0.32.x in core/yuyue-core)
+# Check uniffi-bindgen-cs (v0.12.1+v0.32.2 matches uniffi 0.32.2 in core/yuyue-core)
 $BindgenCs = Get-Command "uniffi-bindgen-cs" -ErrorAction SilentlyContinue
 if (-not $BindgenCs) {
-    Write-Host "▸ Installing uniffi-bindgen-cs (v0.12.0+v0.32.0)..."
-    cargo install uniffi-bindgen-cs --git https://github.com/NordSecurity/uniffi-bindgen-cs --tag v0.12.0+v0.32.0
+    Write-Host "▸ Installing uniffi-bindgen-cs (v0.12.1+v0.32.2)..."
+    cargo install uniffi-bindgen-cs --git https://github.com/NordSecurity/uniffi-bindgen-cs --tag v0.12.1+v0.32.2
     if ($LASTEXITCODE -ne 0) { throw "Failed to install uniffi-bindgen-cs" }
 }
 

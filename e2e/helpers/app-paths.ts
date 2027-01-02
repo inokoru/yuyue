@@ -17,7 +17,7 @@ export const WINDOWS_DEFAULT_RELEASE_EXE = path.join(
   'bin',
   'x64',
   'Release',
-  'net8.0-windows10.0.22621.0',
+  'net10.0-windows10.0.22621.0',
   'win-x64',
   'Yuyue.exe',
 );
@@ -29,7 +29,7 @@ export const WINDOWS_DEFAULT_DEBUG_EXE = path.join(
   'bin',
   'x64',
   'Debug',
-  'net8.0-windows10.0.22621.0',
+  'net10.0-windows10.0.22621.0',
   'win-x64',
   'Yuyue.exe',
 );

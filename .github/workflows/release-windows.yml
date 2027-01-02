@@ -39,7 +39,7 @@ jobs:
       build: ${{ steps.meta.outputs.build }}
       tag: ${{ steps.meta.outputs.tag }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - id: meta
         shell: pwsh
         run: |
@@ -84,7 +84,7 @@ jobs:
     env:
       CARGO_TERM_COLOR: always
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: 设置架构目标参数
         id: target
@@ -104,25 +104,25 @@ jobs:
           key: windows-release-${{ matrix.arch }}
 
       - name: 缓存 uniffi-bindgen-cs
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cargo/bin/uniffi-bindgen-cs.exe
-          key: ${{ runner.os }}-uniffi-bindgen-cs-v0.12.0+v0.32.0
+          key: ${{ runner.os }}-uniffi-bindgen-cs-v0.12.1+v0.32.2
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
         with:
           package_json_file: reader/package.json
           version: 12
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: pnpm
           cache-dependency-path: reader/pnpm-lock.yaml
 
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: 8.0.x
+          dotnet-version: 10.0.x
 
       - name: 安装 Inno Setup 6
         shell: pwsh
@@ -150,7 +150,7 @@ jobs:
         run: dotnet test windows/Yuyue.Tests/Yuyue.Tests.csproj -c Release -p:Platform=x64 --verbosity minimal
 
       - name: 上传工作流产物
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: yuyue-windows-${{ matrix.arch }}-v${{ needs.resolve-matrix.outputs.version }}
           path: |

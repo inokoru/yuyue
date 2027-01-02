@@ -318,44 +318,44 @@ tasks.configureEach {
 }
 
 dependencies {
-    val bom = platform("androidx.compose:compose-bom:2026.09.00")
+    val bom = platform("androidx.compose:compose-bom:2026.12.00")
     implementation(bom)
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
     // 底栏 blurs the page under it (Android 12+; below that, a translucent paper colour).
-    implementation("dev.chrisbanes.haze:haze:2.0.1")
-    implementation("dev.chrisbanes.haze:haze-blur:2.0.1")
+    implementation("dev.chrisbanes.haze:haze:2.3.0")
+    implementation("dev.chrisbanes.haze:haze-blur:2.3.0")
     // 液态玻璃底栏 (Kyant0/AndroidLiquidGlass, Apache-2.0): real-time lens refraction + chromatic dispersion.
-    implementation("io.github.kyant0:backdrop:2.0.1")
+    implementation("io.github.kyant0:backdrop:2.0.2")
     implementation("androidx.compose.ui:ui-tooling-preview")
     debugImplementation("androidx.compose.ui:ui-tooling")
-    implementation("androidx.activity:activity-compose:1.11.0")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.4")
-    implementation("androidx.navigation:navigation-compose:2.9.5")
-    implementation("androidx.webkit:webkit:1.14.0")
-    implementation("androidx.media3:media3-session:1.8.0")
-    implementation("androidx.media3:media3-exoplayer:1.8.0")
+    implementation("androidx.activity:activity-compose:1.13.1")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.1")
+    implementation("androidx.navigation:navigation-compose:2.10.2")
+    implementation("androidx.webkit:webkit:1.18.0")
+    implementation("androidx.media3:media3-session:1.11.2")
+    implementation("androidx.media3:media3-exoplayer:1.11.2")
     // 强制对齐: Meta's MMS alignment model, run on the device (the model itself is downloaded).
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.30.0")
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
     implementation("androidx.documentfile:documentfile:1.1.0")
-    implementation("androidx.exifinterface:exifinterface:1.4.1")
+    implementation("androidx.exifinterface:exifinterface:1.4.2")
     implementation("androidx.security:security-crypto:1.1.0")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     // WebDAV needs PROPFIND and MKCOL, which the platform client refuses.
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.squareup.okhttp3:okhttp:5.5.1")
     // 同步 · Google Drive: the phone's Google account allows the app's hidden folder.
-    implementation("com.google.android.gms:play-services-auth:21.3.0")
+    implementation("com.google.android.gms:play-services-auth:22.0.0")
     // UniFFI's Kotlin bindings call the core through JNA.
-    implementation("net.java.dev.jna:jna:5.18.1@aar")
+    implementation("net.java.dev.jna:jna:5.19.1@aar")
     // PDF outline, text extraction and glyph coordinates across all Android versions (API 26+).
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
     // Anonymous usage analytics (AirTraffic / PostHog; pinned to 3.77.1 for /batch compatibility).
     implementation("com.posthog:posthog-android:3.77.1")
     testImplementation("junit:junit:4.13.2")
     // Desktop JNA JAR for host JVM conformance tests against libyuyue_core.
-    testImplementation("net.java.dev.jna:jna:5.18.1")
+    testImplementation("net.java.dev.jna:jna:5.19.1")
     // @PreviewTest renders on the host JVM (layoutlib), not on a device. Previews live in
     // src/screenshotTest and call the app's composables with fixture data.
     screenshotTestImplementation(bom)

@@ -31,19 +31,19 @@
     "mcp": "e2e mcp"
   },
   "devDependencies": {
-    "@ai-sdk/anthropic": "^4.0.112",
-    "@ai-sdk/google": "^4.0.129",
-    "@ai-sdk/openai": "^4.0.126",
-    "@ai-sdk/openai-compatible": "^3.0.97",
+    "@ai-sdk/anthropic": "^4.0.129",
+    "@ai-sdk/google": "^4.0.150",
+    "@ai-sdk/openai": "^4.0.145",
+    "@ai-sdk/openai-compatible": "^3.0.112",
     "@e2e-dev/core": "^0.26.1",
     "@e2e-dev/desktop": "0.1.1",
     "@e2e-dev/html-reporter": "^0.0.4",
     "@e2e-dev/mobile": "^0.13.1",
     "@e2e-dev/web": "^0.17.2",
     "@openrouter/ai-sdk-provider": "^3.1.0",
-    "@types/node": "^26.6.5",
-    "ai": "^7.0.186",
+    "@types/node": "^26.6.12",
+    "ai": "^7.1.23",
     "e2e": "^0.26.1",
-    "typescript": "^7.0.2"
+    "typescript": "^7.1.2"
   }
 }

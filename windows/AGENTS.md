@@ -1,7 +1,7 @@
-# Windows (`windows/` — WinUI 3, C# 12, XAML) Agent Guide
+# Windows (`windows/` — WinUI 3, C# 14, XAML) Agent Guide
 
 ## Scope & Ownership
-- Unpackaged, self-contained WinUI 3 desktop app (`WindowsPackageType=None`, `WindowsAppSDKSelfContained=true`, `net8.0-windows10.0.22621.0`) under `windows/Yuyue/`, plus xUnit tests in `windows/Yuyue.Tests/`.
+- Unpackaged, self-contained WinUI 3 desktop app (`WindowsPackageType=None`, `WindowsAppSDKSelfContained=true`, `net10.0-windows10.0.22621.0`) under `windows/Yuyue/`, plus xUnit tests in `windows/Yuyue.Tests/`.
 
 ## Pitfalls & Rules (Especially When Editing from macOS)
 - **Disambiguate C# types explicitly**: always write `System.TimeSpan` (never bare `TimeSpan` if UniFFI or WinRT namespaces are in scope) and `Microsoft.UI.Dispatching.DispatcherQueue` when ambiguous; avoid `CS0104` (`7138d2e0`, `ee189d50`).

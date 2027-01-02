@@ -40,7 +40,7 @@ jobs:
     name: Pack & Sync Models
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Download & Pack NeuTTS Mini 1
         if: ${{ inputs.sync_neutts }}

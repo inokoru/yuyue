@@ -23,7 +23,7 @@ packages:
   # 检查更新 on the Mac (not the App Store's): see App/Updates.swift.
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
-    exactVersion: 2.10.1
+    exactVersion: 2.11.2
   # 界面快照. Test target only — not linked into the app.
   SnapshotTesting:
     url: https://github.com/pointfreeco/swift-snapshot-testing
